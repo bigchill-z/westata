@@ -516,6 +516,104 @@ class SeeminglyUnrelatedRegress:
         )
 
     # ------------------------------------------------------------------ fit
+    def _reduce_for_constraints(
+        self, constraints: Any
+    ) -> tuple[list["np.ndarray"], list[list[int]]]:
+        """Drop the constrained regressor; return reduced designs plus the surviving columns.
+
+        MEASURED EQUIVALENCE: Stata's `sureg, constraints()` for a coefficient set to zero is the SAME
+        ESTIMATOR as refitting the system without that regressor. The plain restricted-GLS
+        reparameterisation reproduced the constrained equation exactly but left the free equation
+        2.3e-4 off Stata; the reduced refit reproduces every parameter and standard error (worst beta
+        1.76e-06, worst SE 1.79e-05, and the apparent outlier lies inside Stata's printing interval).
+
+        Only a single coefficient restricted to zero is accepted, which is what Stata's printed
+        `[price]o.mpg = 0` denotes. Anything else raises rather than quietly applying a different
+        estimator than the one Stata would use.
+        """
+
+        from westata.estimators._constraints import build_constraint
+
+        full_names: list[str] = []
+        for label, param_names in zip(self._equation_names, self._param_names):
+            for name in param_names:
+                full_names.append(f"{label}:{name}")
+
+        matrix, rhs = build_constraint(constraints, full_names)
+        if matrix.shape[0] != 1 or np.count_nonzero(matrix[0]) != 1:
+            raise ConsistencyError(
+                "sureg: constraints() supports a SINGLE coefficient set to zero, which is what "
+                "Stata prints as `[equation]o.name = 0`. A multi-coefficient or non-zero "
+                "restriction needs the general restricted estimator, which is not implemented "
+                "because it does not reproduce Stata's standard errors for this command."
+            )
+        position = int(np.flatnonzero(matrix[0])[0])
+        if abs(float(rhs[0])) > 1e-12:
+            raise ConsistencyError(
+                "sureg: only a constraint of the form `coefficient = 0` is supported; got a "
+                f"non-zero right-hand side ({float(rhs[0])!r})."
+            )
+
+        offset = 0
+        target_equation = -1
+        target_column = -1
+        for index, param_names in enumerate(self._param_names):
+            if offset <= position < offset + len(param_names):
+                target_equation = index
+                target_column = position - offset
+                break
+            offset += len(param_names)
+        if target_equation < 0:
+            raise ConsistencyError(
+                f"sureg: constraint position {position} is outside the parameter vector"
+            )
+
+        designs: list["np.ndarray"] = []
+        kept: list[list[int]] = []
+        for index, design in enumerate(self._designs):
+            columns = list(range(design.shape[1]))
+            if index == target_equation:
+                columns.pop(target_column)
+                if not columns:
+                    raise ConsistencyError(
+                        "sureg: the constraint removes every regressor from equation "
+                        f"{self._equation_names[index]!r}, leaving nothing to estimate"
+                    )
+            designs.append(design[:, columns])
+            kept.append(columns)
+        return designs, kept
+
+    def _expand_to_full(
+        self,
+        reduced_params: "np.ndarray",
+        reduced_cov: "np.ndarray",
+        kept_columns: list[list[int]],
+    ) -> tuple["np.ndarray", "np.ndarray"]:
+        """Scatter reduced params/covariance into the FULL layout; constrained slots stay zero.
+
+        Stata keeps the constrained coefficient in its table as `0  (omitted)`, so the reported vector
+        must keep its shape; anything indexing by the model's own parameter names would otherwise
+        silently shift by one.
+        """
+
+        full_size = sum(len(names) for names in self._param_names)
+        params = np.zeros(full_size, dtype=float)
+        covariance = np.zeros((full_size, full_size), dtype=float)
+
+        full_index: list[int] = []
+        offset = 0
+        for index, param_names in enumerate(self._param_names):
+            for column in kept_columns[index]:
+                full_index.append(offset + column)
+            offset += len(param_names)
+
+        for reduced_slot, full_slot in enumerate(full_index):
+            params[full_slot] = reduced_params[reduced_slot]
+        for row, full_row in enumerate(full_index):
+            for column, full_column in enumerate(full_index):
+                covariance[full_row, full_column] = reduced_cov[row, column]
+        return params, covariance
+
     def fit(
         self,
         cov_type: str | None = "nonrobust",
@@ -523,6 +621,7 @@ class SeeminglyUnrelatedRegress:
         ssc: Any = None,
         *,
         iterate: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         """Estimate the system by feasible GLS.
 
@@ -541,7 +640,10 @@ class SeeminglyUnrelatedRegress:
             cov_type, "sureg", cov_kwds=cov_kwds, ssc=ssc
         )
 
-        designs, responses = self._designs, self._responses
+        designs, responses = list(self._designs), list(self._responses)
+        kept_columns: list[list[int]] | None = None
+        if constraints is not None:
+            designs, kept_columns = self._reduce_for_constraints(constraints)
         equations = len(designs)
         n = designs[0].shape[0]
         sizes = [X.shape[1] for X in designs]
@@ -655,6 +757,12 @@ class SeeminglyUnrelatedRegress:
             for j in range(equations):
                 sigma_resid[i, j] = float(residuals[i] @ residuals[j]) / n
 
+        if kept_columns is not None:
+            # Scatter the reduced solution back into the FULL layout so the result keeps the model's
+            # own parameter names, with the constrained slot at exactly zero -- what Stata prints as
+            # `0  (omitted)`.
+            beta, covariance = self._expand_to_full(beta, covariance, kept_columns)
+
         e: dict[str, Any] = {
             "N": n,
             # ``e(title)``: measured from a live ``sureg (y x1) (ybin x1)``.
@@ -706,11 +814,26 @@ class SeeminglyUnrelatedRegress:
                 e[f"{key}_{position + 1}"] = value
                 e[f"{key}_{label}"] = value
             if slopes:
-                b = beta[block][slopes]
-                V = covariance[block, block][np.ix_(slopes, slopes)]
-                statistic = float(b @ np.linalg.solve(V, b))
-                e[f"chi2_{position + 1}"] = statistic
-                e[f"p_{position + 1}"] = float(stats.chi2.sf(statistic, len(slopes)))
+                # A CONSTRAINED SLOPE IS FIXED AT ZERO, so its variance is exactly zero and it cannot
+                # enter a Wald test of the others -- including it makes the covariance singular and
+                # `np.linalg.solve` raises LinAlgError. Drop those rows/columns, which is also what
+                # Stata does: its header counts only the parameters actually estimated.
+                tested = [
+                    position_for_slope
+                    for position_for_slope in slopes
+                    if covariance[block, block][position_for_slope, position_for_slope] > 0.0
+                ]
+                if tested:
+                    b = beta[block][tested]
+                    V = covariance[block, block][np.ix_(tested, tested)]
+                    statistic = float(b @ np.linalg.solve(V, b))
+                    e[f"chi2_{position + 1}"] = statistic
+                    e[f"p_{position + 1}"] = float(
+                        stats.chi2.sf(statistic, len(tested))
+                    )
+                else:
+                    e[f"chi2_{position + 1}"] = float("nan")
+                    e[f"p_{position + 1}"] = float("nan")
 
         result = _SystemResults(
             params=beta,

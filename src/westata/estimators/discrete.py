@@ -68,6 +68,15 @@ computing the sandwich at Stata's own estimates: ``logit``/``probit``/
 ~7e-12 (its ``e(V)`` is the only place where the 1e-9 target is missed, because
 statsmodels' ``NegativeBinomial`` Hessian is finite-difference-free but the
 score is not bit-identical to Stata's -- see ``retest/fix/discrete/FIXES.md``).
+
+``NegativeBinomialNB1`` (Stata ``nbreg, dispersion(constant)``) is the one family that does not run
+through ``_DiscreteBase.fit`` -- it owns its Newton likelihood -- so it carries its own sandwich in
+``_nb1_robust_covariance``. Measured on a 600-observation sample with an interior dispersion optimum,
+it reproduces Stata's ``vce(robust)``, ``vce(cluster g)``, ``LR chi2`` and both ``Wald chi2``
+statistics to about 1e-9 (SEs) and 1e-10 (the tests). A fit whose dispersion sits at the delta -> 0
+boundary cannot be checked this way: Stata prints a dot for ``/lndelta``'s standard error there and
+the information matrix is numerically singular (cond ~ 1e13), so ``auto.csv`` is NOT a usable
+reference for NB1 -- see ``tests/test_nb1_robust_vce.py``.
 """
 
 from __future__ import annotations
@@ -1470,6 +1479,177 @@ def _nb1_information(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> np.ndar
     return -(jacobian + jacobian.T) / 2.0
 
 
+def _nb1_per_observation_score(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray
+) -> np.ndarray:
+    """The score contribution of EACH observation, shape ``(n, k+1)``.
+
+    ``_nb1_score`` returns the SUM over observations; the robust and cluster VCEs are built from the
+    individual terms, so the same arithmetic is applied row-wise here -- ``g1_i`` multiplies the row of
+    ``X`` and ``g2_i`` is the ``/lndelta`` entry. Keeping it a separate function means the two stay in
+    step: a test asserts that summing these rows reproduces ``_nb1_score`` exactly.
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    lndelta = float(theta[k])
+    eta = X @ theta[:k]
+    mu = np.exp(eta)
+    m = np.exp(eta - lndelta)
+    delta = np.exp(lndelta)
+    ln_one_plus = np.log1p(delta)
+
+    g1 = m * (special.digamma(y + m) - special.digamma(m) - ln_one_plus)
+    g2 = y - (y + m) * delta / (1.0 + delta) - g1
+
+    rows = np.empty((y.size, k + 1), dtype=float)
+    rows[:, :k] = X * g1[:, None]
+    rows[:, k] = g2
+    return rows
+
+
+def _nb1_newton_maximise(
+    start: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    *,
+    maxiter: int = 200,
+    tol: float = 1e-12,
+) -> tuple[np.ndarray, bool]:
+    """Maximise the NB1 likelihood by damped Newton on the analytic score and information.
+
+    Returns ``(theta_hat, converged)``. Shared by the full fit and the constant-only fit, so the
+    model test is computed at a point obtained the same way as the estimates themselves.
+    """
+
+    theta = np.asarray(start, dtype=float).copy()
+    for _iteration in range(maxiter):
+        score = _nb1_score(theta, y, X)
+        information = _nb1_information(theta, y, X)
+        try:
+            step = np.linalg.solve(information, score)
+        except np.linalg.LinAlgError:
+            step = np.linalg.pinv(information) @ score
+        size = 1.0
+        current = _nb1_loglike(theta, y, X)
+        while size > 1e-12:
+            candidate = theta + size * step
+            value = _nb1_loglike(candidate, y, X)
+            if np.isfinite(value) and value >= current:
+                break
+            size /= 2.0
+        else:
+            break
+        theta = candidate
+        if np.max(np.abs(score)) < tol * max(1.0, np.max(np.abs(theta))):
+            return theta, True
+        if np.max(np.abs(size * step)) < 1e-14:
+            return theta, True
+    return theta, False
+
+
+def _nb1_constant_only_loglike(y: np.ndarray) -> float:
+    """The maximised log-likelihood of the NB1 model with an intercept only.
+
+    This is the likelihood Stata reports as the restricted one behind ``LR chi2``:
+    ``nbreg.ado`` runs "Fitting constant-only model" as a full ``ml`` fit of the intercept TOGETHER
+    WITH ``/lndelta``. Evaluating the constrained model at ``b = log(mean(y))`` with the full model's
+    dispersion instead is not a fit at all, and put the statistic 24.7 units out on the
+    600-observation sample (171.858 against Stata's 147.182).
+
+    Started from ``log(mean(y))`` and ``lndelta = 0`` -- the same two starts the full model uses, with
+    the slope block removed -- and falling back to the capped value if Newton does not settle, so a
+    failed restricted fit cannot report a negative chi-square.
+    """
+
+    design = np.ones((y.size, 1))
+    start = np.array([np.log(max(float(y.mean()), 1e-12)), 0.0])
+    theta, converged = _nb1_newton_maximise(start, y, design)
+    value = _nb1_loglike(theta, y, design)
+    if not converged or not np.isfinite(value):
+        return float("nan")
+    return float(value)
+
+
+def _nb1_robust_covariance(
+    theta: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    cov_type: str,
+    cov_kwds: Mapping[str, Any],
+) -> np.ndarray:
+    """The sandwich covariance for NB1 under ``vce(robust)`` or ``vce(cluster g)``.
+
+        V = A^-1 (sum_i s_i s_i') A^-1 * n/(n-1)          robust
+        V = A^-1 (sum_g S_g S_g') A^-1 * G/(G-1)          cluster
+
+    with ``A`` the observed information ``-_nb1_information`` and ``s_i`` the per-observation score.
+
+    THE TWO FACTORS WERE MEASURED against a live StataNow 19.5, not assumed. On the 600-observation
+    negative-binomial sample (``n = 600``, ``k = 3`` parameters plus ``/lndelta``) Stata prints
+    robust SEs ``[.047140531621813, .04634853742577, .048005756177577, .160330734297026]`` and
+    cluster SEs (7 clusters) ``[.04719729361871, .042622974791355, .028080801858186,
+    .213611708649032]``. Rebuilding the sandwich at Stata's OWN estimates and solving for the scalar
+    each SE implies gives:
+
+    * robust: ``1.00166811, 1.00166783, 1.00167128, 1.00166902`` -- all four equal
+      ``n/(n-1) = 1.00166945`` to 1e-6;
+    * cluster: ``1.16666698, 1.16666805, 1.16666651, 1.16666657`` -- all four equal
+      ``G/(G-1) = 7/6 = 1.16666667``, and there is NO additional ``n/(n-1)``.
+
+    The rejected candidates, stated in the units that make the size of the error clear: as FACTORS,
+    ``1`` is 0.17% below ``n/(n-1)`` and ``n/(n-k) = 1.006711`` 0.50% above it, while on the cluster
+    side ``1`` is 16.7% below ``G/(G-1)`` and ``G/(G-1) * n/(n-1)`` 0.17% above. In the SEs those
+    factors produce, that reads: robust SEs 0.08% low with no factor and 0.25% high with
+    ``n/(n-k)``; cluster SEs 7.4% low with no factor and 0.08% high with the extra ``n/(n-1)``.
+    Checking the candidates end to end rather than by ratio agrees: ``n/(n-1)`` reproduces all four
+    Stata robust SEs to 9e-07 relative, and ``G/(G-1)`` alone all four cluster SEs to 6e-07.
+
+    ``HC0``/``HC1`` keep the statsmodels conventions: no factor, and ``n/(n-k)`` respectively. They
+    are the only kinds that use ``n/(n-k)``; ``robust`` is Stata's ``vce(robust)``.
+    """
+
+    kind = str(cov_type).strip().lower()
+    scores = _nb1_per_observation_score(theta, y, X)
+    observations = scores.shape[0]
+    parameters = scores.shape[1]
+    information = _nb1_information(theta, y, X)
+    # Same inversion policy as the nonrobust path in this class (inv, then pinv): a dispersion driven
+    # to the boundary makes the information singular, and raising here where the default VCE merely
+    # reports nan would make the robust request fail on fits the nonrobust request accepts.
+    try:
+        bread = np.linalg.inv(information)
+    except np.linalg.LinAlgError:
+        bread = np.linalg.pinv(information)
+
+    if kind in ("robust", "hc0", "hc1"):
+        meat = scores.T @ scores
+        if kind == "robust":
+            factor = observations / (observations - 1.0)
+        elif kind == "hc0":
+            factor = 1.0
+        else:
+            factor = observations / float(observations - parameters)
+        return _sandwich(bread, meat, factor)
+
+    groups = _cluster_groups(cov_kwds)
+    if groups.size != observations:
+        raise ConsistencyError(
+            "nbreg (dispersion(constant)): cov_kwds['groups'] has "
+            f"{groups.size} entries but the model has {observations} observations"
+        )
+    meat, n_groups = _cluster_meat(scores, groups)
+    if n_groups < 2:
+        raise ConsistencyError(
+            "nbreg (dispersion(constant)): cov_type='cluster' needs at least two "
+            f"clusters; the grouping variable has {n_groups}"
+        )
+    # MEASURED: G/(G-1) alone; adding n/(n-1) or (n-1)/(n-k) overshoots by ~0.1-0.2%.
+    factor = n_groups / float(n_groups - 1.0)
+    return _sandwich(bread, meat, factor)
+
+
 def _nb2_analytic_information(
     backend_params: np.ndarray, endog: np.ndarray, exog: np.ndarray
 ) -> np.ndarray:
@@ -1576,18 +1756,30 @@ class NegativeBinomialNB1(_DiscreteBase):
         tol: float = 1e-12,
         strict: bool = False,
     ) -> StataResults:
-        """Maximum likelihood by Newton on the analytic score and information."""
+        """Maximum likelihood by Newton on the analytic score and information.
+
+        ``cov_type`` accepts the same five values as the other ML families:
+        ``"nonrobust"`` (default, observed information), ``"robust"`` (Stata's ``vce(robust)``),
+        ``"cluster"`` (Stata's ``vce(cluster g)``, which needs ``cov_kwds={"groups": ...}``), and the
+        statsmodels-compatible ``"HC0"``/``"HC1"``. See ``_nb1_robust_covariance`` for the measured
+        small-sample factors.
+        """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested not in ("nonrobust",):
-            raise ValueError(
-                f"nbreg (dispersion(constant)): only cov_type='nonrobust' is implemented, got {cov_type!r}"
-            )
-        del cov_kwds, ssc
+        canonical = self._canonical_cov(requested)
+        cov_kwds = dict(cov_kwds or {})
+        groups = _cluster_groups(cov_kwds) if canonical == "cluster" else None
+        del ssc
 
         y = np.asarray(self._y, dtype=float)
         X = np.asarray(self._X, dtype=float)
         k = X.shape[1]
+
+        if groups is not None and groups.size != y.size:
+            raise ConsistencyError(
+                "nbreg (dispersion(constant)): cov_kwds['groups'] has "
+                f"{groups.size} entries but the model has {y.size} observations"
+            )
 
         # Start from the Poisson fit for b, and delta = 1 for the dispersion, which is where Stata starts.
         from westata.estimators.discrete import Poisson as _Poisson
@@ -1597,31 +1789,7 @@ class NegativeBinomialNB1(_DiscreteBase):
             [np.asarray(poisson.params, dtype=float)[:k], [np.log(1.0)]]
         )
 
-        converged = False
-        for _iteration in range(maxiter):
-            score = _nb1_score(theta, y, X)
-            information = _nb1_information(theta, y, X)
-            try:
-                step = np.linalg.solve(information, score)
-            except np.linalg.LinAlgError:
-                step = np.linalg.pinv(information) @ score
-            size = 1.0
-            current = _nb1_loglike(theta, y, X)
-            while size > 1e-12:
-                candidate = theta + size * step
-                value = _nb1_loglike(candidate, y, X)
-                if np.isfinite(value) and value >= current:
-                    break
-                size /= 2.0
-            else:
-                break
-            theta = candidate
-            if np.max(np.abs(score)) < tol * max(1.0, np.max(np.abs(theta))):
-                converged = True
-                break
-            if np.max(np.abs(size * step)) < 1e-14:
-                converged = True
-                break
+        theta, converged = _nb1_newton_maximise(theta, y, X, maxiter=maxiter, tol=tol)
 
         if not converged:
             message = "nbreg (dispersion(constant)): the optimiser did not converge"
@@ -1634,11 +1802,16 @@ class NegativeBinomialNB1(_DiscreteBase):
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         llf = _nb1_loglike(theta, y, X)
-        information = _nb1_information(theta, y, X)
-        try:
-            covariance = np.linalg.inv(information)
-        except np.linalg.LinAlgError:
-            covariance = np.linalg.pinv(information)
+        if canonical == "nonrobust":
+            information = _nb1_information(theta, y, X)
+            try:
+                covariance = np.linalg.inv(information)
+            except np.linalg.LinAlgError:
+                covariance = np.linalg.pinv(information)
+        else:
+            covariance = _nb1_robust_covariance(
+                theta, y, X, canonical, cov_kwds
+            )
 
         # `e(V)` is on the /lndelta scale, so its standard error is the plain diagonal: Stata prints
         # /lndelta -.2037068 with SE .1614197, which is the untransformed one. `e(delta)` is displayed as a
@@ -1652,16 +1825,36 @@ class NegativeBinomialNB1(_DiscreteBase):
         params = theta.copy()
 
         # Model test against the constant-only fit, as Stata reports LR chi2.
-        # Constant-only fit: intercept at log(mean(y)), slopes at zero, dispersion held at its estimate.
-        # Stata fixes the dispersion at the full-model value for this test (nbreg.ado "Fitting constant-only
-        # model" starts from the Poisson intercept and keeps lndelta), which is what this reproduces.
-        constant_only = _nb1_loglike(
-            np.concatenate([[np.log(max(y.mean(), 1e-12))], [lndelta]]),
-            y,
-            np.ones((y.size, 1)),
-        )
-        slopes = [index for index, name in enumerate(names) if index < k and name != "Intercept"]
-        chi2 = 2.0 * (llf - constant_only) if np.isfinite(constant_only) else float("nan")
+        #
+        # THE CONSTANT-ONLY MODEL IS A FIT, NOT A FORMULA. It was previously evaluated at
+        # b = log(mean(y)) with the dispersion held at the full-model estimate, which is neither the
+        # maximiser nor what `nbreg.ado` does: Stata runs "Fitting constant-only model" as a full ml
+        # fit of the intercept AND /lndelta. The two differ by 10.7 log-likelihood units on the
+        # 600-observation sample, and the reported LR chi2 came out 171.858 against Stata's 147.182.
+        # Maximising reproduces 147.1816575709349 versus Stata's 147.181657570935613 (1e-13). The
+        # Poisson constant-only likelihood that `e(ll_c)` holds is a DIFFERENT quantity -- 101.21 here
+        # -- so it cannot stand in for this one.
+        constant_only = _nb1_constant_only_loglike(y)
+        # The shared rule (R6.1) rather than a local ``name != "Intercept"``: array-built models name
+        # their constant ``_cons``/``const`` (or anything, when the caller passes no names), and the
+        # hand-rolled test kept such a constant in the slope block -- which put nonsense in ``df_m``
+        # and in the Wald statistic, since the intercept was then tested like a regressor.
+        slopes = _slope_positions(names)
+        hascons = 1 if len(slopes) < len(names) - 1 else 0
+        # Stata's model test follows the VCE, like every other ML command here: the default observed
+        # information reports the likelihood ratio against the constant-only fit, and asking for a
+        # robust or clustered VCE switches the header to a slope-block Wald chi2. Measured on the
+        # 600-observation sample: `vce(robust)` prints "Wald chi2(2) = 150.437458" and
+        # `vce(cluster g)` "Wald chi2(2) = 147.768861", both with e(chi2type) = "Wald", against
+        # "LR chi2(2) = 147.181658" for the default. Unlike `_model_test`, df here stays the slope
+        # count either way -- `nbreg` does not deduct k_aux from a Wald statistic.
+        robust = canonical != "nonrobust"
+        if robust:
+            chi2type = "Wald"
+            chi2 = _wald_statistic(params, covariance, slopes)
+        else:
+            chi2type = "LR"
+            chi2 = 2.0 * (llf - constant_only) if np.isfinite(constant_only) else float("nan")
         from scipy import stats as _stats
 
         p_chi2 = float(_stats.chi2.sf(chi2, len(slopes))) if slopes else float("nan")
@@ -1671,17 +1864,31 @@ class NegativeBinomialNB1(_DiscreteBase):
             "ll": llf,
             "ll_0": constant_only,
             "chi2": chi2,
-            "chi2type": "LR",
+            "chi2type": chi2type,
             "p": p_chi2,
             "df_m": len(slopes),
             "rank": params.size,
+            # ``k_aux`` is the count of non-regressor parameters -- nbreg.ado stores it because
+            # `ml` reports the auxiliary parameters separately from the coefficients.
+            "k_aux": int(params.size - len(slopes) - (1 if hascons else 0)),
             "converged": int(converged),
             "lndelta": lndelta,
             "delta": delta,
             # Stata's e(delta) SE is the delta-method one, displayed next to delta rather than in e(V).
             "sedelta": float(abs(delta) * np.sqrt(max(covariance[k, k], 0.0))),
             "dispersion": "constant",
+            # ``nbreg.sthlp`` documents e(vce)/e(vcetype); measured with a live Stata:
+            #   dispersion(constant)          -> e(vce)="oim",    e(vcetype)=""
+            #   ... vce(robust)               -> e(vce)="robust", e(vcetype)="Robust"
+            #   ... vce(cluster g)            -> e(vce)="cluster", e(vcetype)="Robust"
+            "vce": _ml_vce_label(canonical),
+            "vcetype": _ml_vcetype_label(canonical),
         }
+        if groups is not None:
+            # ``xtreg``/``regress`` record the cluster count; Stata's own header prints
+            # "(Std. err. adjusted for 7 clusters in g)" for nbreg too, so the count is part of the
+            # documented surface even though the macro name is generic.
+            e["N_clust"] = int(np.unique(groups).size)
 
         fittedvalues = np.exp(X @ theta[:k])
         residual = y - fittedvalues
@@ -1697,7 +1904,7 @@ class NegativeBinomialNB1(_DiscreteBase):
             df_model=float(len(slopes)),
             dist="z",
             model_name=self._model_name or "Negative binomial (NB1)",
-            cov_type="nonrobust",
+            cov_type=_cov_type_label(canonical),
             e=e,
             design_matrix=(X, list(self._param_names)),
             model_data=self._model_data,

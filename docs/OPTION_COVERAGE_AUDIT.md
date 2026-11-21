@@ -1132,7 +1132,47 @@ cluster  V = A^-1 (sum_g S_g S_g')   A^-1 * G/(G-1)
 
 **测试**：`tests/test_tobit_vce.py`（11 项），含「三种 VCE 必须互不相同」一条，否则说明分支没生效。
 
-### 13.3 尚未开始
+### 13.3 `offset()` / `exposure()`（离散/计数族）
+
+**范围**：`_DiscreteBase.from_formula` 覆盖 `Logit`、`Probit`、`Poisson`、`NegativeBinomial`、
+`OrderedLogit`、`OrderedProbit`、`ZeroInflatedPoisson`、`ZeroInflatedNegativeBinomial` 等整族。
+
+**用法**：
+
+```python
+ws.Poisson.from_formula("rep78 ~ price + mpg", frame, exposure="expo")
+ws.Poisson.from_formula("rep78 ~ price + mpg", frame, offset="offv")
+```
+
+`exposure(e)` 把 `ln(e)` 作为固定项放入线性预测式，`offset(o)` 直接放入 `o`；两者都是
+statsmodels 的同名参数，因此这是接线而非新统计量。**输入可以是列名或数组**，列名会在
+`build_design` 保留的那些行上解析。
+
+**实测证据**（`auto.dta` 69 行，`poisson rep78 price mpg`）：
+
+| 选项 | 系数 | Stata | westata |
+|---|---|---|---|
+| `offset(offv)` | price | `.0000177` | `1.770e-05` |
+| `offset(offv)` | mpg | `.0097629` | `.0097629` |
+| `offset(offv)` | _cons | `.8884564` | `.8884564` |
+| `exposure(expo)` | mpg | `-.002443` | `-.00244295` |
+| `exposure(expo)` | _cons | `.9628673` | `.96286731` |
+
+`exposure` 的 price 在 Stata 中只打印 3 位有效数字（`.0000153`），westata 为 `1.5345e-05`，
+落在该区间内。
+
+**校验**：`exposure` 必须严格为正（它进入对数）；`offset` 允许任意有限值；两者同时给出会报错
+（Stata 文档说明二者互斥）；长度不符、含非有限值都会报错。有测试断言**三种拟合（无选项、offset、
+exposure）的系数互不相同**，否则说明选项被忽略。
+
+**实现要点**：选项值通过 `from_formula` 在**构造之后**赋到模型属性上，而不是新增构造参数——
+`_Ordered`、`_ZeroInflatedBase` 等子类各有自己的 `__init__` 且只转发已知参数，逐个子类加参数会
+一个个失败（本轮实际错了三次才改用这个写法）。`fweight` 行展开时，逐观测向量也按同一索引重复，
+否则会把曝光量配到错误的观测上。
+
+**测试**：`tests/test_offset_exposure.py`（10 项）。
+
+### 13.4 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

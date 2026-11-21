@@ -124,6 +124,49 @@ def _cov_type_label(canonical: str) -> str:
     return _COV_TYPE_LABELS.get(str(canonical).strip().lower(), canonical)
 
 
+
+def _check_offset_like(values: Any, observations: int, label: str) -> "np.ndarray | None":
+    """Validate an ``exposure``/``offset`` vector.
+
+    An exposure must be strictly positive because it enters the predictor inside a logarithm; an
+    offset may take any finite value. Checked differently rather than sharing one loose test.
+    """
+
+    if values is None:
+        return None
+    array = np.asarray(values, dtype=float).reshape(-1)
+    if array.size != observations:
+        raise ConsistencyError(
+            f"{label} has {array.size} entries but the model has {observations} observations"
+        )
+    if not np.all(np.isfinite(array)):
+        raise ConsistencyError(f"{label} contains non-finite values")
+    if label == "exposure" and np.any(array <= 0.0):
+        raise ConsistencyError(
+            "exposure must be strictly positive: it enters the linear predictor as ln(exposure)"
+        )
+    return array
+
+
+def _resolve_offset_like(
+    value: Any, data: Any, kept_index: Any, label: str
+) -> "np.ndarray | None":
+    """A column name or array -> the vector for the ESTIMATION rows."""
+
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value not in data.columns:
+            raise ConsistencyError(
+                f"{label}: column {value!r} is not in the data; available: {list(data.columns)}"
+            )
+        return np.asarray(data.loc[kept_index, value], dtype=float)
+    array = np.asarray(value, dtype=float).reshape(-1)
+    if array.size == len(data):
+        return array[np.asarray(kept_index)]
+    return array
+
+
 # --------------------------------------------------------------- VCE helpers
 def _cluster_groups(cov_kwds: Mapping[str, Any]) -> np.ndarray:
     """Pull the cluster id out of ``cov_kwds`` or explain how to pass it."""
@@ -460,6 +503,8 @@ class _DiscreteBase:
         *,
         param_names: list[str] | None = None,
         freq_weights: Any = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
         X = np.asarray(exog, dtype=float)
@@ -477,6 +522,17 @@ class _DiscreteBase:
                 f"{X.shape[1]} columns"
             )
         #: Estimation-sample covariates, retained for margins(over=...).
+        # Stata's `exposure(varname)` / `offset(varname)`. An exposure contributes
+        # ln(exposure) to the linear predictor, which is statsmodels' `exposure=` argument.
+        # These stay as ATTRIBUTES rather than constructor-only state so a subclass with its own
+        # `__init__` still supports them: `from_formula` sets them after construction.
+        self._exposure = _check_offset_like(exposure, self._y.size, "exposure")
+        self._offset = _check_offset_like(offset, self._y.size, "offset")
+        if self._exposure is not None and self._offset is not None:
+            raise ConsistencyError(
+                f"{self._stata_command}: exposure() and offset() are alternatives in Stata "
+                "and cannot be given together"
+            )
         self._model_data: pd.DataFrame | None = None
         #: Frequency weights, or None. Stata's fweight for these commands means each observation counts
         #: that many times -- which is the one place in this package where fweight IS replication. Note
@@ -526,6 +582,8 @@ class _DiscreteBase:
         *,
         subset: Any = None,
         freq_weights: str | None = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> "_DiscreteT":
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -571,10 +629,23 @@ class _DiscreteBase:
                 raise ConsistencyError(
                     f"{cls._stata_command}: frequency weights must be non-negative"
                 )
+        # `exposure`/`offset` are column NAMES (Stata's `varname`) or arrays; a name is resolved on
+        # the rows the design kept, so a dropped row cannot shift it.
+        _exposure = _resolve_offset_like(exposure, data, kept_index, "exposure")
+        _offset = _resolve_offset_like(offset, data, kept_index, "offset")
         if weights is None:
             model = cls(y, X, param_names=names)
         else:
             model = cls(y, X, param_names=names, freq_weights=weights)
+        # Assigned AFTER construction so a subclass with its own `__init__` needs no new parameter.
+        # Every estimator shares this from_formula, so the option reaches all of them at once.
+        model._exposure = _check_offset_like(_exposure, model._y.size, "exposure")
+        model._offset = _check_offset_like(_offset, model._y.size, "offset")
+        if model._exposure is not None and model._offset is not None:
+            raise ConsistencyError(
+                f"{cls._stata_command}: exposure() and offset() are alternatives in Stata "
+                "and cannot be given together"
+            )
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,
@@ -602,15 +673,26 @@ class _DiscreteBase:
         an UNWEIGHTED estimate under a weighted invocation, with no error to reveal it.
         """
 
+        extra: dict[str, Any] = {}
+        exposure_vector = getattr(self, "_exposure", None)
+        offset_vector = getattr(self, "_offset", None)
+        if exposure_vector is not None:
+            extra["exposure"] = exposure_vector
+        if offset_vector is not None:
+            extra["offset"] = offset_vector
+
         if self._freq_weights is None:
-            return factory(self._y, self._X)
+            return factory(self._y, self._X, **extra)
         counts = np.rint(self._freq_weights).astype(int)
         if np.any(counts < 0):
             raise ConsistencyError(
                 f"{self._stata_command}: frequency weights must be non-negative"
             )
         rows = np.repeat(np.arange(self._y.size), counts)
-        return factory(self._y[rows], self._X[rows])
+        # The per-row vectors MUST be repeated too; leaving them full length would pair the wrong
+        # exposure with each expanded observation.
+        repeated = {key: value[rows] for key, value in extra.items()}
+        return factory(self._y[rows], self._X[rows], **repeated)
 
     def _extra_param_names(self, count: int) -> list[str]:
         """Names for backend parameters beyond the regressors.
@@ -2030,8 +2112,12 @@ class _Ordered(_DiscreteBase):
         *,
         param_names: list[str] | None = None,
         freq_weights: Any = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> None:
-        super().__init__(endog, exog, param_names=param_names, freq_weights=freq_weights)
+        super().__init__(
+            endog, exog, param_names=param_names, freq_weights=freq_weights
+        )
         self._codes, self._categories = _category_codes(self._y)
         n_cuts = int(self._categories.size) - 1
         if n_cuts < 1:
@@ -2050,6 +2136,8 @@ class _Ordered(_DiscreteBase):
         *,
         subset: Any = None,
         freq_weights: str | None = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> "_DiscreteT":
         model = super().from_formula(
             formula, data, subset=subset, freq_weights=freq_weights

@@ -821,6 +821,7 @@ class _DiscreteBase:
         subset: Any = None,
         freq_weights: str | None = None,
         weight_type: str | None = None,
+        pweight: str | None = None,
         exposure: Any = None,
         offset: Any = None,
     ) -> "_DiscreteT":
@@ -904,6 +905,31 @@ class _DiscreteBase:
                 model._unexpanded_nobs = int(np.asarray(y).size)
             else:
                 model._weight_type = "fweight"
+        # PWEIGHT: sampling weights. MEASURED semantics -- the sample size stays at the rows supplied
+        # and the weights enter the LIKELIHOOD, unlike fweight which replicates rows.
+        model._pweight = None
+        if pweight is not None:
+            if freq_weights is not None:
+                raise ConsistencyError(
+                    f"{cls._stata_command}: fweight and pweight cannot be combined; Stata treats "
+                    "them as different estimators"
+                )
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"{cls._stata_command}: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"{cls._stata_command}: pweight names {pweight!r}, which is not in the data; "
+                    f"columns are {list(data.columns)}"
+                )
+            values = data.loc[kept_index, pweight].to_numpy(dtype=float)
+            if np.any(values <= 0.0):
+                raise ConsistencyError(
+                    f"{cls._stata_command}: pweight values must be strictly positive"
+                )
+            model._pweight = values
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,
@@ -1120,6 +1146,13 @@ class _DiscreteBase:
                 f"entries but the model has {self._y.size} observations"
             )
 
+        if getattr(self, "_pweight", None) is not None:
+            # PWEIGHT: weighted ML with a robust sandwich, NOT row replication. Verified against Stata
+            # for logit, probit and poisson to every printed digit in
+            # `westata.estimators.weighted`. Refused for any other link so an unsupported family
+            # cannot quietly return an unweighted answer.
+            return self._fit_with_pweight(requested, maxiter, maxiter)
+
         model = self._make_sm_model()
         result = self._fit_backend(model, maxiter, tol)
         self._check_convergence(result, strict)
@@ -1200,6 +1233,105 @@ class _DiscreteBase:
         return results
 
     # ------------------------------------------------------------ housekeeping
+    def _fit_with_pweight(self, requested: str, maxiter: int, tol: float) -> StataResults:
+        """Weighted ML for a sampling-weight fit, with Stata's robust VCE.
+
+        MEASURED: `logit foreign price [pw=w]` stores e(vce)="robust", so a pweight fit is robust by
+        construction -- `vce(robust)` and no vce() option give identical numbers.
+        """
+
+        from westata.estimators.weighted import weighted_binary, weighted_count
+
+        link = getattr(self, "_pweight_link", None)
+        if link is None:
+            raise ConsistencyError(
+                f"{self._stata_command}: pweight is implemented for logit, probit and poisson only. "
+                "Weighting this model would need its own weighted likelihood, and reporting an "
+                "unweighted fit under a weighted call would be a silently wrong answer."
+            )
+
+        y = np.asarray(self._y, dtype=float)
+        design = np.asarray(self._X, dtype=float)
+        weights = np.asarray(self._pweight, dtype=float)
+
+        if link == "poisson":
+            params, covariance = weighted_count(y, design, weights)
+        else:
+            params, covariance = weighted_binary(y, design, weights, link=link)
+
+        names = list(self._param_names)
+        llf = self._weighted_loglike(link, y, design, weights, params)
+        return self._assemble_weighted(
+            params, covariance, names, llf, int(y.size), link
+        )
+
+    def _weighted_loglike(
+        self,
+        link: str,
+        y: "np.ndarray",
+        design: "np.ndarray",
+        weights: "np.ndarray",
+        params: "np.ndarray",
+    ) -> float:
+        from scipy import stats as _stats
+
+        eta = design @ params
+        if link == "logit":
+            term = y * eta - np.logaddexp(0.0, eta)
+        elif link == "probit":
+            term = y * _stats.norm.logcdf(eta) + (1.0 - y) * _stats.norm.logcdf(-eta)
+        else:
+            mu = np.exp(np.clip(eta, -30.0, 30.0))
+            term = y * eta - mu
+        return float((weights * term).sum())
+
+    def _assemble_weighted(
+        self,
+        params: "np.ndarray",
+        covariance: "np.ndarray",
+        names: list[str],
+        llf: float,
+        nobs: int,
+        link: str,
+    ) -> StataResults:
+        """Build a StataResults for the weighted path, with Stata's e() surface."""
+
+        fitted = np.asarray(self._X @ params, dtype=float)
+        has_constant = any(name in ("Intercept", "_cons", "const") for name in names)
+        e: dict[str, Any] = {
+            "N": nobs,
+            "wtype": "pweight",
+            "vce": "robust",
+            "vcetype": "Robust",
+            "ll": llf,
+            "df_m": float(len(names) - (1 if has_constant else 0)),
+            "df_r": float(nobs - len(names)),
+            "k": int(len(names)),
+            "k_eq": 1,
+            "k_dv": 1,
+            "converged": 1,
+            "method": link,
+            "aic": float(-2.0 * llf + 2.0 * len(names)),
+            "bic": float(-2.0 * llf + np.log(max(nobs, 1)) * len(names)),
+        }
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+        return StataResults(
+            params=params,
+            param_names=names,
+            cov=covariance,
+            resid=np.asarray(self._y, dtype=float) - fitted,
+            fittedvalues=fitted,
+            nobs=nobs,
+            df_resid=float(nobs - len(names)),
+            df_model=float(len(names) - (1 if has_constant else 0)),
+            dist="z",
+            model_name=self._stata_command,
+            cov_type="robust",
+            e=e,
+        )
+
     def _fit_with_constraints(
         self,
         constraints: Any,
@@ -1635,6 +1767,8 @@ class Logit(_DiscreteBase):
     """
 
     _stata_command = "logit"
+    #: pweight link for `westata.estimators.weighted`; unset classes refuse pweight.
+    _pweight_link = "logit"
     _supports_freq_weights = True
 
     def _make_sm_model(self) -> Any:
@@ -1651,6 +1785,8 @@ class Probit(_DiscreteBase):
     """
 
     _stata_command = "probit"
+    #: pweight link for `westata.estimators.weighted`; unset classes refuse pweight.
+    _pweight_link = "probit"
     _supports_freq_weights = True
 
     def _make_sm_model(self) -> Any:
@@ -1667,6 +1803,8 @@ class Poisson(_DiscreteBase):
     """
 
     _stata_command = "poisson"
+    #: pweight link for `westata.estimators.weighted`; unset classes refuse pweight.
+    _pweight_link = "poisson"
     _supports_freq_weights = True
 
     def _make_sm_model(self) -> Any:

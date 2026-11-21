@@ -240,6 +240,78 @@ class Tobit:
             score[k] += float(np.sum(-lam * z))
         return score
 
+    def _per_observation_score(self, theta: np.ndarray) -> np.ndarray:
+        """The score contribution of EACH observation, shape ``(n, k+1)``.
+
+        `_score` returns the SUM over observations; the robust and cluster VCEs need the individual
+        terms, so the same arithmetic is applied row-wise here. Keeping it separate means the two
+        stay in step: a test asserts that summing these rows reproduces `_score` exactly.
+        """
+
+        k = self._X.shape[1]
+        beta = np.asarray(theta[:k], dtype=float)
+        sigma = float(np.exp(theta[k]))
+        xb = self._X @ beta
+        left, right, uncensored = self._censoring()
+
+        rows = np.zeros((self._X.shape[0], k + 1), dtype=float)
+
+        if uncensored.any():
+            r = (self._y[uncensored] - xb[uncensored]) / sigma
+            rows[uncensored, :k] = self._X[uncensored] * (r / sigma)[:, None]
+            rows[uncensored, k] = r**2 - 1.0
+
+        for mask, sign, limit in ((left, 1.0, self._lower), (right, -1.0, self._upper)):
+            if limit is None or not mask.any():
+                continue
+            z = sign * (float(limit) - xb[mask]) / sigma
+            lam = np.exp(stats.norm.logpdf(z) - stats.norm.logcdf(z))
+            rows[mask, :k] = -(sign / sigma) * self._X[mask] * lam[:, None]
+            rows[mask, k] = -lam * z
+        return rows
+
+    def _robust_covariance(
+        self, theta: np.ndarray, cov_type: str, cov_kwds: dict[str, Any]
+    ) -> np.ndarray:
+        """The sandwich covariance for ``vce(robust)`` or ``vce(cluster g)``."""
+
+        k = self._X.shape[1]
+        beta = np.asarray(theta[:k], dtype=float)
+        scores = self._per_observation_score(theta)
+        information = -self._information(theta, k)
+        inverse = np.linalg.inv(information)
+        observations = scores.shape[0]
+
+        if cov_type.lower() in ("robust", "hc0", "hc1"):
+            meat = scores.T @ scores
+            # MEASURED: Stata's factor is n/(n-1), not the n/(n-k) a textbook sandwich would use.
+            factor = observations / (observations - 1.0)
+            return inverse @ meat @ inverse * factor
+
+        # Imported here rather than at module scope: discrete imports THIS module in places,
+        # so a top-level import would be circular.
+        from westata.estimators.discrete import _cluster_groups
+
+        groups = _cluster_groups(cov_kwds)
+        if groups is None:
+            raise ConsistencyError(
+                "tobit: cov_type='cluster' needs cov_kwds={'groups': ...}"
+            )
+        if groups.size != observations:
+            raise ConsistencyError(
+                f"tobit: cov_kwds['groups'] has {groups.size} entries but the model has "
+                f"{observations} observations"
+            )
+        meat = np.zeros_like(inverse)
+        labels = np.unique(groups)
+        for value in labels:
+            block = scores[groups == value].sum(axis=0)
+            meat += np.outer(block, block)
+        count = len(labels)
+        # MEASURED: cluster takes G/(G-1) and NO n/(n-k); adding the latter overshot by 2.1%.
+        factor = count / (count - 1.0) if count > 1 else 1.0
+        return inverse @ meat @ inverse * factor
+
     # ------------------------------------------------------------------ fit
     def fit(
         self,
@@ -255,9 +327,9 @@ class Tobit:
         """Maximise the censored likelihood and return a Stata-style result."""
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() != "nonrobust":
+        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster"):
             raise ValueError(
-                f"tobit: only cov_type='nonrobust' is implemented; got "
+                "tobit: cov_type must be 'nonrobust', 'robust' or 'cluster'; got "
                 f"{cov_type!r}"
             )
 
@@ -351,7 +423,12 @@ class Tobit:
 
         # ``_observed_information`` returns the covariance of ``[beta, ln sigma]``
         # because that is the parameterisation the likelihood is written in.
-        cov = self._observed_information(theta, k)
+        if requested.lower() in ("robust", "hc0", "hc1", "cluster"):
+            # The sandwich is built on the SAME ``[beta, ln sigma]`` scale so the Jacobian applied
+            # just below stays valid for every cov_type.
+            cov = self._robust_covariance(theta, requested, dict(cov_kwds or {}))
+        else:
+            cov = self._observed_information(theta, k)
         # Reported scale is ``sigma``; ``d sigma / d ln sigma = sigma``, so the
         # last row and column carry that Jacobian.  Without it the printed
         # ``se(/sigma)`` is the standard error of ``ln sigma`` -- smaller by

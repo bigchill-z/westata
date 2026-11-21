@@ -1099,7 +1099,40 @@
 
 **测试**：`tests/test_level_option_coverage.py`（12 项）。
 
-### 13.2 尚未开始
+### 13.2 `tobit` 的 `vce(robust)` / `vce(cluster)`
+
+**范围**：`Tobit`。「`vce(robust/cluster)` 完全缺失」那一条中的 `truncreg`、`intreg`、`heckman`、
+`etregress`、`frontier`、`nl`、`mlogit`、`NegativeBinomialNB1`、`xtivreg` **仍旧缺失**。
+
+**公式**（推导得到，非照抄教材）：
+
+```
+robust   V = A^-1 (sum_i s_i s_i')   A^-1 * n/(n-1)
+cluster  V = A^-1 (sum_g S_g S_g')   A^-1 * G/(G-1)
+```
+
+`A` 为最优点处的 `-Hessian`，`s_i` 为逐观测解析得分。为此新增
+`Tobit._per_observation_score()`，并有测试断言**逐行求和等于原有 `_score`**，防止两者漂移。
+
+**两个小样本因子都是实测出来的，教材写法在两者上都不对**：
+
+- 不加因子时 robust 为 `93.845267`，Stata 是 `94.48586`；比值 `1.00682606` 对应
+  `sqrt(n/(n-1)) = 1.00682602`，**不是** sandwich 常用的 `n/(n-k)`；
+- cluster 只用 `G/(G-1)` 即完全匹配；再加 `n/(n-k)` 会偏大 2.1%。
+
+**实测证据**（`auto.dta`，`tobit price mpg weight, ll(0)`，5 个聚类）：
+
+| VCE | 系数 | Stata | westata |
+|---|---|---|---|
+| nonrobust | mpg | `84.39156` | `84.391564` |
+| robust | mpg | `94.48586` | `94.485856` |
+| robust | weight | `.7671077` | `.767108` |
+| cluster | mpg | `86.72808` | `86.728081` |
+| cluster | weight | `.501474` | `.501474` |
+
+**测试**：`tests/test_tobit_vce.py`（11 项），含「三种 VCE 必须互不相同」一条，否则说明分支没生效。
+
+### 13.3 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

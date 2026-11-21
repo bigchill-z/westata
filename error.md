@@ -1528,3 +1528,53 @@ westata: Sample: 1980 thru 2013                      Number of obs = 33
 2. 原型放到仓库外验证，避免制造 `tmp_*` 之类未跟踪文件与别人的 `git status` 混淆。
 3. 等的时候把 Stata 参照值和修复方案准备好，一释放就能一次落地——本次等待约 40 分钟，
    落地只用了几分钟。
+
+## 36. 在「有子类覆盖 __init__」的继承链上新增构造参数，是脆弱做法
+
+**日期**：2026-11-21（实现 `poisson, exposure()/offset()` 时）
+
+**现象**：给 `_DiscreteBase.__init__` 新增 `exposure=`/`offset=` 参数后，逐个报错、修好又坏：
+
+```
+TypeError: _Ordered.__init__() got an unexpected keyword argument 'exposure'
+TypeError: _ZeroInflatedBase.__init__() got an unexpected keyword argument 'exposure'
+```
+
+每次给一个子类补上参数，下一个子类又冒出来。**连续失败 3 次**，中途还把文件改成语法错误，
+只能用 `git checkout` 还原。
+
+**根因**：`from_formula` 里 `cls(y, X, ..., exposure=..., offset=...)` 会把关键字传给**每个**
+子类的 `__init__`。而这些子类（`_Ordered`、`_ZeroInflatedBase`、`MultinomialLogit` 等）各自
+覆盖了 `__init__`，只转发它们自己知道的参数。基类加参数 ≠ 子类接受参数。
+
+**正确做法**：不要给构造链加参数。改为**构造之后赋属性**：
+
+```python
+model = cls(y, X, param_names=names)      # 签名一个都不改
+model._exposure = _check_offset_like(_exposure, model._y.size, "exposure")
+model._offset = _check_offset_like(_offset, model._y.size, "offset")
+```
+
+子类什么都没做就自动获得支持，因为它们共享同一个 `from_formula`。读取方用
+`getattr(self, "_exposure", None)`，这样即使某个子类的 `__init__` 没走到赋值也不会 `AttributeError`。
+
+**判断规则**：
+
+- 要加的选项**由共享入口（`from_formula`/工厂）决定，而不是建模语义的一部分** → 用属性，别加参数。
+- 该选项**确实属于模型定义**（如 `lag`、`distribution`）→ 才加构造参数，并**一次性排查所有覆盖
+  `__init__` 的子类**，用 `grep` 列出它们再动手。
+
+**检查方法**（本次事后总结，下次先跑）：
+
+```python
+# 列出所有覆盖 __init__ 的子类，加参数前必须全部覆盖
+for name, cls in vars(module).items():
+    if isinstance(cls, type) and "__init__" in cls.__dict__:
+        print(name, inspect.signature(cls.__init__))
+```
+
+**教训**：同一个错误连犯三次，说明方向错了，不该继续修个案。第 4 次改换方案才对——这与
+error.md #35「三次修不好就停下来重构」是同一条原则。
+
+---
+

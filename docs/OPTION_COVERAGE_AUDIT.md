@@ -1206,7 +1206,52 @@ exposure）的系数互不相同**，否则说明选项被忽略。
 **因此 `truncreg` 的 `vce(robust/cluster)` 暂缓**：在基线未对齐前实现会把这个偏差再乘一次。
 下一步应为 `_MLLimitedBase` 找出系数块 Hessian 与 Stata 的差异。
 
-### 13.5 尚未开始
+### 13.5 `mlogit` 的 `vce(robust)`（顺带修正基准类别）
+
+**范围**：`MultinomialLogit`。「`vce(robust/cluster)` 完全缺失」那一行中的 `NegativeBinomialNB1`、
+`std*` 等仍未做。
+
+**两个发现，都是实测出来的**：
+
+**（1）Stata 的基准类别是"出现次数最多的那一类"，不是第一类。** `rep78` 计数
+`{1:2, 2:8, 3:30, 4:18, 5:11}`，Stata 选了 **3**。三条证据：
+
+- 直接选 3（众数）；
+- 把编码反转（`rep78b = 6 - rep78`）后**仍是 3**，排除"第一类"和"最后一类"；
+- 把 3 的行数削到 3，使 4（18 次）成为众数，基准**跟着变成 4**。
+
+原实现把 `levels[0]` 当基准，因此参数布局、`e(baseoutcome)` 和零块位置全指向错的类别。
+
+**（2）稳健三明治**（Stata 按结果分块的布局，基准块恒为零）：
+
+```
+meat = Σ_i s_i s_i',   s_{i,o*k+p} = x_ip · (1{y_i = o} − p_io)
+V    = inv(H) meat inv(H) · n/(n−1)
+```
+
+用 statsmodels 的默认基准时**四块里只有一块**对上 Stata；换成 Stata 的基准后四块全对——这正是
+定位到"基准"而不是"因子"的原因。
+
+**实测证据**（`auto.dta`，`mlogit rep78 price`，69 行）：
+
+| VCE | 参数 | westata | Stata |
+|---|---|---|---|
+| nonrobust | 1:_cons | `3.4215626` | `3.421563` |
+| nonrobust | 1:price | `.0007283864` | `.0007284` |
+| robust | 1:_cons | `1.6109234` | `1.610923` |
+| robust | 1:price | `.0002962507` | `.0002963` |
+| robust | 2:_cons | `1.1362502` | `1.13625` |
+| robust | 4:_cons | `.6032573` | `.6032573` |
+| robust | 5:_cons | `.8377325` | `.8377325` |
+
+**顺带修正了一个既存测试**：`tests/test_mlogit.py` 原先断言 `e(baseoutcome) == 1` 并硬编码了
+"基准=第一类"的系数。把**同一份合成数据**拿去跑真实 Stata，它报的是 `2 (base outcome)`
+（计数 155/177/172，2 是众数）。因此那批参考值是建立在错误假设上的，已**重新从 Stata 采集**，
+而不是手工调数字。
+
+**测试**：`tests/test_mlogit_vce.py`（8 项）+ `tests/test_mlogit.py`（6 项，含更新）。
+
+### 13.6 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

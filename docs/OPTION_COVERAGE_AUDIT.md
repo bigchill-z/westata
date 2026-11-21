@@ -2028,3 +2028,61 @@ FGLS。**
 **至此审计 §2 的 `constraints()` 一行全部完成**：`_DiscreteBase` 族 + `tobit`/`truncreg`/`intreg`/
 `heckman`/`sureg`。
 
+### 13.21 离散族的权重语义与 `iweight`
+
+§2 的「权重不完整」是最后一项系统性缺口。§13.15 记录了全项目范围（89 个 `from_formula` 中仅 10 个
+支持 `freq_weights`）与 `frontier` 的实现。本节推进离散族。
+
+#### 逐类型实测（`logit foreign price`，74 行，权重取值 {1,2,3}）
+
+| 权重 | `e(N)` | `e(wtype)` | `e(vce)` | 结果 |
+|---|---|---|---|---|
+| 无 | 74 | `""` | `oim` | 基准 |
+| `fweight` | **147** | `fweight` | `oim` | 行展开 |
+| **`iweight`** | **74** | `iweight` | `oim` | **估计值与 fweight 完全相同** |
+| `aweight` | — | — | — | **Stata 拒绝**（r101）|
+| `pweight` | 74 | `pweight` | **`robust`** | 加权 ML + 隐含稳健 VCE |
+
+**关键结论：`iweight` 与 `fweight` 是同一个估计量**——两者都对应频次加权似然，行展开能达到同一最优解
+（实测参数与标准误逐位相同）。**唯一差别是 `e(N)`**：`fweight` 报权重之和 147，`iweight` 报原始行数 74。
+
+#### 实现
+
+`from_formula` 新增 `weight_type`：
+
+- `"fweight"`（默认）：行展开，`e(N)` = 权重之和，`e(wtype)="fweight"`；
+- `"iweight"`：同样行展开得到估计，但 `e(N)` 报原始行数，`e(wtype)="iweight"`；
+- `"aweight"` 及未知值：**拒绝**，错误信息写明「Stata 本身拒绝 r(101)」——这是复现 Stata 约束，
+  不是我们的缺口（与 §13.8 批评 `nl` 时同一原则）。
+
+**一个实现陷阱**：最初把内部 `nobs` 改成 74，导致 `StataResults` 报
+`resid has 147 entries but nobs is 74`——残差长度是按展开后的样本校验的。正确做法是**内部 `nobs`
+保持展开值**，只覆盖 `e(N)` 这一个报告量，两者是不同的东西。
+
+#### 实测复核
+
+| 权重 | 参数 | westata | Stata |
+|---|---|---|---|
+| fweight | price | `-3.283e-05` | `-.0000328` |
+| fweight | `_cons` | `-0.65177392` | `-.6517739` |
+| fweight | se(`_cons`) | `0.43121683` | `.4312168` |
+| iweight | `e(N)` | `74` | `74` |
+
+容差按 Stata 的**打印精度**逐参数设定：`price` 只打印 3 位有效数字（相对误差带宽约 `1.5e-3`），
+而截距打印 7 位（用 `1e-6`）。用一个统一容差要么掩盖截距错误，要么在 `price` 的舍入上失败。
+
+#### `pweight` 暂未实现（已查明机制，未接线）
+
+实测确认 `pweight` = **加权 ML（`ΣwᵢlnLᵢ`）+ 稳健三明治，因子 `n/(n-1)`**：
+
+- 手算该形式得到 `[9.195e-05, 0.6319628]`，Stata 是 `[.0000919, .63199]`；
+- 关键是**信息矩阵必须带同样的权重**（`Σwᵢ·xᵢxᵢ'p(1-p)`）。不加权的 bread 会让 SE 偏大约 3 倍
+  （`2.57e-04` 对 `9.19e-05`）。
+
+未接线的实际原因：statsmodels 的 `Logit.fit` **不接受权重参数**，`pweight` 需要自行实现加权似然的
+优化循环，属较大改动。本轮选择先交付已完整验证的 `iweight`，不把半成品并入。
+
+**测试**：`tests/test_discrete_iweight.py`（10 项），含「iweight 与 fweight 估计必须逐位相同」、
+「两者 `e(N)` 必须不同」（防止两条路径悄悄合并）、「全 1 权重等于无权重」（方向性检查）、
+`aweight` 拒绝路径。
+

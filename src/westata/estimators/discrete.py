@@ -820,6 +820,7 @@ class _DiscreteBase:
         *,
         subset: Any = None,
         freq_weights: str | None = None,
+        weight_type: str | None = None,
         exposure: Any = None,
         offset: Any = None,
     ) -> "_DiscreteT":
@@ -884,6 +885,25 @@ class _DiscreteBase:
                 f"{cls._stata_command}: exposure() and offset() are alternatives in Stata "
                 "and cannot be given together"
             )
+        # IWEIGHT REPORTS THE ORIGINAL ROW COUNT. MEASURED: `logit foreign price [iw=w]` and
+        # `[fw=w]` give IDENTICAL estimates and standard errors, but iweight stores e(N) = 74 (the
+        # rows supplied) while fweight stores 147 (the weight total). So the expansion is right for
+        # the arithmetic and only the reported N differs.
+        model._weight_type = None
+        model._unexpanded_nobs = None
+        if weights is not None:
+            requested = "fweight" if weight_type is None else str(weight_type).strip().lower()
+            if requested not in ("fweight", "freq", "iweight", "importance"):
+                raise ConsistencyError(
+                    f"{cls._stata_command}: weight_type must be 'fweight' or 'iweight'; got "
+                    f"{weight_type!r}. Stata REJECTS aweight for this command (r(101)), so it is "
+                    "not offered."
+                )
+            if requested in ("iweight", "importance"):
+                model._weight_type = "iweight"
+                model._unexpanded_nobs = int(np.asarray(y).size)
+            else:
+                model._weight_type = "fweight"
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,
@@ -1126,6 +1146,16 @@ class _DiscreteBase:
         else:
             llf = float(result.llf)
         nobs = int(result.nobs)
+        # IWEIGHT reports the ORIGINAL row count as e(N), NOT the weight total: measured,
+        # `logit foreign price [iw=w]` stores e(N) = 74 while `[fw=w]` stores 147, with identical
+        # estimates. The internal `nobs` must stay at the expanded size because `StataResults`
+        # validates the residual length against it, so only the REPORTED e(N) is overridden below.
+        _weight_type = getattr(self, "_weight_type", None)
+        _reported_n = nobs
+        if _weight_type == "iweight" and getattr(self, "_unexpanded_nobs", None):
+            _reported_n = int(self._unexpanded_nobs)
+        # Published for `_stata_scalars`, which assembles e() and cannot see a local.
+        self._reported_nobs = _reported_n
 
         e = self._stata_scalars(
             result, params, cov, names, llf, nobs, canonical, groups
@@ -1256,7 +1286,9 @@ class _DiscreteBase:
         if _aux:
             df_m = max(int(df_m) - _aux, 1)
         scalars: dict[str, Any] = {
-            "N": nobs,
+            "N": getattr(self, "_reported_nobs", None) or nobs,
+            # `e(wtype)`: measured "fweight"/"iweight"; empty when unweighted.
+            "wtype": getattr(self, "_weight_type", None) or "",
             "df_m": df_m,
             "rank": params.size,
             "ll": llf,

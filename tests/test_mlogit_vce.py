@@ -130,5 +130,20 @@ def test_every_free_block_is_populated(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_an_unknown_cov_type_is_refused(frame) -> None:
+    """A genuinely unknown vcetype is refused, naming the supported ones.
+
+    This test USED to pass cov_type="cluster" and expect a refusal, because cluster was
+    unimplemented. Once cluster was added, that assertion could only keep passing by accident -- so
+    it now uses a value Stata itself does not offer for mlogit, and asserts the message lists what
+    IS supported.
+    """
+
     with pytest.raises(ValueError, match="nonrobust"):
+        ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="bootstrap")
+
+
+def test_cluster_without_groups_explains_what_to_pass(frame) -> None:
+    """`cluster` is supported, so the failure must be about the missing groups, not the vcetype."""
+
+    with pytest.raises(ValueError, match="groups"):
         ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="cluster")

@@ -104,6 +104,12 @@ __all__ = [
 #: ``HC0``/``HC1`` are statsmodels' (kept for API compatibility).
 _SUPPORTED_COV = ("nonrobust", "robust", "HC0", "HC1", "cluster")
 
+#: The same set lowercased, for the membership tests that run on a canonicalised request.
+#: Derived rather than written out, so a value added to ``_SUPPORTED_COV`` cannot be accepted by
+#: one family and rejected by another (that is exactly how ``mlogit`` came to refuse ``cluster``
+#: while every sibling accepted it).
+_SUPPORTED_COV_LOWER = frozenset(value.lower() for value in _SUPPORTED_COV)
+
 #: What ``results.cov_type`` reports for each accepted value (R3.7.2).
 #:
 #: Stata's ``vce(robust)`` for the ML families is its OWN estimator: the sandwich is
@@ -177,6 +183,67 @@ def _resolve_offset_like(
 
 
 
+def _mlogit_free_scores(
+    result: Any,
+    design: "np.ndarray",
+    codes: "np.ndarray",
+    free_count: int,
+    predictors: int,
+) -> "np.ndarray":
+    """Stata's per-observation score for ``mlogit``, outcome-major over the FREE outcomes.
+
+        ``s_{i, o*k+p} = x_ip * (1{y_i = o} - p_io)``
+
+    The probabilities are formed with the BASE OUTCOME'S UTILITY PINNED AT ZERO
+    (``p_io = exp(x_i b_o) / (1 + sum_l exp(x_i b_l))``), which is Stata's parametrisation and the
+    one statsmodels uses internally for its ``(levels - 1)`` blocks.  It is NOT a reparameterisation
+    that can be applied after the fact: subtracting the row maximum from every utility (the usual
+    overflow guard) leaves the base at zero and therefore CHANGES THE MODEL.  Doing that in the
+    measurement probe produced an "implied factor" that varied from 0.64 to 1.26 across the eight
+    coefficients -- the varying answer is the diagnostic that the probabilities, not the factor,
+    were wrong.
+
+    Both the robust and the cluster sandwich are built from this one score matrix so the two cannot
+    drift apart.
+    """
+
+    params = np.asarray(result.params, dtype=float)
+    exponential = np.exp(design @ params)
+    probabilities = exponential / (1.0 + exponential.sum(axis=1, keepdims=True))
+    observations, _ = design.shape
+
+    scores = np.zeros((observations, free_count * predictors))
+    for outcome in range(free_count):
+        residual = (codes == outcome).astype(float) - probabilities[:, outcome]
+        for predictor in range(predictors):
+            scores[:, outcome * predictors + predictor] = design[:, predictor] * residual
+    return scores
+
+
+def _mlogit_embed(
+    blocked: "np.ndarray",
+    index_map: list[int],
+    level_count: int,
+    predictors: int,
+    meat: "np.ndarray",
+    factor: float,
+) -> "np.ndarray":
+    """``factor * B M B`` on the free block, wrapped back into Stata's full zero-based layout.
+
+    ``blocked`` is the full-size covariance with the base row/column already zeroed, so the
+    multiplication runs through the free sub-matrix only and the base stays STRUCTURALLY zero
+    rather than numerically near-zero.
+    """
+
+    free_positions = [row for row in range(level_count * predictors) if index_map[row] >= 0]
+    free_block = blocked[np.ix_(free_positions, free_positions)]
+    sandwich = free_block @ meat @ free_block * factor
+
+    full = np.zeros_like(blocked)
+    full[np.ix_(free_positions, free_positions)] = sandwich
+    return full
+
+
 def _mlogit_robust_covariance(
     result: Any,
     design: "np.ndarray",
@@ -195,43 +262,162 @@ def _mlogit_robust_covariance(
     pinpointed the base as the culprit rather than the factor.
     """
 
-    params = np.asarray(result.params, dtype=float)
-    exponential = np.exp(design @ params)
-    probabilities = exponential / (1.0 + exponential.sum(axis=1, keepdims=True))
-    observations, _ = design.shape
-    total = free_count * predictors
-
-    scores = np.zeros((observations, total))
-    for outcome in range(free_count):
-        residual = (codes == outcome).astype(float) - probabilities[:, outcome]
-        for predictor in range(predictors):
-            scores[:, outcome * predictors + predictor] = design[:, predictor] * residual
-
+    observations = design.shape[0]
+    scores = _mlogit_free_scores(result, design, codes, free_count, predictors)
     meat = scores.T @ scores
-    # `blocked` is the full-size covariance with the base row/column zeroed; multiply through the
-    # free sub-matrix so the base stays structurally zero.
-    free_positions = [row for row in range(level_count * predictors) if index_map[row] >= 0]
-    free_block = blocked[np.ix_(free_positions, free_positions)]
-    sandwich = free_block @ meat @ free_block * (observations / (observations - 1.0))
+    return _mlogit_embed(
+        blocked,
+        index_map,
+        level_count,
+        predictors,
+        meat,
+        # MEASURED: n/(n-1), not n/(n-k).
+        observations / (observations - 1.0),
+    )
 
-    full = np.zeros_like(blocked)
-    full[np.ix_(free_positions, free_positions)] = sandwich
-    return full
+
+def _mlogit_cluster_covariance(
+    result: Any,
+    design: "np.ndarray",
+    codes: "np.ndarray",
+    free_count: int,
+    blocked: "np.ndarray",
+    index_map: list[int],
+    predictors: int,
+    level_count: int,
+    groups: "np.ndarray",
+) -> "np.ndarray":
+    """Stata's ``vce(cluster g)`` for ``mlogit``, in the full Stata layout.
+
+        ``meat = sum_g S_g S_g'``,  ``S_g = sum_{i in g} s_i``
+        ``V    = B meat B * G/(G-1)``
+
+    THE FACTOR IS MEASURED, NOT ASSUMED (this repo's error.md #37/#38 discipline: a factor that is
+    plausible on paper still has to be solved for).  Method: rebuild the raw sandwich
+    ``B meat B`` at Stata's OWN ``e(b)`` and solve for the scalar each PRINTED standard error
+    implies, ``implied = (se_stata / se_raw)**2``.
+
+    ``mlogit rep78 price, vce(cluster g)`` on the 69-row ``auto`` sample (rep78 has levels 1..5,
+    base 3, and 8 free coefficients), three different groupings:
+
+    ======  =================================================  ===============
+    groups  implied factor, one entry per free SE               equals
+    ======  =================================================  ===============
+    ``g5``  ``1.25 1.25 1.25 1.25 1.25 1.25 1.25 1.25``         ``G/(G-1)=5/4``
+    ``g7``  ``1.166666667`` x 8                                 ``G/(G-1)=7/6``
+    ``g3``  ``1.5`` x 8                                         ``G/(G-1)=3/2``
+    ======  =================================================  ===============
+
+    Two things make that a measurement rather than a fit to one point: the implied factor is
+    CONSTANT across all eight coefficients (a formula error would make it vary, as it did when the
+    probe's probabilities were wrong), and it TRACKS G, which no n-based factor can.
+
+    The rejected candidates, as RELATIVE ERRORS in the standard errors they produce:
+
+    ==========================  =========  =========  =========
+    factor                      G=5        G=7        G=3
+    ==========================  =========  =========  =========
+    ``G/(G-1)``                 ~1e-12     ~1e-12     ~1e-12
+    ``G/(G-1) * n/(n-1)``       +0.7%      +0.7%      +0.7%
+    ``n/(n-1)``                 -9.9%      -6.7%      -17.8%
+    ``n/(n-k)``                 -4.9%      -1.5%      -13.2%
+    ==========================  =========  =========  =========
+
+    So there is **no** ``n/(n-1)`` on top, unlike ``vce(robust)`` above -- the same asymmetry
+    NB1's ``_nb1_robust_covariance`` documents, and the reason the textbook ``(N-1)/(N-K)`` CR1
+    factor must not be reused here.
+
+    The FULL ``e(V)`` (not only its diagonal) was compared elementwise on a 35-cluster grouping:
+    the free block agrees with Stata's ``e(V)`` to 7.2e-08 relative, and Stata's printed
+    ``Wald chi2(4) = 4.551735140885328`` comes back as 4.551734795697691 (7.6e-08 low).  That
+    residual is the INPUT, not the formula: substituting Stata's own ``b`` and ``e(V)`` into the
+    same ``b_s' V_ss^-1 b_s`` reproduces 4.551735140885327 exactly, and our ``b`` alone moves the
+    statistic by 7.6e-08 -- the same size as the covariance discrepancy.  The two rejected factors
+    are 9.9% and 0.7% out, so the residual cannot be hiding a factor error.
+    """
+
+    observations = design.shape[0]
+    if groups.size != observations:
+        raise ConsistencyError(
+            f"mlogit: cov_kwds['groups'] has {groups.size} entries but the model has "
+            f"{observations} observations"
+        )
+    scores = _mlogit_free_scores(result, design, codes, free_count, predictors)
+    meat, n_groups = _cluster_meat(scores, groups)
+    if n_groups < 2:
+        # A single cluster leaves nothing to estimate the variance FROM: G/(G-1) is a division by
+        # zero and the meat is rank one. Refused explicitly instead of producing inf/NaN SEs.
+        raise ConsistencyError(
+            "mlogit: cov_type='cluster' needs at least two clusters; the grouping variable has "
+            f"{n_groups}. Stata refuses `vce(cluster g)` in the same situation."
+        )
+    return _mlogit_embed(
+        blocked,
+        index_map,
+        level_count,
+        predictors,
+        meat,
+        # MEASURED: G/(G-1) ALONE -- see this function's docstring for the numbers.
+        n_groups / float(n_groups - 1.0),
+    )
 
 
 # --------------------------------------------------------------- VCE helpers
 def _cluster_groups(cov_kwds: Mapping[str, Any]) -> np.ndarray:
-    """Pull the cluster id out of ``cov_kwds`` or explain how to pass it."""
+    """Pull the cluster id out of ``cov_kwds`` or explain how to pass it.
 
-    groups = dict(cov_kwds or {}).get("groups")
+    Delegates the LOOKUP to the shared accessor, which accepts ``groups``/``clusters``/``cluster``.
+    Reading ``dict.get("groups")`` here meant this family rejected the other two spellings even
+    though the rest of the package accepted them (``tests/test_cluster_key_is_uniform.py`` is the
+    regression test for exactly that inconsistency: a caller passing ``clusters`` got a working
+    VCE from ``IV2SLS`` and an error from every ML family).
+
+    The error still names the documented spelling FIRST, because that is what the docs and the
+    other estimators use; the aliases are mentioned so a caller who wrote one of them is not left
+    wondering whether the option exists at all.
+    """
+
+    from westata.vce.dispatch import cluster_labels_from_kwds
+
+    groups = cluster_labels_from_kwds(dict(cov_kwds or {}))
     if groups is None:
+        # The message answers the two questions a caller actually has: HOW to supply the id
+        # (with the aliases, so a caller who wrote `clusters` is not left guessing), and WHAT
+        # to do if there is no grouping at all -- "fall back to the unclustered VCEs". Naming
+        # the fallbacks makes this actionable rather than merely a refusal.
         raise ValueError(
-            "cov_type='cluster' requires cov_kwds={'groups': <cluster id>}"
+            "cov_type='cluster' requires the cluster id in cov_kwds, e.g. "
+            "cov_kwds={'groups': <cluster id>} ('clusters'/'cluster' are accepted aliases). "
+            "Without a grouping, use cov_type='nonrobust' or cov_type='robust'."
         )
     values = np.asarray(groups).reshape(-1)
     if values.size == 0:
         raise ValueError("cov_kwds['groups'] is empty")
     return values
+
+
+def _cluster_label_name_from_kwds(cov_kwds: Mapping[str, Any]) -> str:
+    """The cluster VARIABLE's name, for Stata's "(adjusted for G clusters in <var>)" note.
+
+    Read from the object the caller passed, before ``_cluster_groups`` flattens it: a DataFrame
+    column keeps its name in ``Series.name`` and a one-column DataFrame in ``columns``. A bare
+    array has no name, so the empty string comes back and the renderer prints the count-only
+    form -- better than inventing a variable name the caller never wrote.
+    """
+
+    for key in ("groups", "clusters", "cluster"):
+        value = dict(cov_kwds or {}).get(key)
+        if value is None:
+            continue
+        if isinstance(value, pd.DataFrame):
+            if value.shape[1] == 1:
+                return str(value.columns[0])
+            return ""
+        name = getattr(value, "name", None)
+        if name is not None:
+            return str(name)
+        return ""
+    return ""
 
 
 def _sandwich(bread: np.ndarray, meat: np.ndarray, factor: float) -> np.ndarray:
@@ -2779,15 +2965,38 @@ class MultinomialLogit(_DiscreteBase):
         it; silently ignoring a convergence guard is the worst version of this defect.
         ``strict`` is now real -- the same ``_check_convergence`` every other ML family
         uses -- and unknown options raise ``TypeError``.
+
+        ``cov_type="cluster"`` is Stata's ``vce(cluster g)`` and needs the cluster id:
+
+            fit(cov_type="cluster", cov_kwds={"groups": frame["g"]})
+
+        ``groups`` is expected on the ESTIMATION rows, matching what the other ML
+        families do; a wrong-length vector is refused rather than sliced.
         """
 
         from statsmodels.discrete.discrete_model import MNLogit as _MNLogit
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1"):
+        if requested.lower() not in _SUPPORTED_COV_LOWER:
             raise ValueError(
-                "mlogit: cov_type must be 'nonrobust' or 'robust'; got "
+                f"mlogit: cov_type must be one of {', '.join(_SUPPORTED_COV)}; got "
                 f"{cov_type!r}"
+            )
+        # One canonical token for everything below, so `"Cluster"`, `"cluster"` and `"CLUSTER"`
+        # cannot take three different branches (they did while this compared `requested.lower()`
+        # against a tuple in one place and used the raw string in another).
+        canonical = requested.lower()
+        # Read the cluster id through the shared accessor so `groups`/`clusters`/`cluster` all
+        # work, and keep the ORIGINAL object: a pandas Series carries its column NAME, which is
+        # what puts the "in g" into Stata's "(Std. err. adjusted for 5 clusters in g)" note.
+        _cluster_kwds = dict(cov_kwds or {})
+        groups = _cluster_groups(_cluster_kwds) if canonical == "cluster" else None
+        if groups is not None and groups.size != np.asarray(self._y).size:
+            # Refused rather than padded/sliced: a mis-aligned cluster id silently clusters the
+            # WRONG observations and still returns a plausible-looking matrix.
+            raise ConsistencyError(
+                f"mlogit: cov_kwds['groups'] has {groups.size} entries but the model has "
+                f"{np.asarray(self._y).size} observations"
             )
         design = np.asarray(self._X, dtype=float)
         response = np.asarray(self._y, dtype=float).reshape(-1)
@@ -2869,9 +3078,109 @@ class MultinomialLogit(_DiscreteBase):
                 result, design, codes, len(free_levels), covariance, index_map, predictors,
                 len(levels),
             )
+        elif canonical == "cluster":
+            covariance = _mlogit_cluster_covariance(
+                result, design, codes, len(free_levels), covariance, index_map, predictors,
+                len(levels), groups,
+            )
 
         llf = float(result.llf)
         nobs = int(response.size)
+        # e(df_m) and the printed model test, MEASURED rather than assumed. Stata prints
+        # "LR chi2(4)" for the default fit and "Wald chi2(4)" for vce(robust); the count is the
+        # number of SLOPES over the free outcomes -- 4 free outcomes x 1 slope -- NOT the 10
+        # parameters in e(b) (the base block's zeros are not estimated).
+        #
+        # For `vce(cluster g)` the count is capped by the RANK of e(V): the cluster meat is a sum
+        # of G outer products of scores that themselves sum to zero at the optimum, so its rank is
+        # at most G-1. Measured on the 69-row auto sample, one point per G:
+        #
+        #   G    3   4   5   6   7   8   10  20  35
+        #   rank 2   3   4   5   6   7   8   8   8
+        #   df_m 0   0   0   1   2   3   4   4   4
+        #
+        # i.e. df_m = max(rank(e(V)) - (J-1), 0) with J-1 = 4 the free-outcome slope count minus
+        # the base block... reading it directly off the numbers: df_m = max(rank - 4, 0), which is
+        # what the last column above shows. Stata then prints a LITERAL dot for the statistic when
+        # the degrees of freedom are below the slope count (rank deficient -- the test is not
+        # defined), which is recorded as NaN here so the renderer prints ".".
+        _levels_free = len(free_levels)
+        # Stata's "LR chi2(4)": ONE entry per free-outcome SLOPE, constants excluded. Counted
+        # from the design so a model with several regressors counts them all, and the base
+        # outcome's structurally-zero block never contributes (it is not estimated).
+        _slope_count = _levels_free * (
+            predictors - 1 if self._has_constant(design) else predictors
+        )
+
+        if canonical == "nonrobust":
+            _chi2type = "LR"
+            _llnull = getattr(result, "llnull", None)
+            _chi2 = (
+                float(2.0 * (llf - float(_llnull)))
+                if _llnull is not None and np.isfinite(float(_llnull))
+                else float("nan")
+            )
+            _df_m = _slope_count
+        else:
+            _chi2type = "Wald"
+            # rank(e(V)) decides how many constraints the reported covariance can support.
+            _rank_v = int(np.linalg.matrix_rank(covariance))
+            _df_m = max(_rank_v - _levels_free, 0)
+            if _df_m >= _slope_count and _df_m > 0:
+                # ONLY THE FREE BLOCKS. `slope_positions` correctly drops the constants, but it
+                # cannot know that the BASE outcome's slopes are structurally zero -- and a
+                # zero row makes the Wald sub-matrix SINGULAR, so `_wald_statistic` fell back to
+                # a pseudo-inverse and returned a number computed from a rank-deficient block.
+                # `index_map` is exactly the free/blocked mask, so it is the right filter.
+                _positions = [
+                    position
+                    for position in _slope_positions(names)
+                    if index_map[position] >= 0
+                ]
+                _chi2 = _wald_statistic(params, covariance, _positions)
+                _df_m = _slope_count
+            else:
+                # Rank deficient: fewer identifiable directions than slopes, so Stata prints "."
+                # for both the statistic and its p-value. Undefined, not zero.
+                _chi2 = float("nan")
+        _p_value = _chi2_pvalue(_chi2, _df_m)
+
+        _e: dict[str, Any] = {
+            "N": float(nobs),
+            "ll": llf,
+            "chi2": _chi2,
+            "chi2type": _chi2type,
+            "p": _p_value,
+            "df_m": float(_df_m),
+            "rank": float(len(names)),
+            "df_r": float(nobs - len(names)),
+            "k": float(len(names)),
+            "k_eq": float(levels.size),
+            "k_dv": float(levels.size),
+            "title": "Multinomial logistic regression",
+            "converged": 1.0,
+            # Stata reports the BASE LEVEL's value here -- measured as the most frequent level.
+            "baseoutcome": float(base_value),
+            "width": 78.0,
+            # ``mlogit.sthlp`` documents ``e(vce)``/``e(vcetype)`` like every other ML command,
+            # and this block used to OMIT them -- so a robust mlogit printed "Log likelihood"
+            # instead of "Log pseudolikelihood" and showed no "Robust" banner. Measured:
+            #   mlogit rep78 price             -> e(vce)="oim",     e(vcetype)=""
+            #   ..., vce(robust)               -> e(vce)="robust",  e(vcetype)="Robust"
+            #   ..., vce(cluster g)            -> e(vce)="cluster", e(vcetype)="Robust"
+            "vce": _ml_vce_label(canonical),
+            "vcetype": _ml_vcetype_label(canonical),
+        }
+        if groups is not None:
+            # "(Std. err. adjusted for 5 clusters in g)" -- the renderer reads e(N_clust) for the
+            # count and e(_cluster_names) for the "in g" part, which it can only supply when the
+            # caller passed a named object (a DataFrame column or a Series). A bare array yields
+            # the count-only form rather than an invented variable name.
+            _e["N_clust"] = float(np.unique(groups).size)
+            _from_kwds = _cluster_label_name_from_kwds(_cluster_kwds)
+            if _from_kwds:
+                _e["_cluster_names"] = [_from_kwds]
+
         return StataResults(
             params=params,
             param_names=names,
@@ -2886,24 +3195,26 @@ class MultinomialLogit(_DiscreteBase):
             ),
             nobs=nobs,
             df_resid=float(nobs - len(names)),
-            df_model=float(len(names)),
+            df_model=float(_df_m),
             dist="z",
             model_name=self._stata_command,
-            cov_type="nonrobust",
-            e={
-                "N": float(nobs),
-                "ll": llf,
-                "rank": float(len(names)),
-                "df_m": float(len(names)),
-                "df_r": float(nobs - len(names)),
-                "k": float(len(names)),
-                "k_eq": float(levels.size),
-                "k_dv": float(levels.size),
-                "title": "Multinomial logistic regression",
-                "converged": 1.0,
-                "chi2type": "LR",
-                # Stata reports the BASE LEVEL's value here -- measured as the most frequent level.
-            "baseoutcome": float(base_value),
-                "width": 78.0,
-            },
+            # Was hard-coded to "nonrobust" for EVERY fit, so a robust mlogit reported the same
+            # label as a plain one (and the renderer therefore drew neither the pseudo-likelihood
+            # header nor the "Robust" banner).
+            cov_type=_cov_type_label(canonical),
+            e=_e,
         )
+
+    @staticmethod
+    def _has_constant(design: "np.ndarray") -> bool:
+        """Whether ``design`` carries a constant column (``_cons``).
+
+        Decided from the data rather than from a parameter name, because ``mlogit`` is also
+        reachable through the array constructor where the caller may name the column anything.
+        A column is a constant when every entry equals that column's first entry.
+        """
+
+        if design.size == 0:
+            return False
+        return bool(np.all(design == design[0, :], axis=0).any())
+

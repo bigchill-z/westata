@@ -3376,9 +3376,15 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             )
             and "Random-effects" in str((getattr(result, "e", None) or {}).get("title") or "")
         )
-        _pairs_with_pseudo = (
-            np.isfinite(pseudo_r2) and not _is_zero_inflated and not _xt_re_no_pseudo
+        # ``intreg`` stores e(r2_p) but Stata prints NO Pseudo R2 -- a third instance of the same
+        # pattern the two guards above already handle. Measured on `intreg lo hi mpg weight`: the
+        # right column is Number of obs / Uncensored / Left-censored / Right-censored /
+        # Interval-cens. / LR chi2 / Prob > chi2, and the log-likelihood row carries `Prob > chi2`.
+        # Printing a Pseudo R2 there shifted the whole coefficient table down by one row.
+        _no_pseudo = _is_zero_inflated or _xt_re_no_pseudo or (
+            str(getattr(result, "model_name", "") or "") == "intreg"
         )
+        _pairs_with_pseudo = np.isfinite(pseudo_r2) and not _no_pseudo
         if _pairs_with_pseudo:
             ml_right.append(("Pseudo R2", _fixed(pseudo_r2, 4)))
         # ``nbreg`` labels its parameterisation opposite "Prob > chi2", which is the third
@@ -4839,13 +4845,30 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                         f"{_stata_coef(upper[index], ci_hi_w)}"
                     )
                 continue
+            # /sigma AND /lnsigma CARRY A z AND A P; var(e.y) DOES NOT. Measured three ways:
+            #
+            #   intreg    /lnsigma |   7.808949   .0821995    95.00   0.000  ...
+            #   truncreg  /sigma   |    2593.81   247.0364    10.50   0.000  ...
+            #   tobit     var(e.price)| 6064110   996933.5                   ...
+            #
+            # The old code blanked all of them, which is right only for var(e.*).
+            _scale_row_shows_test = str(bare).strip() in (
+                "/sigma",
+                "sigma",
+                "/lnsigma",
+                "lnsigma",
+            )
             lines.append(
                 _name_cell
                 + f"{_stata_coef(params[index], coef_w)}"
                 f"{_stata_coef(bse[index], se_w)}"
-                f"{'':>{stat_w}}"
-                f"{'':>{p_w}}"
-                f"{_stata_coef(lower[index], ci_lo_w)}"
+                + (
+                    f"{_stata_stat(stats_[index], stat_w)}"
+                    f"{_stata_pvalue(pvalues[index], p_w)}"
+                    if _scale_row_shows_test
+                    else f"{'':>{stat_w}}" f"{'':>{p_w}}"
+                )
+                + f"{_stata_coef(lower[index], ci_lo_w)}"
                 f"{_stata_coef(upper[index], ci_hi_w)}"
             )
         else:

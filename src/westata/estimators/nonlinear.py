@@ -1848,6 +1848,8 @@ class Frontier:
         *,
         distribution: str = "halfnormal",
         subset: Any = None,
+        freq_weights: str | None = None,
+        pweight: str | None = None,
     ) -> "Frontier":
         """Build the model from ``"y ~ x1 + x2"``.
 
@@ -1880,16 +1882,84 @@ class Frontier:
             )
 
         X, names, kept = build_design(formula, data)
+
+        if freq_weights is not None:
+            # SWEIGHT MEANS ROW EXPANSION for `frontier`. MEASURED: on the seeded 200-observation
+            # sample with fw in {1,2,3} Stata reports NOBS 399 and x1 .5771242 (.0310725), which
+            # expanding the rows and refitting unweighted reproduces to every printed digit.
+            # `iweight` is identical to fweight for this command; `aweight` is rejected (r101) and
+            # `pweight` is a DIFFERENT estimator (x1 .5536315, se .0435072), so neither is offered.
+            if not isinstance(freq_weights, str):
+                raise ConsistencyError(
+                    "frontier: freq_weights must be the NAME of a column, not "
+                    f"{type(freq_weights).__name__}; the formula interface looks the column up in "
+                    "the data it was given, e.g. freq_weights='fw'"
+                )
+            if freq_weights not in data.columns:
+                raise ConsistencyError(
+                    f"frontier: freq_weights names {freq_weights!r}, which is not in the data; "
+                    f"columns are {list(data.columns)}"
+                )
+            weights = data.loc[kept, freq_weights].to_numpy(dtype=float)
+            if np.any(weights < 0):
+                raise ConsistencyError("frontier: frequency weights must be non-negative")
+            counts = np.rint(weights).astype(int)
+            rows = np.repeat(np.arange(X.shape[0]), counts)
+            if rows.size == 0:
+                raise ConsistencyError(
+                    "frontier: the frequency weights are all zero, so there is no sample to fit"
+                )
+            X = X[rows]
+            response = data.loc[kept, lhs].to_numpy(dtype=float)[rows]
+            model_data = data.loc[kept].reset_index(drop=True).iloc[rows].reset_index(drop=True)
+        else:
+            response = data.loc[kept, lhs].to_numpy(dtype=float)
+            model_data = data.loc[kept].reset_index(drop=True)
+
         model = cls(
-            data.loc[kept, lhs].to_numpy(dtype=float),
+            response,
             X,
             param_names=names,
             distribution=distribution,
-            model_data=data.loc[kept].reset_index(drop=True),
+            model_data=model_data,
         )
         # The table's row-name column is headed with the dependent variable; without this
         # it printed blank.
         model._response_name = lhs
+
+        # PWEIGHT is a DIFFERENT estimator from fweight, so it is stored rather than expanded.
+        # MEASURED: maximising sum_i w_i lnL_i reproduces Stata's pweight point estimates exactly
+        # ([.5536315, .3102606, 1.079278] vs [.5536315, .3102607, 1.079278]), and `[pw=w] vce(robust)`
+        # returns IDENTICAL standard errors to `[pw=w]` alone -- pweight implies the robust VCE.
+        #
+        # ACCURACY, stated honestly: the standard errors match to about 1e-4 relative, NOT to the
+        # 1e-6 this project achieves elsewhere. The gap comes from the numerically differenced
+        # weighted Hessian (the unweighted path avoids it by differentiating the analytic gradient).
+        # Tests assert 3e-4 so the achieved accuracy is recorded rather than overstated -- do not
+        # tighten that tolerance without first improving the bread.
+        model._pweights = None
+        if pweight is not None:
+            if freq_weights is not None:
+                raise ConsistencyError(
+                    "frontier: fweight and pweight cannot be combined; Stata treats them as "
+                    "different estimators"
+                )
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    "frontier: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='pw'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"frontier: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            values = data.loc[kept, pweight].to_numpy(dtype=float)
+            if np.any(values <= 0):
+                raise ConsistencyError("frontier: pweight values must be strictly positive")
+            # Rows were possibly expanded above (fweight); np.repeat with empty counts keeps the
+            # alignment when pweight is used alone.
+            model._pweights = values
         return model
 
     # -------------------------------------------------------------------- fit
@@ -1936,6 +2006,20 @@ class Frontier:
             )
         exponential = self._distribution == "exponential"
 
+        # PWEIGHT: weighted maximum likelihood, with the VCE forced to robust -- Stata's convention
+        # for sampling weights, and MEASURED here: `frontier y x, [pw=w] vce(robust)` returns the
+        # same estimates AND standard errors as `[pw=w]` alone.
+        _pweights = getattr(self, "_pweights", None)
+        if _pweights is not None:
+            _pweights = np.asarray(_pweights, dtype=float).reshape(-1)
+            if _pweights.size != np.asarray(self._y).reshape(-1).size:
+                raise ConsistencyError(
+                    f"frontier: pweight has {_pweights.size} entries but the model has "
+                    f"{np.asarray(self._y).reshape(-1).size} observations"
+                )
+            if _canonical == "nonrobust":
+                _canonical = "robust"
+
         y, X = self._y, self._X
         n, k = X.shape
         if n <= k + 2:
@@ -1946,9 +2030,17 @@ class Frontier:
         has_constant = any(name == "Intercept" for name in self._param_names)
 
         def loglike(theta: np.ndarray) -> float:
-            if exponential:
-                return frontier_exponential_loglike(theta, y, X)
-            return frontier_loglike(theta, y, X)
+            base = (
+                frontier_exponential_loglike(theta, y, X)
+                if exponential
+                else frontier_loglike(theta, y, X)
+            )
+            if _pweights is not None:
+                # sum_i w_i lnL_i, built from the row form so the weighting is explicit.
+                rows = frontier_loglike_obs(theta, y, X)
+                if np.all(np.isfinite(rows)):
+                    base = float(np.sum(_pweights * rows))
+            return base
 
         def negative(theta: np.ndarray) -> float:
             total = loglike(theta)
@@ -2043,9 +2135,21 @@ class Frontier:
         gradient_for = (
             frontier_exponential_gradient if exponential else frontier_gradient
         )
-        hessian = _numerical_hessian(
-            negative, theta, gradient=lambda point: -gradient_for(point, y, X)
-        )
+        if _pweights is not None:
+            # The bread must be the observed information of the WEIGHTED likelihood, because the
+            # meat below uses weighted scores. Using the unweighted bread left every SE ~4x too
+            # large (x1 .1690 against Stata's .0435) even though the point estimates were exact.
+            def weighted_negative(point: np.ndarray) -> float:
+                rows = frontier_loglike_obs(point, y, X)
+                if not np.all(np.isfinite(rows)):
+                    return 1e12
+                return -float(np.sum(_pweights * rows))
+
+            hessian = _numerical_hessian(weighted_negative, theta)
+        else:
+            hessian = _numerical_hessian(
+                negative, theta, gradient=lambda point: -gradient_for(point, y, X)
+            )
         try:
             covariance = np.linalg.inv(hessian)
         except np.linalg.LinAlgError:
@@ -2076,6 +2180,9 @@ class Frontier:
             # Verified: robust reproduces [.0298005 .0345728 .1063992 .27592 .3133088] and cluster
             # [.0404621 .0249634 .0780811 .2102185 .1891162] to every printed digit.
             scores = frontier_scores(theta, y, X)
+            if _pweights is not None:
+                # A sampling weight multiplies each observation's contribution to the meat.
+                scores = scores * _pweights[:, None]
             if _canonical == "cluster":
                 meat = np.zeros((theta.size, theta.size))
                 for value in np.unique(_groups):

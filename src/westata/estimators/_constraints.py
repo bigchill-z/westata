@@ -96,12 +96,24 @@ def restricted_fit(
         value = float(objective(offset + basis @ np.asarray(t, dtype=float)))
         return value if np.isfinite(value) else np.inf
 
-    starts = [basis.T @ (np.asarray(start, dtype=float) - offset)]
-    starts.append(np.zeros(basis.shape[1]))
-    if basis.shape[1] <= 4:
-        # A few deterministic perturbations; cheap for the small reduced spaces these models give.
-        for scale in (1e-3, 1e-1, 1.0):
-            starts.append(np.full(basis.shape[1], scale))
+    reduced_start = basis.T @ (np.asarray(start, dtype=float) - offset)
+    starts = [reduced_start, np.zeros(basis.shape[1])]
+    # SPREAD STARTS. MEASURED need: `heckman ..., constraints(select:z = 0)` has at least two basins
+    # -- the unrestricted neighbourhood gives ll = -955.787 while Stata's solution has ll = -767.169.
+    # Three uniform perturbations did not reach it, so add a displacement along EACH reduced
+    # coordinate, plus a fixed-seed scatter so the search is reproducible.
+    width = basis.shape[1]
+    for scale in (1e-3, 1e-1, 1.0):
+        starts.append(np.full(width, scale))
+    scale_of = np.maximum(np.abs(reduced_start) + 1.0, 1.0)
+    for axis in range(min(width, 6)):
+        for direction in (1.0, -1.0):
+            candidate = reduced_start.copy()
+            candidate[axis] += direction * 2.0 * scale_of[axis]
+            starts.append(candidate)
+    scatter = np.random.default_rng(20261201)
+    for _ in range(4):
+        starts.append(reduced_start + scatter.normal(scale=1.0, size=width) * scale_of)
 
     best_value = np.inf
     best_point: "np.ndarray | None" = None

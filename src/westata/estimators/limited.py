@@ -2341,6 +2341,7 @@ class Heckman:
         cov_kwds: Mapping[str, Any] | None,
         maxiter: int,
         strict: bool,
+        constraints: Any = None,
     ) -> StataResults:
         """Joint ML over ``beta``, ``gamma``, ``athrho`` and ``lnsigma`` (Stata's default for ``heckman``).
 
@@ -2490,6 +2491,60 @@ class Heckman:
         n_observations = int(scores.shape[0])
         covariance = bread
         n_clusters: int | None = None
+
+        if constraints is not None:
+            from westata.estimators._constraints import build_constraint, restricted_fit
+
+            # `names` is assembled later in this method, so build the same list here: the outcome
+            # equation's parameters, the selection equation's, then the two auxiliaries -- the order
+            # `theta` uses, which is what makes the constraint matrix line up without reordering.
+            reported = (
+                [f"y:{name}" for name in self._outcome_names]
+                + [f"select:{name}" for name in self._selection_names]
+                + ["/athrho", "/lnsigma"]
+            )
+            matrix, rhs = build_constraint(constraints, reported)
+            if matrix.shape[1] != theta.size:
+                raise ConsistencyError(
+                    f"heckman: constraints() addresses {matrix.shape[1]} parameter(s) but the model "
+                    f"has {theta.size}"
+                )
+
+            def _objective(vector):
+                value = _heckman_ml_loglike(
+                    np.asarray(vector, dtype=float), y, X, Z
+                )
+                return -float(value) if np.isfinite(value) else 1e12
+
+            def _information(vector):
+                # Difference the CLOSED-FORM score, which is the accurate route the unrestricted
+                # covariance above already takes (differencing the likelihood twice costs digits
+                # to cancellation -- error.md #38).
+                point = np.asarray(vector, dtype=float)
+                step_local = 1e-6 * np.maximum(np.abs(point), 1.0)
+                jac = np.zeros((point.size, point.size))
+                for column in range(point.size):
+                    plus = point.copy()
+                    minus = point.copy()
+                    plus[column] += step_local[column]
+                    minus[column] -= step_local[column]
+                    jac[:, column] = (
+                        _heckman_ml_gradient(plus, y, X, Z)
+                        - _heckman_ml_gradient(minus, y, X, Z)
+                    ) / (2.0 * step_local[column])
+                return -(jac + jac.T) / 2.0
+
+            theta, restricted_covariance = restricted_fit(
+                _objective, theta, matrix, rhs, _information
+            )
+            bread = restricted_covariance
+            covariance = restricted_covariance
+            b = theta[:k]
+            g = theta[k : k + m]
+            tau = float(theta[k + m])
+            lnsigma = float(theta[k + m + 1])
+            rho = float(np.tanh(tau))
+            sigma = float(np.exp(lnsigma))
         if canonical == "robust":
             # ============================ THE MEASURED FACTOR ============================
             # V = A^-1 (sum_i s_i s_i') A^-1 * FACTOR, and FACTOR IS n/(n-1) HERE.
@@ -2657,6 +2712,7 @@ class Heckman:
         method: str = "twostep",
         maxiter: int = 200,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         """Estimate by the two-step (Heckman 1979) procedure.
 
@@ -2678,10 +2734,17 @@ class Heckman:
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
+                constraints=constraints,
             )
         if normalized not in ("twostep", "two-step", "2step"):
             raise UnsupportedError(
                 f"heckman: method={method!r} is not implemented; use 'twostep' or 'ml'"
+            )
+        if constraints is not None:
+            raise ValueError(
+                "heckman: constraints() is not available with method='twostep'. Stata does not "
+                "offer it there either -- `heckman ..., twostep constraints(1)` is rejected with "
+                "r(198). Use the ML method (method='ml') for constrained estimation."
             )
         # THE TWOSTEP REFUSAL IS STATAS, NOT AN UNIMPLEMENTED FEATURE. A live StataNow 19.5 rejects
         # EVERY non-default vce for the two-step estimator:

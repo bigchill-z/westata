@@ -1366,7 +1366,128 @@ Stata 对 `/lndelta` 的 SE 打印 `.`，`-H` 奇异（条件数约 5e13），`/
 变号。因此 NB1 的参考值改用内部最优点的合成样本，并在模块 docstring 里写明该注意点，
 而不是放宽容差。
 
-### 13.8 尚未开始
+### 13.8 审计自身的一处错误：`nl` 的 `vce()` 并非缺失，而是我们拒绝错了
+
+先记录一个**需要纠正的事实**，因为它影响后续优先级判断。
+
+`src/westata/estimators/nonlinear.py` 里 `Nl.fit` 的拒绝信息写着：
+
+> `nl: only cov_type='nonrobust' is implemented (Stata's nl has no vce() option)`
+
+**这句话是错的。** StataNow 19.5 的 `nl.sthlp` 明确记载 `vce(vcetype)` 选项，取值包括：
+
+- `gnr`（默认，conventionally derived variance）
+- `robust`（`sigma_j^2 = (n/(n-k)) u_j^2`）
+- `hc2`（`u_j^2/(1-h_jj)`）、`hc3`（`u_j^2/(1-h_jj)^2`）
+- `hac kernel [#]`（与 weights 不兼容）
+- `cluster clustvar`（与 `leave` 不兼容）
+
+并有 `e(vce)` / `e(vcetype)` 存储项。因此 `nl` 属于**真实缺口**，原审计 §2 把它列在
+「`vce(robust/cluster)` 完全缺失」一行中是**对的**，是我方实现的拒绝理由需要改正。
+
+**另一个影响工作量的判断**：`Heckman`、`EndogenousTreatmentRegress`、`Frontier` 都是
+**独立类**（MRO 仅为 `[Class, object]`），不带 `_loglike_obs` / `_score` / `_information`
+等 ML 基础设施。为它们实现稳健 VCE 需要**从零构造逐观测得分**，工作量明显大于本轮 NB1
+（NB1 有完整解析似然与 Newton 循环）。故这三项需要单独排期，不能与已有基础设施的命令并列处理。
+
+### 13.9 三个并行实现（`nl` / `xtivreg` / `mlogit cluster`）
+
+三个子任务各自独占一个源文件，互不重叠。全部以实时 StataNow 19.5 逐值对拍，并由负责人独立复核。
+
+#### （1）`nl` 的 `vce()` —— 并纠正一处错误的拒绝理由
+
+前文 §13.8 已指出：原代码拒绝非 `nonrobust` 时说「Stata's nl has no vce() option」，这与
+`nl.sthlp` 矛盾。现已实现 `gnr`（默认）、`robust`、`hc2`、`hc3`、`cluster`；`hac` 仍拒绝
+（需要 kernel，且 Stata 禁止与 weights 同用）。
+
+**因子全部实测**（在 Stata 自己的 `e(b)` 处重建原始三明治，反解每个打印 SE 隐含的标量）：
+
+| vce | 因子 | 残差 |
+|---|---|---|
+| `gnr` | `s2*(J'J)^-1`，`s2=RSS/(n-k)` | 2.5e-11 |
+| `robust` | `n/(n-k)` | 4.3e-08 |
+| `hc2` | 无额外标量，杠杆只取 Jacobian | 4.5e-08 |
+| `hc3` | 无额外标量，同上 | 4.7e-08 |
+| `cluster` | **`G/(G-1)*(n-1)/(n-k)`（CR1 形状）** | 4.7e-08 |
+
+**关键**：`nl` 的 cluster 因子是 **CR1 形状**，与 `tobit`/`NB1` 实测到的 `n/(n-1)`+`G/(G-1)`
+组合**不同**。在 G=2 上，`G/(G-1)` 偏 1.3e-02、`G/(G-1)*n/(n-1)` 偏 3.34e-04，
+CR1 为 5e-06。这证明「同属 ML 三明治 ⇒ 因子相同」的假设是错的（差 1.3%）。
+
+实测复核（`nl (price = {b0} * exp({b1} * mpg))`，n=74）：
+
+| vce | 参数 | westata | Stata | 相对误差 |
+|---|---|---|---|---|
+| gnr | /b0 | 3931.1687146 | 3931.169 | 7.3e-08 |
+| robust | /b0 | 4259.9745524 | 4259.975 | 1.1e-07 |
+| hc2 | /b1 | .0107171421 | .0107171 | 3.9e-06 |
+| hc3 | /b1 | .0110244276 | .0110244 | 2.5e-06 |
+
+同时复现了 cluster 下的自由度：`e(rank)=min(k,G-1)`、`e(df_t)=G`、`e(df_r)=G-1`、
+`e(r2_a)=1-(1-r2)G/(G-1)`，且 `P>|t|` 用 `t(G-1)`（由 t=5.142、G=2 得 p=.1223 反推验证）。
+
+#### （2）`xtivreg` 的 `vce(robust)` / `vce(cluster)`
+
+**Stata 对 `xtivreg` 的 `vce(robust)` 是隐式按面板聚类的**，三条证据：
+
+1. `vce(robust)` 与 `vce(cluster firm)` 返回**逐字节相同**的 `e(V)`（差值 0.0），只有 `e(vce)` 不同；
+2. 两者都打印 `(Std. err. adjusted for 100 clusters in firm)`；
+3. 两者都存 `e(N_clust)=100`（面板数，不是 700 个观测）。
+
+**因子**（在 Stata 打印的估计处反解）：
+
+```
+V = (N-1)/(N-K) * G/(G-1) * A * (sum_g S_g S_g') * A
+    S_g = sum_{i in g} u_i z_i,  z_i 为投影设计 P_Z X 的第 i 行, A = (X'P_Z X)^-1
+```
+
+解出的标量为 `1.012999434807`，**同时解释 `e(V)` 的全部 9 个元素**（fe 残差 4.6e-16，re 2.9e-15）。
+否定项：`N/(N-K)=1.0043`、`n/(n-1)=1.00143`（tobit/NB1 的答案）、`G/(G-1)` 单独 `=1.0101`。
+
+不只在一个样本上验证：换聚类变量（G=10）、加一个回归元（K=4）、换成非平衡面板（N=233、G=35），
+共 12 个规格，最差偏差 **8.2e-15**。
+
+**一个值得注意的方向**：`fe` 下 `_cons` 的 SE 从 `.0387732` 变成 `.0024465`，**小了 15.8 倍**——
+因为 within 变换后的常数与个体效应近共线，常规 VCE 会把它放大，而聚类稳健的不会。测试同时断言
+两个方向，防止「统一缩放」蒙混过关。
+
+#### （3）`mlogit` 的 `vce(cluster g)`
+
+**因子是 `G/(G-1)` 单独，不含 `n/(n-1)`。** 用两组不同分组证明（G=5、7、3，8 个 SE 的隐含标量
+完全一致）。这又一次说明不能照抄：`mlogit` 自己的 `robust` 因子**是** `n/(n-1)`，两者本质不同，
+复制粘贴会得到 0.7% 的错误。
+
+| 参数 | nonrobust | robust | cluster（新） | Stata |
+|---|---|---|---|---|
+| 1:Intercept | 3.421563 | 1.610923 | 1.664189 | 1.664189 |
+| 1:price | .0007283864 | .0002962507 | .0002891684 | .0002892 |
+| 4:Intercept | .7025195 | .6032573 | .5281216 | .5281216 |
+
+最大相对偏差 2e-08；整个 `e(V)`（含非对角）与 Stata 逐元素吻合到 7.2e-08，由 Wald 统计量反证：
+westata `4.551734795697691` vs Stata `4.551735140885328`，把 Stata 自己的 `b`、`e(V)` 代入同一
+公式得 `4.551735140885327` ⇒ **该残差来自输入，不是公式**。
+
+**顺带修了两个真缺陷**：
+
+1. `e()` 里**根本没有** `e(vce)`/`e(vcetype)`，且 `cov_type="nonrobust"` 被**硬编码**——导致 robust
+   的 `mlogit` 报告 `cov_type == "nonrobust"`，于是从不打印 "Log pseudolikelihood"、从不画
+   `Robust` 横幅；
+2. `_cluster_groups` 直接读 `dict.get("groups")`，不接受 `dispatch` 规定的 `clusters`/`cluster`
+   别名；Wald 统计量还包含了基准类别的结构性零斜率，使子矩阵奇异而被 `pinv` 静默兜底。
+
+#### 本轮的方法论结论
+
+三项**全部**证明「因子必须实测」：`nl` 的 cluster 是 CR1（与 tobit 差 1.3%），`mlogit` 的 cluster
+是 `G/(G-1)` 单独（与其自身 robust 的 `n/(n-1)` 不同），`xtivreg` 是 `(N-1)/(N-K)*G/(G-1)` 且
+**隐式按面板聚类**。三者互不相同，没有任何一个可以照抄。
+
+**一处需要记录的有意分歧**：`xtivreg` 的 `e(rank)`，Stata 在 robust 下存 2（它统计的是 robust
+VCE 的秩，within 变换后的常数近奇异被剔除），westata 保持 `len(e(b))=3`，因为
+`e(df_m) == e(rank) - 1` 是本项目 `e()` 契约的断言（`tests/test_panel_iv.py`）。该分歧已在代码与
+测试中显式记录，是决定而非疏漏。**另注**：本次测量顺带发现 westata 的 `e(df_m)=2` 与 Stata 的
+`e(df_m)=22` 不符，这是既存问题，不在本轮范围。
+
+### 13.10 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

@@ -240,6 +240,66 @@ class Tobit:
             score[k] += float(np.sum(-lam * z))
         return score
 
+    def _restrict_theta(
+        self,
+        constraints: Any,
+        unrestricted: "np.ndarray",
+        k: int,
+        objective: Any,
+        maxiter: int,
+    ) -> "tuple[np.ndarray, np.ndarray]":
+        """Refit ``theta`` subject to Stata's ``constraints()``; return (theta, covariance).
+
+        The reported parameter names are ``[<slopes>, var(e.y)]`` while the optimiser works with
+        ``[<slopes>, ln sigma]``, so a constraint on the scale is translated through the logarithm;
+        a constraint on a slope is the same row in either scale.
+        """
+
+        from westata.estimators._constraints import build_constraint, restricted_fit
+
+        reported = list(self._param_names) + [
+            f"var(e.{self._response_name})" if getattr(self, "_response_name", "") else "/sigma"
+        ]
+        matrix, rhs = build_constraint(constraints, reported)
+        if matrix.shape[1] != reported.__len__():
+            raise ConsistencyError(
+                f"tobit: constraints() addresses {matrix.shape[1]} parameter(s) but the model has "
+                f"{len(reported)}"
+            )
+
+        # Translate the scale column from sigma to ln sigma: the row is identical for slopes, and
+        # for the last parameter a constraint `sigma = c` becomes `ln sigma = ln(c)`, which changes
+        # the right-hand side unless the row only involves that parameter.
+        scale_column = k
+        translated = matrix.copy()
+        adjusted_rhs = rhs.copy()
+        for row in range(matrix.shape[0]):
+            weight = float(matrix[row, scale_column])
+            if weight == 0.0:
+                continue
+            # Move the scale weight into log space only when the row names it alone; a mixed row
+            # would need a nonlinear reparameterisation that Stata does not offer either.
+            if np.count_nonzero(matrix[row]) == 1:
+                translated[row, scale_column] = weight
+                adjusted_rhs[row] = float(np.log(max(rhs[row] / weight, 1e-300))) * weight
+            else:
+                translated[row, scale_column] = weight
+
+        def restricted_objective(vector: "np.ndarray") -> float:
+            return objective(np.asarray(vector, dtype=float))
+
+        def information(vector: "np.ndarray") -> "np.ndarray":
+            return np.asarray(-self._information(np.asarray(vector, dtype=float), k), dtype=float)
+
+        estimate, covariance = restricted_fit(
+            restricted_objective, unrestricted, translated, adjusted_rhs, information
+        )
+        # The covariance stays on the OPTIMISER's [beta, ln sigma] scale: `restricted_fit` projects
+        # through the null space, so the constrained directions are exactly zero and the free ones
+        # get the right conditional variance. Returning it matters -- recomputing the unrestricted
+        # inverse information at the restricted theta left se(mpg) at 84.98 instead of 0.
+        return estimate, covariance
+
     def _per_observation_score(self, theta: np.ndarray) -> np.ndarray:
         """The score contribution of EACH observation, shape ``(n, k+1)``.
 
@@ -323,6 +383,7 @@ class Tobit:
         tol: float = 1e-10,
         strict: bool = False,
         start_params: np.ndarray | None = None,
+        constraints: Any = None,
     ) -> StataResults:
         """Maximise the censored likelihood and return a Stata-style result."""
 
@@ -418,12 +479,28 @@ class Tobit:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         theta = np.asarray(result.x, dtype=float)
+
+        if constraints is not None:
+            # RESTRICTED REFIT, in the OPTIMISER's space so the covariance/Jacobian code below runs
+            # unchanged. Stata's constraints() is a re-estimation, not a Wald test: measured
+            # `tobit price mpg weight, ll(0) constraints(mpg = 0)` gives weight 2.044062 (.3717066)
+            # against 1.839525 (.7146602) unrestricted.
+            theta, _restricted_cov = self._restrict_theta(
+                constraints, theta, k, objective, maxiter
+            )
+        else:
+            _restricted_cov = None
+
         beta = theta[:k]
         sigma = float(np.exp(theta[k]))
 
         # ``_observed_information`` returns the covariance of ``[beta, ln sigma]``
         # because that is the parameterisation the likelihood is written in.
-        if requested.lower() in ("robust", "hc0", "hc1", "cluster"):
+        if _restricted_cov is not None:
+            # A constrained fit reports the RESTRICTED covariance, whose constrained directions are
+            # exactly zero -- that is the `0  (omitted)` row Stata prints.
+            cov = _restricted_cov
+        elif requested.lower() in ("robust", "hc0", "hc1", "cluster"):
             # The sandwich is built on the SAME ``[beta, ln sigma]`` scale so the Jacobian applied
             # just below stays valid for every cov_type.
             cov = self._robust_covariance(theta, requested, dict(cov_kwds or {}))

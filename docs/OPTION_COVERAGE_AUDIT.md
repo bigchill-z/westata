@@ -1659,7 +1659,68 @@ Var(b) = N (N' I N)⁻¹ N'
 **测试**：`tests/test_constraints_option.py`（12 项），含「约束后其它系数必须变化」（否则说明只记录
 未重估）、「约束已近似成立时变化很小」（方向性检查）、以及三条拒绝路径。
 
-### 13.13 尚未开始
+### 13.13 `constraints()` 扩展到受限因变量族（`tobit` / `truncreg` / `intreg`）
+
+§13.12 已为 `_DiscreteBase` 整族实现约束重估。本节把它扩到受限因变量族，**两条不同的接入路径**：
+
+| 命令 | MRO | 接入方式 |
+|---|---|---|
+| `TruncatedRegress`、`IntervalRegress` | `[类, _MLLimitedBase, _DiscreteBase, object]` | 把 `constraints` 透传给基类，**两行代码** |
+| `Tobit` | `[Tobit, object]` | **独立类**，需单独接入 |
+| `Heckman` | `[Heckman, object]` | **仍未接入** |
+
+这个区别必须显式记住：`Tobit` 与 `Heckman` 不继承任何 ML 基类，所以「基类改一处、全族生效」的
+假设对它们是错的——上一节我就踩过一次（改完基类后发现 `Tobit.fit` 报 `unexpected keyword`）。
+
+#### 实测对照
+
+`truncreg price mpg weight, ll(0) constraints(mpg = 0)`：
+
+| 参数 | westata | Stata |
+|---|---|---|
+| `mpg` | `0`，se `0` | `0  (omitted)` |
+| `weight` | `2.226858`，se `.42499813` | `2.226858`，`.4249979` |
+| `_cons` | `-702.165717`，se `1364.15406` | `-702.1623`，`1364.153` |
+| `/sigma` | `2598.936795`，se `247.69103` | `2598.936`，`247.6907` |
+
+`tobit price mpg weight, ll(0) constraints(mpg = 0)`：
+
+| 参数 | westata | Stata |
+|---|---|---|
+| `mpg` | `0`，se `0` | `0  (omitted)` |
+| `weight` | `2.044063`，se `.371707` | `2.044062`，`.3717066` |
+| `_cons` | `-6.707210`，se `1158.450209` | `-6.706503`，`1158.449` |
+| `var(e.price)` | `6092317`，se `1001571` | `6092309`，`1001568` |
+
+`intreg lo hi mpg weight, constraints(mpg = 0)`（`lo=price*0.9`，`hi=price*1.1`）：
+
+| 参数 | westata | Stata |
+|---|---|---|
+| `weight` | `1.974656`，se `.36032562` | `1.974656`，`.3603256` |
+| `_cons` | `147.126151`，se `1119.18477` | `147.1261`，`1119.185` |
+| `/lnsigma` | `7.762298`，se `.08668968` | `7.762298`，`.0866897` |
+
+#### `Tobit` 接入时踩到的一个实质错误（值得单独记）
+
+第一版只限制了 `theta`，却仍然用 **未约束的逆信息** 算协方差，后果是：
+
+- `se(mpg)` 得到 `84.98`，而 Stata 是 `0`（被固定的参数方差必须为零）；
+- 自由斜率继承了错误的尺度：`se(weight)` `.6316` 对 Stata `.3717`。
+
+**正确做法是用投影协方差 `N (N' I N)⁻¹ N'`**——它在约束方向上精确为零，自由方向得到条件方差。
+这与 §13.12 的数学是同一件事，但这里是「算出协方差之后忘了用它」的实现疏漏，不是公式错误。
+
+**另一处尺度细节**：`Tobit` 优化 `theta = [beta, ln sigma]`，而报告名是 `[beta, var(e.y)]`。
+斜率约束在两个尺度上是同一行，但尺度约束需要经过对数转换。当前实现对「只涉及尺度参数」的行做
+`sigma = c → ln sigma = ln(c)` 转换，混合行则原样传递（Stata 也不提供这种约束的语义）。
+
+**测试**：`tests/test_limited_constraints.py`（9 项），含「约束后其它系数必须变化」、
+「tobit 的 `var(e.y)` 由 sigma 平方而来」、「约束块方差为零」等。
+
+**仍缺**：`Heckman`（独立类）与 `sureg` 尚未接入；`regress`/`ivregress`/`nl`/`qreg`/`xtreg`
+按 Stata 行为**不应**支持。
+
+### 13.14 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

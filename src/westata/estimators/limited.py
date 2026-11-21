@@ -668,6 +668,7 @@ class _MLLimitedBase(_DiscreteBase):
         maxiter: int = 500,
         tol: float = 1e-10,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         if requested.lower() != "nonrobust":
@@ -679,7 +680,11 @@ class _MLLimitedBase(_DiscreteBase):
             )
         self._llf_estimate = None
         result = super().fit(
-            cov_type="nonrobust", maxiter=maxiter, tol=tol, strict=strict
+            cov_type="nonrobust",
+            maxiter=maxiter,
+            tol=tol,
+            strict=strict,
+            constraints=constraints,
         )
         # ``_DiscreteBase`` derives ``df_model`` as ``len(params) - 1``, which
         # counts the estimated scale.  Stata's model test for these commands

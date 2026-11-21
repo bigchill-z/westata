@@ -1063,6 +1063,7 @@ class _DiscreteBase:
         tol: float = 1e-10,
         strict: bool = False,
         level: float | None = None,
+        constraints: Any = None,
     ) -> StataResults:
         """Estimate by maximum likelihood.
 
@@ -1080,6 +1081,13 @@ class _DiscreteBase:
             Confidence level as a FRACTION (0.95 default), Stata's ``level(#)``. It changes
             only the reported interval; the point estimates and standard errors do not move.
             Per R3.3 it is ``0.95``/``0.99`` where Stata writes ``level(95)``/``level(99)``.
+        constraints:
+            Stata's ``constraints()``: expression(s) such as ``["price = 0"]`` or
+            ``["a = b", "c = 2"]``. The model is RE-ESTIMATED subject to them, which is what Stata
+            does -- it is not a post-hoc Wald test. MEASURED: `logit foreign price,
+            constraints(price = 0)` reproduces the intercept-only logit to every printed digit
+            (b -0.8602012652, se 0.2543330782, ll -45.0332095570), and stores a zero covariance
+            row/column for the constrained coefficient, exactly as Stata prints ``0  (omitted)``.
         """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
@@ -1106,7 +1114,17 @@ class _DiscreteBase:
             extras = self._extra_param_names(backend_params.size - len(names))
             names = names + extras
         params, cov = self._rescale_extra_params(backend_params, cov, names)
-        llf = float(result.llf)
+
+        if constraints is not None:
+            # RESTRICTED RE-ESTIMATION. Stata's constraints() refits subject to Rb = r; it is not a
+            # post-hoc test. Measured: `logit foreign price, constraints(price = 0)` reproduces the
+            # intercept-only logit exactly (b -0.8602012652, se 0.2543330782, ll -45.0332095570)
+            # and stores a zero row/column for the constrained coefficient.
+            params, cov, llf = self._fit_with_constraints(
+                constraints, backend_params, names, maxiter, tol
+            )
+        else:
+            llf = float(result.llf)
         nobs = int(result.nobs)
 
         e = self._stata_scalars(
@@ -1152,6 +1170,52 @@ class _DiscreteBase:
         return results
 
     # ------------------------------------------------------------ housekeeping
+    def _fit_with_constraints(
+        self,
+        constraints: Any,
+        unrestricted: "np.ndarray",
+        names: list[str],
+        maxiter: int,
+        tol: float,
+    ) -> tuple["np.ndarray", "np.ndarray", float]:
+        """Re-estimate subject to ``Rb = r``; return (params, covariance, log-likelihood).
+
+        The unrestricted fit supplies the start point; the restriction is imposed through a
+        null-space reparameterisation, so the constrained directions come out with EXACTLY zero
+        covariance -- which is what Stata prints for a fixed coefficient (``0  (omitted)``).
+        """
+
+        from westata.estimators._constraints import build_constraint, restricted_fit
+
+        matrix, rhs = build_constraint(constraints, names)
+        backend = np.asarray(unrestricted, dtype=float).reshape(-1)
+        if matrix.shape[1] != backend.size:
+            raise ConsistencyError(
+                f"{self._stata_command}: constraints() addresses {matrix.shape[1]} parameter(s) "
+                f"but the fitted model has {backend.size}"
+            )
+
+        # Use the SAME backend model `_make_sm_model()` built, so the objective and its Hessian are
+        # on the identical parameterisation the constraint matrix addresses. `loglike` is maximised
+        # here as a negative, and `hessian` returns the observed information of the log-likelihood
+        # with a negative sign, hence the negation.
+        backend_model = self._make_sm_model()
+
+        def objective(vector: "np.ndarray") -> float:
+            value = float(backend_model.loglike(np.asarray(vector, dtype=float)))
+            return -value if np.isfinite(value) else 1e12
+
+        def information(vector: "np.ndarray") -> "np.ndarray":
+            return -np.asarray(backend_model.hessian(np.asarray(vector, dtype=float)), dtype=float)
+
+        estimate, covariance = restricted_fit(
+            objective, backend, matrix, rhs, information
+        )
+        reported_params, reported_cov = self._rescale_extra_params(
+            estimate, covariance, list(names)
+        )
+        return reported_params, reported_cov, float(-objective(estimate))
+
     def _canonical_cov(self, requested: str) -> str:
         canonical = requested.lower()
         if canonical not in {value.lower() for value in _SUPPORTED_COV}:

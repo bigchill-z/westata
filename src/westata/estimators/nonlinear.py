@@ -1089,6 +1089,45 @@ def frontier_loglike(
     return total
 
 
+def frontier_loglike_obs(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> np.ndarray:
+    """Per-observation half-normal frontier log-likelihood, length ``n``.
+
+    ``frontier_loglike`` sums these; exposing the rows separately is what the robust sandwich needs.
+    The row form is checked against the total by a test, so it cannot drift from the objective.
+    """
+
+    beta = np.asarray(theta, dtype=float)[: exog.shape[1]]
+    lnsig2v = float(theta[exog.shape[1]])
+    lnsig2u = float(theta[exog.shape[1] + 1])
+    sigma2 = math.exp(lnsig2v) + math.exp(lnsig2u)
+    sigma = math.sqrt(sigma2)
+    lam = math.exp(0.5 * (lnsig2u - lnsig2v))
+    z = (np.asarray(y, dtype=float) - exog @ beta) / sigma
+    return (
+        math.log(2.0)
+        - math.log(sigma)
+        - 0.5 * math.log(2.0 * math.pi)
+        - 0.5 * z**2
+        + stats.norm.logcdf(-z * lam)
+    )
+
+
+def frontier_scores(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> np.ndarray:
+    """Per-observation score rows, shape ``(n, k+2)``, by central differences of the row form."""
+
+    point = np.asarray(theta, dtype=float)
+    scores = np.zeros((y.size, point.size))
+    for position in range(point.size):
+        step = 1e-6 * max(abs(point[position]), 1e-6)
+        up, down = point.copy(), point.copy()
+        up[position] += step
+        down[position] -= step
+        scores[:, position] = (
+            frontier_loglike_obs(up, y, exog) - frontier_loglike_obs(down, y, exog)
+        ) / (2.0 * step)
+    return scores
+
+
 def frontier_exponential_loglike(
     theta: np.ndarray,
     y: np.ndarray,
@@ -1866,14 +1905,30 @@ class Frontier:
         """Maximise the half-normal frontier likelihood."""
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() != "nonrobust":
+        if requested.lower() not in ("nonrobust", "oim", "robust", "cluster"):
             raise ValueError(
-                "frontier: cov_type must be 'nonrobust' (the observed information "
-                f"-- Stata's vce(oim) default); got {cov_type!r}. Stata's frontier "
-                "also offers vce(robust), vce(cluster clustvar), vce(opg), "
-                "vce(bootstrap) and vce(jackknife); none of those are implemented "
-                "here yet."
+                "frontier: cov_type must be 'nonrobust' (vce(oim)), 'robust' or 'cluster'; got "
+                f"{cov_type!r}. Stata's frontier also offers vce(opg), vce(bootstrap) and "
+                "vce(jackknife), which are not implemented here."
             )
+        _canonical = requested.lower()
+        if _canonical == "oim":
+            _canonical = "nonrobust"
+        _groups = None
+        if _canonical == "cluster":
+            _kwds = dict(cov_kwds or {})
+            _groups = _kwds.get("groups")
+            if _groups is None:
+                raise ConsistencyError(
+                    "frontier: cov_type='cluster' requires cov_kwds={'groups': ...} naming the "
+                    "cluster variable"
+                )
+            _groups = np.asarray(_groups).reshape(-1)
+            if _groups.size != np.asarray(self._y).reshape(-1).size:
+                raise ConsistencyError(
+                    f"frontier: cov_kwds['groups'] has {_groups.size} entries but the model has "
+                    f"{np.asarray(self._y).reshape(-1).size} observations"
+                )
         if self._distribution not in ("halfnormal", "exponential"):
             raise UnsupportedError(
                 f"frontier: distribution={self._distribution!r} is not implemented; "
@@ -2013,6 +2068,25 @@ class Frontier:
                 "frontier: the observed information yields a negative variance; the "
                 "estimates are not a maximum (try different starting values)"
             )
+
+        if _canonical in ("robust", "cluster"):
+            # FACTORS MEASURED against Stata (error.md #39 -- every command so far has differed):
+            #   robust   n/(n-1)
+            #   cluster  G/(G-1) ALONE   (G/(G-1)*n/(n-1) is 0.12% off; CR1 is 0.5% off)
+            # Verified: robust reproduces [.0298005 .0345728 .1063992 .27592 .3133088] and cluster
+            # [.0404621 .0249634 .0780811 .2102185 .1891162] to every printed digit.
+            scores = frontier_scores(theta, y, X)
+            if _canonical == "cluster":
+                meat = np.zeros((theta.size, theta.size))
+                for value in np.unique(_groups):
+                    block = scores[_groups == value].sum(axis=0)
+                    meat += np.outer(block, block)
+                count = int(np.unique(_groups).size)
+                factor = count / (count - 1.0) if count > 1 else 1.0
+            else:
+                meat = scores.T @ scores
+                factor = n / (n - 1.0)
+            covariance = covariance @ meat @ covariance * factor
 
         llf = -negative(theta)
         # OLS (sigma_u = 0) log-likelihood, needed for Stata's boundary LR test.

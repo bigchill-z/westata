@@ -3781,7 +3781,27 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                     if label == "" and value == "":
                         right = ""
                     else:
-                        _censoring = label.endswith("censored") or label == "Uncensored"
+                        # THE WHOLE POINT OF THE SPLIT IS THE 14-WIDE LABEL. Both shapes are
+                        # 26 columns, so both put "=" at 70; what differs is where the LABEL
+                        # starts. Right-aligned in 17, a 14-char label starts at 52+17-14 = 55
+                        # with exactly ONE space before "=". Left-aligned in 18 it starts at
+                        # 52 and leaves 18-14 = four spaces before "=". Stata's censoring
+                        # counts are all right-aligned, so "Interval-cens." must take that
+                        # branch too. Measured from the intreg fixture
+                        # (tests/conformance/stata_fixtures/p6p7_outputs.txt:47-50):
+                        #
+                        #   '                                                           Uncensored =      0'
+                        #   '                                                        Left-censored =    108'
+                        #   '                                                       Right-censored =     87'
+                        #   '                                                       Interval-cens. =    405'
+                        #
+                        # label starts 59 / 56 / 55 / 55 and "=" at 70 on every one.
+                        # The suffix test alone is what broke this: "Interval-cens." ends in
+                        # "cens.", NOT in "censored", so it fell through to the left-aligned
+                        # form and printed four spaces before "=" -- off by 3 columns.
+                        _censoring = label == "Uncensored" or label.endswith(
+                            ("censored", "cens.")
+                        )
                         if _censoring:
                             right = f"{label:>17} = {value:>6}"
                         else:

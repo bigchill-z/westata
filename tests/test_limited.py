@@ -529,7 +529,8 @@ def test_heckman_standard_errors_are_heckman_corrected():
 
     # e() says the correction was applied and records which VCE it is.
     assert result.e["se_corrected"] == 1
-    assert result.e["vce"] == "twostep"
+    # MEASURED: Stata stores "conventional" for a two-step heckman fit, not "twostep".
+    assert result.e["vce"] == "conventional"
 
     # Reconstruct the *naive* OLS SE of the augmented regression and show the
     # reported SE differs from it -- i.e. the generated-regressor correction is

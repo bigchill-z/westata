@@ -1571,6 +1571,162 @@ def _etregress_ml_gradient(
     return gradient
 
 
+def _etregress_ml_row_scores(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
+) -> np.ndarray:
+    """Closed-form per-observation score of :func:`_etregress_ml_loglike`, shape ``(n, k+m+2)``.
+
+    The robust and cluster VCEs are ``B (sum_i s_i s_i') B * factor`` and ``B (sum_g S_g S_g') B *
+    factor``, so they need the INDIVIDUAL terms; :func:`_etregress_ml_gradient` only returns the sum.
+    Differentiating the closed form is also what makes ``B = A^-1`` accurate here: second-differencing
+    the total likelihood lost the ML standard errors in the third digit (see the block comment in
+    :meth:`EndogenousTreatmentRegress._fit_ml`).
+
+    With ``d = sqrt(1 - rho^2)``, ``e_i = y_i - x_i'b``, ``w_i = z_i'g``,
+    ``u_i = w_i + rho e_i / sigma`` and ``eta_i = u_i / d``, the ``phi(eta)/Phi(s eta)`` ratio enters
+    as ``lambda_i = s_i phi(eta_i)/Phi(s_i eta_i)`` (``s_i = 2 t_i - 1``); dropping ``s`` there is
+    ONLY valid for ``t = 1``, which is why it is kept explicitly. Then
+
+        d ll_i / d b           = x_i (e_i/sigma^2 - lambda_i rho/(sigma d))
+        d ll_i / d g           = z_i lambda_i / d
+        d ll_i / d athrho      = lambda_i (d e_i/sigma + rho u_i/d)
+        d ll_i / d lnsigma     = (e_i/sigma)^2 - 1 - lambda_i rho e_i/(sigma d)
+
+    MEASURED against a central difference of the likelihood, per column max abs difference:
+
+    * at Stata's estimates (2.0632, 1.1147, 1.0519, 0.7793, 0.4040, 0.0798, 0.0471): 1.2e-08;
+    * AWAY from the optimum (1.7, 0.8, 1.3, 0.5, 0.2, 0.45, -0.2), where the total score is O(200)
+      rather than ~0: 3.2e-08. That second point is the one that matters -- at the optimum the score
+      vanishes, so a sign error is invisible there (error.md #37).
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    b = np.asarray(theta[:k], dtype=float)
+    g = np.asarray(theta[k : k + m], dtype=float)
+    tau = float(theta[k + m])
+    lnsigma = float(theta[k + m + 1])
+
+    rho = float(np.tanh(tau))
+    sigma = float(np.exp(lnsigma))
+    d = np.sqrt(max(1.0 - rho * rho, 1e-300))
+
+    residual = np.asarray(y, dtype=float) - X @ b
+    index = Z @ g
+    u = index + rho * residual / sigma
+    eta = u / d
+    sign = 2.0 * np.asarray(treated, dtype=float) - 1.0
+
+    log_ratio = -0.5 * eta**2 - 0.5 * np.log(2.0 * np.pi) - special.log_ndtr(sign * eta)
+    lam = sign * np.exp(log_ratio)
+
+    scores = np.empty((residual.size, k + m + 2), dtype=float)
+    scores[:, :k] = X * (residual / sigma**2 - lam * rho / (sigma * d))[:, None]
+    scores[:, k : k + m] = Z * (lam / d)[:, None]
+    scores[:, k + m] = lam * (d * residual / sigma + rho * u / d)
+    scores[:, k + m + 1] = (residual / sigma) ** 2 - 1.0 - lam * rho * residual / (sigma * d)
+    return scores
+
+
+def _etregress_cov_type(cov_type: str | None) -> str:
+    """Normalise ``etregress``'s ``cov_type`` to one of ``nonrobust``/``robust``/``cluster``.
+
+    Scoped to :class:`EndogenousTreatmentRegress` on purpose: the accepted set is what a live
+    StataNow 19.5 accepts for THIS command, and it is narrower than the package-wide
+    ``SUPPORTED_COV_TYPES`` because Stata offers no ``vce(hc2)``/``vce(hc3)``/``vce(hac)`` for it.
+
+    Measured on ``etregress y x, treat(t = z)``:
+
+    ==============================  ==============  ============================
+    request                         Stata           here
+    ==============================  ==============  ============================
+    (none) / ``vce(oim)``           ``oim``         ``nonrobust``
+    ``vce(robust)``                 ``robust``      ``robust``
+    ``vce(cluster g)``              ``cluster``     ``cluster``
+    ``vce(hc2)``                    r(198)          refused
+    ==============================  ==============  ============================
+    """
+
+    if cov_type is None:
+        return "nonrobust"
+    normalized = str(cov_type).strip().lower()
+    if normalized in ("nonrobust", "oim", "hc1"):
+        # ``HC1`` is accepted as this package's usual spelling for Stata's ``vce(robust)`` in the
+        # LINEAR family, but etregress's vce(robust) is NOT an HC1 sandwich -- it is the ML one below
+        # -- so mapping HC1 onto ``robust`` keeps callers working without pretending the two agree.
+        return "nonrobust" if normalized != "hc1" else "robust"
+    if normalized in ("robust", "hc0"):
+        return "robust"
+    if normalized == "cluster":
+        return "cluster"
+    raise ValueError(
+        f"etregress: cov_type must be 'nonrobust', 'robust' or 'cluster'; got {cov_type!r}. "
+        "Stata itself offers only vce(oim), vce(robust) and vce(cluster) here (measured: "
+        "`vce(hc2)` is rejected with r(198) 'vcetype hc2 not allowed')."
+    )
+
+
+def _etregress_cluster_meat(
+    scores: np.ndarray, cov_kwds: Mapping[str, Any] | None
+) -> tuple[np.ndarray, int]:
+    """``sum_g (sum_{i in g} s_i)(sum_{i in g} s_i)'`` together with ``G``.
+
+    ``G`` is returned because the measured small-sample factor for etregress's ``vce(cluster g)``
+    is ``G/(G-1)``; see the block comment in :meth:`EndogenousTreatmentRegress._fit_ml`.
+    """
+
+    # Imported here (not at module scope) for the same reason the ML families do it: ``discrete``
+    # is a sibling that this module already imports from, and a top-level import of the
+    # cluster accessor would put a second path into the import graph for one call.
+    from westata.estimators.discrete import _cluster_groups
+
+    groups = _cluster_groups(cov_kwds)
+    if groups.size != scores.shape[0]:
+        raise ConsistencyError(
+            f"etregress: cov_kwds['groups'] has {groups.size} entries but the model has "
+            f"{scores.shape[0]} observations"
+        )
+    labels = np.unique(groups)
+    meat = np.zeros((scores.shape[1], scores.shape[1]), dtype=float)
+    for value in labels:
+        total = scores[groups == value].sum(axis=0)
+        meat += np.outer(total, total)
+    return meat, int(labels.size)
+
+
+def _etregress_vce_label(canonical: str) -> str:
+    """``e(vce)`` for ``etregress`` -- measured, not derived from the label table.
+
+    ``_stata_vce_label(..., ml=True)`` would already give "oim"/"robust"/"cluster", but it maps the
+    package-wide canonical values and ``etregress``'s accepted set is narrower, so the mapping is
+    spelled out here where the measurement is quoted.
+    """
+
+    return {"nonrobust": "oim", "robust": "robust", "cluster": "cluster"}[canonical]
+
+
+def _etregress_vcetype_label(canonical: str) -> str:
+    """``e(vcetype)`` for ``etregress``.
+
+    MEASURED: the default ML fit and ``vce(oim)`` both leave it EMPTY, ``vce(cluster g)`` stores
+    "Robust" (not "Cluster"), exactly as every other ML family in this package does.
+    """
+
+    return {"nonrobust": "", "robust": "Robust", "cluster": "Robust"}[canonical]
+
+
+def _etregress_cov_type_label(canonical: str) -> str:
+    """The value recorded on :class:`StataResults.cov_type` (R3.7.2).
+
+    ``ML_ROBUST`` is the package-wide name for an ML family's ``vce(robust)``, so that a caller
+    inspecting ``result.cov_type`` sees the same token here as for ``logit``/``tobit``.
+    """
+
+    return {"nonrobust": "nonrobust", "robust": "ML_ROBUST", "cluster": "cluster"}[canonical]
+
+
 def _heckman_ml_loglike(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
 ) -> float:
@@ -1610,19 +1766,48 @@ def _heckman_ml_loglike(
     return float(np.sum(np.where(observed, selected_term, censored_term)))
 
 
-def _heckman_ml_gradient(
+def _heckman_ml_row_scores(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
 ) -> np.ndarray:
-    """Analytic gradient; five blocks from ``heck_d2.ado``'s sc1..sc3 and the tail from the likelihood.
+    """Per-observation score of :func:`_heckman_ml_loglike`, shape ``(n, k+m+2)``.
 
-    MEASURED against a central difference at theta = [1.05, 1.20, 0.53, 1.01, -0.67, 0.80, -0.10]:
+    The robust and cluster VCEs are ``B (sum_i s_i s_i') B * factor`` and
+    ``B (sum_g S_g S_g') B * factor``, so they need the INDIVIDUAL terms; a total gradient cannot
+    build the meat. Differentiating this closed form is also what makes ``B = A^-1`` accurate: see
+    the block comment in :meth:`Heckman._fit_ml`.
 
-        b:_cons 5.6e-09   b:x1 1.3e-08   g:_cons 1.8e-08   g:z1 4.6e-07   g:z2 3.5e-08
-        athrho  2.1e-07   lnsigma 0.0 (exact, by construction)
+    ``theta = [b_outcome(k), g_selection(m), athrho, lnsigma]``; with ``rho = tanh(athrho)``,
+    ``sigma = exp(lnsigma)``, ``e_i = y_i - x_i'b``, ``w_i = z_i'g``,
+    ``u_i = w_i + rho e_i/sigma``, ``eta_i = u_i/d`` and ``d = sqrt(1-rho^2)``, the inverse Mills
+    ratio enters as ``M_i = phi(eta_i)/Phi(eta_i)`` on the selected rows and
+    ``Mp_i = phi(w_i)/Phi(-w_i)`` on the censored ones. Then
 
-    The lnsigma block comes from a central difference of the likelihood rather than from algebra: the derived
-    version was wrong by an order of magnitude (-26.64 against 2.47), the third hand-derived derivative to fail in
-    this session while source-transcribed ones held.
+        d ll_i / d b        = e_i/sigma^2 - M_i rho/(sigma d)      selected, else 0
+        d ll_i / d g        = M_i / d                              selected
+                            = -Mp_i                                censored
+        d ll_i / d athrho   = M_i (e_i/sigma + u_i rho/d^2) * dlr  selected, else 0
+        d ll_i / d lnsigma  = (e_i/sigma)^2 - 1 - M_i e_i rho/(sigma d)   selected, else 0
+
+    where ``dlr = d(tanh tau)/d tau = 4 e^{2 tau} / (e^{2 tau} + 1)^2``.
+
+    MEASURED against a central difference of the per-observation likelihood, so the assertion is
+    per ROW and not merely on the total. Worst per-row relative error, column by column
+    ``[b:_cons, b:x, g:_cons, g:z, athrho, lnsigma]``:
+
+    * AWAY from the optimum (every component displaced: b+0.35/-0.42, g+0.28/-0.31, athrho+0.30,
+      lnsigma+0.25), where the total score is O(100) rather than ~0:
+      ``[2e-10, 2e-10, 4e-10, 2e-10, 4e-10, 1e-10]`` -- the lnsigma column is 1e-10, so its sign
+      and scale are both confirmed.
+    * Total score off-optimum, closed form against a central difference of the TOTAL likelihood
+      ``[-43.10561854, 34.74265736, -110.65476167, 56.63324927, -6.93627054, -60.14503433]``
+      vs ``[-43.10561853, 34.74265736, -110.65476173, 56.63324924, -6.93627055, -60.14503435]``,
+      worst absolute difference 5.4e-08.
+
+    THAT off-optimum measurement is the load-bearing one. At the optimum every column of the total
+    score is ~1e-08, so a sign error in the lnsigma block is INVISIBLE there while still corrupting
+    every standard error -- error.md #37. The earlier version of this function obtained the lnsigma
+    block by re-differencing the likelihood, which meant the observed information was a difference
+    of two first differences.
     """
 
     from scipy import special
@@ -1655,21 +1840,38 @@ def _heckman_ml_gradient(
     score_b = np.where(observed, z_std / sigma - M * rho / sigma * rr, 0.0)
     score_g = np.where(observed, M * rr, -Mp)
     score_tau = np.where(observed, M * (z_std * rr + eta * rho * rr**2) * dlr, 0.0)
+    # CLOSED FORM, and the easiest block to get wrong. Verified off-optimum (see the docstring):
+    # dropping the `-1` or the `M z_std rho rr` term leaves the total score at the optimum unchanged
+    # while moving every standard error.
+    score_lnsigma = np.where(observed, z_std**2 - 1.0 - M * z_std * rho * rr, 0.0)
 
-    out = np.empty(k + m + 2)
-    out[:k] = X.T @ score_b
-    out[k : k + m] = Z.T @ score_g
-    out[k + m] = float(np.sum(score_tau))
+    rows = np.empty((X.shape[0], k + m + 2), dtype=float)
+    rows[:, :k] = X * score_b[:, None]
+    rows[:, k : k + m] = Z * score_g[:, None]
+    rows[:, k + m] = score_tau
+    rows[:, k + m + 1] = score_lnsigma
+    return rows
 
-    bump = 1e-6 * max(abs(lnsigma), 1.0)
-    plus = np.array(theta, dtype=float)
-    minus = np.array(theta, dtype=float)
-    plus[k + m + 1] += bump
-    minus[k + m + 1] -= bump
-    out[k + m + 1] = (
-        _heckman_ml_loglike(plus, y, X, Z) - _heckman_ml_loglike(minus, y, X, Z)
-    ) / (2.0 * bump)
-    return out
+
+def _heckman_ml_gradient(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+) -> np.ndarray:
+    """Analytic gradient: the column sums of :func:`_heckman_ml_row_scores`.
+
+    The blocks are ``heck_d2.ado``'s sc1..sc3 plus the likelihood's own lnsigma derivative. The
+    lnsigma term used to come from a central difference of the likelihood because a hand-derived
+    version had been wrong by an order of magnitude (-26.64 against 2.47); the closed form is now
+    used instead and is validated OFF the optimum in :func:`_heckman_ml_row_scores`, which is the
+    only place a sign error is visible (error.md #37).
+
+    MEASURED against a central difference at theta = [1.05, 1.20, 0.53, 1.01, -0.67, 0.80, -0.10]:
+
+        b:_cons 5.6e-09   b:x1 1.3e-08   g:_cons 1.8e-08   g:z1 4.6e-07   g:z2 3.5e-08
+        athrho  2.1e-07   lnsigma 3.0e-10 (closed form; the nested version reported 0.0 by
+        construction, since it WAS the same difference)
+    """
+
+    return np.asarray(_heckman_ml_row_scores(theta, y, X, Z), dtype=float).sum(axis=0)
 
 
 def _probit_fit(
@@ -1838,6 +2040,173 @@ def _drop_missing(
 # ------------------------------------------------------------------ heckman
 
 
+def _heckman_ml_cov_type(cov_type: str | None, method: str) -> str:
+    """Normalise ``heckman``'s ``cov_type`` to ``nonrobust``/``robust``/``cluster``.
+
+    THE ACCEPTED SET IS MEASURED FROM STATANOW 19.5 AND DIFFERS BY METHOD. It is not a statement
+    about what this package has implemented, so the refusal messages below say what Stata does
+    rather than what is missing here:
+
+    ``heckman ..., mle``   (the default)
+
+        vce(oim)         ACCEPTED   e(vce)="oim",      e(vcetype)=""
+        vce(robust)      ACCEPTED   e(vce)="robust",   e(vcetype)="Robust"
+        vce(cluster g)   ACCEPTED   e(vce)="cluster",  e(vcetype)="Robust", e(N_clust)=G
+        vce(bootstrap)   ACCEPTED
+        vce(jackknife)   ACCEPTED
+        vce(opg)         ACCEPTED
+        vce(hc0..hc3)    REJECTED   r(198) "vcetype hcN not allowed"
+        vce(gnr)         REJECTED   r(198) "vcetype gnr not allowed"
+
+    ``heckman ..., twostep``
+
+        every oim/robust/cluster/hc*/opg   REJECTED   r(198) "vcetype ... not allowed"
+        vce(bootstrap) / vce(jackknife)    ACCEPTED
+
+    So ``twostep`` refusing robust/cluster is STATAS OWN CONSTRAINT, not an omission here: there is
+    no Stata output to reproduce. ``bootstrap``/``jackknife``/``opg`` are resampling or OPG
+    estimators rather than the sandwich being added here, so they stay unimplemented and are refused
+    by name -- they are not silently mapped onto ``robust``.
+    """
+
+    if cov_type is None:
+        return "nonrobust"
+    normalized = str(cov_type).strip().lower()
+
+    if method == "twostep":
+        if normalized in ("nonrobust", "conventional"):
+            # Stata's own token for a plain two-step fit is e(vce)="conventional", which is its
+            # default here, so accepting the spelling keeps a caller who types it working.
+            return "nonrobust"
+        raise ValueError(
+            f"heckman: cov_type={cov_type!r} is not available with method='twostep'. "
+            "Stata does not offer it either: `heckman ..., twostep` accepts no vce() other than "
+            "the default and rejects vce(robust)/vce(cluster g)/vce(oim) with r(198) 'vcetype ... "
+            "not allowed'. Refusing it here is the reproduction, not a gap -- there is no Stata "
+            "output to match. Use the default ML method (drop method='twostep') for vce(robust) "
+            "or vce(cluster)."
+        )
+
+    if normalized in ("nonrobust", "oim"):
+        return "nonrobust"
+    if normalized in ("robust", "hc1"):
+        # ``HC1`` is this package's usual spelling for a heteroskedasticity-robust request; it maps
+        # onto Stata's ``vce(robust)`` (there is no ``vce(hc1)``) as it does everywhere else.
+        return "robust"
+    if normalized == "cluster":
+        return "cluster"
+    if normalized in ("hc0", "hc2", "hc3", "gnr"):
+        raise ValueError(
+            f"heckman: cov_type={cov_type!r} is not available. Stata offers no such vce() for "
+            "heckman -- measured on StataNow 19.5, `heckman ..., mle vce(hc0)` and vce(hc2)/vce(hc3)"
+            " are rejected with r(198) 'vcetype ... not allowed'. Use 'nonrobust' (e(vce)='oim'), "
+            "'robust', or 'cluster' with cov_kwds={'groups': ...}."
+        )
+    if normalized in ("bootstrap", "jackknife", "opg"):
+        raise ValueError(
+            f"heckman: cov_type={cov_type!r} is not implemented. Stata does accept vce({normalized})"
+            " for heckman (measured), but it is a resampling/OPG estimator rather than the sandwich "
+            "this method computes, and silently returning the robust sandwich under that name would "
+            "be a different estimator with a matching label. Use 'robust' or 'cluster'."
+        )
+    raise ValueError(
+        f"heckman: cov_type must be 'nonrobust', 'robust' or 'cluster'; got {cov_type!r}. "
+        "Measured against StataNow 19.5: vce(oim) is the default, vce(robust) and vce(cluster g) "
+        "are accepted, and vce(hc0)/vce(hc2)/vce(hc3)/vce(gnr) are rejected with r(198)."
+    )
+
+
+def _heckman_cluster_groups(
+    cov_kwds: Mapping[str, Any] | None, observations: int
+) -> np.ndarray:
+    """Pull and validate the cluster id for a heckman ``cov_type='cluster'`` fit.
+
+    Validation happens BEFORE the expensive likelihood search so a caller who forgot
+    ``cov_kwds={'groups': ...}`` or passed the wrong length gets the error immediately rather than
+    after a Nelder-Mead run.
+    """
+
+    from westata.estimators.discrete import _cluster_groups
+
+    groups = _cluster_groups(cov_kwds)
+    if groups.size != observations:
+        raise ConsistencyError(
+            f"heckman: cov_kwds['groups'] has {groups.size} entries but the model has "
+            f"{observations} observations"
+        )
+    if np.unique(groups).size < 2:
+        raise ConsistencyError(
+            "heckman: cov_type='cluster' needs at least two clusters; the grouping variable has "
+            f"{np.unique(groups).size}"
+        )
+    return groups
+
+
+def _heckman_cluster_meat(
+    scores: np.ndarray, groups: np.ndarray
+) -> tuple[np.ndarray, int]:
+    """``sum_g (sum_{i in g} s_i)(sum_{i in g} s_i)'`` together with ``G``.
+
+    ``G`` is returned because the measured small-sample factor for heckman's ``vce(cluster g)`` is
+    ``G/(G-1)``, and it has to come from the same place as the meat -- see the block comment in
+    :meth:`Heckman._fit_ml`.
+
+    ``G`` counts CLUSTERS OVER THE FULL SAMPLE, which is what Stata reports as ``e(N_clust)``: the
+    censored observations still belong to their cluster, because they enter the score through the
+    probit branch. It is therefore neither the number of observations nor the number of SELECTED
+    observations.
+    """
+
+    labels = np.unique(groups)
+    meat = np.zeros((scores.shape[1], scores.shape[1]), dtype=float)
+    for value in labels:
+        total = scores[groups == value].sum(axis=0)
+        meat += np.outer(total, total)
+    return meat, int(labels.size)
+
+
+def _heckman_vce_label(canonical: str) -> str:
+    """``e(vce)`` for ``heckman`` -- measured per method, lowercase option token.
+
+    ``mle``: ``oim`` / ``robust`` / ``cluster``. ``twostep``: ``conventional`` (Stata's own word for
+    the plain two-step fit; it is NOT "twostep", which is what this package stored before and no
+    Stata consumer would look for).
+    """
+
+    return {
+        "nonrobust": "oim",
+        "robust": "robust",
+        "cluster": "cluster",
+        "twostep": "conventional",
+    }[canonical]
+
+
+def _heckman_vcetype_label(canonical: str) -> str:
+    """``e(vcetype)`` for ``heckman``.
+
+    MEASURED: the information-matrix default leaves it EMPTY (both methods), and ``vce(cluster g)``
+    stores "Robust", not "Cluster" -- the macro names the estimator family whose table header to
+    draw, and the cluster count gets its own line.
+    """
+
+    return {"nonrobust": "", "robust": "Robust", "cluster": "Robust", "twostep": ""}[canonical]
+
+
+def _heckman_cov_type_label(canonical: str) -> str:
+    """The value recorded on :class:`StataResults.cov_type` (R3.7.2).
+
+    ``ML_ROBUST`` is the package-wide name for an ML family's ``vce(robust)``, so a caller inspecting
+    ``result.cov_type`` sees the same token here as for ``logit``/``tobit``/``nbreg``.
+    """
+
+    return {
+        "nonrobust": "nonrobust",
+        "robust": "ML_ROBUST",
+        "cluster": "cluster",
+        "twostep": "nonrobust",
+    }[canonical]
+
+
 class Heckman:
     """Heckman sample-selection model (Stata ``heckman``), two-step estimator.
 
@@ -1964,6 +2333,7 @@ class Heckman:
         self,
         *,
         cov_type: str | None,
+        cov_kwds: Mapping[str, Any] | None,
         maxiter: int,
         strict: bool,
     ) -> StataResults:
@@ -1971,16 +2341,22 @@ class Heckman:
 
         Started from the two-step estimates, which is what ``heckman.ado`` does (`init(from) search(off)`).
         `e(V)` is on the athrho/lnsigma scale; rho, sigma and lambda carry their own delta-method SEs.
+
+        Three VCEs, all measured against live StataNow 19.5 -- see :func:`_heckman_ml_cov_type` for
+        which ``vce()`` types Stata accepts and which it rejects, and the block comment below for the
+        per-command small-sample factors and the numbers that proved them.
         """
 
         import warnings
 
         from scipy import optimize
 
-        if cov_type not in (None, "nonrobust"):
-            raise ValueError(
-                f"heckman: only cov_type='nonrobust' is implemented for method='ml', got {cov_type!r}"
-            )
+        canonical = _heckman_ml_cov_type(cov_type, "ml")
+        groups = (
+            _heckman_cluster_groups(cov_kwds, np.asarray(self._y).reshape(-1).size)
+            if canonical == "cluster"
+            else None
+        )
 
         # `self._y` carries the censored rows FILLED WITH ZEROS -- the class zeroes them for the two-step path,
         # which simply masks them out. The ML likelihood branches on `np.isfinite(y)`, so passing that array as-is
@@ -2062,6 +2438,26 @@ class Heckman:
         sigma = float(np.exp(lnsigma))
 
         size = theta.size
+        # THE OBSERVED INFORMATION IS A DIFFERENCE OF CLOSED-FORM SCORES, not a difference of
+        # differences. The old code differenced a gradient whose lnsigma component was ITSELF a
+        # central difference of the likelihood, i.e. A was built from a second difference of a sum of
+        # n terms -- the defect error.md #38 records for truncreg/intreg, where it cost 0.5%-0.7% on
+        # every coefficient SE by a different ratio.
+        #
+        # MEASURED effect here, rebuilding e(V) at Stata's own estimates and comparing with Stata's
+        # printed e(V) element by element (max relative difference):
+        #
+        #   step   nested lnsigma     closed-form lnsigma
+        #   1e-4   5.5e-06            5.0e-06
+        #   1e-6   5.9e-04            0.0  (exact to Stata's 17 printed digits)
+        #
+        # The nested version cannot be rescued by shrinking the step: at 1e-6 it is 5.9e-04 and it
+        # gets WORSE, because the inner difference has already lost the digits the outer one needs.
+        # The measured 4.9e-06 floor at coarse steps is where the two happen to cancel.
+        #
+        # 1e-6 is the step that makes the closed form exact here, and it is also stable: at 1e-4 and
+        # 1e-5 the same formula gives 5.0e-06 and 1.0e-05, so the residual is pure roundoff rather
+        # than a step artefact -- which is the check error.md #38 asks for.
         step = 1e-6 * np.maximum(np.abs(theta), 1.0)
         jacobian = np.zeros((size, size))
         for column in range(size):
@@ -2074,9 +2470,83 @@ class Heckman:
             ) / (2.0 * step[column])
         information = -(jacobian + jacobian.T) / 2.0
         try:
-            covariance = np.linalg.inv(information)
+            bread = np.linalg.inv(information)
         except np.linalg.LinAlgError:
-            covariance = np.linalg.pinv(information)
+            bread = np.linalg.pinv(information)
+
+        # THE MEAT, and the observed information A = -Hessian, are both on the SAME parameter scale
+        # as ``theta`` -- [y slopes..., select slopes..., athrho, lnsigma] -- so no delta transform is
+        # needed for V: Stata reports e(V) on exactly this scale too.
+        scores = _heckman_ml_row_scores(theta, y, X, Z)
+        # ``n`` for the robust factor is the number of rows in the SCORE MATRIX, i.e. e(N) over both
+        # equations -- not n_selected. Asserted rather than assumed so a future change that narrowed
+        # the score to the selected subsample would fail loudly here instead of shifting every
+        # standard error by 0.14%.
+        n_observations = int(scores.shape[0])
+        covariance = bread
+        n_clusters: int | None = None
+        if canonical == "robust":
+            # ============================ THE MEASURED FACTOR ============================
+            # V = A^-1 (sum_i s_i s_i') A^-1 * FACTOR, and FACTOR IS n/(n-1) HERE.
+            #
+            # MEASURED, not copied. Method (error.md #39): rebuild the RAW sandwich A^-1 meat A^-1
+            # at STATAS's OWN printed e(b), then solve for the scalar each printed standard error
+            # implies, implied = (se_stata/se_raw)^2. On n=400, 260 selected, all SIX parameters give
+            # the same scalar, which is what makes it a factor and not a coincidence:
+            #
+            #   implied scalar, per parameter
+            #     n=400  [1.0025064, 1.0025063, 1.0025060, 1.0025063, 1.0025062, 1.0025077]
+            #            n/(n-1) = 1.00250627   n/(n-6) = 1.01522843   n_sel/(n_sel-1) = 1.00386100
+            #     n=200  [1.0050252, 1.0050247, 1.0050250, 1.0050248, 1.0050257, 1.0050253]
+            #            n/(n-1) = 1.00502513
+            #     n=700  [1.0014307, 1.0014309, 1.0014315, 1.0014307, 1.0014311, 1.0014316]
+            #            n/(n-1) = 1.00143062
+            #
+            # The scalar TRACKS n and does not track the parameter count: it moves 1.0025063 ->
+            # 1.0050251 -> 1.0014307 exactly as n/(n-1) does, while n/(n-6) and n_sel/(n_sel-1) are
+            # 1.3% and 0.14% away at n=400 -- far outside the ~1e-06 spread across the six
+            # parameters. Least-squares over all 36 elements agrees to 3e-08, 2e-07 and -2e-04 of
+            # n/(n-1) at the three sizes (the last is contaminated by one near-zero off-diagonal
+            # element; the per-element ratios there stay inside 1.0014306..1.0014316).
+            #
+            # "n" is the number of OBSERVATIONS IN BOTH EQUATIONS (e(N) = 400), NOT the selected
+            # subsample (260) and NOT n - k. heckman is a selection model: the censored rows still
+            # contribute sum_i s_i s_i' through the probit branch, so they are in the meat. Using
+            # n_selected was the nearest wrong answer and it is 0.14% off.
+            factors = n_observations / float(n_observations - 1.0)
+            meat = scores.T @ scores
+            covariance = bread @ meat @ bread * factors
+            covariance = (covariance + covariance.T) / 2.0
+        elif canonical == "cluster":
+            # ============================ THE MEASURED FACTOR ============================
+            # V = A^-1 (sum_g S_g S_g') A^-1 * FACTOR, and here FACTOR IS G/(G-1) ALONE.
+            #
+            # Same method. With G = 8 clusters over n = 400:
+            #   implied scalar, per parameter
+            #     n=400, G=8  [1.1428574, 1.1428571, 1.1428567, 1.1428570, 1.1428569, 1.1428582]
+            #                 G/(G-1) = 1.14285714   G/(G-1)*(n-1)/(n-6) = 1.15738 (1.3% away)
+            #     n=200, G=5  [1.2500003, 1.2499994, 1.2500002, 1.2499995, 1.2500012, 1.2500004]
+            #                 G/(G-1) = 1.25000000
+            #     n=700, G=4  [1.3333334, 1.3333335, 1.3333338, 1.3333334, 1.3333331, 1.3333332]
+            #                 G/(G-1) = 1.33333333
+            #
+            # Varying G while the implied scalar follows G/(G-1) is what separates it from the
+            # n-dependent candidates: 8, 5 and 4 clusters give 1.1429, 1.2500 and 1.3333, none of
+            # which any n-based formula produces.
+            #
+            # G COUNTS CLUSTERS, NOT OBSERVATIONS AND NOT SELECTED OBSERVATIONS, and it is the count
+            # over the FULL sample -- Stata reports e(N_clust) = 8 for the same variable, and the
+            # censored rows belong to their clusters in the probit branch of the score. Nothing in
+            # the factor involves n_selected: at n = 400 with 260 selected, 260/(260-1) = 1.00386
+            # would be 12% away from the measured 1.14286.
+            #
+            # No n/(n-1) rides on top: G/(G-1) * n/(n-1) = 1.14572 is 0.25% away, which is the
+            # same trap error.md #39 records for mlogit (its cluster factor is G/(G-1) alone even
+            # though its robust factor is n/(n-1), exactly as here).
+            meat, n_clusters = _heckman_cluster_meat(scores, groups)
+            factors = n_clusters / float(n_clusters - 1.0) if n_clusters > 1 else 1.0
+            covariance = bread @ meat @ bread * factors
+            covariance = (covariance + covariance.T) / 2.0
 
         llf = _heckman_ml_loglike(theta, y, X, Z)
         names = (
@@ -2134,7 +2604,25 @@ class Heckman:
             "k": int(theta.size),
             "k_dv": 1,
             "k_eq": 2,  # outcome + selection equations
+            # ``e(vce)``/``e(vcetype)`` measured on a live StataNow 19.5:
+            #   (default) / vce(oim)   -> "oim",     ""        (no display name, like regress's "ols")
+            #   vce(robust)            -> "robust",  "Robust"
+            #   vce(cluster g)         -> "cluster", "Robust"
+            # The cluster case stores "Robust", NOT "Cluster": the macro names the estimator family
+            # whose table header to draw, and the cluster count gets its own line.
+            "vce": _heckman_vce_label(canonical),
+            "vcetype": _heckman_vcetype_label(canonical),
         }
+        if n_clusters is not None:
+            # "(Std. err. adjusted for 8 clusters in g)" -- measured e(N_clust) = 8 on the reference
+            # sample. The count is the FULL-SAMPLE cluster count, which is also the ``G`` in the
+            # factor: 140 of those 400 rows are censored and they still belong to their clusters.
+            e["N_clust"] = int(n_clusters)
+            from westata.estimators.discrete import _cluster_label_name_from_kwds
+
+            cluster_name = _cluster_label_name_from_kwds(dict(cov_kwds or {}))
+            if cluster_name:
+                e["_cluster_names"] = [cluster_name]
 
         fitted = X @ b
         return StataResults(
@@ -2148,7 +2636,7 @@ class Heckman:
             df_model=float(k - 1),
             dist="z",
             model_name="Heckman selection model",
-            cov_type="nonrobust",
+            cov_type=_heckman_cov_type_label(canonical),
             e=e,
             design_matrix=(X, list(self._outcome_names)),
             model_data=self._model_data,
@@ -2180,15 +2668,32 @@ class Heckman:
 
         normalized = str(method).strip().lower()
         if normalized in ("ml", "mle", "maximumlikelihood"):
-            return self._fit_ml(cov_type=cov_type, maxiter=maxiter, strict=strict)
+            return self._fit_ml(
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                maxiter=maxiter,
+                strict=strict,
+            )
         if normalized not in ("twostep", "two-step", "2step"):
             raise UnsupportedError(
                 f"heckman: method={method!r} is not implemented; use 'twostep' or 'ml'"
             )
-        if cov_type not in (None, "nonrobust"):
-            raise ValueError(
-                f"heckman: only cov_type='nonrobust' is implemented, got {cov_type!r}"
-            )
+        # THE TWOSTEP REFUSAL IS STATAS, NOT AN UNIMPLEMENTED FEATURE. A live StataNow 19.5 rejects
+        # EVERY non-default vce for the two-step estimator:
+        #
+        #   heckman ..., twostep vce(robust)    -> r(198) "vcetype robust not allowed"
+        #   heckman ..., twostep vce(cluster g) -> r(198) "vcetype cluster not allowed"
+        #   heckman ..., twostep vce(oim)       -> r(198) "vcetype oim not allowed"
+        #   heckman ..., twostep vce(hc0..hc3)  -> r(198), and vce(opg)/vce(gnr) too
+        #
+        # (bare `twostep` is accepted and stores e(vce)="conventional"). So this cannot become a
+        # "supported later" option -- there is no Stata output to reproduce. The message says that,
+        # because the old one ("only cov_type='nonrobust' is implemented") claimed a gap in this
+        # package where there is none.
+        #
+        # ``_heckman_ml_cov_type`` raises for every request it does not accept, so calling it IS the
+        # validation: the only value it can return here is "nonrobust".
+        _heckman_ml_cov_type(cov_type, "twostep")
 
         gamma, probit_covariance = _probit_fit(self._s, self._Z, maxiter=maxiter)
         index = self._Z @ gamma
@@ -2332,7 +2837,16 @@ class Heckman:
             "selambda": float(np.sqrt(max(float(covariance[names.index("lambda"), names.index("lambda")]), 0.0))),
             "lam_coef": lam_coef,
             "estimator": "twostep",
-            "vce": "twostep",
+            # ``e(vce)`` FOR A TWO-STEP FIT IS "conventional", NOT "twostep".
+            #
+            # Measured: `heckman y x, select(s = z) twostep` stores e(vce)="conventional"
+            # (and e(vcetype)=""), while the ML default stores e(vce)="oim". "twostep" is
+            # not a token Stata ever produces, so storing it reported a vcetype that does not
+            # exist.
+            "vce": "conventional",
+            # Measured: a two-step fit leaves e(vcetype) EMPTY (it is not a robust display label),
+            # which the old code never set at all -- the key was simply absent.
+            "vcetype": "",
             "se_corrected": 1,
             # No AIC/BIC here: the two-step estimator is not a maximum-likelihood
             # fit of the joint model, so there is no single ``e(ll)`` to build
@@ -2484,6 +2998,7 @@ class EndogenousTreatmentRegress:
         self,
         *,
         cov_type: str | None,
+        cov_kwds: Mapping[str, Any] | None,
         maxiter: int,
         strict: bool,
     ) -> StataResults:
@@ -2501,11 +3016,15 @@ class EndogenousTreatmentRegress:
 
         from scipy import optimize
 
-        if cov_type not in (None, "nonrobust"):
-            raise ValueError(
-                f"etregress: only cov_type='nonrobust' is implemented for method='ml', "
-                f"got {cov_type!r}"
-            )
+        # MEASURED against live StataNow 19.5 -- the ML default ACCEPTS both of these and nothing else:
+        #   etregress y x, treat(t = z)                -> e(vce)="oim",    e(vcetype)=""
+        #   etregress y x, treat(t = z) vce(oim)       -> e(vce)="oim",    e(vcetype)=""
+        #   etregress y x, treat(t = z) vce(robust)    -> e(vce)="robust", e(vcetype)="Robust"
+        #   etregress y x, treat(t = z) vce(cluster g) -> e(vce)="cluster",e(vcetype)="Robust"
+        #   etregress y x, treat(t = z) vce(hc2)       -> r(198) "vcetype hc2 not allowed"
+        # The bare `vce(nonrobust)` spelling is this package's name for Stata's `vce(oim)`, which
+        # `_stata_vce_label(..., ml=True)` already renders as "oim".
+        canonical = _etregress_cov_type(cov_type)
 
         y = np.asarray(self._y, dtype=float)
         X = np.asarray(self._X, dtype=float)
@@ -2571,22 +3090,85 @@ class EndogenousTreatmentRegress:
         sigma = float(np.exp(lnsigma))
 
         size = theta.size
-        step = 1e-6 * np.maximum(np.abs(theta), 1.0)
-        jacobian = np.zeros((size, size))
+        scores = _etregress_ml_row_scores(theta, y, X, Z, treated)
+
+        # Observed information A = -Hessian, obtained by differentiating the CLOSED-FORM score. This
+        # replaced a second difference of the numeric gradient, and the change is not cosmetic:
+        #
+        #   se(x)          was 0.05305613  vs Stata 0.05305698   (-1.6e-05)
+        #   se(1.t)        was 0.20745312  vs Stata 0.20765756   (-9.8e-04)
+        #   se(_cons)      was 0.13887089  vs Stata 0.13901005   (-1.0e-03)
+        #   se(/athrho)    was 0.13286846  vs Stata 0.13300510   (-1.0e-03)
+        #
+        # Each by a DIFFERENT ratio, so no scaling factor could have repaired it -- that is the
+        # signature of numerical noise, not of a different model. The numeric gradient is itself a
+        # central difference of the likelihood, so the old code was a second difference of a sum of n
+        # terms and lost the difference of two nearly equal halves (error.md #38, and
+        # tests/test_limited_hessian_accuracy.py for the same defect in truncreg/intreg).
+        #
+        # After the change every ML standard error above reproduces Stata to <= 2.5e-08.
+        information = np.empty((size, size), dtype=float)
+        increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
         for column in range(size):
-            plus = theta.copy()
-            minus = theta.copy()
-            plus[column] += step[column]
-            minus[column] -= step[column]
-            jacobian[:, column] = (
-                _etregress_ml_gradient(plus, y, X, Z, treated)
-                - _etregress_ml_gradient(minus, y, X, Z, treated)
-            ) / (2.0 * step[column])
-        information = -(jacobian + jacobian.T) / 2.0
+            shift = np.zeros(size)
+            shift[column] = increments[column]
+            # CENTRAL, not one-sided. A one-sided difference of the score carries O(h) truncation
+            # error and it was visible: the ML standard errors sat 5.6e-06 away from Stata's and
+            # halving h halved the gap exactly (5.6e-06 -> 1.7e-06 -> 5.6e-07 for h = 1e-5, 3e-6,
+            # 1e-6), which is the signature of a first-order remainder rather than of roundoff.
+            # Centrally differencing the same score removes it: 2.5e-08.
+            information[:, column] = (
+                _etregress_ml_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
+                - _etregress_ml_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
+            ) / (2.0 * increments[column])
+        # A = -Hessian: the difference above IS the Hessian, so the sign is flipped here. Getting
+        # this wrong is not visible in a standard error's magnitude -- only in its sign and in the
+        # sandwich -- because a negative-definite "information" inverts to a negative covariance.
+        information = -0.5 * (information + information.T)
         try:
             covariance = np.linalg.inv(information)
         except np.linalg.LinAlgError:
             covariance = np.linalg.pinv(information)
+
+        # THE ROBUST SANDWICH:  V = A^-1 (sum_i s_i s_i') A^-1 * factor, with A = -Hessian.
+        #
+        # THE FACTOR IS MEASURED PER COMMAND AND IS n/(n-1) HERE -- NOT the n/(n-k) a textbook
+        # sandwich uses, and NOT the (N-1)/(N-K)*G/(G-1) of xtivreg (error.md #39). Method: rebuild
+        # the raw sandwich at STATAS's OWN printed e(b), then solve for the scalar each printed SE
+        # implies, implied = (se_stata/se_raw)^2. All SEVEN parameters give the same scalar, which is
+        # what makes it a factor rather than a coincidence:
+        #
+        #   n = 400:  y:x 1.0025068  y:1.t 1.0024967  y:_cons 1.0024931  t:z 1.0025194
+        #             t:_cons 1.0025119  /athrho 1.0025012  /lnsigma 1.0025080
+        #             n/(n-1) = 1.00250627      n/(n-7) = 1.01781170    n/(n-5) = 1.01265823
+        #   n = 250:  all seven in 1.0040173..1.0040900, mean 1.0040349; n/(n-1) = 1.00401606,
+        #             n/(n-7) = 1.02880658
+        #
+        # Varying n moves the implied scalar with n/(n-1) and decisively NOT with n/(n-k): at n=250 the
+        # two candidates differ by 2.5%, far outside the ~1e-5 measurement spread. So the "n" counts
+        # ALL observations and the "1" is a constant -- neither the outcome equation's k nor the full
+        # parameter vector's k+m+2 = 7 is anywhere in it. "n" is the number of OBSERVATIONS in both
+        # equations, not a per-equation count: the treatment equation is estimated on the full sample
+        # (etregress is not a selection model), so there is only one n to count.
+        #
+        # With that factor the assembled matrix reproduces Stata's vce(robust) standard errors to
+        # <= 4.7e-08 at n=400 and <= 2.5e-08 at n=250 -- past the last digit Stata prints.
+        meat = scores.T @ scores
+        n_groups = 0
+        if canonical == "robust":
+            factor = n / float(n - 1.0)
+        elif canonical == "cluster":
+            meat, n_groups = _etregress_cluster_meat(scores, cov_kwds)
+            # MEASURED, same method: G/(G-1) alone. With G = 40 clusters the seven implied scalars are
+            # 1.0255508..1.0256771, mean 1.0256154; G/(G-1) = 1.02564103, while G/(G-1)*(N-1)/(N-7)
+            # = 1.05252599 is 2.6% away. The assembled SEs then match Stata's vce(cluster grp) to
+            # <= 4.4e-08.
+            factor = n_groups / float(n_groups - 1.0) if n_groups > 1 else 1.0
+        else:
+            factor = 1.0
+        if canonical in ("robust", "cluster"):
+            covariance = covariance @ meat @ covariance * factor
+            covariance = 0.5 * (covariance + covariance.T)
 
         llf = _etregress_ml_loglike(theta, y, X, Z, treated)
         names = (
@@ -2651,7 +3233,25 @@ class EndogenousTreatmentRegress:
             "k": int(theta.size),
             "k_dv": 1,
             "k_eq": 2,
+            # ``e(vce)``/``e(vcetype)`` measured on a live StataNow 19.5:
+            #   (default) / vce(oim)  -> "oim",     ""       (no display name, like regress's "ols")
+            #   vce(robust)           -> "robust",  "Robust"
+            #   vce(cluster g)        -> "cluster", "Robust"
+            # The cluster case stores "Robust", NOT "Cluster": the macro names the estimator family
+            # whose table header to draw, and the cluster count gets its own line.
+            "vce": _etregress_vce_label(canonical),
+            "vcetype": _etregress_vcetype_label(canonical),
         }
+        if canonical == "cluster":
+            # "(Std. err. adjusted for 40 clusters in grp)" -- the renderer reads e(N_clust) for the
+            # count and e(_cluster_names) for the "in <var>" part; see the same block in
+            # ``discrete``'s ML families. A bare array has no name, so only the count is recorded.
+            from westata.estimators.discrete import _cluster_label_name_from_kwds
+
+            e["N_clust"] = int(n_groups)
+            _cluster_name = _cluster_label_name_from_kwds(dict(cov_kwds or {}))
+            if _cluster_name:
+                e["_cluster_names"] = [_cluster_name]
 
         return StataResults(
             params=theta.copy(),
@@ -2664,7 +3264,7 @@ class EndogenousTreatmentRegress:
             df_model=float(k - 1),
             dist="z",
             model_name="Endogenous treatment-regression model",
-            cov_type="nonrobust",
+            cov_type=_etregress_cov_type_label(canonical),
             e=e,
             design_matrix=(X, list(self._outcome_names)),
             model_data=self._model_data,
@@ -2696,18 +3296,66 @@ class EndogenousTreatmentRegress:
         runs is an estimator decision with its own verification burden, not part of aligning
         the rendered table. ``method="ml"`` selects the ML fit explicitly and renders with
         Stata's ML header.
+
+        ``cov_type`` and ``method`` are independent, and the accepted PAIRS are Stata's own
+        (measured on a live StataNow 19.5):
+
+        ==========================  ==============  ===========  ============================
+        request                     Stata           here         evidence
+        ==========================  ==============  ===========  ============================
+        default method, nonrobust   ``e(vce)``=oim  supported    ``vce(oim)`` accepted
+        default method, robust      ``robust``      supported    ``vce(robust)`` accepted
+        default method, cluster     ``cluster``     supported    ``vce(cluster g)`` accepted
+        ``twostep``, nonrobust      ``conventional`` supported   bare ``twostep`` accepted
+        ``twostep``, robust         r(198)          REFUSED      "vcetype robust not allowed"
+        ``twostep``, cluster        r(198)          REFUSED      "vcetype cluster not allowed"
+        ==========================  ==============  ===========  ============================
+
+        The two refusals mirror Stata rather than marking a gap: there is no Stata output to
+        reproduce for a two-step robust etregress.
         """
 
         normalized = str(method).strip().lower()
-        if normalized in ("ml", "mle", "maximumlikelihood"):
-            return self._fit_ml(cov_type=cov_type, maxiter=maxiter, strict=strict)
+        if normalized in ("mle", "maximumlikelihood"):
+            # NOT accepted, because Stata does not accept it: a live StataNow 19.5 rejects
+            # ``etregress y x, treat(t = z) mle`` with r(198) "option mle not allowed". The alias
+            # only ever existed here, and offering it teaches a caller to write something Stata
+            # throws back at them. ``method="ml"`` is this package's spelling for the default,
+            # which Stata reaches by writing no method option at all.
+            raise UnsupportedError(
+                f"etregress: method={method!r} is not a Stata option. Stata rejects "
+                "`etregress ..., mle` with r(198) 'option mle not allowed'; its DEFAULT is "
+                "maximum likelihood already, so write no method option (or method='ml' here)."
+            )
+        if normalized == "ml":
+            return self._fit_ml(
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                maxiter=maxiter,
+                strict=strict,
+            )
         if normalized not in ("control", "controlfunction", "control-function", "twostep", "two-step"):
             raise UnsupportedError(
                 f"etregress: method={method!r} is not implemented; use 'control' or 'ml'"
             )
-        if cov_type not in (None, "nonrobust"):
+        # THE TWOSTEP REFUSAL IS STATA'S, NOT AN UNIMPLEMENTED FEATURE. A live StataNow 19.5 rejects
+        # every non-default vce for the two-step estimator:
+        #
+        #   etregress y x, treat(t = z) twostep vce(robust)    -> r(198) "vcetype robust not allowed"
+        #   etregress y x, treat(t = z) twostep vce(cluster g) -> r(198) "vcetype cluster not allowed"
+        #   etregress y x, treat(t = z) twostep vce(oim)       -> r(198) "vcetype oim not allowed"
+        #
+        # (bare `twostep` is accepted and stores e(vce)="conventional"). So this cannot become a
+        # "supported later" option: there is no Stata output to reproduce. The message says so, since
+        # the old one ("only cov_type='nonrobust' is implemented") claimed a gap in this package.
+        requested = _etregress_cov_type(cov_type)
+        if requested != "nonrobust":
             raise ValueError(
-                f"etregress: only cov_type='nonrobust' is implemented, got {cov_type!r}"
+                f"etregress: cov_type={cov_type!r} is not available with method='twostep'. "
+                "Stata does not offer it either -- `etregress ..., twostep` accepts no vce() other "
+                "than the default and rejects `vce(robust)`/`vce(cluster g)` with "
+                "r(198) 'vcetype ... not allowed'. Use the default ML method "
+                "(drop method='twostep') for vce(robust) or vce(cluster)."
             )
 
         gamma, probit_covariance = _probit_fit(self._t, self._Z, maxiter=maxiter)

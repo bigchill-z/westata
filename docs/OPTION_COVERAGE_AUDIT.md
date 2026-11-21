@@ -1487,7 +1487,124 @@ VCE 的秩，within 变换后的常数近奇异被剔除），westata 保持 `le
 测试中显式记录，是决定而非疏漏。**另注**：本次测量顺带发现 westata 的 `e(df_m)=2` 与 Stata 的
 `e(df_m)=22` 不符，这是既存问题，不在本轮范围。
 
-### 13.10 尚未开始
+### 13.10 `constraints()`：适用范围与审计描述不一致（实测）
+
+§2 原文把 `constraints()` 记为「全项目无一实现，涉及 21 个离散/计数命令、IV、各 ML/面板命令」。
+**实测下来范围并不相同**，因此先把事实摆清楚，避免做错方向。
+
+逐命令用 `constraint 1 mpg = 0` + `..., constraints(1)` 实测（StataNow 19.5）：
+
+| 接受 `constraints()` | 拒绝（r198/r4xx） |
+|---|---|
+| `logit`、`probit`、`poisson`、`nbreg`、`ologit`、`mlogit`、`tobit`、`truncreg`、`heckman`、`sureg` | **`regress`**、**`ivregress`**、**`nl`**、**`qreg`**、**`xtreg`** |
+
+关键纠正：
+
+- **`regress` 不支持 `constraints()`**（`option constraints() not allowed`）。这很反直觉，
+  但可复核：`regress price mpg weight, constraints(1)` → r(198)。
+- **`ivregress` 不支持**，与审计所说「IV 均缺」不同——不是我们缺，是 Stata 本身没有。
+- `xtreg` 报 r(4xx)（不是 198），原因待查，但同样不是「我们没实现」。
+- 真正支持且我们缺失的，是上表左列的 ML 家族（`logit`/`probit`/`poisson`/`nbreg`/`ologit`/
+  `mlogit`/`tobit`/`truncreg`/`heckman`）与 `sureg`。
+
+**约束优化的语义**（实测 `logit foreign price, constraints(1)`，约束 `price = 0`）：
+
+约束不是「做一次 Wald 检验」，而是**在约束下重新估计**。证据：约束后的结果与**
+仅截距模型完全一致**：
+
+```
+约束 price = 0 :  _cons = -.8602013  se .2543331   ll = -45.0332095570
+仅截距 logit   :  _cons = -.8602013  se .2543331
+```
+
+对比无约束：`price = .0000353 (se .0000844)`、`_cons = -1.079792 (se .5878344)`、
+`ll = -44.9472397575`。
+
+同时实测到的渲染与 `e()` 变化：
+
+- 表头之前打印约束本身：`( 1)  [foreign]price = 0`（注意方括号里是**方程名**）；
+- 被约束的系数行打印 `0  (omitted)`，而非省略该行；
+- `e(rank)` 由 2 降为 1，`e(df_m)` 由 1 降为 0。
+
+**注意约束必须可识别**：`logit foreign price, constraints(price = .5)` 因样本分离不收敛
+（r430，52 个完全确定）。写测试时须选能收敛的约束，否则测的是收敛性而非约束逻辑。
+
+### 13.11 `heckman` / `etregress` 的 `vce(robust)` / `vce(cluster)`
+
+两个命令同属 `_MLLimitedBase` 系列但都是独立类，需要各自实现逐观测得分。**因子又一次全都不同**，
+印证了 `error.md` #39 的结论。
+
+#### 实测的 `vce()` 可接受集（与「全部缺失」的描述不同）
+
+`heckman`：
+
+| 方法 | 接受 | 拒绝 |
+|---|---|---|
+| `mle`（Stata 默认）| `oim`、`robust`、`cluster`、`bootstrap`、`jackknife`、`opg` | `hc0`–`hc3`、`gnr`（r198）|
+| `twostep` | 仅裸 `twostep`（`e(vce)="conventional"`）| `oim`/`robust`/`cluster`/`hc*`/`opg`（r198）|
+
+**所以 `twostep` 拒绝 `vce(robust)` 是 Stata 的约束，不是我们的缺口。** `bootstrap`/`jackknife`/`opg`
+按名字显式拒绝（未实现），而不是静默映射到稳健三明治。
+
+`etregress`：
+
+| 方法 | 接受 | 拒绝 |
+|---|---|---|
+| 默认 ML | `oim`、`robust`、**`cluster`** | `hc2` 等（r198）|
+| `twostep` | 仅默认 | `robust`/`cluster`/`oim`（r198）|
+
+另外 `etregress ..., mle` 根本不是合法选项（`option mle not allowed`）——Stata 的默认已是 ML。
+
+#### 实测因子
+
+| 命令 | robust | cluster |
+|---|---|---|
+| `heckman mle` | `n/(n-1)`，n 为**全样本** 400 | `G/(G-1)` 单独 |
+| `etregress` | `n/(n-1)`，n 为**全样本** 400 | `G/(G-1)` 单独 |
+
+**两个 n 都是全样本，不是被选中的子样本。** 反证：
+
+- `heckman`：`n_sel/(n_sel-1) = 260/259 = 1.00386`，而实测标量 `1.0025064…1.0025077` 对
+  `n/(n-1) = 1.00250627`；被 140 个删失行的 probit 分支也贡献得分，所以计全样本才正确。
+- `etregress`：`treated/(treated-1) = 248/247 = 1.00405`，实测 `1.0024931…1.0025194`。换 n=250
+  再测一次，七个标量落在 `1.0040173..1.0040900`，对 `n/(n-1)=1.00401606`——而 `n/(n-7)=1.0288`
+  偏 2.5%。所以那个「1」是常数，不含 k。
+
+cluster 均否定了 `G/(G-1)·n/(n-1)`（mlogit 那个陷阱）：`heckman` 在 G=8 上该组合偏 0.25%。
+
+#### 实测复核（负责人独立跑，非采信子智能体）
+
+`heckman y_obs x, select(selected = z) mle`（n=400，260 选中）：
+
+| VCE | x | select z | /athrho |
+|---|---|---|---|
+| nonrobust | .0789512 | .0705237 | .1820895 |
+| robust | .0711896 | .074184 | .138526 |
+| cluster | .0550899 | .0801692 | .1833377 |
+
+`etregress y x, treat(t = z)`（n=400，248 处理）：三种 VCE 的 `y:x`、`y:t`、`treat:z` 与 Stata
+最大相对误差 **4.3e-07**。
+
+#### 顺带修的两个真缺陷
+
+1. **`heckman` 的 `e(vce)` 对 `twostep` 存的是 `"twostep"`，Stata 存 `"conventional"`**，
+   且 `e(vcetype)` 整个 key 缺失。已改为 Stata 的值并补上 `e(vcetype)=""`；对应的旧断言
+   （`tests/test_limited.py`）同步更新，并在注释里写明依据。
+2. **两条命令的 ML「面包」矩阵原本用嵌套数值差分算 `lnsigma` 的得分**，在 `heckman` 上使
+   nonrobust `e(V)` 偏差 `5.9e-04`（步长 1e-6 时），且步长越小越差。换成**闭式得分**后偏差为
+   **0**（与 Stata 打印的 17 位完全一致）。`etregress` 同因：旧面包使每个 nonrobust SE 偏 1e-3，
+   且比值各不相同（`error.md` #38 的特征）。
+
+#### 一个方法论要点（值得单独记）
+
+**检验「面包 × 肉」是否正确，最锐利的判据是 nonrobust `e(V)` 能否精确复现**——它只依赖面包，
+与优化器停在哪儿无关。本次就是靠它发现嵌套数值差分的退化（步长变小反而更差）。
+
+**另**：`etregress` 的实现在中心差分与单侧差分之间做过对比，单侧差分随步长减半而误差减半
+（5.6e-06 → 1.7e-06 → 5.6e-07），是一阶截断误差而非舍入——改为中心差分后消除。仅靠「容差内通过」
+会把这个 5.6e-06 当成噪音放过。
+
+### 13.12 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

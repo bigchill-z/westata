@@ -7,6 +7,59 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.3.53] - 2026-11-21
+
+### Added — `level(#)` across the discrete family and `newey`
+
+`docs/OPTION_COVERAGE_AUDIT.md` §2 lists `level(#)` as a cross-family gap: only `Regress`,
+`RegressHighDimFixedEffects`, `Areg`, `IV2SLS/LIML`, `margins`, `lincom/nlcom`, `contrast/pwcompare`
+and `estat esize` honoured it. Every ML estimator rejected it outright:
+
+```
+TypeError: _DiscreteBase.fit() got an unexpected keyword argument 'level'
+```
+
+`StataResults` already carried `level` and `conf_int()` already honoured it, so this was a
+pass-through in the shared base rather than new statistics — which fixes the whole family at once:
+
+```python
+ws.Logit.from_formula("foreign ~ price + mpg", frame).fit(level=0.99)
+ws.Newey.from_formula("price ~ mpg + weight", frame, lag=1).fit(level=0.99)
+```
+
+Covers `Logit`, `Probit`, `Poisson`, `NegativeBinomial`, `NegativeBinomialNB1`, `OrderedLogit`,
+`OrderedProbit`, `MultinomialLogit`, `ZeroInflatedPoisson`, `ZeroInflatedNegativeBinomial`, `Tobit`,
+`TruncatedRegress`, `IntervalRegress`, `Heckman` and `Newey`. R3.3 applies: the argument is a
+**fraction** (`0.99` for Stata's `level(99)`).
+
+### Verified against Stata
+
+| command | level | Stata | westata |
+|---|---|---|---|
+| `logit foreign price mpg` (mpg) | default | (.1022338, .3654368) | (.1022338, .3654368) |
+| same | `level(99)` | (.0608816, .4067889) | (.0608816, .4067889) |
+| same | `level(90)` | (.1233918, .3442787) | (.1233918, .3442787) |
+| `newey price mpg weight, lag(1)` (mpg) | default | (-225.1964, 126.172) | (-225.196413, 126.171972) |
+| same | `level(99)` | (-282.7245, 183.7001) | (-282.724495, 183.700054) |
+| same | `level(90)` | (-196.3545, 97.33007) | (-196.354513, 97.330072) |
+
+`level` changes ONLY the reported interval — the point estimates and the covariance matrix are
+bit-for-bit unchanged, which a test asserts.
+
+### Still open
+
+`newey, level(99)` as a **replay** form (Stata's re-display mechanism) is not implemented;
+`fit(level=)` is. The rest of §2 — `vce(opg/bootstrap/jackknife)`, `constraints()`,
+`offset()/exposure()`, complete weight support — remains unimplemented, and
+`docs/OPTION_COVERAGE_AUDIT.md` now carries a 修复进展 section recording exactly that.
+
+### Verified
+
+12 tests in `tests/test_level_option_coverage.py`, every reference value captured from a live Stata
+run. API conventions: 38 findings, 38 allowed, 0 to fix.
+
+---
+
 ## [0.3.52] - 2026-11-21
 
 ### Added — `irf create ..., order(varlist)`

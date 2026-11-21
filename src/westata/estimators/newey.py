@@ -288,6 +288,7 @@ def _newey_impl(
     noconstant: bool = False,
     weights: Any = None,
     weight_type: str | None = None,
+    level: float | None = None,
 ) -> NeweyWestResults:
     """Fit ``newey depvar indepvars, lag(#)``.
 
@@ -420,6 +421,8 @@ def _newey_impl(
     results.predict_cmd = "newey_p"
     if weight_type is not None:
         results.e_wtype = "aweight"
+    # `level` is Stata's `level(#)`: a FRACTION here (R3.3), affecting only the interval.
+    results._level = level  # level is a read-only property; the backing attribute is _level.
     return NeweyWestResults(results, lag=lag)
 
 
@@ -501,7 +504,9 @@ class Newey:
             weight_type=weight_type,
         )
 
-    def fit(self, *, lag: int | None = None) -> NeweyWestResults:
+    def fit(
+        self, *, lag: int | None = None, level: float | None = None
+    ) -> NeweyWestResults:
         """Estimate.  ``lag`` may be overridden here for a single fit.
 
         There is no ``cov_type`` parameter: see the class docstring.
@@ -516,6 +521,7 @@ class Newey:
             noconstant=self.noconstant,
             weights=self.weights,
             weight_type=self.weight_type,
+            level=level,
         )
 
 

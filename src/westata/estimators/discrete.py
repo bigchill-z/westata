@@ -742,6 +742,7 @@ class _DiscreteBase:
         maxiter: int = 500,
         tol: float = 1e-10,
         strict: bool = False,
+        level: float | None = None,
     ) -> StataResults:
         """Estimate by maximum likelihood.
 
@@ -755,6 +756,10 @@ class _DiscreteBase:
         strict:
             Raise :class:`ConvergenceError` instead of only warning when the
             optimiser fails to converge.
+        level:
+            Confidence level as a FRACTION (0.95 default), Stata's ``level(#)``. It changes
+            only the reported interval; the point estimates and standard errors do not move.
+            Per R3.3 it is ``0.95``/``0.99`` where Stata writes ``level(95)``/``level(99)``.
         """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
@@ -797,6 +802,7 @@ class _DiscreteBase:
             params=params,
             param_names=names,
             cov=cov,
+            level=level,
             resid=np.asarray(result.resid_response, dtype=float).reshape(-1),
             fittedvalues=np.asarray(result.predict(), dtype=float).reshape(-1),
             nobs=nobs,

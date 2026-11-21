@@ -1,0 +1,1108 @@
+# westata 选项覆盖审计：已有函数 vs Stata 19.5 命令的全部选项
+
+> 修复进展：0.3.53 起分批实现，见文末「修复进展」小节。
+> 审计日期：2026-11-21。性质：**只读静态审计**——未修改任何代码、未运行任何测试。
+> 证据来源：westata 源码（`src/westata/`）、StataNow 19.5 官方帮助文件
+> （`D:\Program Files\StataNow19\ado\base\*.sthlp`）、SCC 用户命令帮助
+> （`C:\Users\zjl\ado\plus\*.sthlp`）、运行时 `inspect.signature` 有效签名、
+> 项目文档（`docs/API.md`、`docs/API_CONVENTIONS.md`、`docs/GAP_REGISTER.md`、
+> `docs/STATA_ALIGNMENT_SUMMARY.md`、`options.md`）。
+
+## 0. 口径与图例
+
+- **审计问题**：westata 已有的函数/类，是否实现了对应 Stata 命令的**所有选项**。
+- 选项名取自 `.sthlp` 的 Syntax/Options 区块，区分**选项名**与**取值**（`vce(robust)` 记为选项 `vce`，`robust` 为取值）。
+- **状态图例**：
+
+  | 符号 | 含义 |
+  |---|---|
+  | ✅ | 已实现——源码中存在对应参数/分支并映射到该语义（**源码级确认**） |
+  | ❌ | 缺失——Stata 有此选项，westata 无对应实现，且非有意排除 |
+  | ⚠️ | 部分实现——仅支持部分取值/场景，或通过间接途径表达 |
+  | ⛔ | 有意排除——图形/前缀/框架性显示选项，或与 Python 语义冲突，附依据 |
+
+- **重要限定**：本审计只判断**选项层面**的有无，不等同于数值一致性。「已实现」= 源码中存在，**未运行任何测试，数值正确性未验证**。
+- 纯显示排版选项（`noheader`/`notable`/`plus`/`display_options`/`coeflegend`/`nocnsreport`/`title()` 等）按要求逐条列出，但统一标为有意省略（westata 无 Stata 式显示引擎）。
+- 通用 Stata 前缀（`by`/`collect`/`mi`/`svy`/`bootstrap`/`jackknife`/`statsby`）在 Python 侧无对应设施，全族统一有意排除，表中不再重复。
+
+## 1. 总体结论
+
+**没有全部实现。** westata 覆盖了每个命令的核心估计选项，但存在三类系统性缺口：
+
+1. **跨族共性缺失**（见 §2）：`level(#)`、重抽样型 VCE、`constraints()`、`offset()/exposure()`、完整权重支持。
+2. **子命令/模型变体缺失**：`xtreg, pa/cre`、`xtnbreg, re/pa`、`xtunitroot` 四种检验、ARMAX、多数 ARCH 变体、`vec` 的 trend 变体等。
+3. **后估计高级选项缺失**：`margins` 的 `vce(unconditional)/subpop/mcompare`、`pwcompare` 的多重比较校正、`estat weakrobust` 的 CI 控制等。
+
+## 2. 跨族共性缺口（优先补）
+
+| 缺口 | 涉及范围 | 说明 |
+|---|---|---|
+| ~~**`level(#)` 置信水平**~~ **已修复（0.3.53）** | 绝大多数估计命令 + 多个后估计命令 | 原先仅 `Regress`、`RegressHighDimFixedEffects`、`Areg`、`IV2SLS/LIML`、`margins`、`lincom/nlcom`、`contrast/pwcompare`、`estat esize` 等少数实现；现已在 `_DiscreteBase.fit()`（覆盖 Logit/Probit/Poisson/NB/ologit/oprobit/mlogit/zip/zinb/tobit/heckman 等整族）与 `Newey.fit()` 中实现，并与 Stata 逐值对齐（Logit 三档 level 精确到 1e-6，newey 精确到 1e-4） |
+| **`vce(opg/bootstrap/jackknife)`** | 几乎所有 ML/计数/受限因变量族 | 只有 nonrobust(oim)、robust(ML_ROBUST)、cluster 三类；无重抽样型 VCE 后端。 |
+| **`vce(robust/cluster)` 完全缺失** | `tobit`、`truncreg`、`intreg`、`heckman`、`etregress`、`frontier`、`nl`、`mlogit`、`NegativeBinomialNB1`、`xtivreg` | 只接受 `nonrobust`；`tobit`/`heckman` 已被 `API_CONVENTIONS.md:427` 登记为真缺失；`Nl` 的拒绝理由与 `nl.sthlp` 矛盾（见 §9）。 |
+| **`constraints()`** | 全项目无一实现 | 21 个离散/计数命令、IV、各 ML/面板命令均缺。 |
+| **`offset()` / `exposure()`** | 全项目基本缺失 | `discrete.py:934-936` 注释明说不实现 offset。 |
+| **权重不完整** | 离散族仅 `freq_weights`（fweight）；ordered logit/probit 反而拒绝 fweight；tobit/truncreg/intreg/heckman/etregress/frontier/nl/qreg/systems 族、xt 多数命令无权重参数；iweight/pweight 几乎不支持 | |
+| **纯显示/排版选项** | 全族 | `noheader/notable/plus/display_options/coeflegend/nocnsreport/eform/or/irr/rr/title()` 等系统性省略，属有意设计，不影响数值。 |
+
+## 3. 完全覆盖的命令
+
+选项层面无缺口：`linktest`、`estat vif`、`estat dwatson`、`estat hettest`、`estat szroeter`、`estat ovtest`、`estat firststage`、`estat esize`（`epsilon/omega/level`）、`estat gof`。
+
+---
+
+## 4. 线性模型与 IV 族
+
+> 说明：本机 StataNow19 **无 `reghdfe.sthlp/.ado`**（SSC 用户命令），`RegressHighDimFixedEffects` 一节为通用知识 + 源码注释对照，**属未验证对照**。其余命令均有权威 `.sthlp`。
+
+### 4.1 `Regress` → `regress`（`r/regress.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `noconstant` | 公式 `y ~ x - 1` | ⚠️ | sthlp L55；linear.py:281-289 | 无同名参数，但可表达 |
+| `hascons` / `tsscons` | 无 | ❌ | sthlp L56-57 | 编程/罕用选项 |
+| `vce(ols)` | `cov_type="nonrobust"/None` | ✅ | sthlp L61；linear.py:535-549 | |
+| `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
+| `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
+| `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | sthlp L63；dispatch.py:29,68-79 | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L62；dispatch.py:29 | 靠独立 Bootstrap/Jackknife 类 |
+| `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
+| `beta` / `eform()` / `depname()` / `mse1` | 无 | ❌ | sthlp L67-79 | 标准化系数/指数化/编程/强制 MSE=1 |
+| `clustertable` | 无显示开关（e() 存维度名） | ⛔ | sthlp L72 | 纯显示 |
+| `display_options`/`noheader`/`notable`/`plus`/`coeflegend` | 无 | ⛔ | sthlp L73-80 | 纯排版 |
+| `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L109-112；linear.py:281-339 | 四种权重均支持 |
+
+### 4.2 `RegressHighDimFixedEffects` → `reghdfe`（**无权威 sthlp**）
+
+| Stata 选项 (reghdfe 常见) | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `absorb(varlist)` | formula 的 `\|` 块 | ✅ | hdfe.py:205-211,246-266 | |
+| `vce(ols/robust)` | `cov_type="nonrobust"/"robust"`→HC1 | ✅ | hdfe.py:85,95-111 | |
+| `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds` | ✅ | hdfe.py:85,336-337,422-432 | |
+| `vce(hac)` / Driscoll-Kraay | 无（显式拒绝） | ❌ | hdfe.py:118-119 | |
+| `vce(hc2/hc3)` | 无（显式拒绝） | ❌ | hdfe.py:113-117 | reghdfe 本身亦不提供 |
+| `level(#)` | `fit(level=)` | ✅ | hdfe.py:325 | |
+| `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | hdfe.py:251-252,272-287 | |
+| `noabsorb`/`poolable`/`resid`/`demean`/`keepsingletons` | 无 | ❌ | hdfe.py:246-325 | 未验证清单，不做强断言 |
+
+### 4.3 `Areg` → `areg`（`a/areg.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `absorb(varlist)`（必需） | `absorb=` | ✅ | sthlp L36；hdfe.py:1680-1710 | |
+| `absorb(, method)` 子选项 `halperin/cimmino` | 无 | ❌ | sthlp L185-195 | |
+| `dfabsorb` | 无 | ❌ | sthlp L44,201 | |
+| `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
+| `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅ | sthlp L48-50；hdfe.py:85,1675-1794 | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L49 | |
+| `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
+| `clustertable`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L54-63 | 纯显示 |
+| `tolerance(#)` / `iterate(#)` | 无 | ❌ | sthlp L59-60 | APM 收敛控制 |
+| `nolog` | 无 | ⛔/❌ | sthlp L61 | 显示型优化选项 |
+| `[a/f/p]weight` | `weights` + `weight_type` | ✅ | sthlp L77-79；hdfe.py:272-287 | |
+
+### 4.4 `Newey` → `newey`（`n/newey.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `lag(#)`（必需） | `lag=` | ✅ | sthlp L36；newey.py:458,329-336 | 归构造函数 |
+| `noconstant` | `noconstant=` | ✅ | sthlp L44；newey.py:461,346-349 | |
+| `level(#)`（含 replay `newey, level(99)`） | `Level` 已实现（0.3.53） | ✅ | sthlp L47,148-149；newey.py | **`fit(level=)` 已通传；replay 形式仍无** |
+| `display_options`/`coeflegend` | 无 | ⛔ | sthlp L48,51 | 纯显示 |
+| `[aw]` | `weights` + `weight_type="aweight"` | ✅ | sthlp L69；newey.py:338-344 | 仅 aweight（与 Stata 一致） |
+| （westata 扩展）`time=`/`force=` | `time=`/`force=` | — | newey.py:459-460 | 对应 tsset 间距检查 |
+
+### 4.5 `IV2SLS` / `IVLIML` / `IVGMM` → `ivregress 2sls/liml/gmm`（`i/ivregress.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| estimator `2sls`/`liml`/`gmm` | 三个独立类 | ✅ | iv.py:406,1376,1404 | |
+| `absorb()` / `dfabsorb` | 无 | ❌ | sthlp L70-71；iv.py:413-424 | 仅 2sls |
+| `noconstant` | 公式 `0`/`-1` | ⚠️ | sthlp L72；iv.py:193-219 | 无同名选项；对所有估计量生效 |
+| `hascons` | 无 | ❌ | sthlp L73,211 | |
+| `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
+| `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
+| `wmatrix(hac/unadjusted)` | 无 | ❌ | sthlp L230-268 | HAC 仅作 VCE，非权重矩阵 |
+| `center` / `igmm` / `eps()` / `weps()` | 无 | ❌ | sthlp L77-80,271-295 | 仅 GMM/igmm |
+| `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
+| `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
+| `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L85 | |
+| `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
+| `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
+| `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
+| `noheader`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L92,96,104 | 纯显示 |
+| `depname()` / `eform()` / `optimization_options` / `perfect` | 无 | ❌ | sthlp L93-102 | 编程/显示/优化/共线跳过 |
+| `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L129-130；iv.py:475-505 | |
+
+### 4.6 `ErrorsInVariablesRegress` → `eivreg`（`e/eivreg.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `reliab()` | `reliab=`（Mapping） | ✅ | sthlp L38；systems.py:1015-1045 | 校验 0<r≤1 |
+| `level(#)` / `eform` | 无 | ❌ | sthlp L42-43 | |
+| `display_options`/`coeflegend` | 无 | ⛔ | sthlp L44,47 | 纯显示 |
+| `[aw/fw]` | 无 | ❌ | sthlp L55,59；systems.py:1011-1056 | |
+
+### 4.7 `SeeminglyUnrelatedRegress` → `sureg`（`s/sureg.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `isure` | `fit(iterate=True)` 抛 `UnsupportedError` | ⛔ | sthlp L73；systems.py:45-49,533-539 | 有意排除：收敛规则未精确记录 |
+| `constraints()` | 无 | ❌ | sthlp L74 | |
+| `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | sthlp L77；systems.py:318-322 | |
+| `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
+| `vce(cluster/bootstrap/jackknife)` | 无（拒绝） | ❌ | sthlp L78；systems.py:331-333 | |
+| `small` / `dfk` / `dfk2` | 无 | ❌ | sthlp L81-83 | |
+| `level(#)` | 无 | ❌ | sthlp L86 | |
+| `corr` | 无显示开关；`e()["corr"]` 存矩阵 | ⚠️ | sthlp L87；systems.py:670 | 未执行/展示 BP 检验 |
+| `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L88-97 | 纯显示 |
+| `optimization_options` | 无 | ❌ | sthlp L93 | |
+| `[a/f/i/p]weight` | 无 | ❌ | sthlp L42,61；systems.py:409-461 | |
+| 每方程多因变量 | 每方程仅一 response | ❌ | sthlp L50-59；systems.py:497-499 | |
+
+### 4.8 `MultivariateRegress` → `mvreg`（`m/mvreg.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `noconstant` | 无 | ❌ | sthlp L43；systems.py:776-836 | |
+| `level(#)` | 无 | ❌ | sthlp L46；systems.py:838-844 | |
+| `corr` | 无显示开关；`e()` 存矩阵 | ⚠️ | sthlp L47；systems.py:894-896 | |
+| `display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L48-68 | 纯显示 |
+| `[aw/fw]` | 无 | ❌ | sthlp L36,67 | |
+
+---
+
+## 5. 离散选择、计数、有限因变量族
+
+> **通用结论**（各表不再重复）：
+> - `level(#)` 全族缺失（本族 0 个类有 `fit(level=)`）；`constraints()` 全族缺失；
+> - `offset()`/`exposure()` 全族缺失（`discrete.py:934-936` 明示不实现 offset）；
+> - `noconstant` 靠公式 `y ~ x - 1` 表达（✅，无独立参数）；
+> - `vce(opg/bootstrap/jackknife)` 全族缺失；`vce(robust/cluster)` 在 mlogit/NB1 及整个 limited 族缺失；
+> - `display_options`/`nocoef`/`nocnsreport`/`coeflegend`/`or`/`irr`/`rr`/`eform`/`title()` 等纯显示项统一 ⛔；
+> - 权重仅 `freq_weights`（fweight），iweight/pweight 不支持；ordered logit/probit 的 fweight 实际被拒。
+
+### 5.1 `Logit` → `logit`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
+| `offset(varname)` | 无 | ❌ | discrete.py:934-936 | 明示未实现 |
+| `asis` / `constraints()` | 无 | ❌ | | |
+| `vce(oim)` | `cov_type="nonrobust"`（默认） | ✅ | discrete.py:96,829-836 | |
+| `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
+| `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | discrete.py:128-139,185-196 | |
+| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | `_SUPPORTED_COV` 无此项 | |
+| `level(#)` | 无 | ❌ | | 通用 |
+| `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
+| `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
+| `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | discrete.py:454,545-573 | |
+| `nocoef`/`collinear`/`coeflegend`/`display`/`nocnsreport` | 无 | ⛔ | | 纯显示 |
+
+### 5.2 `Probit` → `probit`
+
+同 5.1 全表；差异：Stata probit **无** `or` 选项，其余一致。
+
+### 5.3 `Poisson` → `poisson`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
+| `exposure()` / `offset()` / `constraints()` | 无 | ❌ | discrete.py:934-936 | Stata 特有 |
+| `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
+| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `level(#)` / `irr` | 无 | ❌/⛔ | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
+
+### 5.4 `NegativeBinomial` → `nbreg` (NB2) / `NegativeBinomialNB1` → `nbreg, dispersion(constant)`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `dispersion(mean)`（默认） | `NegativeBinomial`（默认） | ✅ | discrete.py:1576-1584 | |
+| `dispersion(constant)` | `NegativeBinomialNB1`（独立类） | ✅ | discrete.py:1411,1429 | |
+| `nolrtest` | 无 | ❌ | | |
+| `vce(oim/robust/cluster)`（NB2） | 继承 `_DiscreteBase.fit` | ✅ | discrete.py | |
+| `vce(任意)`（NB1） | 无（明确拒绝） | ❌ | discrete.py:1450-1454 | 仅 nonrobust |
+| `gnbreg, lnalpha()` | 无 | ❌ | | 未映射 gnbreg |
+
+### 5.5 `OrderedLogit` → `ologit` / `OrderedProbit` → `oprobit`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| （无 noconstant） | `_Ordered.from_formula` 删 Intercept | ✅ | discrete.py:2048-2056 | cutpoints 替代截距 |
+| `offset()` / `constraints()` | 无 | ❌ | | |
+| `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
+| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `level(#)` / `or`（ologit） | 无 | ❌/⛔ | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `fweight` | 实际被拒 | ❌ | discrete.py:454 | 支持标志为 False，Stata 支持 |
+
+### 5.6 `MultinomialLogit` → `mlogit`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
+| `baseoutcome(#)` | 无（固定最小水平） | ❌ | discrete.py:2449,2530 | `e(baseoutcome)` 记录但不生效 |
+| `constraints()` | 无 | ❌ | | |
+| `vce(非 nonrobust)` | 无（明确拒绝） | ❌ | discrete.py:2442-2446 | |
+| `level(#)` / `rr` | 无 | ❌/⛔ | | |
+| `maximize` | `maxiter`/`strict`（无 tol） | ⚠️ | discrete.py:2421-2428 | |
+| `fweight` | `freq_weights` | ✅ | discrete.py:2398 | |
+
+### 5.7 `ZeroInflatedPoisson` → `zip` / `ZeroInflatedNegativeBinomial` → `zinb`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `inflate()`（必需） | `inflate=` / `inflate_exog` | ✅ | counts.py:784-835 | |
+| `probit`（膨胀方程用 probit） | 无（恒 logit） | ❌ | counts.py:304-306 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `exposure()/offset()/constraints()` | 无 | ❌ | | |
+| `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
+| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `level(#)` / `irr` | 无 | ❌/⛔ | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `fweight/iweight/pweight` | `freq_weights` 被显式拒绝 | ❌ | counts.py:806-811 | |
+| `zip`（zinb 的 ZIP LR 检验） | 无 | ❌ | sthlp:65 | 仅 zinb |
+
+### 5.8 `TruncatedPoisson` → `ztp`/`tpoisson` / `TruncatedNegativeBinomial` → `tnbreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ll(#\|varname)`/`ul()` | `lower=`/`upper=`（**仅标量**） | ⚠️ | counts.py:948-995 | 不支持按观测 varname |
+| ztp 固定零截断 | `lower=1` 默认 | ✅ | counts.py:989-994 | |
+| `dispersion(mean)`（tnbreg 默认） | 默认 NB2 | ✅ | | |
+| `dispersion(constant)`（tnbreg） | 无 | ❌ | | 无 NB1 截断变体 |
+| `nolrtest` | 无 | ❌ | | |
+| `exposure()/offset()/constraints()` | 无 | ❌ | | |
+| `vce(oim/robust/cluster)` | 继承 | ✅ | | |
+| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `level(#)`/`irr`/权重/显示 | 无 | ❌/⛔ | | |
+| `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
+
+### 5.9 `Tobit` → `tobit`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | tobit.py:105-106,144-145 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()` | 无 | ❌ | | |
+| `vce(robust/cluster/opg/bootstrap/jackknife)` | 无（明确拒绝） | ❌ | tobit.py:257-262 | `API_CONVENTIONS.md:427` 真缺失 |
+| `level`/`eform`/显示 | 无 | ❌/⛔ | | |
+| `maximize` | `maxiter`/`tol`/`strict`/`start_params` | ⚠️ | | start_params≈from() |
+| 权重（四种） | 无 | ❌ | 构造/公式接口均无 | |
+
+### 5.10 `TruncatedRegress` → `truncreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | limited.py:705-706,766-767 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `lrmodel` | 无 | ❌ | | |
+| `offset()/constraints()` | 无 | ❌ | | |
+| `vce(非默认)` | 无 | ❌ | limited.py:508-512 | 仅 nonrobust |
+| `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
+
+### 5.11 `IntervalRegress` → `intreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `het(varlist[,noconstant])`（方差模型） | 无（仅单一 sigma） | ❌ | limited.py | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()` | 无 | ❌ | | |
+| `vce(非默认)` | 无 | ❌ | limited.py:508-512 | |
+| `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
+
+### 5.12 `Heckman` → `heckman`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `select()`（必需） | 公式 `select(s ~ z)` | ✅ | limited.py:1612-1660 | |
+| `mle`（默认）/`twostep` | `method="ml"`/`"twostep"`（**默认 twostep**） | ✅/⚠️ | limited.py:1883-1890 | 默认值与 Stata 不同（见 §9） |
+| `noconstant`（主/选择方程） | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()` | 无 | ❌ | | |
+| `vce(全部非默认)` | 无 | ❌ | limited.py:1680-1682,1888-1890 | `API_CONVENTIONS.md:427` 真缺失 |
+| `first` / `lrmodel` | 无 | ❌ | | |
+| `nshazard()/mills()` | `predict(kind=...)` 可算量，不能生成变量 | ⚠️ | limited.py:1807-1809 | |
+| `rhosigma/rhotrunc/rholimited/rhoforce` | 无 | ❌ | | two-step 语法 |
+| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+
+### 5.13 `EndogenousTreatmentRegress` → `etregress`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `treat()`（必需） | 公式 `treat(t ~ z)` | ✅ | limited.py:2133-2144 | |
+| `ml`/`cfunction`/`twostep` | `method="ml"/"control"`（默认 control） | ✅ | limited.py:2403-2410 | control 覆盖 cfunction/twostep |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `outcomes`（潜在结果模型） | 无 | ❌ | | |
+| `constraints()` | 无 | ❌ | | |
+| `vce(非默认)` | 无 | ❌ | limited.py:2204-2206,2408-2410 | |
+| `first`/`hazard()`/`lrmodel` | 无 | ❌ | | |
+| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+
+### 5.14 `Frontier` → `frontier`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `distribution(hnormal)` | `distribution="halfnormal"`（默认） | ✅ | nonlinear.py:1344,1640-1649 | |
+| `distribution(exponential)` | `distribution="exponential"` | ✅ | 同上 | |
+| `distribution(tnormal)`+`ufrom/cm` | 无 | ⛔ | nonlinear.py:1432-1435 | 抛 `UnsupportedError` |
+| `uhet()/vhet()` | 无 | ❌ | | |
+| `cost`（成本前沿） | 无（内部似然有参但未暴露） | ❌ | nonlinear.py:737,778,824 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `constraints()` | 无 | ❌ | | |
+| `vce(robust/cluster/opg/bootstrap/jackknife)` | 无 | ❌ | nonlinear.py:1426-1430 | |
+| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+
+### 5.15 `Nl` → `nl`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| 交互表达式 `(depvar:=sexp)` | `from_formula("y = {b0}+...")` | ✅ | nonlinear.py:974-1084 | |
+| `parameters()/nparameters()/variables()` | 从花括号/symbol 表推断 | ✅ | nonlinear.py:1066,1083 | |
+| `define()` | 无（内联表达式部分替代） | ❌ | | |
+| `lnsq(#)` | 无 | ❌ | | |
+| `noconstant`/`hasconstant(name)` | `has_constant`（布尔自动推断） | ⚠️ | nonlinear.py:952,1066 | 不接收具体变量名 |
+| `constraints()` | 无 | ❌ | | |
+| `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | 无（拒绝，理由与 sthlp 矛盾） | ❌ | nonlinear.py:1165-1169 | **误判，见 §9** |
+| `level`/`leave`/`title()`/显示/优化 | `maxiter`/`strict` | ⚠️ | | |
+| 权重 | 无 | ❌ | | |
+
+### 5.16 `QuantileRegress` → `qreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `quantile(#)` | `quantile=` | ✅ | quantile.py:320,349 | |
+| `vce(iid)`（默认）/`vce(robust)` | `cov_type="iid"/"robust"`→QREG_ROBUST | ✅ | quantile.py:373,381-382,470 | |
+| `vce` 的 `denmethod(fitted/residual/kernel)` | 无（硬编码 fitted） | ❌ | quantile.py:451 | |
+| `vce` 的 `bwidth(hsheather/bofinger/chamberlain)` | 无（硬编码 Hall-Sheather） | ❌ | quantile.py:450,509 | 函数存在于 298,305 但未暴露 |
+| `wlsiter(#)` | 无 | ❌ | | |
+| `reps`（fit 中） | 收下但从不引用（死参数） | ❌ | quantile.py:377 | 见 §9 |
+| `level`/显示/优化 | `maxiter`/`strict` ⚠️ | | | |
+| 权重 | 无 | ❌ | | |
+
+### 5.17 `RobustRegress` → `rreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `tune(#)` | `tune=` | ✅ | quantile.py:632,657 | |
+| `genwt(newvar)` | 无（内部计算不暴露） | ❌ | | |
+| `graph` | 无 | ⛔ | | 图形 |
+| `level`/`eform`/显示/优化 | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `vce` | 正确拒绝（rreg 确无 vce） | ✅ | quantile.py:709-730 | |
+| 权重 | Stata rreg 本身不收权重 | ✅ | | 正确无 |
+
+### 5.18 `BootstrappedQuantileRegress` → `bsqreg` / `SimultaneousQuantileRegress` → `sqreg`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `quantile(#)`（bsqreg） | `quantile=` | ✅ | quantile_boot.py:360,378 | |
+| `quantiles(# # ...)`（sqreg） | `quantiles=`（默认 .25/.5/.75） | ✅ | quantile_boot.py:63,93 | |
+| `reps(#)` | `reps=`（默认 200） | ✅ | quantile_boot.py:123,403 | |
+| `level`/显示 | 无 | ❌/⛔ | | |
+| `nodots`（sqreg） | 无 | ⛔ | | 纯显示 |
+| `seed=`（westata 扩展） | `seed=` | ➕ | quantile_boot.py:404 | 非 Stata 选项 |
+
+---
+
+## 6. 面板 xt 族
+
+> ⚠️ **重要发现**：本环境 Stata 19.5 `xtreg.sthlp` 全文**无 `fd` 子命令**。`PanelRegressFD` 的映射本身存疑，下表按最接近的 FE 选项集核对。
+> **通用排除**：`level(#)`、`eform`、`display_options`、`coeflegend`、`nodisplay`、`collinear`、`by/collect/mi/statsby` 前缀全族有意排除（westata 无 Stata 式显示引擎）。
+
+### 6.1 `xtreg` → PanelRegressFE/RE/MLE/BE/FD
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `fe`/`re`/`mle`/`be` | 类选择 + `fit(entity_effects,time_effects)` | ✅ | panel.py:302,2052,2534,2737 | |
+| `fd` | `PanelRegressFD` | ⚠️ | panel.py:2818 | 目标命令在 Stata 19.5 帮助中不存在 |
+| `vce(conventional)` | `cov_type=None/"nonrobust"` | ✅ | panel.py:84-87,1027 | |
+| `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
+| `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
+| `vce(hc2)`（FE） | 无 | ❌ | help:180 | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | help:103-105,152,179,209 | |
+| `vce(oim)`（MLE） | `cov_type=None`（默认等价） | ⚠️ | help:209；panel.py:2571 | 未显式命名 |
+| `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
+| `dfabsorb` / `nosigmau` / `nouitest` | 无 | ❌ | help:172-175 | |
+| `sa`（RE/CRE） | 无（后端固定 Swamy–Arora） | ⚠️ | help:100,124；panel.py:2055-2073 | |
+| `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
+| `wls`（BE） | 无 | ❌ | help:148 | |
+| `noconstant` | 公式 `- 1` | ✅ | panel.py:310-312 | |
+| `cre`+`nomeans` | 无 | ❌ | help:60,133 | **整个 CRE 子模型缺失** |
+| `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | 无 | ❌ | help:87-91,226-246 | **整个 PA 子模型缺失** |
+| `iterate()/tolerance()/nolog`（FE APM） | 无 | ❌ | help:190-194 | |
+| maximize_options（MLE） | 无（内部固定优化器） | ⚠️ | panel.py:2587-2597 | |
+
+### 6.2 `xtlogit` → PanelLogit
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `re`/`fe`/`pa` | `method="re"/"fe"/"pa"` | ✅ | panel_nonlinear.py:883-884 | |
+| `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:955-963 | |
+| `vce(robust)`（pa） | `cov_type="robust"/"hc0"` | ✅ | panel_nonlinear.py:957-958 | |
+| `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:78-79,112-113,150 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | |
+| `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
+| `or`/`nocnsreport` | 无 | ❌ | help:83,117,158,86,120 | 纯显示 |
+| `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
+| `force`/`corr()`（pa）/`nmp`/`scale()` | 无 | ❌/⚠️ | help:146-154 | pa 相关结构固定 exchangeable GEE |
+| maximize_options | `fit(maxiter,strict)` | ⚠️ | panel_nonlinear.py:924-925 | |
+
+### 6.3 `xtprobit` → PanelProbit
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `re` | `method="re"`（默认） | ✅ | panel_nonlinear.py:1318-1319 | |
+| `pa` 子模型全套 | 无 | ❌ | help:86-110 | **整个 PA 子模型缺失** |
+| `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1356-1360 | |
+| `vce(robust/cluster/bootstrap/jackknife)` | 无 | ❌ | help:65-66 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:60-62,81 | |
+| `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
+| `nocnsreport` | 无 | ❌ | help:72 | 纯显示 |
+| `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1352 | |
+| maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
+
+### 6.4 `xtpoisson` → PanelPoisson
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `re`/`fe` | `method="re"/"fe"` | ✅ | panel_nonlinear.py:1669-1670 | |
+| `pa` 子模型全套 | 无 | ❌ | help:54-59,126-159 | **整个 PA 子模型缺失** |
+| `normal`（正态随机效应） | 无 | ❌ | help:71 | 固定 gamma 共轭 |
+| `exposure()/offset()/constraints()` | 无 | ❌ | help:69-72,103-105,133 | |
+| `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
+| `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:75-76,108-109 | |
+| `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 |
+| `lrmodel` | 无 | ⚠️ | help:81 | |
+| `intpoints(#)` | `fit(intpoints=12)`（re 闭式忽略） | ⚠️ | panel_nonlinear.py:1707 | |
+| maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
+
+### 6.5 `xtnbreg` → PanelNbRegress
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `fe` | `method="fe"`（默认且唯一） | ✅ | panel_nonlinear.py:1937-1938 | |
+| `re` | 无 | ❌ | help:57 | **RE 子模型缺失** |
+| `pa` 子模型全套 | 无 | ❌ | help:84-116 | **PA 子模型缺失** |
+| `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
+| `exposure()/offset()/constraints()` | 无 | ❌ | help:59-61 | |
+| `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | help:65 | |
+| `irr`/`lrmodel`/`nocnsreport`/`collinear` | 无 | ❌ | help:69-72,79 | |
+| `intpoints(#)` | `fit(intpoints=12)`（fe 忽略） | ⚠️ | panel_nonlinear.py:1980 | |
+
+### 6.6 `xttobit` → PanelTobit
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ll/ul`（varname\|#） | `lower=`/`upper=`（仅数值常数） | ⚠️ | panel_nonlinear.py:1469-1470,1501-1502 | 不支持 censoring 变量 |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| `offset()/constraints()` | 无 | ❌ | help:44-45 | |
+| `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1539-1543 | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | help:51 | |
+| `tobit`（pooled LR 检验） | 无 | ❌ | help:53 | |
+| `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
+| `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 |
+| `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1535 | |
+| maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
+
+### 6.7 `xtgls` → PanelGls
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `panels(iid/heteroskedastic/correlated)` | `panels=` | ✅ | panel_iv.py:1410-1428 | |
+| `corr(independent)` / `corr(ar1)` | `corr=` 对应值 | ✅ | panel_iv.py:1433-1436 | |
+| `corr(psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1437-1444 | 有意排除 |
+| `rho(type(calc))` | 无 | ❌ | help:49 | |
+| `igls` | 无（有意排除） | ⛔ | panel_iv.py:1068-1071 | 改变估计量 |
+| `force`（不等间距） | 无 | ❌ | help:51 | |
+| `nmk` | `nmk=False` | ✅ | panel_iv.py:1086,1097 | |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| aweight | 无 | ❌ | help:79 | |
+
+### 6.8 `xtpcse` → PanelPcse
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `correlation(independent)` | `correlation="independent"` | ✅ | panel_iv.py:1601-1604 | |
+| `correlation(ar1/psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1564-1565,1596-1600 | 有意排除 |
+| `rho(type())`/`np1` | 无 | ❌ | help:45-46 | |
+| `hetonly`/`independent`（截面） | 无 | ❌ | help:47-48 | |
+| `casewise`/`pairwise` | `selection=` | ✅ | panel_iv.py:1570-1611 | |
+| `nmk` | 无 | ❌ | help:55 | |
+| `detail` | 无 | ❌ | help:59 | 纯显示 |
+| `noconstant` | 公式 `- 1` | ✅ | | |
+| 权重 | 无 | ❌ | help:77 | |
+
+### 6.9 `xtivreg` → PanelIVRegress
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `fe`/`re` | `method="fe"/"re"` | ✅ | panel_iv.py:565-569 | |
+| `be`/`fd`/`ec2sls` | 无（显式拒绝） | ⛔ | panel_iv.py:559-564 | 有意排除 |
+| `regress`/`nosa` | 无 | ❌ | help:77,78,103,127,152 | |
+| `vce(conventional/robust/cluster/bootstrap/jackknife)` | 仅 `cov_type="nonrobust"` | ❌ | panel_iv.py:715-723 | 所有非默认均拒绝 |
+| `first`/`small` | 无 | ❌ | help:87-88,112-113,136-137,161-162 | 纯显示 |
+| `theta`（re） | 无（结果内计算） | ⚠️ | help:89 | |
+
+### 6.10 `xtabond`/`xtdpd`/`xtdpdsys` → PanelAbond/PanelDpd/PanelDpdSys
+
+三者共用 `PanelAbond` 实现（panel_dynamic.py:200-534）。
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `lags(#)` | `lags=1` | ✅ | panel_dynamic.py:235,269 | |
+| `vce(gmm/robust)` | `cov_type="gmm"/"robust"` | ✅ | panel_dynamic.py:105-118 | |
+| `twostep` | 无 | ❌ | help xtabond:42 | 仅 one-step |
+| `noconstant` | 无 | ❌ | help:37 | |
+| `inst()/maxldep()/maxlags()/pre()/endogenous()/artests()` | 无 | ❌ | help:38-55 | |
+| xtdpd 专属 `dgmmiv()/lgmmiv()/iv()/div()/liv()/hascons/fodeviation` | 无 | ⛔ | xtdpd.sthlp:39-55；panel_dynamic.py:519-522 | PanelDpd 仅别名 |
+| xtdpdsys 系统 GMM 水平方程矩 | `system=True` 仅标记 | ⚠️ | panel_dynamic.py:525-534 | 只估计差分部分 |
+
+### 6.11 `xtunitroot` → PanelUnitroot + 辅助函数
+
+官方有 6 个子检验（`llc`/`ht`/`breitung`/`ips`/`fisher`/`hadri`），westata 仅覆盖 `ips`、`llc`。
+
+| Stata 选项 (llc/ips) | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `trend` | `trend=True`（辅助函数支持，类抛 UnsupportedError） | ✅/❌ | xtunitroot_llc.py:186,220；panel_iv.py:2153-2157 | 类与函数不一致 |
+| `noconstant` | `noconstant=`（类抛错）/ `constant=False`（函数支持） | ⚠️/✅ | xtunitroot_llc.py:187,220 | |
+| `demean` | `demean=`（类抛错/函数支持） | ❌/✅ | panel_iv.py:2163-2167 | |
+| `lags(#)`（整数） | `lags=` | ✅ | xtunitroot_llc.py:189,225 | |
+| `lags(aic/bic/hqic #)` | 无（有意排除） | ⛔ | panel_iv.py:2115-2117 | |
+| `kernel(bartlett/parzen/quadraticspectral, ...)` | 无（固定 Bartlett） | ⛔/❌ | xtunitroot.sthlp:87,91-94；xtunitroot_llc.py:22-23 | 核与带宽规则不可切 |
+| `ht`/`breitung`/`fisher`/`hadri` 四种子检验 | 无 | ❌ | xtunitroot.sthlp:36-75 | **整体缺失** |
+| `altt`/`robust` 等子检验专属项 | 无 | ❌ | help:104,115,152 | |
+
+---
+
+## 7. 时间序列与多元/向量族
+
+> 注意：本环境 Stata 的 `var lags()` 有异常（见 `STATA_ALIGNMENT_SUMMARY` 第 39/46 轮），数值对齐参照不可信，此处只评选项存在性。
+
+### 7.1 `ARIMA` → `arima`（`a/arima.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `arima(#p,#d,#q)` | `order=(p,d,q)` | ✅ | tseries.py:276 | |
+| `sarima(P,D,Q,s)` | `seasonal_order` | ✅ | tseries.py:277 | |
+| `noconstant`/常数 | `trend`("n"/"c"/"t"/"ct") | ⚠️ | tseries.py:279 | 非一一对应 |
+| `ar()`/`ma()`/`mar()`/`mma()`+indepvars（ARMAX） | 无 | ❌ | 无 exog 参数 | **ARMAX 全缺** |
+| `vce(opg/robust/oim)` | `cov_type` | ❌ | tseries.py:304-306 | 仅 nonrobust，其余 ValueError |
+| `condition`/`diffuse`/`p0()`/`state0()`/`savespace` | 无 | ❌ | | |
+| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | 无 | ❌/⛔ | | 部分纯显示 |
+| `maximize_options` | `maxiter` | ⚠️ | tseries.py:298 | |
+
+### 7.2 `GARCH` → `arch`（`a/arch.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `arch(p)`/`garch(q)` | `p`/`q` | ✅ | tseries.py:4330-31 | |
+| `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
+| `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
+| `distribution(gaussian/normal/t/ged)` | `dist="normal"/"t"` | ⚠️ | tseries.py:4334,4342-43 | ged 缺 |
+| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant） | ❌ | tseries.py:4335 | 均值方程能力不足 |
+| `noconstant`/`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace` | 无 | ❌ | | |
+| 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
+| `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
+| `arma0()`/`condobs()` | 无 | ❌ | | |
+| `vce(opg/robust/oim)` | `cov_type` | ⚠️ | tseries.py:4358-65,4398 | oim≈classic |
+| `level()`/`detail`/display 等 | 无 | ❌/⛔ | | 纯显示为主 |
+| `maximize_options` | `maxiter` | ⚠️ | tseries.py:4371 | |
+
+### 7.3 `VAR` → `var`（`v/var.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `lags(numlist)` | `lags: int\|None` | ⚠️ | tseries.py:723 | 仅单个整数 |
+| `exog(varlist)` | `exog`/`exog_names` | ✅ | tseries.py:728-729,762-774 | |
+| `noconstant` | `trend="n"` | ⚠️ | tseries.py:725 | 非 var 原生 |
+| `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
+| `vce(unadjusted/robust)` | `cov_type` | ⚠️ | tseries.py:965,990-999 | **疑似未接线**（fit 体未引用），需人工复核 |
+| `constraints()/iterate()/tolerance()/noisure/small/nobigf` | 无 | ❌ | | |
+| `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 |
+
+### 7.4 `VECM` → `vec`（`v/vec.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `rank(#)` | `coint_rank` | ✅ | tseries.py:2934 | |
+| `lags(#)` | `lags` | ✅ | tseries.py:2935 | |
+| `trend(constant)` | `deterministic="co"`（默认） | ✅ | tseries.py:2936,3096 | |
+| `trend(rconstant)` | `deterministic="ci"` | ⚠️ | tseries.py:3098-99 | VECM fit 支持，vecrank 统计不支持 |
+| `trend(trend/rtrend/none)` | 无 | ❌ | tseries.py:3004-3007 | 明示未实现 |
+| `bconstraints()/aconstraints()/indicators()/noreduce` | 无 | ❌ | | |
+| `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | 无 | ❌/⛔ | | 报告/显示 |
+| maximize_options | 无 | ❌ | | |
+
+### 7.5 `VarBasic` → `varbasic`（`v/varbasic.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `lags(numlist)` | `lags: int\|Sequence` | ✅ | varbasic.py:480 | 支持 numlist |
+| `step(#)` | `irf_table(steps=8)` | ⚠️ | irf_table | 在 irf_table 而非 varbasic |
+| `irf`/`fevd`/`nograph`（出图） | 无 | ❌ | | 图形未实现（见 §7.14） |
+| `trend`（westata 扩展，Stata 无） | `trend="c"` | — | varbasic.py:481 | 非 Stata 选项 |
+
+### 7.6 `dfuller`/`pperron`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `trend` | `trend=True`→`regression="ct"` | ✅ | tseries.py:5066,5091 | |
+| `lags(#)` | `lags` | ✅ | tseries.py:5067,5086 | |
+| `noconstant` | `regression="n"` | ⚠️ | tseries.py:5079,5090-94 | 经 regression 间接表达 |
+| `drift`（dfuller） | 无 | ❌ | | |
+| `regress`（打印回归表） | 无（render_dfuller 存在但非参数） | ❌ | | 纯显示 |
+
+### 7.7 `df_gls` → `dfgls`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `maxlag(#)` | `maxlag` | ✅ | dfgls.py:395,417 | Schwert 规则一致 |
+| `notrend` | `trend=False`（含 notrend shim） | ✅ | dfgls.py:396,419-428 | |
+| `ers`（ERS 插值临界值） | 无 | ❌ | | |
+
+### 7.8 `kpss`
+
+本环境 Stata 19.5 **无 `kpss.sthlp`**（全树无匹配），无法按权威帮助核对。westata `kpss(trend, maxlag, name)`（kpss.py:171-225），GAP_REGISTER 称输出已对拍，如实标注为无法用帮助文件验证。
+
+### 7.9 `var_select_order` → `varsoc`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `maxlag(#)` | `maxlag=4` | ✅ | varsoc.py:332 | |
+| `exog()` | `exog` | ✅ | varsoc.py:335 | |
+| `noconstant` | `constant=False` | ✅ | varsoc.py:336 | |
+| `constraints()/lutstats/level()/separator()` | 无 | ❌/⛔ | | separator 纯显示 |
+| 后估计 `estimates()` | 无 | ❌ | | 仅前估计版 |
+
+### 7.10 `var_stable`/`vec_stable` → `varstable`/`vecstable`
+
+核心稳定性计算 ✅；`estimates()/amat()` ❌；全部作图/显示选项（`graph`/`dlabel`/`modlabel`/`rlopts()`/`nogrid`/`pgrid()`/`marker_options`/`addplot()`/`twoway_options`）❌/⛔。
+
+### 7.11 `vec_rank` → `vecrank`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `lags(#)` | `lags=2` | ✅ | vecrank.py:538 | `lags(1)` 未实现（vecrank.py:18） |
+| `trend(constant)` | `trend="constant"` | ✅ | vecrank.py:538 | |
+| `max` | `show_max=True` | ✅ | vecrank.py:539,547 | |
+| `trend(rconstant/trend/rtrend/none)` | 无 | ⛔/❌ | tseries.py:3004-3007 | 有意排除有据（需 ado 内部常数） |
+| `notrace`/`ic`/`level99`/`levela` | 无 | ❌ | | 临界值数据有但无开关 |
+| `indicators()`/`noreduce` | 无 | ❌ | | |
+
+### 7.12 `var_granger`/`var_lmar`/`vec_lmar`/`var_wle`
+
+| Stata 命令·选项 | westata | 状态 | 备注 |
+|---|---|---|---|
+| vargranger 核心 | `var_granger(fitted)` | ✅ | 对 VECM 正确抛 UnsupportedError |
+| vargranger `estimates()/separator()` | 无 | ❌ | |
+| varlmar `mlag(#)` | `var_lmar(result, mlag=2)` | ✅ | |
+| varlmar `estimates()/separator()` | 无 | ❌ | |
+| veclmar `mlag(#)` | `vec_lmar(result, mlag=2)` | ✅ | |
+| veclmar `estimates()/separator()` | 无 | ❌ | |
+| varwle 核心 | `var_wle(result)` | ✅ | |
+| varwle `estimates()/separator()` | 无 | ❌ | |
+
+### 7.13 `wntestq`/`estat_correlogram`/`estat_dwatson`/`estat_bgodfrey`
+
+| Stata 命令·选项 | westata | 状态 | 备注 |
+|---|---|---|---|
+| wntestq `lags(#)` | `wntestq(result, lags=None,…)` | ✅ | time/delta 为数据处理 |
+| corrgram `lags(#)` | `estat_correlogram(result, lags=None,…)` | ✅ | |
+| corrgram `noplot`/`yw` | 无 | ❌ | noplot 纯显示；yw=Yule-Walker 偏自相关 |
+| estat dwatson（无选项） | `estat_dwatson(result,…)` | ✅ | time/delta 为数据处理 |
+| bgodfrey `lags(numlist)` | `estat_bgodfrey(result, lags=1)` | ✅ | |
+| bgodfrey `nomiss0` | `nomiss0=False` | ✅ | bgodfrey.py:195-207 |
+| bgodfrey `small` | 无 | ❌ | F/t vs chi2 |
+
+### 7.14 IRF 子命令
+
+| Stata 子命令·选项 | westata | 状态 | 备注 |
+|---|---|---|---|
+| irf table `impulse()/response()` | `irf_table(impulse,response)` | ✅ | |
+| irf table `step()` | `steps=8` | ✅ | |
+| irf table `level()/noci/stderror/individual/title()/set()/irf()/nostructural` | 无 | ❌ | 多为显示/CI 控制 |
+| irf graph `impulse()/response()/noci/level()/lstep()/ustep()/individual/title()` | `irf_graph` 对应参数 | ✅ | |
+| irf graph `isaving()` | `save` | ⚠️ | |
+| irf graph `set()/irf()/iname()`/graph_options | `figsize/grid/ax/**plot_kwds` 部分覆盖 | ⚠️ | |
+| irf cgraph `specs`/stat/`noci`/`level()`/`lstep()`/`ustep()` | `irf_cgraph` 对应参数 | ✅ | plot#opts/ci#opts ❌ |
+| irf ograph `ci`/`level()`/`lstep()`/`ustep()` | `irf_ograph` 对应参数 | ✅ | cline_options ❌ |
+| irf_series | `irf_series(result,…)` | ✅ | 数据访问器，无直接 Stata 子命令 |
+| 统计量 dm/cdm/sirf/csirf/sfevd | 主动拒绝 | ⛔ | irf_graph.py:88-90 |
+| **整体数值对齐** | — | ⚠️ | 残差协方差与 Stata 不同，**IRF 已知未完成**，见 STATA_ALIGNMENT_SUMMARY §第82/93轮 |
+
+### 7.15 `Manova` → `manova`
+
+| Stata 选项 | westata | 状态 | 备注 |
+|---|---|---|---|
+| 单因子 Wilks' lambda | `Manova(...).fit()` | ✅ | |
+| `noconstant`/`dropemptycells` | 无 | ❌ | |
+| 多因子/嵌套(`\|`)/协变量 | 显式 UnsupportedError | ⛔ | systems.py:52-53,1597-1600 |
+| Pillai/Hotelling/Roy 的 F 检验 | 仅属性 | ⚠️ | 属 manovatest 范畴，未渲染 |
+
+---
+
+## 8. 处理效应 / 重抽样 / 合成控制 / RDD / 调查族
+
+> **通用排除**：`by/collect/statsby` 等 Stata 前缀全族有意排除；`level(#)` 全族缺失（除 synth 系无此选项）；显示排版选项统一排除。
+
+### 8.1 `didregress`/`xtdidregress` → DIDRegress/PanelDIDRegress
+
+语法源 `d/didregress.sthlp:33-116`。
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ovar`/`omvarlist`/`tvar` | `outcome`/`covariates`/`treatment` | ✅ | did.py:469-492,593-650 | 位置参数等价 |
+| `group()`/`time()` | `group=`/`time=` | ✅ | did.py:475-476,727-736 | 必填 |
+| `tvar, continuous` | 无 | ❌ | 仅二元处理 | |
+| `nointeract`/`nogteffects` | 无 | ❌ | 组/时间效应始终纳入 | |
+| `aggregate(standard\|dlang)` | 无 | ❌ | | |
+| `wildbootstrap(...)` | 无 | ❌ | | |
+| `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
+| `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
+| `vce(hc2/bootstrap)` | 无 | ❌ | COV_TYPES 仅 cluster/HC1/nonrobust | |
+| `level(#)` | 无 | ❌ | `fit(self, cov_type)` | |
+| `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | |
+| 权重 fweight/aweight/pweight | 无 | ❌ | 构造器无 weights | |
+| `if/in` | `subset=` | ✅ | did.py:624,647 | |
+| `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
+| `estat trendplots/granger/bdecomp` | 无 | ❌ | 仅 ptrends 覆盖 | |
+
+### 8.2 `teffects nnmatch` → TreatmentEffectsNnmatch/NearestNeighbourMatching
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ate`/`atet` | `NearestNeighbourMatching(estimand=)` | ⚠️ | nnmatch.py:152-164 | 函数形式无 estimand；`atet` 为 `ate` 别名需核对 |
+| `nneighbor(#)` | `nneighbor=` | ✅ | nnmatch.py:91,200-202 | |
+| `biasadj()`/`ematch()` | 无 | ❌ | | |
+| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 近似） | ❌ | nnmatch.py:80；options.md T5 | |
+| `level(#)` | 无 | ❌ | | |
+| `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
+| `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
+| `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
+| `metric(mahalanobis/ivariance/euclidean/matrix)` | 无（硬编码 mahalanobis） | ❌ | nnmatch.py:14,222 | |
+| fweight | 无 | ❌ | | |
+
+### 8.3 `teffects psmatch` → TreatmentEffectsPsmatch
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `ate`/`atet` | 无 estimand 参数 | ❌ | psmatch.py:268-282 | |
+| `tmodel(logit/probit/hetprobit)` | 无 | ❌ | | |
+| `nneighbor(#)` | `nneighbor=` | ✅ | psmatch.py:203,351-353 | |
+| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
+| `level(#)` | 无 | ❌ | | |
+| `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
+| `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
+| fweight | 无 | ❌ | | |
+
+### 8.4 `teffects ra` → TreatmentEffectsRa/RegressionAdjustment
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `omodel(linear/logit/probit/...)` | 无（仅线性） | ❌ | teffects_ra.py:222-289 | |
+| `noconstant` | `add_constant=False` | ✅ | teffects_ra.py:149,255 | |
+| `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
+| `pomeans` | 无独立开关（POM 始终附带） | ⚠️ | teffects_ra.py:276-289 | |
+| `vce(robust/cluster/bootstrap/jackknife)` | 无 | ❌ | `fit(self)` | |
+| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
+| 权重 f/i/pweight | 无 | ❌ | | |
+
+### 8.5 `teffects ipw`/`teffects aipw` → IPW/AIPW
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `tmodel(logit/probit/hetprobit)` | 无（仅 logit） | ❌ | | |
+| AIPW `omodel(...)` | 无（仅线性） | ❌ | | |
+| `noconstant` | 无 | ❌ | | |
+| `ate`/`atet` | `estimand=` | ✅ | treatreg_effects.py:621,946 | |
+| `pomeans` | 无独立开关（附带） | ⚠️ | | |
+| AIPW `nls`/`wnls` | 无 | ❌ | | |
+| `vce(robust/cluster/bootstrap/jackknife)` | 无 | ❌ | `fit(self)` | |
+| `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
+| 权重 | 无 | ❌ | | |
+
+### 8.6 `tebalance summarize` → `treatment_balance_summarize`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `varlist` | `covariates` | ✅ | tebalance.py:207 | |
+| `baseline` | 无开关（恒输出 raw+balanced） | ⚠️ | | |
+| `collect` 前缀 | 无 | ⛔ | | |
+| （Python 自有） | `match_weights`/`names`/`exact`/`normalize_counts` | — | tebalance.py:210-214 | 非 Stata 选项 |
+
+### 8.7 `bootstrap` → Bootstrap
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `exp_list`/`command` | `estimator=` + param_names | ✅ | resample.py:475-477,671-708 | regress/areg/mean |
+| `reps(#)` | `reps=` | ✅ | resample.py:604,609 | |
+| `rseed(#)` | `seed=` | ✅ | resample.py:605,720 | |
+| `fweights()`/`iweights()`/`strata()`/`size()`/`cluster()`/`idcluster()`/`saving()` | 无 | ❌ | | |
+| `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/`group()`/`jackknifeopts()` | 无 | ❌ | | mse 仅 Jackknife 有 |
+| `level(#)` | 无 | ❌ | | |
+| 全部显示排版选项 | 无 | ❌/⛔ | | |
+| `if/in` | `subset=` | ✅ | resample.py:606,624 | |
+
+### 8.8 `jackknife` → Jackknife
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `exp_list`/`command` | `estimator=` | ✅ | resample.py:475,484-490 | |
+| `mse` | `fit(mse=)` | ✅ | resample.py:540,555-558 | |
+| `eclass`/`rclass`/`n(exp)`/`cluster()`/`idcluster()`/`saving()`/`keep`/`nodrop`/`reject()`/`coeflegend` | 无 | ❌ | | |
+| `level(#)` | 无 | ❌ | | |
+| 显示排版选项 | 无 | ❌/⛔ | | |
+| `if/in` | `subset=` | ✅ | resample.py:481-482 | |
+
+### 8.9 `permute` → Permute
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `permvar` | `from_formula(permute=)` | ✅ | resample.py:769,782-790 | |
+| `exp_list`/`command` | estimator 固定 regress | ⚠️ | resample.py:787 | 仅 OLS 统计量 |
+| `reps(#)`/`rseed(#)` | `reps=`/`seed=` | ✅ | resample.py:770-771,774,800 | |
+| `enumerate`/`strata()`/`saving()`/`standardize`/`nodrop`/`reject()`/`eps()` | 无 | ❌ | | |
+| `level(#)` | 无 | ❌ | | |
+| 显示排版选项 | 无 | ❌/⛔ | | |
+| `if/in` | `subset=` | ✅ | resample.py:776-777 | |
+
+### 8.10 `synth` → synth()/Synth
+
+语法源 `C:\Users\zjl\ado\plus\s\synth.sthlp`。
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `depvar`/predictorvars | `depvar=`/`predictors=` | ✅ | synth.py:739-746 | |
+| 变量专属 `var(period)` | predictors 内嵌括号语法 | ⚠️ | synth.py:474,542 | `&` 语法需复核 |
+| `trunit()`/`trperiod()`/`counit()`/`xperiod()`/`mspeperiod()`/`resultsperiod()` | 同名 | ✅ | synth.py:741-746 | |
+| `nested`/`allopt` | 同名 | ✅ | synth.py:751-752,416-465 | 算法等价（非逐位） |
+| `unitnames()`/`customV()` | 同名 | ✅ | synth.py:747,749 | |
+| `keep()`/`replace` | 同名 | ✅ | synth.py:773-774,551-592 | |
+| 优化器 `margin()/maxiter()/sigf()/bound()` | 同名 | ✅ | synth.py:762-765 | 部分对 QP 数值无实际影响 |
+| `technique()/iterate()/nrtolerance()/nonrtolerance/difficult/search()/trace` | 同名 | ⚠️ | synth.py:766-772,1083-1105 | 验证并记录，部分不改算法 |
+| `figure` | `figure=` | ⛔ | synth.py:1063-1066 | 纯图形 |
+| placebo（synth 本身无此选项） | `placebo=` | ⛔ | synth.py:1068-1070 | 由 synth2 承担 |
+
+### 8.11 `synth2` → synth2()/Synth2
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `depvar`/indepvars/`trunit()`/`trperiod()`/`counit()`/`ctrlunit()` | 同名 | ✅ | synth2.py:265-271 | ctrlunit 为废弃别名，与 counit 互斥 |
+| `preperiod()`/`postperiod()`/`xperiod()`/`mspeperiod()`/`customV()`/`nested`/`allopt` | 同名 | ✅ | synth2.py:272-278 | |
+| 优化器四参数 | 同名 | ✅ | synth2.py:279-282 | |
+| `placebo([unit\|period\|cutoff\|show])` | `placebo=`（字符串 DSL） | ⚠️ | synth2.py:153-241,643-646 | show() 因纯图形拒绝 |
+| `loo` | `loo=` | ✅ | synth2.py:284,737-742 | |
+| `figure`/`nofigure`/`savegraph()`/`frame()`/`symbol()` | 同名参数 | ⛔ | synth2.py:548-564 | 用户已拍板不做（`options.md` 〇之三） |
+
+### 8.12 `rcm` → rcm()/RegressionControlMethod
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `depvar`/indepvars | `response=`/`predictors=` | ✅ | rcm.py:253-264 | |
+| `trunit()`/`trperiod()` | `treated_unit=`/`treatment_period=` | ✅ | rcm.py:259-260 | |
+| `counit()`（供体池） | 无 | ❌ | rcm.py:292 | 固定全部非处理单元 |
+| `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | 自动切分 |
+| `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
+| `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |
+| `criterion(aicc\|aic\|bic\|mbic\|cv\|plugin\|cvpost)` | `criterion=` | ⚠️ | rcm.py:150,350-365 | 实现 aicc/aic/bic |
+| `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无 | ❌ | | |
+| `frame()`/`nofigure`/`savegraph()` | 无 | ⛔ | | 图形/frame |
+
+### 8.13 `rdrobust` → rd_robust()/RDRobust
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `depvar`/runvar | `response=`/`running=` | ✅ | rdrobust.py:332-333 | |
+| `c(#)` | `cutoff=` | ✅ | rdrobust.py:334 | |
+| `p(#)`/`q(#)` | `order=`/`bias_order=` | ✅ | rdrobust.py:340-341 | |
+| `h(# #)`/`b(# #)` | `bandwidth=`/`bias_bandwidth=` | ✅ | rdrobust.py:338-339 | 单侧/双侧未区分 |
+| `covs()` | `covs=`/`covariates=` | ✅ | rdrobust.py:342,148-241 | |
+| `kernel(triangular\|epanechnikov\|uniform)` | `kernel=` | ⚠️ | rdrobust.py:469-472,543 | 校验放行 uniform 但结果硬编码 Triangular（见 §9） |
+| `fuzzy()`/`deriv()`/`scalepar()` | 无 | ❌ | | 仅 sharp RD |
+| `rho()`/`bwselect()`/`scaleregul()`/`masspoints()`/`bwcheck()`/`bwrestrict()`/`stdvars()`/`precision()` | 无 | ❌ | | 带宽选择拒绝（`options.md` T1） |
+| `covs_drop()`/`weights()` | 无 | ❌ | | |
+| `vce(nn\|hc0-3\|cluster\|cr1-3)` | 无（固定 hc0 型） | ❌ | rdrobust.py:273-324,506-510 | SE 未复现 |
+| `level(#)`/`all`/`detail`/`if/in` | 无 | ❌ | | |
+
+### 8.14 `svyset`/`svy:` → SurveyDesign + Survey* 类
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `svyset psu` | `SurveyDesign(psu=)` | ✅ | survey.py:178 | |
+| `strata()`/`[pw=]weights`/`fpc()` | `strata=`/`weights=`/`fpc=` | ✅ | survey.py:179-181,351-380 | |
+| `singleunit(certainty\|missing\|scaling\|centered)` | `singleunit=` | ✅ | survey.py:125,182,128-141 | 仅 certainty 有对拍 |
+| `vce(linearized)`（默认） | 固定 linearized | ✅ | survey.py:643-648 | |
+| `vce(bootstrap\|brr\|jackknife\|sdr\|...)` | 无 | ❌ | | 无重复权数设计 |
+| `subpop()`/`poststrata()`/`postweight()`/`calibrate`/`msp` | 无 | ❌ | | |
+| `svy, dof(#)`/`level(#)` | 无 | ❌/⛔ | | |
+| `svy: mean/total/proportion/regress/logit` | 对应 Survey* 类 | ✅ | survey.py:677-1390 | |
+
+---
+
+## 9. 后估计族
+
+### 9.1 `margins`（`m/margins.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `predict(pred_opt)` | `predict_kind` | ✅ | margins.py:1072 | |
+| `expression(pnl_exp)` | 无 | ❌ | sthlp:62 | GAP_REGISTER:95 登记空缺 |
+| `dydx()/eyex()/dyex()/eydx()` | `dydx`/`eyex`/`dyex`/`eydx` | ✅ | margins.py:997-1061 | `*` 通配展开 |
+| `continuous` | `factor_vars`（语义相反） | ⚠️ | margins.py:841-844 | 因子当连续未实现 |
+| `at(atspec)` | `at` | ✅ | margins.py:1163-1193 | 序列笛卡尔积展开 |
+| `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
+| `asbalanced`/`subpop()`/`within()` | 无 | ❌ | sthlp:88,94,98 | |
+| `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
+| `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
+| contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
+| `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
+| `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
+| `nose`/`noweights`/`noesample`/`emptycells()`/`estimtolerance()`/`noestimcheck`/`force`/`chainrule`/`nochainrule` | 无 | ❌ | sthlp:113-128 | |
+| `level(#)` | `level` | ✅ | sthlp:132 | |
+| `mcompare()` | 无 | ❌ | sthlp:133 | 多重比较校正缺 |
+| `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | sthlp:135-143 | |
+
+### 9.2 `predict`（`p/predict.sthlp`）
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `xb`/`stdp`/`score`/`scores`/`stddp` | `kind=` 对应值 | ✅ | predict.py:51-72 | 逐模型注册 |
+| `nooffset`/`equation(eqno)` | 无 | ❌ | sthlp:57,68,74 | |
+| 命令专属 `pr()`/`e()`/`ystar`/`hat`/`cooksd`/`dfbeta`/`u`/`xbu`/`ue`/`psel`/`mills`/`cte` 等 | `kind`+`lower`/`upper`/`outcome`/`n` | ✅ | predict.py:50-208；GAP_REGISTER | 覆盖面较广 |
+| `if e(sample)` | 由结果对象样本决定 | ⚠️ | sthlp:124 | |
+
+### 9.3 `lincom`/`nlcom`/`test`/`testnl`
+
+| 命令 | 已实现 | 主要缺失 |
+|---|---|---|
+| `lincom` | `eform` ✅、`level` ✅ | `or/hr/shr/irr/rr` 标签变体、`df()`、display ❌ |
+| `nlcom` | `level` ✅、`eform` ✅、z 推断 ✅（已与 Stata 一致） | `iterate()`、`post`、`df()`、display ❌；多表达式语法 ❌ |
+| `test` | `coef` ✅、语法解析较完整 ✅ | `mtest`/`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum`/`df()` ❌ |
+| `testnl` | 多约束表达式 ✅、函数库 ✅ | `mtest`/`iterate()`/`df()`/`nosvyadjust` ❌ |
+
+> 文档一致性：`nonlinear.py:31-39` 与 GAP_REGISTER 仍称 nlcom 用 t 分布，但代码 `:666` 已改为 z（与 Stata 一致），属陈旧描述（见 §10）。
+
+### 9.4 `hausman`/`lrtest`/`suest`/`linktest`
+
+| 命令 | 已实现 | 主要缺失 |
+|---|---|---|
+| `hausman` | `constant`/`sigmamore`/`sigmaless` ✅ | `alleqs`/`skip()`/`equations()`/`force`/`df()` ❌；统计量负值时 clamp 到 0（有意差异） |
+| `lrtest` | 自动换序/负 LR ✅ | `stats`/`dir`/`df()`/`force`/复合模型 `(namelist)` ❌ |
+| `suest` | `vce(cluster)`→`cluster` ✅、内建 sandwich ✅ | `svy`/`level()`/`dir`/`eform()`/`coeflegend` ❌ |
+| `linktest` | 若/在语义 ✅ | **选项层面完全覆盖** |
+
+### 9.5 `estat vif`/`ic`/`dwatson`/`corrgram`/`bgodfrey`
+
+| 命令 | 已实现 | 缺失 |
+|---|---|---|
+| `estat vif` | `uncentered` ✅（`nosort` 为 Python 扩展） | **完全覆盖** |
+| `estat ic` | `n()`/`df()` ✅ | `aiccorrected`/`aicconsistent`/`all` 显示开关 ⚠️（值已在结果对象中，无选择参数） |
+| `estat dwatson` | 无选项命令 ✅（`time`/`delta` 为便利） | **完全覆盖** |
+| `corrgram` | `lags()` ✅ | `noplot`/`yw` ❌ |
+| `estat bgodfrey` | `lags()`/`nomiss0` ✅ | `small` ❌ |
+
+### 9.6 `estat overid`/`endogenous`/`hettest`/`imtest`/`szroeter`/`ovtest`/`firststage`/`gof`/`classification`/`esize`/`auc`/`moran`/`mundlak`/`weakrobust`/`vce`/`summarize`
+
+| 命令 | 已实现 | 主要缺失/排除 |
+|---|---|---|
+| `estat overid` | `lags()`/`forcenonrobust` ✅ | `forceweights` ❌ |
+| `estat endogenous` | `lags()` ✅、内部 regF/score 检验 ✅ | `forcenonrobust`/`forceweights`/部分内生变量 varlist ❌/⛔；GMM C 统计量 ⛔（阻塞证据） |
+| `estat hettest` | `rhs`/`[varlist]`/`normal`/`iid`/`fstat`/`mtest` ✅ | **完全覆盖** |
+| `estat imtest` | `white` ✅ | `preserve` ⛔（Python 无数据栈语义） |
+| `estat szroeter` | `[varlist]`/`rhs`/`mtest` ✅ | **完全覆盖** |
+| `estat ovtest` | `rhs` ✅ | **完全覆盖** |
+| `estat firststage` | `all`/`forcenonrobust` ✅ | **完全覆盖** |
+| `estat gof` | Poisson 无选项 ✅、logit `group()` ✅ | nbreg ⛔（Stata 本身无此命令） |
+| `estat classification` | `cutoff()` ✅ | `all` ❌ |
+| `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
+| `estat lroc`/auc | AUC 计算（=`lroc, nograph`）✅ | `all`/`beta()` ❌；绘图项 ⛔ |
+| `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
+| `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
+| `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
+| `estat vce` | `covariance`/`correlation` ✅ | `equation()`/`block`/`diag`/`format()`/`nolines`/display ❌/⛔ |
+| `estat summarize` | `noweights`/`noheader`/`labels` ✅ | `equation`/`group` ❌；display ⛔ |
+| `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
+
+### 9.7 `contrast`/`pwcompare`
+
+| 命令 | 已实现 | 缺失/排除 |
+|---|---|---|
+| `contrast` | `r.`/`g.`/`a.` 算子 ✅、`nowald` ✅、`level` ✅、`overall` ✅ | `h.`/`m.` 算子及交互/嵌套算子 ⛔（contrast.py:78-81,257-262）；`mcompare()`/`asobserved`/`equation()` 等 ❌ |
+| `pwcompare` | `mcompare(noadjust)` 默认 ✅、`level` ✅、全配对 ✅ | 全部 `mcompare()` 校正（tukey/snk/duncan/dunnett/bonferroni/sidak/scheffe）⛔（contrast.py:410-419）；`equation()`/`asobserved`/`post` ❌ |
+
+### 9.8 表格导出
+
+`etable`/`etable_as_stata`/`render_esttab`/`to_latex`/`to_markdown` 属显示/发布辅助，无严格 1:1 契约。覆盖：多模型并排、`se`、`stars`、`stats()`、`digits()` ✅；`keep()`/`drop()`/`mtitle`/`pvalues` 仅部分函数有 ⚠️；esttab 海量发布选项（`.tex`/`.csv`、`ar2`、`starlevels`、`nonumber` 等）❌。`to_latex`/`to_markdown` 无独立 Stata 命令（经 `esttab using` 导出）。`endog_regf_test`/`endog_score_test` 是 `estat endogenous` 内部子检验的 Python 入口，非独立命令。
+
+---
+
+## 10. 审计中发现的可疑问题（非选项缺失，建议单独核实）
+
+| # | 问题 | 证据 | 建议 |
+|---|---|---|---|
+| 1 | `rdrobust.py:469-472` 放行 `kernel="uniform"`，但 `:543` 结果硬编码 `"Triangular"` | 校验与行为不一致 | 核实并修正校验或计算分支 |
+| 2 | `QuantileRegress.fit(reps=0)` 是死参数（全文件唯一出现，函数体从不引用），且 qreg 语法本身无 reps | quantile.py:377 | 按 R2.6 删除或接线 |
+| 3 | `Nl.fit` 拒绝一切 `cov_type`，理由称"Stata's nl has no vce() option"，与 `nl.sthlp:93-96` 明文冲突 | nonlinear.py:1168 | 错误断言，应更正 |
+| 4 | 文档陈旧：`nonlinear.py:31-39` 与 GAP_REGISTER 称 nlcom 用 t 分布，代码已改 z（与 Stata 一致）；GAP_REGISTER 两处"predict stdp/scores 未实现"、"hettest mtest 未做"已过时 | 源码 vs 文档 | 更新文档 |
+| 5 | `PanelUnitroot` 类的 `trend/noconstant/demean` 抛 `UnsupportedError`，而辅助函数 `im_pesaran_shin`/`levin_lin_chu` 支持 | panel_iv.py:2153-2167 vs xtunitroot_*.py | 两条路径覆盖不一致，需统一 |
+| 6 | `PanelRegressFD` 映射存疑：Stata 19.5 `xtreg.sthlp` 全文无 `fd` 子命令 | 帮助文件全文 grep 无匹配 | 核实目标命令 |
+| 7 | 本环境 StataNow 19.5 无 `kpss.sthlp`，无法按官方帮助核对 | ado/base 全树无匹配 | 如实标注，或换版本核对 |
+| 8 | `VAR.fit(cov_type=...)` 疑似未接线：fit 体未引用 cov_type | tseries.py:965,990-999 | 人工复核 |
+| 9 | `Heckman` 默认 `method="twostep"`，而 Stata 默认 `ml` | limited.py:1883-1890；options.md 第 66 轮 | 属行为变更，需用户决策 |
+
+## 11. 有意排除汇总（有源码/文档依据，非疏忽）
+
+- `sureg, isure`（`systems.py` 抛 `UnsupportedError`，收敛规则未精确记录）；
+- `xtgls corr(psar1)`/`igls`；`xtpcse correlation(ar1/psar1)`；`xtivreg be/fd/ec2sls`；`xtunitroot` IC 选阶；
+- `synth` 图形选项/placebo（由 synth2 承担）；`synth2` 的 `figure/nofigure/savegraph/frame/symbol`（`options.md` 〇之三用户拍板）；`rdrobust` 自动带宽（编译库不可读）；
+- `margins, vce(unconditional)`；`contrast` 的 Helmert/多重比较算子；`pwcompare` 全部多重比较校正；`estat weakrobust` 的 CLR（编译内置无源码）；
+- `estat imtest, preserve`（Python 无数据栈语义）；`estat gof` 对 nbreg（Stata 本身无此命令）；
+- 全部纯显示排版选项与通用 Stata 前缀。
+
+## 12. 结语
+
+本审计确认：**westata 没有实现所有对应 Stata 命令的所有选项**。核心估计功能覆盖良好，但 `level(#)`、重抽样 VCE、`constraints()`、`offset()/exposure()`、权重完整性是跨族系统缺口；各命令族另有大量子命令/模型变体与后估计高级选项未覆盖。若以"选项全覆盖"为目标，建议按 §2 的跨族共性缺口优先推进，再按各命令表逐项补齐。所有结论均为**选项层面的源码/帮助文件静态对照**，数值正确性不在本审计范围。
+
+## 13. 修复进展
+
+本节记录本审计所列缺口已实现的部分，每条都附**对 Stata 的实测证据**（不是"源码里有参数"而已）。
+
+### 13.1 `level(#)` — 版本 0.3.53
+
+**范围**：`_DiscreteBase.fit()` 覆盖整个离散/计数/受限因变量族（`Logit`、`Probit`、`Poisson`、
+`NegativeBinomial`、`NegativeBinomialNB1`、`OrderedLogit`、`OrderedProbit`、`MultinomialLogit`、
+`ZeroInflatedPoisson`、`ZeroInflatedNegativeBinomial`、`Tobit`、`TruncatedRegress`、`IntervalRegress`、
+`Heckman` 等），以及 `Newey.fit()`。
+
+**修复方式**：`StataResults` 早已接受 `level` 且 `conf_int()` 早已使用它，所以只需在共享基类中透传，
+而不是逐个估计器实现。R3.3 约定：以**分数**表示（`0.99` 对应 Stata 的 `level(99)`）。
+
+**实测证据**（`auto.dta`）：
+
+| 命令 | level | Stata | westata |
+|---|---|---|---|
+| `logit foreign price mpg`（mpg 行） | 默认 | `(.1022338, .3654368)` | `(.1022338, .3654368)` |
+| 同上 | `level(99)` | `(.0608816, .4067889)` | `(.0608816, .4067889)` |
+| 同上 | `level(90)` | `(.1233918, .3442787)` | `(.1233918, .3442787)` |
+| `newey price mpg weight, lag(1)`（mpg 行） | 默认 | `(-225.1964, 126.172)` | `(-225.196413, 126.171972)` |
+| 同上 | `level(99)` | `(-282.7245, 183.7001)` | `(-282.724495, 183.700054)` |
+| 同上 | `level(90)` | `(-196.3545, 97.33007)` | `(-196.354513, 97.330072)` |
+
+并且 `level` **只改变区间**，点估计与标准误逐位不变（有测试断言）。
+
+**仍缺**：`newey, level(99)` 的 **replay** 形式（Stata 的"重放"机制）未实现；`fit(level=)` 已可用。
+
+**测试**：`tests/test_level_option_coverage.py`（12 项）。
+
+### 13.2 尚未开始
+
+§2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
+完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。
+
+---
+

@@ -848,7 +848,13 @@ class TruncatedRegress(_MLLimitedBase):
         ``truncreg`` prints ``sigma``, and ``d sigma / d ln sigma = sigma``.
         """
 
-        position = names.index(self._scale_name)
+        # Positional, not by name: the backend labels this parameter `/lnsigma` while Stata's label is
+        # `sigma`, and a name lookup silently skipped the conversion once those diverged.
+        position = len(names) - 1
+        for index, name in enumerate(names):
+            if name == self._scale_name or "sigma" in str(name).lower():
+                position = index
+                break
         sigma = float(np.exp(params[position]))
         adjusted_params = np.asarray(params, dtype=float).copy()
         adjusted_cov = np.asarray(cov, dtype=float).copy()
@@ -913,7 +919,15 @@ class IntervalRegress(_MLLimitedBase):
     """
 
     _stata_command = "intreg"
-    #: Stata's intreg reports the log of the scale.
+    #: `e(b)` carries the log scale under `/lnsigma`, and Stata prints an ADDITIONAL `sigma` row
+    #: derived from it. MEASURED: `intreg lo hi mpg weight` shows both
+    #:
+    #:     /lnsigma |   7.759709   .0866806    89.52   0.000     7.589818      7.9296
+    #:        sigma |   2344.222   203.1986                      1977.954    2778.315
+    #:
+    #: and `e(lnsigma)` is empty while `e(sigma)` = 2344.2223. So the PARAMETER stays `/lnsigma`
+    #: (matching e(b)) and the sigma line is a derived display row, which is what
+    #: `_extra_scale_row` adds.
     _scale_name = "/lnsigma"
 
     def __init__(

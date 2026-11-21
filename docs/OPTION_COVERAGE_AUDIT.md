@@ -1251,7 +1251,36 @@ V    = inv(H) meat inv(H) · n/(n−1)
 
 **测试**：`tests/test_mlogit_vce.py`（8 项）+ `tests/test_mlogit.py`（6 项，含更新）。
 
-### 13.6 尚未开始
+### 13.6 `intreg` 的尺度行：Stata 同时打印 `/lnsigma` 与 `sigma`
+
+**发现**：为 `intreg` 实现 `vce(robust)` 时先核对基线，发现两件事。
+
+**（1）Stata 的 `intreg` 打印两行，不是一行。** 实测 `intreg lo hi mpg weight`：
+
+```
+    /lnsigma |   7.759709   .0866806    89.52   0.000     7.589818      7.9296
+       sigma |   2344.222   203.1986                      1977.954    2778.315
+```
+
+`e(lnsigma)` **为空**，只有 `e(sigma) = 2344.2222877`；而 `e(b)` 里携带的是 `/lnsigma`。因此
+参数**应当**保持 `/lnsigma`（与 `e(b)` 一致，也正是
+`tests/test_intreg_interval_statistics.py` 与 `tests/test_limited.py` 所固定的），缺的是汇总里那条
+**派生的 `sigma` 行**。
+
+**（2）一个死代码缺陷（已定位，未修）。** `_MLLimitedBase._rescale_extra_params` 存在但**从未生效**：
+`IntervalRegress` 的 MRO 命中 `_DiscreteBase._rescale_extra_params`（恒等版本）。用
+`inspect.getsource(IntervalRegress._rescale_extra_params)` 验证返回的正是恒等版本，docstring 写着
+"The default is the identity"。这与本文件 error.md #36 是同一类问题（继承链上的方法覆盖不生效）。
+
+**尝试过的错误方案（已回滚）**：把 `_scale_name` 改成 `sigma` 并在参数上做 `exp` 变换。后果是
+`param_names` 与 Stata 的 `e(b)` 不符，9 个既存测试失败；且 `sigma` 的 CI 被错误地写成
+`[1945.96, 2742.484]`（应为 `[1977.954, 2778.315]`，因为它是变换量，区间要按 `exp` 重新计算）。
+
+**因此 `intreg` 的 `vce(robust)` 暂缓**：先要（a）修 `_rescale_extra_params` 的 MRO 死代码，
+（b）在汇总里新增 `sigma` 派生行（含按 `exp` 重算的区间），（c）再核系数 SE 的 0.27% 偏差
+（`81.3719` vs Stata `81.35017`，来自数值 Hessian）。
+
+### 13.7 尚未开始
 
 §2 中其余缺口——`vce(opg/bootstrap/jackknife)`、`constraints()`、`offset()/exposure()`、
 完整权重支持——以及第 4–9 节列出的逐命令缺口，均**尚未实现**。

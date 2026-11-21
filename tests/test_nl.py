@@ -463,8 +463,25 @@ def test_nl_strict_raises_when_the_iteration_limit_is_hit():
 
 
 def test_nl_rejects_an_unsupported_cov_type():
+    """``vce(hc0)`` is refused by Stata itself, so it must be refused here.
+
+    MEASURED on StataNow 19.5: ``nl`` accepts ``gnr``, ``robust``, ``hc2`` and ``hc3`` but rejects
+    ``hc0``, ``hc1``, ``ols`` and ``oim`` with r(198). This test previously used ``robust``, which
+    Stata DOES support -- so it asserted the absence of a feature rather than a real refusal, and
+    became wrong as soon as robust was implemented.
+    """
+
     with pytest.raises(ValueError, match="cov_type"):
-        Nl.from_formula("y = {b0} * x", nl_frame()).fit(cov_type="robust")
+        Nl.from_formula("y = {b0} * x", nl_frame()).fit(cov_type="hc0")
+
+
+def test_nl_accepts_vce_robust():
+    """The counterpart: robust is supported (Stata's ``vce(robust)``), and it must give SEs."""
+
+    fitted = Nl.from_formula("y = {b0} * exp(-{b1} * x)", nl_frame()).fit(cov_type="robust")
+    errors = np.sqrt(np.diag(np.asarray(fitted.cov_params(), dtype=float)))
+    assert np.all(np.isfinite(errors))
+    assert np.all(errors > 0.0)
 
 
 def test_nl_reports_stata_style_summary():

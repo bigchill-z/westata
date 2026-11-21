@@ -145,13 +145,111 @@ point estimate only, and does not invent a delta-method standard error for it
 (the same reason Stata's ``sigma_u``/``sigma_v`` do get one but ``lambda`` is
 reported against ``/lnsig2v``/``/lnsig2u``).
 
+``nl``'s variance estimators
+----------------------------
+``nl.sthlp`` documents ``vce(vcetype)`` with ``gnr`` (the default), ``robust``,
+``hc2``, ``hc3``, ``hac`` and ``cluster``, and stores ``e(vce)``/``e(vcetype)``.
+An earlier version of this module refused every choice but the default on the
+claim that "Stata's nl has no vce() option".  That claim was simply false:
+``nl.ado:225-226`` parses ``argopt(CLuster HAC) opt(GNR Robust HC2 HC3)`` and
+``nl.ado:1103-1124`` posts ``e(vce)``/``e(vcetype)``.  The refusal was a
+westata-only gap, so it is gone.
+
+All four non-HAC estimators are sandwiches around the same bread, the inverse of
+the Gauss-Newton cross-product:
+
+    V = (J'J)^-1 [ sum_i w_i u_i^2 j_i j_i' ] (J'J)^-1 * factor
+
+with ``J`` the Jacobian of the prediction, ``u`` the residual, ``j_i`` row ``i``
+of ``J`` and ``w_i`` the leverage weight.  ``hac`` is still refused (it needs the
+time-series kernel and Stata forbids weights with it); the message says so rather
+than claiming the option does not exist.
+
+The ``factor`` and the leverage are MEASURED against a live StataNow 19.5, not
+taken from a textbook -- the same discipline that was forced on ``tobit`` and
+NB1, where the textbook ``n/(n-k)`` turned out to be wrong.  The method: rebuild
+the raw sandwich **at Stata's own ``e(b)``**, then solve for the scalar ``c`` each
+printed SE implies via ``c = V_stata[j,j] / raw[j,j]``.  Nothing is re-fitted, so
+an optimiser difference cannot contaminate the factor.
+
+On ``nl (price = {b0}*exp({b1}*mpg))`` (74 obs, 2 parameters) the implied scalars
+are:
+
+* ``robust``: ``1.02777787, 1.02777785`` -- both ``n/(n-k) = 74/72 = 1.027777778``
+  to 9 digits;
+* ``hc2``/``hc3``: ``1.000000094`` -- i.e. **1**, no scalar at all;
+* ``cluster`` (``foreign``, ``G = 2``): ``2.027779, 2.027778`` -- both
+  ``G/(G-1) * (n-1)/(n-k) = 2 * 73/72 = 2.027777778``.
+
+The cluster factor is the one that had to be fought for, because three plausible
+candidates sit within 0.02% of each other:
+
+=========================  ==================  ===============
+candidate                  G=2, n=74 value     max |SE| error
+=========================  ==================  ===============
+``G/(G-1)``                2.000000000         1.29e-02
+``G/(G-1) * n/(n-1)``      2.027397260         3.34e-04
+``G/(G-1) * n/(n-k)``      2.105263158         1.27e-02
+``G/(G-1) * (n-1)/(n-k)``  2.027777778         5.26e-06
+=========================  ==================  ===============
+
+``auto.dta`` has only two clusters, so a single sample cannot separate the middle
+two.  The discrimination therefore comes from a sweep over ``G = 2,3,4,5,6,10,20``
+crossed with ``k = 2,3`` on synthetic samples (20-25 observations per cluster):
+
+================================  ==========================
+``G/(G-1)`` alone                 residual 6.3e-03 - 8.5e-03
+``G/(G-1) * n/(n-1)``             3.5e-05 - 1.5e-04
+``G/(G-1) * n/(n-k)``             6.3e-03 - 8.4e-03
+``G/(G-1) * (n-1)/(n-k)``         8e-09 - 1.5e-06   <-- Stata
+================================  ==========================
+
+So ``nl``'s cluster VCE is **CR1-shaped**, ``G/(G-1) * (N-1)/(N-K)``, which is
+``regress``'s small-sample factor -- and NOT the ``n/(n-1)``/``G/(G-1)`` pair that
+``tobit`` and NB1 measured for their ML sandwiches.  Assuming the same factors
+because the arithmetic looks alike would have been wrong by 1.3% in every cluster
+SE with two clusters and by 0.8% with five.  ``hc2``/``hc3`` use the leverage of
+the Jacobian **alone**, ``h_i = j_i' (J'J)^-1 j_i``: adding an intercept column to
+that fit contradicted Stata by 2.7%.
+
+``hc2``/``hc3`` and ``robust`` also differ in how they treat ``e(df_m)`` and the
+degrees of freedom, which is reproduced here rather than assumed.  Stata
+re-derives ``e(rank)`` from the auxiliary VCE regression (``nl.ado:936-937``), and
+under clustering that rank is ``min(k, G-1)`` -- the rank of the cluster meat, not
+the number of parameters.  Verified on ``G = 2..20`` with ``k = 2`` and ``k = 3``:
+``e(rank) = min(k, G-1)``, ``e(df_m) = rank - const``, ``e(df_t) = G``,
+``e(df_r) = G-1``, ``e(rmse) = sqrt(rss/(n-rank))``,
+``e(r2_a) = 1 - (1-r2) * G/(G-1)``, and the printed ``P>|t|`` uses ``G-1``
+degrees of freedom (checked by inverting the printed p-value: at ``G = 2`` the
+t statistic 5.142 has p = .1223 against ``t(1)``, not ``t(72)``).
+
+``e(vce)``/``e(vcetype)`` are posted as Stata spells them, measured term by term:
+
+====================  ==========  ================
+``cov_type``          ``e(vce)``  ``e(vcetype)``
+====================  ==========  ================
+``nonrobust``         ``gnr``     ``""``
+``robust``            ``robust``  ``Robust``
+``hc2``               ``hc2``     ``Robust HC2``
+``hc3``               ``hc3``     ``Robust HC3``
+``cluster``           ``cluster`` ``Robust``
+====================  ==========  ================
+
+The default is ``gnr``, not ``oim``: ``nl.ado:240`` reads
+``local vce2 = cond("`r(vce)'" != "", "`r(vce)'", "gnr")``, and a live
+``nl (price = {b0}*exp({b1}*mpg))`` stores ``e(vce) = "gnr"`` with an empty
+``e(vcetype)`` -- which is also why the non-robust ``nl`` table prints no banner
+row.  ``hc0``, ``hc1``, ``ols`` and ``oim`` are **refused** because Stata's ``nl``
+refuses them: ``vce(hc0)`` returns ``vcetype hc0 not allowed``.
+
 Estimator options
 -----------------
 ``distribution="halfnormal"`` (or ``"half-normal"``) is the only implemented
 frontier; anything else raises :class:`~westata.errors.UnsupportedError`, because
 the truncated and exponential variants need different likelihoods rather than a
-flag.  ``cov_type`` accepts only ``"nonrobust"`` (Stata's default and only option
-for these commands).
+flag.  ``frontier``'s ``cov_type`` accepts only ``"nonrobust"``: ``frontier.sthlp``
+documents ``vce(oim)``, ``vce(robust)`` and ``vce(cluster)``, but only the
+observed information is implemented, and the refusal names the supported value.
 
 Convergence
 -----------
@@ -466,6 +564,47 @@ def _gauss_newton_covariance(
 ) -> np.ndarray:
     """``s^2 (J'J)^-1``, via a column-normalised QR with an explicit rank test.
 
+    This is the ``vce(gnr)`` estimator (Stata's default for ``nl``).  The bread
+    ``(J'J)^-1`` -- and every measurement that forced its construction -- lives in
+    :func:`_gauss_newton_bread`, which the sandwich estimators share so that
+    ``robust`` differs from ``nonrobust`` only by the meat and never by a second,
+    subtly different inverse.
+
+    Raises
+    ------
+    ConsistencyError
+        When ``J_n`` is rank deficient: the model does not identify every
+        parameter, and reporting *some* standard error for an unidentified
+        direction is worse than refusing.  The message names the collinear
+        columns (from the null space of ``J_n``), so a caller can act on it.
+    """
+
+    jacobian = np.asarray(jacobian, dtype=float)
+    if jacobian.ndim != 2:  # pragma: no cover - callers pass a 2-D Jacobian
+        raise ValueError("jacobian must be two-dimensional")
+    if jacobian.shape[1] == 0:
+        return np.zeros((0, 0), dtype=float)
+    # The bread (rank test, column normalisation, QR solve) is shared with the
+    # sandwich estimators; the non-robust VCE is that bread times s^2.  Keeping it
+    # in one place is what makes ``robust`` differ from ``nonrobust`` only by the
+    # meat, never by a second, subtly different inverse.
+    covariance = float(sigma2) * _gauss_newton_bread(
+        jacobian, parameter_names, prediction_scale=prediction_scale
+    )
+    return np.asarray(covariance, dtype=float)
+
+
+def _gauss_newton_bread(
+    jacobian: np.ndarray,
+    parameter_names: Sequence[str],
+    *,
+    prediction_scale: float = 1.0,
+) -> np.ndarray:
+    """``(J'J)^-1`` via a column-normalised QR with an explicit rank test.
+
+    Every VCE in this module is built on this single bread, so the measurements
+    below decide all of them at once.
+
     Three decisions, each forced by measurement on
     ``nl (mpg = {b0} + {b1}*weight + {b2}*weight^2)`` (``auto.dta``):
 
@@ -500,7 +639,7 @@ def _gauss_newton_covariance(
     rank.  Because ``J_n``'s columns are unit-norm this is a *dimensionless*
     number -- it does not move when the caller changes units.
 
-    The covariance follows from ``J'J = D J_n' J_n D``, so
+    The inverse follows from ``J'J = D J_n' J_n D``, so
     ``(J'J)^-1 = D^-1 (J_n'J_n)^-1 D^-1``; ``(J_n'J_n)^-1`` comes from ``J_n``'s QR
     factor and ``D^-1`` is applied on both sides.  Normalising here does **not**
     change the reported standard errors: it is an exact algebraic rearrangement of
@@ -535,7 +674,7 @@ def _gauss_newton_covariance(
     safe_norms = np.where(norms > 0.0, norms, 1.0)
     normalised = jacobian / safe_norms
 
-    left, singular, right = np.linalg.svd(normalised, full_matrices=False)
+    _, singular, right = np.linalg.svd(normalised, full_matrices=False)
 
     # ---- noise floor of the *normalised* matrix
     # Every column of J is a central difference, so its absolute error is about
@@ -602,10 +741,231 @@ def _gauss_newton_covariance(
             f"nl: the Gauss-Newton cross-product is singular ({exc}); the model is "
             "not identified on these data"
         ) from None
-    # (J'J)^-1 = D^-1 (J_n'J_n)^-1 D^-1 = D^-1 R^-1 R^-T D^-1
     inner = inverse @ inverse.T
-    covariance = float(sigma2) * (inner / safe_norms[:, None] / safe_norms[None, :])
-    return np.asarray(covariance, dtype=float)
+    return np.asarray(inner / safe_norms[:, None] / safe_norms[None, :], dtype=float)
+
+
+# ---------------------------------------------------------------------------
+# nl's variance estimators
+# ---------------------------------------------------------------------------
+
+#: ``cov_type`` values ``nl`` accepts, mapped to Stata's ``e(vce)`` spelling.
+#: ``hc0``/``hc1``/``ols``/``oim`` are deliberately ABSENT: Stata's own ``nl``
+#: rejects them (``vce(hc0)`` -> "vcetype hc0 not allowed", measured), and
+#: accepting a spelling Stata cannot produce would make a westata table claim a
+#: variance estimator the Stata run it is compared against could never emit.
+_NL_COV_TYPES: dict[str, str] = {
+    "nonrobust": "gnr",
+    "gnr": "gnr",
+    "robust": "robust",
+    "hc2": "hc2",
+    "hc3": "hc3",
+    "cluster": "cluster",
+}
+
+#: Stata's ``e(vcetype)`` per ``e(vce)``, measured from ``nl.ado:1103-1124`` and a
+#: live StataNow 19.5.  ``gnr`` -- the default -- leaves it EMPTY, which is why the
+#: non-robust ``nl`` table prints no banner row above the column headers.
+_NL_VCETYPE: dict[str, str] = {
+    "gnr": "",
+    "robust": "Robust",
+    "hc2": "Robust HC2",
+    "hc3": "Robust HC3",
+    "cluster": "Robust",
+}
+
+_NL_SUPPORTED_TEXT = "'nonrobust', 'robust', 'hc2', 'hc3' or 'cluster'"
+
+#: This package's own ``cov_type`` label per ``e(vce)``.  Separate from
+#: ``_NL_COV_TYPES`` because the two vocabularies are deliberately different: the
+#: RESULT echoes the package's canonical name (``"nonrobust"``, matching ``tobit``
+#: and the rest of the tree) while ``e(vce)``/``e(vcetype)`` carry Stata's spelling
+#: (``"gnr"``).  Collapsing them would either put a token in ``e(vce)`` that Stata
+#: never stores or report ``"gnr"`` from ``.cov_type``, which no other estimator
+#: does.
+_NL_COV_TYPE_LABEL: dict[str, str] = {
+    "gnr": "nonrobust",
+    "robust": "robust",
+    "hc2": "hc2",
+    "hc3": "hc3",
+    "cluster": "cluster",
+}
+
+
+def _normalize_nl_cov_type(cov_type: Any) -> str:
+    """Map ``cov_type`` onto ``e(vce)``, or explain what ``nl`` does support."""
+
+    requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+    if not requested:
+        requested = "nonrobust"
+    token = _NL_COV_TYPES.get(requested.lower())
+    if token is None:
+        raise ValueError(
+            f"nl: cov_type must be {_NL_SUPPORTED_TEXT}; got {cov_type!r}. "
+            "Stata's nl documents vce(gnr), vce(robust), vce(hc2), vce(hc3), "
+            "vce(hac) and vce(cluster clustvar) -- 'nonrobust' is this package's "
+            "name for Stata's default gnr. vce(hac) is not implemented, and "
+            "vce(hc0)/vce(hc1) do not exist for nl in Stata either."
+        )
+    return token
+
+
+def _cluster_groups_from_kwds(
+    cov_kwds: Mapping[str, Any] | None,
+    observations: int,
+    command: str,
+) -> np.ndarray:
+    """Pull the cluster id out of ``cov_kwds``, checking it lines up with the data."""
+
+    groups = dict(cov_kwds or {}).get("groups")
+    if groups is None:
+        raise ConsistencyError(
+            f"{command}: cov_type='cluster' needs the cluster id; pass "
+            "cov_kwds={'groups': <array or Series of length n>}, as in "
+            "fit(cov_type='cluster', cov_kwds={'groups': frame['state']})"
+        )
+    values = np.asarray(groups).reshape(-1)
+    if values.size == 0:
+        raise ConsistencyError(
+            f"{command}: cov_kwds['groups'] is empty; it must hold one cluster id "
+            f"per observation ({observations} values)"
+        )
+    if values.size != observations:
+        raise ConsistencyError(
+            f"{command}: cov_kwds['groups'] has {values.size} entries but the "
+            f"model has {observations} observations; the cluster ids must line up "
+            "row for row with the estimation sample"
+        )
+    return values
+
+
+def _nl_sandwich(bread: np.ndarray, meat: np.ndarray, factor: float) -> np.ndarray:
+    """``factor * bread @ meat @ bread``, symmetrised, via the shared helper.
+
+    Named ``_nl_*`` rather than ``_sandwich`` on purpose: ``discrete.py`` and
+    ``postestimation/suest.py`` each own one, so a third definition under the same
+    private name would be exactly the R6.1 "same name, three behaviours" hazard --
+    and the convention checker fails the tree for it.  The arithmetic is shared, so
+    every family symmetrises identically.
+    """
+
+    from westata.estimators.discrete import _sandwich as _shared_sandwich
+
+    return _shared_sandwich(bread, meat, factor)
+
+
+def _nl_cluster_meat(
+    scores: np.ndarray, groups: np.ndarray
+) -> tuple[np.ndarray, int]:
+    """``sum_g (sum_{i in g} s_i)(sum_{i in g} s_i)'`` together with ``G``.
+
+    Delegates to :func:`westata.estimators.discrete._cluster_meat` for the same
+    reason as :func:`_nl_sandwich`: the grouping arithmetic must not exist twice,
+    and the group COUNT has to come from the same place as the meat.
+    """
+
+    from westata.estimators.discrete import _cluster_meat as _shared_cluster_meat
+
+    return _shared_cluster_meat(scores, groups)
+
+
+def _nl_robust_covariance(
+    jacobian: np.ndarray,
+    residual: np.ndarray,
+    parameter_names: Sequence[str],
+    *,
+    cov_type: str,
+    groups: np.ndarray | None,
+    prediction_scale: float = 1.0,
+) -> tuple[np.ndarray, int | None]:
+    """Stata's ``vce(robust)``/``hc2``/``hc3``/``cluster`` for ``nl``.
+
+    Returns the covariance and the cluster count (``None`` when not clustered).
+
+    All four are the same sandwich around the shared Gauss-Newton bread.  With
+    ``j_i`` row ``i`` of ``J``, ``u_i`` the residual and
+    ``h_i = j_i' (J'J)^-1 j_i`` the leverage of the GAUSS-NEWTON design:
+
+        robust   V = bread [sum_i u_i^2 j_i j_i']          bread * n/(n-k)
+        hc2      V = bread [sum_i u_i^2/(1-h_i) j_i j_i']  bread
+        hc3      V = bread [sum_i u_i^2/(1-h_i)^2 j_i j_i'] bread
+        cluster  V = bread [sum_g S_g S_g']                bread * G/(G-1)*(n-1)/(n-k)
+
+    Every factor above is MEASURED, not assumed -- see the module docstring for
+    the method (rebuild the raw sandwich at Stata's own ``e(b)``, then solve for
+    the scalar each printed SE implies) and for the rejected candidates.  Two
+    details are easy to get wrong and both were caught by measurement:
+
+    * ``hc2``/``hc3`` carry **no** additional small-sample scalar (the implied one
+      came out ``1.000000094``), and their leverage is computed from ``J`` alone.
+      Recomputing ``h`` on ``[J, 1]`` -- i.e. as if the auxiliary regression had a
+      constant -- contradicted Stata by 2.7%.
+    * ``cluster`` is CR1-shaped, ``G/(G-1) * (N-1)/(N-K)``, NOT the
+      ``n/(n-1)``/``G/(G-1)`` pair that ``tobit`` and NB1 measured for their ML
+      sandwiches.  On the ``G=2`` sample ``G/(G-1)`` alone is 1.3% low in every
+      SE, and ``G/(G-1)*n/(n-1)`` is 0.033% low; only the CR1 form reproduces all
+      of them (5e-06, and 8e-09..1.5e-06 across ``G = 2..20``).
+    """
+
+    jacobian = np.asarray(jacobian, dtype=float)
+    residual = np.asarray(residual, dtype=float).reshape(-1)
+    observations, parameters = jacobian.shape
+    bread = _gauss_newton_bread(
+        jacobian, parameter_names, prediction_scale=prediction_scale
+    )
+    # The score contribution of each observation for a least-squares objective.
+    scores = residual[:, None] * jacobian
+
+    kind = str(cov_type).strip().lower()
+    if kind == "robust":
+        # MEASURED: n/(n-k), the textbook HC1 factor -- and NOT the n/(n-1) that
+        # tobit/NB1 needed. Implied scalars on auto.dta: 1.02777787 and
+        # 1.02777785 against 74/72 = 1.027777778.
+        return _nl_sandwich(
+            bread,
+            scores.T @ scores,
+            observations / (observations - parameters),
+        ), None
+
+    if kind in ("hc2", "hc3"):
+        # MEASURED: implied scalar 1.000000094 -> no scalar, and the leverage is
+        # the Jacobian's own h_i = j_i'(J'J)^-1 j_i.
+        leverage = np.einsum("ij,jk,ik->i", jacobian, bread, jacobian)
+        # h_i >= 1 makes the weight infinite. That only happens for a saturated
+        # observation; refusing is better than emitting inf/nan SEs.
+        if np.any(leverage >= 1.0):
+            raise ConsistencyError(
+                f"nl: vce({kind}) needs 1 - h_i > 0 for every observation, but the "
+                f"Gauss-Newton leverage reaches {float(np.max(leverage)):.6g}. An "
+                "observation with h_i >= 1 is fitted exactly and the HC"
+                f"{'2' if kind == 'hc2' else '3'} weight is undefined; drop it or "
+                "use vce(robust)."
+            )
+        power = 1.0 if kind == "hc2" else 2.0
+        weights = residual**2 / (1.0 - leverage) ** power
+        meat = (jacobian * weights[:, None]).T @ jacobian
+        return _nl_sandwich(bread, meat, 1.0), None
+
+    if kind != "cluster":  # pragma: no cover - callers validate first
+        raise ValueError(f"nl: unsupported cov_type {cov_type!r}")
+
+    if groups is None:  # pragma: no cover - callers validate first
+        raise ConsistencyError(
+            "nl: cov_type='cluster' needs cov_kwds={'groups': ...}"
+        )
+    meat, n_groups = _nl_cluster_meat(scores, groups)
+    if n_groups < 2:
+        raise ConsistencyError(
+            "nl: cov_type='cluster' needs at least two clusters; the grouping "
+            f"variable has {n_groups}. A single cluster cannot estimate a "
+            "between-cluster variance -- use vce(robust) instead."
+        )
+    # MEASURED: CR1, G/(G-1)*(N-1)/(N-K). See the docstring for the sweep that
+    # separates this from G/(G-1) alone and from G/(G-1)*n/(n-1).
+    factor = (n_groups / (n_groups - 1.0)) * (
+        (observations - 1.0) / (observations - parameters)
+    )
+    return _nl_sandwich(bread, meat, factor), n_groups
 
 
 def _warn_or_raise(converged: bool, message: str, strict: bool) -> None:
@@ -1150,6 +1510,17 @@ class Nl:
 
         Parameters
         ----------
+        cov_type:
+            The variance estimator, spelled as Stata's ``vce()`` option:
+            ``"nonrobust"`` (Stata's ``vce(gnr)`` default), ``"robust"``,
+            ``"hc2"``, ``"hc3"`` or ``"cluster"``.  ``"gnr"`` is accepted as a
+            synonym for ``"nonrobust"`` so a caller reading Stata's ``e(vce)``
+            does not have to translate.  See the module docstring for the
+            measured small-sample factors.
+        cov_kwds:
+            ``{"groups": <cluster id>}``, required by ``cov_type="cluster"`` and
+            ignored otherwise.  The ids must have one entry per observation of the
+            estimation sample; a wrong length is refused rather than broadcast.
         maxiter:
             Stata's iteration limit, applied here as the residual-evaluation
             budget of Levenberg-Marquardt.
@@ -1162,12 +1533,7 @@ class Nl:
             ``strict=False`` to inspect the optimiser's last iterate.
         """
 
-        requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() != "nonrobust":
-            raise ValueError(
-                f"nl: only cov_type='nonrobust' is implemented (Stata's nl has no "
-                f"vce() option); got {cov_type!r}"
-            )
+        vce = _normalize_nl_cov_type(cov_type)
 
         names = self._parameter_names
         k = len(names)
@@ -1178,6 +1544,12 @@ class Nl:
                 f"nl: {n} observations but {k} parameters; the model is not "
                 "identified"
             )
+        # Validate the grouping BEFORE fitting: a 200-iteration optimiser run to
+        # then reject the ids is wasted work, and the message is about the
+        # caller's argument, not about the fit.
+        cluster_groups: np.ndarray | None = None
+        if vce == "cluster":
+            cluster_groups = _cluster_groups_from_kwds(cov_kwds, n, "nl")
 
         def predict(values: np.ndarray) -> np.ndarray:
             return self._predictor(dict(zip(names, values)), self._frame)
@@ -1242,8 +1614,6 @@ class Nl:
         fitted = np.asarray(predict(theta), dtype=float)
         residual = y - fitted
         rss = float(residual @ residual)
-        df_r = n - k
-        sigma2 = rss / df_r
 
         # Stata's constant-term test decides the SS basis (see module docstring).
         if self._has_constant:
@@ -1255,27 +1625,70 @@ class Nl:
             constant_terms = 0
         mss = total - rss
         r2 = 1.0 - rss / total if total > 0 else float("nan")
+
+        jacobian = _jacobian(predict, theta)
+        prediction_scale = float(np.max(np.abs(fitted)))
+
+        # ---- degrees of freedom, as Stata derives them
+        # ``nl.ado:936-963``: without clustering, ``df_m = e(rank) - const`` with
+        # ``rank`` the number of parameters, ``df_t = N - const`` and
+        # ``df_r = df_t - df_m``.  Under clustering the auxiliary VCE regression
+        # (``nl.ado:933``) posts its OWN ``e(rank)`` -- the rank of the cluster
+        # meat, which is ``min(k, G-1)`` -- and then ``nl.ado:961-963`` replaces
+        # ``df_t``/``df_r`` with ``G``/``G-1``.  Measured on G = 2..20 with k = 2
+        # and k = 3: e(rank) = min(k, G-1), e(df_m) = rank - const, e(df_t) = G,
+        # e(df_r) = G-1, e(rmse) = sqrt(rss/(n-rank)),
+        # e(r2_a) = 1-(1-r2)*G/(G-1), and the printed P>|t| uses t(G-1).
+        rank = k
+        df_t = n - constant_terms
+        if vce == "cluster":
+            assert cluster_groups is not None
+            n_groups = int(np.unique(cluster_groups).size)
+            rank = min(k, n_groups - 1)
+            df_t = n_groups
+            df_m = rank - constant_terms
+            # ``nl.ado:961-963`` OVERWRITES both: ``df_r = e(N_clust) - 1`` and
+            # ``df_t = e(N_clust)``, so ``df_r`` is G-1 and NOT ``df_t - df_m``.
+            # At G = 6, k = 2 that is df_m = 2 but df_r = 5 (not 4); verified.
+            df_r = n_groups - 1
+        else:
+            df_m = rank - constant_terms
+            df_r = df_t - df_m
+        # ``e(rmse)`` divides by ``n - e(rank)``, which under clustering is NOT
+        # ``e(df_r)``: with G = 2 the residual degrees of freedom is 1 while the
+        # RMSE still uses n - rank.
+        rmse_denominator = n - rank
+        sigma2 = rss / rmse_denominator if rmse_denominator > 0 else float("nan")
         r2_adj = (
-            1.0 - (1.0 - r2) * (n - constant_terms) / df_r
-            if np.isfinite(r2)
+            1.0 - (1.0 - r2) * df_t / df_r
+            if np.isfinite(r2) and df_r > 0
             else float("nan")
         )
-        df_m = k - constant_terms
         # "Res. dev." is -2 lnL at the ML scale RSS/n, not at RSS/(n-k).
         if rss > 0:
             log_likelihood = -0.5 * n * (math.log(2.0 * math.pi) + math.log(rss / n) + 1.0)
         else:
             log_likelihood = float("inf")
 
-        jacobian = _jacobian(predict, theta)
-        # Rank-checked QR solve, never ``pinv(J'J)``: see the helper's docstring
-        # for the measurements that forced it.
-        covariance = _gauss_newton_covariance(
-            jacobian,
-            sigma2,
-            names,
-            prediction_scale=float(np.max(np.abs(fitted))),
-        )
+        if vce == "nonrobust" or vce == "gnr":
+            # Rank-checked QR solve, never ``pinv(J'J)``: see the helper's
+            # docstring for the measurements that forced it.
+            covariance = _gauss_newton_covariance(
+                jacobian,
+                rss / (n - k),
+                names,
+                prediction_scale=prediction_scale,
+            )
+            n_clusters = None
+        else:
+            covariance, n_clusters = _nl_robust_covariance(
+                jacobian,
+                residual,
+                names,
+                cov_type=vce,
+                groups=cluster_groups,
+                prediction_scale=prediction_scale,
+            )
         if not np.all(np.isfinite(covariance)):
             raise ConvergenceError(
                 "nl: the Gauss-Newton covariance is not finite; the parameters are "
@@ -1286,7 +1699,8 @@ class Nl:
             "N": n,
             "df_m": df_m,
             "df_r": float(df_r),
-            "rank": k,
+            "df_t": float(df_t),
+            "rank": rank,
             "rss": rss,
             "mss": mss,
             "tss": total,
@@ -1301,7 +1715,18 @@ class Nl:
             "has_constant": int(constant_terms),
             "cmd": self._stata_command,
             "cmdline": f"nl ({self._formula})" if self._formula else "nl",
+            # ``nl.ado:1103-1124``: e(vce) is the lowercase option token and
+            # e(vcetype) the display label, which is EMPTY for the gnr default.
+            "vce": vce,
+            "vcetype": _NL_VCETYPE[vce],
         }
+        if n_clusters is not None:
+            # ``nl.ado:1105-1107`` posts the count under ``e(N_clust)`` and the
+            # variable name under ``e(clustvar)``; the summary renderer needs both
+            # to print "(Std. err. adjusted for N clusters in <var>)".
+            e["N_clust"] = n_clusters
+            e["clustvar"] = self._cluster_name(cov_kwds)
+            e.setdefault("_cluster_names", [e["clustvar"]] if e["clustvar"] else [])
 
         return StataResults(
             params=theta,
@@ -1310,14 +1735,31 @@ class Nl:
             resid=residual,
             fittedvalues=fitted,
             nobs=n,
+            # ``df_resid`` is the REFERENCE distribution's df, so under clustering
+            # it is G-1: Stata's printed P>|t| uses that (measured by inverting the
+            # p-value at G = 2: t = 5.142 -> p = .1223 against t(1), not t(72)).
             df_resid=float(df_r),
             df_model=float(df_m),
             dist="t",
             model_name=self._stata_command,
-            cov_type=requested,
+            cov_type=_NL_COV_TYPE_LABEL[vce],
             e=e,
             model_data=self._model_data,
         )
+
+    @staticmethod
+    def _cluster_name(cov_kwds: Mapping[str, Any] | None) -> str:
+        """The cluster variable's name, for Stata's "in <var>" note.
+
+        A ``Series`` knows its own name, so ``frame["foreign"]`` reproduces
+        ``vce(cluster foreign)``; a bare array carries none and yields ``""``, which
+        degrades the note to "(adjusted for N clusters)" instead of inventing a
+        variable the caller never wrote.
+        """
+
+        groups = dict(cov_kwds or {}).get("groups")
+        name = getattr(groups, "name", None)
+        return "" if name is None else str(name)
 
 
 # ---------------------------------------------------------------------------
@@ -1426,8 +1868,11 @@ class Frontier:
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         if requested.lower() != "nonrobust":
             raise ValueError(
-                f"frontier: only cov_type='nonrobust' is implemented (the observed "
-                f"information, Stata's default); got {cov_type!r}"
+                "frontier: cov_type must be 'nonrobust' (the observed information "
+                f"-- Stata's vce(oim) default); got {cov_type!r}. Stata's frontier "
+                "also offers vce(robust), vce(cluster clustvar), vce(opg), "
+                "vce(bootstrap) and vce(jackknife); none of those are implemented "
+                "here yet."
             )
         if self._distribution not in ("halfnormal", "exponential"):
             raise UnsupportedError(

@@ -413,6 +413,7 @@ def rd_robust(
     bias_order: int = 2,
     kernel: str = "triangular",
     covs: Any = None,
+    level: float | None = None,
 ) -> RdRobustResults:
     """Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.Rdrobust`."""
     import warnings as _warnings
@@ -434,6 +435,7 @@ def rd_robust(
         bias_order=bias_order,
         kernel=kernel,
         covs=covs,
+        level=level,
     )
 
 
@@ -448,6 +450,7 @@ def _rdrobust_impl(
     bias_order: int = 2,
     kernel: str = "triangular",
     covs: Any = None,
+    level: float | None = None,
 ) -> RdRobustResults:
     """Sharp RD estimate at ``cutoff``.
 
@@ -517,11 +520,29 @@ def _rdrobust_impl(
     probability = float("nan")
     lower_bound = float("nan")
     upper_bound = float("nan")
+    # `level(#)`: Stata's confidence level, stored in e(level). The critical value used to be the
+    # literal 1.959963984540054, i.e. level(95) hard-coded.
+    if level is None:
+        fraction = 0.95
+    else:
+        requested_level = float(level)
+        # Stata spells it `level(99)`; R3.3 spells it 0.99. Accept BOTH rather than mis-scale the
+        # interval by reading 99 as a fraction.
+        fraction = (
+            requested_level / 100.0 if requested_level > 1.0 else requested_level
+        )
+    if not 0.0 < fraction < 1.0:
+        raise ValueError(
+            "rdrobust: level must be a fraction in (0, 1) or a percentage in (1, 100); "
+            f"got {level!r}"
+        )
+    critical = float(stats.norm.ppf(0.5 + fraction / 2.0))
+
     if np.isfinite(standard_error) and standard_error > 0:
         statistic = float((mu_right - mu_left) / standard_error)
         probability = float(2.0 * (1.0 - stats.norm.cdf(abs(statistic))))
-        lower_bound = float(mu_right - mu_left - 1.959963984540054 * standard_error)
-        upper_bound = float(mu_right - mu_left + 1.959963984540054 * standard_error)
+        lower_bound = float(mu_right - mu_left - critical * standard_error)
+        upper_bound = float(mu_right - mu_left + critical * standard_error)
 
     return RdRobustResults(
         se=standard_error,

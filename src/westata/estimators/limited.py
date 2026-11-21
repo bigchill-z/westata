@@ -128,7 +128,7 @@ from statsmodels.base.model import GenericLikelihoodModel
 
 from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.estimators.discrete import _DiscreteBase
-from westata.estimators.tobit import _numerical_hessian
+from westata.estimators.least_squares import numerical_hessian
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
 from westata.estimators.least_squares import slope_positions
@@ -182,6 +182,104 @@ def _mills_ratio(index: np.ndarray) -> np.ndarray:
 
     index = np.asarray(index, dtype=float)
     return np.exp(stats.norm.logpdf(index) - log_ndtr(index))
+
+
+def _bounds_moment_ratio(
+    z_lower: np.ndarray, z_upper: np.ndarray, log_mass: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """``w_u = phi(z_upper)/M`` and ``w_l = phi(z_lower)/M`` for ``M = Phi(u)-Phi(l)``.
+
+    These are ``d log M / d z_upper`` and ``-d log M / d z_lower``, so they are the
+    only extra quantity the closed-form score needs.  Computed from the log domain
+    because the ratio overflows in the tails, and an open bound -- where
+    ``phi(+/-inf)/M`` is ``0`` -- contributes nothing: ``0 * inf`` is replaced by
+    ``0`` explicitly rather than left to produce a NaN that would then poison the
+    whole sum through ``exog.T @ ...``.
+    """
+
+    z_upper = np.asarray(z_upper, dtype=float)
+    z_lower = np.asarray(z_lower, dtype=float)
+    with np.errstate(invalid="ignore", over="ignore", under="ignore", divide="ignore"):
+        w_upper = np.exp(stats.norm.logpdf(z_upper) - log_mass)
+        w_lower = np.exp(stats.norm.logpdf(z_lower) - log_mass)
+    return (
+        np.where(np.isfinite(w_upper), w_upper, 0.0),
+        np.where(np.isfinite(w_lower), w_lower, 0.0),
+    )
+
+
+def _z_times_weight(z: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """``z * w`` with the convention ``0 * inf = 0``.
+
+    An open bound leaves ``z = +/-inf`` while its weight is exactly ``0`` (the
+    density of an infinite bound), so the naive product is ``nan`` -- and a single
+    ``nan`` would propagate through the sums below into every gradient entry.
+    """
+
+    out = np.zeros_like(np.asarray(z, dtype=float))
+    usable = np.isfinite(z) & (weight != 0.0)
+    out[usable] = z[usable] * weight[usable]
+    return out
+
+
+def _closed_form_score(
+    exog: np.ndarray,
+    *,
+    direct: np.ndarray,
+    residual: np.ndarray,
+    z_lower: np.ndarray,
+    z_upper: np.ndarray,
+    weight_lower: np.ndarray,
+    weight_upper: np.ndarray,
+    mass_sign: float,
+    sigma: float,
+) -> np.ndarray:
+    """Gradient of the total log-likelihood for the shared likelihood family.
+
+    Both models have the same shape once written as
+
+        ll_i = direct_i * (-0.5 r_i^2 - log sigma) + sgn * log M_i
+
+    with ``M_i = Phi(z_upper) - Phi(z_lower)`` and ``w = phi(z)/M``:
+
+    * ``truncreg`` -- ``direct = 1``, ``sgn = -1`` (the density is DIVIDED by the
+      probability of being sampled);
+    * ``intreg`` -- ``direct = 1`` on exactly-observed rows and ``0`` otherwise,
+      ``sgn = +1``.
+
+    Differentiating (``d z/d beta = -x/sigma``, ``d z/d ln sigma = -z``,
+    ``d log M/d z_upper = w_upper``, ``d log M/d z_lower = -w_lower``) gives
+
+        d lnL / d beta   = sum x (direct r - sgn (w_u - w_l)) / sigma
+        d lnL / d ln sigma = sum (direct (r^2 - 1) - sgn (z_u w_u - z_l w_l))
+
+    so ``mass_sign`` below is exactly ``sgn``: ``-1`` for ``truncreg`` and ``+1``
+    for ``intreg``.  Note where the minus signs end up -- ``truncreg``'s
+    likelihood carries ``-log M`` and ``intreg``'s ``+log M``, and differentiating
+    ``log M`` contributes ``d log M / d beta = -(x/sigma)(w_u - w_l)`` while
+    ``d log M / d ln sigma = -(z_u w_u - z_l w_l)``.  Getting the sign wrong
+    leaves the POINT ESTIMATES untouched (the optimum does not move) and quietly
+    corrupts the standard errors, which is precisely the failure this change
+    removes; every sign here is checked against a central difference of the
+    likelihood in ``tests/test_limited_hessian_accuracy.py``.
+    """
+
+    design = np.asarray(exog, dtype=float)
+    score = np.empty(design.shape[1] + 1, dtype=float)
+    score[: design.shape[1]] = design.T @ (
+        (direct * residual - mass_sign * (weight_upper - weight_lower)) / sigma
+    )
+    score[design.shape[1]] = float(
+        np.sum(
+            direct * (residual**2 - 1.0)
+            - mass_sign
+            * (
+                _z_times_weight(z_upper, weight_upper)
+                - _z_times_weight(z_lower, weight_lower)
+            )
+        )
+    )
+    return score
 
 
 def _interval_counts(model: Any) -> dict[str, int]:
@@ -314,6 +412,28 @@ class _SelfLikelihoodModel(GenericLikelihoodModel):
         Starting values (OLS coefficients plus a residual scale).
     extra_names:
         Stata's spelling for the parameters after ``beta``.
+    score:
+        Optional ``f(theta) -> length-(k+1)`` CLOSED-FORM gradient of the total
+        log-likelihood.  Supplying it is what makes :meth:`hessian` accurate --
+        see the note there.
+
+    Notes
+    -----
+    ``hessian`` second-differences the log-likelihood, which loses about half its
+    digits to cancellation in the second difference.  At the reported optimum that
+    was not cosmetic: ``truncreg price mpg weight, ll(0)`` came out with
+    coefficient standard errors 0.55%--0.67% above Stata's, each by a DIFFERENT
+    ratio, because the error in ``H`` differs per direction.  The error was
+    entirely the differencing step -- re-running the SAME formula with steps
+    1e-6/1e-5/1e-4 moved those standard errors by 0.28%, 0.003% and 0.00003%
+    respectively, so no single scaling factor could ever have corrected it.
+
+    When a closed-form ``score`` is available, differencing THAT instead is first
+    order in the truncation error and needs no cancellation of large terms; the
+    same step then reproduces Stata's standard errors to ~4e-07.  The repository's
+    shared :func:`numerical_hessian` already supports this through its
+    ``gradient=`` argument (it was written for exactly this reason), so the model
+    only has to hand over the score.
     """
 
     def __init__(
@@ -324,8 +444,10 @@ class _SelfLikelihoodModel(GenericLikelihoodModel):
         loglike_obs: Callable[[np.ndarray], np.ndarray],
         start_params: np.ndarray,
         extra_names: Sequence[str] = ("/sigma",),
+        score: Callable[[np.ndarray], np.ndarray] | None = None,
     ) -> None:
         self._loglike_obs = loglike_obs
+        self._score = score
         self.start_params = np.asarray(start_params, dtype=float).reshape(-1)
         super().__init__(
             endog, exog, extra_params_names=list(extra_names) or None, missing="none"
@@ -335,10 +457,32 @@ class _SelfLikelihoodModel(GenericLikelihoodModel):
     def loglikeobs(self, params: Any) -> np.ndarray:
         return np.asarray(self._loglike_obs(np.asarray(params, dtype=float))).reshape(-1)
 
-    def hessian(self, params: Any) -> np.ndarray:
-        """Observed information of the *log*-likelihood (Stata's default)."""
+    def score(self, params: Any) -> np.ndarray:
+        """Gradient of the total log-likelihood.
 
-        return _numerical_hessian(self.loglike, np.asarray(params, dtype=float))
+        Uses the closed-form score when one was supplied; falls back to
+        statsmodels' own numerical gradient otherwise, so ``_DiscreteBase``'s
+        robust/cluster sandwiches keep working for a model that has no closed
+        form (they read ``score_obs``, which by default differences this).
+        """
+
+        if self._score is not None:
+            return np.asarray(self._score(np.asarray(params, dtype=float))).reshape(-1)
+        return super().score(params)
+
+    def hessian(self, params: Any) -> np.ndarray:
+        """Observed information of the *log*-likelihood (Stata's default).
+
+        Differentiates the closed-form score when one is available.  Second
+        differencing the log-likelihood itself is the accuracy floor here and
+        used to leave ``truncreg``'s coefficient standard errors 0.5% off Stata;
+        see the class docstring.
+        """
+
+        point = np.asarray(params, dtype=float)
+        if self._score is None:
+            return numerical_hessian(self.loglike, point)
+        return numerical_hessian(self.loglike, point, gradient=self.score)
 
     def predict(self, params: Any, exog: Any = None, which: str = "mean") -> np.ndarray:
         design = self.exog if exog is None else np.asarray(exog, dtype=float)
@@ -424,6 +568,10 @@ class _MLLimitedBase(_DiscreteBase):
     #: ``/sigma`` (truncreg) or ``/lnsigma`` (intreg).
     _scale_name = "/sigma"
     _optimizer = "newton"
+    #: Whether :meth:`_score_with` is implemented.  Defaults to False so a subclass
+    #: that inherits this base without writing a score gets the (less accurate but
+    #: correct) numerical Hessian instead of a ``NotImplementedError`` at fit time.
+    _has_closed_form_score = False
 
     # ------------------------------------------------------------ parameters
     def _extra_param_names(self, count: int) -> list[str]:
@@ -444,8 +592,23 @@ class _MLLimitedBase(_DiscreteBase):
 
         raise NotImplementedError
 
+    def _score_with(
+        self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
+    ) -> np.ndarray:
+        """Closed-form gradient of the total log-likelihood.
+
+        Subclasses that provide it get an accurate observed-information
+        covariance; the default raises so a subclass cannot silently fall back to
+        the less accurate numerical Hessian while believing it has a score.
+        """
+
+        raise NotImplementedError
+
     def _loglike_obs(self, theta: np.ndarray) -> np.ndarray:
         return self._loglike_with(self._X, self._y, theta)
+
+    def _score_obs(self, theta: np.ndarray) -> np.ndarray:
+        return self._score_with(self._X, self._y, theta)
 
     def _loglike(self, theta: np.ndarray) -> float:
         """Total log-likelihood; public because the tests check it directly."""
@@ -492,6 +655,7 @@ class _MLLimitedBase(_DiscreteBase):
             loglike_obs=self._loglike_obs,
             start_params=start,
             extra_names=[self._scale_name],
+            score=self._score_obs if self._has_closed_form_score else None,
         )
 
     # ------------------------------------------------------------------- fit
@@ -839,6 +1003,58 @@ class TruncatedRegress(_MLLimitedBase):
         # ``_rescale_extra_params`` has already exponentiated the reported scale.
         return float(params[-1])
 
+    # ------------------------------------------------------- closed-form score
+    _has_closed_form_score = True
+
+    def _score_with(
+        self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
+    ) -> np.ndarray:
+        """Analytic gradient of the total log-likelihood for ``truncreg``.
+
+        ``mass_sign = -1``: the density is DIVIDED by the probability of falling
+        inside the truncation limits.  Mirrors :meth:`_loglike_with` branch for
+        branch, including the one-sided ``log_ndtr(-z)`` form used deep in the
+        left tail.
+        """
+
+        theta = np.asarray(theta, dtype=float)
+        k = exog.shape[1]
+        sigma = float(np.exp(float(theta[k])))
+        xb = np.asarray(exog, dtype=float) @ theta[:k]
+        residual = (np.asarray(endog, dtype=float) - xb) / sigma
+
+        lower = -np.inf if self._lower is None else float(self._lower)
+        upper = np.inf if self._upper is None else float(self._upper)
+        z_lower = (lower - xb) / sigma
+        z_upper = (upper - xb) / sigma
+        lower_open = not np.isfinite(lower)
+        upper_open = not np.isfinite(upper)
+
+        weight_upper = np.zeros_like(xb)
+        weight_lower = np.zeros_like(xb)
+        if lower_open and upper_open:
+            pass
+        elif lower_open:
+            weight_upper = _bounds_moment_ratio(z_lower, z_upper, log_ndtr(z_upper))[0]
+        elif upper_open:
+            weight_lower = _bounds_moment_ratio(z_lower, z_upper, log_ndtr(-z_lower))[1]
+        else:
+            weight_upper, weight_lower = _bounds_moment_ratio(
+                z_lower, z_upper, _interval_log_mass(z_lower, z_upper)
+            )
+
+        return _closed_form_score(
+            exog,
+            direct=np.ones_like(xb),
+            residual=residual,
+            z_lower=z_lower,
+            z_upper=z_upper,
+            weight_lower=weight_lower,
+            weight_upper=weight_upper,
+            mass_sign=-1.0,
+            sigma=sigma,
+        )
+
     def _rescale_extra_params(
         self, params: np.ndarray, cov: np.ndarray, names: list[str]
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -1063,6 +1279,76 @@ class IntervalRegress(_MLLimitedBase):
             if exact.any():
                 values[exact] = stats.norm.logpdf(z_lower[exact]) - log_sigma
         return values
+
+    # ------------------------------------------------------- closed-form score
+    _has_closed_form_score = True
+
+    def _score_with(
+        self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
+    ) -> np.ndarray:
+        """Analytic gradient of the total log-likelihood for ``intreg``.
+
+        ``mass_sign = +1``: the contribution IS the interval mass.  An
+        exactly-observed row (``lower == upper``) instead contributes the density
+        and is handled by ``direct``, which is why ``direct`` is a per-row mask
+        here rather than the constant 1 ``truncreg`` uses.  ``endog`` is the
+        stored midpoint, so ``residual`` is only meaningful on those rows -- it is
+        multiplied by ``direct``, which zeroes it everywhere else.
+        """
+
+        theta = np.asarray(theta, dtype=float)
+        k = exog.shape[1]
+        sigma = float(np.exp(float(theta[k])))
+        xb = np.asarray(exog, dtype=float) @ theta[:k]
+
+        lo = np.asarray(self._lower, dtype=float)
+        hi = np.asarray(self._upper, dtype=float)
+        z_lower = (lo - xb) / sigma
+        z_upper = (hi - xb) / sigma
+        exact = np.isfinite(lo) & np.isfinite(hi) & (lo == hi)
+        direct = exact.astype(float)
+        residual = np.where(exact, (np.asarray(endog, dtype=float) - xb) / sigma, 0.0)
+
+        weight_upper = np.zeros_like(xb)
+        weight_lower = np.zeros_like(xb)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            both_finite = np.isfinite(lo) & np.isfinite(hi) & ~exact
+            if both_finite.any():
+                weight_upper[both_finite], weight_lower[both_finite] = (
+                    _bounds_moment_ratio(
+                        z_lower[both_finite],
+                        z_upper[both_finite],
+                        _interval_log_mass(
+                            z_lower[both_finite], z_upper[both_finite]
+                        ),
+                    )
+                )
+            only_upper = ~np.isfinite(lo) & np.isfinite(hi) & ~exact
+            if only_upper.any():
+                weight_upper[only_upper] = _bounds_moment_ratio(
+                    z_lower[only_upper],
+                    z_upper[only_upper],
+                    log_ndtr(z_upper[only_upper]),
+                )[0]
+            only_lower = np.isfinite(lo) & ~np.isfinite(hi) & ~exact
+            if only_lower.any():
+                weight_lower[only_lower] = _bounds_moment_ratio(
+                    z_lower[only_lower],
+                    z_upper[only_lower],
+                    log_ndtr(-z_lower[only_lower]),
+                )[1]
+
+        return _closed_form_score(
+            exog,
+            direct=direct,
+            residual=residual,
+            z_lower=z_lower,
+            z_upper=z_upper,
+            weight_lower=weight_lower,
+            weight_upper=weight_upper,
+            mass_sign=1.0,
+            sigma=sigma,
+        )
 
     def _model_test(
         self, params: np.ndarray, cov: np.ndarray, names: Sequence[str], llf: float

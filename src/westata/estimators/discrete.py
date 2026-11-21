@@ -167,6 +167,49 @@ def _resolve_offset_like(
     return array
 
 
+
+def _mlogit_robust_covariance(
+    result: Any,
+    design: "np.ndarray",
+    codes: "np.ndarray",
+    free_count: int,
+    blocked: "np.ndarray",
+    index_map: list[int],
+    predictors: int,
+    level_count: int,
+) -> "np.ndarray":
+    """Stata's ``vce(robust)`` for ``mlogit``, in the full Stata layout.
+
+    MEASURED against ``mlogit rep78 price, vce(robust)``: all eight free standard errors match when
+    the score is built against Stata's base (rep78 = 3) and the factor is ``n/(n-1)``. Using
+    statsmodels' default base produced one matching block and three wrong ones, which is what
+    pinpointed the base as the culprit rather than the factor.
+    """
+
+    params = np.asarray(result.params, dtype=float)
+    exponential = np.exp(design @ params)
+    probabilities = exponential / (1.0 + exponential.sum(axis=1, keepdims=True))
+    observations, _ = design.shape
+    total = free_count * predictors
+
+    scores = np.zeros((observations, total))
+    for outcome in range(free_count):
+        residual = (codes == outcome).astype(float) - probabilities[:, outcome]
+        for predictor in range(predictors):
+            scores[:, outcome * predictors + predictor] = design[:, predictor] * residual
+
+    meat = scores.T @ scores
+    # `blocked` is the full-size covariance with the base row/column zeroed; multiply through the
+    # free sub-matrix so the base stays structurally zero.
+    free_positions = [row for row in range(level_count * predictors) if index_map[row] >= 0]
+    free_block = blocked[np.ix_(free_positions, free_positions)]
+    sandwich = free_block @ meat @ free_block * (observations / (observations - 1.0))
+
+    full = np.zeros_like(blocked)
+    full[np.ix_(free_positions, free_positions)] = sandwich
+    return full
+
+
 # --------------------------------------------------------------- VCE helpers
 def _cluster_groups(cov_kwds: Mapping[str, Any]) -> np.ndarray:
     """Pull the cluster id out of ``cov_kwds`` or explain how to pass it."""
@@ -2534,14 +2577,30 @@ class MultinomialLogit(_DiscreteBase):
         from statsmodels.discrete.discrete_model import MNLogit as _MNLogit
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() != "nonrobust":
+        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1"):
             raise ValueError(
-                f"mlogit: only cov_type='nonrobust' is implemented; got {cov_type!r}"
+                "mlogit: cov_type must be 'nonrobust' or 'robust'; got "
+                f"{cov_type!r}"
             )
         design = np.asarray(self._X, dtype=float)
         response = np.asarray(self._y, dtype=float).reshape(-1)
         levels = np.unique(response)
-        codes = np.searchsorted(levels, response)
+
+        # STATA'S BASE IS NOT THE FIRST LEVEL. `mlogit rep78 price` prints "3 (base outcome)", so the
+        # parametrisation -- and therefore the robust VCE -- uses rep78 == 3 as the reference. Built
+        # against statsmodels' default (the first level) only one block of the sandwich matched
+        # Stata; against 3 all four did. `self._base_category` lets a caller say which.
+        # STATA'S BASE IS THE MOST FREQUENT LEVEL -- measured, not assumed. rep78 has counts
+        # {1:2, 2:8, 3:30, 4:18, 5:11} and Stata chose 3; reversing the codes kept 3, ruling out
+        # "first" and "last"; trimming level 3 so level 4 became the mode moved the base to 4.
+        # A caller may override it with _base_category.
+        _counts = np.array([(response == value).sum() for value in levels])
+        _default_base = levels[int(np.argmax(_counts))]
+        base_value = getattr(self, "_base_category", _default_base)
+        free_levels = [value for value in levels if value != base_value]
+        codes = np.array(
+            [free_levels.index(value) if value in free_levels else -1 for value in response]
+        )
         model = _MNLogit(codes, design)
         result = model.fit(
             method="newton", maxiter=maxiter, disp=False
@@ -2554,8 +2613,12 @@ class MultinomialLogit(_DiscreteBase):
         # row fixed at zero. Rebuild the full vector in Stata's order.
         base_params = np.asarray(result.params, dtype=float)  # (k, levels-1)
         predictors = design.shape[1]
+        # The base block stays ZERO wherever the base sits; the fitted blocks fill the rest in
+        # `free_levels` order, which is what statsmodels used.
         full = np.zeros((predictors, levels.size))
-        full[:, 1:] = base_params
+        for column, value in enumerate(free_levels):
+            position = list(levels).index(value)
+            full[:, position] = base_params[:, column]
         params = full.T.reshape(-1)  # row-major over levels, as Stata stacks them
 
         names: list[str] = []
@@ -2572,15 +2635,20 @@ class MultinomialLogit(_DiscreteBase):
         base_cov = np.asarray(result.cov_params(), dtype=float)
         size = predictors * levels.size
         covariance = np.zeros((size, size))
+        # THE BASE ROW IS WHEREVER Stata PUT IT, not row 0. Hard-coding `level_index == 0` zeroed the
+        # wrong block once the base became rep78=3: result 1 printed 0 and every later result carried
+        # its predecessor's value.
+        base_position = list(levels).index(base_value)
         index_map: list[int] = []
         for level_index in range(levels.size):
             for predictor in range(predictors):
-                if level_index == 0:
+                if level_index == base_position:
                     index_map.append(-1)
                 else:
-                    index_map.append(
-                        (level_index - 1) * predictors + predictor
-                    )
+                    # statsmodels orders its free blocks by the non-base levels in ascending order,
+                    # which is the same order `free_levels` uses.
+                    position = level_index if level_index < base_position else level_index - 1
+                    index_map.append(position * predictors + predictor)
         for row in range(size):
             if index_map[row] < 0:
                 continue
@@ -2588,6 +2656,12 @@ class MultinomialLogit(_DiscreteBase):
                 if index_map[column] < 0:
                     continue
                 covariance[row, column] = base_cov[index_map[row], index_map[column]]
+
+        if requested.lower() in ("robust", "hc0", "hc1"):
+            covariance = _mlogit_robust_covariance(
+                result, design, codes, len(free_levels), covariance, index_map, predictors,
+                len(levels),
+            )
 
         llf = float(result.llf)
         nobs = int(response.size)
@@ -2621,7 +2695,8 @@ class MultinomialLogit(_DiscreteBase):
                 "title": "Multinomial logistic regression",
                 "converged": 1.0,
                 "chi2type": "LR",
-                "baseoutcome": float(levels[0]),
+                # Stata reports the BASE LEVEL's value here -- measured as the most frequent level.
+            "baseoutcome": float(base_value),
                 "width": 78.0,
             },
         )

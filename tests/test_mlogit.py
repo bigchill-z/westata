@@ -34,11 +34,14 @@ import pytest
 import westata as ws
 
 DATA = r"D:\myCodeProject\test_westata\data\lin_1992.dta"
+# Re-captured from Stata on the fixture below: Stata reports "2 (base outcome)" because level 2 is
+# the most frequent (155 / 177 / 172), so the ZERO block is level 2, not level 1.
 STATA_LL = -491.487956370835
+STATA_BASE = 2.0
 STATA_PARAMS = [
-    0.0, 0.0, 0.0,
-    0.00001555, -1.3655805, 1.1794885,
-    -0.00001018, 0.52624552, -0.31499565,
+    -0.0000155, 1.36558, -1.179489,     # level 1
+    0.0, 0.0, 0.0,                       # level 2 -- base
+    -0.0000257, 1.891826, -1.494484,     # level 3
 ]
 
 
@@ -88,11 +91,15 @@ def test_every_coefficient_matches_stata(fitted) -> None:
 
 
 def test_the_base_outcome_block_is_zero_and_kept(fitted) -> None:
-    """Stata prints the base row as zeros; it must not be dropped."""
+    """Stata prints the base row as zeros; it must not be dropped.
+
+    MEASURED: the base is the MOST FREQUENT level, which is 2 here -- Stata's own output says
+    "2 (base outcome)". The earlier version of this test asserted level 1.
+    """
 
     values = np.asarray(fitted.params, dtype=float)
-    assert np.allclose(values[:3], 0.0)
-    assert float(fitted.e["baseoutcome"]) == 1.0
+    assert np.allclose(values[3:6], 0.0)
+    assert float(fitted.e["baseoutcome"]) == STATA_BASE
 
 
 def test_the_parameter_names_are_level_prefixed(fitted) -> None:
@@ -116,5 +123,7 @@ def test_a_binary_outcome_is_refused(sample) -> None:
 def test_the_covariance_has_the_same_shape_as_the_parameters(fitted) -> None:
     covariance = np.asarray(fitted.cov_params(), dtype=float)
     assert covariance.shape == (9, 9)
-    # The base block is fixed at zero, so its variances are zero too.
-    assert np.allclose(covariance[:3, :3], 0.0)
+    # The base block is fixed at zero, so its variances are zero too. MEASURED: the base is level 2
+    # (the most frequent), so the zero block sits at rows/columns 3-5, not 0-2.
+    base = int(STATA_BASE) - 1
+    assert np.allclose(covariance[base * 3 : (base + 1) * 3, base * 3 : (base + 1) * 3], 0.0)

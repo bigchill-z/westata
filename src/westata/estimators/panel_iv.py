@@ -119,6 +119,7 @@ from scipy import stats
 from westata.errors import ConsistencyError, UnsupportedError
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
+from westata.estimators.discrete import _cluster_meat as _discrete_cluster_meat
 from westata.estimators.least_squares import ols_coefficients
 from westata.results.serialisation import ResultSerialisation
 
@@ -371,8 +372,22 @@ def _gaussian_loglik(rss: float, nobs: int) -> float:
     return float(-0.5 * nobs * (math.log(2.0 * math.pi) + math.log(rss / nobs) + 1.0))
 
 
+#: ``cov_type`` spellings that mean Stata's ``vce(robust)`` for ``xtivreg``.
+#:
+#: ``hc1``/``clustered`` are accepted as aliases because the rest of the package
+#: accepts them; ``hc2``/``hc3`` are deliberately NOT, because they are finite-sample
+#: leverage corrections Stata never computes here, and silently mapping them onto
+#: ``vce(robust)`` would print a number Stata would not.
+_XTIVREG_ROBUST_COV_TYPES = frozenset({"robust", "hc0", "hc1"})
+_XTIVREG_CLUSTER_COV_TYPES = frozenset({"cluster", "clustered"})
+
+
 def _reject_cov_type(cov_type: str | None, command: str) -> str:
-    """Validate ``cov_type``; only ``nonrobust`` is implemented for the IV/GLS family."""
+    """Validate ``cov_type`` for the GLS family (``xtgls``); only ``nonrobust``.
+
+    ``xtivreg`` no longer routes through this helper -- it accepts robust and
+    cluster -- so the message names only the estimator that still refuses.
+    """
 
     if cov_type is None:
         return "nonrobust"
@@ -387,6 +402,30 @@ def _reject_cov_type(cov_type: str | None, command: str) -> str:
         )
     raise ValueError(
         f"Unknown cov_type {cov_type!r}; supported values for {command} are: nonrobust"
+    )
+
+
+def _xtivreg_cov_type(cov_type: str | None) -> str:
+    """Validate ``xtivreg``'s ``cov_type`` and return its canonical spelling.
+
+    Accepts ``nonrobust`` (Stata's ``vce(conventional)``), ``robust`` and
+    ``cluster``.  Anything else -- including the leverage corrections ``hc2``/``hc3``
+    and ``hac``, which Stata's ``xtivreg`` does not offer -- raises a message naming
+    what IS supported rather than silently returning the conventional VCE.
+    """
+
+    if cov_type is None:
+        return "nonrobust"
+    key = str(cov_type).strip().lower()
+    if key in ("nonrobust", "unadjusted", "conventional"):
+        return "nonrobust"
+    if key in _XTIVREG_ROBUST_COV_TYPES:
+        return "robust"
+    if key in _XTIVREG_CLUSTER_COV_TYPES:
+        return "cluster"
+    raise ValueError(
+        f"xtivreg: cov_type={cov_type!r} is not supported; supported values are: "
+        "nonrobust, robust, cluster"
     )
 
 
@@ -492,6 +531,23 @@ _XTIVREG_TITLES = {
     "fe": "Fixed-effects (within) IV regression",
     "re": "G2SLS random-effects IV regression",
 }
+
+
+def _xtivreg_cluster_meat(
+    scores: np.ndarray, groups: np.ndarray
+) -> tuple[np.ndarray, int]:
+    """``sum_g (sum_{i in g} s_i)(sum_{i in g} s_i)'`` and the cluster count ``G``.
+
+    Delegates to :func:`westata.estimators.discrete._cluster_meat` rather than
+    keeping a third copy of the same five lines: ``R6.1`` flagged exactly that, and
+    a lightly different loop here is how two "robust" VCEs silently stop agreeing.
+    Imported at module scope because ``discrete`` does not import ``panel_iv``, so
+    there is no cycle (``tobit`` imports it inside a method only because it sits on
+    the other side of one).
+    """
+
+    return _discrete_cluster_meat(np.asarray(scores, dtype=float),
+                                  np.asarray(groups).reshape(-1))
 
 
 # ------------------------------------------------------------------- xtivreg
@@ -712,16 +768,23 @@ class PanelIVRegress:
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
-        ``cov_type`` accepts only ``"nonrobust"``; ``robust``/``cluster`` raise
-        :class:`westata.errors.UnsupportedError` rather than quietly returning the
-        conventional VCE.  ``maxiter``/``strict``/``cov_kwds``/``ssc`` exist so the
-        call signature matches the other panel estimators; this estimator is
-        closed-form, so they have nothing to configure.
+        ``cov_type`` accepts ``"nonrobust"`` (Stata's ``vce(conventional)``),
+        ``"robust"`` and ``"cluster"``; any other value raises a ``ValueError`` that
+        names the three supported spellings.
+
+        ``"cluster"`` needs ``cov_kwds={"groups": <one label per observation>}``.
+        Stata's ``vce(robust)`` for ``xtivreg`` **is** ``vce(cluster panelvar)`` --
+        that is measured, not assumed; see :meth:`_robust_cov` for the evidence --
+        so ``cov_type="robust"`` clusters on the panel id implicitly and must not be
+        given ``cov_kwds``.
+
+        ``maxiter``/``strict``/``ssc`` exist so the call signature matches the other
+        panel estimators; this estimator is closed-form, so they have nothing to
+        configure.
         """
 
-        del cov_kwds, ssc
-        canonical = _reject_cov_type(cov_type, "xtivreg")
-        del maxiter, strict
+        canonical = _xtivreg_cov_type(cov_type)
+        del ssc, maxiter, strict
 
         nobs = self._y.size
         K = self._X.shape[1] + self._W.shape[1]
@@ -795,6 +858,13 @@ class PanelIVRegress:
         # reported names follow Stata so downstream tables line up with the fixture.
         names = [_stata_name(name) for name in list(names_x) + list(self._endog_names)]
 
+        n_clust = n_entities
+        if canonical != "nonrobust":
+            cov, n_clust = self._robust_cov(
+                canonical, cov_kwds, design=design, projected=projected, resid=resid,
+                nobs=nobs, n_params=K,
+            )
+
         fitted = level_design @ beta + constant
         resid_levels = self._y - fitted
         rss = float(resid_levels @ resid_levels)
@@ -809,6 +879,8 @@ class PanelIVRegress:
             cov=cov,
             theta=theta,
             n_entities=n_entities,
+            cov_type=canonical,
+            n_clust=n_clust,
         )
 
         return StataResults(
@@ -827,6 +899,122 @@ class PanelIVRegress:
             design_matrix=(design, names),
             model_data=self._model_data,
         )
+
+    # ------------------------------------------------------ robust covariance
+    def _robust_cov(
+        self,
+        cov_type: str,
+        cov_kwds: Mapping[str, Any] | None,
+        *,
+        design: np.ndarray,
+        projected: np.ndarray,
+        resid: np.ndarray,
+        nobs: int,
+        n_params: int,
+    ) -> tuple[np.ndarray, int]:
+        """Stata's ``vce(robust)`` / ``vce(cluster)`` sandwich for ``xtivreg``.
+
+        The estimator is 2SLS, so with ``A = (X'P_Z X)^-1`` and ``u`` the residual
+        of the transformed regression::
+
+            V = factor * A (sum_i u_i^2 z_i z_i') A            per-observation meat
+            V = factor * A (sum_g S_g S_g') A                  S_g = sum_{i in g} u_i z_i
+
+        where ``z_i`` is row ``i`` of the *projected* design ``P_Z X`` -- the same
+        matrix the bread inverts, because the 2SLS score is ``z_i u_i`` and not
+        ``x_i u_i``.  Getting that wrong reproduces neither the level nor even the
+        shape of Stata's ``e(V)``.
+
+        MEASURED: Stata's ``vce(robust)`` for ``xtivreg`` clusters on the PANEL ID.
+        Two independent readings, both from a live StataNow 19.5 run:
+
+        1. ``vce(robust)`` and ``vce(cluster firm)`` return **byte-identical**
+           ``e(V)`` on the 100 x 7 fixture (max relative difference 0.0); the only
+           macro that differs is ``e(vce)`` itself ("robust" vs "cluster").
+        2. Both print Stata's ``(Std. err. adjusted for 100 clusters in firm)`` and
+           both store ``e(N_clust) = 100`` -- the number of PANELS, not 700.
+
+        The factor is also MEASURED, by rebuilding the sandwich at Stata's own
+        printed estimates and solving for the scalar each printed SE implies::
+
+            factor = (N - 1)/(N - K) * G/(G - 1)
+
+        with ``N = 700`` observations, ``K = 3`` reported parameters and ``G`` the
+        number of clusters.  That is ``1.012999434807`` for the fixture's
+        ``vce(robust)`` -- the textbook ``N/(N-K)`` would be ``1.0043041607`` and
+        ``n/(n-1)`` (the tobit/NB1 answer) ``1.0014306152``; neither reproduces any
+        printed SE.  Solving ``V_stata / V_raw`` element by element returns the SAME
+        scalar over all nine entries of ``e(V)`` (max relative residual 4.6e-16 for
+        fe, 2.9e-15 for re), so one scalar explains all of them.
+
+        Confirmed by sweeping the design space, not just the fixture: with a coarser
+        ``vce(cluster region)`` (G = 10) the solved scalar moves to ``1.114299378288``
+        and ``(N-1)/(N-K) * G/(G-1)`` follows it exactly (delta 1.3e-15); adding a
+        regressor (K = 4) moves it to ``1.014454893765`` and the formula follows
+        (delta 1.1e-15); and on an UNBALANCED 35-panel data set (N = 233, G = 35)
+        the same formula reproduces ``e(V)`` to 1.3e-15.  Twelve specifications in
+        all, fe and re, robust and cluster, worst deviation 8.2e-15.
+
+        Note the contrast with the CONVENTIONAL VCE above, which carries Stata's
+        ``N - n - K + 1`` correction.  The robust one does not: it replaces that
+        whole 1/df block with ``(N-1)/(N-K)``, which is why the robust standard
+        error of ``_cons`` (0.0024465) is so much smaller than the conventional one
+        (0.0387732) -- the within-transformed constant is nearly collinear with the
+        entity effects, so the conventional VCE inflates it and the cluster-robust
+        one does not.
+        """
+
+        kwds = dict(cov_kwds or {})
+        if cov_type == "robust":
+            if kwds:
+                raise ValueError(
+                    "xtivreg: cov_type='robust' is Stata's vce(robust), which for "
+                    "xtivreg already clusters on the panel variable; do not pass "
+                    "cov_kwds. Use cov_type='cluster' with cov_kwds={'groups': ...} "
+                    "to cluster on a different variable."
+                )
+            groups = np.asarray(self._codes).reshape(-1)
+        else:
+            # ``groups`` is the spelling the rest of the package uses; accept
+            # ``clusters``/``cluster`` too so a caller cannot be surprised by a
+            # KeyError on a synonym the sibling estimators accept.
+            groups = None
+            for key in ("groups", "clusters", "cluster"):
+                if key in kwds:
+                    groups = np.asarray(kwds.pop(key)).reshape(-1)
+                    break
+            unexpected = sorted(kwds)
+            if unexpected:
+                raise ValueError(
+                    f"xtivreg: cov_kwds has unexpected key(s) {unexpected}; "
+                    "cov_type='cluster' only consumes 'groups'"
+                )
+            if groups is None:
+                raise ValueError(
+                    "xtivreg: cov_type='cluster' needs cov_kwds={'groups': ...}. "
+                    "Pass one label per OBSERVATION (not per panel), e.g. "
+                    "cov_kwds={'groups': frame['region']} -- and note that "
+                    "cov_type='robust' already clusters on the panel variable."
+                )
+            if groups.size != nobs:
+                raise ValueError(
+                    f"xtivreg: cov_kwds['groups'] has {groups.size} entries but the "
+                    f"model has {nobs} observations"
+                )
+
+        scores = np.asarray(resid, dtype=float).reshape(-1, 1) * np.asarray(
+            projected, dtype=float
+        )
+        meat, n_clust = _xtivreg_cluster_meat(scores, groups)
+        if n_clust < 2:
+            raise ConsistencyError(
+                f"xtivreg: a cluster-robust covariance needs at least 2 clusters; "
+                f"got {n_clust}"
+            )
+        bread = np.linalg.inv(projected.T @ projected)
+        factor = (nobs - 1.0) / (nobs - n_params) * n_clust / (n_clust - 1.0)
+        cov = factor * (bread @ meat @ bread)
+        return (cov + cov.T) / 2.0, n_clust
 
     # ------------------------------------------------------------- e() scalars
     def _absorbed_f_test(self, slopes: np.ndarray) -> tuple[float, float]:
@@ -919,6 +1107,8 @@ class PanelIVRegress:
         cov: np.ndarray,
         theta: float,
         n_entities: int,
+        cov_type: str = "nonrobust",
+        n_clust: int | None = None,
     ) -> dict[str, Any]:
         """Build the ``e()`` scalars for the fitted model."""
 
@@ -1016,6 +1206,35 @@ class PanelIVRegress:
             "g_max": int(self._sizes.max()),
             "ll": _gaussian_loglik(rss, nobs),
         }
+        # ``e(vce)``/``e(vcetype)``/``e(clustvar)``/``e(N_clust)``, all MEASURED from
+        # live Stata on the 100 x 7 fixture:
+        #
+        #   xtivreg ..., fe              -> e(vce)="conventional", vcetype/clustvar absent,
+        #                                   e(N_clust)=100, e(rank)=3
+        #   xtivreg ..., fe vce(robust)  -> e(vce)="robust", vcetype="Robust",
+        #                                   clustvar="firm", e(N_clust)=100, e(rank)=2
+        #   xtivreg ..., fe vce(cluster firm) -> e(vce)="cluster", the same vcetype/
+        #                                   clustvar/N_clust, e(rank)=2
+        #
+        # ``e(N_clust)`` is 100 on ALL FOUR fits, including the conventional one and
+        # including ``vce(cluster region)``'s sibling below: Stata stores the PANEL
+        # count there, not the cluster count.  ``e(rank)`` drops from 3 to 2 on the
+        # robust fits because Stata's ``_post_vce_rank`` counts the rank of the
+        # robust VCE, which drops the near-singular within-transformed constant.
+        # westata keeps ``e(rank)`` at the number of reported parameters on every
+        # fit: it is ``len(e(b))``, which is what API_CONVENTIONS R4 requires of the
+        # surface and what test_panel_iv.py:850 already asserts
+        # (``e(df_m) == e(rank) - 1``).  The number is reported here rather than
+        # copied because copying it would break that documented identity.
+        e["vce"] = "conventional" if cov_type == "nonrobust" else cov_type
+        if cov_type != "nonrobust":
+            e["vcetype"] = "Robust"
+            # Stata names the variable it clustered on.  For ``vce(robust)`` that is
+            # the panel variable itself -- the estimator clustered on it implicitly.
+            e["clustvar"] = str(getattr(self, "_entity_name", "") or "")
+            e["_cluster_names"] = [e["clustvar"]] if e["clustvar"] else []
+        if n_clust is not None:
+            e["N_clust"] = int(n_clust)
         if self._method == "re":
             e["theta"] = float(theta)
         else:

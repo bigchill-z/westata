@@ -4258,7 +4258,12 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
     # variable was clustered on, which is the single most important thing to know about a
     # clustered fit.
     _cluster_note = ""
-    if str((getattr(result, "e", None) or {}).get("vce") or "").strip() == "cluster":
+    # "robust" IS INCLUDED, because panel commands adjust robust SEs by cluster and Stata says so:
+    # `xtivreg y (x = z), fe vce(robust)` stores e(vce)="robust" yet still prints
+    # "(Std. err. adjusted for 20 clusters in firm)" -- measured. Keying on "cluster" alone dropped
+    # the note for that fit. The `e(N_clust)` guard below keeps every non-clustering command out.
+    _vce_label = str((getattr(result, "e", None) or {}).get("vce") or "").strip()
+    if _vce_label in ("cluster", "robust"):
         _n_clust = _e_float(result, "N_clust")
         if np.isfinite(_n_clust):
             # The DID family names the variable with ``e(group)``; other commands store it

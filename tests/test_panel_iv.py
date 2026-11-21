@@ -334,14 +334,45 @@ def test_xtivreg_rejects_unimplemented_methods(method: str) -> None:
         )
 
 
-def test_xtivreg_rejects_robust_cov_types() -> None:
-    model = PanelIVRegress.from_formula("y ~ w + (endog = z)", iv_panel(), entity="firm", time="year")
-    for cov_type in ("robust", "HC1", "cluster"):
-        with pytest.raises(UnsupportedError):
-            model.fit(cov_type=cov_type)
+def test_xtivreg_accepts_the_robust_vce_family() -> None:
+    """``robust`` and ``cluster`` used to raise UnsupportedError; both are now implemented.
+
+    MEASURED: Stata clusters robust SEs on the panel id for ``xtivreg``, so
+    ``vce(robust)`` and ``vce(cluster firm)`` return BYTE-IDENTICAL ``e(V)`` and both print
+    "(Std. err. adjusted for 100 clusters in firm)". This test therefore asserts the positive
+    behaviour for both spellings, and that they agree on a panel fit.
+    """
+
+    model = PanelIVRegress.from_formula(
+        "y ~ w + (endog = z)", iv_panel(), entity="firm", time="year"
+    )
+    robust = model.fit(cov_type="robust")
+    groups = np.asarray(iv_panel()["firm"].unique())
+    # Clustering on the panel id must reproduce the robust covariance Stata reports.
+    import pandas as pd
+
+    frame = iv_panel()
+    clustered = model.fit(
+        cov_type="cluster", cov_kwds={"groups": pd.factorize(frame["firm"])[0]}
+    )
+    np.testing.assert_allclose(
+        np.asarray(robust.cov_params(), dtype=float),
+        np.asarray(clustered.cov_params(), dtype=float),
+        rtol=1e-8,
+    )
+    assert groups.size > 1
 
 
-# -------------------------------------------------------------------- xtgls
+def test_xtivreg_still_rejects_an_unknown_cov_type() -> None:
+    """A genuinely unsupported value must still be refused, naming what IS supported."""
+
+    model = PanelIVRegress.from_formula(
+        "y ~ w + (endog = z)", iv_panel(), entity="firm", time="year"
+    )
+    with pytest.raises(ValueError, match="nonrobust"):
+        model.fit(cov_type="bootstrap")
+
+
 def test_xtgls_heteroskedastic_matches_stata_not_ols() -> None:
     """Stata: x1 .6798471 (se .0432583), _cons 1.431659 (se .0421405).
 

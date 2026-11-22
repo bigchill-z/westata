@@ -337,7 +337,7 @@
 | `ml`/`cfunction`/`twostep` | `method="ml"/"control"`（默认 control） | ✅ | limited.py:2403-2410 | control 覆盖 cfunction/twostep |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `outcomes`（潜在结果模型） | 无 | ❌ | | |
-| `constraints()` | 无 | ❌ | | |
+| `constraints()` | `fit(method="ml", constraints=[...])` | ✅ | limited.py（零空间重估，ML only） | 见 §13.60 |
 | `vce(非默认)` | 无 | ❌ | limited.py:2204-2206,2408-2410 | |
 | `first`/`hazard()`/`lrmodel` | 无 | ❌ | | |
 | `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
@@ -5394,3 +5394,87 @@ test_nonlinear.py test_nl_constraints.py` → **99 passed**；`check_naming.py` 
    约束解悄悄换回自由解 —— 而症状（"结果与无约束一致"）恰好就是"约束没接线"的症状。
 3. **投影公式的左右因子不能互换。** `B'HB` 与 `H@B` 在约束方向上都给零，但在**交叉项**上不同，
    只有前者与 Stata 一致。
+
+
+### 13.60 `etregress constraints()`：双方程约束命名，以及约束下的收敛判据
+
+`etregress.sthlp:98` 列出 `constraints(...)`。本包 `EndogenousTreatmentRegress.fit` 没有该参数，
+本轮实现。至此审计里 7 条 `constraints()` 已处理 **7 条**（`logit`/`sureg` 早已实现、`mlogit`、
+`nl`、`frontier`、`etregress` 本次实现、`arch` 本轮未涉及）。
+
+#### 13.60.1 实测目标值
+
+`etregress y z2, treat(tr = z1)`，400 行 fixture（`default_rng(211)`）：
+
+| 参数 | 无约束 | `constraint 1 [y]z2 = 1` |
+|---|---|---|
+| `y:z2` | 1.0102117319848636 | **1.0** |
+| `y:tr` | 0.41324761424492507 | 0.4134462672535385 |
+| `y:Intercept` | 1.003292110176142 | 1.003475464463151 |
+| `treat:z1` | 0.7216149035486968 | 0.7216276757919625 |
+| `treat:Intercept` | 0.0828767301706826 | 0.08287741257036396 |
+| `/athrho` | 0.013999596174924321 | 0.013526245897709248 |
+| `/lnsigma` | -0.058600393833298244 | -0.05854723457703879 |
+| `e(ll)` | -773.1540859494991 | **-773.1767194271488** |
+
+**实现后**：系数到 1e-6、`e(ll)` 到 **1.5e-14**，被约束坐标 `y:z2` 恰为 1.0 且**整行整列协方差为零**。
+
+#### 13.60.2 约束语言按**方程名**寻址
+
+`etregress` 有两个方程，所以约束必须写明是哪一个：
+
+- `y:z2` —— 结果方程（`[y]z2`）
+- `treat:z1` —— 处理方程（`[tr]z1`）
+- `/athrho`、`/lnsigma` —— 两个似然参数
+
+这与本包自己的 `param_names`（`y:z2` / `treat:z1` / `/athrho` / `/lnsigma`）一致，
+所以 `build_constraint` 可以直接用。测试里两种方程、以及 `/athrho` 都单独钉了一遍。
+
+**与 `frontier` 的对照值得记**：`frontier` 写错方程名是**静默无效**（三条错误写法全被接受、
+结果不变），而 `etregress` 的 `[y]z2` 是正常解析的 —— 两个命令对同一类错误的反应完全不同，
+不能互相推断。
+
+#### 13.60.3 约束下不能用**全梯度**判断收敛（本次的一个真实误报）
+
+约束拟合完成后，原代码用
+
+```python
+converged = max(abs(_etregress_ml_gradient(theta))) < 1e-4
+```
+
+判断收敛。但**约束最优点处全梯度并不为零** —— 它是**约简目标**的驻点。于是即使拟合与 Stata
+吻合到 1.5e-14，仍然发出
+
+```
+RuntimeWarning: etregress (method='ml'): the optimiser did not converge
+               (constraints: Optimization terminated successfully.)
+```
+
+一句自相矛盾的警告（message 说成功，警告说不收敛）。修法：约束模式下改用**投影梯度**
+`B' g`。这与 `nl`/`frontier` 里把 polish 限制在可行集是同一类问题 ——
+**任何"最优点处某量为零"的判据，在约束下都要换成投影版本**。
+
+#### 13.60.4 `constraints()` 仅限 ML
+
+控制函数法（`method="control"`，本包默认）分两步拟合结果方程，**没有联合似然可约束**。
+传入时报 `ConsistencyError` 并说明原因，而不是忽略。
+
+#### 13.60.5 测试
+
+`tests/test_etregress_constraints.py`（**13 项**）：无约束/约束的七个系数与 `ll` 逐位、
+被约束坐标恰为 1 且整行整列方差为零、其它方差仍为正（防止投影过度置零）、约束真的生效、
+受限 `ll` 不优于自由、处理方程约束、`/athrho` 约束、双约束、未知参数名、
+控制函数法下拒绝。
+
+回归：`test_etregress_constraints.py test_etregress_pweight.py test_etregress_robust_vce.py
+test_etregress_treatment_statistics.py test_limited_constraints.py test_nl_constraints.py
+test_frontier_constraints.py test_mlogit_constraints.py` → **104 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.60.6 两条教训
+
+1. **"最优点处某量为零"的判据在约束下必须换成投影版本。** 全梯度在约束最优点不为零，
+   直接用它判断收敛会产生**自相矛盾的警告**（message 说成功、警告说不收敛），
+   而且数字其实完全正确 —— 这种"正确的数字 + 错误的警告"最难被察觉。
+2. **同一个"写错名字"的错误，不同命令的反应可能相反。** `frontier` 静默失效、
+   `etregress` 正常解析。不能把一个命令的失败模式套到另一个命令上，每条都要实测。

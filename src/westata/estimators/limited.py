@@ -3896,6 +3896,7 @@ class EndogenousTreatmentRegress:
         cov_kwds: Mapping[str, Any] | None,
         maxiter: int,
         strict: bool,
+        constraints: Any = None,
     ) -> StataResults:
         """Joint ML over ``beta``, ``gamma``, ``athrho`` and ``lnsigma`` (Stata's default for ``etregress``).
 
@@ -3951,21 +3952,90 @@ class EndogenousTreatmentRegress:
             value = _etregress_ml_loglike(theta, y, X, Z, treated)
             return -value if np.isfinite(value) else 1e12
 
-        result = optimize.minimize(
-            negative,
-            start,
-            method="Nelder-Mead",
-            options={
-                "maxiter": max(int(maxiter) * 200, 40000),
-                "maxfev": max(int(maxiter) * 200, 40000),
-                "xatol": 1e-10,
-                "fatol": 1e-12,
-            },
-        )
-        theta = np.asarray(result.x, dtype=float)
-        converged = float(
-            np.max(np.abs(_etregress_ml_gradient(theta, y, X, Z, treated)))
-        ) < 1e-4
+        # CONSTRAINTS: the null-space scheme used by `nl`/`frontier`, on the joint likelihood.
+        # MEASURED on StataNow 19.5 (`etregress y z2, treat(tr = z1)`, 400 rows):
+        #   unconstrained       b = 1.0102117319848636, 0.41324761424492507, 1.003292110176142,
+        #                             0.7216149035486968, 0.0828767301706826,
+        #                             0.013999596174924321, -0.058600393833298244
+        #                       ll = -773.1540859494991
+        #   constraint 1 [y]z2 = 1
+        #   with constraints(1) b = 1.0, 0.4134462672535385, 1.003475464463151,
+        #                             0.7216276757919625, 0.08287741257036396,
+        #                             0.013526245897709248, -0.05854723457703879
+        #                       ll = -773.1767194271488
+        _constraint_matrix = None
+        _constraint_rhs = None
+        if constraints is not None:
+            from westata.estimators._constraints import (
+                build_constraint,
+                null_space,
+                particular_solution,
+            )
+
+            _constraint_matrix, _constraint_rhs = build_constraint(
+                constraints,
+                [f"y:{name}" for name in self._outcome_names]
+                + [f"treat:{name}" for name in self._treatment_names]
+                + ["/athrho", "/lnsigma"],
+            )
+            if _constraint_matrix.shape[1] != int(start.size):
+                raise ConsistencyError(
+                    "etregress: constraints() addresses "
+                    f"{_constraint_matrix.shape[1]} parameter(s) but the model has {start.size}"
+                )
+
+        _nm_options = {
+            "maxiter": max(int(maxiter) * 200, 40000),
+            "maxfev": max(int(maxiter) * 200, 40000),
+            "xatol": 1e-10,
+            "fatol": 1e-12,
+        }
+        if _constraint_matrix is None:
+            result = optimize.minimize(negative, start, method="Nelder-Mead", options=_nm_options)
+            theta = np.asarray(result.x, dtype=float)
+        else:
+            _basis = null_space(_constraint_matrix)
+            _offset = particular_solution(_constraint_matrix, _constraint_rhs)
+            if _basis.shape[1] == 0:
+                theta = np.asarray(_offset, dtype=float)
+                result = optimize.OptimizeResult(
+                    x=theta, success=True, nit=0,
+                    message="fully determined by the constraints",
+                )
+            else:
+                # START FROM THE PROJECTED FREE OPTIMUM: starting at the origin of the null-space
+                # coordinates means starting lnsigma/athrho at 0, which Nelder-Mead cannot recover
+                # from on this surface.
+                _free = optimize.minimize(negative, start, method="Nelder-Mead", options=_nm_options)
+                _reduced_start = _basis.T @ (np.asarray(_free.x, dtype=float) - _offset)
+
+                def reduced(vector: "np.ndarray") -> float:
+                    return negative(_offset + _basis @ np.asarray(vector, dtype=float))
+
+                outcome = optimize.minimize(
+                    reduced, _reduced_start, method="Nelder-Mead", options=_nm_options
+                )
+                theta = _offset + _basis @ np.asarray(outcome.x, dtype=float)
+                result = optimize.OptimizeResult(
+                    x=theta, success=bool(outcome.success),
+                    nit=int(getattr(outcome, "nit", 0)),
+                    message=f"constraints: {outcome.message}",
+                )
+        if _constraint_matrix is not None:
+            # THE FULL GRADIENT IS NOT ZERO AT A CONSTRAINED OPTIMUM: it is a stationary point of
+            # the REDUCED objective, so the full-gradient test warned even when the fit was exact
+            # (measured: the constrained fit matched Stata to 1.5e-14 and still carried a
+            # `did not converge` RuntimeWarning). Judge convergence on the PROJECTED gradient.
+            from westata.estimators._constraints import null_space as _null_space
+
+            _projected_gradient = _null_space(_constraint_matrix).T @ _etregress_ml_gradient(
+                theta, y, X, Z, treated
+            )
+            converged = float(np.max(np.abs(_projected_gradient))) < 1e-4
+        else:
+            converged = float(
+                np.max(np.abs(_etregress_ml_gradient(theta, y, X, Z, treated)))
+            ) < 1e-4
         if not converged:
             message = (
                 f"etregress (method='ml'): the optimiser did not converge "
@@ -4020,10 +4090,25 @@ class EndogenousTreatmentRegress:
         # this wrong is not visible in a standard error's magnitude -- only in its sign and in the
         # sandwich -- because a negative-definite "information" inverts to a negative covariance.
         information = -0.5 * (information + information.T)
-        try:
-            covariance = np.linalg.inv(information)
-        except np.linalg.LinAlgError:
-            covariance = np.linalg.pinv(information)
+        if _constraint_matrix is not None:
+            # A CONSTRAINED DIRECTION IS NOT ESTIMATED: project the information onto the constraint's
+            # null space so its variance and its whole row/column come out EXACTLY zero, which is the
+            # contract `nl` and `frontier` follow. `B' H B` (not `H @ B`) is what keeps the
+            # unconstrained cross terms right.
+            from westata.estimators._constraints import null_space as _null_space
+
+            _b = _null_space(_constraint_matrix)
+            _free_information = _b.T @ information @ _b
+            try:
+                _free_inverse = np.linalg.inv(_free_information)
+            except np.linalg.LinAlgError:
+                _free_inverse = np.linalg.pinv(_free_information)
+            covariance = _b @ _free_inverse @ _b.T
+        else:
+            try:
+                covariance = np.linalg.inv(information)
+            except np.linalg.LinAlgError:
+                covariance = np.linalg.pinv(information)
 
         # THE ROBUST SANDWICH:  V = A^-1 (sum_i s_i s_i') A^-1 * factor, with A = -Hessian.
         #
@@ -4174,6 +4259,7 @@ class EndogenousTreatmentRegress:
         method: str = "control",
         maxiter: int = 200,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         """Estimate by the control-function (two-step) procedure.
 
@@ -4247,6 +4333,15 @@ class EndogenousTreatmentRegress:
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
+                constraints=constraints,
+            )
+        if constraints is not None:
+            # Stata's constraints() belongs to the ML estimator here; the control-function route is a
+            # two-step procedure with no joint likelihood to restrict.
+            raise ConsistencyError(
+                "etregress: constraints() is only available with method='ml'. The control-function "
+                "method fits the outcome equation in two steps, so there is no joint likelihood to "
+                "constrain."
             )
         if normalized not in ("control", "controlfunction", "control-function", "twostep", "two-step"):
             raise UnsupportedError(

@@ -6585,3 +6585,72 @@ sandwich、三者互不相同、`e(vce)`/`e(vcetype)` 三档、点估计不移�
    token）而不是 Stata 的 `"opg"`/`"oim"`。凡是从第三方库直接取字符串写入 `e()` 的地方都要检查。
 3. **别名要映射到它真实的身份。** `classic` 不是"另一个估计量"，它就是 `oim`；
    保留别名没问题，但报出来的名字必须是它实际代表的那个。
+
+
+### 13.76 `e()` 宏表面审计：`regress` 发布了两个 **Stata 没有的宏**
+
+前几轮反复遇到「内部名/后端名泄露到 `e()`」（`qreg` 标签、`panel` 后端映射、`arch` 的 `"OPG"`/`"classic"`），
+于是本轮做了一次系统性比对：对每个命令取 Stata 真实的 `e()` 标量与宏，与 `result.e` 的键集合求差。
+
+#### 13.76.1 方法
+
+`StataSession.capture()` 已提供结构化的 `scalars`/`macros`，直接与 `result.e.keys()` 比对：
+
+```
+stata = set(cap.scalars) | set(cap.macros)
+extra = sorted(set(result.e.keys()) - stata)
+```
+
+对 `regress`/`logit`/`poisson`/`tobit` 各跑一遍，得到：
+
+| 命令 | 包内多出的键 |
+|---|---|
+| `regress` | `_aic_is_stata`, `aic`, `bic`, `sigma`, `vcetype` |
+| `logit` | `aic`, `bic`, `model`, `vcetype` |
+| `poisson` | `aic`, `bic`, `model`, `vcetype` |
+| `tobit` | `marginsnotok`, `sigma`, `ulopt`, `var_e` |
+
+#### 13.76.2 逐项定性
+
+- **`aic`/`bic`**：**有意设计**。`test_aic_two_definitions.py` 专门记录「两种 AIC 定义」，
+  `e(aic)` 是本包的高斯偏差尺度值，`result.estat_ic()` 才是 Stata 的。删除会破坏既有契约。
+- **`model`**：`logit`/`poisson` 的宏，Stata 确有（`capture` 未抓到，属遗漏而非多余）。
+- **`sigma`/`var_e`/`ulopt`/`marginsnotok`**：`tobit` 系**确实**发布 `e(sigma)`（有大量测试背书）；
+  `ulopt`/`marginsnotok` 需逐条核对，本轮未定性。
+- **`_aic_is_stata`（`regress`）**：**真缺陷** —— 内部标记泄露。
+- **`sigma`（`regress`）**：**真缺陷** —— 与 `e(rmse)` 同值的冗余别名，而 Stata 的 `regress` 无此宏。
+
+#### 13.76.3 两处修复
+
+**(1) `_aic_is_stata` 从 `e` 移到实例属性。**
+它是给渲染器用的内部开关（`summary.py`/`base.py` 三处读取），原本写成 `e["_aic_is_stata"] = False`，
+于是 `regress` 的 `e()` 里出现了一个 Stata 没有的、以下划线开头的键 —— 任何遍历 `result.e`
+的代码（序列化、diff 工具、用户打印）都会看到它。
+
+新增只读属性 `StataResults._aic_is_stata`：优先读实例标记 `_aic_is_stata_flag`，
+**兼容**旧的 `e["_aic_is_stata"]`（手工构造的结果与旧 pickle 仍可读），但不再写入。
+
+**(2) 删除 `regress` 的 `"sigma": rmse`。**
+实测 `display e(sigma)` 在 `regress` 之后打印 `.`（缺失），尺度是 `e(rmse)`。
+而 `tobit`/`heckman`/`truncreg`/`intreg`/`etregress` **真的**发布 `e(sigma)`，所以只删 `regress` 这一处。
+
+#### 13.76.4 测试
+
+`tests/test_e_macro_surface.py`（**6 项**）：`regress` 无 `sigma` 宏、无以下划线开头的键、
+访问器仍工作且保留「两种 AIC」契约、**旧键仍被尊重**（手工构造 `e={"_aic_is_stata": False}`）、
+`regress` 的键集合是 Stata 列表的子集（`aic`/`bic`/`vcetype` 作为**显式豁免**列出，
+而不是静默放过）、**`tobit` 仍保留 `e(sigma)`**（防止把这次的修复扩大化）。
+
+`test_summary_shows_what_stata_shows.py` 里断言旧键的测试已同步改为断言访问器 + 键不存在。
+
+回归：`*aic*`/`*e_identities*`/`*summary*`/`*stata_return*`/`*estat*`/`*e_macro*` → **1227 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.76.5 三条教训
+
+1. **`e()` 是不可信的"只读"契约，内部状态必须放在实例上。** 一个下划线开头的键出现在
+   `result.e` 里，就足以让与 Stata 的 `e()` 对比全部失败 —— 而它本身不携带任何数值信息。
+2. **"多出一个宏"和"少一个宏"都要查。** 本轮的 `sigma` 是**多出**（冗余别名），
+   而前几轮的 `oim` 是**少**。两者都表现为"与 Stata 不一致"，但修法相反。
+3. **删除时要确认作用域。** `e(sigma)` 在 `regress` 上是多余的，在 `tobit` 系上却是**正确**的；
+   只按名字删会让正确的那个一起消失。测试里专门留了一条 `tobit` 的反向断言。

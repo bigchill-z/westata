@@ -75,9 +75,16 @@ def test_regress_still_exposes_the_key_for_callers(ols_fit) -> None:
 
 
 def test_the_flag_records_that_this_aic_is_not_statas(ols_fit) -> None:
-    """The renderer branches on this, so it must be present and False here."""
+    """The renderer branches on this, so it must be False here.
 
-    assert ols_fit.e["_aic_is_stata"] is False
+    IT IS NO LONGER AN ``e()`` MACRO. It used to be ``e["_aic_is_stata"]``, which published an
+    internal flag as a key Stata does not have -- `regress` carried a phantom macro visible to
+    anything iterating ``result.e``. It is per-instance state now; the accessor answers the same
+    question, and the macro surface is clean.
+    """
+
+    assert ols_fit._aic_is_stata is False
+    assert "_aic_is_stata" not in ols_fit.e
 
 
 def test_estat_ic_remains_the_stata_conformant_route(ols_fit) -> None:

@@ -5836,9 +5836,12 @@ def _statsmodels_summary(result: Any) -> str:
     # a number in the table that Stata's table does not contain AND that is not equal to
     # what ``estat ic`` would show.  ``e(_aic_is_stata)`` records which sense applies.
     stored = getattr(result, "e", None) or {}
-    if "aic" in stored and bool(stored.get("_aic_is_stata", True)):
+    # `_aic_is_stata` is a PROPERTY on the result (it used to be a key inside `e`, which leaked an
+    # internal flag into the macro surface).
+    _aic_is_stata = bool(getattr(result, "_aic_is_stata", True))
+    if "aic" in stored and _aic_is_stata:
         right_rows.append(("AIC:", _num(aic, 4)))
-    if "bic" in stored and bool(stored.get("_aic_is_stata", True)):
+    if "bic" in stored and _aic_is_stata:
         right_rows.append(("BIC:", _num(bic, 4)))
     for index in range(max(len(left_rows), len(right_rows))):
         left_text = ""

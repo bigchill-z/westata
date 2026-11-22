@@ -1279,10 +1279,10 @@ class StataResults:
 
         stored = self._e_scalar("aic")
         # Only recompute when the stored number is the package's OWN Gaussian-deviance
-        # value. An estimator that stores a genuine ``e(aic)`` (``_aic_is_stata``) -- or a
-        # hand-built ``StataResults`` whose caller set it explicitly -- must keep it, since
-        # a stored macro always wins over a derived default.
-        if getattr(self, "e", {}).get("_aic_is_stata", None) is not False:
+        # value. An estimator that stores a genuine ``e(aic)`` -- or a hand-built
+        # ``StataResults`` whose caller set it explicitly -- must keep it, since a stored macro
+        # always wins over a derived default.
+        if self._aic_is_stata:
             return stored
         llf = self._e_scalar("ll")
         if np.isfinite(llf):
@@ -1292,6 +1292,26 @@ class StataResults:
         return stored
 
     @property
+    def _aic_is_stata(self) -> bool:
+        """Whether ``e(aic)``/``e(bic)`` are stored on STATAS scale.
+
+        THIS WAS A KEY INSIDE ``e`` (``e["_aic_is_stata"]``), which put an INTERNAL flag into the
+        macro surface: ``regress`` published a macro named ``_aic_is_stata`` that Stata does not
+        have. Anything iterating ``result.e`` -- a diff against Stata's ``e()`` list, a serialiser,
+        a user printing the block -- saw a key that is not part of the contract.
+
+        It is per-INSTANCE state, so it lives on the instance. Both spellings are honoured on read
+        (the old key still works for results built before this change), but nothing writes it into
+        ``e`` any more.
+        """
+
+        stored = getattr(self, "e", {}) or {}
+        if "_aic_is_stata" in stored:
+            # Backwards compatibility for instances created with the old layout.
+            return stored["_aic_is_stata"] is not False
+        return bool(getattr(self, "_aic_is_stata_flag", True))
+
+    @property
     def bic(self) -> float:
         """BIC on the statsmodels scale: ``-2*llf + k*log(nobs)``.
 
@@ -1299,7 +1319,7 @@ class StataResults:
         """
 
         stored = self._e_scalar("bic")
-        if getattr(self, "e", {}).get("_aic_is_stata", None) is not False:
+        if self._aic_is_stata:
             return stored
         llf = self._e_scalar("ll")
         nobs = float(self.nobs) if np.isfinite(float(self.nobs)) else float("nan")

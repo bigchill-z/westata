@@ -761,7 +761,10 @@ class Regress:
             "r2": r2,
             "r2_a": r2_adj,
             "rmse": rmse,
-            "sigma": rmse,
+            # NO `"sigma"` HERE: `regress` does not store one. MEASURED on StataNow 19.5,
+            # `display e(sigma)` after `regress y x` prints "." (missing); the scale is
+            # e(rmse). This used to duplicate `rmse` under a name Stata does not have, which
+            # made an e()-block diff against Stata report a phantom macro.
             "F": fvalue,
             "ll": llf,
             "rss": rss,
@@ -781,11 +784,15 @@ class Regress:
             "aic": aic,
             "bic": bic,
             # This command does NOT store information criteria in Stata, so the two values
-            # above are this package's convenience numbers.  The flag lets the summary
-            # renderer leave them out of the table -- Stata's own ``regress`` output has no
-            # AIC/BIC line, and printing a differently-scaled number there would invite a
-            # comparison that cannot succeed.  ``result.estat_ic()`` is the Stata route.
-            "_aic_is_stata": False,
+            # above are this package's convenience numbers.  The flag below (set on the
+            # RESULT, not in ``e``) lets the summary renderer leave them out of the table --
+            # Stata's own ``regress`` output has no AIC/BIC line, and printing a differently-scaled
+            # number there would invite a comparison that cannot succeed. ``result.estat_ic()`` is
+            # the Stata route.
+            #
+            # IT USED TO BE ``e["_aic_is_stata"] = False``, which published an INTERNAL flag as a
+            # macro: `regress` then carried a key Stata does not have, visible to anything that
+            # iterates ``result.e``. Per-instance state belongs on the instance.
         }
         if ll_0 is not None:
             e["ll_0"] = ll_0
@@ -871,4 +878,10 @@ class Regress:
                 self._param_names[index] for index in collinear
             )
             results.all_columns = tuple(self._param_names)
+        # `regress` stores no information criteria in Stata; the two numbers in `e` are this
+        # package's convenience values on the Gaussian-deviance scale. The FLAG lets the summary
+        # renderer leave them out, and it is per-instance state -- NOT an `e()` macro, which is
+        # what it used to be (`e["_aic_is_stata"]`), putting an internal name into the
+        # Stata-conformant block.
+        results._aic_is_stata_flag = False
         return results

@@ -578,6 +578,9 @@ class Regress:
         # The model's degrees of freedom count the columns actually estimated, as Stata's
         # e(df_m) does: three regressors with one omitted gives e(df_m) = 2.
         _estimated = k - len(collinear)
+        # `df_resid` is Stata's e(df_r). For an fweighted fit that counts the EXPANDED sample (220 - 2 = 218
+        # on auto.dta), which is also the denominator Stata's nonrobust e(V) uses -- fweight is exactly
+        # row expansion, measured: e(V) diag 1126.00/540612.42 equals the `expand w; regress` answer.
         df_resid = effective_n - _estimated
         if df_resid <= 0:
             raise ConsistencyError(

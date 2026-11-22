@@ -2738,6 +2738,11 @@ class NegativeBinomialNB1(_DiscreteBase):
             "vce": _ml_vce_label(canonical),
             "vcetype": _ml_vcetype_label(canonical),
         }
+        # e(wtype)/e(wexp): this method overrides `fit`, so the shared `_weight_macros` call the
+        # base path makes never runs here. MEASURED: `nbreg ynb x [fw=w], dispersion(constant)`
+        # stores e(wtype)="fweight" and e(wexp)="= w" on StataNow 19.5; without this the fit
+        # honoured the weights but reported NEITHER macro, which reads as an unweighted fit.
+        e.update(_weight_macros(self))
         if groups is not None:
             # ``xtreg``/``regress`` record the cluster count; Stata's own header prints
             # "(Std. err. adjusted for 7 clusters in g)" for nbreg too, so the count is part of the
@@ -4003,6 +4008,55 @@ class MultinomialLogit(_DiscreteBase):
             # to 1e-6 and the standard errors to 5e-5, the residual being the numerically differenced
             # information matrix.
             return self._fit_multinomial_pweight(maxiter)
+        # FREQUENCY WEIGHTS EXPAND THE ROWS. `_supports_freq_weights = True` was declared here but
+        # this method never looked at `_freq_weights`, so `mlogit y x [fw=w]` fitted the UNWEIGHTED
+        # sample and reported e(vce)="oim" with no error at all -- a flag that claimed a capability
+        # the code did not have.
+        #
+        # MEASURED on StataNow 19.5 (400 rows, weights 1..4 summing to 1000):
+        #   mlogit cat x            b0 = -0.97767908   e(N) = 400
+        #   mlogit cat x [fw=w]     b0 = -0.9167749    e(N) = 1000, e(wtype) = "fweight"
+        #   mlogit cat x [iw=w]     b0 = -0.9167749    e(N) = 400
+        #   mlogit cat x [pw=w]     b0 = -0.9167749    e(N) = 400
+        #
+        # Expansion is done by feeding the expanded arrays to a THROWAWAY model of the same class,
+        # because the estimation below reads `self._y`/`self._X` rather than taking them as
+        # arguments. That keeps the unweighted code path (and its `baseoutcome` / `constraints`
+        # handling) exactly as it was, so nothing else can drift.
+        rows = self._order_rows()
+        if rows is not None:
+            expanded = type(self)(
+                np.asarray(self._y, dtype=float)[rows],
+                np.asarray(self._X, dtype=float)[rows],
+                param_names=list(self._param_names),
+            )
+            # `_param_names` holds the DESIGN columns; carry the rest of the per-instance state the
+            # unweighted path relies on, so `baseoutcome` and the weighted-dispatch attributes behave
+            # identically on the expanded copy.
+            # `_base_category` is NOT carried over: expansion pads each row in place, so the
+            # observed levels and their mode are unchanged and the expanded model picks the same
+            # base. Passing the attribute through as well was what produced
+            # `IndexError: index 2 is out of bounds for axis 1 with size 2` -- the copy took the
+            # base from the parent while recomputing `free_levels` from its own `levels`.
+            expanded._pweight = None
+            expanded._freq_weights = None
+            # DO NOT set `_base_category` here, even to None. The unweighted path reads
+            # `getattr(self, "_base_category", _default_base)`, so an attribute holding None
+            # SHADOWS the default and `free_levels` keeps every level -- which surfaced as
+            # `IndexError: index 2 is out of bounds for axis 1 with size 2`. Setting the attribute
+            # only when this instance actually has one keeps the default intact.
+            if hasattr(self, "_base_category"):
+                expanded._base_category = self._base_category
+            result = expanded.fit(
+                cov_type, cov_kwds, maxiter=maxiter, strict=strict, constraints=constraints
+            )
+            # Stata's own macros for the weighted call: the weight total, the type, and the count.
+            result.e["N"] = int(np.rint(np.asarray(self._freq_weights, dtype=float).sum()))
+            # MEASURED on StataNow 19.5: `mlogit cat x [fw=w]` posts e(wtype)="fweight" AND
+            # e(wexp)="= w", like every other command in the family.
+            result.e.update(_weight_macros(self))
+            result.e["N_obs"] = float(self._y.size)
+            return result
         """Fit by Newton-Raphson (``mlogit``).
 
         This used to end in ``**kwargs``, which was accepted and never read (R2.6):

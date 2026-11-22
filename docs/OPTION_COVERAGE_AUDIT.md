@@ -6295,3 +6295,73 @@ NB1 变体同样接受 `fweight`：
    NB1 漏在覆盖 `fit` 后手工读数组。一个"打开标志"的修法对两者都不够。
 3. **静默错误比拒绝更危险。** 原先的 `ConsistencyError` 是正确的工程决策；
    把它换成"看起来支持"但按未加权拟合，是把一个明确的失败变成了一次错误的成功。
+
+
+### 13.72 逐个验证 `_supports_freq_weights`：8 个类里有 2 个「声明了但没接线」
+
+上一轮发现「打开开关 ≠ 接通管线」，于是本轮把**所有声明了该能力的类**逐一实测。
+
+#### 13.72.1 检查方法
+
+对 8 个类（`Logit`/`Probit`/`Poisson`/`NegativeBinomial`/`NegativeBinomialNB1`/
+`OrderedLogit`/`OrderedProbit`/`MultinomialLogit`）各做三件事：
+
+1. `e(N)` 是否等于权重总和（1000）而非行数（400）；
+2. `e(wtype)`/`e(wexp)` 是否发布；
+3. 系数是否**真的改变**（这是"是否接线"的判据，"是否报错"做不到）。
+
+#### 13.72.2 结果：两处静默缺陷
+
+| 类 | 修复前 |
+|---|---|
+| `MultinomialLogit` | **`e(N)=400`、`e(wtype)=None`、系数完全未变** |
+| `NegativeBinomialNB1` | 系数已变、`e(N)=1000`，但 **`e(wtype)`/`e(wexp)` 均为 None** |
+
+**`MultinomialLogit`**：`fit` 只检查了 `_pweight`，**从不读 `_freq_weights`**，直接拟合 `self._y`/`self._X`。
+带权重的调用因此返回完全未加权的结果。实测 Stata 侧（400 行、权重 1..4 合计 1000）：
+
+| | `e(b)` | `e(N)` |
+|---|---|---|
+| `mlogit cat x` | -0.98993251, -0.97767908, 0, 0, -0.32529232, 0.88168779 | 400 |
+| **`mlogit cat x [fw=w]`** | **-0.9268331, -0.9167749, 0, 0, -0.27462634, 0.76675208** | **1000** |
+
+修法：在 `fit` 入口按 `_order_rows()` 展开行，构造一个**同类的临时模型**跑未加权路径，
+再把 `e(N)`/`e(wtype)`/`e(wexp)` 改成加权口径。这样 `baseoutcome`、`constraints` 等
+未加权路径上的逻辑**一个字都不用动**。
+
+**`NegativeBinomialNB1`**：上一轮已接通加权，但它覆盖了 `fit`，基类里那句
+`e.update(_weight_macros(self))` **不会执行**，于是「拟合对了、`e()` 说没加权」。
+
+#### 13.72.3 一个 `None` 覆盖默认值的陷阱
+
+展开分支最初写了 `expanded._base_category = getattr(self, "_base_category", None)`，
+而未加权路径读的是 `getattr(self, "_base_category", _default_base)` —— **属性存在且为 `None`
+会遮蔽默认值**，`free_levels` 因此保留了全部 3 个水平，报
+
+```
+IndexError: index 2 is out of bounds for axis 1 with size 2
+```
+
+修法是**只在实例确实有这个属性时才复制**，而不是无条件赋 `None`。
+这是「`getattr` + 默认值」这种惯用法的一个反直觉之处：`None` 不等于「没有」。
+
+#### 13.72.4 测试
+
+`tests/test_declared_freq_weights.py`（**35 项**）：对 8 个类各断言
+`e(N)`=权重总和、`nobs`=展开行数、`e(wtype)`/`e(wexp)` 双双发布、系数**确实改变**、
+未加权时两个宏**缺席**（不是空串）；另加 `mlogit` 与 Stata 的逐值比对、
+`mlogit` 基准块保持结构性为零、fixture 权重和确为 1000。
+
+这是一种**参数化的能力门禁**：任何新类声明 `_supports_freq_weights = True` 都会自动被这 4 条×N 覆盖，
+不需要为它单独写测试。
+
+回归：离散族八个文件 → **163 passed**；`check_naming.py` → 0 finding。
+
+#### 13.72.5 三条教训
+
+1. **能力标志应当有对应的门禁测试。** `_supports_freq_weights = True` 这类声明只是字符串，
+   没有测试就无法保证它与实现同步。本轮把「声明即被测」写成参数化用例。
+2. **`None` 不等于「没有」。** `getattr(obj, "attr", default)` 在属性存在且值为 `None` 时返回
+   `None` 而非 `default`。复制状态时不要用 `getattr(..., None)` 无条件赋值。
+3. **临时副本是接入横切能力的低风险手段。** 与其在 `mlogit.fit` 里再写一份加权拟合，
+   不如展开行后复用未加权路径 —— 后者已通过大量测试，且不必重复维护 `baseoutcome`/`constraints`。

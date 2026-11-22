@@ -2824,3 +2824,41 @@ NB2 的 `_make_sm_model` 绕过了它，NB1 覆盖 `fit` 后直接读数组 —�
 **教训**：判断一个能力"是否已实现"时，不要只看基类有没有那条路径 ——
 **子类覆盖（`fit`/`_make_sm_model`）会静默绕过它**。这与本仓库反复记录的
 "override shadows the base" 是同一类问题，但这次绕过的是**加权管线**而不是 VCE。
+
+## 122. 能力标志必须有对应的门禁测试，否则它只是一句字符串
+
+**现象**：`_supports_freq_weights = True` 声明在 8 个类上，其中 **2 个做不到它承诺的事**：
+- `MultinomialLogit`：`fit` 从不读 `_freq_weights`，带权重调用返回完全未加权的结果；
+- `NegativeBinomialNB1`：加权拟合正确，但因覆盖 `fit` 而**漏掉了 `e(wtype)`/`e(wexp)`**，
+  看起来像一次未加权运行。
+
+两处都**不报错**。
+
+**做法**：写参数化门禁测试 —— 对每个声明该能力的类断言 `e(N)`=权重总和、重复宏发布、
+系数**确实改变**。这样任何新类声明能力时都会被同一组断言覆盖。
+
+**教训**：布尔能力标志是「承诺」，不是「实现」。凡是有 `_supports_*` / `can_*` / `has_*` 这类
+声明的地方，都应当有一条测试**从外部验证该承诺**，否则标志与实现会静默漂移。
+
+---
+
+## 123. `None` 不等于「没有」：`getattr(obj, k, default)` 的陷阱
+
+**现象**：复制模型状态时写了
+
+```python
+expanded._base_category = getattr(self, "_base_category", None)
+```
+
+而未加权路径读的是 `getattr(self, "_base_category", _default_base)`。
+于是属性**存在且为 `None`** 时返回 `None` 而不是默认值，`free_levels` 保留了全部水平，报
+
+```
+IndexError: index 2 is out of bounds for axis 1 with size 2
+```
+
+**修法**：只在实例**确实有**该属性时才复制（`if hasattr(...)`），而不是无条件赋 `None`。
+
+**教训**：`getattr` 的默认值只在**属性不存在**时生效，`None` 是一个真实的值。
+用「赋 `None` 表示未设置」这种约定去配合 `getattr(..., default)` 是自相矛盾的，
+两者必居其一：要么用 `hasattr` 判断，要么让默认值本身能处理 `None`。

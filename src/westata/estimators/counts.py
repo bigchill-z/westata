@@ -206,6 +206,50 @@ def _truncation_weight_values(
     return values
 
 
+def _resolve_shift_like(
+    value: Any,
+    data: pd.DataFrame,
+    kept_index: Any,
+    command: str,
+    label: str,
+) -> np.ndarray | None:
+    """Resolve Stata's ``offset(varname)`` / ``exposure(varname)`` to a vector.
+
+    Unlike the weight resolver this accepts an ARRAY as well as a column name: ``offset`` is a
+    prediction shift rather than a data weight, so there is nothing semantically wrong with
+    passing values already in memory.  An exposure must be strictly positive because it enters
+    the predictor inside a logarithm; an offset may take any finite value.
+    """
+
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if value not in data.columns:
+            raise ConsistencyError(
+                f"{command}: {label} names {value!r}, which is not in the data; "
+                f"columns are {list(data.columns)}"
+            )
+        values = data.loc[kept_index, value].to_numpy(dtype=float)
+    else:
+        array = np.asarray(value, dtype=float).reshape(-1)
+        if array.size == len(data):
+            values = array[np.asarray(kept_index)]
+        else:
+            values = array
+        if values.size != len(np.asarray(kept_index)):
+            raise ConsistencyError(
+                f"{command}: {label} has {values.size} entries but the estimation sample "
+                f"has {len(np.asarray(kept_index))} rows"
+            )
+    if not np.all(np.isfinite(values)):
+        raise ConsistencyError(f"{command}: {label} contains non-finite values")
+    if label == "exposure" and np.any(values <= 0.0):
+        raise ConsistencyError(
+            f"{command}: exposure must be strictly positive: it enters the linear "
+            "predictor as ln(exposure)"
+        )
+    return values
+
 
 # ----------------------------------------------------------------- mass functions
 
@@ -297,6 +341,8 @@ class _CountLikelihood(GenericLikelihoodModel):
         lower: float | None = None,
         upper: float | None = None,
         weights: Any = None,
+        offset: Any = None,
+        exposure: Any = None,
         **kwargs: Any,
     ) -> None:
         if family not in ("poisson", "nb"):
@@ -318,6 +364,31 @@ class _CountLikelihood(GenericLikelihoodModel):
         self.lower = lower
         self.upper = upper
         self._null_loglike: float | None = None
+        # Stata's ``offset()`` and ``exposure()`` both shift the log mean: an offset is added to
+        # the linear predictor as given, an exposure inside the logarithm (``mu = exp(xb)*expo``).
+        # Keeping them as one ``eta`` shift means the likelihood, the null model and the
+        # covariance all see the same predictor without three plumbing paths.
+        #
+        # MEASURED (400-row fixture, default_rng(77)): `ztp y x1 x2, offset(off)` gives
+        # b = [0.57668747, -0.257139, 0.14486013], ll = -456.14783920; `exposure(expo)` gives
+        # b = [0.56552092, ...], ll = -495.34058146. Both options are accepted by zip, zinb,
+        # ztp, tpoisson and tnbreg -- rejecting them here was a gap in this package, not a
+        # Stata limitation.
+        self._offset = (
+            None
+            if offset is None
+            else np.asarray(offset, dtype=float).reshape(-1)
+        )
+        self._exposure = (
+            None
+            if exposure is None
+            else np.asarray(exposure, dtype=float).reshape(-1)
+        )
+        if self._offset is not None and self._exposure is not None:
+            raise ValueError(
+                "count model: offset and exposure are alternatives in Stata "
+                "(offset() shifts the index, exposure() scales the mean); pass one"
+            )
 
         n_main = np.asarray(exog, dtype=float).shape[1]
         n_inflate = 0 if self._inflate_exog is None else self._inflate_exog.shape[1]
@@ -347,7 +418,16 @@ class _CountLikelihood(GenericLikelihoodModel):
         """Start from a plain Poisson / log-OLS fit, as Stata does."""
 
         log_y = np.log(np.maximum(np.asarray(self.endog, dtype=float), 0.5))
-        beta0, *_ = np.linalg.lstsq(self.exog, log_y, rcond=None)
+        # Regress on the SHIFTED target: fitting ``log(y)`` on ``X`` while the model predicts
+        # ``X b + offset`` biases the starting point by the offset and, with a large one, puts the
+        # optimiser many iterations away from the answer.  ``log_y - shift = X b`` is the same
+        # least-squares problem the model actually solves.
+        shift = np.zeros_like(log_y)
+        if self._offset is not None:
+            shift = shift + self._offset
+        if self._exposure is not None:
+            shift = shift + np.log(self._exposure)
+        beta0, *_ = np.linalg.lstsq(self.exog, log_y - shift, rcond=None)
 
         parts = [np.asarray(beta0, dtype=float)]
         if self._inflate_exog is not None:
@@ -364,12 +444,43 @@ class _CountLikelihood(GenericLikelihoodModel):
             parts.append(np.array([np.log(alpha0)]))
         return np.concatenate(parts)
 
+    def _shift_vector(self, rows: int) -> np.ndarray | None:
+        """``offset + ln(exposure)`` as one additive vector, or ``None`` when there is no shift.
+
+        Returning ``None`` rather than zeros lets the caller keep the plain-mean shortcut, which
+        is both faster and the exact Stata value when no offset is present.
+        """
+
+        if self._offset is None and self._exposure is None:
+            return None
+        shift = np.zeros(rows)
+        if self._offset is not None:
+            shift = shift + self._offset
+        if self._exposure is not None:
+            shift = shift + np.log(self._exposure)
+        return shift
+
+    def _shifted_eta(self, eta: np.ndarray) -> np.ndarray:
+        """Add the offset/exposure shift and clip, so ``exp`` cannot overflow.
+
+        An offset enters the index directly; an exposure enters inside the logarithm
+        (``mu = exp(xb) * exposure``), which is the same thing once logged.  Applying the
+        shift BEFORE the clip matters: clipping first and then adding a large offset could
+        still overflow ``exp``.
+        """
+
+        if self._offset is not None:
+            eta = eta + self._offset
+        if self._exposure is not None:
+            eta = eta + np.log(self._exposure)
+        return np.clip(eta, -_ETA_CLIP, _ETA_CLIP)
+
     def _split(self, params: np.ndarray) -> tuple[np.ndarray, np.ndarray | None, float | None]:
         """Unpack ``[beta, gamma, lnalpha]`` into mean, pi-index and alpha."""
 
         params = np.asarray(params, dtype=float).reshape(-1)
         k = self.exog.shape[1]
-        eta = np.clip(self.exog @ params[:k], -_ETA_CLIP, _ETA_CLIP)
+        eta = self._shifted_eta(self.exog @ params[:k])
         mu = np.exp(eta)
 
         gamma = None
@@ -446,7 +557,14 @@ class _CountLikelihood(GenericLikelihoodModel):
         if exog is None:
             exog = self.exog
         exog = np.asarray(exog, dtype=float)
-        eta = np.clip(exog @ params[: exog.shape[1]], -_ETA_CLIP, _ETA_CLIP)
+        # The shift applies only when predicting ON THE ESTIMATION DATA: ``exog`` supplied by the
+        # caller comes without a matching offset, so applying one there would silently add a
+        # term the caller never passed.
+        eta = exog @ params[: exog.shape[1]]
+        if exog.shape[0] == self.exog.shape[0]:
+            eta = self._shifted_eta(eta)
+        else:
+            eta = np.clip(eta, -_ETA_CLIP, _ETA_CLIP)
         mu = np.exp(eta)
 
         if self.lower is not None:
@@ -517,13 +635,29 @@ class _CountLikelihood(GenericLikelihoodModel):
         n = y.shape[0]
         weight = np.ones(n) if self._weights is None else self._weights
         if self.lower is not None and self.family == "poisson":
-            # ztp/tpoisson: single-parameter null at mu = mean(y), truncation kept.
+            # ztp/tpoisson: single-parameter null, truncation kept.
             # WEIGHTED: measured on the 400-row fixture, `ztp y x1 [fw=w]` reports
             # e(ll_0) = -1727.961471155567 against -571.379901663369 unweighted, i.e.
             # exactly ``sum(w * (logpmf - log_trunc))`` at the WEIGHTED mean of y, not
             # the unweighted null rescaled.  A null built from the unweighted mean
             # would corrupt e(chi2) and e(r2_p) without any visible shape error.
-            mu = np.full(n, max(float((weight * y).sum() / max(weight.sum(), 1e-300)), 1e-6))
+            #
+            # WITH AN OFFSET/EXPOSURE the null is no longer flat: the shift varies by row, so
+            # ``mu`` is ``exp(c + shift)`` and ``c`` is chosen so the PREDICTED TOTAL matches
+            # the observed one, ``sum(w*mu) == sum(w*y)``.  That reduces to ``mu = mean(y)``
+            # when there is no shift, which is why the unshifted code was right.
+            #
+            # MEASURED: `ztp yp x1 x2, offset(off)` gives e(ll_0) = -597.4925735712033 and the
+            # moment-matched null gives -597.4925735712 (gap 0.0e+00); refitting the
+            # constant-only truncated model by ML gives -582.6778, which is 14.8 units away, so
+            # the moment match is the right reading of Stata's null here.
+            shift = self._shift_vector(n)
+            if shift is None:
+                mu = np.full(n, max(float((weight * y).sum() / max(weight.sum(), 1e-300)), 1e-6))
+            else:
+                weighted_mean = max(float((weight * y).sum() / max(weight.sum(), 1e-300)), 1e-6)
+                base = float((weight * np.exp(shift)).sum() / max(weight.sum(), 1e-300))
+                mu = np.exp(np.log(max(weighted_mean, 1e-300) / max(base, 1e-300)) + shift)
             value = float(
                 np.sum(weight * (_poisson_logpmf(y, mu) - self._log_truncation(mu, None)))
             )
@@ -540,6 +674,12 @@ class _CountLikelihood(GenericLikelihoodModel):
                 lower=self.lower,
                 upper=self.upper,
                 weights=self._weights,
+                # The constant-only model keeps the SAME offset/exposure: Stata's null is the
+                # model with the main equation reduced to a constant, not one that also drops
+                # the shift.  MEASURED: `tnbreg yp x1 x2, ll(0) offset(off)` reports
+                # e(ll_0) = -534.4775253975882, exactly the ll of `tnbreg yp, ll(0) offset(off)`.
+                offset=self._offset,
+                exposure=self._exposure,
             )
             try:
                 fitted = null.fit(
@@ -604,6 +744,12 @@ class _CountBase(_DiscreteBase):
     _truncation_weights: np.ndarray | None = None
     _weight_type: str | None = None
     _weight_expression: str = ""
+    #: ``offset()``/``exposure()`` vectors, aligned to the estimation rows.  Class defaults so a
+    #: directly-constructed model is simply unshifted.
+    _offset_values: np.ndarray | None = None
+    _exposure_values: np.ndarray | None = None
+    _offset_name: str = ""
+    _exposure_name: str = ""
 
     def _main_count(self) -> int:
         """Regressors in the main equation (including the constant)."""
@@ -632,7 +778,36 @@ class _CountBase(_DiscreteBase):
             lower=getattr(self, "_lower", None),
             upper=getattr(self, "_upper", None),
             weights=getattr(self, "_truncation_weights", None),
+            offset=getattr(self, "_offset_values", None),
+            exposure=getattr(self, "_exposure_values", None),
         )
+
+    def _resolve_shift(
+        self, data: Any, kept_index: Any, offset: Any = None, exposure: Any = None
+    ) -> None:
+        """Resolve ``offset``/``exposure`` names to vectors on the estimation rows.
+
+        The values are attached to the MODEL rather than passed straight to the likelihood so
+        ``null_loglike`` -- which builds a second likelihood -- sees the same shift.
+        """
+
+        if offset is None and exposure is None:
+            return
+        self._offset_values = _resolve_shift_like(
+            offset, data, kept_index, self._stata_command, "offset"
+        )
+        self._exposure_values = _resolve_shift_like(
+            exposure, data, kept_index, self._stata_command, "exposure"
+        )
+        if self._offset_values is not None and self._exposure_values is not None:
+            raise ConsistencyError(
+                f"{self._stata_command}: offset() and exposure() are alternatives in Stata "
+                "(offset() shifts the index, exposure() scales the mean); pass one"
+            )
+        if offset is not None and isinstance(offset, str):
+            self._offset_name = offset
+        if exposure is not None and isinstance(exposure, str):
+            self._exposure_name = exposure
 
     # -- derivatives -------------------------------------------------------
     def _information(self, model: Any, params: np.ndarray) -> np.ndarray:
@@ -778,6 +953,17 @@ class _CountBase(_DiscreteBase):
         _response = str(getattr(self, "_response_name", "") or "")
         if _response:
             scalars["depvar"] = _response
+        # ``e(offset)``: ONE macro, not two.  Stata stores an exposure as ``ln(<name>)`` because
+        # the log is what enters the predictor, and it leaves the macro ABSENT (not empty) when
+        # there is no shift.  MEASURED on StataNow 19.5, 400-row fixture:
+        #   `ztp yp x1 x2, offset(off)`    -> e(offset) = "off"
+        #   `ztp yp x1 x2, exposure(expo)` -> e(offset) = "ln(expo)"
+        #   `ztp yp x1 x2`                 -> the macro does not exist
+        if self._offset_values is not None and self._offset_name:
+            scalars["offset"] = self._offset_name
+        elif self._exposure_values is not None:
+            name = str(getattr(self, "_exposure_name", "") or "")
+            scalars["offset"] = f"ln({name})" if name else "ln(exposure)"
         return scalars
 
     # -- fit ---------------------------------------------------------------
@@ -965,6 +1151,8 @@ class _ZeroInflatedBase(_CountBase):
         inflate: str | None = None,
         subset: Any = None,
         freq_weights: str | None = None,
+        offset: Any = None,
+        exposure: Any = None,
     ) -> "_ZeroInflatedBaseT":
         """Build the model from a formula (Stata ``zip y x, inflate(z)``).
 
@@ -976,6 +1164,10 @@ class _ZeroInflatedBase(_CountBase):
         ``freq_weights`` is accepted only so the rejection is explicit: this model does not implement
         weighting, and fitting unweighted while a caller asked for weights would report valid-looking numbers
         for the wrong sample.
+
+        ``offset``/``exposure`` implement Stata's ``offset(varname)``/``exposure(varname)``: both
+        ``zip`` and ``zinb`` accept them (MEASURED).  They apply to the COUNT equation only; the
+        inflation equation is a logit and takes no offset.
         """
 
         if freq_weights is not None:
@@ -988,6 +1180,28 @@ class _ZeroInflatedBase(_CountBase):
         model = super().from_formula(formula, data, subset=subset)
         if inflate is not None:
             model._set_inflate(formula, str(inflate).strip(), model._model_data)
+        # Resolved on the estimation rows, exactly as the shared `_DiscreteBase.from_formula`
+        # does for the plain Poisson/NB models.
+        frame = model._model_data
+        kept = frame.index if frame is not None else None
+        if offset is not None or exposure is not None:
+            if frame is None:  # pragma: no cover - from_formula always sets it
+                raise ConsistencyError(
+                    f"{cls._stata_command}: the estimation sample was not retained"
+                )
+            model._offset_values = _resolve_shift_like(
+                offset, frame, kept, cls._stata_command, "offset"
+            )
+            model._exposure_values = _resolve_shift_like(
+                exposure, frame, kept, cls._stata_command, "exposure"
+            )
+            if model._offset_values is not None and model._exposure_values is not None:
+                raise ConsistencyError(
+                    f"{cls._stata_command}: offset() and exposure() are alternatives in Stata "
+                    "(offset() shifts the index, exposure() scales the mean); pass one"
+                )
+            model._offset_name = offset if isinstance(offset, str) else ""
+            model._exposure_name = exposure if isinstance(exposure, str) else ""
         return model
 
     def _set_inflate(
@@ -1179,6 +1393,8 @@ class _TruncatedBase(_CountBase):
         subset: Any = None,
         weights: str | None = None,
         weight_type: str | None = None,
+        offset: Any = None,
+        exposure: Any = None,
     ) -> "_TruncatedBaseT":
         """Build from a formula (Stata ``ztp y x``, ``tpoisson y x, ll(1)``).
 
@@ -1190,6 +1406,10 @@ class _TruncatedBase(_CountBase):
         ``weights``/``weight_type`` implement Stata's ``[fw=]``/``[iw=]``/``[pw=]``.
         MEASURED on StataNow 19.5: all three are accepted by ``ztp``, ``tpoisson``
         and ``tnbreg``; ``[aw=]`` is refused with r(101) "aweights not allowed".
+
+        ``offset``/``exposure`` implement Stata's ``offset(varname)``/``exposure(varname)``,
+        both of which all three commands accept (MEASURED; ``offset(off)`` on the 400-row
+        fixture moves ``ztp``'s ll from -486.4008 to -456.1478).
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -1222,6 +1442,19 @@ class _TruncatedBase(_CountBase):
         model._truncation_weights = values
         model._weight_type = resolved
         model._weight_expression = "" if weights is None else f"= {weights}"
+        model._offset_values = _resolve_shift_like(
+            offset, data, kept_index, cls._base_command, "offset"
+        )
+        model._exposure_values = _resolve_shift_like(
+            exposure, data, kept_index, cls._base_command, "exposure"
+        )
+        if model._offset_values is not None and model._exposure_values is not None:
+            raise ConsistencyError(
+                f"{cls._base_command}: offset() and exposure() are alternatives in Stata "
+                "(offset() shifts the index, exposure() scales the mean); pass one"
+            )
+        model._offset_name = offset if isinstance(offset, str) else ""
+        model._exposure_name = exposure if isinstance(exposure, str) else ""
         return model
 
     def _extra_param_names(self, count: int) -> list[str]:

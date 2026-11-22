@@ -120,12 +120,42 @@ def test_marginsnotok_carries_the_full_list(fixture_name, request) -> None:
 
 
 @pytest.mark.parametrize("fixture_name", ["logit_fit", "probit_fit"])
-def test_the_offset_is_empty_because_none_was_specified(fixture_name, request) -> None:
-    """``logit.ado:252``: ``ereturn local offset1`` -- an empty macro when unused."""
+def test_the_offset_macro_is_absent_when_none_was_specified(
+    fixture_name, request
+) -> None:
+    """``logit.ado:251-252``: the macro does not exist, it is not an empty string.
+
+    ``ereturn local offset `e(offset1)'`` copies ``e(offset1)``, which the ML machinery
+    leaves unset when no ``offset()`` was given -- so ``"offset" in e`` is False.  MEASURED
+    on StataNow 19.5: ``logit b0 x1`` gives no ``e(offset)`` at all, while
+    ``logit b0 x1, offset(off)`` gives ``"off"``.
+
+    The distinction matters: a caller testing ``"offset" in e`` branches on it, and an empty
+    string that looks present sends them down the wrong path.
+    """
 
     e = request.getfixturevalue(fixture_name).e
 
-    assert str(e["offset"]) == ""
+    assert "offset" not in e
+
+
+@pytest.mark.parametrize("fixture_name", ["logit_fit", "probit_fit"])
+def test_the_offset_macro_names_the_offset_variable(fixture_name, request) -> None:
+    """With ``offset(off)`` the macro names the variable (MEASURED, StataNow 19.5).
+
+    The same fit is redone with an offset rather than adding a fixture, so both readings of
+    the macro sit next to each other.
+    """
+
+    frame = _frame()
+    frame["off"] = np.linspace(-0.5, 0.5, len(frame))
+    formula = "yb ~ x"
+    fitted = {
+        "logit_fit": ws.Logit.from_formula(formula, frame, offset="off").fit(),
+        "probit_fit": ws.Probit.from_formula(formula, frame, offset="off").fit(),
+    }[fixture_name]
+
+    assert fitted.e["offset"] == "off"
 
 
 # --------------------------------------------------------- the two disagree

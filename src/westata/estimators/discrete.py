@@ -163,6 +163,22 @@ def _check_offset_like(values: Any, observations: int, label: str) -> "np.ndarra
     return array
 
 
+def _offset_macro(estimator: Any) -> dict[str, Any]:
+    """Stata's single ``e(offset)`` macro, or ``{}`` when the model has no offset.
+
+    An exposure is reported as ``ln(<name>)`` because the log is what enters the predictor; a
+    plain offset keeps its own name.  MEASURED on StataNow 19.5 (see the call site).
+
+    Takes the ESTIMATOR, not the backend result: the name is recorded on the westata model in
+    ``from_formula`` and the statsmodels results object never carries it.
+    """
+
+    name = getattr(estimator, "_westata_offset_name", "")
+    if not name:
+        return {}
+    return {"offset": name}
+
+
 def _resolve_offset_like(
     value: Any, data: Any, kept_index: Any, label: str
 ) -> "np.ndarray | None":
@@ -886,6 +902,16 @@ class _DiscreteBase:
                 f"{cls._stata_command}: exposure() and offset() are alternatives in Stata "
                 "and cannot be given together"
             )
+        # ``e(offset)`` is ONE macro covering both options, and an exposure is stored as
+        # ``ln(<name>)`` because the log is what enters the predictor.  MEASURED on StataNow 19.5:
+        #   `poisson y x, offset(off)`    -> e(offset) = "off"
+        #   `poisson y x, exposure(expo)` -> e(offset) = "ln(expo)"
+        #   `poisson y x`                 -> the macro is ABSENT
+        model._westata_offset_name = ""
+        if model._offset is not None and isinstance(offset, str):
+            model._westata_offset_name = offset
+        elif model._exposure is not None and isinstance(exposure, str):
+            model._westata_offset_name = f"ln({exposure})"
         # IWEIGHT REPORTS THE ORIGINAL ROW COUNT. MEASURED: `logit foreign price [iw=w]` and
         # `[fw=w]` give IDENTICAL estimates and standard errors, but iweight stores e(N) = 74 (the
         # rows supplied) while fweight stores 147 (the weight total). So the expansion is right for
@@ -1531,9 +1557,15 @@ class _DiscreteBase:
             # The help file names the quantity directly, so the value now comes from the
             # backend's own iteration count.
             "ic": _iteration_count(result),
-            # ``logit.sthlp:269``: the linear offset variable.  This package does not
-            # implement ``offset()``, so Stata's empty-string-for-none convention applies.
-            "offset": getattr(result, "_westata_offset_name", ""),
+            # ``logit.sthlp:269``: "the linear offset variable".  There is ONE macro, not two:
+            # exposure() is stored as ``ln(<name>)`` because that is what enters the predictor.
+            # MEASURED on StataNow 19.5:
+            #   `poisson y x, offset(off)`    -> e(offset) = "off"
+            #   `poisson y x, exposure(expo)` -> e(offset) = "ln(expo)"
+            #   `poisson y x`                 -> the macro is ABSENT (not an empty string)
+            # The absent/empty distinction matters: `"offset" in e` is how callers test for it,
+            # and an empty string that looks present sends them to the wrong branch.
+            **_offset_macro(self),
         }
         # ``LR test of alpha=0`` COMPARES AGAINST THE POISSON FIT, not against the constant-only
         # model. Measured on `nbreg mpg weight fgn`: Stata prints "chibar2(01) = 0.00", and

@@ -4311,3 +4311,193 @@ def _vecm_deterministic_code(specification: Any) -> str
    同名嵌套最容易误读成「加一个趋势项」。判断依据只能是日志似然的交叉比对，不能是名字。
 3. **「差一点」比「差很多」危险**。`"lo"` 与 `"colo"` 的 ll 只差 0.73，落在肉眼合理范围内；
    差 100 的错误会被立刻发现，差 0.7 的会被当成数值噪声写进注释。
+
+
+### 13.50 `zip`/`zinb`/`ztp`/`tpoisson`/`tnbreg` 的 `offset()` / `exposure()`（**顺带修掉 `e(offset)` 一个既有缺陷**）
+
+四个计数扩展命令此前没有 `offset=`/`exposure=` 参数：`discrete.py` 的
+`_DiscreteBase.from_formula` 早已接线（§13.49.2），但 `counts.py` 的
+`_TruncatedBase.from_formula` 与 `_ZeroInflatedBase.from_formula` 各自建设计，绕过了那条
+公共路径。
+
+#### 13.50.1 接受集：五个命令**全收**两个选项
+
+之前一轮把这里判成「不支持」，实际是探针语法写错（见 §13.50.6 第 1 条）。
+
+| 命令 | `offset()` | `exposure()` |
+|---|---|---|
+| `ztp` | ✅ | ✅ |
+| `tpoisson` | ✅ | ✅ |
+| `tnbreg` | ✅ | ✅ |
+| `zip` | ✅ | ✅ |
+| `zinb` | ✅ | ✅ |
+
+**语法**：`zip y x1 x2, inflate(x1) offset(off)` —— 逗号之后用**空格**分隔选项。
+写成 `inflate(x1), offset(off)`（逗号后又一逗号）报 **r(198) invalid 'offset'**，措辞
+像一个不存在的选项，但真不存在的选项报的是 **r(198) option bogusoption() not allowed**。
+
+**偏移只进计数方程**：`inflate()` 是 logit，不吃 offset。`zip y, offset(off)` 单独用会报
+**r(198) option inflate() required** —— 做 `zip`/`zinb` 的 null 对照时必须带 `inflate()`。
+
+#### 13.50.2 全精度目标值（400 行 fixture，`default_rng(77)`）
+
+| 命令 | N | `e(ll)` | `e(ll_0)` |
+|---|---|---|---|
+| `ztp yp x1 x2` | 400 | -486.40078065775526 | -632.786656818426 |
+| `ztp yp x1 x2, offset(off)` | 400 | -456.14783919704774 | -597.4925735712033 |
+| `ztp yp x1 x2, exposure(expo)` | 400 | -495.3405814618271 | -635.109891983098 |
+| `tpoisson yp x1 x2, ll(0) offset(off)` | 400 | -456.14783919704774 | -597.4925735712033 |
+| `tpoisson yp x1 x2, ll(0) exposure(expo)` | 400 | -495.3405814618271 | -635.109891983098 |
+| `tnbreg yp x1 x2, ll(0)` | 400 | -480.13508330520705 | -548.8417675855839 |
+| `tnbreg yp x1 x2, ll(0) offset(off)` | 400 | -455.4803135520318 | -534.4775253975882 |
+| `tnbreg yp x1 x2, ll(0) exposure(expo)` | 400 | -484.61190980965983 | -548.2185129461722 |
+| `zip y0 x1 x2, inflate(x1)` | 400 | -569.403654226316 | -613.534089169893 |
+| `zip ..., offset(off)` | 400 | -545.9991520244666 | -591.1230555907467 |
+| `zip ..., exposure(expo)` | 400 | -577.6051211176923 | -620.9525939237589 |
+| `zinb y0 x1 x2, inflate(x1)` | 400 | -568.2399626347459 | -600.3901925685814 |
+| `zinb ..., offset(off)` | 400 | -545.9991457704493 | -584.288229751202 |
+| `zinb ..., exposure(expo)` | 400 | -574.0979962095745 | -603.871628979209 |
+
+fixture：`x1/x2 = rng.normal(size=400)`；`off = rng.normal(scale=0.3, size=400)`；
+`expo = exp(rng.normal(scale=0.2, size=400))`；`mu = exp(0.4 + 0.5x1 - 0.2x2 + off)`；
+`counts = rng.poisson(mu)`；`yp = where(counts<1, 1, counts)`；
+`y0 = where(uniform<0.25, 0, counts)`。**抽取顺序影响结果**：`expo` 必须在 `poisson` 之前抽，
+否则随机流错位、目标值全部失效（本轮踩过一次）。
+
+`ztp` 与 `tpoisson` 在 `ll(0)` 上是**同一个模型**，两者给出逐位相同的 ll 与 ll_0。
+
+#### 13.50.3 机制：三处接线，`e(ll_0)` 也带偏移
+
+1. **`_CountLikelihood` 新增 `offset=`/`exposure=`**，存成向量；新增 `_shift_vector(rows)`
+   （返回 `offset + ln(exposure)` 或 `None`，`None` 让调用方保留「平坦均值」的快速路径）与
+   `_shifted_eta(eta)`。**先加偏移、后 clip**：先 clip 再加一个大 offset 仍会让 `exp` 溢出。
+2. **`_split` 用 `_shifted_eta`**，所以似然、梯度、VCE 全部看到偏移；
+   `predict` **只在 `exog.shape[0] == self.exog.shape[0]` 时**才加偏移（调用方自己传入的
+   `exog` 没有配套偏移，加上去会凭空多一项）。
+3. **`null_loglike` 的 `ztp` 分支改成矩匹配**：有偏移时 null 不再是平坦的
+   `mean(y)`，而要求 `sum(w*mu) == sum(w*y)`，即
+   `mu = exp(c + shift)`、`c = ln(加权均值 / 加权 exp(shift) 均值)`；无偏移时退回
+   `mu = mean(y)`（所以旧代码本来就对）。`tnbreg`/`zip`/`zinb` 的 null 是**重新拟合**
+   常数项模型，偏移原样传下去（`offset=self._offset, exposure=self._exposure`）。
+
+   实测：`zip` 的 `e(ll_0)` 比本包高 2.3e-09（无偏移）/ 1.2e-08（offset）/ 2.8e-09
+   （exposure），这是 Stata 与 statsmodels 在第二个拟合上的数值差，不是公式错。
+
+#### 13.50.4 顺带修掉 `e(offset)`：**一个宏，且无偏移时不存在**
+
+`discrete.py` 原来写
+```python
+"offset": getattr(result, "_westata_offset_name", ""),
+```
+而 `_westata_offset_name` **从未被赋值**，所以所有离散/计数模型都报空串。实测 Stata：
+
+| 命令 | `e(offset)` |
+|---|---|
+| `poisson y x` | **宏不存在** |
+| `poisson y x, offset(off)` | `"off"` |
+| `poisson y x, exposure(expo)` | `"ln(expo)"` |
+| `logit b0 x1` | **宏不存在** |
+| `logit b0 x1, offset(off)` | `"off"` |
+| `probit ...` | 同 `logit` |
+
+两个要点：
+- **只有一个宏**，`exposure()` 存成 `ln(<name>)`（进预测器的就是对数），没有 `e(exposure)`；
+- **无偏移时宏不存在**，不是空字符串。`"offset" in e` 是调用方判断有无偏移的方式，
+  给一个「看起来存在」的空串会把他们送进错分支。
+
+修法：`discrete.py` 的 `from_formula` 写 `model._westata_offset_name = ""` 再按
+`offset`/`exposure` 填（exposure 拼 `ln(<name>)`）；`_offset_macro(estimator)` 返回
+`{}` 或 `{"offset": name}`，用 `**_offset_macro(self)` 展开。**必须传 estimator 而不是
+backend result**——名字记在 westata 模型上，statsmodels 的结果对象没有它（本轮第一次改就
+犯了这个错，poisson 仍然报 `None`）。
+
+`tests/test_logit_ereturn_locals.py:122` 原来断言 `str(e["offset"]) == ""`，断言的是错事实，
+已改写为 `"offset" not in e` 并新增一条「带 offset 时等于变量名」。
+
+#### 13.50.5 实现清单
+
+`src/westata/estimators/counts.py`：
+- 模块级 `_resolve_shift_like(value, data, kept_index, command, label)`：字符串按列名在
+  `kept_index` 行上取值；数组长度等于全表则同样索引、否则按原样；非有限报错；
+  `label == "exposure"` 时要求严格正（进 `ln`）。
+- `_CountLikelihood.__init__(..., offset=None, exposure=None)`、`_shift_vector`、
+  `_shifted_eta`；`_split`/`predict`/`start_params` 接线；`null_loglike` 的矩匹配分支。
+  `offset` 与 `exposure` 同时给抛 `ValueError`。
+- `_CountBase` 类属性 `_offset_values`/`_exposure_values`/`_offset_name`/`_exposure_name`；
+  `_make_sm_model` 把两者传进 `_CountLikelihood`；`_extra_scalars` 写 `e(offset)`
+  （offset → 变量名，exposure → `ln(name)`，都没有则不写键）。
+- `_TruncatedBase.from_formula(..., offset=None, exposure=None)` 与
+  `_ZeroInflatedBase.from_formula(..., offset=None, exposure=None)`：在 `kept_index` /
+  `_model_data` 上解析、互斥校验、记名字。
+
+`src/westata/estimators/discrete.py`：`_offset_macro(estimator)` + `from_formula` 里记
+`_westata_offset_name`。
+
+#### 13.50.6 本轮三个自身错误
+
+1. **把探针语法错当成能力缺失（第 8 次）**。`zip y x1 x2, inflate(x1), offset(off)` 报
+   r(198) `invalid 'offset'`，我先判成「不支持」，随后才注意到真不存在的选项报的是
+   `option bogusoption() not allowed`。**rcode 相同不代表原因相同**（§13.46 的第 45 条已记过
+   一次）。
+2. **改 fixture 时漏掉一次抽取，令全部目标值失效**。`_probe_zinb5.py` 里我省掉了 `expo`
+   的抽样，随机流错位，`zinb offset` 的 profile 最优落到 `lnalpha=-30`（ll 反而高 3.8）。
+   凡是「目标值对不上」先核对 fixture 的重建顺序。
+3. **`**_offset_macro(result)` 传错了对象**。名字记在 estimator 上，statsmodels 的结果对象
+   没有，于是修完仍然报 `None`。教训：给宏函数传参前先确认属性挂在哪一层。
+
+#### 13.50.7 `zinb, offset()` 只在优化器精度内一致（**平台，不是接线错误**）
+
+`zinb ..., offset(off)` 的目标 ll 是 -545.9991457704493，本包给 -545.9993230298（差
+**1.77e-04**）。这不是偏移错：
+
+- Stata 自己的 `lnalpha = -17.256337`（alpha ≈ 3.2e-8），本包停在 `-11.476968`（alpha ≈ 1.0e-5）；
+- 在 Stata 的那个 `lnalpha` 上固定后重优化其余参数，本包给 -545.999146457098，与目标差
+  **6.9e-07**；
+- 从 -16 到 -12 扫 `lnalpha`，似然只在 **2e-05** 内变化，而 -20 处的值
+  （-545.999083）**比两者都好**。所以这一段是 `alpha` 方向的平台，两边的优化器只是停在了
+  不同点上，把容差钉到 1e-10 等于在钉一次抛硬币。
+
+测试里这条单独写成 `test_zinb_offset_matches_to_optimiser_precision_only`，容差
+`rel=1e-4`，同时断言**系数**仍对得上（用位置映射，见下）。
+
+**参数顺序**：Stata 是 `[main x1, main x2, main _cons, inflate x1, inflate _cons, lnalpha]`，
+本包是 `[main _cons, main x1, main x2, inflate _cons, inflate x1, lnalpha]` ——
+**按名映射而不是按位置**。这是本项目第 4 次踩这个。
+
+#### 13.50.8 测试与回归
+
+新建 `tests/test_counts_offset.py`（**38 项**）：
+- 12 个 `(命令, 选项)` 组合钉 `e(ll)`（`rel=1e-10`）；
+- 同 12 个钉 `e(ll_0)`（`rel=1e-9`，`zinb offset` 单独放宽）；
+- `test_zinb_offset_matches_to_optimiser_precision_only`：`rel=1e-4` + 系数按名映射；
+- `test_the_shift_changes_the_fit`：有偏移与无偏移差 > 20 ll（一个不干活的偏移等于 bug）；
+- `test_exposure_is_the_log_of_the_column`：`exposure(expo)` 必须等于
+  `offset=ln(expo)`（未取对数的读法给出完全不同的拟合）；
+- `test_offset_and_exposure_together_are_refused` / `test_a_missing_column_is_named` /
+  `test_a_non_positive_exposure_is_refused` / `test_a_negative_offset_is_allowed`
+  四条拒绝与放行路径；
+- `test_the_offset_macro_is_absent_without_an_offset` / `..._names_the_variable` /
+  `..._logs_an_exposure`（且 `"exposure" not in e`）/ 两个「宏到达哪些族」；
+- `test_the_shift_follows_the_rows_through_missingness`：删行后权重/偏移仍跟随行；
+- `test_a_bare_array_works_as_an_offset`。
+
+`tests/test_logit_ereturn_locals.py`：`test_the_offset_is_empty_because_none_was_specified`
+改成 `test_the_offset_macro_is_absent_when_none_was_specified`，并新增
+`test_the_offset_macro_names_the_offset_variable`（2 + 2 项）。
+
+| 命令 | 结果 |
+|---|---|
+| `pytest tests/test_counts_offset.py` | **38 passed** |
+| `pytest tests/test_logit_ereturn_locals.py tests/test_counts_offset.py` | **54 passed** |
+| `pytest -k "counts or discrete or offset or truncated or zip or zinb or ztp or nbreg or tpoisson or ereturn"`（排除 plotting） | **506 passed** |
+| `scripts/check_naming.py` | contract_total 136 / done 136 / **0 finding** |
+
+#### 13.50.9 三条教训
+
+1. **`e()` 宏的「不存在」与「空串」是两种事实**。给一个不存在的宏填空串，代码看着更「健壮」，
+   但调用方的 `"x" in e` 会走错分支。先确认宏存在与否，再决定写什么。
+2. **一个选项可能借另一个宏上报**。`exposure()` 没有自己的宏，被塞进 `e(offset)` 且带 `ln()`。
+   按选项名去找宏名会找不到，按「它进了哪个宏」去找才对。
+3. **平台上的差异不是错误**。`zinb` 的 `alpha` 在 1e-7 量级时似然完全平坦，两边落在不同点，
+   差 1.8e-04。把这种情况写成「不匹配」会掩盖真问题，写成「匹配」又会放过真问题——正确做法是
+   钉住不平台的那部分（系数），并把这个平台的实测范围写进测试注释。

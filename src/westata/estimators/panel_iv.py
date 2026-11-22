@@ -2072,6 +2072,16 @@ class PanelPcse:
             raise ConsistencyError(
                 "xtpcse: the design matrix dropped rows; filter the data first"
             )
+        # A WEIGHT MAY BE A COLUMN NAME, as in Stata's ``[aweight=w]``. `_pcse_weight_values`
+        # only understands arrays because `xtgls` resolves its expression before this point;
+        # `xtpcse` has no such step, so a string that names a column is looked up here --
+        # against the SURVIVING rows, so a name plus listwise deletion cannot misalign.
+        if isinstance(weights, str):
+            if weights not in kept_frame.columns:
+                raise ConsistencyError(
+                    f"xtpcse: weight variable {weights!r} is not in the data"
+                )
+            weights = kept_frame[weights].to_numpy(dtype=float)
         codes, sizes = _panel_labels(kept_frame, entity, command)
         periods = _panel_periods(kept_frame, time, command)
         model = cls(
@@ -2257,7 +2267,8 @@ class PanelPcse:
                 weight_scale = np.sqrt(self._weights / (total / nobs))
             else:  # iweight
                 weight_scale = np.sqrt(self._weights)
-                reported_n = int(round(float(self._weights.sum())))
+                # Stata TRUNCATES the iweight N -- `e(N)` is `int(sum(w))`, not a rounding.
+                reported_n = int(float(self._weights.sum()))
 
         design = self._X if weight_scale is None else self._X * weight_scale[:, None]
         response = self._y if weight_scale is None else self._y * weight_scale

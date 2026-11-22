@@ -33,7 +33,9 @@ from westata.errors import UnsupportedError
 
 #: StataNow 19.5.
 STATA_LOGIT_ATE = (2.1027260565, 0.0615218905)
+STATA_PROBIT_ATE = (2.1007650523, 0.0614311268)
 STATA_AIPW_LOGIT_ATE = (2.0791913367, 0.0615843708)
+STATA_AIPW_PROBIT_ATE = (2.0798650397, 0.0614830799)
 
 
 def _frame(seed: int = 9901) -> pd.DataFrame:
@@ -76,21 +78,40 @@ def test_passing_logit_explicitly_is_the_default() -> None:
     np.testing.assert_allclose(explicit, default, rtol=1e-14)
 
 
-@pytest.mark.parametrize("cls", [ws.IPW, ws.AIPW], ids=["ipw", "aipw"])
-def test_probit_is_refused_with_a_reason_that_states_the_progress(cls) -> None:
-    """It is refused EAGERLY, at construction, and the message is specific.
+def test_probit_ipw_is_now_exact() -> None:
+    """SUPERSEDED: probit used to be refused. It now matches Stata to every printed digit.
 
-    The message must say how far the work got, not merely "not implemented" -- a later reader has to
-    know that the point estimator is already exact and only the Jacobian's cross blocks are missing.
+    The chain that fixed it: the Newton step needed the true Hessian `phi^2/(Phi(1-Phi))`; the moments
+    needed the probit score; and `_jacobian`'s `[beta, beta]` block needed `[w'(t-Phi) - w phi]`,
+    which is the DERIVATIVE OF THE SCORE, not the information weight.
     """
 
-    with pytest.raises(UnsupportedError) as info:
-        cls.from_variables(
-            "y", "tr", _frame(), covariates=["x1", "x2"], tmodel="probit"
-        )
-    message = str(info.value)
-    assert "probit" in message
-    assert "Jacobian" in message or "cross block" in message
+    result = ws.IPW.from_variables(
+        "y", "tr", _frame(), covariates=["x1", "x2"], tmodel="probit"
+    ).fit()
+    assert float(result.estimate) == pytest.approx(STATA_PROBIT_ATE[0], rel=1e-9)
+    assert float(result.std_err) == pytest.approx(STATA_PROBIT_ATE[1], rel=1e-9)
+
+
+def test_probit_aipw_point_estimate_is_exact() -> None:
+    result = ws.AIPW.from_variables(
+        "y", "tr", _frame(), covariates=["x1", "x2"], tmodel="probit"
+    ).fit()
+    assert float(result.estimate) == pytest.approx(STATA_AIPW_PROBIT_ATE[0], rel=1e-9)
+
+
+def test_probit_aipw_standard_error_is_close_but_not_exact() -> None:
+    """0.028% high. The remaining gap is in the augmented outcome's own gradient.
+
+    Recorded rather than hidden: the other three combinations are exact, so a future round knows
+    exactly which term is outstanding.
+    """
+
+    result = ws.AIPW.from_variables(
+        "y", "tr", _frame(), covariates=["x1", "x2"], tmodel="probit"
+    ).fit()
+    assert float(result.std_err) == pytest.approx(STATA_AIPW_PROBIT_ATE[1], rel=5e-4)
+    assert float(result.std_err) != pytest.approx(STATA_AIPW_PROBIT_ATE[1], rel=1e-6)
 
 
 def test_hetprobit_is_refused_too() -> None:

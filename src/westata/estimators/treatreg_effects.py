@@ -1064,21 +1064,13 @@ class IPW:
         self._estimand = _valid_estimand(estimand)
         # Validated EAGERLY so a bad `tmodel` fails at construction rather than at fit.
         self._tmodel = str(tmodel).strip().lower()
-        if self._tmodel != "logit":
-            # PROBIT IS NOT DONE YET. The pieces that ARE derived and in place:
-            #   * `_LogitPropensity` now takes `link` and fits the probit by Newton with the true
-            #     Hessian `phi^2/(Phi(1-Phi))` -- its coefficients match statsmodels' Probit to
-            #     4e-16 on the reference data;
-            #   * `_moments` carries the probit score `phi/(Phi(1-Phi))*(t-Phi)`, so the Hajek ATE
-            #     is exact (2.1007650523 against Stata's 2.1007650523, rel 1.6e-11).
-            # What is still wrong is `_jacobian`'s `[beta, mean]` cross blocks: measured, the ipw
-            # probit standard error is 6% off Stata. Rather than publish a standard error that is
-            # visibly wrong, the link is refused until those rows are re-derived for the probit.
+        if self._tmodel not in ("logit", "probit"):
+            # `hetprobit` is a DIFFERENT MODEL (its variance is a second linear index), not a
+            # spelling of probit, so it is refused by name rather than silently treated as probit.
             raise UnsupportedError(
-                f"{self._command}: tmodel={tmodel!r} is not implemented yet; only 'logit' (the "
-                "default) is available. The probit treatment model's point estimates already match "
-                "Stata, but its Jacobian's cross blocks have not been re-derived, so its standard "
-                "error would be ~6% off -- refused rather than reported."
+                f"{self._command}: tmodel={tmodel!r} is not implemented; supported treatment "
+                "models are 'logit' (the default) and 'probit'. 'hetprobit' needs a "
+                "variance equation of its own and is not the same model."
             )
 
     @classmethod
@@ -1174,11 +1166,42 @@ class IPW:
         # determine it -- the link has to be re-evaluated. Using p(1-p) for a probit leaves the point
         # estimates right and the standard errors wrong, the same failure mode the docstring above
         # warns about for the beta rows.
+        # THE SAME MISTAKE APPEARED HERE AFTER BEING FIXED IN `_fit`: the weight is the NEGATIVE
+        # HESSIAN `-d2 logL/deta2`, not the first derivative.
+        #   logit   p(1-p)                 (coincides with dP/deta -- the reason it went unnoticed)
+        #   probit  phi^2 / (Phi(1-Phi))   (NOT phi)
+        # MEASURED: with `phi` the diagonal of this block came out 0.35257579 where the numerical
+        # derivative of the moment gives 0.57955400 -- a factor of 1.64, which is exactly
+        # `phi / (Phi(1-Phi))` at the average index. That error alone left the ipw probit standard
+        # error 6% off Stata.
+        # THE `[beta, beta]` BLOCK IS d/dbeta OF THE TREATMENT MODEL'S SCORE, and the probit score
+        # carries an EXTRA factor `w(eta) = phi/(Phi(1-Phi))` that the logit score does not:
+        #
+        #   logit   s_i = x_i (t - p)                       =>  ds/dbeta = -p(1-p) x x'
+        #   probit  s_i = x_i w(eta) (t - Phi(eta))         =>  ds/dbeta = [w' (t-Phi) - w phi] x x'
+        #
+        # Using `-E[w x x']` (the information, not the derivative of THIS score) is off by
+        # 0.0026/0.0047 per column -- measured against a numerical derivative of the moment, small
+        # enough to look like rounding and large enough to leave the standard error 3e-4 off Stata.
         if link == "logit":
-            information_weight = p * (1.0 - p)
+            # logit: ds/dbeta = -p(1-p) x x'
+            a[:k, :k] = -((x * (p * (1.0 - p))[:, None]).T @ x) / n
+            information_weight = None
         else:
-            information_weight = np.asarray(norm.pdf(_probit_index(p)), dtype=float)
-        a[:k, :k] = -((x * information_weight[:, None]).T @ x) / n
+            eta = _probit_index(p)
+            density = np.asarray(norm.pdf(eta), dtype=float)
+            cdf = np.asarray(norm.cdf(eta), dtype=float)
+            tail = np.clip(cdf * (1.0 - cdf), 1e-300, None)
+            weight = density / tail
+            # d weight / d eta, from w = phi / (Phi (1-Phi)):
+            #   dphi/deta = -eta*phi,  d[Phi(1-Phi)]/deta = phi (1 - 2 Phi)
+            d_weight = (-eta * density * tail - density * density * (1.0 - 2.0 * cdf)) / (
+                tail * tail
+            )
+            # probit: ds/dbeta = [w'(t-Phi) - w phi] x x', which is POSITIVE by construction here
+            a[:k, :k] = (
+                (x * ((d_weight * (t - cdf) - weight * density))[:, None]).T @ x
+            ) / n
         # `d(1/p)/dbeta` AND `d(1/(1-p))/dbeta` ALSO DEPEND ON THE LINK.
         #
         #   logit   d p/deta = p(1-p)   =>  d(1/p)/deta = -(1-p)/p     d(1/(1-p))/deta = p/(1-p)
@@ -1336,7 +1359,9 @@ class AIPW(IPW):
         arm = _require_two_arms(treated, self._command)
         k = x.shape[1]
 
-        model = _LogitPropensity(x, treated, command=self._command)
+        model = _LogitPropensity(
+            x, treated, command=self._command, link=self._tmodel
+        )
         p = model.checked_propensity()
 
         # THE OUTCOME MODEL CARRIES AN INTERCEPT TOO. Round 201 fixed the missing constant in the
@@ -1387,12 +1412,28 @@ class AIPW(IPW):
         # d a0 / d b0    = (1 - (1-t)/(1-p)) x
         # Widths follow the moment blocks: the treatment derivative multiplies _treatment (kb
         # columns) and the outcome derivatives multiply _design (ko columns).
+        # `d(1/p)/deta` AND `d(1/(1-p))/deta` DEPEND ON THE LINK:
+        #   logit   d p/deta = p(1-p)  =>  d(1/p)/deta = -(1-p)/p     d(1/(1-p))/deta = p/(1-p)
+        #   probit  d p/deta = phi     =>  d(1/p)/deta = -phi/p^2     d(1/(1-p))/deta = phi/(1-p)^2
+        # The logit expressions only look link-free because `dp/deta` cancels `p(1-p)`.
+        # MEASURED: using them for a probit left the aipw standard error 1.7e-3 off Stata.
+        # Define the two magnitudes WITHOUT a leading sign, so the existing expressions keep their
+        # forms: the original code used `(1-p)/p` and `p/(1-p)` with their own explicit minus where
+        # needed. Rewriting them as signed quantities here flipped every gradient and pushed the
+        # aipw logit standard error 45% off, which the four-way comparison caught at once.
+        if self._tmodel == "logit":
+            magnitude_inverse = (1.0 - p) / p
+            magnitude_complement = p / (1.0 - p)
+        else:
+            density = np.asarray(norm.pdf(_probit_index(p)), dtype=float)
+            magnitude_inverse = density / p**2
+            magnitude_complement = density / (1.0 - p) ** 2
         grad1 = np.zeros((n, total), dtype=float)
-        grad1[:, :kb] = (-(treated * residual1 * (1.0 - p) / p)[:, None] * x)
+        grad1[:, :kb] = (-(treated * residual1 * magnitude_inverse)[:, None] * x)
         grad1[:, kb : 2 * kb] = (1.0 - treated / p)[:, None] * x
 
         grad0 = np.zeros((n, total), dtype=float)
-        grad0[:, :kb] = ((1.0 - treated) * residual0 * p / (1.0 - p))[:, None] * x
+        grad0[:, :kb] = ((1.0 - treated) * residual0 * magnitude_complement)[:, None] * x
         grad0[:, 2 * kb :] = (1.0 - (1.0 - treated) / (1.0 - p))[:, None] * x
 
         if self._estimand == "ate":

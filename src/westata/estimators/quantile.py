@@ -161,16 +161,128 @@ _MAD_TO_SIGMA = 0.6745
 #: interchangeable with ``OLS(cov_type="robust")`` (HC1) when the two numbers differ.
 _QREG_COV_LABEL = {"iid": "iid", "robust": "QREG_ROBUST"}
 
+#: What ``qreg`` accepts, from ``qreg.ado:24``: ``syntax [varlist] [if] [in]
+#: [fweight iweight pweight]``.  ``aweight`` is refused with r(101).
+_QREG_WEIGHT_TYPES = frozenset({"fweight", "iweight", "pweight"})
+
+#: Aliases Stata's ``weight`` parser also accepts (``[U] 11.1.6``).
+_QREG_WEIGHT_ALIASES = {
+    "fweight": "fweight",
+    "fw": "fweight",
+    "frequency": "fweight",
+    "iweight": "iweight",
+    "iw": "iweight",
+    "importance": "iweight",
+    "pweight": "pweight",
+    "pw": "pweight",
+    "sampling": "pweight",
+    "aweight": "aweight",
+    "aw": "aweight",
+    "analytic": "aweight",
+}
+
+
+def _qreg_weight_type(weight_type: Any, weights: Any) -> str | None:
+    """Resolve ``qreg``'s weight type, refusing a guess (``[U] 20.24``)."""
+
+    if weights is None:
+        if weight_type is not None:
+            raise ConsistencyError(
+                f"qreg: weight_type={weight_type!r} given without weights"
+            )
+        return None
+    if weight_type is None:
+        raise ConsistencyError(
+            "qreg: weights given without weight_type; Stata never infers the "
+            "weight type, pass weight_type='fweight', 'iweight' or 'pweight'"
+        )
+    key = str(weight_type).strip().lower()
+    if key not in _QREG_WEIGHT_ALIASES:
+        allowed = " or ".join(repr(kind) for kind in sorted(_QREG_WEIGHT_TYPES))
+        raise ConsistencyError(
+            f"qreg: weight_type must be {allowed}, got {weight_type!r}"
+        )
+    resolved = _QREG_WEIGHT_ALIASES[key]
+    if resolved not in _QREG_WEIGHT_TYPES:
+        # ``qreg.ado:24`` does not list aweight, and Stata raises r(101) with this
+        # exact wording rather than treating it as an unsupported option.
+        raise ConsistencyError(
+            "qreg: aweights not allowed (Stata raises r(101) for `[aw=]` on qreg)"
+        )
+    return resolved
+
+
+def _qreg_weight_values(values: Any, weight_type: str) -> np.ndarray:
+    """Turn a weight expression into the per-observation array ``qreg`` uses.
+
+    ``qreg`` accepts fractional ``iweight``/``pweight`` but requires whole
+    ``fweight`` (``r(401)``, matching every other command in this package), and
+    every weight must be strictly positive -- a zero weight would drop an
+    observation while ``e(N)`` still counted it.
+    """
+
+    array = np.asarray(values, dtype=float).reshape(-1)
+    if not np.all(np.isfinite(array)):
+        raise ConsistencyError("qreg: weights must all be finite")
+    if np.any(array <= 0.0):
+        raise ConsistencyError("qreg: weights must all be strictly positive")
+    if weight_type == "fweight":
+        if not np.allclose(array, np.round(array), rtol=0.0, atol=1e-8):
+            raise ConsistencyError(
+                "qreg: may not use noninteger frequency weights (r(401))"
+            )
+    return array
+
+
+def _resolve_weight_column(
+    weights: Any, data: pd.DataFrame, kept_index: Any, command: str
+) -> np.ndarray:
+    """Resolve a weight *column name* against the estimation sample."""
+
+    if isinstance(weights, str):
+        if weights not in data.columns:
+            raise ConsistencyError(
+                f"{command}: weight variable {weights!r} is not in the data"
+            )
+        return data.loc[kept_index, weights].to_numpy(dtype=float)
+    raise ConsistencyError(
+        f"{command}: weights must be the NAME of a column in the data, not "
+        f"{type(weights).__name__}"
+    )
+
+
+def _weighted_quantile(values: np.ndarray, weight: np.ndarray, tau: float) -> float:
+    """``qreg``'s raw centre: the tau-th weighted order statistic of ``y``.
+
+    ``qreg_ado:616-622`` obtains this through ``_pctile resid [weights]`` in the
+    residual method and through ``_qreg`` on a constant in ``e(q_v)``; both are
+    the weighted quantile.  The rule that reproduces every measured ``e(q_v)``
+    is the smallest order statistic whose cumulative weight reaches ``tau*W``.
+    """
+
+    order = np.argsort(values, kind="stable")
+    sorted_values = np.asarray(values, dtype=float)[order]
+    cumulative = np.cumsum(np.asarray(weight, dtype=float)[order])
+    target = float(tau) * float(np.asarray(weight, dtype=float).sum())
+    position = int(np.searchsorted(cumulative, target, side="left"))
+    return float(sorted_values[min(position, sorted_values.size - 1)])
+
 
 def solve_lad(
     X: np.ndarray,
     y: np.ndarray,
     *,
     quantile: float = 0.5,
+    weights: np.ndarray | None = None,
     maxiter: int = 2000,
     tol: float = 1e-10,
 ) -> np.ndarray:
-    """Minimise ``sum rho_tau(y - X b)`` by iteratively reweighted least squares.
+    """Minimise ``sum w rho_tau(y - X b)`` by iteratively reweighted least squares.
+
+    ``weights`` enters the objective directly, so an ``fweight`` of ``k`` does the
+    same thing to the estimate as repeating that observation ``k`` times --
+    which is exactly what ``qreg`` does (``qreg.ado:111-123`` passes the weight
+    expression straight through to ``_qreg``).
 
     The weights are ``tau / |u|`` above the line and ``(1 - tau) / |u|`` below it,
     with a small floor so a zero residual does not divide by zero. The floor is a
@@ -201,7 +313,19 @@ def solve_lad(
     if not 0.0 < quantile < 1.0:
         raise ValueError(f"quantile must lie in (0, 1), got {quantile!r}")
 
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    if weights is None:
+        observation_weight = np.ones(y.size, dtype=float)
+    else:
+        observation_weight = np.asarray(weights, dtype=float).reshape(-1)
+        if observation_weight.size != y.size:
+            raise ValueError(
+                f"solve_lad: {observation_weight.size} weights but {y.size} observations"
+            )
+        if not np.all(np.isfinite(observation_weight)) or np.any(observation_weight <= 0.0):
+            raise ValueError("solve_lad: weights must be finite and strictly positive")
+
+    beta, *_ = np.linalg.lstsq(X * np.sqrt(observation_weight)[:, None],
+                               y * np.sqrt(observation_weight), rcond=None)
 
     for _ in range(maxiter):
         residual = y - X @ beta
@@ -212,6 +336,7 @@ def solve_lad(
             quantile / np.maximum(np.abs(residual), floor),
             (1.0 - quantile) / np.maximum(np.abs(residual), floor),
         )
+        weight = weight * observation_weight
         root = np.sqrt(weight)
         weighted_X = X * root[:, None]
         weighted_y = y * root
@@ -222,11 +347,15 @@ def solve_lad(
         if change <= tol * max(1.0, float(np.max(np.abs(beta)))):
             break
 
-    return _polish_with_lp(X, y, beta, quantile)
+    return _polish_with_lp(X, y, beta, quantile, observation_weight)
 
 
 def _polish_with_lp(
-    X: np.ndarray, y: np.ndarray, start: np.ndarray, tau: float
+    X: np.ndarray,
+    y: np.ndarray,
+    start: np.ndarray,
+    tau: float,
+    weights: np.ndarray | None = None,
 ) -> np.ndarray:
     """Refine a check-function minimiser by solving the equivalent linear program.
 
@@ -251,7 +380,14 @@ def _polish_with_lp(
         return start
 
     n, k = X.shape
-    cost = np.concatenate([np.zeros(k), tau * np.ones(n), (1.0 - tau) * np.ones(n)])
+    observation_weight = np.ones(n, dtype=float) if weights is None else np.asarray(
+        weights, dtype=float
+    ).reshape(-1)
+    cost = np.concatenate([
+        np.zeros(k),
+        tau * observation_weight,
+        (1.0 - tau) * observation_weight,
+    ])
     equality = np.hstack([X, np.eye(n), -np.eye(n)])
     try:
         outcome = linprog(
@@ -275,7 +411,12 @@ def _polish_with_lp(
     # silently degrading the estimate would defeat the purpose.
     def objective(beta: np.ndarray) -> float:
         residual = y - X @ beta
-        return float(np.sum(np.where(residual >= 0.0, tau * residual, (tau - 1.0) * residual)))
+        return float(
+            np.sum(
+                observation_weight
+                * np.where(residual >= 0.0, tau * residual, (tau - 1.0) * residual)
+            )
+        )
 
     try:
         if objective(polished) <= objective(start):
@@ -335,6 +476,11 @@ class QuantileRegress:
                 f"qreg: quantile must lie strictly between 0 and 1, got {quantile!r}"
             )
         self._quantile = float(quantile)
+        #: ``qreg``'s weight spec, set by ``from_formula`` (``None`` = unweighted).
+        self._weight_type: str | None = None
+        self._weight_values: np.ndarray | None = None
+        #: ``e(wexp)``; empty when unweighted, matching Stata's macro surface.
+        self._weight_expression: str = ""
         #: Estimation-sample covariates, retained for postestimation.
         self._model_data: pd.DataFrame | None = None
         #: Populated by ``fit`` with the fitted-sparsity components.
@@ -348,6 +494,8 @@ class QuantileRegress:
         *,
         quantile: float = 0.5,
         subset: Any = None,
+        weights: str | None = None,
+        weight_type: str | None = None,
     ) -> "QuantileRegress":
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -365,12 +513,19 @@ class QuantileRegress:
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)`` (``qreg.sthlp``), surfaced through ``StataResults.e``.
         model._response_name = lhs
+
+        resolved = _qreg_weight_type(weight_type, weights)
+        if resolved is not None:
+            raw = _resolve_weight_column(weights, data, kept_index, "qreg")
+            model._weight_type = resolved
+            model._weight_values = _qreg_weight_values(raw, resolved)
+            model._weight_expression = f"= {weights}"
         return model
 
     # ------------------------------------------------------------- fitting
     def fit(
         self,
-        cov_type: str | None = "iid",
+        cov_type: str | None = None,
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: Any = None,
         *,
@@ -378,11 +533,29 @@ class QuantileRegress:
         maxiter: int = 2000,
         strict: bool = False,
     ) -> StataResults:
-        normalized = "iid" if cov_type is None else str(cov_type).strip().lower()
+        # ``None`` means "Stata's default", which is NOT the same as an explicit
+        # ``vce(iid)``: under pweights the default is promoted to robust while an
+        # explicit iid is r(404) (``qreg.ado:74-90``).  The parameter therefore has
+        # to keep the two cases apart, so an unweighted/default ``qreg`` still
+        # resolves to iid below.
+        requested = None if cov_type is None else str(cov_type).strip().lower()
+        normalized = "iid" if requested is None else requested
         if normalized not in ("iid", "robust"):
             raise ValueError(
                 f"qreg: cov_type must be 'iid' or 'robust', got {cov_type!r}"
             )
+
+        weight_type = getattr(self, "_weight_type", None)
+        if weight_type == "pweight":
+            if requested == "iid":
+                raise ConsistencyError(
+                    "qreg: option vce(iid) is not possible with pweighted data; "
+                    "pweights imply robust (r(404))"
+                )
+            normalized = "robust"
+
+        weight = getattr(self, "_weight_values", None)
+        total_weight = float(weight.sum()) if weight is not None else float(len(self._y))
 
         n, k = self._X.shape
         if n <= k:
@@ -391,17 +564,27 @@ class QuantileRegress:
                 "identified"
             )
 
-        beta = solve_lad(self._X, self._y, quantile=self._quantile, maxiter=maxiter)
+        # ``qreg.ado:137-139``: ``local N = r(sum_w)`` applies to fweight only;
+        # iweight and pweight report the row count.
+        reported_n = int(round(total_weight)) if weight_type == "fweight" else n
+
+        beta = solve_lad(
+            self._X, self._y, quantile=self._quantile, weights=weight, maxiter=maxiter
+        )
         residual = self._y - self._X @ beta
 
         # Stata's e(sum_adev) and e(sum_rdev) are values of the CHECK function
         # sum (tau - 1{u<0}) u, not sums of absolute deviations. Verified against
         # the fixture: qreg at tau=.25 prints 156.7522 and the check function
         # gives 156.7522 exactly, while the absolute sum gives 465.2928.
+        # Both sums are WEIGHTED once ``[fw=]``/``[iw=]``/``[pw=]`` is present.
         tau = self._quantile
 
         def check(values: np.ndarray) -> float:
-            return float(np.sum((tau - (values < 0).astype(float)) * values))
+            terms = (tau - (values < 0).astype(float)) * values
+            if weight is None:
+                return float(np.sum(terms))
+            return float(np.sum(weight * terms))
 
         sum_adev = check(residual)
 
@@ -411,7 +594,7 @@ class QuantileRegress:
         sum_rdev = check(self._y - raw_center)
         pseudo_r2 = 1.0 - sum_adev / sum_rdev if sum_rdev != 0 else float("nan")
 
-        covariance = self._covariance(beta, normalized, n, k, residual)
+        covariance = self._covariance(beta, normalized, n, k, residual, reported_n)
         sparsity = self._sparsity["sparsity"]
         bandwidth = self._sparsity["bandwidth"]
 
@@ -420,15 +603,17 @@ class QuantileRegress:
         # ported do-file sees the key absent. Stata prints "Median regression" from a
         # separate ``display``, so the banner is derived in the renderer from ``e(q)``.
         e: dict[str, Any] = {
-            "N": n,
+            "N": reported_n,
             "df_m": float(k - 1),
-            "df_r": float(n - k),
+            "df_r": float(reported_n - k),
             "q": self._quantile,
             "q_v": raw_center,
             # ``qreg.ado:279``: ``ereturn scalar sum_w = `sum_w'``, documented at
-            # ``qreg.sthlp:507`` as "sum of weights".  ``qreg`` is unweighted here,
-            # so every observation weighs 1 and the sum is the sample size.
-            "sum_w": float(n),
+            # ``qreg.sthlp:507`` as "sum of weights".  Without a weight expression
+            # every observation weighs 1, so the sum is the sample size; with one it
+            # is the weight total even when ``e(N)`` reports the row count (iweight,
+            # pweight), which is why the two keys must not be aliased.
+            "sum_w": float(total_weight),
             "sum_adev": sum_adev,
             "sum_rdev": sum_rdev,
             # ``qreg.ado:287``: ``ereturn local marginsnotok stdp stddp residuals``.
@@ -444,14 +629,24 @@ class QuantileRegress:
             # that block, so none of them are recorded here.
             "r2_p": pseudo_r2,
             "rank": k,
-            "sparsity": sparsity,
-            "f_r": 1.0 / sparsity if sparsity > 0 else float("nan"),
+            # ``e(sparsity)``/``e(f_r)`` are posted by the IID branch of ``qreg.ado``
+            # only; under ``vce(robust)`` Stata leaves both absent, which a probe
+            # against StataNow 19.5 confirmed for every weight type.
             "bwidth": bandwidth,
             "bwmethod": "hsheather",
             "denmethod": "fitted",
-            "vce": normalized,
+            # ``e(vce)`` is a MACRO in qreg (``qreg.ado:191``), not a scalar -- the
+            # scalar of that name is absent on every run.  It is recorded here because
+            # StataResults.e is the macro surface; ``cov_type`` carries the VCE name.
+            "vce": "robust" if normalized == "robust" else "iid",
             "convcode": 0,
         }
+        if sparsity is not None:
+            e["sparsity"] = sparsity
+            e["f_r"] = 1.0 / sparsity if sparsity > 0 else float("nan")
+        if weight_type is not None:
+            e["wtype"] = weight_type
+            e["wexp"] = self._weight_expression
 
         results = StataResults(
             params=beta,
@@ -459,8 +654,14 @@ class QuantileRegress:
             cov=covariance,
             resid=residual,
             fittedvalues=self._X @ beta,
+            # ``nobs`` stays the ROW count: it is what ``resid`` has entries for, and
+            # passing the fweight total instead trips
+            # ``StataResults``'s "resid has 200 entries but nobs is 600" guard.
+            # ``e(N)`` above is the reported sample size, which does split by type.
             nobs=n,
-            df_resid=float(n - k),
+            # The t tests use ``e(df_r)``, so this must follow the reported N too:
+            # under fweight Stata's qreg has 597 residual df, not 197.
+            df_resid=float(reported_n - k),
             df_model=float(k - 1),
             dist="t",
             model_name=self._stata_command,
@@ -488,25 +689,41 @@ class QuantileRegress:
         n: int,
         k: int,
         residual: np.ndarray,
+        reported_n: int | None = None,
     ) -> np.ndarray:
-        self._sparsity = self._fitted_sparsity(n)
+        self._sparsity = self._fitted_sparsity(n, need_sparsity=cov_type != "robust")
         if cov_type == "robust":
             return self._robust_covariance(beta, n, k)
         return self._iid_covariance(beta, n, k)
 
-    def _fitted_sparsity(self, n: int) -> dict[str, Any]:
+    def _fitted_sparsity(self, n: int, *, need_sparsity: bool = True) -> dict[str, Any]:
         """The ``fitted`` sparsity estimate, ``[R] qreg`` equation (4).
 
         Requires the two extra quantile regressions at ``tau ± h``; their
         ``xbar'b`` values give the inverse-quantile difference, and the shifted
         coefficient vectors are also what the robust sandwich needs at each
         observation, so they are cached here rather than recomputed.
+
+        ``need_sparsity`` distinguishes the two consumers.  ``vce(robust)`` needs
+        ``e(bwidth)`` and the two shifted fits but never reports the sparsity
+        itself -- Stata leaves ``e(sparsity)``/``e(f_r)`` absent under robust --
+        so a non-positive sparsity must not fail a robust fit.
         """
 
+        weight_type = getattr(self, "_weight_type", None)
+        weight = getattr(self, "_weight_values", None)
         tau = self._quantile
         # Two-sided 95%, matching Stata's default level(95).
         alpha = 0.05
-        h = _hall_sheather_bandwidth(tau, n, alpha)
+        # ``qreg.ado:547-550``: the bandwidth's n is ``r(N)`` from ``mat accum``,
+        # which is the WEIGHT TOTAL for fweight but the row count for
+        # iweight/pweight (that branch issues ``count if touse`` instead).  This is
+        # the whole reason e(bwidth) differs between fweight and iweight.
+        if weight_type == "fweight" and weight is not None:
+            bandwidth_n = int(round(float(weight.sum())))
+        else:
+            bandwidth_n = n
+        h = _hall_sheather_bandwidth(tau, bandwidth_n, alpha)
         # Keep both shifted quantiles inside (0, 1); past that a quantile
         # regression is undefined and Stata likewise refuses.
         h = min(h, 0.5 * min(tau, 1.0 - tau))
@@ -516,29 +733,59 @@ class QuantileRegress:
                 f"{tau}; the sparsity estimate is undefined this close to 0 or 1"
             )
 
-        beta_upper = solve_lad(self._X, self._y, quantile=float(tau + h))
-        beta_lower = solve_lad(self._X, self._y, quantile=float(tau - h))
-        xbar = np.mean(self._X, axis=0)
+        beta_upper = solve_lad(
+            self._X, self._y, quantile=float(tau + h), weights=weight
+        )
+        beta_lower = solve_lad(
+            self._X, self._y, quantile=float(tau - h), weights=weight
+        )
+        # ``qreg.ado:819-825`` obtains F_l/F_u with ``sum xb_l [`weights'], meanonly``
+        # -- a WEIGHTED mean -- so the weighted xbar is the reproducible choice.
+        if weight is None:
+            xbar = np.mean(self._X, axis=0)
+        else:
+            xbar = (weight[:, None] * self._X).sum(axis=0) / float(weight.sum())
         sparsity = float((xbar @ beta_upper - xbar @ beta_lower) / (2.0 * h))
-        if not np.isfinite(sparsity) or sparsity <= 0.0:
+        if need_sparsity and (not np.isfinite(sparsity) or sparsity <= 0.0):
             raise ConsistencyError(
                 "qreg: the fitted sparsity estimate is not positive; the "
                 "quantile regression may not be identified on these data"
             )
         return {
-            "sparsity": sparsity,
+            "sparsity": sparsity if need_sparsity else None,
             "bandwidth": float(h),
             "beta_upper": beta_upper,
             "beta_lower": beta_lower,
         }
 
+    def _weight_cross_product(self) -> np.ndarray:
+        """``J`` from ``qreg.ado:543``: ``mat accum J = indep `weights2''``.
+
+        ``weights2`` is ``[iweight=w*w]`` for iweight **and** for pweight (which
+        ``qreg.ado:58`` rewrites to iweight), and the plain ``[fw=w]`` otherwise.
+        So ``J = X' diag(w^2) X`` for iweight/pweight but ``X' diag(w) X`` for
+        fweight.  Missing this squared factor made the iweight variance 3.6x off.
+        """
+
+        weight_type = getattr(self, "_weight_type", None)
+        weight = getattr(self, "_weight_values", None)
+        if weight is None:
+            return self._X.T @ self._X
+        if weight_type in ("iweight", "pweight"):
+            return (self._X * (weight**2)[:, None]).T @ self._X
+        return (self._X * weight[:, None]).T @ self._X
+
     def _iid_covariance(self, beta: np.ndarray, n: int, k: int) -> np.ndarray:
-        """``tau(1-tau) s^2 (X'X/n)^-1 / n``, ``[R] qreg`` equation (5)."""
+        """``tau(1-tau) s^2 J^-1``, ``[R] qreg`` equation (5) / ``qreg.ado:648``."""
 
         tau = self._quantile
         sparsity = self._sparsity["sparsity"]
-        xtx_inverse = np.linalg.pinv((self._X.T @ self._X) / n)
-        return tau * (1.0 - tau) * sparsity**2 * xtx_inverse / n
+        jacobian = self._weight_cross_product()
+        try:
+            jacobian_inverse = np.linalg.inv(jacobian)
+        except np.linalg.LinAlgError:
+            jacobian_inverse = np.linalg.pinv(jacobian)
+        return tau * (1.0 - tau) * sparsity**2 * jacobian_inverse
 
     def _robust_covariance(self, beta: np.ndarray, n: int, k: int) -> np.ndarray:
         """Stata's ``vce(robust)``: ``tau(1-tau) J^-1 (X'X) J^-1``.
@@ -575,6 +822,8 @@ class QuantileRegress:
 
         tau = self._quantile
         h = self._sparsity["bandwidth"]
+        weight_type = getattr(self, "_weight_type", None)
+        weight = getattr(self, "_weight_values", None)
         difference = self._X @ (self._sparsity["beta_upper"] - self._sparsity["beta_lower"])
         # Stata: `replace fi = cond(fi>sqrt(c(epsdouble)), (2*band)/fi, 0)`
         threshold = float(np.sqrt(np.finfo(float).eps))
@@ -587,8 +836,13 @@ class QuantileRegress:
                 "the robust covariance is undefined"
             )
 
-        jacobian = (self._X.T * density_i) @ self._X
-        meat = tau * (1.0 - tau) * (self._X.T @ self._X)
+        # ``qreg.ado:806-814``: ``wt = wvar*fi`` then ``mat accum H = indep [iw=wt]``,
+        # so the per-observation weight multiplies the fitted density.
+        density_weight = density_i if weight is None else weight * density_i
+        jacobian = (self._X.T * density_weight) @ self._X
+        # ``qreg.ado:646-652``: the meat is ``tau(1-tau) J`` where J is the
+        # GetVCE cross-product (``w^2`` for iweight/pweight, ``w`` for fweight).
+        meat = tau * (1.0 - tau) * self._weight_cross_product()
 
         try:
             jacobian_inverse = np.linalg.inv(jacobian)
@@ -606,6 +860,11 @@ class QuantileRegress:
         order statistic at 1-based position ``ceil(n*tau)`` reproduces all four
         printed values.
 
+        Weighted, this is the tau-th WEIGHTED order statistic: the smallest
+        ``y`` whose cumulative weight reaches ``tau * sum(w)``.  Verified against
+        StataNow 19.5 at tau = .25/.35/.5 under all three weight types, where the
+        unweighted rule reproduces none of them.
+
         Interpolation caveat: every reference case has integer ``n*tau``, so the
         fixture cannot distinguish this rule from a neighbouring convention.  The
         choice is also numerically unimportant, because the check-function sum is
@@ -614,6 +873,9 @@ class QuantileRegress:
         interpolated quantile, or the LAD constant-only estimate.
         """
 
+        weight = getattr(self, "_weight_values", None)
+        if weight is not None:
+            return _weighted_quantile(self._y, weight, tau)
         ordered = np.sort(self._y)
         position = int(np.ceil(ordered.size * tau))
         return float(ordered[min(max(position, 1), ordered.size) - 1])

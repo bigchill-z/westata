@@ -3417,3 +3417,114 @@ null）；八条拒绝路径（aweight、缺 weight_type、未知类型、缺列
 
 **回归**：`pytest tests\test_truncated_weights.py tests\test_counts.py tests\test_weight_inventory.py
 -q` → **108 passed**；命名规范 38/38、0 待修。
+
+## 13.43 `qreg` 的 `fweight` / `iweight` / `pweight`（**拒绝 aweight**）
+
+`qreg.ado:24` 声明 `syntax [varlist] [if] [in] [fweight iweight pweight]`，实测确认：
+`[fw=]`/`[iw=]`/`[pw=]` 全部接受，`[aw=]` 报 r(101)「aweights not allowed」。与前几轮
+不同的地方在于**没有任何一个报告量沿用常规规则**——三种权重各有各的口径。
+
+### 13.43.1 三个必须分开的量
+
+实测（`_probe_qreg_w.py` / `_probe_qreg_robust.py` / `_probe_qreg_scalars.py`，N=200，
+`default_rng(4242)`，`y = 1.0 + 0.5*x1 - 0.3*x2 + normal*(1+0.4*|x1|)`，`w = arange%5+1`，
+sum(w)=600）：
+
+| 情形 | `e(N)` | `e(df_r)` | `e(sum_w)` | `e(bwidth)` | `e(sparsity)` |
+|---|---|---|---|---|---|
+| q(.5) 无权重 | 200 | 197 | 200 | 0.16613425655874894 | 2.988044995322398 |
+| q(.5) fweight | **600** | **597** | 600 | **0.11519105984086946** | 3.250283768350169 |
+| q(.5) iweight | 200 | 197 | 600 | 0.16613425655874894 | 3.4809000435850583 |
+| q(.5) pweight | 200 | 197 | 600 | 0.16613425655874894 | **absent** |
+
+1. **`e(N)`/`e(df_r)`**：仅 fweight 用 `sum(w)`（`qreg.ado:137-139`
+   `scalar sum_w = r(sum_w)`；`if ("`weight'"=="fweight") local N = r(sum_w)`）。
+   iweight/pweight 报行数，而 **`e(sum_w)` 三种权重都报权重和**——所以 `e(N)` 与
+   `e(sum_w)` **不能互为别名**，无权重时才恰好相等。
+2. **`e(bwidth)` 间接跟随 fweight 的 `sum(w)`**：`qreg.ado:547-550` 在 GetVCE 里
+   `if ("`weight'"=="iweight") qui count if touse` 另取行数，而 fweight 沿用
+   `mat accum` 的 `r(N)`（= `sum_w`）。Hall-Sheather 带宽随 n 递减，故
+   `bwidth_fw / bwidth_iw = (600/200)^(-1/3)`（实测比值精确吻合）。
+3. **IID 的 jacobian 对 iweight/pweight 用 `w²`，对 fweight 用 `w`**：
+   `qreg.ado:58` 把 pweight 改写成 iweight（`if ("`weight'"=="pweight") local wweight iweight`），
+   `:540` 再令 `weights2` = `[iweight=w*w]`，`:543` 是 `mat accum J = indep `weights2'`。
+   **照搬 fweight 会让 iweight 方差差 3.6 倍**（0.001411 对 0.011408），
+   而系数完全正确——只看系数发现不了。
+
+### 13.43.2 pweight 隐含 robust，且与 iweight 只差 VCE
+
+`qreg.ado:74-90`：显式 `vce(iid)` + pweight → **r(404)**「option vce(iid) is not possible
+with pweighted data; pweights imply robust」；不指定 vce 时静默改成 `robust`。
+因此 `fit()` 的 `cov_type` 默认值必须是 **`None`（未指定）** 而不是 `"iid"`——
+两者都写 `"iid"` 就无法区分「用户要 iid」与「用户没要求」，pweight 下必错。
+
+pweight 与 iweight 的**系数、`e(ll)`、`e(sum_adev)`、`e(q_v)`、`e(bwidth)` 全部逐位相同**，
+只有 `e(V)` 与 `cov_type` 不同（iweight 的 iid VCE 对 pweight 是 0.001411，
+pweight 的 robust VCE 是 0.011408）。**这是本轮最危险的地方：点估计相同意味着
+走错分支也看不出来。**
+
+### 13.43.3 `vce(robust)` 下 `e(sparsity)`/`e(f_r)` 完全 absent
+
+实测四种情形（含无权重）：robust 分支**不 post** `e(sparsity)` 与 `e(f_r)`，
+但 `e(bwidth)` 仍在（robust 需要它算逐观测密度）。初版把 sparsity 无条件写进 `e`，
+探针标为 EXTRA，已改为只在非 robust 时写入；同时 `_fitted_sparsity` 增加
+`need_sparsity` 参数，使 robust 分支即使 sparsity ≤ 0 也不报错（它不报告该量）。
+
+### 13.43.4 加权后的其余报告量
+
+`e(sum_adev)`/`e(sum_rdev)` 是**加权**的 check 函数和
+（`sum(w * (tau - 1{u<0}) * u)`），`e(q_v)` 是**加权**分位数（累积权重达到
+`tau*sum(w)` 的最小次序统计量），`e(r2_p)` 由二者推出。fweight 下
+`sum_adev` 精确等于常数权重 k 倍的未加权值（测试钉住）。
+
+### 13.43.5 实现清单
+
+`src/westata/estimators/quantile.py`：
+
+* `solve_lad` / `_polish_with_lp` 新增 `weights`：权重进 IRLS 的每一步、进
+  `linprog` 的成本向量（`[0]*k + tau*w + (1-tau)*w`）、进目标函数比较。
+* 模块级 `_QREG_WEIGHT_TYPES`（三元素）、`_QREG_WEIGHT_ALIASES`（含 fw/aw/pw/iw 全拼）、
+  `_qreg_weight_type()`（缺类型报「Stata never infers the weight type」、
+  aweight 引 r(101) 原文）、`_qreg_weight_values()`（有限/严格正/整数 fweight r401）、
+  `_resolve_weight_column()`（列名而非数组）、`_weighted_quantile()`。
+* `QuantileRegress.__init__` 增 `_weight_type`/`_weight_values`/`_weight_expression`；
+  `from_formula` 增 `weights`/`weight_type` 并解析；`fit` 增报告量分裂、
+  pweight 的 r404 与隐含 robust、加权 check 和加权 `q_v`、`df_resid` 跟随 `reported_n`。
+* `_covariance(..., reported_n)`、`_fitted_sparsity(n, *, need_sparsity)`、
+  新增 `_weight_cross_product()`（`J` 的 `w²` 规则）、`_iid_covariance` 改用它、
+  `_robust_covariance` 的 `H` 用 `w*density`、`_raw_quantile` 加权分支。
+* `StataResults(nobs=行数)`、`resid` 保持原始尺度（传 `sum(w)` 会触发
+  `resid has 200 entries but nobs is 600`——**第 5 次踩「内部 n ≠ 报告 e(N)」**）。
+
+### 13.43.6 进程内验证
+
+`_verify_qreg_pkg.py`（同一进程跑 Stata 与 westata，**按名映射** `x1/x2/_cons` →
+`x1/x2/Intercept`），八种情形（tau=0.5/0.25 × none/fw/iw/pw）× 两种 VCE：
+最差系数绝对差 **3.6e-16**、方差相对差 **2.6e-14**，全部标量 ≤1e-13，
+`e(sparsity)`/`e(f_r)` 的 absent/present 与 Stata 逐情形一致。
+
+### 13.43.7 三个自身错误
+
+1. **`session.output` 与 pystata 的流线程竞争**：用 `session.output("di ... el(e(b),1,j)")`
+   逐元素读矩阵会让进程直接死在 `pystata/core/stout.py:120` 的 `print(...)`。
+   必须用 `session.estimate(line)` 返回的 `Capture`（`.b`/`.V`/`.names`/`.scalars`）。
+2. **多条 `di` 用空格连接**：`session.output` 把命令串交给 Stata 逐行执行，
+   用空格连接会粘成 `0.7246...di not found` 的 r(111)。必须用 `\n` 连接。
+3. **`fit()` 默认 `cov_type="iid"` 无法表达「未指定」**：Stata 对 pweight 区分
+   「显式 iid（r404）」与「未要求（提升为 robust）」，把默认值写成 `"iid"`
+   会让所有 pweight 调用都被拒。改为默认 `None`。
+
+### 13.43.8 测试
+
+`tests/test_qreg_weights.py`（30 项）：五种情形逐案钉住系数/方差/标量；
+单一来源的结构性断言（fweight≡iweight 而 `e(N)` 分裂、`bwidth` 比值恰为
+`(600/200)^(-1/3)`、常数权重 k 使 check 和精确乘 k、全 1 权重复现无权重、
+pweight 与 iweight 点估计相同但方差比 8.08、robust 下 `sparsity`/`f_r` absent、
+残差保持行数尺度）；九条拒绝路径（aweight、缺类型、未知类型、缺列、
+非整数 fweight、零权重、非有限权重、数组当列名、pweight+iid）；
+另断言分数 iweight/pweight **必须接受**（与 fweight 相反）。
+`tests/test_weight_inventory.py`：`QuantileRegress` 移入 SUPPORTED（现 40/16/4）。
+
+**回归**：`pytest -k "qreg or quantile or robust"` → **615 passed**、14 skipped（缺 rdrobust
+参考数据，与本轮无关）；`scripts/check_naming.py` → 136/136、**0 finding**。
+

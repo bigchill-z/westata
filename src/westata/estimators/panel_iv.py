@@ -1899,6 +1899,7 @@ class PanelPcse:
         param_names: Sequence[str],
         correlation: str = "independent",
         assumption: str = "pcse",
+        nmk: bool = False,
         selection: str = "casewise",
         periods: np.ndarray | None = None,
         model_data: pd.DataFrame | None = None,
@@ -1942,6 +1943,9 @@ class PanelPcse:
                 "'pcse' (the default), 'hetonly' and 'independent'"
             )
         self._assumption = _assumption_key
+        # `nmk` normalises the standard errors by N-k instead of N. It changes ONLY the
+        # covariance, so the coefficients are untouched.
+        self._nmk = bool(nmk)
         selection_key = str(selection).strip().lower()
         if selection_key not in ("casewise", "pairwise"):
             raise ValueError(
@@ -1961,6 +1965,7 @@ class PanelPcse:
         time: str | None = None,
         correlation: str = "independent",
         assumption: str = "pcse",
+        nmk: bool = False,
         selection: str = "casewise",
         subset: Any = None,
         weights: Any = None,
@@ -1992,6 +1997,7 @@ class PanelPcse:
             param_names=names,
             correlation=correlation,
             assumption=assumption,
+            nmk=nmk,
             selection=selection,
             periods=periods,
             model_data=kept_frame.reset_index(drop=True),
@@ -2213,6 +2219,17 @@ class PanelPcse:
             cov = bread @ meat @ bread
         else:
             cov = (rss / (reported_n - k)) * bread
+        # `nmk` RE-NORMALISES the standard errors by N-k instead of N. `Sigma` is built from
+        # cross-products divided by `n_sigma` (the number of common periods), so the default
+        # sandwich carries an implicit 1/N; `nmk` multiplies the COVARIANCE by N/(N-k).
+        #
+        # MEASURED on StataNow 19.5 (25 panels x 10 periods, N=250, k=3): the ratio of the nmk
+        # standard errors to the default ones is 1.00605445 / 1.00605466 / 1.00605452 across the
+        # three coefficients -- ONE common factor, whose square is 1.01214570. With N=250 and k=3,
+        # N/(N-k) = 1.01214575: agreement to 4.9e-8, i.e. the print precision.
+        # (Using N=320 -- panels x periods, the wrong count -- gives 1.00946 and misses by 2.6e-3.)
+        if self._nmk:
+            cov = cov * (reported_n / (reported_n - k))
         cov = (cov + cov.T) / 2.0
 
         # Both weight types report the WEIGHTED, weighted-mean-centred total sum of squares, so

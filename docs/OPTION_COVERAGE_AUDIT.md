@@ -3089,3 +3089,88 @@ auto.dta，74 行，`w` 循环 1..5（`sum(w)=220`）：
 **缺口清单更新**：`PanelRegressRE`/`PanelRegressMLE` 从 SUPPORTED **移出**（它们不应当支持）；
 `PanelOLS` 的 `fweight`/`aweight` 补齐。面板族剩余 5 个只吃 `iweight` 的离散命令 + `PanelPcse`。
 
+### 13.39 面板离散族（`xtlogit` / `xtprobit` / `xtpoisson` / `xttobit` / `xtnbreg`）的 `iweight`
+
+**实测接受集（StataNow 19.5）**。权重按 `firm % 3 + 1` 构造，**面板内恒定**——这不是实现选择，是 Stata
+的硬约束：面板内一变就是 r(407)（`xtlogit, fe`）或 r(199)（其余），拿不到任何估计值。
+
+| 命令 | 无权重 | `iweight` | `fweight` | `aweight` | `pweight` |
+|---|---|---|---|---|---|
+| `xtlogit, fe` / `re` / `pa` | ✅ | ✅ | r101（fe/re）/ pa 接受 | r101 | r101（fe/re）/ pa 接受 |
+| `xtprobit, re` | ✅ | ✅ | r101 | r101 | r101 |
+| `xtpoisson, fe` / `re` | ✅ | ✅ | r101 | r101 | r101 |
+| `xttobit, re` | ✅ | ✅ | r101 | r101 | r101 |
+| `xtnbreg, fe` / `re` | ✅ | ✅ | r101 | r101 | r101 |
+
+**决定性发现：`iweight` 就是「把每个面板整体复制 w 次」。** 每一组目标值都测了两遍——一遍
+`[iw=w]`，一遍把面板真的复制 w 份并给每份新的 entity id——两遍在 `e(b)`、`e(V)`、`e(ll)` 上**一致到
+10 位小数**。所以实现是把每个面板的似然贡献乘 `w_i`，**不是展开行**：展开会产生重复的
+`(entity, time)` 单元格，本包拒绝（Stata 同样拒绝，r451）。
+
+**报告量口径分裂，这是最容易做错的一处。**`e(N)` 与 `e(N_g)` **保持未加权**（960 行 / 120 个面板），
+而 `e(ll)`、`e(b)`、`e(V)` 反映复制。唯一例外是 `xtlogit, pa`：它的 `e(N_g)` 跟随复制，规则是
+`N_g = sum(w) · G / N`（全 1 权重 → 120、全 2 → 240、全 3 → 360、`firm%5+1` → 360；ragged 面板
+N=330/G=60/sum(w)=660 → 120，与公式一致）。**这个规则必须用逐行权重求和**：`group_weight` 每组只有一个
+元素，再用它乘 `G/N` 会重复计数，实测给出 30 而不是 240。
+
+**实测匹配结果**（六个估计量全部命中）：
+
+| 情形 | N / N_g | `e(ll)` 绝对差 | 系数相对误差 | 标准误相对误差 |
+|---|---|---|---|---|
+| `xtlogit, fe` | 912 / 114 | 9.1e-13 | 1.8e-07 / 1.9e-07 | 2.2e-05 / 1.9e-05 |
+| `xtlogit, re` | 960 / 120 | 1.4e-12 | 2.2e-08 / 5.8e-08 | 2.3e-06 / 1.4e-06 |
+| `xtprobit, re` | 960 / 120 | 4.5e-13 | 3.1e-09 / 5.7e-09 | 1.1e-06 / 4.9e-08 |
+| `xtpoisson, fe` | 700 / 100 | 2.3e-12 | 1.3e-07 | 5.9e-06 |
+| `xtpoisson, re` | 700 / 100 | 4.5e-13 | 6.3e-08 | 8.0e-06 |
+| `xttobit, re ll(.5)` | 700 / 100 | 6.8e-13 | 4.1e-09 | 2.2e-06 |
+| `xtlogit, pa` | 960 / **240** | GEE 无似然 | 绝对差 1.6e-05 | 绝对差 2.1e-05 |
+
+**`xtnbreg` 没有 Stata 加权目标值，这一点如实记录。** 在共享 fixture 上 Stata **加权与不加权都不收敛**
+（r430，alpha 漂到边界 15.2），不是权重导致。因此 `xtnbreg` 的加权只断言**复制定律**（常数权重 k 使
+`e(ll)` 精确乘 k），不伪造一个对不上的目标值，也不放宽容差把它盖住。
+
+**`/lnalpha` 的 7.7e-05 是既有精度上限，不是权重接线错**。加权 `xtpoisson, re` 的
+`se(/lnalpha)` 我 0.1855145、Stata 0.1855288（相对差 7.7e-05）。量了**同一 fixture 的无权重基线**：
+Stata 0.1855288 对包 0.1855145，**无权重时也是 7.8e-05**——加权前后同量级，说明来源是数值 Hessian
+在 `lnalpha` 方向的条件数，与权重无关。测试按 2e-4 断言并在注释里写明无权重参考值，要求将来若收紧
+基线就一起收紧。
+
+**实现要点（`src/westata/estimators/panel_nonlinear.py`，2190 → 2469 行）**：
+
+- `_PanelBase` 新增 `weights` / `weight_type` 关键字与 `_weights_argument` / `_weight_type` /
+  `_resolved_weight_type` / `_panel_weights` 四个字段；
+- `_accepted_weight_types()`（基类 `{"iweight"}`）、`_unimplemented_weight_types()`
+  （`xtlogit, pa` 的 fweight/pweight 属「Stata 接受但本包未实现」，报 `UnsupportedError` 而非谎称
+  Stata 拒绝）、`_validated_weight_type()`、`_constant_panel_weights()`（整数 r401 校验 + 逐面板
+  spread 校验）、`_weights_for_groups()`、`_row_weights`；
+- **八个拟合路径**全部乘组权重：`PanelLogit._fit_conditional` / `_fit_random` / `_fit_gee`、
+  `PanelProbit.fit`、`PanelTobit.fit`、`PanelPoisson._fit_conditional` / `_fit_random`、
+  `PanelNbRegress.fit`（`loglikelihood` / `gradient` / `hessian` 三处）；
+- 顶层助手 `_pooled_logit_fit` / `_pooled_logit_loglike` / `_pooled_probit_fit` /
+  `_pooled_probit_loglike` / `_poisson_start` / `_pooled_poisson_loglike` 增加可选 `weights`，加权版
+  把 score 与 bread 一起乘权重；
+- 内部 `nobs` 保持行数，只有 `_assemble` 的 `n_groups` 接受报告值——**这是第四次避开「内部 n 与报告
+  e(N) 不是同一个量」**（前三次：iweight 的 `e(N)=147/74`、`Nl` 的 `220/74`、`xtreg, fe` 的 `146/74`）。
+
+**本轮修掉的三个真缺陷**（都不是「新功能没写」，是写错了）：
+
+1. **r 码按类而不是按方法**。`PanelLogit._weight_shape_rcode = 407` 让 `xtlogit, re`/`pa` 也报
+   r(407)，而实测它们报 r(199)。改成 `_weight_shape_rcode_for()` 按 `self._method` 返回。
+2. **`weights` 无 `weight_type` 被静默当成 `iweight`**。Stata 从不猜权重类型（[U] 20.24），`xtreg` 那边
+   也是抛错。改成构造期 `ValueError`。
+3. **`xtlogit, pa` 的 `e(N_g)` 按组求和**（见上，报 30 而非 240）。
+
+**测试**：`tests/test_panel_nonlinear_weights.py`（28 项）。按**名字**取系数与方差
+（`_values`/`_errors`）——按列位置比对在早前一轮已产生两个错判，因为 Stata 先印斜率后印截距，而本包
+存 `[Intercept, slopes..., scale]`。含四条结构性断言，任何一处权重漏乘都会失败：常数权重 k 使
+`e(ll)` 精确乘 k（`rel=1e-12`）、使标准误乘 `1/sqrt(k)`（`rel=1e-4`）、使 `e(N)` 不变、`pa` 的 `N_g`
+随 k 成比例。另有形状规则（fe 报 407 / re 报 199 分别断言）、五种拒绝。
+
+**缺口清单更新**：`PanelLogit` / `PanelProbit` / `PanelTobit` / `PanelPoisson` / `PanelNbRegress` 从
+UNSUPPORTED 移入 SUPPORTED。面板族只剩 `PanelPcse`（只吃 `aweight`）。
+
+**方法论教训（第三次同类）**：Stata 的权重语法在**逗号之前**——`xtlogit y x1 x2 [iw=w], fe`。写成
+`xtlogit y x1 x2, fe [iw=w]` 得到 r(198)「invalid」，看起来像「不支持权重」，实际是语法错。第 29 轮
+把 r199 的形状约束误读成能力缺失，本轮把语法位置错误误读成能力缺失——**同一个错误的两种外衣：
+把「我的探针写错了」当成「Stata 做不到」。**
+

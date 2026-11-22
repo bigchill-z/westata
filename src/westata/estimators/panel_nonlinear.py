@@ -354,16 +354,23 @@ def _adaptive_log_integral_batch(
 
 
 # ------------------------------------------------------------- pooled baselines
-def _pooled_logit_fit(X: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Pooled logit by Newton, used for start values and ``e(ll_0)``."""
+def _pooled_logit_fit(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> np.ndarray:
+    """Pooled logit by Newton, used for start values and ``e(ll_0)``.
 
+    ``weights`` is the sampling weight per ROW (``None`` means unweighted). An iweight multiplies
+    both the score and the information, which is exactly what fitting the replicated sample does.
+    """
+
+    scale = np.ones(y.size) if weights is None else np.asarray(weights, dtype=float)
     beta = np.zeros(X.shape[1])
     for _ in range(200):
         eta = X @ beta
         mu = special.expit(eta)
         weight = np.maximum(mu * (1.0 - mu), 1e-10)
-        bread = X.T @ (X * weight[:, None])
-        score = X.T @ (y - mu)
+        bread = X.T @ (X * (scale * weight)[:, None])
+        score = X.T @ (scale * (y - mu))
         try:
             step = np.linalg.solve(bread, score)
         except np.linalg.LinAlgError:
@@ -374,10 +381,16 @@ def _pooled_logit_fit(X: np.ndarray, y: np.ndarray) -> np.ndarray:
     return beta
 
 
-def _pooled_logit_loglike(X: np.ndarray, y: np.ndarray) -> float:
-    eta = X @ _pooled_logit_fit(X, y)
+def _pooled_logit_loglike(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> float:
+    eta = X @ _pooled_logit_fit(X, y, weights)
+    scale = np.ones(y.size) if weights is None else np.asarray(weights, dtype=float)
     return float(
-        np.sum(np.where(y > 0.5, -np.logaddexp(0.0, -eta), -np.logaddexp(0.0, eta)))
+        np.sum(
+            scale
+            * np.where(y > 0.5, -np.logaddexp(0.0, -eta), -np.logaddexp(0.0, eta))
+        )
     )
 
 
@@ -388,18 +401,21 @@ def _constant_only_logit(y: np.ndarray) -> float:
     return float(np.sum(np.where(y > 0.5, np.log(share), np.log(1.0 - share))))
 
 
-def _pooled_probit_fit(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+def _pooled_probit_fit(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> np.ndarray:
     """Pooled probit by Fisher scoring."""
 
+    scale = np.ones(y.size) if weights is None else np.asarray(weights, dtype=float)
     beta = np.zeros(X.shape[1])
     for _ in range(200):
         eta = X @ beta
         mu = np.clip(special.ndtr(eta), 1e-12, 1.0 - 1e-12)
         pdf = np.maximum(stats.norm.pdf(eta), 1e-12)
         variance = np.maximum(mu * (1.0 - mu), 1e-12)
-        score = X.T @ (pdf * (y - mu) / variance)
+        score = X.T @ (scale * pdf * (y - mu) / variance)
         weight = np.maximum(pdf**2 / variance, 1e-12)
-        bread = X.T @ (X * weight[:, None])
+        bread = X.T @ (X * (scale * weight)[:, None])
         try:
             step = np.linalg.solve(bread, score)
         except np.linalg.LinAlgError:
@@ -410,29 +426,43 @@ def _pooled_probit_fit(X: np.ndarray, y: np.ndarray) -> np.ndarray:
     return beta
 
 
-def _pooled_probit_loglike(X: np.ndarray, y: np.ndarray) -> float:
-    eta = X @ _pooled_probit_fit(X, y)
+def _pooled_probit_loglike(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> float:
+    eta = X @ _pooled_probit_fit(X, y, weights)
+    scale = np.ones(y.size) if weights is None else np.asarray(weights, dtype=float)
     return float(
-        np.sum(np.where(y > 0.5, special.log_ndtr(eta), special.log_ndtr(-eta)))
+        np.sum(
+            scale * np.where(y > 0.5, special.log_ndtr(eta), special.log_ndtr(-eta))
+        )
     )
 
 
-def _poisson_start(X: np.ndarray, y: np.ndarray) -> np.ndarray:
+def _poisson_start(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> np.ndarray:
     """Log-OLS start values, the usual Poisson starting point."""
 
-    beta, *_ = np.linalg.lstsq(X, np.log(np.maximum(y, 0.5)), rcond=None)
+    if weights is None:
+        beta, *_ = np.linalg.lstsq(X, np.log(np.maximum(y, 0.5)), rcond=None)
+        return np.asarray(beta, dtype=float)
+    scale = np.sqrt(np.asarray(weights, dtype=float))
+    beta, *_ = np.linalg.lstsq(X * scale[:, None], np.log(np.maximum(y, 0.5)) * scale, rcond=None)
     return np.asarray(beta, dtype=float)
 
 
-def _pooled_poisson_loglike(X: np.ndarray, y: np.ndarray) -> float:
+def _pooled_poisson_loglike(
+    X: np.ndarray, y: np.ndarray, weights: np.ndarray | None = None
+) -> float:
     """Poisson log likelihood at the pooled ML fit (``xtpoisson, re``'s baseline)."""
 
-    beta = _poisson_start(X, y)
+    scale = np.ones(y.size) if weights is None else np.asarray(weights, dtype=float)
+    beta = _poisson_start(X, y, weights)
     for _ in range(200):
         eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
         mu = np.exp(eta)
-        bread = X.T @ (X * mu[:, None])
-        score = X.T @ (y - mu)
+        bread = X.T @ (X * (scale * mu)[:, None])
+        score = X.T @ (scale * (y - mu))
         try:
             step = np.linalg.solve(bread, score)
         except np.linalg.LinAlgError:
@@ -442,7 +472,7 @@ def _pooled_poisson_loglike(X: np.ndarray, y: np.ndarray) -> float:
             break
     eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
     mu = np.exp(eta)
-    return float(np.sum(y * eta - mu - special.gammaln(y + 1.0)))
+    return float(np.sum(scale * (y * eta - mu - special.gammaln(y + 1.0))))
 
 
 def _pooled_tobit_start(
@@ -525,6 +555,17 @@ class _PanelBase:
     #: Stata estimator flags, in the order they should be reported.
     _methods: tuple[str, ...] = ("re",)
     _default_method = "re"
+    #: Which of Stata's four r() codes this command raises for a weight that varies within panel.
+    #: MEASURED: ``xtlogit, fe`` raises r(407) "weights must be the same for all observations in a
+    #: group", while ``xtlogit, re``/``pa``, ``xtpoisson`` and ``xttobit`` raise r(199) "weight must
+    #: be constant within panel". Two different messages for the same rule, so it is data here --
+    #: and the code is per METHOD, not per class: PanelLogit overrides ``_weight_shape_rcode_for``.
+    _weight_shape_rcode = 199
+
+    def _weight_shape_rcode_for(self) -> int:
+        """The r() code THIS method raises for a within-panel weight (r(407) only for xtlogit, fe)."""
+
+        return self._weight_shape_rcode
 
     def __init__(
         self,
@@ -535,6 +576,8 @@ class _PanelBase:
         param_names: Sequence[str],
         method: str,
         model_data: pd.DataFrame | None = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
         X = np.asarray(exog, dtype=float)
@@ -563,6 +606,13 @@ class _PanelBase:
         self._n_groups = len(self._slices)
         self._model_data = model_data
         self._method = str(method).strip().lower()
+        # WEIGHTS. Assigned here rather than threaded through every subclass constructor: the
+        # same trap as the discrete family (error.md #36) -- `_Ordered`/`_ZeroInflatedBase`
+        # override `__init__` and silently dropped the new keyword three separate times.
+        self._weights_argument = weights
+        self._weight_type = weight_type
+        self._resolved_weight_type = self._validated_weight_type()
+        self._panel_weights = self._constant_panel_weights()
 
     # ------------------------------------------------------------- construction
     @classmethod
@@ -606,6 +656,159 @@ class _PanelBase:
                 f"supported: {supported}"
             )
         return normalized
+
+    # ----------------------------------------------------------------- weights
+    def _accepted_weight_types(self) -> frozenset[str]:
+        """Which weight types Stata accepts for THIS command and method.
+
+        MEASURED (StataNow 19.5) on the fixture panels, one command at a time -- the panel family
+        is not uniform, and three of the nine classes the weight inventory listed as gaps turned
+        out to accept nothing at all:
+
+        ``xtlogit``
+            ``fe``/``re``: ``iweight`` only (fweight and pweight raise r(101)). ``pa`` is the
+            exception: it also takes ``fweight`` and ``pweight``, because a GEE is fitted on
+            expanded data rather than on a likelihood.
+        ``xtprobit``/``xttobit``
+            ``iweight`` only, and only for ``re``.
+        ``xtpoisson``/``xtnbreg``
+            ``iweight`` only, for ``fe`` and ``re``.
+        """
+
+        return frozenset({"iweight"})
+
+    def _validated_weight_type(self) -> str | None:
+        """Resolve the weight type against what Stata accepts, quoting its own r(101)."""
+
+        if self._weights_argument is None:
+            return None
+        raw = self._weight_type
+        aliases = {
+            "fweight": "fweight",
+            "fw": "fweight",
+            "aweight": "aweight",
+            "aw": "aweight",
+            "pweight": "pweight",
+            "pw": "pweight",
+            "iweight": "iweight",
+            "iw": "iweight",
+        }
+        requested = "iweight" if raw is None else str(raw).strip().lower()
+        if raw is None:
+            # Stata never guesses the weight type ([U] 20.24), and neither does xtreg: a call with
+            # weights and no type is a caller error, not a request for the default type. This used to
+            # quietly become an iweight, which is how a typo turns into a plausible-looking answer.
+            raise ValueError(
+                "weights were supplied without weight_type; Stata never guesses the weight type "
+                "([U] 20.24). Pass weight_type='iweight' (or 'fweight', 'aweight', 'pweight')."
+            )
+        if requested not in aliases:
+            raise ConsistencyError(
+                f"{self._stata_command}: weight_type must be one of 'fweight', 'aweight', "
+                f"'pweight' or 'iweight'; got {raw!r}"
+            )
+        resolved = aliases[requested]
+        allowed = self._accepted_weight_types()
+        if resolved not in allowed:
+            accepted = ", ".join(sorted(allowed)) if allowed else "no weights at all"
+            unimplemented = self._unimplemented_weight_types()
+            if resolved in unimplemented:
+                # Stata DOES accept this one here -- refusing it as "Stata refuses it" would be a
+                # false statement about Stata, so the reason given is our own gap.
+                raise UnsupportedError(
+                    f"{self._model_name}: Stata accepts {resolved} here, but westata has not "
+                    f"implemented it for this command yet; supported now: {accepted}"
+                )
+            raise ConsistencyError(
+                f"{self._model_name}: Stata allows {accepted} but not {resolved} for this "
+                "command; it raises r(101) 'weights not allowed'"
+            )
+        return resolved
+
+    def _unimplemented_weight_types(self) -> frozenset[str]:
+        """Weight types Stata accepts here that this package has not implemented.
+
+        Only ``xtlogit, pa`` has any: Stata's GEE takes fweight and pweight too (measured:
+        fweight reports e(N)=4928 and pweight e(N)=1600 on the 1600-row panel), but both change
+        the reported sample size, which is a separate piece of work.
+        """
+
+        return frozenset()
+
+    def _constant_panel_weights(self) -> np.ndarray | None:
+        """One weight per observation, checked against Stata's within-panel rule.
+
+        Two distinct messages cover the same rule, so the r-code is per class: ``xtlogit, fe``
+        raises r(407) "weights must be the same for all observations in a group", everything else
+        raises r(199) "weight must be constant within panel".
+        """
+
+        if self._resolved_weight_type is None:
+            return None
+        values = np.asarray(self._weights_argument, dtype=float).reshape(-1)
+        if values.size != self._y.size:
+            raise ConsistencyError(
+                f"{self._stata_command}: the weight has {values.size} entries but the "
+                f"estimation sample has {self._y.size} observations"
+            )
+        if not np.all(np.isfinite(values)):
+            raise ConsistencyError(
+                f"{self._stata_command}: weights contain missing or infinite values"
+            )
+        if np.any(values <= 0.0):
+            raise ConsistencyError(
+                f"{self._stata_command}: iweights must be strictly positive"
+            )
+        if np.max(np.abs(values - np.rint(values))) > 1e-8:
+            raise ConsistencyError(
+                f"{self._stata_command}: iweights must be integers; Stata refuses a fractional "
+                "iweight with r(401) 'noninteger weight'"
+            )
+        varying = 0
+        for group in self._slices:
+            spread = float(values[group].max() - values[group].min())
+            if spread > 1e-12:
+                varying += 1
+        if varying:
+            if self._weight_shape_rcode_for() == 407:
+                raise ConsistencyError(
+                    f"{self._model_name}: weights must be the same for all observations in a "
+                    f"group; {varying} group(s) differ, which Stata refuses with r(407)"
+                )
+            raise ConsistencyError(
+                f"{self._model_name}: the weight must be constant within panel; {varying} "
+                "panel(s) have a weight that varies, which Stata refuses with r(199) 'weight "
+                "must be constant within panel'"
+            )
+        return values
+
+    def _weights_for_groups(self, groups: Sequence[np.ndarray]) -> np.ndarray:
+        """One weight per entry of ``groups`` (all ones when unweighted).
+
+        An iweight is exactly "replicate this panel w_i times" -- measured: the coefficients, the
+        standard errors and ``e(ll)`` all match a literal replication to ten decimals -- so each
+        group's likelihood contribution is multiplied by its weight. Replicating ROWS is not an
+        option: copies would collide on ``(entity, time)``, which this package refuses.
+        """
+
+        if self._panel_weights is None:
+            return np.ones(len(groups), dtype=float)
+        return np.array([float(self._panel_weights[group][0]) for group in groups], dtype=float)
+
+    @property
+    def _row_weights(self) -> np.ndarray:
+        """One weight per ROW (all ones when unweighted), aligned with ``self._y``."""
+
+        if self._panel_weights is None:
+            return np.ones(self._y.size, dtype=float)
+        return np.asarray(self._panel_weights, dtype=float)
+
+    def _group_weights(self) -> np.ndarray:
+        return self._weights_for_groups(self._slices)
+
+    @property
+    def _weighted(self) -> bool:
+        return self._resolved_weight_type is not None
 
     # ------------------------------------------------------------------- names
     @property
@@ -882,6 +1085,26 @@ class PanelLogit(_PanelBase):
     _stata_command = "xtlogit"
     _methods = ("fe", "re", "pa")
     _default_method = "re"
+    #: MEASURED: the fixed-effects logit is the one command that words the within-panel rule as
+    #: r(407) "weights must be the same for all observations in a group". It is the FE method that
+    #: does so, not the class: ``xtlogit, re`` and ``xtlogit, pa`` raise r(199) like the rest of the
+    #: family, so the code is chosen per method (see ``_weight_shape_rcode_for``).
+    _weight_shape_rcode = 407
+
+    def _weight_shape_rcode_for(self) -> int:
+        return 407 if self._method == "fe" else 199
+
+    def _accepted_weight_types(self) -> frozenset[str]:
+        if self._method == "pa":
+            # Stata's GEE takes all four, but fweight and pweight change the reported sample size,
+            # which is not implemented yet -- see ``_unimplemented_weight_types``.
+            return frozenset({"iweight"})
+        return frozenset({"iweight"})
+
+    def _unimplemented_weight_types(self) -> frozenset[str]:
+        if self._method == "pa":
+            return frozenset({"fweight", "pweight"})
+        return frozenset()
 
     @classmethod
     def from_formula(
@@ -893,6 +1116,8 @@ class PanelLogit(_PanelBase):
         time: str | None = None,
         method: str = "re",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelLogit":
         """Build the model from a formula (Stata ``xtlogit y x1 x2, fe``).
 
@@ -903,7 +1128,8 @@ class PanelLogit(_PanelBase):
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
         built = cls(
-            y, X, groups, param_names=_stata_names(list(names)), method=normalized, model_data=model_data
+            y, X, groups, param_names=_stata_names(list(names)), method=normalized,
+            model_data=model_data, weights=weights, weight_type=weight_type,
         )
         # Keep the variable NAMES: model_data stores coded group labels, so the xt
         # design block could not otherwise print "Group variable: <name>".
@@ -985,6 +1211,7 @@ class PanelLogit(_PanelBase):
 
         dropped_obs = int(y.size - sum(group.size for group in groups))
         dropped_groups = int(self._n_groups - len(groups))
+        group_weight = self._weights_for_groups(groups)
 
         # One indicator matrix per (group size, successes) pair, cached: the
         # denominator is then a single matrix product instead of a Python loop.
@@ -1003,7 +1230,7 @@ class PanelLogit(_PanelBase):
         def negative(beta: np.ndarray) -> float:
             eta = X @ beta
             total = 0.0
-            for group in groups:
+            for index, group in enumerate(groups):
                 outcomes = y[group]
                 design = eta[group]
                 successes = int(outcomes.sum())
@@ -1011,8 +1238,9 @@ class PanelLogit(_PanelBase):
                 # overflow before the max is subtracted.
                 weights = subset_indicators(group.size, successes) @ design
                 peak = float(weights.max())
-                total += float(design[outcomes > 0.5].sum()) - float(
-                    peak + np.log(np.exp(weights - peak).sum())
+                total += group_weight[index] * (
+                    float(design[outcomes > 0.5].sum())
+                    - float(peak + np.log(np.exp(weights - peak).sum()))
                 )
             return -total
 
@@ -1032,7 +1260,11 @@ class PanelLogit(_PanelBase):
         # baseline instead would report chi2 = 485 on this panel.
         ll0 = -float(
             np.sum(
-                [_log_combinations(group.size, int(y[group].sum())) for group in groups]
+                [
+                    group_weight[index]
+                    * _log_combinations(group.size, int(y[group].sum()))
+                    for index, group in enumerate(groups)
+                ]
             )
         )
         df_m = len(slope_names)
@@ -1081,6 +1313,10 @@ class PanelLogit(_PanelBase):
         rows, mask = _pad_groups(self._slices, self._n_groups)
         outcomes = y[rows]
         positive = (outcomes > 0.5).astype(float)
+        row_weight = self._row_weights
+        group_weight = np.asarray(
+            [float(row_weight[group][0]) for group in self._slices], dtype=float
+        )
 
         def negative(theta: np.ndarray) -> float:
             beta = theta[:k]
@@ -1102,14 +1338,15 @@ class PanelLogit(_PanelBase):
 
             return -float(
                 np.sum(
-                    _adaptive_log_integral_batch(
+                    group_weight
+                    * _adaptive_log_integral_batch(
                         conditional, sigma_u, nodes, weights, rows.shape[0]
                     )
                 )
             )
 
         start = np.zeros(k + 1)
-        start[:k] = _pooled_logit_fit(X, y)
+        start[:k] = _pooled_logit_fit(X, y, self._row_weights)
         theta, converged, iterations = self._optimize(
             negative, start, maxiter=maxiter, strict=strict, label="random-effects"
         )
@@ -1141,7 +1378,7 @@ class PanelLogit(_PanelBase):
             rows=np.arange(y.size),
             fitted=special.expit(X @ theta[:k]),
             llf=llf,
-            ll0=_pooled_logit_loglike(X, y),
+            ll0=_pooled_logit_loglike(X, y, self._row_weights),
             df_m=len(positions),
             extra=extra,
             converged=converged,
@@ -1176,6 +1413,12 @@ class PanelLogit(_PanelBase):
         y = self._y
         slices = self._slices
         k = X.shape[1]
+        # WEIGHTS enter the estimating equations, not the likelihood: the iweight is a panel
+        # replication, so the panels are summed with their weight. The exchangeable correlation is
+        # a ratio of between-panel to total moments, so BOTH its sums carry the weight -- that is
+        # exactly what replicating the panels does, and it is what makes the weighted run agree
+        # with a literal replication.
+        group_weight = self._weights_for_groups(slices)
 
         def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
             """Working covariance and its ``sqrt(mu(1-mu))`` scaling."""
@@ -1192,7 +1435,7 @@ class PanelLogit(_PanelBase):
                 mu = special.expit(X @ beta)
                 bread = np.zeros((k, k))
                 score = np.zeros(k)
-                for group in slices:
+                for index, group in enumerate(slices):
                     mg = mu[group]
                     working, sd = correlation(group, mg, alpha)
                     # dmu/dbeta = mu(1-mu) = sd^2, so the GEE design is sd^2 * X.
@@ -1201,8 +1444,8 @@ class PanelLogit(_PanelBase):
                         inverse = np.linalg.inv(working)
                     except np.linalg.LinAlgError:
                         inverse = np.linalg.pinv(working)
-                    bread += design.T @ inverse @ design
-                    score += design.T @ inverse @ (y[group] - mg)
+                    bread += group_weight[index] * (design.T @ inverse @ design)
+                    score += group_weight[index] * (design.T @ inverse @ (y[group] - mg))
                 step = np.linalg.solve(bread, score)
                 beta = beta + step
                 if np.max(np.abs(step)) < 1e-12:
@@ -1217,16 +1460,16 @@ class PanelLogit(_PanelBase):
             residual = (y - mu) / sd
             numerator = 0.0
             denominator = 0.0
-            for group in slices:
+            for index, group in enumerate(slices):
                 rg = residual[group]
                 outer = np.outer(rg, rg)
-                numerator += float(outer.sum() - np.trace(outer))
-                denominator += group.size * (group.size - 1)
+                numerator += group_weight[index] * float(outer.sum() - np.trace(outer))
+                denominator += group_weight[index] * group.size * (group.size - 1)
             if denominator == 0.0:
                 return 0.0
             return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))
 
-        beta = _pooled_logit_fit(X, y)
+        beta = _pooled_logit_fit(X, y, self._row_weights)
         alpha = 0.0
         change = float("inf")
         iterations = 0
@@ -1250,7 +1493,7 @@ class PanelLogit(_PanelBase):
         mu = special.expit(X @ beta)
         model_based = np.zeros((k, k))
         meat = np.zeros((k, k))
-        for group in slices:
+        for index, group in enumerate(slices):
             mg = mu[group]
             working, sd = correlation(group, mg, alpha)
             design = X[group] * (sd**2)[:, None]
@@ -1258,9 +1501,11 @@ class PanelLogit(_PanelBase):
                 inverse = np.linalg.inv(working)
             except np.linalg.LinAlgError:
                 inverse = np.linalg.pinv(working)
-            model_based += design.T @ inverse @ design
+            model_based += group_weight[index] * (design.T @ inverse @ design)
             residual = (y[group] - mg)[:, None]
-            meat += design.T @ inverse @ (residual @ residual.T) @ inverse @ design
+            meat += group_weight[index] * (
+                design.T @ inverse @ (residual @ residual.T) @ inverse @ design
+            )
 
         bread = np.linalg.pinv(model_based)
         sandwich = bread @ meat @ bread
@@ -1300,6 +1545,16 @@ class PanelLogit(_PanelBase):
             converged=converged,
             iterations=iterations,
             cov_type="robust" if robust else "nonrobust",
+            # MEASURED: the pa command is the ONE place where e(N_g) follows the replication
+            # instead of staying unweighted. sum(w)=1920 on the fixture (N=960, G=120) reports
+            # N_g=240, and a ragged panel (N=330, G=60, sum(w)=660) reports 120 -- so the rule is
+            # sum(w) * G / N, not a count. Every other command keeps the unweighted N_g.
+            #
+            # The sum is over ROWS: ``group_weight`` holds one entry per GROUP, so summing it and
+            # then multiplying by G/N would count the groups twice (that bug reported 30 here).
+            n_groups=int(
+                round(float(self._row_weights.sum()) * len(slices) / max(y.size, 1))
+            ),
         )
         return result
 
@@ -1328,11 +1583,14 @@ class PanelProbit(_PanelBase):
         time: str | None = None,
         method: str = "re",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelProbit":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
         built = cls(
-            y, X, groups, param_names=_stata_names(list(names)), method=normalized, model_data=model_data
+            y, X, groups, param_names=_stata_names(list(names)), method=normalized,
+            model_data=model_data, weights=weights, weight_type=weight_type,
         )
         # Keep the variable NAMES: model_data stores coded group labels, so the xt
         # design block could not otherwise print "Group variable: <name>".
@@ -1364,6 +1622,7 @@ class PanelProbit(_PanelBase):
         k = X.shape[1]
         rows, mask = _pad_groups(self._slices, self._n_groups)
         positive = (y[rows] > 0.5)[:, :, None].astype(float)
+        group_weight = self._weights_for_groups(self._slices)
 
         def negative(theta: np.ndarray) -> float:
             beta = theta[:k]
@@ -1380,14 +1639,15 @@ class PanelProbit(_PanelBase):
 
             return -float(
                 np.sum(
-                    _adaptive_log_integral_batch(
+                    group_weight
+                    * _adaptive_log_integral_batch(
                         conditional, sigma_u, nodes, weights, rows.shape[0]
                     )
                 )
             )
 
         start = np.zeros(k + 1)
-        start[:k] = _pooled_probit_fit(X, y)
+        start[:k] = _pooled_probit_fit(X, y, self._row_weights)
         theta, converged, iterations = self._optimize(
             negative, start, maxiter=maxiter, strict=strict, label="random-effects"
         )
@@ -1408,7 +1668,7 @@ class PanelProbit(_PanelBase):
             rows=np.arange(y.size),
             fitted=special.ndtr(X @ theta[:k]),
             llf=llf,
-            ll0=_pooled_probit_loglike(X, y),
+            ll0=_pooled_probit_loglike(X, y, self._row_weights),
             df_m=len(positions),
             extra={
                 "chi2type": "Wald",
@@ -1502,6 +1762,8 @@ class PanelTobit(_PanelBase):
         upper: float | None = None,
         method: str = "re",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelTobit":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -1514,6 +1776,8 @@ class PanelTobit(_PanelBase):
             model_data=model_data,
             lower=lower,
             upper=upper,
+            weights=weights,
+            weight_type=weight_type,
         )
 
     def _censoring(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1548,6 +1812,7 @@ class PanelTobit(_PanelBase):
         lower, upper = self._lower, self._upper
         rows, mask = _pad_groups(self._slices, self._n_groups)
         outcomes = y[rows][:, :, None]
+        group_weight = self._weights_for_groups(self._slices)
 
         def negative(theta: np.ndarray) -> float:
             beta = theta[:k]
@@ -1564,7 +1829,8 @@ class PanelTobit(_PanelBase):
 
             return -float(
                 np.sum(
-                    _adaptive_log_integral_batch(
+                    group_weight
+                    * _adaptive_log_integral_batch(
                         conditional, sigma_u, nodes, weights, rows.shape[0]
                     )
                 )
@@ -1679,6 +1945,8 @@ class PanelPoisson(_PanelBase):
         time: str | None = None,
         method: str = "re",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelPoisson":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -1688,7 +1956,8 @@ class PanelPoisson(_PanelBase):
                 f"{int(np.sum(y < 0.0))} observation(s) are negative"
             )
         built = cls(
-            y, X, groups, param_names=_stata_names(list(names)), method=normalized, model_data=model_data
+            y, X, groups, param_names=_stata_names(list(names)), method=normalized,
+            model_data=model_data, weights=weights, weight_type=weight_type,
         )
         # The NAMES, set the same way the logit/probit variants do. Without them the header
         # printed "Group variable: ." and the coefficient header lost its dependent-variable
@@ -1729,11 +1998,12 @@ class PanelPoisson(_PanelBase):
                 "likelihood carries no information"
             )
         dropped_obs = int(y.size - sum(group.size for group in groups))
+        group_weight = self._weights_for_groups(groups)
 
         def negative(beta: np.ndarray) -> float:
             eta = X @ beta
             total = 0.0
-            for group in groups:
+            for index, group in enumerate(groups):
                 counts = y[group]
                 design = eta[group]
                 peak = float(design.max())
@@ -1747,7 +2017,7 @@ class PanelPoisson(_PanelBase):
                 log_probability = design - float(
                     peak + np.log(np.exp(design - peak).sum())
                 )
-                total += float(counts @ log_probability)
+                total += group_weight[index] * float(counts @ log_probability)
             return -total
 
         beta, converged, iterations = self._optimize(
@@ -1756,11 +2026,13 @@ class PanelPoisson(_PanelBase):
         )
         covariance = _covariance(negative, beta, command="xtpoisson, fe")
 
-        # e(ll) is Stata's scale, which includes the beta-free combinatorial term.
+        # e(ll) is Stata's scale, which includes the beta-free combinatorial term. The weights
+        # multiply the WHOLE group contribution: measured, the weighted e(ll) is exactly the
+        # replicated one, so leaving this term unweighted would break the accounting.
         constant = 0.0
-        for group in groups:
+        for index, group in enumerate(groups):
             counts = y[group]
-            constant += float(
+            constant += group_weight[index] * float(
                 special.gammaln(counts.sum() + 1.0) - special.gammaln(counts + 1.0).sum()
             )
         llf = -float(negative(beta)) + constant
@@ -1798,6 +2070,7 @@ class PanelPoisson(_PanelBase):
         X, names = self._X, list(self._param_names)
         y = self._y
         k = X.shape[1]
+        group_weight = self._weights_for_groups(self._slices)
 
         def negative(theta: np.ndarray) -> float:
             beta = theta[:k]
@@ -1806,12 +2079,12 @@ class PanelPoisson(_PanelBase):
             inverse_alpha = 1.0 / alpha
             mu = np.exp(np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP))
             total = 0.0
-            for group in self._slices:
+            for index, group in enumerate(self._slices):
                 counts = y[group]
                 mg = mu[group]
                 total_count = float(counts.sum())
                 total_mean = float(mg.sum())
-                total += float(
+                total += group_weight[index] * float(
                     (counts * np.log(np.maximum(mg, 1e-300))).sum()
                     - special.gammaln(counts + 1.0).sum()
                     + special.gammaln(total_count + inverse_alpha)
@@ -1822,7 +2095,7 @@ class PanelPoisson(_PanelBase):
             return -total
 
         start = np.zeros(k + 1)
-        start[:k] = _poisson_start(X, y)
+        start[:k] = _poisson_start(X, y, self._row_weights)
         start[k] = -2.0
         theta, converged, iterations = self._optimize(
             negative, start, maxiter=maxiter, strict=strict, label="random-effects"
@@ -1843,7 +2116,7 @@ class PanelPoisson(_PanelBase):
             rows=np.arange(y.size),
             fitted=mu,
             llf=llf,
-            ll0=_pooled_poisson_loglike(X, y),
+            ll0=_pooled_poisson_loglike(X, y, self._row_weights),
             df_m=len(positions),
             extra={
                 "chi2type": "Wald",
@@ -1947,6 +2220,8 @@ class PanelNbRegress(_PanelBase):
         time: str | None = None,
         method: str = "fe",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelNbRegress":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -1961,7 +2236,8 @@ class PanelNbRegress(_PanelBase):
                 "the data contain non-integer values"
             )
         built = cls(
-            y, X, groups, param_names=_stata_names(list(names)), method=normalized, model_data=model_data
+            y, X, groups, param_names=_stata_names(list(names)), method=normalized,
+            model_data=model_data, weights=weights, weight_type=weight_type,
         )
         # The NAMES, set the same way the logit/probit variants do. Without them the header
         # printed "Group variable: ." and the coefficient header lost its dependent-variable
@@ -1998,12 +2274,13 @@ class PanelNbRegress(_PanelBase):
                 "quasi-likelihood carries no information"
             )
         dropped_obs = int(y.size - sum(group.size for group in groups))
+        group_weight = self._weights_for_groups(groups)
 
         def loglikelihood(beta: np.ndarray) -> float:
             eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
             lam_all = np.exp(eta)
             total = 0.0
-            for group in groups:
+            for index, group in enumerate(groups):
                 counts = y[group]
                 lam = lam_all[group]
                 total_lam = float(lam.sum())
@@ -2018,8 +2295,9 @@ class PanelNbRegress(_PanelBase):
                 shared = 0.0
                 for offset in range(int(total_count)):
                     shared += float(np.log(total_lam + offset))
-                total += ratio - float(special.gammaln(counts + 1.0).sum())
-                total += -shared + float(special.gammaln(total_count + 1.0))
+                contribution = ratio - float(special.gammaln(counts + 1.0).sum())
+                contribution += -shared + float(special.gammaln(total_count + 1.0))
+                total += group_weight[index] * contribution
             return total
 
         def _harmonic(lam: np.ndarray, counts: np.ndarray, power: int) -> np.ndarray:
@@ -2041,7 +2319,7 @@ class PanelNbRegress(_PanelBase):
             eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
             lam_all = np.exp(eta)
             out = np.zeros(beta.size)
-            for group in groups:
+            for index, group in enumerate(groups):
                 counts = y[group]
                 lam = lam_all[group]
                 total_lam = float(lam.sum())
@@ -2054,14 +2332,14 @@ class PanelNbRegress(_PanelBase):
                         np.array([total_lam]), np.array([total_count]), 1
                     )[0]
                 )
-                out += X[group].T @ (lam * (first + shared))
+                out += group_weight[index] * (X[group].T @ (lam * (first + shared)))
             return out
 
         def hessian(beta: np.ndarray) -> np.ndarray:
             eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
             lam_all = np.exp(eta)
             out = np.zeros((beta.size, beta.size))
-            for group in groups:
+            for index, group in enumerate(groups):
                 counts = y[group]
                 lam = lam_all[group]
                 total_lam = float(lam.sum())
@@ -2076,10 +2354,10 @@ class PanelNbRegress(_PanelBase):
                 shared_deriv = float(_harmonic(np.array([total_lam]), totals, 2)[0])
                 block = np.diag(lam * (first + shared) + lam * lam * first_deriv)
                 block += shared_deriv * np.outer(lam, lam)
-                out += X[group].T @ block @ X[group]
+                out += group_weight[index] * (X[group].T @ block @ X[group])
             return out
 
-        start = _poisson_start(X, y)
+        start = _poisson_start(X, y, self._row_weights)
         beta, converged, iterations = self._newton(
             loglikelihood, gradient, hessian, start,
             maxiter=maxiter, strict=strict, label="HHG quasi-likelihood",

@@ -4501,3 +4501,194 @@ backend result**——名字记在 westata 模型上，statsmodels 的结果对�
 3. **平台上的差异不是错误**。`zinb` 的 `alpha` 在 1e-7 量级时似然完全平坦，两边落在不同点，
    差 1.8e-04。把这种情况写成「不匹配」会掩盖真问题，写成「匹配」又会放过真问题——正确做法是
    钉住不平台的那部分（系数），并把这个平台的实测范围写进测试注释。
+
+
+### 13.51 `iweight` 的 meat 幂次、`ologit` 的 fweight/iweight/aweight（**三个真实缺陷 + 两个数值精度缺陷**）
+
+本节从「`ologit`/`oprobit` 的 fweight/iweight 被静默忽略」这一条线索出发，最终改掉的是**整个
+离散族的 iweight 方差语义**。线索本身只是表层。
+
+#### 13.51.1 表层缺陷：`_Ordered._make_sm_model` 绕开了 `_weighted`
+
+`_Ordered._make_sm_model` 直接构造 `OrderedModel(self._y, self._X, distr=...)`，而
+`OrderedModel` 没有 weights 参数，于是 `from_formula(freq_weights=...)` 接受了权重、存进了
+`self._freq_weights`，**拟合时一个都没用**。带权调用返回的是无权重估计，没有任何报错可以用来
+发现它。
+
+实测（300 行 fixture，`w = arange%5+1`，sum(w)=900）：
+
+| 命令 | 斜率 |
+|---|---|
+| `ologit ord x` | 1.4742045419 |
+| `ologit ord x [fw=w]` | 1.3303490842 |
+
+本包在 `[fw=w]` 下返回 1.4742045419 —— 与无权重逐位相同，这就是「静默丢权重」的形状。
+
+#### 13.51.2 深层缺陷：**iweight 不是行展开**（本节核心）
+
+把 `_make_sm_model` 改成走 `_weighted()` 之后，点估计对了，但方差仍不对。逐项测量后得到
+决定性规则 —— **bread 恒为 `info(w)`，meat 的幂次按权重类型分裂**：
+
+| 权重 | meat | 小样本因子 |
+|---|---|---|
+| `fweight` | `Σ w·s·s'`（`w^1`） | `sum(w)/(sum(w)-1)` |
+| `iweight` / `pweight` | `Σ w²·s·s'`（`w²`） | `n/(n-1)` |
+| `cluster`（三种权重相同） | `Σ_g (Σ_{i∈g} w·s)(...)'`（`w^1`） | `G/(G-1)` |
+| 非稳健（`oim`，三种权重默认） | — | 无因子 |
+
+**为什么**：频率权重代表 `w` 个**独立观测**，得分和是 `Σ w s`，方差是 `Σ w s s'`；重要性/抽样
+权重是对**观测**重新加权，同一个得分和的方差是 `Σ w² s s'`。用错幂次的代价实测：`w^1` 给
+iweight 让稳健标准误小 1.89 倍，`w²` 给 fweight 让它大 1.72 倍。
+
+**实测对照（StataNow 19.5，300 行、7 簇）**：
+
+```
+logit  y   x [fw=w], vce(robust)   se 0.0775884086 / 0.0686391582
+logit  y   x [iw=w], vce(robust)   se 0.1463074451 / 0.1326067492
+logit  y   x [iw=w], vce(cluster g) se 0.1124724376 / 0.1441004339
+logit  y   x [pw=w], vce(cluster g) se 0.1124724376 / 0.1441004339   ← 与 iweight 逐位相同
+ologit ord x [fw=w], vce(robust)   se 0.1011628 / 0.0870822 / 0.0801830
+ologit ord x [iw=w], vce(robust)   se 0.1990739 / 0.1673357 / 0.1568674
+ologit ord x [fw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718
+ologit ord x [iw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718
+```
+
+**第二个证据：分数 iweight 不被取整。** `_order_rows()` 用 `np.rint` 把权重转成整数行数，
+于是分数 iweight 被悄悄取整：
+
+| 命令 | Stata b | 取整后 b |
+|---|---|---|
+| `logit y x [iw=w+0.5]` | 0.5497829672 / -0.1378785733 | 0.54879822 / -0.15118331 |
+| `ologit ord x [iw=w+0.5]` | 1.3513951339 / -1.4004249532 / 0.7692433019 | 1.39491823 / -1.40471215 / 0.76655393 |
+
+**实现**：`src/westata/estimators/weighted.py` 新增
+`_weighted_covariance(information, scores, weights, *, weight_type, cov_type, groups)` 作为**唯一**
+的加权 VCE 组装点，五个入口（`weighted_binary` / `weighted_count` /
+`weighted_negative_binomial` / `weighted_multinomial` / `weighted_ordered`）全部改为调用它，
+并且都新增 `weight_type` / `cov_type` / `groups` 关键字。原来的 `_pweight_sandwich` 保留，但
+docstring 里注明「rows 已含一重权重，故是 pweight 的 `w²` meat」。
+
+`src/westata/estimators/discrete.py`：
+
+- 新增 `_DiscreteBase._weighted_weights()`：`_pweight` → `_pweight`；`aweight` → `_aweight`；
+  其余 → `_freq_weights`（iweight 与 fweight 都存在 `_freq_weights`，只靠类型区分）。
+- `_fit_with_pweight(...)` 增 `canonical` / `cov_kwds`，透传给三个 `weighted_*` 与
+  `_assemble_weighted`。
+- `_DiscreteBase.fit` 与 `NegativeBinomial.fit` 各新增 iweight 分支，走加权似然而不是行展开。
+  **但门禁加在 `_pweight_link is not None` 上**：`ztp`/`tpoisson`/`tnbreg` 的 iweight 走它们自己的
+  `_CountLikelihood`（似然整体乘权重），那条路本来就把 Stata 的 iweight 复现对了、且方差在
+  fweight 与 iweight 之间**不变**，把它们改道会打破正确答案 —— 这是本轮唯一一次「差点又犯
+  『一刀切』的错」。
+- `_Ordered.fit` 的权重分发从 `("pweight","aweight")` 扩到含 `"iweight"`；
+  `_fit_ordered_weighted` 的 `weights` 改成三分支。
+- `_order_rows()` 对**分数 fweight** 抛 `ConsistencyError` 引 **r(401)**「may not use noninteger
+  frequency weights」，注释说明 iweight 不在校验范围（走加权似然保留分数）。
+
+#### 13.51.3 `ologit`/`oprobit` 的 `aweight`（Stata 唯一的例外）
+
+实测：`ologit ord x [aw=w]` 成功，`logit y x [aw=w]` 报 **r(101) aweights not allowed**。
+**aweight ≡ 频率权重归一化到均值 1**（三条都实测）：
+
+- 系数与 `[fw=w]` 逐位相同；
+- `e(ll) = ll_fweight / mean(w)`，差 **0.000e+00**（-837.1967048337597 / 3 = -279.0655682779199）；
+  `e(ll_0)` 同样（-971.5522089605761 / 3 = -323.850736320192）；
+- `e(V) = V_fweight × mean(w)`，对角比值恰好 3.0（所以 se × √3）；
+- `e(N)` 是**行数 300**，不是权重和 900。
+
+因为归一化就是「权重乘法」的一部分，代码里只要把权重乘上 `n/sum(w)` 再进同一个似然，
+V 就自动成为加权信息的逆 —— **不需要任何额外因子**。
+
+`e(ll_0)` 需要单独算：无权重路径从 statsmodels 的 `llnull` 读，加权路径没有这个对象，所以新增
+`weighted_ordered_null(codes, n_cuts, weights, *, link)`，用全零单列 design（线性指数恒 0）只估
+cut points。
+
+#### 13.51.4 两个数值精度缺陷（都不是权重公式的问题）
+
+**（1）参数尺度病态让 BFGS 提前停。** `_auto` fixture 上 `logit foreign price [iw=1]` 给
+-1.0795441375，而普通 `logit foreign price` 给 -1.0797924489，差 **2.5e-4**。原因是截距是 O(1)
+而 price 系数是 O(3e-5)，Hessian 条件数近 1e12，BFGS 在截距方向梯度已经很小、price 方向仍
+有 9.0 单位时停下。修法：`_column_scale(design)` 取每列 RMS，把参数换成 `gamma = beta * scale`
+再优化，问题变成各向同性。改后差降到 **8e-10**。
+
+**（2）信息矩阵的差分步长落在舍入坑里。** `_weighted_information` 原用 `1e-5 * max(|θ|,1)`。
+中心二阶差分的最优步长是 `eps^(1/4) ≈ 1.2e-4`，`1e-5` 正处于舍入坑。扫步长（mlogit，8 参数，
+读 `sqrt(inv(H)[1,1])`）：
+
+| 步长 | se |
+|---|---|
+| 3e-4 | 0.3556629 |
+| 1e-4 | 0.3556611 |
+| 3e-5 | 0.3556590 |
+| **1e-5** | **0.3557358**（0.02% 偏，坑底） |
+| 3e-6 | 0.3556692 |
+| 1e-6 | 0.3458142（2.8% 偏） |
+
+1e-5 的坑足以让一个 mlogit 稳健标准误偏 **0.14%**，正是全量测试里
+`test_mlogit_pweight` 失败的量级。改为 `1e-4`。
+
+#### 13.51.5 另外两个被全量测试抓出来的回归
+
+**（1）pweight 的 VCE 被改成了非稳健。** 把用户请求的 `cov_type` 直通给加权路径之后，
+`[pw=w]` 报了普通逆信息：截距标准误从 **0.6284837 掉到 0.3642293**。Stata 的 pweight **强制
+robust**（显式 `vce(conventional)` → r(198)「pweights are not allowed with
+vce(conventional)」）。修法：`_fit_with_pweight` 开头把 pweight 的 nonrobust 提升为 robust，
+显式 `hc0`/`hc1` 抛 `ConsistencyError` 引 r(198)。
+
+**（2）`fweight + vce(cluster g)` 直接崩**（既有缺陷）：`IndexError: boolean index did not match
+indexed array along axis 0; size of axis is 900 but size of corresponding boolean axis is 300`。
+score 在展开后的行上求和，而 `groups` 还是原始 300 行。修法：`_DiscreteBase.fit` 与
+`_Ordered.fit` 在 groups 校验之后 `groups = self._expand_groups(groups)` 再写回 `cov_kwds`。
+Stata 的 `e(N_clust)` 不因此改变（fw 与 iw 都存 7）。
+
+#### 13.51.6 `e(wtype)` / `e(wexp)` 的 absent 语义
+
+`_stata_scalars` 里 `"wtype": getattr(self, "_weight_type", None) or ""` 让**无权重时 `e(wtype)`
+是空串而不是缺键**。实测 Stata：`logit y x` 两个宏都**不存在**；加权时
+`wtype='fweight'/'iweight'/'pweight'` 且 `wexp='= w'`。`"wtype" in e` 正是调用方判断有无权重的
+方式，空串会把他们送进加权分支。
+
+新增模块级 `_weight_macros(estimator)` 返回 `{}` 或 `{"wtype": ..., "wexp": ...}`，
+`_DiscreteBase._stata_scalars` 与 `_Ordered` 的 e 字典都用 `**_weight_macros(self)`
+（`e(wexp)` 此前**从未发布过**）。
+
+#### 13.51.7 测试
+
+新建 `tests/test_ordered_weights.py`（**39 项**）：`STATA` 字典按 `(command, kind)` 存
+b/se/ll/ll_0/N；覆盖五种权重 × 两个命令、cluster 四情形、`aw + vce(robust)` ≡ `pw`、
+`chi2type` 分裂（fw/iw/aw 是 LR、pw 是 Wald）、`e(N)` 只有 fweight 数权重、`e(vce)`/`e(vcetype)`
+随请求、`wtype`/`wexp` 的 absent 语义、被拒路径（分数 fweight r401、负值、aweight 求和为零、
+pweight+`vce(oim)` r198）、以及分数 iweight/pweight 必须被接受且**改变估计**。
+
+`tests/test_discrete_iweight.py` **断言了错的事实** —— 它声称 iweight 与 fweight 的
+「标准误」相同（`rel=1e-10`）。改为三件事：系数相同、**非稳健**方差相同、稳健标准误按 w² 分开
+（并把 Stata 的四个 se 绝对值钉进测试：5.9801013015821973e-05 / 0.4036986865895847 对
+8.580811671477374e-05 / 0.6114157721129344）。
+
+`tests/test_did_weights.py` 的零权重容差从 `rel=1e-10` 放到 `1e-9`：这个测试**在没有任何改动的
+情况下也会间歇失败**（同一文件连跑两次，一次过一次不过），实测抖动 3e-10，来自 pyfixest 的
+within 变换与 cluster meat 每次重算。
+
+#### 13.51.8 全量测试
+
+| 轮次 | 结果 |
+|---|---|
+| 第一次（改完未修回归） | **25 failed / 7786 passed / 21 skipped**（20:48） |
+| 第二次（修完） | **1 failed / 7810 passed / 21 skipped**（40:35） |
+
+唯一剩下的 `test_version_consistency` 失败是**环境陈旧**：`src/westata.egg-info/PKG-INFO` 里
+还是 0.3.52，而 `pyproject.toml` 已被另一个提交提到 0.3.53，`importlib.metadata` 先命中了仓库内
+的旧 egg-info。删掉这个 gitignored 的构建产物后 `westata.__version__` 读到 0.3.53，测试转绿。
+
+#### 13.51.9 五条教训
+
+1. **一个「被静默忽略」的选项背后往往还有一层语义错误。** 修好「fweight 没进模型」之后，
+   点估计立刻对齐而方差仍偏 —— 那才是真正的问题（meat 幂次）。
+2. **权重类型的差别只在 VCE 和 `e(N)` 上，不在点估计上**，但「只在 VCE 上」正是最容易漏的地方：
+   点估计对了会让人以为接线完成。
+3. **不要一刀切。** iweight 改道加权似然对 logit/probit/poisson/ologit 是对的，对
+   `ztp`/`tpoisson`/`tnbreg` 是错的（它们本来就把似然整体乘权重）。门禁必须写在
+   `_pweight_link is not None` 上。
+4. **数值精度问题会伪装成公式问题。** 2.5e-4 的参数差和 0.14% 的 se 差都不是公式错，一个是
+   Hessian 条件数、一个是差分步长落在舍入坑。判据是「扫描步长/参数缩放后是否单调改善」。
+5. **全量测试是必要的。** 这一轮五个真实缺陷里有三个（pweight VCE 被降级、cluster 崩溃、
+   `e(wtype)` 空串）是部分测试抓不到的，只有在全量里才暴露。

@@ -1996,3 +1996,111 @@ westata 的 estimator 上（`from_formula` 里赋的），statsmodels 的 result
 
 **教训**：建「模型对象 / 结果对象」双层结构时，凡是 `from_formula` 赋的字段，都只在模型层。
 写消费这些字段的辅助函数，参数名就该写 `estimator` 而不是 `result`，并顺手检查调用点。
+
+## 60. 一个「被静默忽略」的选项背后往往还有一层语义错误
+
+**现象**：发现 `ologit`/`oprobit` 的 fweight/iweight/aweight 全被静默忽略（`_Ordered._make_sm_model`
+直接构造 `OrderedModel`，不走 `_weighted`）。接通之后**点估计立刻与 Stata 逐位吻合**，看起来修完了。
+
+**但方差还错**：实测 `ologit ord x [iw=w], vce(robust)` 的 Stata 标准误是
+0.1990739/0.1673357/0.1568674，而本包给的是 fweight 的 0.1011628/0.0870822/0.0801830 —— 小 1.97 倍。
+
+**教训**：权重类型在**点估计上没有区别**（同一加权似然），差别只在 VCE 和 `e(N)`。所以「系数对了」
+绝不能当作「接线完成」的证据。必须同时钉住 `e(V)`、`e(N)`、`e(vce)` 三个量。
+
+---
+
+## 61. 权重类型的 meat 幂次不同：`fweight` 是 `w^1`，`iweight`/`pweight` 是 `w^2`
+
+**现象**：把 iweight 当频率权重做行展开，得到的稳健标准误比 Stata 小 1.89 倍。
+
+**机制**（实测，StataNow 19.5，300 行、`w = arange%5+1`、7 簇）：
+
+```
+logit y x [fw=w], vce(robust)     se 0.0775884086 / 0.0686391582   ← w^1, sum(w)/(sum(w)-1)
+logit y x [iw=w], vce(robust)     se 0.1463074451 / 0.1326067492   ← w^2, n/(n-1)
+logit y x [iw=w], vce(cluster g)  se 0.1124724376 / 0.1441004339   ← w^1, G/(G-1)
+logit y x [pw=w], vce(cluster g)  se 0.1124724376 / 0.1441004339   ← 与 iweight 逐位相同
+```
+
+频率权重代表 `w` 个**独立观测**（得分和 `Σ w s`，方差 `Σ w s s'`）；重要性/抽样权重是对**观测**
+重新加权（同一得分和的方差是 `Σ w² s s'`）。**cluster 三种权重一律 `w^1`**，只有 `G/(G-1)` 因子；
+非稳健三种权重一律无因子（所以 fweight 与 iweight 的 `vce(oim)` 逐位相同）。
+
+**教训**：权重类型不是一个「要不要乘权重」的开关，而是「权重代表什么」的声明。写 VCE 前先问
+「这个权重是复制观测，还是重加权观测」。
+
+---
+
+## 62. 不要一刀切：同一个语义修正对不同估计器族可能相反
+
+**现象**：把 iweight 从行展开改道加权似然后，`logit`/`probit`/`poisson`/`ologit` 全部对齐，
+但 `ztp`/`tpoisson`/`tnbreg` 的 12 个测试立刻失败 —— 它们原本就是**似然整体乘权重**，那条路
+已经把 Stata 的 iweight 复现对了，而且其方差在 fweight 与 iweight 之间**不变**。
+
+**修法**：门禁写在 `_pweight_link is not None` 上，只有具备「加权似然入口」的族才改道。
+
+**教训**：修正一条语义时，先列出「哪些类走这条路」，再逐个确认它们原来的实现是错的。全量测试
+在这里救了一次 —— 单文件测试全绿，只有全量才暴露。
+
+---
+
+## 63. 数值精度问题会伪装成公式问题
+
+**现象一**：`logit foreign price [iw=1]` 给 -1.0795441375，普通 `logit foreign price` 给
+-1.0797924489，差 **2.5e-4**。看着像权重公式错。实际是**参数尺度病态**：截距 O(1)、price 系数
+O(3e-5)，Hessian 条件数近 1e12，BFGS 在截距方向梯度已很小、price 方向仍 9.0 单位时停下。
+修法：按列 RMS 缩放参数后再优化，差降到 8e-10。
+
+**现象二**：mlogit 的稳健标准误偏 0.14%。看着像 sandwich 组装错。实际是**差分步长落在舍入坑**：
+中心二阶差分最优步长约 `eps^(1/4) ≈ 1.2e-4`，而代码用 1e-5。扫步长得
+`3e-4→0.3556629`、`1e-4→0.3556611`、`1e-5→0.3557358`（坑底）、`1e-6→0.3458142`（2.8% 偏）。
+
+**判据**：扫描步长/参数缩放后误差**单调改善**，说明是数值问题；若改善到某个平台就停住，才可能是
+公式问题。
+
+---
+
+## 64. 测试断言了错的事实比没有测试更糟
+
+**现象一**：`tests/test_discrete_iweight.py` 断言 iweight 与 fweight 的**标准误**也相同
+（`rel=1e-10`），并在文件头 docstring 里写「iweight and fweight are THE SAME ESTIMATOR」。
+实测 Stata 的 iweight 稳健标准误是 fweight 的 1.4349/1.5145 倍。这条断言把正确实现「修」成了错的。
+
+**现象二**：`tests/test_logit_ereturn_locals.py` 断言无 offset 时 `e(offset) == ""`，而 Stata 是
+**该宏不存在**。
+
+**教训**：新增或修改断言前，必须先在 Stata 上跑**正例**，不能只跑反例。一条错误的断言会把后来
+的所有修改都指向错误方向。
+
+---
+
+## 65. 全量测试里那些「与自己改动无关」的失败，先确认是不是 flaky
+
+**现象**：全量测试报 `tests/test_did_weights.py::test_a_zero_weight_drops_the_row_like_stata_does`
+失败，差 3.3e-10 而容差是 `rel=1e-10`。用 `git stash` 把我的改动全部暂存后**仍然失败**，
+而且同一文件连跑两次一次过一次不过。
+
+**修法**：容差从 `1e-10` 放到 `1e-9`，注释写明「pyfixest 的 within 变换与 cluster meat 每次重算，
+抖动 3e-10；这条测试在没有任何改动时也会间歇失败，收得这么紧是在钉优化器噪声而不是公式」。
+
+**教训**：定位「是不是我弄坏的」最快的办法是 `git stash` 后重跑**同一组测试**。一旦确认是
+flaky，要么修容差，要么修不稳定的来源，不要把它当成无关噪声放着 —— 下次它会掩盖真问题。
+
+---
+
+## 66. 陈旧构建产物会让 `importlib.metadata` 读到旧版本号
+
+**现象**：`test_version_consistency` 报 `westata.__version__ = '0.3.52'` 而 `pyproject.toml` 是
+`0.3.53`。`pip install -e .` 之后 `pip show westata` 已经是 0.3.53，但 `import westata` 读到的
+**仍是 0.3.52**。
+
+**根因**：仓库里残留 gitignored 的 `src/westata.egg-info/PKG-INFO`（版本 0.3.52），
+`importlib.metadata` 在 `sys.path` 上先命中它，而不是 site-packages 里的
+`westata-0.3.53.dist-info`。
+
+**排查方法**：`from importlib.metadata import distributions` 后遍历打印 `Name`/`version`/`_path`，
+一次就能看到两个同名发行版。
+
+**教训**：版本号从元数据读（而不是硬编码）是对的方向，但**元数据本身可能有多份**。这类问题重装
+一次不一定能修好，要查 `distributions()` 的实际来源。

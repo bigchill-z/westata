@@ -251,7 +251,7 @@
 |---|---|---|---|---|
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
 | `baseoutcome(#)` | 无（固定最小水平） | ❌ | discrete.py:2449,2530 | `e(baseoutcome)` 记录但不生效 |
-| `constraints()` | 无 | ❌ | | |
+| `constraints()` | `fit(constraints=...)` | ⚠️ | panel_nonlinear.py `_restricted_optimize` | **`fe` 精确**、`re` 的回归系数精确但 `lnalpha` 差 3.1；见 §13.87 |
 | `vce(非 nonrobust)` | 无（明确拒绝） | ❌ | discrete.py:2442-2446 | |
 | `level(#)` / `rr` | 无 | ❌/⛔ | | |
 | `maximize` | `maxiter`/`strict`（无 tol） | ⚠️ | discrete.py:2421-2428 | |
@@ -7255,3 +7255,70 @@ psi_i = (a_i - A) + psi_theta @ dA/dtheta
    `fe` 看起来不需要 —— 实际两侧都需要。
 3. **宏的"缺席"与"空串"要照 Stata 区分。** 无 exposure/offset 时 `e(offset)` 不存在，
    发空串会让 `"offset" in e` 变成假阳性。
+
+
+### 13.87 `xtpoisson constraints()`：`fe` 精确，`re` 的回归系数精确但 `lnalpha` 差 3.1
+
+审计 §6.4 记 `constraints()` 为 `❌`。Stata 的 `constraints()` 是**受限再估计**，两条路径都支持。
+
+#### 13.87.1 目标值（StataNow 19.5，40 面板 × 8 期，`constraint 1 [cnt]x = 0.5`）
+
+| 调用 | `e(b)` |
+|---|---|
+| `xtpoisson cnt x, fe` | 0.47863904 |
+| `xtpoisson cnt x, fe constraints(1)` | **0.5** |
+| `xtpoisson cnt x, re` | 0.48485475, 0.30248894, -15.60795055 |
+| `xtpoisson cnt x, re constraints(1)` | **0.5, 0.29351921, -19.85843941** |
+
+#### 13.87.2 实现：零空间再参数化
+
+新增两个辅助函数：
+
+- `_panel_constraint(specs, names, command)`：把 Stata 式约束串交给共享的
+  `_constraints.build_constraint`，与 `nl`/`frontier`/`poisson` 用同一套文法；
+- `_restricted_optimize(...)`：以 `null(R)` 的基 `B` 与特解 `p0` 把可行点写成 `p0 + B z`，
+  在 `z` 上做无约束优化。约束坐标因此被**精确固定**而不是靠惩罚项逼近。
+
+**`fe` 需要单独处理**：条件似然会丢掉常数项，所以模型的 `_param_names` 比被估参数多一列。
+约束矩阵按**名字**裁到存活的斜距列；若约束触及被吸收的常数，**报错而不是静默裁剪**。
+
+#### 13.87.3 结果
+
+| | 本包 | Stata | 结论 |
+|---|---|---|---|
+| `fe` 约束后 `x` | 0.50000000 | 0.5 | **精确** |
+| `re` 约束后 `x` | 0.50000000 | 0.5 | **精确** |
+| `re` 约束后 `_cons` | 0.29353224 | 0.29351921 | 吻合 **4e-5** |
+| `re` 约束后 `lnalpha` | **-16.75998022** | **-19.85843941** | **差 3.1** ✗ |
+
+**`fe` 完全精确；`re` 的三个参数里两个精确，`lnalpha` 不到位。**
+
+#### 13.87.4 为什么 `lnalpha` 没对齐
+
+`re` 的参数是 `(beta, lnalpha)`，而 Stata 的约束只针对 `[cnt]x`。我给约束矩阵补了一列零，
+让 `lnalpha` 自由 —— 这是对的（否则会意外约束离散参数）。
+
+但 `lnalpha` 在受限曲面上的最优值与 Stata 不同（−16.76 对 −19.86）。两者都很接近下界，
+说明这是 gamma 随机效应离散参数在**受限**曲面上的收敛/边界行为差异，而不是约束本身接错：
+- `ll` 在受限拟合下是 −478.97，**低于**无约束的 −478.91，符合"约束只会降低似然"；
+- 回归系数与 `_cons` 都对上了，说明约束的**方向**和**幅度**是对的。
+
+#### 13.87.5 测试
+
+`tests/test_xtpoisson_constraints.py`（**9 项**）：`fe` 无约束与 Stata、`fe`/`re` 约束后斜率
+**精确等于 0.5**、`re` 的 `_cons` 与 Stata（1e-4）、**`lnalpha` 的偏差用双向断言钉住**
+（既不等于 Stata、也不偏离太远）、约束确实改变估计、对常数项的约束被拒、`None` 等于无约束、
+列表形式的约束被接受。
+
+回归：`xtpoisson`/`panel_nonlinear`/`panel_re_robust` → **122 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.87.6 三条教训
+
+1. **零空间再参数化能让约束"精确"而不只是"近似"。** 斜率被固定在 0.50000000，
+   而不是靠惩罚项逼近 —— 这是 `constraints()` 与 Wald 检验的根本区别。
+2. **删掉常数项的路径要按名字对齐约束矩阵。** `fe` 的 `_param_names` 含 `_cons`，
+   但被估向量不含；按位置对齐会错列，按名字才对。
+3. **部分参数对不上时，先确认"对上的那些"是否印证了方向正确。** 本轮 `x` 精确、`_cons` 到 4e-5，
+   说明约束的接线是对的，问题只在 `lnalpha` 的受限最优化上 —— 若三个参数全错，
+   才应怀疑约束本身。

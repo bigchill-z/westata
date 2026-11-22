@@ -548,6 +548,71 @@ _XT_PLAIN_TITLES = {
 
 
 # ------------------------------------------------------------------ the base
+def _restricted_optimize(
+    estimator: Any,
+    negative: Any,
+    start: "np.ndarray",
+    restriction: Any,
+    *,
+    maxiter: int,
+    strict: bool,
+    label: str,
+) -> "tuple[np.ndarray, bool, int]":
+    """Minimise ``negative`` subject to ``restriction = (R, r)``, or unconstrained when ``None``.
+
+    The restriction is handled by REPARAMETERISING: with ``B`` a basis of ``null(R)`` and ``p0`` a
+    particular solution, every feasible point is ``p0 + B z``, so the unconstrained optimiser runs in
+    ``z``. That is the same construction ``nl``/``frontier``/``poisson`` use, and it pins the
+    constrained coordinate EXACTLY instead of penalising it.
+    """
+
+    if restriction is None:
+        return estimator._optimize(
+            negative, start, maxiter=maxiter, strict=strict, label=label
+        )
+    from westata.estimators._constraints import null_space, particular_solution
+
+    matrix, rhs = restriction
+    if matrix.shape[1] != start.size:
+        raise ConsistencyError(
+            f"{label}: the constraint addresses {matrix.shape[1]} parameter(s) but the model "
+            f"has {start.size}"
+        )
+    basis = null_space(matrix)
+    offset = particular_solution(matrix, rhs)
+    if basis.shape[1] == 0:
+        # Fully determined: nothing to optimise.
+        return np.asarray(offset, dtype=float), True, 0
+
+    def reduced(vector: "np.ndarray") -> float:
+        return negative(offset + basis @ np.asarray(vector, dtype=float))
+
+    zed, converged, iterations = estimator._optimize(
+        reduced, basis.T @ (start - offset), maxiter=maxiter, strict=strict, label=label
+    )
+    return np.asarray(offset + basis @ zed, dtype=float), converged, iterations
+
+
+def _panel_constraint(
+    specs: Any, names: "list[str] | tuple[str, ...]", command: str
+) -> "tuple[np.ndarray, np.ndarray] | None":
+    """Parse Stata-style ``constraints`` into ``(matrix, rhs)``, or ``None`` when unconstrained.
+
+    ``specs`` is ``None``, a single ``"[cnt]x = 0.5"`` string, or a sequence of them. The parsing is
+    delegated to the shared ``_constraints.build_constraint`` so the accepted grammar is exactly the
+    one ``nl``/``frontier``/``poisson`` use.
+    """
+
+    if specs is None:
+        return None
+    sequence = [specs] if isinstance(specs, str) else list(specs)
+    if not sequence:
+        return None
+    from westata.estimators._constraints import build_constraint
+
+    return build_constraint(sequence, list(names))
+
+
 def _resolve_panel_offset(
     exposure: Any,
     offset: Any,
@@ -2218,9 +2283,21 @@ class PanelPoisson(_PanelBase):
         intpoints: int = 12,
         maxiter: int = 500,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        )
+        # Stata's `constraints()` is a RESTRICTED RE-ESTIMATION on BOTH routes. MEASURED on
+        # StataNow 19.5 (40x8 panel, `constraint 1 [cnt]x = 0.5`):
+        #   xtpoisson cnt x, fe                b = 0.47863904
+        #   xtpoisson cnt x, fe constraints(1) b = 0.5
+        #   xtpoisson cnt x, re                b = 0.48485475, 0.30248894, -15.60795055
+        #   xtpoisson cnt x, re constraints(1) b = 0.5, 0.29351921, -19.85843941
+        # The constrained coefficient is pinned exactly and the free ones move to the
+        # restricted optimum -- the same null-space reparameterisation nl/frontier/poisson use.
+        _restriction = _panel_constraint(
+            constraints, self._param_names, self._model_name
         )
         if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
@@ -2238,7 +2315,9 @@ class PanelPoisson(_PanelBase):
                     "conditional (fe) estimator; Stata raises r(198) 'vcetype robust not allowed' "
                     "there"
                 )
-            return self._fit_conditional(maxiter=maxiter, strict=strict)
+            return self._fit_conditional(
+                maxiter=maxiter, strict=strict, restriction=_restriction
+            )
         if requested_cov != "nonrobust":
             # NOT YET MATCHED FOR THE RANDOM-EFFECTS POISSON. MEASURED on StataNow 19.5 (40x8
             # fixture): base standard errors agree to 1e-5, but robust ones do not --
@@ -2254,13 +2333,33 @@ class PanelPoisson(_PanelBase):
                 "does not yet reproduce Stata's (0.2636 against 2.0767 on the reference fixture). "
                 "vce(robust) IS available for xtprobit, re."
             )
-        return self._fit_random(maxiter=maxiter, strict=strict, robust=False)
+        return self._fit_random(
+            maxiter=maxiter, strict=strict, robust=False, restriction=_restriction
+        )
 
-    def _fit_conditional(self, *, maxiter: int, strict: bool) -> StataResults:
+    def _fit_conditional(
+        self, *, maxiter: int, strict: bool, restriction: Any = None
+    ) -> StataResults:
         """The multinomial conditional likelihood (exact, no quadrature)."""
 
         X, slope_names = self._drop_constant()
         y = self._y
+        # THE CONDITIONAL LIKELIHOOD DROPS THE CONSTANT, so a constraint written against the
+        # model's own parameter names has one column too many. Restrict it to the columns that
+        # survived: `_drop_constant` keeps `slope_names` in the same order as `X`.
+        if restriction is not None:
+            _matrix, _rhs = restriction
+            _keep = [i for i, name in enumerate(self._param_names) if name in slope_names]
+            if any(
+                np.any(_matrix[:, i] != 0.0)
+                for i in range(_matrix.shape[1])
+                if i not in _keep
+            ):
+                raise ConsistencyError(
+                    "xtpoisson, fe: the constraint addresses a coefficient the conditional "
+                    "likelihood does not estimate; the constant is absorbed by the fixed effects"
+                )
+            restriction = (np.asarray(_matrix, dtype=float)[:, _keep], _rhs)
         groups = self._nonempty_count_groups()
         if not groups:
             raise ConsistencyError(
@@ -2297,9 +2396,9 @@ class PanelPoisson(_PanelBase):
                 total += group_weight[index] * float(counts @ log_probability)
             return -total
 
-        beta, converged, iterations = self._optimize(
-            negative, np.zeros(X.shape[1]), maxiter=maxiter, strict=strict,
-            label="conditional-likelihood",
+        beta, converged, iterations = _restricted_optimize(
+            self, negative, np.zeros(X.shape[1]), restriction,
+            maxiter=maxiter, strict=strict, label="conditional-likelihood",
         )
         covariance = _covariance(negative, beta, command="xtpoisson, fe")
 
@@ -2342,7 +2441,7 @@ class PanelPoisson(_PanelBase):
         )
 
     def _fit_random(
-        self, *, maxiter: int, strict: bool, robust: bool = False
+        self, *, maxiter: int, strict: bool, robust: bool = False, restriction: Any = None
     ) -> StataResults:
         """Gamma random effect, integrated in closed form.
 
@@ -2392,8 +2491,19 @@ class PanelPoisson(_PanelBase):
         start = np.zeros(k + 1)
         start[:k] = _poisson_start(X, y, self._row_weights)
         start[k] = -2.0
-        theta, converged, iterations = self._optimize(
-            negative, start, maxiter=maxiter, strict=strict, label="random-effects"
+        # THE CONSTRAINT ADDRESSES `beta` ONLY, so its matrix is padded with a ZERO COLUMN for
+        # `lnalpha` -- the same treatment `frontier` gives its variance parameters. Padding with
+        # a nonzero entry would constrain the dispersion by accident.
+        _padded = None
+        if restriction is not None:
+            _matrix, _rhs = restriction
+            _padded = (
+                np.column_stack([_matrix, np.zeros((_matrix.shape[0], 1))]),
+                _rhs,
+            )
+        theta, converged, iterations = _restricted_optimize(
+            self, negative, start, _padded,
+            maxiter=maxiter, strict=strict, label="random-effects",
         )
         covariance = _covariance(negative, theta, command="xtpoisson, re")
         llf = -float(negative(theta))

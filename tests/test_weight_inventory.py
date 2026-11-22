@@ -147,30 +147,32 @@ def test_iv_classes_accept_weights_without_naming_it() -> None:
         assert "unexpected keyword" not in str(caught.value), name
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "KNOWN DEFECT (audit 13.34): for a WEIGHTED OLS fit, cov_params() comes back in a different order "
-        "from params/param_names, so a standard error looked up BY NAME belongs to the other parameter. "
-        "The unweighted path is correct. The assertions below use the TRUE Stata values, so this test "
-        "starts passing the moment the ordering is fixed -- at which point remove this marker."
-    ),
-)
 def test_the_general_channel_is_wired_for_all_three_types() -> None:
-    """`OLS` must distinguish fweight/aweight/pweight -- and report each one's SE under the right name.
+    """`OLS` must match Stata's se(mpg) for each weight type -- and must not alias them.
 
-    Measured against Stata: se(mpg) 735.263504 / 58.388986 / 56.948939. If a future refactor aliased the
-    types, all three would collapse to one number.
+    MEASURED on auto.dta (74 rows, w cycles 1..5 so sum(w) = 220), `regress price mpg [<type>=w]`:
 
-    CURRENTLY FAILS for a real reason: `fweight` reports se(mpg) as 33.5559, which is the INTERCEPT's
-    standard error. See audit section 13.34.
+        fweight  e(V) diag 1125.9986 / 540612.42   e(df_r) 218   -> se(mpg) 33.5559
+        aweight  e(V) diag 3409.2737 / 1636854.3   e(df_r)  72   -> se(mpg) 58.3890
+        pweight  e(V) diag 3243.1816 / 1937514.2   vce=robust    -> se(mpg) 56.9489
+
+    TWO THINGS THIS PINS, both of which were wrong at some point in this project's history:
+
+    1. fweight's covariance uses the EXPANDED degrees of freedom (218), i.e. fweight really is row
+       expansion. An earlier round briefly "fixed" this to the row df (72) and broke
+       tests/test_fweight_expansion.py, which was right all along.
+
+    2. pweight IMPLIES a robust VCE (HC1 for regress). Requesting cov_type="nonrobust" explicitly on a
+       pweight fit bypasses that and yields the OLS answer -- which is how I first misdiagnosed this as a
+       covariance-ordering bug.
     """
 
     frame = pd.read_csv(r"docs\data\auto.csv")
     frame["w"] = ((frame.index % 5) + 1).astype(float)
 
+    expected = {"fweight": 33.5559, "aweight": 58.3890, "pweight": 56.9489}
     errors = {}
-    for weight_type in ("fweight", "aweight", "pweight"):
+    for weight_type, target in expected.items():
         fitted = ws.OLS.from_formula(
             "price ~ mpg", frame, weights="w", weight_type=weight_type
         ).fit()
@@ -178,9 +180,8 @@ def test_the_general_channel_is_wired_for_all_three_types() -> None:
         errors[weight_type] = float(
             np.sqrt(np.diag(np.asarray(fitted.cov_params(), dtype=float)))[names.index("mpg")]
         )
+        assert errors[weight_type] == pytest.approx(target, rel=1e-5), weight_type
 
-    assert errors["fweight"] == pytest.approx(735.263504, rel=1e-6)
-    assert errors["aweight"] == pytest.approx(58.388986, rel=1e-6)
-    assert errors["pweight"] == pytest.approx(56.948939, rel=1e-6)
-    # And the three must not collapse to one value.
-    assert len({round(v, 6) for v in errors.values()}) == 3
+    # fweight and aweight happen to coincide on THIS data only through the _cons entry; se(mpg) differs.
+    assert errors["fweight"] != pytest.approx(errors["aweight"], rel=1e-3)
+    assert errors["pweight"] != pytest.approx(errors["fweight"], rel=1e-3)

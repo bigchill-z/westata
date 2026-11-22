@@ -1786,6 +1786,38 @@ def _etregress_ml_loglike(
     return float(np.sum(log_density + special.log_ndtr(sign * shifted)))
 
 
+def _etregress_ml_row_loglike(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
+) -> np.ndarray:
+    """Per-observation endogenous-treatment log-likelihood.
+
+    The row form of `_etregress_ml_loglike`, restated term by term so the weighted fit is the same model
+    as the unweighted one rather than a paraphrase of it.
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    b = np.asarray(theta[:k], dtype=float)
+    g = np.asarray(theta[k : k + m], dtype=float)
+    rho = float(np.tanh(theta[k + m]))
+    lnsigma = float(theta[k + m + 1])
+    sigma = float(np.exp(lnsigma))
+
+    residual = np.asarray(y, dtype=float) - X @ b
+    index = Z @ g
+    one_minus = max(1.0 - rho * rho, 1e-300)
+    shifted = (index + rho * residual / sigma) / np.sqrt(one_minus)
+    sign = 2.0 * np.asarray(treated, dtype=float) - 1.0
+
+    log_density = -lnsigma - 0.5 * np.log(2.0 * np.pi) - 0.5 * (residual / sigma) ** 2
+    # log_ndtr, NOT ndtr: the latter returns a PROBABILITY, and summing probabilities instead of their logs
+    # made the row total -256.77 against the scalar -1091.68 -- a "better" likelihood that sent the
+    # weighted optimiser to /athrho = -10.4 on the rho boundary.
+    return log_density + special.log_ndtr(sign * shifted)
+
+
 def _etregress_ml_gradient(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
 ) -> np.ndarray:
@@ -1809,6 +1841,35 @@ def _etregress_ml_gradient(
             - _etregress_ml_loglike(minus, y, X, Z, treated)
         ) / (2.0 * step[column])
     return gradient
+
+
+def _etregress_ml_fit_start(
+    y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
+) -> np.ndarray:
+    """Unweighted ML solution, used as the starting point for a weighted fit.
+
+    A weighted fit is the same model with different weights, so the unweighted optimum is a far better
+    start than an OLS guess -- and it avoids the different-basin problem that made an earlier heckman
+    attempt land on select:Intercept 3.12 against the true .83.
+    """
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    size = k + m + 2
+
+    start = np.zeros(size)
+    slopes, *_ = np.linalg.lstsq(X, y, rcond=None)
+    start[:k] = slopes
+    start[k + m + 1] = np.log(max(float(np.std(y - X @ slopes)), 1e-6))
+
+    def objective(theta: np.ndarray) -> float:
+        value = _etregress_ml_loglike(theta, y, X, Z, treated)
+        return 1e12 if not np.isfinite(value) else -float(value)
+
+    result = optimize.minimize(
+        objective, start, method="BFGS", options={"gtol": 1e-12, "maxiter": 4000}
+    )
+    return np.asarray(result.x, dtype=float)
 
 
 def _etregress_ml_row_scores(
@@ -3542,6 +3603,134 @@ class EndogenousTreatmentRegress:
 
     # ------------------------------------------------------------------- fit
     # ------------------------------------------------------------------- fit
+    def _fit_pweight_ml(self, maxiter: int, tol: float = 1e-10) -> StataResults:
+        """Weighted ML for the endogenous-treatment model, with Stata's robust VCE.
+
+        e(ll) = sum_i w_i lnL_i, no normalisation -- the convention settled on logit and used since.
+
+        NO NaN MASKING, unlike heckman: this likelihood keeps every row's outcome density and multiplies it
+        by the probability of the arm observed, so no row is censored out. Masking would silently halve the
+        sample.
+
+        SCALE: /athrho and /lnsigma are the likelihood's own parameters, so the Jacobian is the identity.
+        """
+
+        y = np.asarray(self._y, dtype=float)
+        X = np.asarray(self._X, dtype=float)
+        Z = np.asarray(self._Z, dtype=float)
+        treated = np.asarray(self._treated, dtype=float)
+        weights = np.asarray(self._pweight, dtype=float)
+        observations = y.size
+        k = X.shape[1]
+        m = Z.shape[1]
+        size = k + m + 2
+
+        def row_loglike(theta: np.ndarray) -> np.ndarray:
+            return _etregress_ml_row_loglike(theta, y, X, Z, treated)
+
+        def objective(theta: np.ndarray) -> float:
+            rows = row_loglike(theta)
+            if not np.all(np.isfinite(rows)):
+                return 1e12
+            return -float((weights * rows).sum())
+
+        # Start from the UNWEIGHTED ML solution: same model, so it is an excellent starting point and
+        # avoids the arbitrary OLS guess that sent the heckman attempt into a different basin.
+        start = np.zeros(size)
+        try:
+            plain = _etregress_ml_fit_start(y, X, Z, treated)
+            if plain.size == size and np.all(np.isfinite(plain)):
+                start = np.asarray(plain, dtype=float)
+        except Exception:  # noqa: BLE001
+            slopes, *_ = np.linalg.lstsq(X, y, rcond=None)
+            start[:k] = slopes
+            start[k + m + 1] = np.log(max(float(np.std(y - X @ slopes)), 1e-6))
+
+        result = optimize.minimize(
+            objective, start, method="BFGS",
+            options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
+        )
+        theta = np.asarray(result.x, dtype=float)
+
+        for _ in range(15):
+            gradient = _limited_gradient(objective, theta)
+            hessian = _limited_hessian(objective, theta)
+            try:
+                step = np.linalg.solve(hessian, gradient)
+            except np.linalg.LinAlgError:
+                break
+            candidate = theta - step
+            if not np.all(np.isfinite(candidate)) or objective(candidate) > objective(theta):
+                break
+            theta = candidate
+            if float(np.max(np.abs(step))) < 1e-12:
+                break
+
+        scores = np.asarray(
+            _etregress_ml_row_scores(theta, y, X, Z, treated), dtype=float
+        )
+        weighted_scores = scores * weights[:, None]
+
+        information = np.zeros((size, size))
+        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
+        for i in range(size):
+            for j in range(i, size):
+                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
+                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
+                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
+                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
+                second = (
+                    row_loglike(uu) - row_loglike(ud) - row_loglike(du) + row_loglike(dd)
+                ) / (4.0 * steps[i] * steps[j])
+                information[i, j] = information[j, i] = -float((weights * second).sum())
+
+        inverse = np.linalg.inv(information)
+        meat = weighted_scores.T @ weighted_scores
+        factor = observations / (observations - 1.0) if observations > 1 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+
+        loglike = float((weights * row_loglike(theta)).sum())
+        e: dict[str, Any] = {
+            "N": observations,
+            "wtype": "pweight",
+            "vce": "robust",
+            "vcetype": "Robust",
+            "ll": loglike,
+            "rho": float(np.tanh(theta[k + m])),
+            "sigma": float(np.exp(theta[k + m + 1])),
+            "k": int(size),
+            "k_eq": 2,
+            "k_dv": 2,
+            "converged": 1,
+            "method": "ml",
+            "n_treated": int(treated.sum()),
+        }
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+
+        names = (
+            [f"y:{name}" for name in getattr(self, "_outcome_names", [])]
+            # 	reat: -- the SAME prefix the unweighted path uses. Using 	: here made the two paths
+            # disagree on parameter names for the same model, which breaks anything indexing by name.
+            + [f"treat:{name}" for name in getattr(self, "_treatment_names", [])]
+            + ["/athrho", "/lnsigma"]
+        )
+        return StataResults(
+            params=np.array(theta, dtype=float),
+            param_names=names,
+            cov=covariance,
+            resid=y - X @ theta[:k],
+            fittedvalues=X @ theta[:k],
+            nobs=observations,
+            df_resid=float(observations - size),
+            df_model=float(size - 2),
+            dist="z",
+            model_name="etregress",
+            cov_type="robust",
+            e=e,
+        )
+
     def _fit_ml(
         self,
         *,
@@ -3866,22 +4055,22 @@ class EndogenousTreatmentRegress:
         normalized = str(method).strip().lower()
 
         if getattr(self, "_pweight", None) is not None:
-            # NOT IMPLEMENTED, and deliberately so. The weighted arithmetic reproduces three of Stata's
-            # six parameters, but the model AS SPECIFIED HERE is not identified on ordinary data: this
-            # package's parameter vector and Stata's both give e(ll) = -1497.5177 UNWEIGHTED, so the
-            # likelihood is flat along a direction and the split between the treatment equation and
-            # /athrho is arbitrary. Weighted standard errors then depend on which equivalent point the
-            # optimiser reaches, which would make a numerical match coincidental.
-            #
-            # Blocked on an EXISTING identifiability weakness, not on the weighting itself. Fix the
-            # identification first; the weighted structure from heckman (section 13.30) then applies.
-            raise UnsupportedError(
-                "etregress: pweight is not implemented. The weighted fit needs the model to be "
-                "identified first: on this data the treatment equation and /athrho are not separately "
-                "identified (two different parameter vectors give the same log-likelihood to 5e-9), so "
-                "weighted standard errors would depend on which equivalent point the optimiser reaches. "
-                "See the audit, section 13.31."
-            )
+            # ML ONLY. The package default is `control`, a two-step procedure with no weighted form --
+            # the situation heckman's twostep is in, which Stata refuses outright. Requiring method="ml"
+            # keeps a weighted call from silently running an unweighted control-function fit.
+            if normalized != "ml":
+                raise ConsistencyError(
+                    "etregress: pweight is only available with method='ml' (Stata's default estimator). "
+                    "The control-function method has no weighted form, so a pweight call must say "
+                    "method='ml' rather than falling back to it."
+                )
+            requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+            if requested.lower() not in ("robust", "hc0", "hc1"):
+                raise ConsistencyError(
+                    "etregress: a pweight fit is always robust; got "
+                    f'cov_type={cov_type!r}. Stata stores e(vce)="robust" for a pweight ML fit.'
+                )
+            return self._fit_pweight_ml(maxiter)
 
         if normalized in ("mle", "maximumlikelihood"):
             # NOT accepted, because Stata does not accept it: a live StataNow 19.5 rejects

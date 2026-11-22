@@ -1253,6 +1253,259 @@ class _PanelBase:
         factor = n_groups / (n_groups - 1.0) if n_groups > 1 else 1.0
         covariance = bread @ meat @ bread * factor
         return 0.5 * (covariance + covariance.T)
+    def _fit_gee(
+        self, *, maxiter: int, strict: bool, robust: bool = False
+    ) -> StataResults:
+        """Population-averaged GEE with an exchangeable working correlation.
+
+        ``xtlogit, pa`` *is* ``xtgee, family(binomial) link(logit)
+        corr(exchangeable)``: the coefficients solve estimating equations rather
+        than maximising a likelihood.  Nothing here produces an ``e(ll)``.
+
+        Two variances are available and they differ, so the choice is explicit
+        rather than assumed:
+
+        * ``cov_type="nonrobust"`` (the default) reports the **model-based**
+          variance ``(sum_i D_i' V_i^-1 D_i)^-1``.  That is what Stata's plain
+          ``xtlogit, pa`` prints, verified on the fixture panel:
+          ``.0685429`` / ``.0659606`` / ``.0888305`` against Stata's
+          ``.0685441`` / ``.0659616`` / ``.0888241``.
+        * ``cov_type="robust"`` reports the cluster-robust sandwich
+          ``A^-1 B A^-1`` with ``B = sum_i D_i' V_i^-1 (y_i-mu_i)(y_i-mu_i)'
+          V_i^-1 D_i``, which is what ``vce(robust)`` asks for
+          (``.0703630`` / ``.0623757`` / ``.0886319`` here).
+        """
+
+        X, names = self._X, list(self._param_names)
+        y = self._y
+        slices = self._slices
+        k = X.shape[1]
+        # WEIGHTS enter the estimating equations, not the likelihood: the iweight is a panel
+        # replication, so the panels are summed with their weight. The exchangeable correlation is
+        # a ratio of between-panel to total moments, so BOTH its sums carry the weight -- that is
+        # exactly what replicating the panels does, and it is what makes the weighted run agree
+        # with a literal replication.
+        group_weight = self._weights_for_groups(slices)
+
+        # `pa` IS ALSO `xtpoisson ..., pa`, i.e. xtgee(family(poisson) link(log)). Only the mean
+        # function and the working variance differ:
+        #   binomial/logit  mu = expit(Xb),  Var = mu(1-mu),  dmu/dbeta = mu(1-mu)
+        #   poisson/log     mu = exp(Xb),    Var = mu,        dmu/dbeta = mu
+        # MEASURED on StataNow 19.5 (40x8 panel): `xtpoisson cnt x, pa` gives
+        # b = 0.48495334, 0.3023096 with e(corr)="exchangeable" and NO e(ll).
+        _family = str(getattr(self, "_gee_family", "binomial")).lower()
+
+        def _mean(index: np.ndarray) -> np.ndarray:
+            if _family == "poisson":
+                return np.exp(np.clip(index, -_ETA_CLIP, _ETA_CLIP))
+            return special.expit(index)
+
+        def _sd(mu: np.ndarray) -> np.ndarray:
+            if _family == "poisson":
+                return np.sqrt(np.maximum(mu, 1e-12))
+            return np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))
+
+        def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
+            """Working covariance and its `sd` scaling."""
+
+            size = group.size
+            sd = _sd(mu)
+            working = np.full((size, size), alpha)
+            np.fill_diagonal(working, 1.0)
+            return working * np.outer(sd, sd), sd
+
+        def solve_beta(alpha: float, beta0: np.ndarray, rounds: int = 200) -> np.ndarray:
+            beta = np.asarray(beta0, dtype=float).copy()
+            for _ in range(rounds):
+                mu = _mean(X @ beta)
+                bread = np.zeros((k, k))
+                score = np.zeros(k)
+                for index, group in enumerate(slices):
+                    mg = mu[group]
+                    working, sd = correlation(group, mg, alpha)
+                    # dmu/dbeta = mu(1-mu) = sd^2, so the GEE design is sd^2 * X.
+                    design = X[group] * (sd**2)[:, None]
+                    try:
+                        inverse = np.linalg.inv(working)
+                    except np.linalg.LinAlgError:
+                        inverse = np.linalg.pinv(working)
+                    bread += group_weight[index] * (design.T @ inverse @ design)
+                    score += group_weight[index] * (design.T @ inverse @ (y[group] - mg))
+                step = np.linalg.solve(bread, score)
+                beta = beta + step
+                if np.max(np.abs(step)) < 1e-12:
+                    break
+            return beta
+
+        def estimate_alpha(beta: np.ndarray) -> float:
+            """Method-of-moments exchangeable correlation from Pearson residuals."""
+
+            mu = _mean(X @ beta)
+            sd = _sd(mu)
+            residual = (y - mu) / sd
+            numerator = 0.0
+            denominator = 0.0
+            for index, group in enumerate(slices):
+                rg = residual[group]
+                outer = np.outer(rg, rg)
+                numerator += group_weight[index] * float(outer.sum() - np.trace(outer))
+                denominator += group_weight[index] * group.size * (group.size - 1)
+            if denominator == 0.0:
+                return 0.0
+            return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))
+
+        # THE STARTING VALUE MUST MATCH THE FAMILY. `_pooled_logit_fit` assumes a 0/1 outcome; for
+        # Poisson counts (which reach 12 here) it returns a beta that makes the Pearson residuals
+        # wild, and `estimate_alpha` then yields a huge alpha whose working matrix is numerically
+        # singular -- which surfaced only later as "SVD did not converge" in the covariance.
+        if _family == "poisson":
+            beta = _poisson_start(X, y, self._row_weights)
+        else:
+            beta = _pooled_logit_fit(X, y, self._row_weights)
+        alpha = 0.0
+        change = float("inf")
+        iterations = 0
+        for iterations in range(1, int(maxiter) + 1):
+            alpha = estimate_alpha(beta)
+            updated = solve_beta(alpha, beta)
+            change = float(np.max(np.abs(updated - beta)))
+            beta = updated
+            if change < 1e-10:
+                break
+        converged = change < 1e-10
+        if not converged:
+            message = (
+                f"{self._model_name}: the GEE alternation did not converge "
+                f"(max coefficient change {change!r}); estimates may be unreliable"
+            )
+            if strict:
+                raise ConvergenceError(message)
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+
+        mu = _mean(X @ beta)
+        model_based = np.zeros((k, k))
+        meat = np.zeros((k, k))
+        # MEASURED on the 960-row / 120-panel fixture against StataNow 19.5, one weight type at a
+        # time. The bread always carries ONE power of the weight (which is why fweight, iweight and
+        # pweight give the identical point estimate), and the meat carries:
+        #
+        #   fweight            -> one power. The robust factor is nclust/(nclust-1) with
+        #                         nclust = SUM OF THE PANEL WEIGHTS (300 here, not the 2400 rows).
+        #                         xtgee.ado:891 sets nclust = keep (the panel count) only for
+        #                         non-fweight, so an fweight keeps the replication count.
+        #   iweight, pweight   -> TWO powers, and the factor is G/(G-1) with G the panel count
+        #                         (xtgee.ado:892). Using one power is off by 3x here; using w^2
+        #                         with the summarised factor is off by 8.9x.
+        #
+        # A robust IWEIGHT and a robust PWEIGHT come out bit-identical in Stata (both
+        # .0059622534/.0047646303/.0087999954), which is the decisive evidence that the two share
+        # the w^2 meat -- only their reported e(N) differs.
+        squared_meat = self._resolved_weight_type in ("iweight", "pweight")
+        for index, group in enumerate(slices):
+            mg = mu[group]
+            working, sd = correlation(group, mg, alpha)
+            design = X[group] * (sd**2)[:, None]
+            try:
+                inverse = np.linalg.inv(working)
+            except np.linalg.LinAlgError:
+                inverse = np.linalg.pinv(working)
+            model_based += group_weight[index] * (design.T @ inverse @ design)
+            residual = (y[group] - mg)[:, None]
+            factor = group_weight[index] ** 2 if squared_meat else group_weight[index]
+            meat += factor * (
+                design.T @ inverse @ (residual @ residual.T) @ inverse @ design
+            )
+
+        bread = np.linalg.pinv(model_based)
+        sandwich = bread @ meat @ bread
+        if robust:
+            # ``nclust`` is what xtgee.ado:884-893 leaves in place: the weight sum over PANELS for
+            # an fweight (300, not the 2400 rows -- summing the rows double-counts) and the panel
+            # count for everything else.
+            nclust = (
+                float(np.sum(group_weight))
+                if self._resolved_weight_type == "fweight"
+                else float(len(slices))
+            )
+            if nclust > 1.0:
+                sandwich = sandwich * (nclust / (nclust - 1.0))
+        chosen = sandwich if robust else bread
+        # Stata's own macro spelling: 'conventional' for the model-based matrix, 'robust' for the
+        # sandwich. The container used to say "model-based", which no Stata run ever prints.
+        variance_label = "robust" if robust else "conventional"
+        statistic, p_value = self._wald(beta, chosen, self._slope_positions(names))
+
+        # No llf/ll0 at all: this is GEE, and a fabricated likelihood would be
+        # read as comparable to the fe/re numbers above.
+        result = self._assemble(
+            beta,
+            names,
+            chosen,
+            rows=np.arange(y.size),
+            fitted=mu,
+            llf=float("nan"),
+            ll0=float("nan"),
+            df_m=len(self._slope_positions(names)),
+            extra={
+                "chi2type": "Wald",
+                "chi2": statistic,
+                "p": p_value,
+                "corr": "exchangeable",
+                "alpha": alpha,
+                "family": "binomial",
+                "link": "logit",
+                "scale": 1.0,
+                "vce": variance_label,
+                "estimator": "gee",
+                # ``e(vcetype)`` is only posted when the sandwich is what got reported.
+                **({"vcetype": "Robust"} if robust else {}),
+                # Obs per group counts: the GEE header prints min/avg/max beside the
+                # family/link lines. Every group contributes here -- unlike the
+                # conditional estimators, which drop groups with a zero total.
+                **self._group_size_summary(self._slices),
+                # Spelled out so no reader mistakes this for a likelihood.
+                "quasi_likelihood": 1,
+            },
+            converged=converged,
+            iterations=iterations,
+            cov_type="robust" if robust else "nonrobust",
+            # MEASURED: only an fweight makes ``e(N)`` count weights; iweight and pweight keep the
+            # row count (960 here, 2400 for the fweight) -- the same split qreg follows.
+            reported_n=(
+                int(round(float(self._row_weights.sum())))
+                if self._resolved_weight_type == "fweight"
+                else None
+            ),
+            # MEASURED: the pa command is the ONE place where e(N_g) follows the replication
+            # instead of staying unweighted. sum(w)=1920 on the fixture (N=960, G=120) reports
+            # N_g=240, and a ragged panel (N=330, G=60, sum(w)=660) reports 120 -- so the rule is
+            # sum(w) * G / N, not a count. Every other command keeps the unweighted N_g.
+            #
+            # The sum is over ROWS: ``group_weight`` holds one entry per GROUP, so summing it and
+            # then multiplying by G/N would count the groups twice (that bug reported 30 here).
+            #
+            # The split is per weight type AND per VCE. Measured, all four on the same fixture
+            # (N=960, G=120, sum(w)=2400):
+            #     [fw=cw], pa                  -> 300   (replication, model-based)
+            #     [fw=cw], pa vce(robust)      -> 300   (replication, robust)
+            #     [iw=cw], pa                  -> 300   (replication, model-based)
+            #     [iw=cw], pa vce(robust)      -> 120   (panel count)
+            #     [pw=cw], pa / vce(robust)    -> 120   (panel count)
+            # So an fweight always follows the replication, while iweight/pweight follow it ONLY
+            # when the reported variance is model-based -- which is the same "nclust = keep" rule
+            # xtgee.ado:884-893 applies for the robust factor.
+            n_groups=(
+                int(round(float(self._row_weights.sum()) * len(slices) / max(y.size, 1)))
+                if self._resolved_weight_type in (None, "fweight") or not robust
+                else len(slices)
+            ),
+        )
+        return result
+
+
+# ------------------------------------------------------------------ xtprobit
+
+
 
 
 
@@ -1614,232 +1867,6 @@ class PanelLogit(_PanelBase):
         )
 
     # ------------------------------------------------------------------- pa
-    def _fit_gee(
-        self, *, maxiter: int, strict: bool, robust: bool = False
-    ) -> StataResults:
-        """Population-averaged GEE with an exchangeable working correlation.
-
-        ``xtlogit, pa`` *is* ``xtgee, family(binomial) link(logit)
-        corr(exchangeable)``: the coefficients solve estimating equations rather
-        than maximising a likelihood.  Nothing here produces an ``e(ll)``.
-
-        Two variances are available and they differ, so the choice is explicit
-        rather than assumed:
-
-        * ``cov_type="nonrobust"`` (the default) reports the **model-based**
-          variance ``(sum_i D_i' V_i^-1 D_i)^-1``.  That is what Stata's plain
-          ``xtlogit, pa`` prints, verified on the fixture panel:
-          ``.0685429`` / ``.0659606`` / ``.0888305`` against Stata's
-          ``.0685441`` / ``.0659616`` / ``.0888241``.
-        * ``cov_type="robust"`` reports the cluster-robust sandwich
-          ``A^-1 B A^-1`` with ``B = sum_i D_i' V_i^-1 (y_i-mu_i)(y_i-mu_i)'
-          V_i^-1 D_i``, which is what ``vce(robust)`` asks for
-          (``.0703630`` / ``.0623757`` / ``.0886319`` here).
-        """
-
-        X, names = self._X, list(self._param_names)
-        y = self._y
-        slices = self._slices
-        k = X.shape[1]
-        # WEIGHTS enter the estimating equations, not the likelihood: the iweight is a panel
-        # replication, so the panels are summed with their weight. The exchangeable correlation is
-        # a ratio of between-panel to total moments, so BOTH its sums carry the weight -- that is
-        # exactly what replicating the panels does, and it is what makes the weighted run agree
-        # with a literal replication.
-        group_weight = self._weights_for_groups(slices)
-
-        def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
-            """Working covariance and its ``sqrt(mu(1-mu))`` scaling."""
-
-            size = group.size
-            sd = np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))
-            working = np.full((size, size), alpha)
-            np.fill_diagonal(working, 1.0)
-            return working * np.outer(sd, sd), sd
-
-        def solve_beta(alpha: float, beta0: np.ndarray, rounds: int = 200) -> np.ndarray:
-            beta = np.asarray(beta0, dtype=float).copy()
-            for _ in range(rounds):
-                mu = special.expit(X @ beta)
-                bread = np.zeros((k, k))
-                score = np.zeros(k)
-                for index, group in enumerate(slices):
-                    mg = mu[group]
-                    working, sd = correlation(group, mg, alpha)
-                    # dmu/dbeta = mu(1-mu) = sd^2, so the GEE design is sd^2 * X.
-                    design = X[group] * (sd**2)[:, None]
-                    try:
-                        inverse = np.linalg.inv(working)
-                    except np.linalg.LinAlgError:
-                        inverse = np.linalg.pinv(working)
-                    bread += group_weight[index] * (design.T @ inverse @ design)
-                    score += group_weight[index] * (design.T @ inverse @ (y[group] - mg))
-                step = np.linalg.solve(bread, score)
-                beta = beta + step
-                if np.max(np.abs(step)) < 1e-12:
-                    break
-            return beta
-
-        def estimate_alpha(beta: np.ndarray) -> float:
-            """Method-of-moments exchangeable correlation from Pearson residuals."""
-
-            mu = special.expit(X @ beta)
-            sd = np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))
-            residual = (y - mu) / sd
-            numerator = 0.0
-            denominator = 0.0
-            for index, group in enumerate(slices):
-                rg = residual[group]
-                outer = np.outer(rg, rg)
-                numerator += group_weight[index] * float(outer.sum() - np.trace(outer))
-                denominator += group_weight[index] * group.size * (group.size - 1)
-            if denominator == 0.0:
-                return 0.0
-            return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))
-
-        beta = _pooled_logit_fit(X, y, self._row_weights)
-        alpha = 0.0
-        change = float("inf")
-        iterations = 0
-        for iterations in range(1, int(maxiter) + 1):
-            alpha = estimate_alpha(beta)
-            updated = solve_beta(alpha, beta)
-            change = float(np.max(np.abs(updated - beta)))
-            beta = updated
-            if change < 1e-10:
-                break
-        converged = change < 1e-10
-        if not converged:
-            message = (
-                f"{self._model_name}: the GEE alternation did not converge "
-                f"(max coefficient change {change!r}); estimates may be unreliable"
-            )
-            if strict:
-                raise ConvergenceError(message)
-            warnings.warn(message, RuntimeWarning, stacklevel=2)
-
-        mu = special.expit(X @ beta)
-        model_based = np.zeros((k, k))
-        meat = np.zeros((k, k))
-        # MEASURED on the 960-row / 120-panel fixture against StataNow 19.5, one weight type at a
-        # time. The bread always carries ONE power of the weight (which is why fweight, iweight and
-        # pweight give the identical point estimate), and the meat carries:
-        #
-        #   fweight            -> one power. The robust factor is nclust/(nclust-1) with
-        #                         nclust = SUM OF THE PANEL WEIGHTS (300 here, not the 2400 rows).
-        #                         xtgee.ado:891 sets nclust = keep (the panel count) only for
-        #                         non-fweight, so an fweight keeps the replication count.
-        #   iweight, pweight   -> TWO powers, and the factor is G/(G-1) with G the panel count
-        #                         (xtgee.ado:892). Using one power is off by 3x here; using w^2
-        #                         with the summarised factor is off by 8.9x.
-        #
-        # A robust IWEIGHT and a robust PWEIGHT come out bit-identical in Stata (both
-        # .0059622534/.0047646303/.0087999954), which is the decisive evidence that the two share
-        # the w^2 meat -- only their reported e(N) differs.
-        squared_meat = self._resolved_weight_type in ("iweight", "pweight")
-        for index, group in enumerate(slices):
-            mg = mu[group]
-            working, sd = correlation(group, mg, alpha)
-            design = X[group] * (sd**2)[:, None]
-            try:
-                inverse = np.linalg.inv(working)
-            except np.linalg.LinAlgError:
-                inverse = np.linalg.pinv(working)
-            model_based += group_weight[index] * (design.T @ inverse @ design)
-            residual = (y[group] - mg)[:, None]
-            factor = group_weight[index] ** 2 if squared_meat else group_weight[index]
-            meat += factor * (
-                design.T @ inverse @ (residual @ residual.T) @ inverse @ design
-            )
-
-        bread = np.linalg.pinv(model_based)
-        sandwich = bread @ meat @ bread
-        if robust:
-            # ``nclust`` is what xtgee.ado:884-893 leaves in place: the weight sum over PANELS for
-            # an fweight (300, not the 2400 rows -- summing the rows double-counts) and the panel
-            # count for everything else.
-            nclust = (
-                float(np.sum(group_weight))
-                if self._resolved_weight_type == "fweight"
-                else float(len(slices))
-            )
-            if nclust > 1.0:
-                sandwich = sandwich * (nclust / (nclust - 1.0))
-        chosen = sandwich if robust else bread
-        # Stata's own macro spelling: 'conventional' for the model-based matrix, 'robust' for the
-        # sandwich. The container used to say "model-based", which no Stata run ever prints.
-        variance_label = "robust" if robust else "conventional"
-        statistic, p_value = self._wald(beta, chosen, self._slope_positions(names))
-
-        # No llf/ll0 at all: this is GEE, and a fabricated likelihood would be
-        # read as comparable to the fe/re numbers above.
-        result = self._assemble(
-            beta,
-            names,
-            chosen,
-            rows=np.arange(y.size),
-            fitted=mu,
-            llf=float("nan"),
-            ll0=float("nan"),
-            df_m=len(self._slope_positions(names)),
-            extra={
-                "chi2type": "Wald",
-                "chi2": statistic,
-                "p": p_value,
-                "corr": "exchangeable",
-                "alpha": alpha,
-                "family": "binomial",
-                "link": "logit",
-                "scale": 1.0,
-                "vce": variance_label,
-                "estimator": "gee",
-                # ``e(vcetype)`` is only posted when the sandwich is what got reported.
-                **({"vcetype": "Robust"} if robust else {}),
-                # Obs per group counts: the GEE header prints min/avg/max beside the
-                # family/link lines. Every group contributes here -- unlike the
-                # conditional estimators, which drop groups with a zero total.
-                **self._group_size_summary(self._slices),
-                # Spelled out so no reader mistakes this for a likelihood.
-                "quasi_likelihood": 1,
-            },
-            converged=converged,
-            iterations=iterations,
-            cov_type="robust" if robust else "nonrobust",
-            # MEASURED: only an fweight makes ``e(N)`` count weights; iweight and pweight keep the
-            # row count (960 here, 2400 for the fweight) -- the same split qreg follows.
-            reported_n=(
-                int(round(float(self._row_weights.sum())))
-                if self._resolved_weight_type == "fweight"
-                else None
-            ),
-            # MEASURED: the pa command is the ONE place where e(N_g) follows the replication
-            # instead of staying unweighted. sum(w)=1920 on the fixture (N=960, G=120) reports
-            # N_g=240, and a ragged panel (N=330, G=60, sum(w)=660) reports 120 -- so the rule is
-            # sum(w) * G / N, not a count. Every other command keeps the unweighted N_g.
-            #
-            # The sum is over ROWS: ``group_weight`` holds one entry per GROUP, so summing it and
-            # then multiplying by G/N would count the groups twice (that bug reported 30 here).
-            #
-            # The split is per weight type AND per VCE. Measured, all four on the same fixture
-            # (N=960, G=120, sum(w)=2400):
-            #     [fw=cw], pa                  -> 300   (replication, model-based)
-            #     [fw=cw], pa vce(robust)      -> 300   (replication, robust)
-            #     [iw=cw], pa                  -> 300   (replication, model-based)
-            #     [iw=cw], pa vce(robust)      -> 120   (panel count)
-            #     [pw=cw], pa / vce(robust)    -> 120   (panel count)
-            # So an fweight always follows the replication, while iweight/pweight follow it ONLY
-            # when the reported variance is model-based -- which is the same "nclust = keep" rule
-            # xtgee.ado:884-893 applies for the robust factor.
-            n_groups=(
-                int(round(float(self._row_weights.sum()) * len(slices) / max(y.size, 1)))
-                if self._resolved_weight_type in (None, "fweight") or not robust
-                else len(slices)
-            ),
-        )
-        return result
-
-
-# ------------------------------------------------------------------ xtprobit
 class PanelProbit(_PanelBase):
     """Panel probit (Stata ``xtprobit``), random effects only.
 
@@ -2227,8 +2254,11 @@ class PanelPoisson(_PanelBase):
     """
 
     _stata_command = "xtpoisson"
-    _methods = ("fe", "re")
+    _methods = ("fe", "re", "pa")
     _default_method = "re"
+
+    #: GEE working family for `pa`: the Poisson variance is `mu`, not `mu(1-mu)`.
+    _gee_family = "poisson"
 
     @classmethod
     def from_formula(
@@ -2317,6 +2347,13 @@ class PanelPoisson(_PanelBase):
                 )
             return self._fit_conditional(
                 maxiter=maxiter, strict=strict, restriction=_restriction
+            )
+        if self._method == "pa":
+            # `xtpoisson ..., pa` is xtgee(family(poisson) link(log) corr(exchangeable)): the
+            # coefficients solve estimating equations, so there is NO e(ll). MEASURED on
+            # StataNow 19.5: b = 0.48495334, 0.3023096 with e(corr)="exchangeable".
+            return self._fit_gee(
+                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
             )
         if requested_cov != "nonrobust":
             # NOT YET MATCHED FOR THE RANDOM-EFFECTS POISSON. MEASURED on StataNow 19.5 (40x8

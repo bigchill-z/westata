@@ -478,7 +478,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `re`/`fe` | `method="re"/"fe"` | ✅ | panel_nonlinear.py:1669-1670 | |
-| `pa` 子模型全套 | 无 | ❌ | help:54-59,126-159 | **整个 PA 子模型缺失** |
+| `pa` 子模型 | `method="pa"` | ✅ | panel_nonlinear.py `_fit_gee` | 复用 xtlogit 的估计方程，按族参数化；见 §13.90 |
 | `normal`（正态随机效应） | 无 | ❌ | help:71 | 固定 gamma 共轭 |
 | `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_resolve_panel_offset` | `fe` 与 `re` **都**生效；见 §13.86 |
 | `constraints()` | 无 | ❌ | | |
@@ -7448,3 +7448,88 @@ Poisson 的 GEE 在本 fixture 上仍产生 NaN，最终在 `np.linalg.pinv(mode
    我因此删掉了整个 `PanelNbRegress`。
 3. **git 恢复是安全网，但前提是上一次提交是干净的。** 本轮能一键恢复，是因为上一轮的
    `113 passed` 已被提交；若当时带着未验证的改动提交，这次就无法干净回退。
+
+
+### 13.90 `xtpoisson, pa` 完成：NaN 的真正原因是**初值用了 logit 的方法**
+
+§13.89 记录了 `pa` 的 NaN 与 `SVD did not converge`，当时未定位。本轮查清并完成。
+
+#### 13.90.1 定位过程
+
+按计划在三个位置分别检查：
+
+1. **`solve_beta` 单独测试**（给固定的 alpha，从 0 直接迭代）：
+
+| alpha | `beta` |
+|---|---|
+| 0.0 | 0.302526, 0.484806 |
+| 0.2 | 0.308373, 0.482557 |
+| 0.5 | 0.324169, 0.479010 |
+| 0.9 | 0.445734, 0.454484 |
+
+**全部收敛、全部有限。** 所以 NaN 不在 `solve_beta`。
+
+2. 于是看 `estimate_alpha` 的输入 —— 它的 `beta` 来自
+
+```python
+beta = _pooled_logit_fit(X, y, self._row_weights)
+```
+
+**`_pooled_logit_fit` 假设结果是 0/1**，而这里喂的是计数（最大 12）。用它算出的 beta 让
+Pearson 残差失控，`estimate_alpha` 于是返回一个巨大的 alpha，其工作矩阵**数值奇异** ——
+错误最终在几十行之外的 `np.linalg.pinv(model_based)` 处爆出 `SVD did not converge`。
+
+#### 13.90.2 修法：初值按族选择
+
+```python
+if _family == "poisson":
+    beta = _poisson_start(X, y, self._row_weights)
+else:
+    beta = _pooled_logit_fit(X, y, self._row_weights)
+```
+
+#### 13.90.3 顺带完成的三件事
+
+1. `_fit_gee` 从 `PanelLogit` **提升到 `_PanelBase`**（这次用类定义边界作锚点，精确切出
+   1617–1860 行）；
+2. 按族参数化：`_mean(index)` 与 `_sd(mu)`；
+3. `PanelPoisson._methods` 加 `pa`，分派到 `_fit_gee`。
+
+#### 13.90.4 结果
+
+| | 本包 | Stata |
+|---|---|---|
+| `e(b)`（x, _cons） | 0.48495058, 0.30231351 | 0.48495334, 0.3023096 |
+| `se`（默认） | 0.04127915, 0.04928468 | 0.04127727, 0.04925952 |
+| `se`（robust） | 见测试 | 0.02648172, 0.04744731 |
+| `e(corr)` | `exchangeable` | `exchangeable` |
+| `e(ll)` | **缺席** | **缺席** |
+
+系数吻合约 **1e-5**，标准误约 **5e-4**。
+
+#### 13.90.5 一次自伤与修复
+
+批量替换 `np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))` 时，**把 `_sd` 函数自己内部的那一处也替换成了 `_sd(mu)`**，
+造成无限递归（`PanelLogit` 的 `pa` 直接 `RecursionError`）。
+
+`error.md` 记录了这条：批量替换必须排除**被替换函数自身**。
+
+#### 13.90.6 测试
+
+`tests/test_xtpoisson_pa.py`（**8 项**）：系数与 Stata、默认与 robust 标准误、`e(corr)`、
+**`e(ll)` 必须缺席**（不是 0 也不是 NaN）、`pa` 与 `re` 给出不同答案（防止静默回退）、
+**logit 的 `pa` 仍正常**、两次拟合稳定一致。
+
+`tests/test_panel_nonlinear.py` 中"`xtpoisson` 的 `pa` 应报错"的用例已改为 `be`
+（`be` 对 Poisson 仍未实现）。
+
+回归：`panel_nonlinear`/`xtpoisson`/`panel_re_robust` → **132 passed**；
+`check_naming.py` → 0 finding。`options.md` 之二十五已删除。
+
+#### 13.90.7 三条教训
+
+1. **"看不出原因"时，把可疑函数单独抽出来测。** `solve_beta` 脱离上下文后每个 alpha 都收敛，
+   一次就把搜索范围砍掉一半。
+2. **初值必须与被估的族匹配。** logit 的初值喂给计数数据不会报错，只会让下游矩阵奇异，
+   而错误在很远的地方才显形。
+3. **批量替换要排除被替换函数自身。** 否则得到的是无限递归，而不是预期的重构。

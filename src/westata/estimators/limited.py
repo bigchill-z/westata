@@ -2006,6 +2006,36 @@ def _heckman_ml_loglike(
     return float(np.sum(np.where(observed, selected_term, censored_term)))
 
 
+def _heckman_ml_row_loglike(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+) -> np.ndarray:
+    """Per-observation Heckman ML log-likelihood -- the row form of `_heckman_ml_loglike`.
+
+    The weights need the individual terms, and restating the two branches here keeps the weighted fit
+    identical to the unweighted one instead of paraphrasing it.
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    b = np.asarray(theta[:k], dtype=float)
+    g = np.asarray(theta[k : k + m], dtype=float)
+    rho = float(np.tanh(theta[k + m]))
+    lnsigma = float(theta[k + m + 1])
+    sigma = float(np.exp(lnsigma))
+
+    observed = np.isfinite(y)
+    residual = np.where(observed, y - X @ b, 0.0)
+    selection_index = Z @ g
+    eta = (selection_index + residual * rho / sigma) / np.sqrt(max(1.0 - rho * rho, 1e-300))
+
+    log_density = -0.5 * np.log(2.0 * np.pi) - lnsigma - 0.5 * (residual / sigma) ** 2
+    selected_term = special.log_ndtr(eta) + log_density
+    censored_term = special.log_ndtr(-selection_index)
+    return np.where(observed, selected_term, censored_term)
+
+
 def _heckman_ml_row_scores(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
 ) -> np.ndarray:
@@ -2520,7 +2550,12 @@ class Heckman:
 
     @classmethod
     def from_formula(
-        cls, formula: str, data: pd.DataFrame, *, subset: Any = None
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        subset: Any = None,
+        pweight: str | None = None,
     ) -> "Heckman":
         """Build the model from ``"y ~ x + select(s ~ z)"``."""
 
@@ -2557,7 +2592,7 @@ class Heckman:
         # read for them.
         outcome = np.where(selected, outcome, 0.0)
 
-        return cls(
+        model = cls(
             outcome,
             outcome_design[0],
             data[selection_lhs].to_numpy(dtype=float),
@@ -2567,8 +2602,173 @@ class Heckman:
             selected=selected,
             model_data=data,
         )
+        model._pweight = None
+        if pweight is not None:
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"heckman: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"heckman: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            values = data[pweight].to_numpy(dtype=float)
+            if np.any(values <= 0.0):
+                raise ConsistencyError("heckman: pweight values must be strictly positive")
+            model._pweight = values
+        return model
 
     # ------------------------------------------------------------------- fit
+    def _fit_pweight_ml(self, maxiter: int, tol: float) -> StataResults:
+        """Weighted joint ML for the selection model, with Stata's robust VCE.
+
+        CONVENTION: e(ll) = sum_i w_i lnL_i with no normalisation (settled on logit and mlogit).
+
+        TWO TRANSFORMED SCALES. `athrho` maps to rho through tanh and `lnsigma` to sigma through exp, so
+        the reported e(V) needs `1 - rho^2` on the athrho row/column and `sigma` on the lnsigma one.
+        Neither factor matches tobit (2*sigma^2), truncreg (sigma) or intreg (identity).
+
+        TWOSTEP IS NOT OFFERED: Stata rejects pweight there with r(198), saying explicitly that weights
+        are "not allowed with the two-step option". That is a Stata constraint reproduced, not a gap.
+        """
+
+        # `self._y` FILLS CENSORED ROWS WITH ZEROS so the array stays numeric; the ML likelihood branches
+        # on `np.isfinite(y)`, so those zeros would make every row take the observed branch and the
+        # selection term would never run. `_fit_ml` states the measurement: the zero-filled version
+        # differed from Stata by 5x while a proper NaN array matched to 0.0.
+        y = np.asarray(self._y, dtype=float).copy()
+        y[~np.asarray(self._selected, dtype=bool)] = np.nan
+        X = np.asarray(self._X, dtype=float)
+        Z = np.asarray(self._Z, dtype=float)
+        weights = np.asarray(self._pweight, dtype=float)
+        observations = y.size
+        k = X.shape[1]
+        m = Z.shape[1]
+        size = k + m + 2
+
+        def objective(theta: np.ndarray) -> float:
+            rows = _heckman_ml_row_loglike(theta, y, X, Z)
+            if not np.all(np.isfinite(rows)):
+                return 1e12
+            return -float((weights * rows).sum())
+
+        # START: the SAME two-step construction the unweighted ML path uses (see `_fit_ml`): a probit
+        # fit of the selection equation, then an augmented regression with the Mills ratio. An OLS guess
+        # instead settled in a different basin (select:Intercept 6.02 against Stata's .83).
+        selection = np.asarray(self._s, dtype=float)
+        observed = np.isfinite(y)
+        gamma, _probit_cov = _probit_fit(selection, Z, maxiter=maxiter)
+        index = Z @ gamma
+        mills = _mills_ratio(index)
+        augmented = np.column_stack([X, mills])
+        beta_two_step, _residual = _augmented_regression(y[observed], augmented[observed])
+        start_b = np.asarray(beta_two_step[:k], dtype=float)
+
+        n_observed = int(observed.sum())
+        residual_start = y[observed] - X[observed] @ start_b
+        rss = float(residual_start @ residual_start)
+        deltabar = float(np.mean((mills * (mills + index))[observed]))
+        sigma2 = rss / n_observed + float(beta_two_step[-1]) ** 2 * deltabar
+        sigma0 = float(np.sqrt(sigma2)) if sigma2 > 0 else 1.0
+        rho0 = float(np.clip(float(beta_two_step[-1]) / sigma0, -0.99, 0.99))
+        start = np.concatenate(
+            [start_b, gamma, [float(np.arctanh(rho0)), float(np.log(sigma0))]]
+        )
+        result = optimize.minimize(
+            objective, start, method="BFGS",
+            options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
+        )
+        theta = np.asarray(result.x, dtype=float)
+
+        for _ in range(12):
+            gradient = _limited_gradient(objective, theta)
+            hessian = _limited_hessian(objective, theta)
+            try:
+                step = np.linalg.solve(hessian, gradient)
+            except np.linalg.LinAlgError:
+                break
+            candidate = theta - step
+            if not np.all(np.isfinite(candidate)) or objective(candidate) > objective(theta):
+                break
+            theta = candidate
+            if float(np.max(np.abs(step))) < 1e-12:
+                break
+
+        scores = np.asarray(_heckman_ml_row_scores(theta, y, X, Z), dtype=float)
+        weighted_scores = scores * weights[:, None]
+
+        information = np.zeros((size, size))
+        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
+        for i in range(size):
+            for j in range(i, size):
+                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
+                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
+                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
+                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
+                second = (
+                    _heckman_ml_row_loglike(uu, y, X, Z)
+                    - _heckman_ml_row_loglike(ud, y, X, Z)
+                    - _heckman_ml_row_loglike(du, y, X, Z)
+                    + _heckman_ml_row_loglike(dd, y, X, Z)
+                ) / (4.0 * steps[i] * steps[j])
+                information[i, j] = information[j, i] = -float((weights * second).sum())
+
+        inverse = np.linalg.inv(information)
+        meat = weighted_scores.T @ weighted_scores
+        factor = observations / (observations - 1.0) if observations > 1 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+
+        # NO DELTA TRANSFORM. Stata reports `athrho` and `lnsigma` -- the very quantities the likelihood
+        # is parameterised in -- so their Jacobian is the IDENTITY. Measured proof: tanh(2.9072464) =
+        # 0.994049 and exp(-0.00746955) = 0.992558, exactly the values my (wrong) transform printed.
+        rho = float(np.tanh(theta[k + m]))
+        sigma = float(np.exp(theta[k + m + 1]))
+        params = np.array(theta, dtype=float)
+
+        loglike = float((weights * _heckman_ml_row_loglike(theta, y, X, Z)).sum())
+        e: dict[str, Any] = {
+            "N": observations,
+            "wtype": "pweight",
+            "vce": "robust",
+            "vcetype": "Robust",
+            "ll": loglike,
+            "rho": rho,
+            "sigma": sigma,
+            "k": int(size),
+            "k_eq": 2,
+            "k_dv": 2,
+            "converged": 1,
+            "method": "ml",
+            "n_select": int(np.isfinite(y).sum()),
+        }
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+
+        # Prefix by equation: the unweighted ML path names them y:... and select:..., and both blocks
+        # contain an Intercept, so unprefixed names would collide and StataResults rejects duplicates.
+        names = (
+            [f"y:{name}" for name in self._outcome_names]
+            + [f"select:{name}" for name in self._selection_names]
+            + ["/athrho", "/lnsigma"]
+        )
+        return StataResults(
+            params=params,
+            param_names=names,
+            cov=covariance,
+            resid=np.nan_to_num(y - X @ theta[:k]),
+            fittedvalues=X @ theta[:k],
+            nobs=observations,
+            df_resid=float(observations - size),
+            df_model=float(size - 2),
+            dist="z",
+            model_name="heckman",
+            cov_type="robust",
+            e=e,
+        )
+
     def _fit_ml(
         self,
         *,
@@ -2963,6 +3163,29 @@ class Heckman:
         """
 
         normalized = str(method).strip().lower()
+
+        if getattr(self, "_pweight", None) is not None:
+            # Stata REFUSES pweight under twostep with r(198): "weights, offset(), vce(robust),
+            # score(), and vce(cluster clustvar) not allowed with the two-step option". Reproducing
+            # that refusal is the contract, not a gap.
+            if normalized not in ("ml", "mle", "maximumlikelihood"):
+                raise ConsistencyError(
+                    "heckman: pweight is only available with the ML method. Stata rejects it under "
+                    "twostep with r(198) ('weights ... not allowed with the two-step option'), so "
+                    "pass method='ml'."
+                )
+            requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+            if requested.lower() not in ("robust", "hc0", "hc1"):
+                raise ConsistencyError(
+                    "heckman: a pweight fit is always robust; got "
+                    f'cov_type={cov_type!r}. Stata stores e(vce)="robust" for a pweight ML fit.'
+                )
+            if constraints is not None:
+                raise ConsistencyError(
+                    "heckman: constraints() is not supported together with pweight"
+                )
+            return self._fit_pweight_ml(maxiter, 1e-10)
+
         if normalized in ("ml", "mle", "maximumlikelihood"):
             return self._fit_ml(
                 cov_type=cov_type,

@@ -188,7 +188,8 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
-| `offset(varname)` | 无 | ❌ | discrete.py:934-936 | 明示未实现 |
+| `offset(varname)` | `offset=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
+| `exposure(varname)` | `exposure=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
 | `asis` / `constraints()` | 无 | ❌ | | |
 | `vce(oim)` | `cov_type="nonrobust"`（默认） | ✅ | discrete.py:96,829-836 | |
 | `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
@@ -632,8 +633,10 @@
 | `rank(#)` | `coint_rank` | ✅ | tseries.py:2934 | |
 | `lags(#)` | `lags` | ✅ | tseries.py:2935 | |
 | `trend(constant)` | `deterministic="co"`（默认） | ✅ | tseries.py:2936,3096 | |
-| `trend(rconstant)` | `deterministic="ci"` | ⚠️ | tseries.py:3098-99 | VECM fit 支持，vecrank 统计不支持 |
-| `trend(trend/rtrend/none)` | 无 | ❌ | tseries.py:3004-3007 | 明示未实现 |
+| `trend(rconstant)` | `deterministic="rconstant"` | ✅ | tseries.py:_vecm_deterministic_code | VECM 映射 `ci`（§13.49）；vecrank 统计仍只支持 constant |
+| `trend(trend)` | `deterministic="trend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `colo`（§13.49） |
+| `trend(rtrend)` | `deterministic="rtrend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `coli`（§13.49） |
+| `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
 | `bconstraints()/aconstraints()/indicators()/noreduce` | 无 | ❌ | | |
 | `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | 无 | ❌/⛔ | | 报告/显示 |
 | maximize_options | 无 | ❌ | | |
@@ -687,7 +690,7 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `lags(#)` | `lags=2` | ✅ | vecrank.py:538 | `lags(1)` 未实现（vecrank.py:18） |
+| `lags(#)` | `lags=2` | ✅ | vecrank.py:590 | 含 `lags(1)`：`_johansen_lags_one` 直接降秩回归 |
 | `trend(constant)` | `trend="constant"` | ✅ | vecrank.py:538 | |
 | `max` | `show_max=True` | ✅ | vecrank.py:539,547 | |
 | `trend(rconstant/trend/rtrend/none)` | 无 | ⛔/❌ | tseries.py:3004-3007 | 有意排除有据（需 ado 内部常数） |
@@ -4126,3 +4129,185 @@ tests/test_weight_inventory.py -q` → **144 passed**；
 `PanelLogit` 本来就在 `tests/test_weight_inventory.py` 的 `SUPPORTED` 桶里（它一直支持
 `iweight`），所以桶结构不变：**SUPPORTED 44 / REFUSES_BY_DESIGN 10 /
 PASSES_WEIGHTS_THROUGH 2 / UNPROBEABLE 4**。
+
+## 13.49 `vec` 的五个 `trend()` 设定、`offset()`/`exposure()`、`vecrank` 的 `lags(1)`（三条陈旧审计条目复核）
+
+本轮不是新增权重支持，而是**核实三条被本审计记为「未实现」的条目**：实测发现三条全部
+已经实现（或本来就不是缺口），其中 VECM 的 `trend()` 只有 `constant`/`rconstant` 两个
+拼写能跑通，另外三个拼写会直接静默拟合**另一个模型**——这是本轮修掉的真实缺陷。
+
+### 13.49.1 方法：先实测，再改文档
+
+`docs/OPTION_COVERAGE_AUDIT.md` 的 §5（`:191`）与 §7（`:636`、`:690`）写着三处「未实现」。
+直接照抄会造成两种错误：把已实现的写成缺口（浪费一轮工作），或把缺口当成已实现（用户踩坑）。
+所以每一处都先读源码、再跑 Stata 对照，**只有实测确认后才动文档**。
+
+### 13.49.2 `offset()` / `exposure()`：早已实现（审计陈旧）
+
+`src/westata/estimators/discrete.py` 里三个位置早已接线：
+
+```
+:143  def _check_offset_like(value: Any, observations: int, label: str) -> np.ndarray
+:166  def _resolve_offset_like(value, data, kept_index, label) -> np.ndarray
+:874-883  from_formula 把 offset=/exposure= 解析进模型
+:961-962  _weighted 读 self._exposure / self._offset
+```
+
+300 行 fixture（`default_rng(31)`，`y = rng.poisson(exp(0.3 + 0.5*x1 - 0.2*x2 + off))`）实测：
+
+| 命令 | Stata `e(b)`（x1, x2, _cons） | 本包（顺序 _cons, x1, x2） | `e(ll)` |
+|---|---|---|---|
+| `poisson y x1 x2, offset(off)` | 0.5634730772, -0.1832499694, 0.3685421182 | 0.3685421182, 0.5634730772, -0.1832499694 | -461.4839932086792 vs -461.4839932086791 |
+| `poisson y x1 x2, exposure(expo)` | 0.5245203463, -0.2740172012, -0.0920630958 | 同（重排） | 差 1e-16 |
+| `logit y x1 x2, offset(off)` | 0.2971606996, -0.3566778151, 0.2143541802 | 同（重排） | 差 1e-16 |
+
+**语义校验也正确**：`exposure` 必须严格正（要进 `ln`），`offset` 任意有限；两者同时给报
+`ConsistencyError`——这两条与 Stata 一致。审计 §5 那一行改成两行 ✅。
+
+### 13.49.3 `vecrank` 的 `lags(1)`：早已实现（审计陈旧）
+
+`src/westata/postestimation/vecrank.py:590` 是 `if lags == 1: eigenvalues, trace =
+_johansen_lags_one(values, deterministic)`，走的是**直接降秩回归**，不是 statsmodels：
+
+```
+R0 = resid of DY_t on [1]        (lags 1 没有滞后差分)
+R1 = resid of Y_{t-1} on [1]
+solve  |S01 S11^-1 S10 - lam S00| = 0,   trace_r = -T * sum_{i>r} ln(1 - lam_i)
+```
+
+模块 docstring（`:18`）与 `:581` 的注释仍写着「NOT implemented … Raising is still the honest
+outcome」——那是**上一版**的状态，代码后来落地了但注释没跟上。本轮只改注释，不改代码。
+
+### 13.49.4 `vec` 的 `trend()`：**真缺陷，已修**
+
+#### 接受集（五个拼写 Stata 全部接受）
+
+fixture：`default_rng(1234)`，`n = 200`，`level = cumsum(normal)*0.5 + 10`，
+`other = level*0.6 + cumsum(normal(scale=0.4))`，`tc = arange(200)*0.02`，
+`y1 = level + tc`、`y2 = other + tc*0.5`；`tsset t`；`vec y1 y2, rank(1) lags(2) trend(<spec>)`。
+
+| spec | Stata `e(ll)` | `e(b)` 长度 |
+|---|---|---|
+| `constant` | -248.93630385122037 | 8 |
+| `none` | -250.21960318157244 | 6 |
+| `rconstant` | -250.20499028521078 | 6 |
+| `trend` | -246.56338473569372 | 10 |
+| `rtrend` | -246.56387530687390 | 8 |
+
+#### 映射：`trend(trend)` 不是 `"lo"`，`trend(rtrend)` 不是 `"cili"`
+
+改为把 statsmodels 接受的**每一个**代码都试一遍（`('', 'n', 'nc', 'co', 'ci', 'lo', 'li',
+'coli', 'cili', 'colo', 'cilo')`），而不是照名字猜：
+
+| Stata spec | 正确代码 | gap | 错代码的代价 |
+|---|---|---|---|
+| `constant` | `"co"` | +1.14e-13 | — |
+| `none` | `"n"`（`"nc"` 等价，内部改写） | +1.14e-13 | — |
+| `rconstant` | `"ci"` | +5.68e-13 | — |
+| `trend` | **`"colo"`** | -5.68e-14 | `"lo"` → **-7.349e-01** |
+| `rtrend` | **`"coli"`** | -2.27e-13 | `"li"` → -1.340；`"cili"` → -4.793e-01；`"cilo"` → -1.600e-01；`"colo"` → +4.91e-04 |
+
+**机制**：Stata 的 `trend()` 命名的是一个**模型**，不是若干项的组合。`trend(trend)` 的含义是
+「线性趋势 + 非受限常数」，statsmodels 拼成 `colo`（c-o = 常数在关系外，l-o = 线性趋势在
+关系外）；裸 `"lo"` 是**没有截距**的线性趋势。`trend(rtrend)` 把两项都限制在协整关系内，
+是 `coli`——常数留在关系外的 `cili` 仍然差 4.8e-01。
+
+**为什么这个错误危险**：`"lo"` 的 ll 是 -247.2983，与 Stata 的 -246.5634 只差 0.73，
+数字看起来完全合理。只有拿五个设定交叉比对才暴露。
+
+#### 第二个缺陷：`e(df_m)` / `e(rank)` / `e(k_rank)` 与 `e(chi2_#)` 写死了
+
+`VECMResults.e` 原来把所有确定性设定当成「关系外恰好一项」：
+
+```python
+df_eq = (max(self.lags - 1, 0)) * neqs + int(self.coint_rank) + 1   # 恒 +1
+"k_rank": float(df_eq * neqs + 1)
+```
+
+五个设定实测（k = 2、rank 1、`lags(2)` 即 p = 1）：
+
+| spec | inside | outside | `e(df_m)` | `e(rank)` | `e(k_rank)` | `e(df_m1)` | `e(k_1)` |
+|---|---|---|---|---|---|---|---|
+| `none` | 0 | 0 | 3 | 6 | 7 | 3 | 3 |
+| `constant` | 0 | 1 | 4 | 8 | 9 | 4 | 4 |
+| `rconstant` | 1 | 0 | 4 | 6 | 8 | 3 | 3 |
+| `trend` | 0 | 2 | 5 | 10 | 11 | 5 | 5 |
+| `rtrend` | 1 | 1 | 5 | 8 | 10 | 4 | 4 |
+
+旧公式只在 `constant` 一列碰巧正确（`df_eq*neqs + 1` = 9），其余四列全错。正确的组成是：
+
+```
+df_eq  = p*k + rank + outside          # 差分方程的回归元数
+df_m   = df_eq + inside                # 关系内的项也是被估参数
+rank   = df_eq * k
+k_rank = k*rank + ((k + inside)*rank - rank^2) + k*k*p + k*outside
+         alpha       beta 的自由元素            gammas      关系外的确定性项
+```
+
+**`e(chi2_#)` 的除数不是 `N - df_eq`**：`trend(rconstant)` 与 `trend(rtrend)` 上
+`chi2 = (r2/(1-r2)) * (N - df_eq)` 差 5.2e-03，改成 `N - (df_eq + inside)` 后降到 1.6e-14。
+`rmse`/`r2` 仍然用 `N - df_eq`——它们在这两个设定上本来就对到 1e-16，一起改反而会坏。
+
+#### 实现
+
+`src/westata/estimators/tseries.py`（`class VECM:` 之前）：
+
+```python
+_VECM_DETERMINISTIC_CODES = {"none": "n", "n": "n", "nc": "n", "constant": "co", "co": "co",
+                             "rconstant": "ci", "ci": "ci", "trend": "colo", "colo": "colo",
+                             "lo": "lo", "rtrend": "coli", "coli": "coli", "li": "li"}
+_VECM_DETERMINISTIC_TERMS = {"": (0, 0), "n": (0, 0), "nc": (0, 0), "co": (0, 1), "ci": (1, 0),
+                             "lo": (0, 1), "li": (1, 0), "colo": (0, 2), "coli": (1, 1),
+                             "cili": (2, 0), "cilo": (1, 1)}
+
+def _vecm_deterministic_terms(code: str) -> tuple[int, int]      # (inside, outside)
+def _vecm_deterministic_code(specification: Any) -> str
+```
+
+- 未知拼写抛 `UnsupportedError`「vec: unknown deterministic specification {…}; use none,
+  constant, rconstant, trend or rtrend (Stata's trend() options)」，**不回落默认值**——
+  静默拟合另一个确定性设定会产生看似合理的数字。
+- `VECM.fit` 的映射段从 6 行 `if/elif` 换成一行 `deterministic = _vecm_deterministic_code(...)`。
+- `VECMResults.e` 从 `self.raw.model.deterministic`（statsmodels 已解析的代码）读设定，
+  不再读 Stata 拼写：`VECMResults` 不保存拼写，直接构造结果对象时也没有它。
+
+#### 验证（同一进程跑 Stata 与 westata）
+
+五个设定 × 15 个标量：
+
+| spec | `e(ll)` gap | 最差标量相对差 |
+|---|---|---|
+| `constant` | +1.14e-13 | 1.6e-14（`r2_1`） |
+| `none` | +1.14e-13 | 2.6e-14（`r2_1`） |
+| `rconstant` | +5.68e-13 | 4.7e-14（`r2_1`） |
+| `trend` | -5.68e-14 | 6.6e-15（`r2_1`） |
+| `rtrend` | -2.27e-13 | 2.7e-14（`r2_2`） |
+
+`rmse_#` 全部 ≤4.1e-16、`detsig_ml` ≤1.8e-15、所有计数标量**完全相等**。
+
+#### 测试
+
+`tests/test_vecm_trend.py`（**26 项**）：五个设定钉 `e(ll)` 与全部计数/逐方程标量；
+结构性断言 `trend→"colo"≠"lo"`、`rtrend→"coli"≠"cili"`、`rtrend` 与 `trend` 共享
+`e(df_m)=5` 但 `e(rank)` 为 8 vs 10（证明映射不能只靠计数反推）、`trend(none)` 的
+`e(df_m)=3`、两张表在代码集上闭合、`cilo` 与 `coli` 计数相同但不合并、statsmodels 代码原样
+返回、三种未知拼写抛 `UnsupportedError`、错误信息列出五个合法拼写、大小写与空格容错、
+默认值仍是 `constant`、以及**任何设定下残差行数都等于 `result.nobs`**（`e(N)` 变化不能带动
+容器长度）。
+
+### 13.49.5 回归
+
+| 命令 | 结果 |
+|---|---|
+| `pytest -k "vecm or vecrank or johansen or tseries"` | **244 passed** |
+| `pytest tests/test_vecm_trend.py` | **26 passed** |
+| `scripts/check_naming.py` | contract_total 136 / done 136 / **0 finding** |
+
+### 13.49.6 三条教训
+
+1. **审计条目会过期，改文档前必须实测**。三处「未实现」里两处（`offset`/`exposure`、
+   `vecrank lags(1)`）早已实现，代码注释也停在旧状态。照抄审计等于把已完成的工作重做一遍。
+2. **Stata 的选项名命名的是模型，不是项的组合**。`trend(trend)` / `trend(rtrend)` 这种
+   同名嵌套最容易误读成「加一个趋势项」。判断依据只能是日志似然的交叉比对，不能是名字。
+3. **「差一点」比「差很多」危险**。`"lo"` 与 `"colo"` 的 ll 只差 0.73，落在肉眼合理范围内；
+   差 100 的错误会被立刻发现，差 0.7 的会被当成数值噪声写进注释。

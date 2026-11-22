@@ -2988,6 +2988,107 @@ def _johansen_diagnostics(
     }
 
 
+#: Stata's five ``vec, trend()`` settings, in the order ``[TS] vec`` lists them, mapped to the
+#: statsmodels code that reproduces the SAME model -- and, measured against StataNow 19.5, the same
+#: log likelihood to 1e-13.
+#:
+#: THE LAST TWO ARE NOT THE OBVIOUS MAPPING.  ``trend(trend)`` puts a constant AND a linear trend
+#: OUTSIDE the cointegrating relation, which statsmodels spells ``"colo"`` (c-o = constant outside,
+#: l-o = linear outside); a bare ``"lo"`` is a linear trend with NO intercept and lands 7.3e-01 away.
+#: Likewise ``trend(rtrend)`` restricts both terms to the relation, which is ``"coli"`` -- but with
+#: the constant OUTSIDE, ``"cili"``, it is still 4.8e-01 off.  Both were found by trying every code
+#: statsmodels accepts rather than by reading its docstring, which describes the codes as single
+#: letters when the combination order matters.
+#:
+#: The measured log likelihoods on the 200-point two-series fixture (rank 1, lags 2):
+#:
+#:     trend(constant)   "co"     -248.93630385122037
+#:     trend(none)       "n"      -250.21960318157244
+#:     trend(rconstant)  "ci"     -250.20499028521078
+#:     trend(trend)      "colo"   -246.56338473569372
+#:     trend(rtrend)     "coli"   -246.56387530687390
+_VECM_DETERMINISTIC_CODES = {
+    "none": "n",
+    "n": "n",
+    "nc": "n",
+    "constant": "co",
+    "co": "co",
+    "rconstant": "ci",
+    "ci": "ci",
+    "trend": "colo",
+    "colo": "colo",
+    "lo": "lo",
+    "rtrend": "coli",
+    "coli": "coli",
+    "li": "li",
+}
+
+
+#: How many deterministic terms each code puts INSIDE the cointegrating relation and how many go
+#: OUTSIDE it, as ``(inside, outside)``.
+#:
+#: Every reportable count in ``e()`` is built from these two numbers, and getting them from the
+#: code rather than from a fixed assumption is what makes ``trend(none)`` report ``e(df_m) = 3``
+#: where ``trend(constant)`` reports 4.  Measured on the 200-point fixture (k = 2, rank 1,
+#: ``lags(2)`` so p = 1):
+#:
+#:     spec        inside outside   e(df_m) e(rank) e(k_rank) e(df_m1)
+#:     none            0       0        3       6         7        3
+#:     constant        0       1        4       8         9        4
+#:     rconstant       1       0        4       6         8        3
+#:     trend           0       2        5      10        11        5
+#:     rtrend          1       1        5       8        10        4
+#:
+#: ``cilo`` and ``coli`` share a count (one term each side) but describe different models.
+_VECM_DETERMINISTIC_TERMS = {
+    "": (0, 0),
+    "n": (0, 0),
+    "nc": (0, 0),
+    "co": (0, 1),
+    "ci": (1, 0),
+    "lo": (0, 1),
+    "li": (1, 0),
+    "colo": (0, 2),
+    "coli": (1, 1),
+    "cili": (2, 0),
+    "cilo": (1, 1),
+}
+
+
+def _vecm_deterministic_terms(code: str) -> tuple[int, int]:
+    """``(inside, outside)`` count of deterministic terms for a statsmodels code."""
+
+    try:
+        return _VECM_DETERMINISTIC_TERMS[str(code).strip().lower()]
+    except KeyError:  # pragma: no cover - guarded by _vecm_deterministic_code
+        from westata.errors import UnsupportedError
+
+        raise UnsupportedError(
+            f"vec: unknown deterministic code {code!r}; this is a westata bug, please report it"
+        ) from None
+
+
+def _vecm_deterministic_code(specification: Any) -> str:
+    """Stata's ``trend()`` spelling -> statsmodels' ``deterministic`` code.
+
+    ``vec`` names a MODEL, not a set of terms: ``trend(trend)`` means a linear trend together with
+    an unrestricted constant, so passing it through as ``"lo"`` would silently fit a different
+    model.  Unknown spellings raise rather than falling back to a default, because a typo that fits
+    the wrong deterministic specification produces plausible numbers.
+    """
+
+    raw = str(specification).strip().lower()
+    try:
+        return _VECM_DETERMINISTIC_CODES[raw]
+    except KeyError:
+        from westata.errors import UnsupportedError
+
+        raise UnsupportedError(
+            f"vec: unknown deterministic specification {specification!r}; use none, constant, "
+            "rconstant, trend or rtrend (Stata's trend() options)"
+        ) from None
+
+
 class VECM:
     """Vector error-correction model (Stata ``vec``).
 
@@ -3152,6 +3253,11 @@ class VECM:
         constant in model", which statsmodels calls ``co``. The previous default, ``ci``,
         puts the constant inside the cointegrating relation -- a different model.
 
+        All five ``trend()`` settings are supported and each maps to the statsmodels code that
+        fits the SAME model -- see :func:`_vecm_deterministic_code`, where the mapping and the
+        measured log likelihoods are recorded. Two of them are not what the names suggest:
+        ``trend(trend)`` is ``"colo"`` and ``trend(rtrend)`` is ``"coli"``.
+
         The reported drift still differs from Stata's printed ``_cons`` (see the registry
         entry); alpha and its standard errors are the comparable quantities.
 
@@ -3163,12 +3269,7 @@ class VECM:
         from statsmodels.tsa.vector_ar.vecm import VECM as _SMVECM
 
         k_ar_diff = max(int(self._lags) - 1, 0)
-        deterministic = self._deterministic
-        # Accept the Stata spelling as well as statsmodels' own codes.
-        if deterministic == "constant":
-            deterministic = "co"
-        elif deterministic == "rconstant":
-            deterministic = "ci"
+        deterministic = _vecm_deterministic_code(self._deterministic)
 
         model = _SMVECM(
             self._data,
@@ -4014,15 +4115,28 @@ class VECMResults:
 
         neqs = self.neqs
         # Regressors per equation in Stata's d() equation:
-        #   * one error-correction term PER COINTEGRATING RELATION (_ce1, _ce2, ...)
         #   * one lagged difference of each variable per extra lag
-        #   * the deterministic term
+        #   * one error-correction term PER COINTEGRATING RELATION (_ce1, _ce2, ...)
+        #   * the deterministic terms that sit OUTSIDE the cointegrating relation
         #
         # The cointegrating terms were missing, so e(k_1) came out 3 on a VAR(1)-in-differences,
         # rank(1), constant model where Stata stores 4 -- and the printed "Parms" column
         # disagreed with the coefficient table, which does list _ce1 alongside the rest.
+        #
+        # The deterministic count is NOT always one: trend(none) contributes nothing here and
+        # trend(trend) contributes two (a constant and a trend).  Assuming one made every
+        # trend() setting but ``constant`` report the wrong e(df_m)/e(rank)/e(k_rank).
+        # The deterministic setting lives on the statsmodels model, already resolved to its own
+        # code by ``fit``; VECMResults does not keep the Stata spelling.  Reading it from there
+        # keeps the counts consistent with the model that was actually estimated, even when a
+        # caller builds VECMResults directly.
+        deterministic_inside, deterministic_outside = _vecm_deterministic_terms(
+            str(getattr(self.raw.model, "deterministic", "co"))
+        )
         df_eq = (
-            (max(self.lags - 1, 0)) * neqs + int(self.coint_rank) + 1
+            (max(self.lags - 1, 0)) * neqs
+            + int(self.coint_rank)
+            + deterministic_outside
         )
         payload: dict[str, Any] = {
             "N": float(self.nobs),
@@ -4034,7 +4148,11 @@ class VECMResults:
             "tparms": float(df_eq * neqs),
             "rank": float(df_eq * neqs),
             "df_eq": float(df_eq),
-            "df_m": float(df_eq),
+            # e(df_m) adds the terms that are INSIDE the relation, because those are estimated
+            # coefficients of the system even though they are not differenced-equation
+            # regressors.  Measured: 3 / 4 / 4 / 5 / 5 for none / constant / rconstant /
+            # trend / rtrend.
+            "df_m": float(df_eq + deterministic_inside),
             "df_r": float(self.nobs - df_eq),
             "ll": self.llf(),
             "mlag": float(self.lags),
@@ -4052,11 +4170,22 @@ class VECMResults:
             # parameters" -- there is no ``e(k)`` for ``vec`` at all, so the ``k`` below
             # is kept only for internal use (``estat ic`` reads it) and the documented
             # name is supplied alongside.
-            # Stata stores e(k_rank) = 9 here, which is the VAR representation's parameter
-            # count: df_eq * neqs plus the cointegrating-relation constants. The previous
-            # formula subtracted rank^2, giving 7. Measured against a live run:
-            #   e(k_1) 4, e(k_2) 4, e(rank) 8, e(k_rank) 9.
-            "k_rank": float(df_eq * neqs + 1),
+            #
+            # The count has four parts: alpha (k*r), the free elements of beta after the r^2
+            # normalisation restrictions ((k + inside)*r - r^2), the short-run gammas
+            # (k*k*p), and the deterministic terms outside the relation (k*outside).
+            #
+            # The previous formula was ``df_eq * neqs + 1``, which happens to give 9 for the
+            # constant case the conformance data used and is wrong for every other trend()
+            # setting: measured 7 / 9 / 8 / 11 / 10 for none / constant / rconstant / trend /
+            # rtrend, where that formula gives 6 / 8 / 6 / 10 / 8.
+            "k_rank": float(
+                neqs * int(self.coint_rank)
+                + (neqs + deterministic_inside) * int(self.coint_rank)
+                - int(self.coint_rank) ** 2
+                + neqs * neqs * max(self.lags - 1, 0)
+                + neqs * deterministic_outside
+            ),
             "n_lags": float(self.lags),
             "tmin": float(self.lags + 1),
             "tmax": float(self.nobs + self.lags),
@@ -4102,6 +4231,11 @@ class VECMResults:
         # N - df_eq again: the literal 4 coincides with df_eq only for the rank-1 case the
         # conformance data uses.
         residual_dof = float(residuals.shape[0] - df_eq)
+        # chi2 divides by N - e(df_m), NOT by N - df_eq: on trend(rconstant) and trend(rtrend),
+        # where a deterministic term moves inside the relation and e(df_m) != df_eq, using
+        # residual_dof left a 5.2e-03 discrepancy.  rmse and r2 keep residual_dof -- they match
+        # to 1e-16 with it across all five settings.
+        chi2_dof = float(residuals.shape[0] - (df_eq + deterministic_inside))
         for index in range(neqs):
             suffix = f"_{index + 1}"
             payload["k" + suffix] = float(df_eq)
@@ -4122,7 +4256,7 @@ class VECMResults:
             r2 = float(1.0 - rss / tss) if tss > 0.0 else float("nan")
             payload["r2" + suffix] = r2
             payload["chi2" + suffix] = (
-                float(r2 / (1.0 - r2) * residual_dof)
+                float(r2 / (1.0 - r2) * chi2_dof)
                 if np.isfinite(r2) and 0.0 < r2 < 1.0
                 else float("nan")
             )

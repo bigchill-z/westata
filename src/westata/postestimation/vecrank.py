@@ -15,8 +15,9 @@ Stata                   correct call        e(trace) reproduced
 so ``k_ar_diff = lags - 1`` and ``det_order=0`` (a constant restricted to the cointegrating
 relation, which is Stata's default ``trend(constant)``).
 
-``lags(1)`` is NOT implemented. It maps to ``k_ar_diff=0``, and statsmodels then reports
-173.8827 / 2.8945 against Stata's 172.50341 / 1.2744366.
+``lags(1)`` needs the direct construction below, not statsmodels. It maps to ``k_ar_diff=0``,
+and statsmodels then reports 173.8827 / 2.8945 against Stata's 172.50341 / 1.2744366 -- and,
+more tellingly, a second eigenvalue of .01739 against Stata's .00769.
 
 Re-measured across every sample start and both k_ar_diff settings, looking for any
 combination that reproduces Stata's pair::
@@ -31,13 +32,12 @@ combination that reproduces Stata's pair::
 The first slot looks close only at start=2 (172.4773 vs 172.5034, 0.015% off), but the
 EIGENVALUES there are .64704 / .01659 against Stata's .64575 / .00769 -- the second is off by
 more than a factor of two, so the agreement in the trace statistic is a coincidence of two
-opposite errors rather than a nearly-right convention. Stata's own second eigenvalue being
-an order of magnitude smaller suggests the lag-1 case builds a genuinely different system,
-which five attempts have not reconstructed.
+opposite errors rather than a nearly-right convention.
 
 Note also that Stata loses TWO observations at lags(1) (Sample 4 thru 168 from a series
 starting at 3, N=165), where k_ar_diff=0 loses only one. That extra step is not simply a
-shifted sample, which is what the earlier note assumed. Raising is still the honest outcome.
+shifted sample, which is what an earlier note assumed. ``_johansen_lags_one`` builds the
+reduced-rank regression with that extra step and reproduces Stata's pair; see its docstring.
 
 Reference values (``vecrank dinf unem, lags(2)`` on macro_swatson.dta, N = 164)::
 

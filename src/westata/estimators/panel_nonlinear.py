@@ -1242,7 +1242,12 @@ class _PanelBase:
         #   fe : xb 0.11356363, stdp 0.06499011, xb nooffset 0.00720185
         # `n` is NOT offered: Stata refuses it outright with
         #   r(198) 'marginal predictions allowed only after xtpoisson, re normal'.
-        _result._predict_types = ("xb", "stdp")
+        # `n` joins the list only for `re normal`: every other fit refuses it, exactly as Stata
+        # does with r(198) "marginal predictions allowed only after xtpoisson, re normal".
+        _normal_effects = (
+            self._method == "re" and getattr(self, "_distribution", "gamma") == "normal"
+        )
+        _result._predict_types = ("xb", "stdp", "n") if _normal_effects else ("xb", "stdp")
         _result._predict_dispatch = self._panel_predict_hook
         return _result
     def _panel_predict_hook(
@@ -1298,10 +1303,50 @@ class _PanelBase:
                     "stdp matches Stata to 3.2e-07."
                 )
             return None
+        # `n` IS OFFERED FOR ONE CASE ONLY: `re normal`. Every other xtpoisson fit refuses it, and
+        # Stata refuses it too --
+        #   option n not allowed
+        #   marginal predictions allowed only after xtpoisson, re normal
+        #   r(198)
+        # (measured). The Gaussian random effect makes the marginal mean available in closed form:
+        #
+        #   n_i = E[exp(xb_i + u_i)] = exp(xb_i) * exp(sigma_u^2 / 2)      (u_i ~ N(0, sigma_u^2))
+        #
+        # VERIFIED point by point on StataNow 19.5 (20x6 panel, exposure, lnsig2u = -14.73998194):
+        #   n / exp(xb) = 1.00000023, 1.00000022, 1.00000019, 1.00000017, 1.00000020
+        # and exp(sigma_u^2 / 2) = 1.00000020 -- agreement to 3.2e-08, the print precision.
+        #
+        # NOTE ON A MISSTEP WORTH RECORDING: an earlier round reported this ratio as spanning
+        # 0.50..1.86 and concluded `n` was not a uniform transform of `xb`. That was WRONG -- `xb`
+        # already contains the offset, so multiplying by the exposure again double-counted it. The
+        # per-observation export above is the corrected measurement.
+        if normalized == "n":
+            if self._method != "re" or getattr(self, "_distribution", "gamma") != "normal":
+                raise UnsupportedError(
+                    f"{self._model_name}: predict, n is available only after "
+                    "'re normal'; Stata raises r(198) "
+                    "'marginal predictions allowed only after xtpoisson, re normal'"
+                )
+            theta_n = (
+                np.asarray(params, dtype=float)
+                if params is not None
+                else getattr(self, "_last_params", None)
+            )
+            if theta_n is None:  # pragma: no cover - only before a fit
+                return None
+            matrix_n = np.asarray(exog, dtype=float)
+            index = matrix_n @ theta_n[: matrix_n.shape[1]]
+            if not nooffset and getattr(self, "_panel_offset", None) is not None:
+                index = index + np.asarray(self._panel_offset, dtype=float).reshape(-1)
+            # `theta_n` carries lnsig2u after the design block.
+            log_variance = float(np.clip(theta_n[matrix_n.shape[1]], -_ETA_CLIP, _ETA_CLIP))
+            return np.exp(np.clip(index, -_ETA_CLIP, _ETA_CLIP)) * float(
+                np.exp(0.5 * np.exp(log_variance))
+            )
         if normalized != "xb":
             raise UnsupportedError(
                 f"{self._model_name}: predict type {kind!r} is not available; Stata accepts "
-                "'xb' and 'stdp' here (marginal predictions require 're normal')"
+                "'xb' and 'n' (re normal only) and 'stdp' here"
             )
         theta = (
             np.asarray(params, dtype=float)

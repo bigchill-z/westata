@@ -3991,3 +3991,138 @@ sum=600）上确认过：两者四种权重**全拒**，而同一脚本里 `qreg
 
 `pytest tests/test_weight_inventory.py -q` → **11 passed**。
 `scripts/check_naming.py` → **0 finding**。
+
+### 13.48 `xtlogit, pa` 的 `fweight` / `iweight` / `pweight`（**拒绝 aweight**）
+
+`xtlogit, pa` 是面板离散族里唯一接受三种「非解析」权重的方法。此前本包对它只开到
+`iweight`，`fweight` / `pweight` 一律抛 `UnsupportedError`（§13.39 遗留的最后一处
+「Stata 接受但本包未实现」）。本节把它补齐。
+
+#### 13.48.1 接受集（实测，960 行 / 120 面板 × 8 期）
+
+| 情形 | 结果 |
+|---|---|
+| `xtlogit y x1 x2, pa` | ok，`e(N)=960`、`e(N_g)=120` |
+| `[fw=cw], pa`（面板内恒定整数） | ok，`e(N)=2400` |
+| `[iw=cw], pa` | ok，`e(N)=960` |
+| `[pw=cw], pa` | ok，`e(N)=960`，**pweight 隐含 robust** |
+| `[aw=cw], pa` | **r(101) aweights not allowed** |
+| 任何类型、面板内变化 | **r(199) weight must be constant within variable entity** |
+| `[fw=cw+0.5]` | **r(401) may not use noninteger frequency weights** |
+| `[iw=cw+0.5]` | ok（分数 iweight 合法） |
+| `[pw=cw+0.5]` | ok（分数 pweight 合法） |
+| `[pw=cw], pa vce(conventional)` | **r(198) pweights are not allowed with vce(conventional)** |
+
+`xtlogit.ado:16` 声明 `[iweight fweight pweight]`，`:205-209` 的 `exit 101` 只作用在
+fe/re 分支，`pa` 分支（`:161` 转调 `xtgee`）早已走出，因此 `pa` 拿到全部三种。
+
+#### 13.48.2 三条机制
+
+**① 点估计与权重类型无关，只与权重值有关。** 同一组 `cw` 下，`[fw=cw]`、`[iw=cw]`、
+`[pw=cw]` 的 `e(b)` 逐位相同：`(0.5337157036, -0.2963040913, -0.2486433268)`——与无权重
+`(0.5334721284, -0.2757475533, -0.2805971872)` 不同，所以权重确实被用上了。原因：GEE 的
+bread 恒带 **一次幂**。
+
+**② meat 的幂次按权重类型分裂，robust 因子按 `xtgee.ado:884-893` 取。**
+
+| 权重类型 | meat 幂次 | robust 因子 `nclust/(nclust-1)` 的 `nclust` |
+|---|---|---|
+| `fweight` | `w^1` | **面板权重之和**（本例 300，不是行权重和 2400） |
+| `iweight` | `w^2` | 面板数 `G`（120） |
+| `pweight` | `w^2` | 面板数 `G`（120） |
+
+决定性证据：`[iw=cw], pa vce(robust)` 与 `[pw=cw], pa` 的 `e(V)` **逐位相同**
+（`0.0059622534 / 0.004764630297 / 0.0087999954`）——两种权重共享同一个 `w²` meat，只有
+报告的 `e(N)` 不同。用 `w^1` 会差 3 倍；用 `w²` 但配「汇总后」的因子会差 8.9 倍。
+
+`xtgee.ado:891` 只把 `nclust` 改写成 `keep`（面板数）在非 fweight 分支；fweight 保留复制
+口径。**fweight 的 `nclust` 必须是面板权重和，写成行权重和会引入 1.4e-4 以上的误差。**
+
+**③ 报告量三处分裂。**
+
+| 量 | 无权重 | `fweight` | `iweight` | `pweight` |
+|---|---|---|---|---|
+| `e(N)` | 960 | **2400** | 960 | 960 |
+| `e(N_g)` 默认（model-based） | 120 | 300 | 300 | 120 |
+| `e(N_g)` 稳健 | 120 | **300** | **120** | 120 |
+| `e(vce)` | `conventional` | `conventional` | `conventional` | **`robust`** |
+| `e(vcetype)` | 缺 | 缺 | 缺（稳健时 `Robust`） | `Robust` |
+
+`e(N_g)` 的规则是「有效行数 × G / N」，且**只有 model-based 矩阵或 fweight 才走复制口径**。
+`e(vce)` 宏的取值是 **`conventional`**，不是 `"model-based"`——后者只出现在 `xtgee.ado`
+的散文里；旧实现写成 `"model-based"`，`tests/test_panel_nonlinear.py` 也照抄了这个错值，
+本轮一并改正。
+
+#### 13.48.3 实现
+
+`src/westata/estimators/panel_nonlinear.py`：
+
+1. `_PanelBase.__init__` 记录 `self._weight_expression`（Series 的 `.name` → `"= cw"`，裸
+   数组为空串）。
+2. `_constant_panel_weights`：**整数校验从「所有类型」收窄为「仅 fweight」**。旧代码对所有
+   类型要求整数并声称 r(401)，但实测 Stata 接受分数 iweight / pweight，且分数部分**不被取
+   整**（`xtpoisson y x1 [iw=wf], fe` 给 b=0.494692775925，整数权重给 0.492778486903）。
+   新措辞：「may not use noninteger frequency weights (Stata raises r(401)); use an iweight or
+   a pweight for fractional weights」。零/负权重措辞改为「weights must be strictly positive」。
+3. `PanelLogit._accepted_weight_types()`：`pa` 返回
+   `frozenset({"fweight", "iweight", "pweight"})`，其余方法仍 `frozenset({"iweight"})`；
+   `_unimplemented_weight_types()` 恒返回空集。
+4. `_assemble()` 新增 `reported_n` 关键字（`e["N"]`），容器 `nobs` 仍保持行数（resid 一行一
+   条）；`e` 末尾条件写入 `wtype`/`wexp`（无权重时不写键）。
+5. `_fit_gee()`：`squared_meat = self._resolved_weight_type in ("iweight", "pweight")`；
+   `nclust = sum(group_weight) if fweight else len(slices)`；
+   `variance_label = "robust" if robust else "conventional"`；稳健时补 `vcetype="Robust"`；
+   `n_groups` 走三元式。
+6. `_check_cov()`：pweight + 显式 nonrobust → `ConsistencyError` 引 r(198) 原文；pweight 未
+   指定时静默返回 `"robust"`。
+
+#### 13.48.4 验证
+
+进程内比对（同一进程跑 Stata 与 westata，按参数名映射），七情形全部命中：
+
+| 情形 | `b` 绝对差 | `V` 相对差 | `e(N)` | `e(N_g)` |
+|---|---|---|---|---|
+| none | 1.296e-05 | 1.458e-03 | 960 | 120 |
+| none_robust | 1.296e-05 | 1.314e-04 | 960 | 120 |
+| iweight | 2.894e-05 | 2.018e-03 | 960 | 300 |
+| iweight_robust | 2.894e-05 | **1.256e-04** | 960 | 120 |
+| fweight | 2.894e-05 | 2.018e-03 | **2400** | 300 |
+| fweight_robust | 2.894e-05 | 1.400e-04 | **2400** | 300 |
+| pweight | 2.894e-05 | 1.256e-04 | 960 | 120 |
+
+**最差的 2.018e-03 是本包 GEE 的既有精度**——无权重基线就是 1.458e-03，不是权重接线引入的。
+`vce` / `wtype` 宏逐字相同。
+
+`tests/test_pa_weights.py`（40 项）钉住七情形的系数/方差/`e(N)`/`e(N_g)`/`e(vce)`，另加结构性
+断言：三种权重共享点估计、稳健 iweight 与 pweight 共享方差、`e(N_g)` 四个口径、`vcetype`
+条件出现、`wtype`/`wexp` 只在加权时出现、常数倍权重不改变估计、全 1 权重复现无权重、分数
+fweight 被拒而分数 iweight 被接受、零/负权重被拒、pweight 拒绝显式 conventional、缺
+`weight_type` 在**构造期**报错。
+
+#### 13.48.5 本轮自身错误
+
+1. **把整数校验套在所有权重类型上**。旧代码与旧测试（`test_an_iweight_must_be_a_whole_number`）
+   都断言分数 iweight 抛错。实测 `xtpoisson y x1 [iw=wf], fe`（wf 带 .5）在 Stata 上成功且
+   **估计值不同**，说明分数不被取整。旧断言是错的，已改写成「分数 iweight 被接受 + 分数
+   fweight 被拒」。
+2. **用自写 GEE 反推权重公式，白跑四个 900 秒作业**。自写版本的 alpha/beta 交替收敛点与
+   包/Stata 不同，无权重基线就差 1.458e-03，任何权重方案都落在同一误差量级里，无法分辨。
+   正确做法：用**包内已通过测试的 iweight 拟合**拿到 alpha/beta，只替换 V 的组装部分。
+3. **`e(vce)` 宏照抄了错值**。旧实现与旧测试都写 `"model-based"`，Stata 实际 `"conventional"`。
+4. **参数名映射写错**。面板非线性族保留 Stata 自己的 `_cons`（不像离散族用 `Intercept`），
+   按 `Intercept` 找列直接 `ValueError: 'Intercept' is not in list`。
+5. **`from_formula(weights=...)` 缺 `weight_type` 在构造期就抛**，不在 `fit()`；测试一开始在
+   `fit` 外面套 `pytest.raises`，白失败一次。
+6. **`edit` 删 docstring 时把下一个函数签名行一起删掉**，导致函数体悬空；改完必须 `import`
+   一次确认。
+
+#### 13.48.6 回归
+
+`pytest tests/test_pa_weights.py tests/test_panel_nonlinear.py
+tests/test_panel_nonlinear_weights.py tests/test_panel_weight_acceptance.py
+tests/test_weight_inventory.py -q` → **144 passed**；
+`scripts/check_naming.py` → contract_total 136 / done 136 / **0 finding**。
+
+`PanelLogit` 本来就在 `tests/test_weight_inventory.py` 的 `SUPPORTED` 桶里（它一直支持
+`iweight`），所以桶结构不变：**SUPPORTED 44 / REFUSES_BY_DESIGN 10 /
+PASSES_WEIGHTS_THROUGH 2 / UNPROBEABLE 4**。

@@ -1819,3 +1819,68 @@ r(198) model is not identified / The treatment variable treated was omitted
 3. `didregress` 的 r(198) 措辞是 "treatment variable omitted because of collinearity"，
    不要把它读成 "option not allowed"。rcode 相同不代表原因相同。
 
+## 46. 整数权重校验只该套在 fweight 上，iweight/pweight 允许分数
+
+**现象**：`tests/test_panel_nonlinear_weights.py::test_an_iweight_must_be_a_whole_number`
+断言面板离散族的分数 iweight 抛异常，代码里也确实对所有类型做了 `np.all(np.rint(w) == w)`。
+
+**实测**（100 firm × 7 year 计数面板，`cw` 面板内恒定）：
+
+| 命令 | 结果 |
+|---|---|
+| `xtpoisson y x1 [iw=wi], fe`（整数） | ok，b=0.5141697 |
+| `xtpoisson y x1 [iw=wf], fe`（wf = wi + 0.5） | **ok**，b=0.51581848 |
+| `xtpoisson y x1 [fw=wf], fe`（同一组分数值） | **r(401) may not use noninteger frequency weights** |
+
+分数 iweight 不仅被接受，还**改变估计值**（0.5141697 → 0.51581848）——说明它没有被取整。
+`xtlogit fe/re/pa`、`xtpoisson re` 上同样成立。
+
+**教训**：
+
+1. 「权重必须是整数」是 **fweight 专属**规则（r401 的原文就写着 frequency weights），
+   不要顺手套到 iweight/pweight 上；
+2. 一条测试断言了错的事实，比没有测试更糟——它会把正确的实现「修」成错的。新增校验前
+   必须先在 Stata 上把**正例**也跑一遍，不能只跑反例。
+
+## 47. 不要在临时脚本里重写估计器来反推权重公式
+
+**现象**：为确定 `xtlogit, pa` 的 pweight 方差，写了四版自包含 GEE（`_verify_pa.py`
+到 `_verify_pa4.py`），每版都跑满 900 秒超时，全部无法判定——因为**无权重基线就差
+1.458e-03**，任何权重方案都落在同一误差量级里。
+
+**根因**：GEE 是「alpha 更新 ↔ beta 求解」的固定点迭代，自写版本两层嵌套各收敛到 1e-13，
+落点与包/Stata 的单层迭代不同。
+
+**正确做法**：用包内**已经通过测试**的 iweight 拟合拿到 `alpha` 与 `beta`，只替换方差
+组装部分（bread 的幂次、meat 的幂次、robust 因子）。这样一版 120 秒就能把
+`w^1` / `w^2` / `G/(G-1)` / `nclust/(nclust-1)` 四个自由度全部钉死。
+
+**教训**：验证「X 的某一环节怎么算」时，**固定其余环节到已知正确的实现上**，只变动怀疑的
+那一个；把整个估计器重写一遍等于把未知量从 1 个变成 5 个。
+
+## 48. `e(vce)` 的取值是 `conventional`，不是 `model-based`
+
+**现象**：`xtlogit, pa` 的旧实现把 `e["vce"]` 写成 `"model-based"`，旧测试也照着断言。
+
+**实测**：Stata 宏 `e(vce)` 恒为 `'conventional'`（稳健时 `'robust'`）。`model-based` 这个词
+只出现在 `xtgee.ado` 的散文注释里，从来不是返回值。
+
+**教训**：报告量字符串**必须从 Stata 的 `e()` 面逐字读出来**，不能从帮助文档或源码注释里的
+措辞推断。本轮同族错误已出现三次（§13.41 的 `wtype` 空串 vs absent、§13.42 的
+`vcetype`、本条的 `vce`）。
+
+## 49. 面板非线性族保留 `_cons`，离散族用 `Intercept`
+
+**现象**：按参数名映射 Stata 的 `_cons` 到 `Intercept` 时 `ValueError: 'Intercept' is not
+in list`——`PanelLogit` 的 `param_names` 里就是 `['_cons', 'x1', 'x2']`。
+
+**教训**：跨估计器族比对时**先读 `param_names` 实际内容再写映射**，不要假设全包统一。本项
+目已因此类假设出错四次（按位置读、按名读撞名、族间命名不同）。
+
+## 50. 缺 `weight_type` 的拒绝发生在构造期，不在 `fit()`
+
+**现象**：`pytest.raises` 套在 `.fit()` 外面，测试失败——`from_formula(weights=...)` 少传
+`weight_type` 时，`ValueError` 在 `_validated_weight_type()` 里就抛了，模型根本构造不出来。
+
+**教训**：写拒绝路径测试前先确认**抛出点**在哪一层（构造 / `fit` / `predict`）。本项目各族的
+一致做法是「构造期校验配置，`fit` 期校验数据」——权重类型属于配置。

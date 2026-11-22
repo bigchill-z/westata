@@ -28,6 +28,7 @@ papered over with a loose tolerance.
 import numpy as np
 import pytest
 
+from westata.errors import ConsistencyError
 from westata.estimators.panel_nonlinear import (
     PanelLogit,
     PanelNbRegress,
@@ -364,14 +365,38 @@ def test_a_constant_weight_shrinks_the_standard_errors_by_root_k(binary_weighted
         assert got == pytest.approx(want, rel=1e-6)
 
 
-def test_an_iweight_must_be_a_whole_number(count_weighted):
+def test_a_fractional_iweight_is_accepted_but_a_fractional_fweight_is_not(count_weighted):
+    """MEASURED against StataNow 19.5 -- only the FREQUENCY weight has to be a whole number.
+
+    On a 100-firm / 7-year count panel with panel-constant weights, Stata accepts both
+    ``xtpoisson y x1 [iw=wi], fe`` (integer) and ``xtpoisson y x1 [iw=wf], fe`` (fractional, where
+    wf = wi + 0.5) -- and the fractional weights CHANGE the estimate (0.5141697 -> 0.51581848), so
+    they are not rounded away.  ``[fw=wf]``, by contrast, stops with r(401) "may not use
+    noninteger frequency weights".  Rejecting a fractional iweight here was simply the wrong rule.
+    """
     fractional = count_weighted.assign(w=count_weighted["w"] + 0.5)
-    with pytest.raises(Exception) as info:
-        PanelPoisson.from_formula(
-            "y ~ x1", fractional, entity="firm", method="fe",
-            weights=fractional["w"], weight_type="iweight",
-        )
-    assert "iweight" in str(info.value) or "integer" in str(info.value).lower()
+    accepted = PanelPoisson.from_formula(
+        "y ~ x1", fractional, entity="firm", method="fe",
+        weights=fractional["w"], weight_type="iweight",
+    ).fit()
+    whole = PanelPoisson.from_formula(
+        "y ~ x1", count_weighted, entity="firm", method="fe",
+        weights=count_weighted["w"], weight_type="iweight",
+    ).fit()
+    assert np.isfinite(float(accepted.params.iloc[0]))
+    assert float(accepted.params.iloc[0]) != float(whole.params.iloc[0])
+
+    # An fweight only exists where the command takes one at all: xtlogit, pa does, the fe/re
+    # estimators do not (they stop at r(101) before ever looking at the values).
+    binary = binary_panel()
+    firms = binary["firm"].nunique()
+    binary["wf"] = np.repeat((np.arange(firms) % 3 + 1) + 0.5, binary.groupby("firm").size().to_numpy()[0])
+    with pytest.raises(ConsistencyError) as info:
+        PanelLogit.from_formula(
+            "y ~ x1 + x2", binary, entity="firm", method="pa",
+            weights=binary["wf"], weight_type="fweight",
+        ).fit()
+    assert "noninteger frequency weights" in str(info.value)
 
 
 # ------------------------------------------------- the shape rule and refusals

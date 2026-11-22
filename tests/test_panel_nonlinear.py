@@ -386,7 +386,9 @@ def test_xtlogit_pa_reports_the_model_based_variance_by_default(pa_result):
     """
 
     assert pa_result.cov_type == "nonrobust"
-    assert pa_result.e["vce"] == "model-based"
+    # MEASURED: Stata posts e(vce)="conventional" for the model-based matrix, never
+    # "model-based" -- that word appears only in xtgee.ado's prose.
+    assert pa_result.e["vce"] == "conventional"
     for name, expected in zip(("x1", "x2", "_cons"), STATA_XTLOGIT_PA_SE):
         assert float(pa_result.bse[name]) == pytest.approx(expected, abs=1e-4)
 

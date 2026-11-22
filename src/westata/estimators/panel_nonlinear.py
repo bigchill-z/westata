@@ -612,6 +612,14 @@ class _PanelBase:
         self._weights_argument = weights
         self._weight_type = weight_type
         self._resolved_weight_type = self._validated_weight_type()
+        # ``e(wexp)`` is the expression Stata echoes in the header ("= cw"), which is the NAME the
+        # caller gave the weight column. A bare array has no name, so the macro stays empty -- the
+        # same rule the rest of the package follows (mvreg/eivreg/manova, xtgls, didregress).
+        weight_name = getattr(weights, "name", None)
+        self._weight_expression = (
+            "" if weight_name is None or self._resolved_weight_type is None
+            else f"= {weight_name}"
+        )
         self._panel_weights = self._constant_panel_weights()
 
     # ------------------------------------------------------------- construction
@@ -676,6 +684,11 @@ class _PanelBase:
         """
 
         return frozenset({"iweight"})
+
+    def _unimplemented_weight_types(self) -> frozenset[str]:
+        """Weight types Stata accepts here that this package has not implemented."""
+
+        return frozenset()
 
     def _validated_weight_type(self) -> str | None:
         """Resolve the weight type against what Stata accepts, quoting its own r(101)."""
@@ -757,12 +770,22 @@ class _PanelBase:
             )
         if np.any(values <= 0.0):
             raise ConsistencyError(
-                f"{self._stata_command}: iweights must be strictly positive"
+                f"{self._stata_command}: weights must be strictly positive; the data contain "
+                f"{int(np.count_nonzero(values <= 0.0))} observation(s) with a zero or negative "
+                "weight"
             )
-        if np.max(np.abs(values - np.rint(values))) > 1e-8:
+        # ONLY an fweight has to be a whole number. A fractional iweight and a fractional pweight
+        # are both legal, and this used to reject all three through one shared check: measured,
+        # `xtpoisson y x1 [iw=w+0.5], fe` estimates normally in Stata (b=.494692775925 against
+        # .492778486903 for the integer weights, so the fractional part is NOT rounded away), and
+        # `xtlogit, pa` takes fractional iweights and pweights too.
+        if (
+            self._resolved_weight_type == "fweight"
+            and np.max(np.abs(values - np.rint(values))) > 1e-8
+        ):
             raise ConsistencyError(
-                f"{self._stata_command}: iweights must be integers; Stata refuses a fractional "
-                "iweight with r(401) 'noninteger weight'"
+                f"{self._stata_command}: may not use noninteger frequency weights (Stata raises "
+                "r(401)); use an iweight or a pweight for fractional weights"
             )
         varying = 0
         for group in self._slices:
@@ -934,12 +957,18 @@ class _PanelBase:
         cov_type: str = "nonrobust",
         regressor_names: Sequence[str] | None = None,
         n_groups: int | None = None,
+        reported_n: int | None = None,
     ) -> StataResults:
         """Wrap one fitted model into a :class:`StataResults`.
 
         ``llf`` and ``ll0`` are ``NaN`` for the GEE; that is what keeps
         ``e(ll)``/``e(ll_0)``/``e(r2_p)``/``e(aic)``/``e(bic)`` out of the
         container instead of inventing a likelihood.
+
+        ``reported_n`` overrides ``e(N)`` when Stata counts something other than the rows: an
+        fweight reports the weight SUM (``xtlogit, pa`` on the 960-row fixture reports 2400), which
+        is the same split qreg and the panel likelihoods follow. The container's own ``nobs`` stays
+        the row count, because ``resid`` has one entry per row.
         """
 
         params = np.asarray(params, dtype=float).reshape(-1)
@@ -963,7 +992,7 @@ class _PanelBase:
             )
 
         e: dict[str, Any] = {
-            "N": nobs,
+            "N": nobs if reported_n is None else int(reported_n),
             "N_g": groups_fitted,
             # ``e(depvar)``: the outcome name Stata prints in the name column of the coefficient
             # header ("y | Coefficient ..."). PanelOLS stores it; this family never did, so the
@@ -1006,6 +1035,12 @@ class _PanelBase:
             # the iteration count lived only here.  It is the SAME number as ``ic``.
             "iterations": int(iterations),
         }
+        # ``e(wtype)``/``e(wexp)`` are ABSENT for an unweighted run, not empty strings (measured:
+        # `session.macro("e(wtype)")` returns None). Adding the keys unconditionally would make the
+        # container claim a weight type Stata never posted.
+        if self._resolved_weight_type is not None:
+            e["wtype"] = str(self._resolved_weight_type)
+            e["wexp"] = str(self._weight_expression)
         if np.isfinite(llf):
             e["ll"] = float(llf)
         if np.isfinite(llf) and np.isfinite(ll0):
@@ -1096,14 +1131,12 @@ class PanelLogit(_PanelBase):
 
     def _accepted_weight_types(self) -> frozenset[str]:
         if self._method == "pa":
-            # Stata's GEE takes all four, but fweight and pweight change the reported sample size,
-            # which is not implemented yet -- see ``_unimplemented_weight_types``.
-            return frozenset({"iweight"})
+            # The GEE reports e(N_g) and e(vce) differently per weight type, but all three are
+            # implemented -- see ``_fit_gee``.
+            return frozenset({"fweight", "iweight", "pweight"})
         return frozenset({"iweight"})
 
     def _unimplemented_weight_types(self) -> frozenset[str]:
-        if self._method == "pa":
-            return frozenset({"fweight", "pweight"})
         return frozenset()
 
     @classmethod
@@ -1187,6 +1220,17 @@ class PanelLogit(_PanelBase):
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
                 f"supported: {', '.join(sorted(allowed))}"
             )
+        if self._method == "pa" and self._resolved_weight_type == "pweight":
+            # MEASURED: `xtlogit y x1 x2 [pw=w], pa` reports e(vce)='robust' without being asked,
+            # and an explicit vce(conventional) is refused: r(198) "pweights are not allowed with
+            # vce(conventional)". A pweight always implies the sandwich (the same rule qreg
+            # follows with r(404)).
+            if cov_type is not None and requested == "nonrobust":
+                raise ConsistencyError(
+                    f"{self._model_name}: pweights are not allowed with vce(conventional); "
+                    "pweights imply the robust variance (Stata raises r(198))"
+                )
+            return "robust"
         return requested
 
     # ------------------------------------------------------------------- fe
@@ -1493,6 +1537,22 @@ class PanelLogit(_PanelBase):
         mu = special.expit(X @ beta)
         model_based = np.zeros((k, k))
         meat = np.zeros((k, k))
+        # MEASURED on the 960-row / 120-panel fixture against StataNow 19.5, one weight type at a
+        # time. The bread always carries ONE power of the weight (which is why fweight, iweight and
+        # pweight give the identical point estimate), and the meat carries:
+        #
+        #   fweight            -> one power. The robust factor is nclust/(nclust-1) with
+        #                         nclust = SUM OF THE PANEL WEIGHTS (300 here, not the 2400 rows).
+        #                         xtgee.ado:891 sets nclust = keep (the panel count) only for
+        #                         non-fweight, so an fweight keeps the replication count.
+        #   iweight, pweight   -> TWO powers, and the factor is G/(G-1) with G the panel count
+        #                         (xtgee.ado:892). Using one power is off by 3x here; using w^2
+        #                         with the summarised factor is off by 8.9x.
+        #
+        # A robust IWEIGHT and a robust PWEIGHT come out bit-identical in Stata (both
+        # .0059622534/.0047646303/.0087999954), which is the decisive evidence that the two share
+        # the w^2 meat -- only their reported e(N) differs.
+        squared_meat = self._resolved_weight_type in ("iweight", "pweight")
         for index, group in enumerate(slices):
             mg = mu[group]
             working, sd = correlation(group, mg, alpha)
@@ -1503,14 +1563,28 @@ class PanelLogit(_PanelBase):
                 inverse = np.linalg.pinv(working)
             model_based += group_weight[index] * (design.T @ inverse @ design)
             residual = (y[group] - mg)[:, None]
-            meat += group_weight[index] * (
+            factor = group_weight[index] ** 2 if squared_meat else group_weight[index]
+            meat += factor * (
                 design.T @ inverse @ (residual @ residual.T) @ inverse @ design
             )
 
         bread = np.linalg.pinv(model_based)
         sandwich = bread @ meat @ bread
+        if robust:
+            # ``nclust`` is what xtgee.ado:884-893 leaves in place: the weight sum over PANELS for
+            # an fweight (300, not the 2400 rows -- summing the rows double-counts) and the panel
+            # count for everything else.
+            nclust = (
+                float(np.sum(group_weight))
+                if self._resolved_weight_type == "fweight"
+                else float(len(slices))
+            )
+            if nclust > 1.0:
+                sandwich = sandwich * (nclust / (nclust - 1.0))
         chosen = sandwich if robust else bread
-        variance_label = "robust" if robust else "model-based"
+        # Stata's own macro spelling: 'conventional' for the model-based matrix, 'robust' for the
+        # sandwich. The container used to say "model-based", which no Stata run ever prints.
+        variance_label = "robust" if robust else "conventional"
         statistic, p_value = self._wald(beta, chosen, self._slope_positions(names))
 
         # No llf/ll0 at all: this is GEE, and a fabricated likelihood would be
@@ -1535,6 +1609,8 @@ class PanelLogit(_PanelBase):
                 "scale": 1.0,
                 "vce": variance_label,
                 "estimator": "gee",
+                # ``e(vcetype)`` is only posted when the sandwich is what got reported.
+                **({"vcetype": "Robust"} if robust else {}),
                 # Obs per group counts: the GEE header prints min/avg/max beside the
                 # family/link lines. Every group contributes here -- unlike the
                 # conditional estimators, which drop groups with a zero total.
@@ -1545,6 +1621,13 @@ class PanelLogit(_PanelBase):
             converged=converged,
             iterations=iterations,
             cov_type="robust" if robust else "nonrobust",
+            # MEASURED: only an fweight makes ``e(N)`` count weights; iweight and pweight keep the
+            # row count (960 here, 2400 for the fweight) -- the same split qreg follows.
+            reported_n=(
+                int(round(float(self._row_weights.sum())))
+                if self._resolved_weight_type == "fweight"
+                else None
+            ),
             # MEASURED: the pa command is the ONE place where e(N_g) follows the replication
             # instead of staying unweighted. sum(w)=1920 on the fixture (N=960, G=120) reports
             # N_g=240, and a ragged panel (N=330, G=60, sum(w)=660) reports 120 -- so the rule is
@@ -1552,8 +1635,21 @@ class PanelLogit(_PanelBase):
             #
             # The sum is over ROWS: ``group_weight`` holds one entry per GROUP, so summing it and
             # then multiplying by G/N would count the groups twice (that bug reported 30 here).
-            n_groups=int(
-                round(float(self._row_weights.sum()) * len(slices) / max(y.size, 1))
+            #
+            # The split is per weight type AND per VCE. Measured, all four on the same fixture
+            # (N=960, G=120, sum(w)=2400):
+            #     [fw=cw], pa                  -> 300   (replication, model-based)
+            #     [fw=cw], pa vce(robust)      -> 300   (replication, robust)
+            #     [iw=cw], pa                  -> 300   (replication, model-based)
+            #     [iw=cw], pa vce(robust)      -> 120   (panel count)
+            #     [pw=cw], pa / vce(robust)    -> 120   (panel count)
+            # So an fweight always follows the replication, while iweight/pweight follow it ONLY
+            # when the reported variance is model-based -- which is the same "nclust = keep" rule
+            # xtgee.ado:884-893 applies for the robust factor.
+            n_groups=(
+                int(round(float(self._row_weights.sum()) * len(slices) / max(y.size, 1)))
+                if self._resolved_weight_type in (None, "fweight") or not robust
+                else len(slices)
             ),
         )
         return result

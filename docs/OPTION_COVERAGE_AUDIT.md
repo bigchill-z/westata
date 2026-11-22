@@ -289,10 +289,10 @@
 | `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | tobit.py:105-106,144-145 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
-| `vce(robust/cluster/opg/bootstrap/jackknife)` | 无（明确拒绝） | ❌ | tobit.py:257-262 | `API_CONVENTIONS.md:427` 真缺失 |
+| `vce(robust/cluster)` | `cov_type="robust"`/`"cluster"` | ✅ | tobit.py `_weighted_vce` | `opg`/`bootstrap`/`jackknife` 仍拒绝 |
 | `level`/`eform`/显示 | 无 | ❌/⛔ | | |
 | `maximize` | `maxiter`/`tol`/`strict`/`start_params` | ⚠️ | | start_params≈from() |
-| 权重（四种） | 无 | ❌ | 构造/公式接口均无 | |
+| 权重（四种） | `fweight`/`iweight`/`pweight` 已实现 | ⚠️ | tobit.py `_fit_weighted` | `aweight` 显式拒绝：实测与 fw 不是同一似然（见 §13.55） |
 
 ### 5.10 `TruncatedRegress` → `truncreg`
 
@@ -4993,3 +4993,96 @@ tests/test_weight_inventory.py` → **219 passed**；`check_naming.py` → 0 fin
 4. **内部对象的构造是参数传递最容易断的地方。** `_make_sm_model` 新建 `_CountLikelihood`，
    在 estimator 上设的属性不会自动过去。改完必须**在新对象上读回**确认。
 5. **审计条目要一条条实测。** 这一轮三条 `❌` 里两条真、一条假（`zip nolrtest`）。
+
+
+### 13.55 `tobit` 的三种权重、两种 `vce()`，以及一个**不能**当成 fw 的 `aweight`
+
+§5.9 记 `tobit` 的权重为「构造/公式接口均无 ❌」、`vce(robust/cluster/opg/bootstrap/jackknife)`
+为「无（明确拒绝）❌」。本轮补上其中**能证明正确**的部分，并把不能证明正确的那个**显式拒绝**。
+
+#### 13.55.1 三种权重：`fweight` / `iweight` / `pweight`
+
+`tobit.sthlp:93-94` 明确「aweights, fweights, iweights, and pweights are allowed」。
+
+**实测（StataNow 19.5，500 行、183 个 `y = 0` 左归零、`w = arange%4+1` 和为 1250、8 簇，
+`default_rng(61)`）**：
+
+| 命令 | `e(N)` | `e(vce)` | `e(ll)` |
+|---|---|---|---|
+| `tobit y x1 x2, ll(0)` | 500 | `oim` | -572.496488565739 |
+| `[fw=w]` | **1250（权重和）** | `oim` | -1445.182125015852 |
+| `[iw=w]` | 500（行数） | `oim` | -1445.182125015852 |
+| `[pw=w]` | 500 | **`robust`（不请自来）** | -1445.182125015852 |
+
+**实现后与 Stata 的偏差**：系数 **2.7e-09**、标准误 **3.4e-09**（iw/fw）、**1.2e-08**（pw）、
+`e(ll)` **2.3e-13**。
+
+**机制**：`_fit_weighted` 取代原来的 `_fit_pweight`，`_fit_weights()` 按 `_pweight` /
+`_freq_weights` / `_aweight` 取权重，`_weighted_vce` 按权重类型选肉（meat）的幂次：
+
+- `fweight` → `w¹` 肉 + `sum(w)/(sum(w)-1)`；
+- `iweight` / `pweight` → `w²` 肉 + `n/(n-1)`；
+- `cluster` → 四种权重**同一个**肉（`G/(G-1)`），实测三种权重的 clustered se 逐位相同
+  （0.0341732 / 0.04763778 / 0.04461763 / 0.10737745）。
+
+`fweight` 的 `w¹` 肉是从已经带一重权重的 `w*s` 反推回 `s` 再乘 `sqrt(w)` 构造的；
+直接用 `w*s` 会得到 `w²` 肉，让每个 fweight 标准误大约偏大 1.7 倍。
+
+#### 13.55.2 `vce(robust)` / `vce(cluster g)`
+
+未加权路径本来就走 `_robust_covariance`，所以这两个 VCE **一直是算对的**——
+实测 robust se `0.05851009/0.05094057/0.05248698`、cluster se `0.0341732/0.04763778/0.04461763`
+与 Stata 吻合到 1e-6。
+
+**真正缺的是 `e(vce)`/`e(vcetype)` 这两个宏**：未加权路径**完全没有发布**它们，`result.e["vce"]`
+直接 `KeyError`，而 `e(b)`/`e(V)` 却是对的。这是「数字对、契约缺」的又一例。
+
+`${vce_label}$` 的映射：`nonrobust/oim/iid → "oim"`、`robust/hc0/hc1 → "robust"`、
+`cluster → "cluster"`；`e(vcetype)` 只在非 `oim` 时写 `"Robust"`。
+
+#### 13.55.3 `aweight` **显式拒绝**，因为它是第三个似然
+
+Stata 接受 `tobit ... [aw=w]`，但它**不是** `fw` 的似然除以 `mean(w)`：
+
+| | `e(b)`（x1, x2, _cons, var） | `e(ll)` |
+|---|---|---|
+| `[fw=w]` | 0.79448212, -0.42677496, 0.52405968, 1.04466768 | -1445.182125015852 |
+| `[aw=w]` | **0.7938205, -0.42323777, 0.5235809, 1.06679047** | **-594.4387785613952** |
+
+**系数就不同**，所以不是缩放关系。三条排除性证据：
+
+1. `-1445.182125015852 / 2.5 = -578.0728500063408`，**不等于** `-594.4387785613952`；
+2. 两者之比 **2.4312**，不是 `mean(w) = 2.5`；
+3. 直接用 `ml_5.ado:1208-1211` 的归一化（`sum(w)/count(w>0)`，本 fixture 上也是 2.5）代入，
+   仍得 `-578.0728`；
+4. 以「最大化 `sum(w·lnL)/2.5`」求解，落到 `0.31852744, -0.1607831, 1.25938587`，与 Stata 差得远。
+
+**还有一个决定性事实**：`aweight` 对权重**尺度完全不变** —— `[aw=w]`、`[aw=2w]`、`[aw=w/10]`
+三者 `e(b)`/`e(ll)` **逐位相同**（`-594.4387785613952`、同样的 b）。所以 Stata 内部把 aweight
+标准化掉了，但它标准化之后进入的似然**依然不是**频率加权的那个。
+
+`ml_5.ado` 只负责把 aweight 归一化成 `$S_mlwgt`；真正决定 `e(b)` 的是 `tobit` 的 `lf` 求值程序
+如何使用该权重，而 `tobit.ado:80-86` 只是把权重原样传给 `ml`。**这不是一个可以套用的公式**，
+所以本轮按 C 处理：`ConsistencyError` 引上述实测值说明，并指向 fweight/iweight/pweight。
+
+决策已记入 `options.md` 之十五（A：按 fw+缩放提供 / B：反推精确复现 / C：显式拒绝）。
+
+#### 13.55.4 测试
+
+`tests/test_tobit_weights.py`（**22 项**）：三种权重的 b/se/ll/e(N)/e(wtype)/e(wexp) 与 Stata 逐位、
+`pweight` 与 `fweight` 系数相同而标准误差 2.017 倍、未加权的 robust/cluster se、
+clustered 方差与权重类型无关、`aweight` 拒绝、分数 fweight r(401)、分数 iweight 接受、
+`freq_weights` 与 `pweight` 互斥、未知 `weight_type`、单簇拒绝。
+
+回归：`test_tobit_weights.py test_tobit_pweight.py test_tobit.py test_weight_inventory.py
+test_truncated_weights.py test_mlogit_baseoutcome.py test_tnbreg_dispersion.py
+test_zip_inflate_link.py` → **171 passed**；`check_naming.py` → 0 finding。
+
+#### 13.55.5 三条教训
+
+1. **「数字对、宏缺失」是独立的一类缺陷。** `vce(robust)` 的 se 一直是对的，但 `e(vce)`
+   在未加权路径上**从未存在**，`result.e["vce"]` 抛 `KeyError`。加起来只有一行，但不加就是错的契约。
+2. **权重类型不能靠"看起来像"推断。** `aweight` 在 ologit 里是「fw 除以 mean(w)」，在 tobit 里
+   不是。同一个词在不同命令下可能对应不同似然，**必须逐命令实测**。
+3. **"尺度不变"是排除伪解释的利器。** `[aw=w]`、`[aw=2w]`、`[aw=w/10]` 结果逐位相同，一举排除了
+   「就是简单归一化」的猜测，把问题定位到"归一化之后进入哪个似然"。

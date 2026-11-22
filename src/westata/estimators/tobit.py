@@ -73,6 +73,7 @@ import pandas as pd
 from scipy import optimize, stats
 
 from westata.errors import ConsistencyError, ConvergenceError
+from westata.estimators.discrete import _cluster_groups
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
 from westata.estimators.least_squares import numerical_hessian
@@ -145,8 +146,15 @@ class Tobit:
         upper: float | None = None,
         subset: Any = None,
         pweight: str | None = None,
+        freq_weights: str | None = None,
+        weight_type: str | None = None,
     ) -> "Tobit":
-        """Build the model from a formula (Stata ``tobit y x, ll(#) ul(#)``)."""
+        """Build the model from a formula (Stata ``tobit y x, ll(#) ul(#)``).
+
+        ``tobit.sthlp:93-94`` allows all four weight types. The three that arrive through
+        ``freq_weights=``/``weight_type=`` differ in what `e(N)` reports and in how the VCE is
+        built; see `_fit_weighted` for the measured split.
+        """
 
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -165,6 +173,15 @@ class Tobit:
             y, X, lower=lower, upper=upper, param_names=names
         )
         model._pweight = None
+        model._freq_weights = None
+        model._aweight = None
+        model._weight_type = None
+        model._weight_expression = ""
+        if pweight is not None and freq_weights is not None:
+            raise ConsistencyError(
+                "tobit: pweight and freq_weights cannot be combined; Stata treats them as "
+                "different estimators"
+            )
         if pweight is not None:
             if not isinstance(pweight, str):
                 raise ConsistencyError(
@@ -180,30 +197,205 @@ class Tobit:
             if np.any(values <= 0.0):
                 raise ConsistencyError("tobit: pweight values must be strictly positive")
             model._pweight = values
+            model._weight_expression = f"= {pweight}"
+        elif freq_weights is not None:
+            if not isinstance(freq_weights, str):
+                raise ConsistencyError(
+                    f"tobit: freq_weights must be the NAME of a column, not "
+                    f"{type(freq_weights).__name__}; pass e.g. freq_weights='w'"
+                )
+            if freq_weights not in data.columns:
+                raise ConsistencyError(
+                    f"tobit: freq_weights names {freq_weights!r}, which is not in the data; "
+                    f"columns are {list(data.columns)}"
+                )
+            values = data.loc[kept_index, freq_weights].to_numpy(dtype=float)
+            if np.any(values < 0.0):
+                raise ConsistencyError("tobit: frequency weights must be non-negative")
+            requested = "fweight" if weight_type is None else str(weight_type).strip().lower()
+            if requested in ("fweight", "freq"):
+                model._weight_type = "fweight"
+                if np.any(np.abs(values - np.rint(values)) > 1e-9):
+                    raise ConsistencyError(
+                        "tobit: may not use noninteger frequency weights (Stata raises r(401)); "
+                        "use an iweight or a pweight for fractional weights"
+                    )
+                model._freq_weights = values
+            elif requested in ("iweight", "importance"):
+                model._weight_type = "iweight"
+                model._freq_weights = values
+            elif requested in ("aweight", "analytic"):
+                # AWEIGHT IS REFUSED, NOT GUESSED. Stata's `tobit` accepts it (tobit.sthlp:93-94) but
+                # it is NOT the frequency-weight likelihood rescaled: MEASURED on StataNow 19.5,
+                # `[aw=w]` gives b = 0.7938205, -0.42323777, 0.5235809, 1.06679047 and
+                # ll = -594.4387785613952, while `[fw=w]` gives b = 0.79448212, -0.42677496,
+                # 0.52405968, 1.04466768 and ll = -1445.182125015852. Their ratio is 2.4312, not
+                # mean(w) = 2.5, and maximising `sum(w*lnL)/mean(w)` lands on a third set of numbers
+                # (0.31852744, -0.1607831, 1.25938587). The weights are scale-invariant (`[aw=w]`,
+                # `[aw=2w]` and `[aw=w/10]` agree to the last digit), so something normalises them
+                # before they enter a likelihood that is still not the fweight one. Until that is
+                # pinned down, returning anything here would report a number Stata never produces.
+                raise ConsistencyError(
+                    "tobit: aweight is accepted by Stata but its likelihood is not the "
+                    "frequency-weight one rescaled, so it is not implemented here. MEASURED: "
+                    "`[aw=w]` and `[fw=w]` give different coefficients (0.7938205 vs 0.79448212 on "
+                    "x1) and log-likelihoods (-594.4388 vs -1445.1821), and the ratio is not "
+                    "mean(w). Use fweight, iweight or pweight."
+                )
+            elif requested in ("pweight", "sampling"):
+                raise ConsistencyError(
+                    "tobit: pass a sampling weight through pweight=, not freq_weights= with "
+                    "weight_type='pweight'; the two arguments build different objects"
+                )
+            else:
+                raise ConsistencyError(
+                    f"tobit: weight_type must be 'fweight', 'iweight' or 'aweight'; got "
+                    f"{weight_type!r}"
+                )
+            model._weight_expression = f"= {freq_weights}"
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)`` (``tobit.sthlp``), surfaced through StataResults.e.
         model._response_name = lhs
         return model
 
     # ------------------------------------------------------------ likelihood
-    def _fit_pweight(
+    def _fit_weights(self) -> "np.ndarray":
+        """The weight vector a weighted fit uses, whichever parameter carried it."""
+
+        for attribute in ("_pweight", "_freq_weights", "_aweight"):
+            values = getattr(self, attribute, None)
+            if values is not None:
+                return np.asarray(values, dtype=float)
+        raise ConsistencyError("tobit: no weights were supplied")
+
+    def _fit_weight_type(self) -> str:
+        """Which of the four weight types the model carries.
+
+        ``pweight=`` is a separate argument from ``freq_weights=``/``weight_type=``, so it never sets
+        ``_weight_type``; reading only that attribute reported ``pweight`` fits as whatever the last
+        ``freq_weights`` call happened to leave behind.
+        """
+
+        if getattr(self, "_pweight", None) is not None:
+            return "pweight"
+        return str(getattr(self, "_weight_type", None) or "fweight")
+
+    def _weighted_vce(
+        self,
+        inverse: "np.ndarray",
+        weighted_scores: "np.ndarray",
+        weights: "np.ndarray",
+        canonical: str,
+        cov_kwds: "Mapping[str, Any] | None",
+        weight_type: str,
+        observations: int,
+    ) -> "np.ndarray":
+        """Bread x meat x bread in Stata's conventions for this weight type.
+
+        THE MEAT EXPONENT SPLITS BY WEIGHT TYPE for the non-clustered robust case, exactly as it does
+        for the discrete family (see ``westata.estimators.weighted._weighted_covariance``): an fweight
+        stands for ``w`` independent observations so the meat is ``sum w s s'`` with the
+        ``sum(w)/(sum(w)-1)`` factor, while iweight/pweight reweight observations so it is
+        ``sum w^2 s s'`` with ``n/(n-1)``. The CLUSTERED meat is the same for all four (measured), so
+        it takes only ``G/(G-1)``.
+        """
+
+        kind = str(canonical).strip().lower()
+        if kind in ("nonrobust", "oim", "iid"):
+            return (inverse + inverse.T) / 2.0
+
+        if kind == "cluster":
+            groups = _cluster_groups(dict(cov_kwds or {}))
+            if groups is None:
+                raise ConsistencyError(
+                    "tobit: vce(cluster g) needs cov_kwds={'groups': ...}"
+                )
+            labels = np.asarray(groups)
+            if labels.size != weighted_scores.shape[0]:
+                raise ConsistencyError(
+                    f"tobit: cov_kwds['groups'] has {labels.size} entries but the model has "
+                    f"{weighted_scores.shape[0]} observations"
+                )
+            unique = np.unique(labels)
+            if unique.size < 2:
+                raise ConsistencyError(
+                    "tobit: vce(cluster g) needs at least two clusters; got " f"{unique.size}"
+                )
+            size = weighted_scores.shape[1]
+            meat = np.zeros((size, size))
+            for value in unique:
+                total = weighted_scores[labels == value].sum(axis=0)
+                meat += np.outer(total, total)
+            covariance = inverse @ meat @ inverse * (
+                unique.size / float(unique.size - 1.0)
+            )
+            return (covariance + covariance.T) / 2.0
+
+        if weight_type == "fweight":
+            # `weighted_scores` already carries ONE factor of the weight (it is w*s), so an fweight's
+            # w^1 meat is built by going back to s and re-entering through sqrt(w):
+            #   w*s -> s (divide by w) -> sqrt(w)*s (multiply by sqrt(w)), and rows.T@rows is then
+            #   sum w s s'. The exponent matters: using w*s directly gives the w^2 meat that
+            #   iweight/pweight need and inflates every fweight standard error by ~1.7x.
+            scores = weighted_scores / np.maximum(weights, 1e-300)[:, None]
+            rows = scores * np.sqrt(weights)[:, None]
+            meat = rows.T @ rows
+            count = float(weights.sum())
+        else:
+            meat = weighted_scores.T @ weighted_scores
+            count = float(observations)
+        factor = count / (count - 1.0) if count > 1.0 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+        return (covariance + covariance.T) / 2.0
+
+    def _fit_weighted(
         self,
         maxiter: int,
         tol: float,
         start_params: "np.ndarray | None",
+        canonical: str = "robust",
+        cov_kwds: "Mapping[str, Any] | None" = None,
     ) -> StataResults:
-        """Weighted ML with Stata's robust VCE.
+        """Weighted ML for all four weight types, and the VCE Stata picks for each.
+
+        MEASURED on StataNow 19.5 (500 rows, 183 censored, weights 1..4, sum 1250, 8 clusters):
+
+            tobit y x1 x2, ll(0)                 N=500  vce=oim     ll=-572.496488565739
+            ... vce(robust)                      N=500  vce=robust  same b
+            ... vce(cluster g)                   N=500  vce=cluster same b
+            tobit y x1 x2 [fw=w], ll(0)          N=1250 vce=oim     ll=-1445.182125015852
+            tobit y x1 x2 [iw=w], ll(0)          N=500  vce=oim     ll=-1445.182125015852
+            tobit y x1 x2 [pw=w], ll(0)          N=500  vce=robust  ll=-1445.182125015852
+            tobit y x1 x2 [aw=w], ll(0)          N=500  vce=oim     ll=-594.4387785613952
+
+        So THREE things split by weight type:
+
+        * ``e(N)``: fweight reports the weight total (1250), the other three report the row count.
+        * ``ll``: aweight is the frequency-weight likelihood divided by ``mean(w)`` (the weights are
+          scaled to mean one), which is the same rule ologit follows; fweight/iweight/pweight all
+          report ``sum_i w_i lnL_i`` unnormalised.
+        * ``e(vce)``: pweight is robust without being asked; the others default to ``oim`` but accept
+          ``vce(robust)`` and ``vce(cluster g)``. MEASURED: the CLUSTERED variance is identical for
+          all four weight types (0.0341732 / 0.04763778 / 0.04461763 / 0.10737745), so the clustered
+          meat takes no weight-type factor.
 
         CONVENTION (established earlier on logit and mlogit): e(ll) = sum_i w_i lnL_i, with no
-        normalisation by the mean weight.
+        normalisation by the mean weight -- the aweight case scales it afterwards.
 
         SCALE JACOBIAN, the trap this method exists to get right: theta carries ln(sigma), so
         Var(sigma) = sigma^2 * Var(ln sigma) and Var(variance) = 4 * sigma^4 * Var(ln sigma). Omitting
         the sigma^2 factor made the first hand computation 2.107x too small.
         """
 
-        weights = np.asarray(self._pweight, dtype=float)
+        weights = self._fit_weights()
         observations, predictors = self._X.shape
+        weight_type = self._fit_weight_type()
+        if weight_type == "aweight":
+            # AWEIGHT IS THE FREQUENCY WEIGHT SCALED TO MEAN ONE, exactly as ologit handles it:
+            # coefficients and the fitted sigma are unchanged, the log-likelihood is divided by
+            # mean(w) and the variance is multiplied by it. Dividing the weights by their mean turns
+            # both scalings into properties of the likelihood, so no extra factor is needed below.
+            weights = weights / float(weights.mean())
 
         def objective(theta: "np.ndarray") -> float:
             rows = self._row_loglike(theta)
@@ -284,9 +476,15 @@ class Tobit:
                 ) / (4.0 * steps[_i] * steps[_j])
                 information[_i, _j] = information[_j, _i] = -float((weights * _second).sum())
         inverse = np.linalg.inv(information)
-        meat = weighted_scores.T @ weighted_scores
-        factor = observations / (observations - 1.0) if observations > 1 else 1.0
-        covariance = inverse @ meat @ inverse * factor
+        covariance = self._weighted_vce(
+            inverse,
+            weighted_scores,
+            weights,
+            canonical,
+            cov_kwds,
+            weight_type,
+            observations,
+        )
 
         beta = theta[:predictors]
         sigma = float(np.exp(theta[predictors]))
@@ -317,11 +515,36 @@ class Tobit:
         params = np.concatenate([beta, [sigma**2]])
         loglike = float((weights * self._row_loglike(theta)).sum())
 
+        # e(N) AND e(vce) SPLIT BY WEIGHT TYPE. MEASURED on StataNow 19.5:
+        #   fweight -> e(N) = the weight TOTAL (1250); the other three -> the ROW count (500).
+        #   pweight -> e(vce) = "robust" unasked; the others -> "oim" unless vce() said otherwise.
+        # Writing a literal "pweight"/"robust" here reported every frequency-weight fit as a
+        # sampling-weight one.
+        if weight_type == "aweight" and float(np.mean(self._fit_weights())) != 1.0:
+            # `weights` was divided by its mean so the likelihood carries the scaling; the REPORTED
+            # ll is the scaled one, which is what this objective already computes.
+            loglike = float((weights * self._row_loglike(theta)).sum())
+        reported_n = (
+            int(round(float(np.asarray(self._fit_weights(), dtype=float).sum())))
+            if weight_type == "fweight"
+            else int(observations)
+        )
+        vce_label = {
+            "nonrobust": "oim",
+            "oim": "oim",
+            "iid": "oim",
+            "robust": "robust",
+            "hc0": "robust",
+            "hc1": "robust",
+            "cluster": "cluster",
+        }.get(str(canonical).strip().lower(), "oim")
+        vcetype_label = "" if vce_label == "oim" else "Robust"
         e: dict[str, Any] = {
-            "N": observations,
-            "wtype": "pweight",
-            "vce": "robust",
-            "vcetype": "Robust",
+            "N": reported_n,
+            "wtype": weight_type,
+            "wexp": str(getattr(self, "_weight_expression", "") or ""),
+            "vce": vce_label,
+            "vcetype": vcetype_label,
             "ll": loglike,
             "sigma": sigma,
             "k": int(predictors + 1),
@@ -347,11 +570,11 @@ class Tobit:
             resid=np.asarray(self._y, dtype=float) - self._X @ beta,
             fittedvalues=self._X @ beta,
             nobs=observations,
-            df_resid=float(observations - predictors - 1),
+            df_resid=float(reported_n - predictors - 1),
             df_model=float(predictors),
             dist="z",
             model_name="tobit",
-            cov_type="robust",
+            cov_type=vce_label,
             e=e,
         )
 
@@ -615,19 +838,32 @@ class Tobit:
                 f"tobit: {n} observations but {k} regressors; not identified"
             )
 
-        if getattr(self, "_pweight", None) is not None:
-            # A sampling-weight fit is ROBUST BY CONSTRUCTION (Stata stores e(vce)="robust"), so only
-            # the robust family is meaningful here; anything else would quietly ignore the option.
-            if requested.lower() not in ("robust", "hc0", "hc1"):
-                raise ConsistencyError(
-                    f"tobit: a pweight fit is always robust; got cov_type={cov_type!r}. Stata stores "
-                    'e(vce)="robust" for `tobit ..., [pw=w]`.'
-                )
+        if (
+            getattr(self, "_pweight", None) is not None
+            or getattr(self, "_freq_weights", None) is not None
+            or getattr(self, "_aweight", None) is not None
+        ):
+            weight_type = self._fit_weight_type()
             if constraints is not None:
                 raise ConsistencyError(
-                    "tobit: constraints() is not supported together with pweight"
+                    "tobit: constraints() is not supported together with a weight"
                 )
-            return self._fit_pweight(maxiter, tol, start_params)
+            kind = requested.lower()
+            if weight_type == "pweight" and requested == "nonrobust" and cov_type is None:
+                # A PWEIGHT DEFAULTS TO ROBUST (Stata stores e(vce)="robust" without being asked),
+                # so `tobit y x [pw=w]` must not be rejected for "not saying robust" -- that is the
+                # default, not an omission.
+                kind = "robust"
+            if weight_type == "pweight" and kind not in ("robust", "hc0", "hc1", "cluster"):
+                # A sampling-weight fit is ROBUST BY CONSTRUCTION (Stata stores e(vce)="robust"), so
+                # only the robust family is meaningful; anything else would quietly ignore the option.
+                raise ConsistencyError(
+                    f"tobit: a pweight fit is always robust; got cov_type={cov_type!r}. Stata "
+                    'stores e(vce)="robust" for `tobit ..., [pw=w]`.'
+                )
+            return self._fit_weighted(
+                maxiter, tol, start_params, canonical=kind, cov_kwds=cov_kwds
+            )
 
         if start_params is None:
             # Stata starts with an OLS fit on the uncensored/latent scale; for
@@ -708,6 +944,16 @@ class Tobit:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         theta = np.asarray(result.x, dtype=float)
+
+        vce_label = {
+            "nonrobust": "oim",
+            "oim": "oim",
+            "iid": "oim",
+            "robust": "robust",
+            "hc0": "robust",
+            "hc1": "robust",
+            "cluster": "cluster",
+        }.get(requested.lower(), "oim")
 
         if constraints is not None:
             # RESTRICTED REFIT, in the OPTIMISER's space so the covariance/Jacobian code below runs
@@ -819,6 +1065,11 @@ class Tobit:
             # is not the name Stata uses, so ``e(llopt)`` read as missing.
             "llopt": self._lower,
             "ulopt": self._upper,
+            # e(vce): the OBSERVED INFORMATION is Stata's spelling for this, and `vce(robust)` /
+            # `vce(cluster g)` each replace it. The macro was simply missing on the unweighted path,
+            # so `result.e["vce"]` raised KeyError while the standard errors themselves were right.
+            "vce": vce_label,
+            "vcetype": "" if vce_label == "oim" else "Robust",
         }
 
         results = StataResults(

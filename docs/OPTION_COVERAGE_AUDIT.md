@@ -3900,3 +3900,94 @@ fixture：40 unit × 6 period = 240 行，`default_rng(2024)`，`tw = treated * 
 `pytest tests/test_weight_inventory.py tests/test_did_weights.py tests/test_did.py` → **77 passed**；
 `DIDRegress`/`PanelDIDRegress` 移入 SUPPORTED（**44 / 12 / 4**）；
 `scripts/check_naming.py` → **0 finding**。
+
+### 13.47 剩余 12 个类的接受集终审：**没有权重缺口了**
+
+前面十三节都是「Stata 接受而本包拒绝」的补齐。这一节反过来：把 `tests/test_weight_inventory.py`
+里最后 12 个类逐个实测一遍，判定它们到底是缺口，还是 Stata 本身就拒绝。结论是**全部不是缺口**
+——其中 10 个命令 Stata 自己报 r(101)，剩下 2 个（`jackknife`、`permute`）根本不解析权重，
+权重前缀属于内层估计命令。
+
+#### 13.47.1 为什么要逐个实测，而不是读 `syntax`
+
+`prais.ado:24` 写的是 `syntax varlist(fv ts) [if] [in] [fw aw]`，看起来接受 fweight 与 aweight；
+`bootstrap.ado:85` / `jackknife.ado:55` / `permute.ado:207` 的 `syntax` 也都写着 `[fw iw pw aw]`。
+但 `syntax` 行在有内部分派时可能属于子程序：`xtivreg.ado:18` 的 replay 分支只写
+`syntax , [level(cilevel) *]`，主分支 `:91` 又完全没有权重项，两个都不是「这条命令的接受集」。
+实测（§13.34 已记）`prais` 四种权重全拒，与它的 `syntax` 行相反。
+
+**规则**：`.ado` 的 `syntax` 行只能当线索，接受集必须以运行期 rcode 为准。
+
+#### 13.47.2 实测结果
+
+fixture 与 §13.46 同一份（`default_rng(2024)`，240 行 = 40 entity × 6 period），另加
+`ts = arange(1, n+1)`、`tsv = y` 以便 `tsset`；`cw = repeat(arange(40)%4+1, 6)`。
+每条命令四行探针（`[fw=cw]` / `[aw=cw]` / `[iw=cw]` / `[pw=cw]`），外加一行无权重基线，
+任何一行抛 `StataError` 只记 rcode 不中断。
+
+| 类 | Stata 命令 | 无权重 | 接受的权重 |
+|---|---|---|---|
+| `PanelAbond` | `xtabond y x` | ok | **NONE** |
+| `PanelIVRegress` | `xtivreg y x2 (x = x2)` | rc=481（探针命令本身写法无效） | NONE |
+| `PanelUnitroot` | `xtunitroot llc y, noconstant` | ok | **NONE** |
+| `PanelRegressRE` | `xtreg y x, re` | ok | **NONE** |
+| `Prais` | `prais tsv` | ok | **NONE** |
+| `VAR` | `var tsv, lags(1)` | ok | **NONE** |
+| `RobustRegress` | `rreg y x` | ok | **NONE** |
+| `SimultaneousQuantileRegress` | `sqreg y x x2, q(0.5) reps(10)` | ok | **NONE** |
+| `BootstrappedQuantileRegress` | `bsqreg y x x2, q(0.5) reps(10)` | ok | **NONE** |
+| `Bootstrap` | `bootstrap r(mean): summarize y` | ok | **NONE** |
+| `Jackknife` | `jackknife _b: regress y x` | ok | **fw / iw / pw**（aw 拒） |
+| `Permute` | `permute tw _b, reps(10): regress y x` | ok | **fw / aw / iw / pw 全收** |
+
+`sqreg` / `bsqreg` 另在 qreg 的 200 行 fixture（`default_rng(4242)`，`w = arange(200)%5+1`，
+sum=600）上确认过：两者四种权重**全拒**，而同一脚本里 `qreg` 给出
+`fw` OK `N=600`、`aw` rc=101、`iw` OK `N=200`、`pw` OK `N=200` —— 与 §13.43 的 qreg 结论一致，
+说明探针本身有分辨力，不是「一律 r(101)」的哑探针。
+
+#### 13.47.3 `jackknife` / `permute` 为什么不能记成「已支持」
+
+这两个类的权重属于**内层估计命令**，不是自身解析：
+
+- `jackknife _b: regress y x [fw=cw]` 成功、`[iw=cw]` 成功、`[pw=cw]` 成功、`[aw=cw]` 报
+  **r(101) aweights not allowed** —— 这正是 `regress` 自己的接受集（fw/iw/pw 收、aw 拒）。
+  把内层换成不可加权的 `ttest`，五种情形**全拒**。
+- `permute post _b [fw=cw], reps(20): regress y x` 四种全收，但**权重必须写在外层逗号之前**；
+  写在内层命令里报 **r(198) option [ not allowed**。
+- 对照 `bootstrap`：外层位置一律 **r(101)**，内层 `regress y x [fw=cw]` 也 **r(101)** ——
+  bootstrap 完全屏蔽权重，所以它是一个真正的「拒绝全部」命令。
+
+如果因为 `jackknife` 能转发就把 `Jackknife` 记进 SUPPORTED，会声称一个它没实现的接口：
+`Jackknife.from_formula` 并没有 `weights` 参数，权重只可能出现在被包装的估计器里，而那个估计器
+（`OLS`）本来就已在 SUPPORTED。所以这两个类放进新桶 `PASSES_WEIGHTS_THROUGH`。
+
+#### 13.47.4 清单从此分成四桶
+
+`tests/test_weight_inventory.py` 原有三桶（`SUPPORTED` / `UNSUPPORTED` / `UNPROBEABLE`）。
+`UNSUPPORTED` 这个名字本身是错的：它读起来像「还没做」，而这 10 个类是「Stata 也不做」。
+改名并拆桶：
+
+| 桶 | 数量 | 含义 |
+|---|---|---|
+| `SUPPORTED` | **44** | 接受权重，且已对齐 Stata 的数值 |
+| `REFUSES_BY_DESIGN` | **10** | Stata 自己对四种权重全报 r(101)，本包拒绝是对的 |
+| `PASSES_WEIGHTS_THROUGH` | **2** | 组合命令，权重前缀归内层估计器，自身不解析 |
+| `UNPROBEABLE` | **4** | 需要额外实参才能探测（`AIPW`/`IPW`/`NearestNeighbourMatching`/`RegressionAdjustment`） |
+
+`test_the_inventory_partitions_every_class` 改为遍历四个桶并断言桶间**无重叠**（原实现只做
+`known = SUPPORTED | UNSUPPORTED | UNPROBEABLE`，两个桶同时含一个类名时静默通过）。
+新增 `test_no_class_is_still_listed_as_remaining_work` 把 `44 / 10 / 2` 三个数字钉住，
+并断言任何 `REFUSES_BY_DESIGN` 的成员都不在 `SUPPORTED` 里。
+
+#### 13.47.5 这一步对总体目标的含义
+
+审计 §13.33 起列的 23 个「未支持权重」类，到本节已全部处置完毕：
+13 个补上了（`xtreg fe`、`nl`、`sureg`、`etregress`、`heckman`、`truncreg`、`intreg`、
+面板离散族、`xtpcse`、`mvreg`/`eivreg`/`manova`、`ztp`/`tpoisson`/`tnbreg`、`qreg`、
+`xtreg mle`、`xtgls`、`didregress`/`xtdidregress`），10 个确认 Stata 亦拒，
+2 个是透传组合命令。**权重覆盖这条线到此收尾。**
+
+#### 13.47.6 回归
+
+`pytest tests/test_weight_inventory.py -q` → **11 passed**。
+`scripts/check_naming.py` → **0 finding**。

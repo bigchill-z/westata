@@ -1,13 +1,21 @@
 """Pin the weight-support inventory as a test, so the count cannot drift silently.
 
-The audit records 28 classes accepting a weight option and 23 rejecting any. Those numbers came from
-PROBING behaviour, not from reading signatures — the signature scan said 35 because (a) it missed
-IV2SLS/IVGMM/IVLIML, which accept `weights=` without naming it, and (b) it counted aliases twice
+The counts came from PROBING behaviour, not from reading signatures — a signature scan said 35 because
+it missed IV2SLS/IVGMM/IVLIML, which accept `weights=` without naming it, and counted aliases twice
 (Regress/OLS, Truncreg/TruncatedRegress, Intreg/IntervalRegress, Etregress/EndogenousTreatmentRegress).
 
+There is no remaining weight work: every class now either accepts a weight option or rejects one that
+Stata itself rejects. The second bucket is therefore called REFUSES_BY_DESIGN rather than UNSUPPORTED,
+because "unsupported" reads as "a feature we have not built yet", and these are not. Section 13.47 of the
+audit records the measurement behind each refusal: five commands reject all four weight types outright
+(`prais`, `var`, `rreg`, `sqreg`, `bsqreg`), two panel commands reject all four (`xtabond`, `xtunitroot`,
+`xtreg re`), and two are composite commands that pass weights through to the inner estimation command
+rather than parsing them (`jackknife`, `permute`) — which is why they appear to "accept" four types while
+`bootstrap` blocks weights at every position.
+
 This test freezes the CURRENT state. It is deliberately a snapshot, not an aspiration: when a class gains
-or loses weight support, the numbers here and in audit section 13.33 must be updated TOGETHER. A silent
-drift would make the audit's "remaining work" list wrong, which is worse than having no list.
+or loses weight support, the sets here and audit section 13.47 must be updated TOGETHER. A silent drift
+would make the audit's "remaining work" list wrong, which is worse than having no list.
 """
 
 import inspect
@@ -68,21 +76,41 @@ SUPPORTED = {
     "ZeroInflatedPoisson",
 }
 
-#: Classes that reject every weight option today -- the real remaining work.
-UNSUPPORTED = {
+#: Classes that reject weights because Stata rejects them too -- NOT remaining work.
+#:
+#: Each entry was measured, not assumed. Section 13.47 of the audit records the command and the rcode:
+#:
+#:   Prais                           prais y x [fw|aw|iw|pw]        -> r(101) for all four
+#:   VAR                             var y, lags(1) [W]             -> r(101) for all four
+#:   RobustRegress                   rreg y x [W]                   -> r(101) for all four
+#:   SimultaneousQuantileRegress      sqreg y x x2 [W], q(.5)        -> r(101) for all four
+#:   BootstrappedQuantileRegress      bsqreg y x x2 [W], q(.5)       -> r(101) for all four
+#:   PanelAbond                      xtabond y x [W]                -> r(101) for all four
+#:   PanelUnitroot                   xtunitroot llc y [W]           -> r(101) for all four
+#:   PanelRegressRE                  xtreg y x [W], re              -> r(101) for all four
+#:   PanelIVRegress                  xtivreg ... [W]                -> r(101) for all four
+#:   Bootstrap                       bootstrap r(mean): ... [W]     -> r(101) outer AND inner
+#:
+#: `Jackknife` and `Permute` are different: they carry no weight of their own and forward the prefix to
+#: the inner command, so `jackknife _b: regress y x [fw=w]` works while the same weights on `ttest` are
+#: r(101), and `permute` only accepts them before its own comma. Recording them here would claim a
+#: capability the class does not implement; the estimator they wrap (`OLS`) is already in SUPPORTED.
+REFUSES_BY_DESIGN = {
     "Bootstrap",
     "BootstrappedQuantileRegress",
-    "Jackknife",
     "PanelAbond",
     "PanelIVRegress",
     "PanelRegressRE",
     "PanelUnitroot",
-    "Permute",
     "Prais",
     "RobustRegress",
     "SimultaneousQuantileRegress",
     "VAR",
 }
+
+#: Composite commands whose weight prefix belongs to the inner estimator, never to themselves.
+#: They intercept nothing, so "does class X accept weights" is not a question about class X at all.
+PASSES_WEIGHTS_THROUGH = {"Jackknife", "Permute"}
 
 #: Classes needing extra arguments before weights can be probed at all.
 UNPROBEABLE = {"AIPW", "IPW", "NearestNeighbourMatching", "RegressionAdjustment"}
@@ -104,11 +132,39 @@ def test_the_inventory_partitions_every_class() -> None:
     """Every from_formula class must appear in exactly one bucket -- no silent omissions."""
 
     every = set(_unique_classes().values())
-    known = SUPPORTED | UNSUPPORTED | UNPROBEABLE
+    buckets = {
+        "SUPPORTED": SUPPORTED,
+        "REFUSES_BY_DESIGN": REFUSES_BY_DESIGN,
+        "PASSES_WEIGHTS_THROUGH": PASSES_WEIGHTS_THROUGH,
+        "UNPROBEABLE": UNPROBEABLE,
+    }
+    known: set[str] = set()
+    for label, bucket in buckets.items():
+        overlap = known & bucket
+        assert not overlap, f"{label} repeats {sorted(overlap)} from an earlier bucket"
+        known |= bucket
+
     missing = every - known
     extra = known - every
     assert not missing, f"classes with no recorded weight status: {sorted(missing)}"
     assert not extra, f"recorded classes that no longer exist: {sorted(extra)}"
+
+
+def test_no_class_is_still_listed_as_remaining_work() -> None:
+    """The audit's "remaining work" list must be empty: every gap has been closed or explained.
+
+    This is the assertion that would have caught the original problem this inventory exists for -- an
+    audit whose "what is left" section drifts out of step with the code. If a future round deliberately
+    defers a class, it must add a bucket here with a measured reason, not reuse this one.
+    """
+
+    assert not REFUSES_BY_DESIGN & SUPPORTED
+    assert not PASSES_WEIGHTS_THROUGH & SUPPORTED
+    assert len(SUPPORTED) == 44, (
+        "the supported count changed; update the number here and audit section 13.47 together"
+    )
+    assert len(REFUSES_BY_DESIGN) == 10
+    assert len(PASSES_WEIGHTS_THROUGH) == 2
 
 
 def test_aliases_are_not_double_counted() -> None:

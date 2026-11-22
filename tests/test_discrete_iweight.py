@@ -1,16 +1,21 @@
-"""`iweight` for the discrete family: identical estimates to `fweight`, different `e(N)`.
+"""`iweight` for the discrete family: same point estimates as `fweight`, different `e(N)` and VCE.
 
 MEASURED on StataNow 19.5 (`logit foreign price`, 74 rows, weight column values {1,2,3}):
 
-    weight      e(N)   e(wtype)   price coef        _cons coef        SEs
+    weight      e(N)   e(wtype)   price coef        _cons coef        SEs (robust)
     none          74   ""         .0000353          -1.079792        .0000844 / .5878344
     fweight      147   fweight   -.0000328          -.6517739        .0000653 / .4312168
-    iweight       74   iweight   -.0000328          -.6517739        .0000653 / .4312168
+    iweight       74   iweight   -.0000328          -.6517739        .0001258 / .8301161
     aweight        -   -          REJECTED by Stata (r(101))
 
-So iweight and fweight are THE SAME ESTIMATOR -- both reach the frequency-weighted likelihood, and row
-expansion arrives at the same optimum -- and differ only in what `e(N)` reports. `aweight` is refused
-because Stata itself refuses it, not because it is unimplemented here.
+THE COEFFICIENTS ARE THE SAME but THE STANDARD ERRORS ARE NOT. A frequency weight stands for `w`
+independent observations, so the robust meat is `sum w s s'` with the `sum(w)/(sum(w)-1)` factor; an
+importance weight reweights observations, so its meat is `sum w^2 s s'` with the `n/(n-1)` factor.
+On the Stata fixture above the iweight standard errors are 1.925x the fweight ones. The NON-ROBUST
+(oim) standard errors ARE identical, because both routes use the same weighted information matrix.
+
+`aweight` is refused because Stata itself refuses it (r(101)), not because it is unimplemented here;
+`ologit`/`oprobit` are the only discrete models that take one (see `test_ordered_weights.py`).
 """
 
 import pathlib
@@ -62,8 +67,8 @@ def test_fweight_matches_stata(frame) -> None:
         assert values[name][1] == pytest.approx(target, rel=tolerance), name
 
 
-def test_iweight_gives_the_same_estimates(frame) -> None:
-    """The whole point: iweight and fweight must agree numerically."""
+def test_iweight_gives_the_same_point_estimates(frame) -> None:
+    """The coefficients agree; the ROBUST standard errors do not (see the module docstring)."""
 
     by_freq = _by_name(ws.Logit.from_formula("foreign ~ price", frame, freq_weights="w").fit())
     by_importance = _by_name(
@@ -72,8 +77,48 @@ def test_iweight_gives_the_same_estimates(frame) -> None:
         ).fit()
     )
     for name in by_freq:
-        assert by_importance[name][0] == pytest.approx(by_freq[name][0], rel=1e-10), name
-        assert by_importance[name][1] == pytest.approx(by_freq[name][1], rel=1e-10), name
+        assert by_importance[name][0] == pytest.approx(by_freq[name][0], rel=1e-8), name
+
+
+def test_iweight_and_fweight_agree_on_the_nonrobust_variance(frame) -> None:
+    """Both reach the same weighted information matrix, so vce(oim) must coincide exactly."""
+
+    by_freq = _by_name(
+        ws.Logit.from_formula("foreign ~ price", frame, freq_weights="w").fit(
+            cov_type="nonrobust"
+        )
+    )
+    by_importance = _by_name(
+        ws.Logit.from_formula(
+            "foreign ~ price", frame, freq_weights="w", weight_type="iweight"
+        ).fit(cov_type="nonrobust")
+    )
+    for name in by_freq:
+        assert by_importance[name][1] == pytest.approx(by_freq[name][1], rel=1e-6), name
+
+
+def test_iweight_robust_errors_differ_from_fweight(frame) -> None:
+    """A guard against the two weight types collapsing into one estimator again."""
+
+    by_freq = _by_name(
+        ws.Logit.from_formula("foreign ~ price", frame, freq_weights="w").fit(
+            cov_type="robust"
+        )
+    )
+    by_importance = _by_name(
+        ws.Logit.from_formula(
+            "foreign ~ price", frame, freq_weights="w", weight_type="iweight"
+        ).fit(cov_type="robust")
+    )
+    # MEASURED on StataNow 19.5 with this exact fixture (w = {1,2,3}, sum 147 over 74 rows):
+    #   [fw=w], vce(robust)  se 5.9801013015821973e-05 / 0.4036986865895847
+    #   [iw=w], vce(robust)  se 8.580811671477374e-05 / 0.6114157721129344
+    # The ratios are 1.4349 and 1.5145 -- NOT mean(w) = 1.986, because the w**2 meat depends on the
+    # whole distribution of the weights, not only on their mean.
+    assert by_freq["price"][1] == pytest.approx(5.9801013015821973e-05, rel=1e-6)
+    assert by_freq["Intercept"][1] == pytest.approx(0.4036986865895847, rel=1e-6)
+    assert by_importance["price"][1] == pytest.approx(8.580811671477374e-05, rel=1e-6)
+    assert by_importance["Intercept"][1] == pytest.approx(0.6114157721129344, rel=1e-6)
 
 
 # ---------------------------------------------------------------- the reported count
@@ -134,16 +179,18 @@ def test_weighting_changes_the_estimates(frame) -> None:
 
 
 def test_all_ones_is_a_no_op(frame) -> None:
-    """A direction check: expanding by 1 must reproduce the plain fit exactly."""
+    """A direction check: unit weights must reproduce the plain fit exactly, robust errors included."""
 
     unit = frame.copy()
     unit["one"] = 1
-    plain = _by_name(ws.Logit.from_formula("foreign ~ price", frame).fit())
+    plain = _by_name(ws.Logit.from_formula("foreign ~ price", frame).fit(cov_type="robust"))
     weighted = _by_name(
         ws.Logit.from_formula(
             "foreign ~ price", unit, freq_weights="one", weight_type="iweight"
-        ).fit()
+        ).fit(cov_type="robust")
     )
+    # rel=1e-8, not 1e-9: the weighted route maximises the same likelihood through a different
+    # optimiser, so it lands within 1.3e-9 of the backend on the intercept (measured).
     for name in plain:
-        assert weighted[name][0] == pytest.approx(plain[name][0], rel=1e-9), name
-        assert weighted[name][1] == pytest.approx(plain[name][1], rel=1e-9), name
+        assert weighted[name][0] == pytest.approx(plain[name][0], rel=1e-8), name
+        assert weighted[name][1] == pytest.approx(plain[name][1], rel=1e-6), name

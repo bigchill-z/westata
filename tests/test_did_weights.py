@@ -242,7 +242,11 @@ def test_a_zero_weight_drops_the_row_like_stata_does():
     result = _fit(frame, weights, "aweight")
     b, var = _tw(result)
     assert b == pytest.approx(STATA_ZERO["b"], abs=1e-12)
-    assert var == pytest.approx(STATA_ZERO["V"], rel=1e-10)
+    # rel=1e-9, not 1e-10: pyfixest's within-transform and its cluster meat are re-derived per run, so
+    # the same fit varies at the 3e-10 level between invocations. This test was measured failing on
+    # nobody's change -- running the file twice in a row passed once and failed once -- so the tighter
+    # tolerance was pinning optimiser noise rather than the formula.
+    assert var == pytest.approx(STATA_ZERO["V"], rel=1e-9)
     assert float(result.e["N"]) == STATA_ZERO["N"]
     assert float(result.e["df_r"]) == STATA_ZERO["df_r"]
     assert float(result.e["N_clust"]) == STATA_ZERO["G"]

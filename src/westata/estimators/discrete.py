@@ -179,6 +179,25 @@ def _offset_macro(estimator: Any) -> dict[str, Any]:
     return {"offset": name}
 
 
+def _weight_macros(estimator: Any) -> dict[str, Any]:
+    """Stata's ``e(wtype)``/``e(wexp)`` pair, or ``{}`` when nothing was weighted.
+
+    ABSENT, not empty. MEASURED on StataNow 19.5: `logit y x` posts NEITHER macro, while
+    `logit y x [fw=w]` posts e(wtype)="fweight" and e(wexp)="= w" (the same for iweight/pweight).
+    Publishing ``""`` instead makes ``"wtype" in result.e`` answer True for an unweighted fit.
+
+    Takes the ESTIMATOR: both values are recorded on the westata model in ``from_formula``.
+    """
+
+    weight_type = getattr(estimator, "_weight_type", None)
+    expression = getattr(estimator, "_weight_expression", "")
+    if weight_type:
+        return {"wtype": weight_type, "wexp": expression}
+    if getattr(estimator, "_pweight", None) is not None:
+        return {"wtype": "pweight", "wexp": expression}
+    return {}
+
+
 def _resolve_offset_like(
     value: Any, data: Any, kept_index: Any, label: str
 ) -> "np.ndarray | None":
@@ -749,6 +768,10 @@ class _DiscreteBase:
     #: Whether ``freq_weights`` is implemented. False unless a subclass opts in, so an unsupported model
     #: refuses a weighted call instead of quietly fitting unweighted.
     _supports_freq_weights = False
+    #: Whether Stata accepts ``aweight`` for this command. False for the whole family except
+    #: ologit/oprobit: MEASURED on StataNow 19.5, `logit y x [aw=w]` raises r(101) while
+    #: `ologit y x [aw=w]` fits (e(wtype) = "aweight").
+    _accepts_aweight = False
 
     def __init__(
         self,
@@ -918,19 +941,46 @@ class _DiscreteBase:
         # the arithmetic and only the reported N differs.
         model._weight_type = None
         model._unexpanded_nobs = None
+        model._aweight = None
         if weights is not None:
             requested = "fweight" if weight_type is None else str(weight_type).strip().lower()
-            if requested not in ("fweight", "freq", "iweight", "importance"):
+            if requested in ("aweight", "analytic"):
+                # ologit/oprobit are the ONLY discrete models here that take an aweight; MEASURED
+                # on StataNow 19.5, `ologit y x [aw=w]` succeeds (N = 300, e(wtype) = "aweight")
+                # while `logit y x [aw=w]` raises r(101). See `_accepts_aweight`.
+                if not cls._accepts_aweight:
+                    raise ConsistencyError(
+                        f"{cls._stata_command}: Stata rejects aweight here (r(101) 'aweights not "
+                        "allowed'), so it is not offered."
+                    )
+                # AWEIGHT = FREQUENCY WEIGHT SCALED TO MEAN ONE. MEASURED (300 rows, w summing to
+                # 900 so mean(w) = 3): the coefficients are identical to `[fw=w]`, the
+                # log-likelihood is ll_fw / mean(w) to the last bit (-837.1967048337597 / 3 =
+                # -279.0655682779199), and e(V) is V_fw * mean(w) (ratio exactly 3.0 on every
+                # diagonal entry) -- while e(N) stays at the ROW count, 300, not the weight total.
+                # So the scaled weights multiply the likelihood and e(N) is not touched.
+                total = float(np.sum(weights))
+                if total <= 0.0:
+                    raise ConsistencyError(
+                        f"{cls._stata_command}: aweights sum to zero, so the mean-one scaling "
+                        "Stata applies cannot be formed"
+                    )
+                model._aweight = np.asarray(weights, dtype=float) * (
+                    float(weights.size) / total
+                )
+                model._weight_type = "aweight"
+                model._unexpanded_nobs = int(np.asarray(y).size)
+            elif requested in ("iweight", "importance"):
+                model._weight_type = "iweight"
+                model._unexpanded_nobs = int(np.asarray(y).size)
+            elif requested in ("fweight", "freq"):
+                model._weight_type = "fweight"
+            else:
                 raise ConsistencyError(
                     f"{cls._stata_command}: weight_type must be 'fweight' or 'iweight'; got "
                     f"{weight_type!r}. Stata REJECTS aweight for this command (r(101)), so it is "
                     "not offered."
                 )
-            if requested in ("iweight", "importance"):
-                model._weight_type = "iweight"
-                model._unexpanded_nobs = int(np.asarray(y).size)
-            else:
-                model._weight_type = "fweight"
         # PWEIGHT: sampling weights. MEASURED semantics -- the sample size stays at the rows supplied
         # and the weights enter the LIKELIHOOD, unlike fweight which replicates rows.
         model._pweight = None
@@ -956,6 +1006,15 @@ class _DiscreteBase:
                     f"{cls._stata_command}: pweight values must be strictly positive"
                 )
             model._pweight = values
+        # ``e(wexp)`` is the weight EXPRESSION Stata echoes back, column name and all.
+        # MEASURED on StataNow 19.5 (`logit y x [fw=w]` / `[iw=w]` / `[pw=w]`): e(wexp) = "= w" for
+        # every one of them, and the macro is ABSENT when nothing was weighted. Recorded here
+        # because `_stata_scalars` cannot look at a local and the name is only known at this point.
+        model._weight_expression = ""
+        if weights is not None:
+            model._weight_expression = f"= {freq_weights}"
+        elif model._pweight is not None:
+            model._weight_expression = f"= {pweight}"
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,
@@ -993,16 +1052,61 @@ class _DiscreteBase:
 
         if self._freq_weights is None:
             return factory(self._y, self._X, **extra)
-        counts = np.rint(self._freq_weights).astype(int)
-        if np.any(counts < 0):
-            raise ConsistencyError(
-                f"{self._stata_command}: frequency weights must be non-negative"
-            )
-        rows = np.repeat(np.arange(self._y.size), counts)
+        rows = self._order_rows()
         # The per-row vectors MUST be repeated too; leaving them full length would pair the wrong
         # exposure with each expanded observation.
         repeated = {key: value[rows] for key, value in extra.items()}
         return factory(self._y[rows], self._X[rows], **repeated)
+
+    def _order_rows(self) -> np.ndarray | None:
+        """Row indices for a frequency-weighted fit, or ``None`` when unweighted.
+
+        Stata's ``fweight``/``iweight`` mean "this observation counts that many times", so the
+        faithful reproduction is row expansion. One helper for both the backend model and the
+        analytic derivatives: an estimator that expanded the model but scored the ORIGINAL rows
+        would silently mix a weighted fit with an unweighted likelihood.
+        """
+
+        if getattr(self, "_freq_weights", None) is None:
+            return None
+        values = np.asarray(self._freq_weights, dtype=float)
+        if np.any(values < 0.0):
+            raise ConsistencyError(
+                f"{self._stata_command}: frequency weights must be non-negative"
+            )
+        counts = np.rint(values).astype(int)
+        if np.any(np.abs(values - counts) > 1e-9):
+            # ROW EXPANSION CANNOT REPRESENT A FRACTIONAL FREQUENCY WEIGHT, and rounding one would
+            # quietly answer a different question. MEASURED on StataNow 19.5: `ologit ord x
+            # [fw=w+0.5]` raises r(401) "may not use noninteger frequency weights". Rounding the
+            # fixture weights gave N = 1080 and a slope of 1.3949 instead of Stata's refusal.
+            # NOTE: an IWEIGHT is NOT validated here -- Stata accepts fractional iweights and does
+            # not round them, so that route must go through the weighted likelihood instead
+            # (`_fit_with_pweight`), which keeps the fractions intact.
+            raise ConsistencyError(
+                f"{self._stata_command}: may not use noninteger frequency weights "
+                "(Stata raises r(401)); use an iweight or a pweight for fractional weights"
+            )
+        return np.repeat(np.arange(self._y.size), counts)
+
+    def _expand_groups(self, groups: np.ndarray | None) -> np.ndarray | None:
+        """Repeat the cluster labels alongside the frequency-weight row expansion.
+
+        The score is computed on the EXPANDED rows, so the cluster labels must be expanded to
+        match or the meat product cannot be formed at all -- MEASURED failure:
+        ``IndexError: boolean index did not match indexed array along axis 0; size of axis is 900
+        but size of corresponding boolean axis is 300`` on `logit y x [fw=w], vce(cluster g)`.
+        Stata's reported ``e(N_clust)`` does not change (the label SET is identical); only each
+        row's copies carry their own label. MEASURED (StataNow 19.5): the fweight and iweight
+        spellings both store N_clust = 7 while e(N) is 900 and 300.
+        """
+
+        if groups is None:
+            return None
+        rows = self._order_rows()
+        if rows is None:
+            return groups
+        return np.asarray(groups)[rows]
 
     def _extra_param_names(self, count: int) -> list[str]:
         """Names for backend parameters beyond the regressors.
@@ -1177,7 +1281,38 @@ class _DiscreteBase:
             # for logit, probit and poisson to every printed digit in
             # `westata.estimators.weighted`. Refused for any other link so an unsupported family
             # cannot quietly return an unweighted answer.
-            return self._fit_with_pweight(requested, maxiter, maxiter)
+            return self._fit_with_pweight(requested, maxiter, maxiter, canonical, cov_kwds)
+
+        if (
+            getattr(self, "_weight_type", None) == "iweight"
+            and getattr(self, "_pweight_link", None) is not None
+        ):
+            # IWEIGHT IS NOT ROW REPLICATION EITHER. An iweight reweights observations, so Stata's
+            # robust meat is `sum w^2 s s'` with the n/(n-1) factor, while expanding a row w times can
+            # only produce `sum w s s'` with the sum(w)/(sum(w)-1) factor. MEASURED on StataNow 19.5
+            # (300 rows, w = arange%5+1 so sum(w) = 900):
+            #   logit y x [fw=w], vce(robust)  se 0.0775884086 / 0.0686391582
+            #   logit y x [iw=w], vce(robust)  se 0.1463074451 / 0.1326067492
+            # Expansion returned the fweight numbers for both (1.89x too small on the iweight), and
+            # `_order_rows` also ROUNDED a fractional iweight, which Stata accepts unrounded.
+            #
+            # GATED ON `_pweight_link` because the count extensions (`ztp`/`tpoisson`/`tnbreg`) weight
+            # by MULTIPLYING THE LIKELIHOOD through their own `_CountLikelihood`, and that route
+            # already reproduces Stata's iweight exactly -- including a variance that does NOT move
+            # between fweight and iweight. Sending them here would demand a weighted-likelihood link
+            # they do not have and break a correct answer.
+            return self._fit_with_pweight(requested, maxiter, maxiter, canonical, cov_kwds)
+
+        if groups is not None:
+            # The score is summed over the frequency-weight EXPANDED rows, so the cluster labels
+            # have to be expanded with them. Without this a weighted cluster fit died outright:
+            # `IndexError: boolean index did not match indexed array along axis 0; size of axis is
+            # 900 but size of corresponding boolean axis is 300` (MEASURED on
+            # `logit y x [fw=w], vce(cluster g)`). The label SET is unchanged, so e(N_clust) is
+            # unaffected -- Stata stores N_clust = 7 for both the fweight and iweight spellings.
+            groups = self._expand_groups(groups)
+            if groups is not None:
+                cov_kwds["groups"] = groups
 
         model = self._make_sm_model()
         result = self._fit_backend(model, maxiter, tol)
@@ -1259,7 +1394,23 @@ class _DiscreteBase:
         return results
 
     # ------------------------------------------------------------ housekeeping
-    def _fit_with_pweight(self, requested: str, maxiter: int, tol: float) -> StataResults:
+    def _weighted_weights(self) -> "np.ndarray":
+        """The weights a weighted ML fit should use, whichever parameter carried them."""
+
+        if getattr(self, "_pweight", None) is not None:
+            return np.asarray(self._pweight, dtype=float)
+        if getattr(self, "_weight_type", None) == "aweight":
+            return np.asarray(self._aweight, dtype=float)
+        return np.asarray(self._freq_weights, dtype=float)
+
+    def _fit_with_pweight(
+        self,
+        requested: str,
+        maxiter: int,
+        tol: float,
+        canonical: str = "robust",
+        cov_kwds: Mapping[str, Any] | None = None,
+    ) -> StataResults:
         """Weighted ML for a sampling-weight fit, with Stata's robust VCE.
 
         MEASURED: `logit foreign price [pw=w]` stores e(vce)="robust", so a pweight fit is robust by
@@ -1280,18 +1431,60 @@ class _DiscreteBase:
                 "unweighted fit under a weighted call would be a silently wrong answer."
             )
 
+        # A PWEIGHT IS ROBUST BY CONSTRUCTION. Stata stores e(vce)="robust" for `[pw=w]` without being
+        # asked and REFUSES an explicit `vce(conventional)` with r(198) "pweights are not allowed with
+        # vce(conventional)". Passing the requested token straight through made a pweight report the
+        # plain inverse information, which cut the intercept's standard error from 0.6284837 to
+        # 0.3642293 on the 69-row fixture -- an unweighted-looking answer under a weighted call.
+        weight_type_for_vce = getattr(self, "_weight_type", None) or "pweight"
+        canonical = str(canonical).strip().lower()
+        if weight_type_for_vce == "pweight":
+            if canonical in ("nonrobust", "hc0", "hc1"):
+                if canonical != "nonrobust":
+                    raise ConsistencyError(
+                        f"{self._stata_command}: pweights are not allowed with "
+                        f"vce({canonical}); a pweight implies the robust variance "
+                        "(Stata raises r(198))"
+                    )
+                canonical = "robust"
+
         y = np.asarray(self._y, dtype=float)
         design = np.asarray(self._X, dtype=float)
-        weights = np.asarray(self._pweight, dtype=float)
+        weights = self._weighted_weights()
+        # The meat exponent depends on the weight type, and `pweight=` reaches this method without
+        # setting `_weight_type`, so the default has to be spelled out here.
+        weight_type = weight_type_for_vce
+        groups = _cluster_groups(dict(cov_kwds or {})) if canonical == "cluster" else None
 
         if link == "poisson":
-            params, covariance = weighted_count(y, design, weights)
+            params, covariance = weighted_count(
+                y,
+                design,
+                weights,
+                weight_type=weight_type,
+                cov_type=canonical,
+                groups=groups,
+            )
         elif link in ("nb1", "nb2"):
             params, covariance = weighted_negative_binomial(
-                y, design, weights, dispersion="constant" if link == "nb1" else "mean"
+                y,
+                design,
+                weights,
+                dispersion="constant" if link == "nb1" else "mean",
+                weight_type=weight_type,
+                cov_type=canonical,
+                groups=groups,
             )
         else:
-            params, covariance = weighted_binary(y, design, weights, link=link)
+            params, covariance = weighted_binary(
+                y,
+                design,
+                weights,
+                link=link,
+                weight_type=weight_type,
+                cov_type=canonical,
+                groups=groups,
+            )
 
         names = list(self._param_names)
         if link in ("nb1", "nb2"):
@@ -1300,7 +1493,15 @@ class _DiscreteBase:
             names = names + ["/lndelta" if link == "nb1" else "/lnalpha"]
         llf = self._weighted_loglike(link, y, design, weights, params)
         return self._assemble_weighted(
-            params, covariance, names, llf, int(y.size), link
+            params,
+            covariance,
+            names,
+            llf,
+            int(y.size),
+            link,
+            weight_type=weight_type,
+            canonical=canonical,
+            cov_kwds=cov_kwds,
         )
 
     def _weighted_loglike(
@@ -1362,6 +1563,10 @@ class _DiscreteBase:
         llf: float,
         nobs: int,
         link: str,
+        *,
+        weight_type: str = "pweight",
+        canonical: str = "robust",
+        cov_kwds: Mapping[str, Any] | None = None,
     ) -> StataResults:
         """Build a StataResults for the weighted path, with Stata's e() surface."""
 
@@ -1370,11 +1575,23 @@ class _DiscreteBase:
         _design = np.asarray(self._X, dtype=float)
         fitted = np.asarray(_design @ np.asarray(params, dtype=float)[: _design.shape[1]], dtype=float)
         has_constant = any(name in ("Intercept", "_cons", "const") for name in names)
+        # e(vce)/e(vcetype) follow what was actually requested: MEASURED on StataNow 19.5,
+        # `ologit ord x [pw=w]` stores e(vce)="robust" (a pweight implies it), `[aw=w]` stores "oim",
+        # and either with `vce(cluster g)` stores "cluster"/"Robust".
+        normalized = str(canonical).strip().lower()
+        if normalized == "cluster":
+            vce_label, vcetype_label = "cluster", "Robust"
+        elif normalized in ("robust", "hc0", "hc1"):
+            vce_label, vcetype_label = "robust", "Robust"
+        else:
+            vce_label = "robust" if weight_type == "pweight" else "oim"
+            vcetype_label = "Robust" if weight_type == "pweight" else ""
         e: dict[str, Any] = {
             "N": nobs,
-            "wtype": "pweight",
-            "vce": "robust",
-            "vcetype": "Robust",
+            # e(wtype)/e(wexp) come from `_weight_macros` so the absent/empty contract stays in one
+            # place; the weighted path always HAS one, so the fallbacks are only for safety.
+            **_weight_macros(self),
+            "vce": vce_label,
             "ll": llf,
             "df_m": float(len(names) - (1 if has_constant else 0)),
             "df_r": float(nobs - len(names)),
@@ -1386,6 +1603,16 @@ class _DiscreteBase:
             "aic": float(-2.0 * llf + 2.0 * len(names)),
             "bic": float(-2.0 * llf + np.log(max(nobs, 1)) * len(names)),
         }
+        if vcetype_label:
+            e["vcetype"] = vcetype_label
+        groups = _cluster_groups(cov_kwds) if normalized == "cluster" else None
+        if groups is not None:
+            # Stata's header prints "(Std. err. adjusted for G clusters in g)"; the renderer reads
+            # e(N_clust) for the count and e(_cluster_names) for the "in g" part.
+            e["N_clust"] = float(np.unique(groups).size)
+            label = _cluster_label_name_from_kwds(cov_kwds or {})
+            if label:
+                e["_cluster_names"] = [label]
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
@@ -1400,7 +1627,7 @@ class _DiscreteBase:
             df_model=float(len(names) - (1 if has_constant else 0)),
             dist="z",
             model_name=self._stata_command,
-            cov_type="robust",
+            cov_type=normalized,
             e=e,
         )
 
@@ -1491,8 +1718,6 @@ class _DiscreteBase:
             df_m = max(int(df_m) - _aux, 1)
         scalars: dict[str, Any] = {
             "N": getattr(self, "_reported_nobs", None) or nobs,
-            # `e(wtype)`: measured "fweight"/"iweight"; empty when unweighted.
-            "wtype": getattr(self, "_weight_type", None) or "",
             "df_m": df_m,
             "rank": params.size,
             "ll": llf,
@@ -1566,6 +1791,13 @@ class _DiscreteBase:
             # The absent/empty distinction matters: `"offset" in e` is how callers test for it,
             # and an empty string that looks present sends them to the wrong branch.
             **_offset_macro(self),
+            # ``e(wtype)``/``e(wexp)`` exist ONLY when a weight was supplied. MEASURED on
+            # StataNow 19.5: `logit y x` leaves BOTH macros absent, while `[fw=w]`, `[iw=w]` and
+            # `[pw=w]` store e(wtype) = "fweight"/"iweight"/"pweight" together with
+            # e(wexp) = "= w". This used to publish wtype as an EMPTY STRING when unweighted, which
+            # is a different fact: `"wtype" in e` then answered True for an unweighted fit and
+            # callers taking the weighted branch read a blank type.
+            **_weight_macros(self),
         }
         # ``LR test of alpha=0`` COMPARES AGAINST THE POISSON FIT, not against the constant-only
         # model. Measured on `nbreg mpg weight fgn`: Stata prints "chibar2(01) = 0.00", and
@@ -2270,7 +2502,19 @@ class NegativeBinomialNB1(_DiscreteBase):
             # `fit`; without this dispatch a pweight call returned an unweighted answer with
             # e(vce)="oim" (measured). Same lesson as error.md #36: an override shadows the base.
             requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-            return self._fit_with_pweight(requested, maxiter, tol)
+            canonical = self._canonical_cov(requested)
+            return self._fit_with_pweight(
+                requested, maxiter, tol, canonical, dict(cov_kwds or {})
+            )
+
+        if getattr(self, "_weight_type", None) == "iweight":
+            # Same reason as the base class: an iweight needs the w**2 meat and cannot be replaced by
+            # expanding rows. `_fit_with_pweight` reads `_freq_weights` for it.
+            requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+            canonical = self._canonical_cov(requested)
+            return self._fit_with_pweight(
+                requested, maxiter, tol, canonical, dict(cov_kwds or {})
+            )
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         canonical = self._canonical_cov(requested)
@@ -2893,6 +3137,9 @@ class _Ordered(_DiscreteBase):
 
     _distribution = "probit"
     _optimizer = "bfgs"
+    #: ologit/oprobit are the only discrete models that take an aweight; MEASURED on StataNow 19.5
+    #: (`ologit y x [aw=w]` fits with e(wtype) = "aweight", `logit y x [aw=w]` raises r(101)).
+    _accepts_aweight = True
 
     def __init__(
         self,
@@ -2953,7 +3200,44 @@ class _Ordered(_DiscreteBase):
     def _make_sm_model(self) -> Any:
         from statsmodels.miscmodels.ordinal_model import OrderedModel
 
-        return OrderedModel(self._y, self._X, distr=self._distribution)
+        # FWEIGHT/IWEIGHT USED TO BE DROPPED HERE.  OrderedModel takes no weights argument, so
+        # the original code built it straight from `self._y`/`self._X` and a weighted call
+        # returned the UNWEIGHTED estimate with no warning.  MEASURED (StataNow 19.5,
+        # `ologit ord x [fw=w]` vs `ologit ord x`): Stata's coefficients move from
+        # [1.474205, -1.3775, 0.771106] to [1.330349, -1.403942, 0.769374] while the unweighted
+        # call returned the former.  Row expansion is Stata's own semantics for both types --
+        # only e(N) differs (fweight counts the weight total, iweight the rows) -- so the same
+        # `_weighted` helper the binary models use is the faithful reproduction here too.
+        return self._weighted(
+            lambda y, x: OrderedModel(y, x, distr=self._distribution)
+        )
+
+    def _fit_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(codes, exog, endog)`` on the rows the likelihood is summed over.
+
+        Frequency weights expand the sample (see ``_weighted``), so every analytic derivative has
+        to see the SAME expanded rows the backend was fitted on. Scoring the original rows while
+        the optimiser saw the expanded ones yields a covariance that is quietly inconsistent with
+        the estimate -- the failure mode this helper exists to rule out.
+        """
+
+        rows = self._order_rows()
+        if rows is None:
+            return self._codes, self._X, self._y
+        return self._codes[rows], self._X[rows], self._y[rows]
+
+    def _original_rows(self) -> np.ndarray:
+        """Index into the expanded rows of the FIRST copy of each original observation.
+
+        Row expansion repeats an observation ``counts[i]`` times consecutively, so every copy
+        carries the same prediction; taking the first copy folds the fitted values back to the
+        reported sample size without recomputing them.
+        """
+
+        rows = self._order_rows()
+        if rows is None:
+            return np.arange(self._y.size)
+        return np.searchsorted(rows, np.arange(self._y.size), side="left")
 
     # ------------------------------------------------------------ derivatives
     def _stata_params(self, backend_params: np.ndarray) -> np.ndarray:
@@ -2965,13 +3249,15 @@ class _Ordered(_DiscreteBase):
         return params
 
     def _backend_score(self, model: Any, params: np.ndarray) -> np.ndarray:
+        codes, exog, _ = self._fit_arrays()
         return _ordered_score(
-            self._distribution, self._codes, self._X, self._stata_params(params)
+            self._distribution, codes, exog, self._stata_params(params)
         )
 
     def _backend_information(self, model: Any, params: np.ndarray) -> np.ndarray:
+        codes, exog, _ = self._fit_arrays()
         return -_ordered_hessian(
-            self._distribution, self._codes, self._X, self._stata_params(params)
+            self._distribution, codes, exog, self._stata_params(params)
         )
 
     def _newton_polish(
@@ -2995,16 +3281,20 @@ class _Ordered(_DiscreteBase):
         """
 
         params = np.asarray(backend_params, dtype=float).copy()
+        # The polish must optimise the SAME (possibly weight-expanded) sample the backend was
+        # fitted on; otherwise a weighted ologit would be polished back toward the unweighted
+        # optimum and the reported estimate would drift away from Stata's.
+        codes, exog, _ = self._fit_arrays()
         stata = self._stata_params(params)
         current = float(
-            _ordered_loglike(self._distribution, self._codes, self._X, stata).sum()
+            _ordered_loglike(self._distribution, codes, exog, stata).sum()
         )
         for _ in range(max_steps):
             gradient = _ordered_score(
-                self._distribution, self._codes, self._X, stata
+                self._distribution, codes, exog, stata
             ).sum(axis=0)
             information = -_ordered_hessian(
-                self._distribution, self._codes, self._X, stata
+                self._distribution, codes, exog, stata
             )
             try:
                 step = np.linalg.solve(information, gradient)
@@ -3014,10 +3304,10 @@ class _Ordered(_DiscreteBase):
             accepted = False
             while size > 1e-12:
                 candidate = stata + size * step
-                if np.all(np.diff(candidate[self._X.shape[1] :]) > 0):
+                if np.all(np.diff(candidate[exog.shape[1] :]) > 0):
                     value = float(
                         _ordered_loglike(
-                            self._distribution, self._codes, self._X, candidate
+                            self._distribution, codes, exog, candidate
                         ).sum()
                     )
                     if np.isfinite(value) and value >= current:
@@ -3070,27 +3360,68 @@ class _Ordered(_DiscreteBase):
         )
         return _vce_from_derivatives(bread, score, canonical, groups)
 
-    def _fit_ordered_pweight(self, maxiter: int) -> StataResults:
-        """Weighted ML for ologit/oprobit, with Stata's robust VCE.
+    def _fit_ordered_weighted(
+        self,
+        maxiter: int,
+        canonical: str = "robust",
+        cov_kwds: Mapping[str, Any] | None = None,
+    ) -> StataResults:
+        """Weighted ML for ologit/oprobit: pweight and aweight share one routine.
 
         PARAMETERISATION: the fit works on `[beta..., cut1..cutK]`, the same layout Stata reports, so
         the standard errors need no transformation. The reported names come from the class's own
         parameter list plus the cut labels.
+
+        THE TWO WEIGHT TYPES DIFFER ONLY IN THE VCE AND e(N), and both differences are MEASURED on
+        StataNow 19.5 with a 300-row fixture whose weights sum to 900 (mean 3):
+
+        * aweight -- e(N) is the ROW count, e(V) is the plain inverse information, and ll is
+          ``ll_fweight / mean(w)``. With the mean-one scaling applied to the weights this falls out
+          of the same objective, so no extra factor appears anywhere.
+        * pweight -- e(N) is the row count too, but the variance is the robust sandwich and Stata
+          stores ``e(vce) = "robust"`` without being asked. ``vce(cluster g)`` replaces it with the
+          clustered sandwich, which shares the G/(G-1) factor with every other clustered fit here.
         """
 
-        from westata.estimators.weighted import weighted_ordered
+        from westata.estimators.weighted import weighted_ordered, weighted_ordered_null
 
         y = np.asarray(self._y, dtype=float)
         design = np.asarray(self._X, dtype=float)
-        weights = np.asarray(self._pweight, dtype=float)
         codes = np.asarray(self._codes, dtype=int)
+        weight_type = getattr(self, "_weight_type", None)
+        if weight_type is None and getattr(self, "_pweight", None) is not None:
+            # `pweight=` sets only `_pweight`; without this the weights array below would be read
+            # from a `_pweight` that the aweight branch never fills, and e(wtype) would be missing.
+            weight_type = "pweight"
+        if weight_type == "aweight":
+            weights = np.asarray(self._aweight, dtype=float)
+        elif weight_type in ("fweight", "iweight"):
+            # Both live in `_freq_weights`; only the VCE exponent and e(N) tell them apart.
+            weights = np.asarray(self._freq_weights, dtype=float)
+        else:
+            weights = np.asarray(self._pweight, dtype=float)
         # The code range IS the cut count: codes run 0..n_cuts, so max(code) == n_cuts.
         n_cuts = int(codes.max())
         # `_distribution` holds "logit"/"probit"; the weighted routine wants the command spelling.
         link = "ologit" if str(self._distribution) == "logit" else "oprobit"
 
+        groups = _cluster_groups(cov_kwds) if canonical == "cluster" else None
+        if groups is not None and groups.size != y.size:
+            raise ConsistencyError(
+                f"{self._stata_command}: cov_kwds['groups'] has {groups.size} entries but the "
+                f"model has {y.size} observations"
+            )
+
         params, covariance = weighted_ordered(
-            y, design, weights, codes, n_cuts, link=link
+            y,
+            design,
+            weights,
+            codes,
+            n_cuts,
+            link=link,
+            cov_type=canonical,
+            groups=groups,
+            weight_type=weight_type,
         )
 
         names = list(self._param_names) + [f"/cut{i}" for i in range(1, n_cuts + 1)]
@@ -3102,9 +3433,74 @@ class _Ordered(_DiscreteBase):
                 )
             ).sum()
         )
-        return self._assemble_weighted(
-            params, covariance, names, llf, int(y.size), link
+        # EVERY WEIGHT TYPE CARRIES THE SAME NULL MODEL, scaled like the fitted one. MEASURED on
+        # StataNow 19.5: `[fw=w]` -> -971.5522089605761, `[aw=w]` -> -323.850736320192 (exactly the
+        # fweight value / mean(w) = /3), unweighted -> -325.431998983407. The unweighted path read
+        # this from statsmodels' `llnull`, which the weighted route never builds.
+        ll_null = weighted_ordered_null(codes, n_cuts, weights, link=link)
+        # e(N): MEASURED -- `ologit ord x [aw=w]` and `[pw=w]` both store the ROW count (300), while
+        # `[fw=w]` stores the weight total (900). Only fweight counts weights for this command.
+        result = self._assemble_weighted(
+            params,
+            covariance,
+            names,
+            llf,
+            int(y.size),
+            link,
+            weight_type=weight_type,
+            canonical=canonical,
+            cov_kwds=cov_kwds,
         )
+        # The ordered models build their OWN e() surface in `_Ordered.fit`; `_assemble_weighted` is
+        # shared with logit/probit/poisson/mlogit and must not grow ordered-only scalars, so the
+        # ordered block is added here. Stata's ordered e() posts NONE of `df_r` -- the weighted
+        # container had been writing `df_r = N - k`, which Stata never stores.
+        chi2type, statistic, df_m = _model_test(
+            np.asarray(params, dtype=float),
+            np.asarray(covariance, dtype=float),
+            names,
+            llf,
+            ll_null,
+            canonical != "nonrobust",
+        )
+        e = result.e
+        e.pop("df_r", None)
+        e.update(
+            {
+                "ll_0": float(ll_null),
+                "r2_p": (
+                    1.0 - llf / ll_null
+                    if np.isfinite(ll_null) and ll_null
+                    else float("nan")
+                ),
+                "chi2": statistic,
+                "chi2type": chi2type,
+                "p": _chi2_pvalue(statistic, df_m),
+                "df_m": df_m,
+                # Stata separates the AUXILIARY parameters from the model degrees of freedom:
+                # e(df_m) = 1 (the single slope) beside e(k_aux) = 2 (the two cut points).
+                "k_aux": int(n_cuts),
+                "k_cat": int(n_cuts) + 1,
+                "rank": int(np.asarray(params, dtype=float).size),
+                "title": _command_title(str(getattr(self, "_stata_command", "") or "")),
+                "N_cd": 0,
+                "version": 3,
+                "noconstant": 0 if any(
+                    str(name).strip().lower() in ("_cons", "intercept", "const")
+                    for name in names
+                ) else 1,
+                "consonly": 0 if design.shape[1] else 1,
+            }
+        )
+        predict_program = _command_predict_program(
+            str(getattr(self, "_stata_command", "") or "")
+        )
+        if predict_program:
+            e["predict"] = predict_program
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+        return result
 
     def fit(
         self,
@@ -3116,10 +3512,40 @@ class _Ordered(_DiscreteBase):
         tol: float = 1e-10,
         strict: bool = False,
     ) -> StataResults:
+        weight_type = getattr(self, "_weight_type", None)
         if getattr(self, "_pweight", None) is not None:
-            # Stata accepts pweight for ologit/oprobit and stores e(vce)="robust". The weighted
-            # likelihood and the n/(n-1) factor were verified against it before this dispatch existed.
-            return self._fit_ordered_pweight(maxiter)
+            # `pweight=` is a SEPARATE argument from `freq_weights=`/`weight_type=`, so `_weight_type`
+            # stays None on the pweight route. Reading only `_weight_type` made a pweight fit fall
+            # through to the nonrobust default and report the OIM standard errors while Stata reports
+            # the robust ones.
+            weight_type = "pweight"
+        if weight_type in ("pweight", "aweight", "iweight"):
+            # IWEIGHT CANNOT RIDE THE FREQUENCY-WEIGHT ROW EXPANSION. An iweight reweights the
+            # OBSERVATIONS, so Stata's robust meat is `sum w^2 s s'` with the n/(n-1) factor, while
+            # row expansion can only ever produce `sum w s s'` with the sum(w)/(sum(w)-1) factor.
+            # MEASURED on StataNow 19.5 (300 rows, w = arange%5+1 so sum(w) = 900):
+            #   ologit ord x [fw=w], vce(robust)  se 0.1011628 / 0.0870822 / 0.0801830
+            #   ologit ord x [iw=w], vce(robust)  se 0.1990739 / 0.1673357 / 0.1568674
+            # Routing an iweight through the expansion gave the fweight answer (1.97x too small).
+            # The weighted likelihood also keeps FRACTIONAL iweights intact; `_order_rows` has to
+            # round for an fweight, and Stata accepts fractional iweights without rounding.
+            # Both weighted routes share one routine. Stata's VCE rules differ by weight type and
+            # are MEASURED on StataNow 19.5: `[pw=w], vce(oim)` raises r(198) "pweights are not
+            # allowed with vce(oim)" while the default is robust, and `[aw=w]` defaults to oim but
+            # accepts `vce(robust)`/`vce(cluster g)`.
+            requested = None if cov_type is None else str(cov_type).strip()
+            if requested is None:
+                canonical = "robust" if weight_type == "pweight" else "nonrobust"
+            else:
+                canonical = self._canonical_cov(requested)
+                if weight_type == "pweight" and canonical in ("nonrobust", "hc0", "hc1"):
+                    raise ConsistencyError(
+                        f"{self._stata_command}: pweights are not allowed with vce(oim); a pweight "
+                        "implies the robust variance (Stata raises r(198))"
+                    )
+            return self._fit_ordered_weighted(
+                maxiter, canonical, dict(cov_kwds or {})
+            )
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         canonical = self._canonical_cov(requested)
         cov_kwds = dict(cov_kwds or {})
@@ -3129,6 +3555,12 @@ class _Ordered(_DiscreteBase):
                 f"{self._stata_command}: cov_kwds['groups'] has {groups.size} "
                 f"entries but the model has {self._y.size} observations"
             )
+        if groups is not None:
+            # The ordered score is summed over the frequency-weight EXPANDED rows too, so the
+            # cluster labels must expand with them (same fix as `_DiscreteBase.fit`).
+            groups = self._expand_groups(groups)
+            if groups is not None:
+                cov_kwds["groups"] = groups
 
         model = self._make_sm_model()
         result = self._fit_backend(model, maxiter, tol)
@@ -3160,10 +3592,20 @@ class _Ordered(_DiscreteBase):
 
         params = self._stata_params(backend_params) if extra else backend_params
         cov = self._backend_cov(model, backend_params, canonical, cov_kwds)
-        llf = float(
-            _ordered_loglike(self._distribution, self._codes, self._X, params).sum()
-        )
-        nobs = int(self._y.size)
+        codes, exog, _ = self._fit_arrays()
+        llf = float(_ordered_loglike(self._distribution, codes, exog, params).sum())
+        # ``nobs`` is the CONTAINER length, which must equal the residual/fitted-value length, so a
+        # frequency-weighted fit keeps the expanded size here. The REPORTED e(N) differs for an
+        # iweight (see ``reported_n`` below) but the container never does.
+        nobs = int(codes.size)
+        # e(N): Stata counts the weight TOTAL for fweight (measured: `ologit ord x [fw=w]` stores
+        # 900 where the sample has 300 rows) and the ROW COUNT for iweight
+        # (`ologit ord x [iw=w]` stores 300), with identical estimates. Only the reported scalar
+        # differs, exactly as in `_DiscreteBase.fit`.
+        weight_type = getattr(self, "_weight_type", None)
+        reported_n = nobs
+        if weight_type == "iweight" and getattr(self, "_unexpanded_nobs", None):
+            reported_n = int(self._unexpanded_nobs)
 
         ll0 = getattr(result, "llnull", None)
         ll_null = float(ll0) if ll0 is not None else float("nan")
@@ -3178,7 +3620,7 @@ class _Ordered(_DiscreteBase):
             predicted = predicted.reshape(-1)
 
         e: dict[str, Any] = {
-            "N": nobs,
+            "N": reported_n,
             "df_m": len(_slope_positions(names)),
             "k_aux": extra,
             "rank": params.size,
@@ -3196,7 +3638,7 @@ class _Ordered(_DiscreteBase):
             "aic": float(-2.0 * llf + 2.0 * params.size)
             if np.isfinite(llf)
             else float("nan"),
-            "bic": float(-2.0 * llf + np.log(max(nobs, 1)) * params.size)
+            "bic": float(-2.0 * llf + np.log(max(reported_n, 1)) * params.size)
             if np.isfinite(llf)
             else float("nan"),
             # ``e(ic)`` counts ITERATIONS (``logit.sthlp:257``), not parameters; see
@@ -3211,6 +3653,9 @@ class _Ordered(_DiscreteBase):
             # robust request is reflected rather than always reporting the default.
             "vce": _ml_vce_label(canonical),
             "vcetype": _ml_vcetype_label(canonical),
+            # e(wtype)/e(wexp) are ABSENT for an unweighted ologit/oprobit and carry
+            # "fweight"/"iweight"/"pweight" plus "= w" otherwise; MEASURED on StataNow 19.5.
+            **_weight_macros(self),
             # ``ologit.ado``/``oprobit.ado``: ``ereturn local predict ologit_p`` and
             # ``oprobi_p`` (truncated to 8 characters -- NOT ``oprobit_p``).
             **(
@@ -3294,6 +3739,13 @@ class _Ordered(_DiscreteBase):
         )
         if response:
             results.response_name = str(response)
+        # Post-estimation commands that average over the SAMPLE must expand frequency weights, the
+        # same wiring `_DiscreteBase.fit` does -- `margins`/`estat` work on Stata's expanded
+        # observation set, not the collapsed rows.
+        if getattr(self, "_freq_weights", None) is not None:
+            results.freq_weights = np.asarray(
+                self._freq_weights, dtype=float
+            ).reshape(-1)
         return results
 
 

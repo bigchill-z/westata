@@ -34,8 +34,87 @@ from scipy import optimize, special, stats
 from westata.errors import ConsistencyError
 
 
+def _weighted_covariance(
+    information: np.ndarray,
+    scores: np.ndarray,
+    weights: np.ndarray,
+    *,
+    weight_type: str = "pweight",
+    cov_type: str = "robust",
+    groups: np.ndarray | None = None,
+) -> np.ndarray:
+    """Stata's VCE for a weighted ML fit, with the meat exponent set by the weight type.
+
+    THE MEAT EXPONENT IS NOT THE SAME FOR EVERY WEIGHT TYPE, and the split is MEASURED on
+    StataNow 19.5 (300-row fixture, `w = arange%5+1` so sum(w) = 900 and mean(w) = 3, 7 clusters):
+
+        logit y x [fw=w], vce(robust)  se 0.0775884086 / 0.0686391582   <- w**1 meat, sum(w)/(sum(w)-1)
+        logit y x [iw=w], vce(robust)  se 0.1463074451 / 0.1326067492   <- w**2 meat, n/(n-1)
+        logit y x [iw=w], vce(cluster g) se 0.1124724376 / 0.1441004339 <- w**1 meat, G/(G-1)
+        logit y x [pw=w], vce(cluster g) se 0.1124724376 / 0.1441004339 <- identical to the iweight
+
+    A frequency weight stands for w INDEPENDENT observations, so the score sum is `sum w s` and
+    its variance is `sum w s s'`. An importance or sampling weight reweights OBSERVATIONS, so the
+    same score sum has variance `sum w^2 s s'`. Using `w**1` for an iweight left every robust
+    standard error 1.89x too small; using `w**2` for an fweight made them 1.72x too large.
+
+    The CLUSTERED meat is the same for all three types (`sum_g (sum_{i in g} w_i s_i)`) because
+    Stata builds it from the weighted score of each cluster; only the G/(G-1) factor appears.
+    """
+
+    inverse = np.linalg.inv(information)
+    kind = str(cov_type).strip().lower()
+    if kind in ("nonrobust", "oim", "iid"):
+        return (inverse + inverse.T) / 2.0
+
+    scores = np.asarray(scores, dtype=float)
+    weights = np.asarray(weights, dtype=float).reshape(-1)
+
+    if kind == "cluster":
+        if groups is None:
+            raise ConsistencyError(
+                "vce(cluster g): the cluster id was not supplied, so the clustered variance "
+                "cannot be formed"
+            )
+        labels = np.asarray(groups)
+        if labels.size != scores.shape[0]:
+            raise ConsistencyError(
+                f"vce(cluster g): the cluster id has {labels.size} entries but the model has "
+                f"{scores.shape[0]} observations"
+            )
+        unique = np.unique(labels)
+        n_groups = int(unique.size)
+        if n_groups < 2:
+            raise ConsistencyError(
+                "vce(cluster g) needs at least two clusters; the grouping variable has "
+                f"{n_groups}"
+            )
+        weighted_scores = scores * weights[:, None]
+        meat = np.zeros((scores.shape[1], scores.shape[1]))
+        for value in unique:
+            total = weighted_scores[labels == value].sum(axis=0)
+            meat += np.outer(total, total)
+        covariance = inverse @ meat @ inverse * (n_groups / float(n_groups - 1.0))
+        return (covariance + covariance.T) / 2.0
+
+    if str(weight_type).strip().lower() == "fweight":
+        rows = scores * np.sqrt(weights)[:, None]
+        observations = float(weights.sum())
+    else:
+        rows = scores * weights[:, None]
+        observations = float(scores.shape[0])
+    meat = rows.T @ rows
+    factor = observations / (observations - 1.0) if observations > 1.0 else 1.0
+    covariance = inverse @ meat @ inverse * factor
+    return (covariance + covariance.T) / 2.0
+
+
 def _pweight_sandwich(information: np.ndarray, rows: np.ndarray, weights: np.ndarray) -> np.ndarray:
-    """Bread x meat x bread with Stata's measured pweight factor n/(n-1)."""
+    """Bread x meat x bread with Stata's measured pweight factor n/(n-1).
+
+    ``rows`` already carries one factor of the weight, so this is the ``w**2`` meat of
+    :func:`_weighted_covariance` with the pweight (row-count) factor.
+    """
 
     observations = int(rows.shape[0])
     inverse = np.linalg.inv(information)
@@ -44,10 +123,95 @@ def _pweight_sandwich(information: np.ndarray, rows: np.ndarray, weights: np.nda
     return inverse @ meat @ inverse * factor
 
 
-def _maximise(objective: Any, start: np.ndarray) -> np.ndarray:
+def _newton_polish(objective: Any, theta: np.ndarray, *, rounds: int = 12) -> np.ndarray:
+    """Refine a BFGS optimum with Newton steps on a numerically differentiated Hessian.
+
+    BFGS REACHES THE RIGHT NEIGHBOURHOOD BUT NOT THE RIGHT POINT: its default line search stops once
+    the gradient is small in the BFGS metric, which on the 74-row `auto` fixture left the intercept
+    2.5e-4 away from the unweighted answer that a unit iweight must reproduce exactly. A handful of
+    Newton steps on the (positive definite) observed information pin it down to ~1e-12.
+
+    The step is skipped whenever the Hessian is not usable, so this can only improve the answer.
+    """
+
+    current = np.asarray(theta, dtype=float).copy()
+    size = current.size
+    for _ in range(int(rounds)):
+        gradient = np.zeros(size)
+        for index in range(size):
+            step = 1e-6 * max(abs(current[index]), 1.0)
+            forward = current.copy()
+            forward[index] += step
+            backward = current.copy()
+            backward[index] -= step
+            gradient[index] = (objective(forward) - objective(backward)) / (2.0 * step)
+        if not np.all(np.isfinite(gradient)) or float(np.max(np.abs(gradient))) < 1e-12:
+            break
+        hessian = np.zeros((size, size))
+        for row in range(size):
+            step_row = 1e-5 * max(abs(current[row]), 1.0)
+            forward = current.copy()
+            forward[row] += step_row
+            backward = current.copy()
+            backward[row] -= step_row
+            for column in range(size):
+                step_column = 1e-5 * max(abs(current[column]), 1.0)
+                plus = forward.copy()
+                plus[column] += step_column
+                minus = forward.copy()
+                minus[column] -= step_column
+                upper = (objective(plus) - objective(minus)) / (2.0 * step_column)
+                plus = backward.copy()
+                plus[column] += step_column
+                minus = backward.copy()
+                minus[column] -= step_column
+                lower = (objective(plus) - objective(minus)) / (2.0 * step_column)
+                hessian[row, column] = (upper - lower) / (2.0 * step_row)
+        hessian = (hessian + hessian.T) / 2.0
+        try:
+            correction = np.linalg.solve(hessian, gradient)
+        except np.linalg.LinAlgError:
+            break
+        if not np.all(np.isfinite(correction)):
+            break
+        proposal = current - correction
+        if objective(proposal) > objective(current):
+            break
+        current = proposal
+    return current
+
+
+def _column_scale(design: np.ndarray) -> np.ndarray:
+    """Per-column RMS of the design, used to put every parameter on a comparable footing.
+
+    OPTIMISING IN THE RAW PARAMETERS FAILS WHEN THE COLUMNS DIFFER BY ORDERS OF MAGNITUDE, and that is
+    the ordinary case in economics data: on the `auto` fixture the intercept is O(1) while the price
+    coefficient is O(3e-5), so the objective's Hessian has a condition number near 1e12. BFGS then
+    stops at a gradient that is tiny in the intercept direction and still 9.0 units in the price
+    direction (`logit foreign price [iw=1]` settled 2.5e-4 away from the plain fit, and on the `w`
+    fixture it stopped 2.5 units of likelihood short of the optimum). Rescaling each parameter by its
+    column's RMS makes the problem isotropic and BFGS then converges to the same point as the
+    unweighted backend (agreement 8e-10 on the intercept, versus 2.5e-4 unscaled).
+    """
+
+    scale = np.sqrt((np.asarray(design, dtype=float) ** 2).mean(axis=0))
+    return np.where(scale > 0.0, scale, 1.0)
+
+
+def _maximise(
+    objective: Any, start: np.ndarray, scale: np.ndarray | None = None
+) -> np.ndarray:
+    start = np.asarray(start, dtype=float)
+    if scale is None:
+        scale = np.ones(start.size)
+    scale = np.where(np.asarray(scale, dtype=float) > 0.0, np.asarray(scale, dtype=float), 1.0)
+
+    def scaled_objective(gamma: np.ndarray) -> float:
+        return float(objective(gamma / scale))
+
     result = optimize.minimize(
-        objective,
-        np.asarray(start, dtype=float),
+        scaled_objective,
+        start * scale,
         method="BFGS",
         options={"gtol": 1e-12, "maxiter": 5000},
     )
@@ -56,13 +220,27 @@ def _maximise(objective: Any, start: np.ndarray) -> np.ndarray:
             "pweight: the weighted likelihood could not be maximised; check for perfect "
             "separation or a constant regressor"
         )
-    return np.asarray(result.x, dtype=float)
+    gamma = _newton_polish(scaled_objective, np.asarray(result.x, dtype=float))
+    return np.asarray(gamma, dtype=float) / scale
 
 
 def weighted_binary(
-    y: np.ndarray, design: np.ndarray, weights: np.ndarray, *, link: str
+    y: np.ndarray,
+    design: np.ndarray,
+    weights: np.ndarray,
+    *,
+    link: str,
+    weight_type: str = "pweight",
+    cov_type: str = "robust",
+    groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ML for a binary logit or probit; return (params, covariance)."""
+    """Weighted ML for a binary logit or probit; return (params, covariance).
+
+    ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`): a frequency
+    weight uses ``w**1`` with the sum-of-weights factor, an importance or sampling weight uses
+    ``w**2`` with the row-count factor. Stata's ``logit y x [fw=w], vce(robust)`` and
+    ``logit y x [iw=w], vce(robust)`` really do differ (0.077588 vs 0.146307 on the same data).
+    """
 
     y = np.asarray(y, dtype=float).reshape(-1)
     design = np.asarray(design, dtype=float)
@@ -75,13 +253,21 @@ def weighted_binary(
             return -float((weights * (y * eta - np.logaddexp(0.0, eta))).sum())
 
         start = np.zeros(design.shape[1])
-        beta = _maximise(objective, start)
+        beta = _maximise(objective, start, _column_scale(design))
         eta = design @ beta
         mu = 1.0 / (1.0 + np.exp(-eta))
         # Per-observation score: d/db of y*eta - log(1+exp(eta)) is (y - mu) * x.
         rows = design * (weights * (y - mu))[:, None]
         information = (design * (weights * mu * (1.0 - mu))[:, None]).T @ design
-        return beta, _pweight_sandwich(information, rows, weights)
+        scores = design * (y - mu)[:, None]
+        return beta, _weighted_covariance(
+            information,
+            scores,
+            weights,
+            weight_type=weight_type,
+            cov_type=cov_type,
+            groups=groups,
+        )
 
     if link == "probit":
 
@@ -91,17 +277,24 @@ def weighted_binary(
             return -float((weights * term).sum())
 
         start = np.zeros(design.shape[1])
-        beta = _maximise(objective, start)
+        beta = _maximise(objective, start, _column_scale(design))
         eta = design @ beta
         mu = stats.norm.cdf(eta)
         density = stats.norm.pdf(eta)
         # THE SCORE IS phi/Phi - phi/(1-Phi), NOT (y-mu)*phi/(mu(1-mu)): the latter has the right
         # expectation but the wrong meat, which made the sandwich 4.7% too small (measured).
-        rows = design * (
-            weights * (y * density / mu - (1.0 - y) * density / (1.0 - mu))
-        )[:, None]
         information = _probit_information(y, design, weights, eta)
-        return beta, _pweight_sandwich(information, rows, weights)
+        scores = design * (
+            y * density / mu - (1.0 - y) * density / (1.0 - mu)
+        )[:, None]
+        return beta, _weighted_covariance(
+            information,
+            scores,
+            weights,
+            weight_type=weight_type,
+            cov_type=cov_type,
+            groups=groups,
+        )
 
     raise ConsistencyError(f"pweight: unsupported binary link {link!r}")
 
@@ -204,7 +397,14 @@ def _weighted_information(
 
     point = np.asarray(theta, dtype=float)
     size = point.size
-    steps = 1e-5 * np.maximum(np.abs(point), 1.0)
+    # THE STEP IS 1e-4, NOT 1e-5, because a central second difference is optimised at
+    # ``eps**(1/4) ~ 1.2e-4`` and 1e-5 sits in a round-off trough. MEASURED by sweeping the step on
+    # the mlogit fixture (8 parameters) and reading sqrt(inv(H)[1,1]):
+    #     3e-4 -> 0.3556629   1e-4 -> 0.3556611   3e-5 -> 0.3556590
+    #     1e-5 -> 0.3557358 (0.02% off, the trough)   3e-6 -> 0.3556692   1e-6 -> 0.3458142 (2.8% off)
+    # The 1e-5 trough was enough to move a robust standard error by 0.14%, which is the size of the
+    # discrepancy this step size used to cause.
+    steps = 1e-4 * np.maximum(np.abs(point), 1.0)
     information = np.zeros((size, size))
     for i in range(size):
         for j in range(i, size):
@@ -299,10 +499,16 @@ def weighted_multinomial(
     design: "np.ndarray",
     weights: "np.ndarray",
     n_outcomes: int,
+    *,
+    weight_type: str = "pweight",
+    cov_type: str = "robust",
+    groups: "np.ndarray | None" = None,
 ) -> "tuple[np.ndarray, np.ndarray]":
     """Weighted ML for mlogit; return (theta, covariance) with theta laid out outcome-major.
 
-    FACTOR n/(n-1), matching the rest of the ML family.
+    ``weight_type`` selects the meat exponent, exactly as in :func:`_weighted_covariance`: the
+    FACTOR is n/(n-1) for a pweight or an iweight (``w**2`` meat) and sum(w)/(sum(w)-1) for a
+    fweight (``w**1`` meat).
     """
 
     codes = np.asarray(codes, dtype=int).reshape(-1)
@@ -316,7 +522,11 @@ def weighted_multinomial(
             return 1e12
         return -float((weights * rows).sum())
 
-    theta = _maximise(objective, np.zeros(n_outcomes * design.shape[1]))
+    theta = _maximise(
+        objective,
+        np.zeros(n_outcomes * design.shape[1]),
+        np.tile(_column_scale(design), n_outcomes),
+    )
 
     scores = _per_observation_scores(
         lambda _y, exog, point: _multinomial_row_loglike(codes, exog, point, n_outcomes),
@@ -325,7 +535,14 @@ def weighted_multinomial(
         theta,
     )
     information = _weighted_information(objective, theta)
-    covariance = _pweight_sandwich(information, scores * weights[:, None], weights)
+    covariance = _weighted_covariance(
+        information,
+        scores,
+        weights,
+        weight_type=weight_type,
+        cov_type=cov_type,
+        groups=groups,
+    )
     return theta, covariance
 
 
@@ -337,11 +554,26 @@ def weighted_ordered(
     n_cuts: int,
     *,
     link: str,
+    cov_type: str = "robust",
+    groups: "np.ndarray | None" = None,
+    weight_type: str = "pweight",
 ) -> tuple["np.ndarray", "np.ndarray"]:
     """Weighted ML for ologit/oprobit; return (params, covariance).
 
-    FACTOR n/(n-1), MEASURED: with it every standard error matches Stata's printed value, while 1 is
-    0.7% low on the slope.
+    ``weight_type`` selects the meat exponent, exactly as in :func:`_weighted_covariance`. MEASURED
+    on StataNow 19.5 with the 300-row fixture whose weights average 3 and whose grouping variable has
+    7 clusters:
+
+        ologit ord x [fw=w], vce(robust)    se 0.1011628 / 0.0870822 / 0.0801830   w**1, 900/899
+        ologit ord x [iw=w], vce(robust)    se 0.1990739 / 0.1673357 / 0.1568674   w**2, n/(n-1)
+        ologit ord x [fw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718   w**1, G/(G-1)
+        ologit ord x [iw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718   same as fw
+
+    ``cov_type`` selects Stata's VCE: ``"nonrobust"`` is the plain inverse information (used for an
+    aweight, whose mean-one scaling is what makes ``e(V)`` come out as ``vce(fweight)``'s V times
+    ``mean(w)`` -- MEASURED exactly 3.0 on a fixture whose weights average 3), ``"robust"`` is
+    ``vce(robust)`` or a pweight, and ``"cluster"`` is ``vce(cluster g)``, which carries only
+    ``G/(G-1)`` and is the same for every weight type.
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -364,8 +596,14 @@ def weighted_ordered(
     size = design.shape[1] + n_cuts
     start = np.zeros(size)
     start[design.shape[1] :] = np.linspace(-2.0, 1.0, n_cuts)
-    theta = _maximise(objective, start)
+    # The slopes are scaled, the cut points are already O(1) so they keep their own units.
+    theta = _maximise(
+        objective,
+        start,
+        np.concatenate([_column_scale(design), np.ones(n_cuts)]),
+    )
 
+    information = _weighted_information(objective, theta)
     scores = _per_observation_scores(
         lambda response, exog, point: _ordered_row_loglike(
             response, exog, point, codes, n_cuts, link=link
@@ -374,18 +612,74 @@ def weighted_ordered(
         design,
         theta,
     )
-    information = _weighted_information(objective, theta)
-    covariance = _pweight_sandwich(information, scores * weights[:, None], weights)
+    covariance = _weighted_covariance(
+        information,
+        scores,
+        weights,
+        weight_type=weight_type,
+        cov_type=cov_type,
+        groups=groups,
+    )
     return theta, covariance
 
 
+def weighted_ordered_null(
+    codes: "np.ndarray",
+    n_cuts: int,
+    weights: "np.ndarray",
+    *,
+    link: str,
+) -> float:
+    """Weighted log-likelihood of the CUTS-ONLY ordered model (no slopes).
+
+    This is Stata's ``e(ll_0)`` on the weighted routes. MEASURED on StataNow 19.5 with the 300-row
+    fixture whose weights average 3:
+
+    * ``ologit ord x [fw=w]``  -> e(ll_0) = -971.5522089605761
+    * ``ologit ord x [aw=w]``  -> e(ll_0) = -323.850736320192  (exactly the fweight value / 3)
+    * ``ologit ord x``         -> e(ll_0) = -325.431998983407
+
+    So the null model carries the SAME weights as the fitted one -- including the mean-one scaling an
+    aweight gets -- and only the cut points are estimated.
+    """
+
+    codes = np.asarray(codes, dtype=int).reshape(-1)
+    weights = np.asarray(weights, dtype=float).reshape(-1)
+    if link not in ("ologit", "oprobit"):
+        raise ConsistencyError(
+            f"pweight: ordered link {link!r} is not supported; use 'ologit' or 'oprobit'"
+        )
+    # A single all-zero regressor with a zero slope is the "no slopes" design, so the linear index is
+    # exactly 0 for every row and only the cuts move.
+    flat = np.zeros((codes.size, 1), dtype=float)
+
+    def objective(cuts: "np.ndarray") -> float:
+        theta = np.concatenate([np.zeros(1), cuts])
+        rows = _ordered_row_loglike(codes, flat, theta, codes, n_cuts, link=link)
+        if not np.all(np.isfinite(rows)):
+            return 1e12
+        return -float((weights * rows).sum())
+
+    start = np.linspace(-2.0, 1.0, n_cuts)
+    best = _maximise(objective, start, np.ones(n_cuts))
+    return float(-objective(best))
+
+
 def weighted_negative_binomial(
-    y: np.ndarray, design: np.ndarray, weights: np.ndarray, *, dispersion: str
+    y: np.ndarray,
+    design: np.ndarray,
+    weights: np.ndarray,
+    *,
+    dispersion: str,
+    weight_type: str = "pweight",
+    cov_type: str = "robust",
+    groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Weighted ML for NB2 (`dispersion="mean"`) or NB1 (`"constant"`); return (params, cov).
 
-    The pweight FACTOR is n/(n-1), MEASURED: with it the standard errors match Stata's printed values
-    to every digit, while 1 is 0.08% low and n/(n-4) is 0.25% high.
+    ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`). The pweight FACTOR
+    is n/(n-1), MEASURED: with it the standard errors match Stata's printed values to every digit,
+    while 1 is 0.08% low and n/(n-4) is 0.25% high.
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -403,21 +697,39 @@ def weighted_negative_binomial(
 
     start = np.zeros(design.shape[1] + 1)
     start[-1] = np.log(0.5)
-    theta = _maximise(objective, start)
+    theta = _maximise(
+        objective,
+        start,
+        np.concatenate([_column_scale(design), np.ones(1)]),
+    )
 
     scores = _per_observation_scores(row_likelihood, y, design, theta)
     information = _weighted_information(objective, theta)
-    covariance = _pweight_sandwich(
-        information, scores * weights[:, None], weights
+    covariance = _weighted_covariance(
+        information,
+        scores,
+        weights,
+        weight_type=weight_type,
+        cov_type=cov_type,
+        groups=groups,
     )
     return theta, covariance
 
 
 
 def weighted_count(
-    y: np.ndarray, design: np.ndarray, weights: np.ndarray
+    y: np.ndarray,
+    design: np.ndarray,
+    weights: np.ndarray,
+    *,
+    weight_type: str = "pweight",
+    cov_type: str = "robust",
+    groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ML for a Poisson model; return (params, covariance)."""
+    """Weighted ML for a Poisson model; return (params, covariance).
+
+    ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`).
+    """
 
     y = np.asarray(y, dtype=float).reshape(-1)
     design = np.asarray(design, dtype=float)
@@ -430,8 +742,15 @@ def weighted_count(
 
     start = np.zeros(design.shape[1])
     start[-1] = np.log(max(float(y.mean()), 1e-3))
-    beta = _maximise(objective, start)
+    beta = _maximise(objective, start, _column_scale(design))
     mu = np.exp(np.clip(design @ beta, -30.0, 30.0))
-    rows = design * (weights * (y - mu))[:, None]
+    scores = design * (y - mu)[:, None]
     information = (design * (weights * mu)[:, None]).T @ design
-    return beta, _pweight_sandwich(information, rows, weights)
+    return beta, _weighted_covariance(
+        information,
+        scores,
+        weights,
+        weight_type=weight_type,
+        cov_type=cov_type,
+        groups=groups,
+    )

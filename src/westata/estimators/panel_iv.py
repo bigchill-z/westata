@@ -1798,6 +1798,8 @@ class PanelPcse:
         selection: str = "casewise",
         periods: np.ndarray | None = None,
         model_data: pd.DataFrame | None = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         y = np.asarray(endog, dtype=float).reshape(-1)
         self._y = y
@@ -1811,6 +1813,8 @@ class PanelPcse:
                 f"{y.size}"
             )
         self._param_names = list(param_names)
+        self._resolved_weight_type = _pcse_weight_type(weight_type, weights)
+        self._weights = _pcse_weight_values(weights, y.size)
         key = str(correlation).strip().lower()
         if key in ("ar1", "psar1"):
             raise UnsupportedError(
@@ -1841,6 +1845,8 @@ class PanelPcse:
         correlation: str = "independent",
         selection: str = "casewise",
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelPcse":
         """Build the model from a formula and a panel frame."""
 
@@ -1870,6 +1876,8 @@ class PanelPcse:
             selection=selection,
             periods=periods,
             model_data=kept_frame.reset_index(drop=True),
+            weights=weights,
+            weight_type=weight_type,
         )
         # The panel design block above the table names these two variables, and they were
         # not stored anywhere -- the block printed "." for both even though the caller
@@ -1900,26 +1908,74 @@ class PanelPcse:
         canonical = _pcse_cov_label(cov_type)
 
         nobs, k = self._X.shape
-        beta = _ols(self._X, self._y)
-        resid = self._y - self._X @ beta
-        rss = float(resid @ resid)
+        # Weighting follows xtpcse.ado exactly (lines 105-140, 313-345), MEASURED against
+        # StataNow 19.5:
+        #
+        #   aweight -> standardise w to mean 1, multiply y and every regressor (the constant
+        #              included) by sqrt(w), then reset the weight to 1. Everything downstream
+        #              -- regress, getSigma, glsaccum -- is unweighted on the transformed data,
+        #              so the residual inside Sigma is the TRANSFORMED one.
+        #   iweight -> no transform: regress is weighted, getSigma's own w cancels (numerator
+        #              w_j*sum(e_it e_jt), denominator w_j*T_j), so Sigma is built from the
+        #              ORIGINAL residual while the meat uses sqrt(w)*X.
+        #
+        # Both therefore need the same two ingredients -- sqrt(scale)*X for the bread and meat,
+        # and a reported N that is the row count for aweight but the weight SUM for iweight.
+        weight_scale: np.ndarray | None = None
+        sigma_resid: np.ndarray | None = None
+        reported_n = nobs
+        if self._weights is not None:
+            if self._resolved_weight_type == "aweight":
+                total = float(self._weights.sum())
+                if not np.isfinite(total) or total <= 0.0:
+                    raise ConsistencyError(
+                        "xtpcse: aweights sum to zero, so the standardisation Stata performs "
+                        "(dividing by their mean) is undefined"
+                    )
+                weight_scale = np.sqrt(self._weights / (total / nobs))
+            else:  # iweight
+                weight_scale = np.sqrt(self._weights)
+                reported_n = int(round(float(self._weights.sum())))
 
-        bread = np.linalg.inv(self._X.T @ self._X)
+        design = self._X if weight_scale is None else self._X * weight_scale[:, None]
+        response = self._y if weight_scale is None else self._y * weight_scale
+        beta = np.linalg.solve(design.T @ design, design.T @ response)
+        transformed_resid = response - design @ beta
+        rss = float(transformed_resid @ transformed_resid)
+        # For aweight the transformed residual IS Stata's `e' variable; for iweight Stata's
+        # `predict, resid` is on the original scale and Sigma is built from that.
+        if weight_scale is None or self._resolved_weight_type == "aweight":
+            sigma_resid = transformed_resid
+        else:
+            sigma_resid = self._y - self._X @ beta
+
+        bread = np.linalg.inv(design.T @ design)
         n_sigma: int | None = None
         if canonical == "pcse":
             if self._selection == "pairwise":
-                sigma = self._sigma_pairwise(resid)
+                sigma = self._sigma_pairwise(sigma_resid)
             else:
-                sigma, n_sigma = self._sigma_casewise(resid)
-            meat = self._omega_meat(sigma)
+                sigma, n_sigma = self._sigma_casewise(sigma_resid)
+            meat = self._omega_meat(sigma, weight_scale)
             cov = bread @ meat @ bread
         else:
-            cov = (rss / (nobs - k)) * bread
+            cov = (rss / (reported_n - k)) * bread
         cov = (cov + cov.T) / 2.0
 
-        tss = float(((self._y - self._y.mean()) ** 2).sum())
+        # Both weight types report the WEIGHTED, weighted-mean-centred total sum of squares, so
+        # aweight and iweight produce identical r2 to 1e-13 while mss differs by the weight scale
+        # (1.405 against 3.873 on the probe fixture) -- measured, and the reason the two r2 values
+        # look duplicated in Stata's output. `weight_scale**2` is wn for aweight and w for
+        # iweight, so one expression covers both. Using the transformed-but-UNCENTRED sums here
+        # (what `tsscons` in the ado suggests) gives r2=0.00268 instead of 0.000919.
+        if weight_scale is None:
+            tss = float(((self._y - self._y.mean()) ** 2).sum())
+        else:
+            effective = weight_scale**2
+            centre = float((effective * self._y).sum() / effective.sum())
+            tss = float((effective * (self._y - centre) ** 2).sum())
         r2 = 1.0 - rss / tss if tss > 0.0 else float("nan")
-        df_resid = nobs - k
+        df_resid = reported_n - k
         slopes = [i for i, name in enumerate(self._param_names) if not _is_constant(name)]
         df_m = len(slopes)
         if slopes:
@@ -1932,7 +1988,11 @@ class PanelPcse:
             wald = float("nan")
 
         e: dict[str, Any] = {
-            "N": int(nobs),
+            # MEASURED split: for aweight both of these stay the ROW COUNT, while for iweight both
+            # become the weight SUM (1400 vs 4200 on the probe fixture). That is the opposite of
+            # xtreg/xtlogit, where iweight leaves e(N) at the unweighted row count -- the reports
+            # follow the command, not a shared rule.
+            "N": int(reported_n),
             "N_g": int(self._sizes.size),
             # The design block names both variables; without these the header printed "."
             # in the Group/Time rows even though the caller passed them.
@@ -1956,12 +2016,30 @@ class PanelPcse:
             "rank": int(k),
             "df": float(df_m),
             "r2": r2,
-            "r2_a": float(1.0 - (1.0 - r2) * (nobs - 1) / df_resid)
+            "r2_a": float(1.0 - (1.0 - r2) * (reported_n - 1) / df_resid)
             if df_resid > 0 and np.isfinite(r2)
             else float("nan"),
             "rmse": float(math.sqrt(rss / df_resid)) if df_resid > 0 else float("nan"),
             "rss": rss,
-            "mss": tss - rss,
+            # mss is NOT tss - rss when the fit is weighted, and the two weight types centre
+            # differently. MEASURED against StataNow 19.5:
+            #   aweight -> the transformed response is already sqrt(w/mean(w))*y and Stata centres
+            #              THAT (e(mss) = 1404.3331 - 1402.9277 = 1.40536);
+            #   iweight -> Stata keeps the original scale and centres with the weighted mean
+            #              (e(mss) = 4212.6566 - 4208.7831 = 3.87344).
+            # Deriving mss from tss - rss, or centring both the same way, misses one of them.
+            "mss": (
+                tss - rss
+                if weight_scale is None
+                else float(
+                    (
+                        (response - response.mean()) @ (response - response.mean())
+                        if self._resolved_weight_type == "aweight"
+                        else (self._weights * (self._y - float((self._weights * self._y).sum() / self._weights.sum())) ** 2).sum()
+                    )
+                    - rss
+                )
+            ),
             "tss": tss,
             "chi2": wald,
             "chi2type": "Wald",
@@ -1978,8 +2056,12 @@ class PanelPcse:
             "corr": "independent",
             "selection": self._selection,
             "rc": 0.0,
-            "sum_w": float(nobs),
+            "sum_w": float(reported_n),
         }
+        if self._weights is not None:
+            # Stata stores the prefix it was given; both keys are empty strings when unweighted.
+            e["wtype"] = str(self._resolved_weight_type)
+            e["wexp"] = "= w"
         if n_sigma is not None:
             # Stata stores the casewise period count and prints it in the header;
             # ``e(missmeth)``/``e(n_sigma)`` are what its own advice to switch to
@@ -1991,7 +2073,11 @@ class PanelPcse:
             params=beta,
             param_names=list(self._param_names),
             cov=cov,
-            resid=resid,
+            # Both are on the ORIGINAL scale, and ``nobs`` must stay the ROW COUNT because
+            # StataResults validates the residual length against it. Use the weight sum for an
+            # iweight fit and it raises "resid has 1400 entries but nobs is 4200"; the reported
+            # e(N) above is the weight sum and lives in ``e`` instead.
+            resid=self._y - self._X @ beta,
             fittedvalues=self._X @ beta,
             nobs=int(nobs),
             df_resid=float(df_resid),
@@ -2110,7 +2196,9 @@ class PanelPcse:
             mapping[int(code)][period] = int(row)
         return mapping
 
-    def _omega_meat(self, sigma: np.ndarray) -> np.ndarray:
+    def _omega_meat(
+        self, sigma: np.ndarray, weight_scale: np.ndarray | None = None
+    ) -> np.ndarray:
         """``X' Omega X`` accumulated the way Stata's ``glsaccum`` does.
 
         ``xtpcse.ado`` calls ``matrix glsaccum XomegaX = varlist,
@@ -2121,6 +2209,10 @@ class PanelPcse:
 
         which equals ``sum_{i,j} sigma_ij X_i'X_j`` only when the panel is
         balanced.  Writing it by period is what keeps unbalanced panels right.
+
+        When the model is weighted the regression runs on ``sqrt(w)*X``, so the meat picks up the
+        same scaling. Passing ``weight_scale`` here is what makes the weighted standard errors
+        reproduce Stata's; without it the iweight case came out 5.2x too small.
         """
 
         periods = self._period_values()
@@ -2130,12 +2222,78 @@ class PanelPcse:
             rows = np.flatnonzero(periods == period)
             codes = self._codes[rows]
             block = sigma[np.ix_(codes, codes)]
-            total += self._X[rows].T @ block @ self._X[rows]
+            design = self._X[rows]
+            if weight_scale is not None:
+                design = design * weight_scale[rows, None]
+            total += design.T @ block @ design
         return total
 
     def _n_covariances(self) -> int:
         m = int(self._sizes.size)
         return m * (m + 1) // 2
+
+
+#: ``xtpcse.ado:25`` declares ``[iweight aweight]`` -- those two and nothing else.
+_PCSE_WEIGHT_TYPES: frozenset[str] = frozenset({"iweight", "aweight"})
+
+_PCSE_WEIGHT_ALIASES: dict[str, str] = {
+    "iweight": "iweight",
+    "iw": "iweight",
+    "aweight": "aweight",
+    "aw": "aweight",
+    "fweight": "fweight",
+    "fw": "fweight",
+    "pweight": "pweight",
+    "pw": "pweight",
+}
+
+
+def _pcse_weight_type(weight_type: str | None, weights: Any) -> str | None:
+    """Resolve and police the weight type for ``xtpcse``.
+
+    MEASURED (StataNow 19.5): ``xtpcse`` accepts ``aweight`` and ``iweight``; ``fweight`` and
+    ``pweight`` raise r(101) "weights not allowed", which is exactly the grammar ``xtpcse.ado:25``
+    declares. The type is never guessed -- Stata requires the caller to spell out the prefix
+    ([U] 20.24) -- so passing weights without ``weight_type`` is an error rather than a default.
+    """
+
+    if weight_type is None:
+        if weights is None:
+            return None
+        raise ConsistencyError(
+            "xtpcse: weight_type is required when weights are given; Stata never infers the "
+            "weight type, and the bracket prefix ([aw=] or [iw=]) is part of the estimate"
+        )
+    raw = str(weight_type).strip().lower()
+    resolved = _PCSE_WEIGHT_ALIASES.get(raw)
+    if resolved is None:
+        raise ConsistencyError(
+            f"xtpcse: weight_type must be one of 'fweight', 'aweight', 'pweight' or 'iweight'; "
+            f"got {weight_type!r}"
+        )
+    if resolved not in _PCSE_WEIGHT_TYPES:
+        raise ConsistencyError(
+            f"xtpcse: Stata allows aweight, iweight but not {resolved}; it raises r(101) "
+            "'weights not allowed'"
+        )
+    return resolved
+
+
+def _pcse_weight_values(weights: Any, nobs: int) -> np.ndarray | None:
+    """The weight array, validated, or ``None`` when the fit is unweighted."""
+
+    if weights is None:
+        return None
+    values = np.asarray(weights, dtype=float).reshape(-1)
+    if values.size != nobs:
+        raise ConsistencyError(
+            f"xtpcse: weights have {values.size} entries but the sample has {nobs} rows"
+        )
+    if not np.all(np.isfinite(values)):
+        raise ConsistencyError("xtpcse: weights contain missing or infinite values")
+    if np.any(values < 0.0):
+        raise ConsistencyError("xtpcse: weights must be non-negative")
+    return values
 
 
 def _pcse_cov_label(cov_type: str | None) -> str:

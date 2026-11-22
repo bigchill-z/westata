@@ -3174,3 +3174,73 @@ UNSUPPORTED 移入 SUPPORTED。面板族只剩 `PanelPcse`（只吃 `aweight`）
 把 r199 的形状约束误读成能力缺失，本轮把语法位置错误误读成能力缺失——**同一个错误的两种外衣：
 把「我的探针写错了」当成「Stata 做不到」。**
 
+### 13.40 `xtpcse` 的 `aweight` / `iweight`
+
+**先纠正上一轮的一条错误记录**：第 29 轮把 `xtpcse` 记成「只吃 aweight」。重测并读
+`xtpcse.ado:25`，其语法声明是
+
+```
+syntax [varlist(fv ts)] [if] [in] [iweight aweight]
+```
+
+即**接受 aweight 与 iweight，拒绝 fweight 与 pweight**（r(101)）。另外两种被接受的权重
+**都不要求面板内恒定**——这可能正是上一轮探针写错后得出错误结论的原因：面板内变化的
+权重在此命令里完全正常。
+
+**方法转变**：这一轮不再穷举猜公式，直接读 `D:\Program Files\StataNow19\ado\base\x\xtpcse.ado`（934 行）。
+`xtpcse` 的加权不是「把权重塞进估计量」，而是三条互不相同的处理：
+
+| 行 | 内容 |
+|---|---|
+| 105–140 | **aweight**：`sum wtvar` 后 `replace wtvar = wtvar/r(mean)` 标准化到均值 1；`gen yvar = depvar*sqrt(wtvar)`，每个回归元同样乘 `sqrt(wtvar)`；连常数列也换成 `cons = sqrt(wtvar)` 并传 `noconstant tsscons`；**137 行 `replace wtvar = 1`** |
+| 176 | 无权重：`gen byte wtvar = 1` |
+| 292–307 | aweight 专用的 `e(r2)` 覆写 |
+| 744–806 | `getSigma`：`gen eiej = wtvar * e*L.delta.e`，再 `cov_ij = sum_ij / r(sum wtvar)` |
+| 341–345 | `mat XpXi = e(V)/e(rmse)^2`；`mat V = XpXi * XomegaX * XpXi`；`V = 0.5*(V+V')` |
+
+因此 aweight 之后的一切（regress、getSigma、glsaccum）都在**变换后的数据上无权重运行**；
+iweight 则把 `wtvar` 原样穿透到 regress、getSigma 与 `glsaccum [iw=sigvar*wtvar]`。getSigma
+的分子分母同含 `wtvar`，面板内恒定权重相消，所以 **Sigma 实际未加权**。
+
+**实测（100 firm × 14 year，`default_rng(7900)`，`w = firm % 5 + 1`，sum(w)=4200）**：
+
+| 情形 | b (x1, _cons) | V 对角 (x1, _cons) | e(N)=e(sum_w) | e(rmse) | e(rss) | e(mss) | e(r2) |
+|---|---|---|---|---|---|---|---|
+| 无 | 0.02382710716468218 / 0.04303174583180369 | 6.354107560577e-04 / 2.247792034035e-04 | 1400 | 0.9867736664099828 | 1361.2637316708394 | 0.7975289303765294 | 0.0005855308813529359 |
+| aweight | 0.03038751590670022 / 0.042769063071276946 | 7.477744302278e-04 / 3.888239763605e-04 | 1400 | 1.001760864859158 | 1402.9277128479887 | 1.4053637939852197 | 0.0009194765970192975 |
+| iweight | 0.030387515906700215 / 0.04276906307127695 | 2.077526647240e-04 / 8.655145007263e-05 | **4200** | 1.0012834948702405 | 4208.783138543966 | 3.8734391344551113 | 0.0009194765970194085 |
+
+实现后**三项全部复现到 4e-13 以内**（系数 5e-16、方差 5e-14）。
+
+**三个必须分开处理的报告量口径**：
+
+1. **`e(N)` / `e(sum_w)`**：aweight 是**行数 1400**，iweight 是**权重和 4200**。这与
+   `xtreg`/`xtlogit` 的 iweight 恰好相反（那边 e(N) 是未加权的行数）。报告量是**命令的
+   属性**，不是全包统一的规则——这是本项目第三次在同一处被迫承认这一点。
+2. **`e(mss)`**：不能用 `tss - rss` 反推，因为 aweight 的 `tss` 与 `rss` 各自都被加权，
+   但两者之差并不按同一比例缩放。aweight 用**变换后响应**的中心化平方和
+   （`response` 已是 `sqrt(w/mean(w))*y`）：1404.3331 − 1402.9277 = 1.40536；iweight 用
+   **原始尺度按加权均值中心化**：4212.6566 − 4208.7831 = 3.87344。
+3. **`e(r2)`**：两种权重给出**同一个 r2**（差 1.2e-13），因为它都按「加权、以加权均值
+   中心化」的总平方和算——1404.2189，而 aweight 的 `e(mss)` 用的是 1404.3331。也就是说
+   **Stata 自身的 `r2` 与 `mss`/`rss` 并不自洽**，两者必须各按各自公式算。
+
+**测试写错一次并已修正**：初版断言 `mss_aweight == mss_iweight / mean(w)`。这隐含「mss 按
+权重尺度等比缩放」，实际上 mss 的两个组成部分（中心化 tss 与 rss）确实各按 3.0 缩放
+（`rss_iweight = 3.0 * rss_aweight` 精确成立），但它们的**差**不按 3.0 缩放：3×1.40536 =
+4.216 ≠ 3.873。测试改为逐案钉住实测值，并把这条反直觉事实写成断言
+（`rss` 等比、`mss` 不等比），避免下一个人再按「差也等比」推。
+
+**`StataResults` 的 `nobs` 必须保持行数**：iweight 的报告 `e(N)` 是 4200，若把它传给
+`StataResults(nobs=...)`，会触发校验 `resid has 1400 entries but nobs is 4200`。第四次
+遇到「内部 n ≠ 报告 e(N)」（前三次：第 14 轮 iweight、第 27 轮 Nl、第 29 轮 xtreg fe）。
+`resid`/`fittedvalues` 一律用**原始尺度**。
+
+**测试**：`tests/test_pcse_weights.py`（23 项），含三种情形的系数/方差/rmse/rss/mss/r2、
+`e(N)` 随权重类型分裂、`w=1` 必须复现无权重结果、两种权重共享一个 r2 但 mss 不同、
+残差保持原始尺度，以及五种拒绝路径（缺 weight_type、fweight、pweight、未知类型、
+长度不符、负权重）。`tests/test_weight_inventory.py` 把 `PanelPcse` 从 UNSUPPORTED 移入
+SUPPORTED。
+
+**范围声明**：`correlation(ar1)` / `psar1` 仍未实现（`xtpcse.ado` 里对应代码块本身已被
+注释掉，但 Stata 命令仍接受该选项并改走 Prais-Winsten），本轮未触碰。

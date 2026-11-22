@@ -970,7 +970,7 @@
 | `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100 |
 | `subpop()` | `subpop=` | ✅ | margins.py `_subpop_mask` | 逐位吻合；**是子总体边际的唯一途径**（Stata 拒绝 `if`）；见 §13.102 |
 | `asbalanced` | `asbalanced=` | ⚠️ | margins.py `_asbalanced_design` | **预测值精确**（0.24953301 对 0.24953299）；与 `dydx` 组合明确拒绝；见 §13.103 |
-| `within()` | 无 | ❌ | sthlp:98 | 嵌套设计 |
+| `within()` | `within=` | ✅ | margins.py `_within_groups` | 嵌套设计逐位吻合（8 个组合）；见 §13.104 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
@@ -8425,3 +8425,71 @@ effects; the balanced-design derivative does not reproduce Stata's value
 2. **"分成两个路径分别对待"是诚实的选择。** 预测值精确、`dydx` 拒绝，
    比"整体标注为近似"更能保护使用者。
 3. **编译类是不可逾越的边界，但数值反推可以绕过它。** `_GEEUC`、`_marg_work.class` 两次都证明了这点。
+
+
+### 13.104 `margins ..., within()`：嵌套设计，逐位吻合
+
+`margins.sthlp:399-406`：`within(varlist)` "allows for nested designs"，包含"要在其上估计边际的
+嵌套变量"。它按变量的**联合取值**分组。
+
+#### 13.104.1 两条实测确立的行为
+
+**① 单变量时 `within(x)` 与 `over(x)` 完全等价**
+
+| 命令 | 四个值 |
+|---|---|
+| `margins, over(grp)` | 0.51666666, 0.51666667, 0.56666666, 0.64999998 |
+| `margins, within(grp)` | **完全相同** |
+
+`within()` 存在意义在**多变量**场景；单变量一致这条正是校验分组规则的锚点。
+
+**② 变量必须是模型的协变量**
+
+```
+. margins, within(sub)        （模型里没有 i.sub）
+factor sub not found in list of covariates
+r(111);
+```
+
+#### 13.104.2 嵌套场景（4 组 × 2 层，两者都是协变量）
+
+| 命令 | 值 |
+|---|---|
+| `margins, within(grp sub)`（Stata） | 0.46666667, 0.56666667, 0.5, 0.6, 0.7, 0.53333333, 0.6, 0.8 |
+| 本包 `within=["grp","sub"]` | **完全相同** |
+
+**8 个组合**（4 × 2），本包逐位吻合。
+
+#### 13.104.3 为什么这是真实缺口
+
+本包的 `over` **只支持单变量**（审计 §9.1 已记"仅单变量"），所以嵌套形式此前
+**无法表达**。`within()` 补上了这个能力。
+
+#### 13.104.4 实现
+
+`_within_groups(within, over, result, n)`：按 `pd.MultiIndex` 对变量的**联合取值**分组，
+`within` 优先于 `over`。
+
+协变量检查用**设计矩阵的列名**而非数据框的列——因为 `model_data` 包含全部原始列，
+用它判断会放过非协变量。检查同时接受三种形式：`label` 本身、`label[...]`、
+因子形式 `C(label)` / `(label)`。
+
+这一处我第一版写错了：只接受 `label` 与 `label[`，而 `grp` 在设计里是 `C(grp)[T.2.0]`，
+导致正常用例全部失败。测试 6 项中 5 项立刻报错，一轮内修正。
+
+#### 13.104.5 测试
+
+`tests/test_margins_within.py`（**6 项**）：嵌套 8 值与 Stata、**单变量等于 `over`**（分组规则的锚点）、
+**嵌套组的数量多于任一单变量**（防止只按第一个变量分组）、
+**非协变量被拒**、与 `dydx` 组合可用、参考水平也参与分组（8 个标签互不相同）。
+
+回归：`margins`/`contrast` → **269 passed**；`check_naming.py` → 0 finding。
+
+#### 13.104.6 三条教训
+
+1. **单变量时与另一选项等价，是校验分组规则最好的锚点。** 不必先做多变量，
+   先用"应与 `over` 完全相同"确认基础正确。
+2. **"是数据列"不等于"是模型协变量"。** Stata 的 r(111) 指的是后者；
+   用 `model_data.columns` 判断会放过非协变量。
+3. **因子在设计矩阵里是展开形式。** 协变量检查必须同时接受 `grp`、`grp[...]`、`C(grp)` 三种写法，
+   只写前两种会让所有因子用例失败。

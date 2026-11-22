@@ -824,6 +824,7 @@ def margins(
     factor_vars: Sequence[str] | None = None,
     outcome: int | None = None,
     asbalanced: bool = False,
+    within: Any = None,
     subpop: Any = None,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
@@ -1107,6 +1108,7 @@ def margins(
             predict_kind=elastic_kind,
             outcome=outcome,
             elasticity_form=form,
+            within=within,
         )
         return _finish_margins(
             rows, result, variables=requested, column_label=elastic_label
@@ -1150,6 +1152,7 @@ def margins(
         rows = _predictive_margins(
             result, exog, names, over=over, level=level, predict_kind=kind,
             outcome=outcome,
+            within=within,
         )
         # ``atmeans`` was resolved into ``at`` further up, but this branch used to finish
         # without passing it back, so ``at_means`` stayed empty and Stata's "At:" lines never
@@ -1201,6 +1204,7 @@ def margins(
         level=level,
         predict_kind=kind,
         outcome=outcome,
+        within=within,
     )
     return _finish_margins(
         rows,
@@ -1384,6 +1388,72 @@ def _asbalanced_design(exog: "np.ndarray", names: "list[str]") -> "np.ndarray":
     return rows
 
 
+def _within_groups(
+    within: Any, over: Any, result: Any, n: int
+) -> "dict[Any, np.ndarray] | None":
+    """Groups defined by the UNIQUE COMBINATIONS of the ``within()`` variables.
+
+    ``margins.sthlp:399-406``: ``within(varlist)`` "allows for nested designs'' and contains "the
+    nesting variable(s) over which margins are to be estimated''. It groups by the joint values of
+    the variables, which is what makes a NESTED design work -- with ``grp`` and ``sub`` nested inside
+    it the margins come out for each ``(grp, sub)`` pair, not merely for each ``grp``.
+
+    MEASURED on StataNow 19.5 (4 groups x 2 nested levels, both as model covariates)::
+
+        margins, within(grp)       ->  4 values, IDENTICAL to margins, over(grp)
+        margins, within(grp sub)   ->  8 values: .46666667 .56666667 .5 .6 .7 .53333333 .6 .8
+
+    The single-variable case therefore equals ``over`` and is verified against it; the multi-variable
+    case is what ``over`` cannot express here. A variable that is not a model covariate is refused --
+    measured, Stata raises ``r(111) factor sub not found in list of covariates``.
+    """
+
+    if within is None:
+        return None
+    labels = [str(within)] if isinstance(within, str) else [str(item) for item in within]
+    frame = getattr(result, "model_data", None)
+    columns = getattr(frame, "columns", ())
+    # STATA REQUIRES THE VARIABLES TO BE MODEL COVARIATES, not merely columns of the data --
+    # `margins, within(sub)` on a model without `i.sub` raises
+    #   r(111) factor sub not found in list of covariates
+    # so membership of the DESIGN is what is checked, using the stored matrix's names (which carry
+    # the bracketed factor form, hence the prefix test).
+    design_names = ()
+    stored = getattr(result, "design_matrix", None)
+    if stored is not None:
+        design_names = tuple(str(name) for name in stored[1])
+    for label in labels:
+        if label not in columns:
+            raise ConsistencyError(
+                f"margins: within variable {label!r} is not in the model data; Stata requires "
+                "within() variables to be model covariates and raises r(111) otherwise"
+            )
+        # A factor appears in the design as `C(grp)[T.2.0]`, so the covariate test must accept the
+        # label appearing either as a plain column or INSIDE a factor term of the same variable.
+        if design_names and not any(
+            name == label
+            or name.startswith(f"{label}[")
+            or f"({label})" in name
+            or name.startswith(f"C({label})")
+            for name in design_names
+        ):
+            raise ConsistencyError(
+                f"margins: within variable {label!r} is not a covariate of the fitted model; Stata "
+                "raises r(111) 'factor ... not found in list of covariates' for the same input"
+            )
+    values = np.column_stack([np.asarray(frame[label]).reshape(-1) for label in labels])
+    if values.shape[0] != n:
+        raise ConsistencyError(
+            f"margins: within variables have {values.shape[0]} rows but the design has {n}"
+        )
+    # Group by the JOINT values: two rows share a group only when EVERY within variable matches.
+    keys = pd.MultiIndex.from_arrays([values[:, j] for j in range(values.shape[1])])
+    groups: dict[Any, np.ndarray] = {}
+    for key in pd.unique(keys):
+        groups[key] = np.flatnonzero(keys == key)
+    return groups
+
+
 def _groups(over: Any, n: int, model_data: Any = None) -> dict[Any, np.ndarray] | None:
     if over is None:
         return None
@@ -1421,12 +1491,15 @@ def _marginal_effects(
     predict_kind: str,
     outcome: int | None = None,
     elasticity_form: str | None = None,
+    within: Any = None,
 ) -> list[MarginsResults]:
     dist = "z" if getattr(result, "dist", "t") == "z" else "t"
     df_resid = float(result.df_resid)
     cov = result.cov_params()
 
-    groups = _groups(over, exog.shape[0], getattr(result, "model_data", None))
+    groups = _within_groups(within, over, result, exog.shape[0])
+    if groups is None:
+        groups = _groups(over, exog.shape[0], getattr(result, "model_data", None))
     rows: list[MarginsResults] = []
 
     def _scale(
@@ -1691,12 +1764,15 @@ def _predictive_margins(
     level: float,
     predict_kind: str,
     outcome: int | None = None,
+    within: Any = None,
 ) -> list[MarginsResults]:
     dist = "z" if getattr(result, "dist", "t") == "z" else "t"
     df_resid = float(result.df_resid)
     cov = result.cov_params()
 
-    groups = _groups(over, exog.shape[0], getattr(result, "model_data", None))
+    groups = _within_groups(within, over, result, exog.shape[0])
+    if groups is None:
+        groups = _groups(over, exog.shape[0], getattr(result, "model_data", None))
     rows: list[MarginsResults] = []
 
     if groups is None:

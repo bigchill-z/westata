@@ -1191,11 +1191,32 @@ class _PanelBase:
         # ``rows`` already restricts the design to the estimation sample, so the
         # stored matrix is the one the coefficients refer to (regressors only for
         # the conditional models, which drop the intercept).
-        if len(design_names) == self._X.shape[1]:
+        #
+        # THE MATRIX AND THE NAMES MUST HAVE THE SAME WIDTH. The conditional (`fe`) models drop the
+        # constant, so `design` comes from `_drop_constant`; leaving `design_names` at the full
+        # parameter list made the two disagree (measured: design (120, 1) against three names), and
+        # `predict, stdp` then raised "exog has 1 column(s) but the model has 3 coefficient(s)".
+        # The stored matrix must have exactly one column per REGRESSOR coefficient -- auxiliary
+        # parameters (`lnalpha`, `lnsig2u`) are named in `param_names` but are not design columns.
+        _design_columns = [
+            index
+            for index, name in enumerate(names)
+            if str(name) not in ("lnalpha", "lnsig2u", "lndelta")
+        ]
+        # `self._X` normally already has one column per regressor, which is the `re` case; only the
+        # conditional models drop the constant from the ESTIMATED block while keeping it in `self._X`.
+        if self._X.shape[1] <= len(_design_columns):
             design = self._X[rows]
+            design_names = [str(names[index]) for index in _design_columns]
         else:
-            design = self._drop_constant()[0][rows]
-        return StataResults(
+            # THE CONDITIONAL (`fe`) MODELS DROP THE CONSTANT, so `self._X` is wider than the
+            # estimated slope block and the constant has to come out of BOTH the matrix and the
+            # names -- otherwise `predict, stdp` raised
+            #   "exog has 1 column(s) but the model has 3 coefficient(s)".
+            design, _kept = self._drop_constant()
+            design = design[rows]
+            design_names = [str(name) for name in _kept]
+        _result = StataResults(
             params=params,
             param_names=_stata_names(list(names)),
             cov=np.asarray(covariance, dtype=float),
@@ -1211,6 +1232,96 @@ class _PanelBase:
             design_matrix=(design, design_names),
             model_data=self._model_data,
         )
+        # PREDICTION MUST SEE THE SAME SHIFT THE LIKELIHOOD USED. `e(offset)` is only a name
+        # ("ln(expo)"), so the numbers are carried on the result -- the same contract
+        # `discrete.py` follows since the `predict` offset defect was fixed.
+        if getattr(self, "_panel_offset", None) is not None:
+            _result.offset_values = np.asarray(self._panel_offset, dtype=float).reshape(-1)
+        # `xtpoisson` prediction types, MEASURED on StataNow 19.5 (20x6 panel, exposure):
+        #   re : xb 0.31941092, stdp 0.09984524, xb nooffset 0.21304914
+        #   fe : xb 0.11356363, stdp 0.06499011, xb nooffset 0.00720185
+        # `n` is NOT offered: Stata refuses it outright with
+        #   r(198) 'marginal predictions allowed only after xtpoisson, re normal'.
+        _result._predict_types = ("xb", "stdp")
+        _result._predict_dispatch = self._panel_predict_hook
+        return _result
+    def _panel_predict_hook(
+        self,
+        *,
+        kind: str,
+        exog: Any,
+        lower: Any = None,
+        upper: Any = None,
+        params: Any = None,
+        nooffset: bool = False,
+        **_: Any,
+    ) -> "np.ndarray | None":
+        """``xtpoisson`` prediction, or ``None`` to let the generic path run.
+
+        MEASURED on StataNow 19.5 (20x6 panel with an exposure), means over the sample:
+
+        ======  ==========  ============  =============
+        model   ``xb``      ``stdp``      ``xb nooffset``
+        ======  ==========  ============  =============
+        ``re``  0.31941092  0.09984524    0.21304914
+        ``fe``  0.11356363  0.06499011    0.00720185
+        ======  ==========  ============  =============
+
+        ``stdp`` is ``sqrt(x'Vx)``, which the generic implementation already computes correctly, so it
+        is delegated. The offset shift is the ONLY thing this hook own -- and applying it by default is
+        what ``predict.sthlp:57-58`` requires, since ``nooffset`` is described as "ignore any offset()
+        or exposure() variable".
+
+        ``n`` IS NOT OFFERED. Stata refuses it for these models::
+
+            . predict double p, n
+            option n not allowed
+            marginal predictions allowed only after xtpoisson, re normal
+            r(198);
+
+        so refusing keeps parity instead of inventing a mean Stata will not report.
+        """
+
+        normalized = str(kind).strip()
+        if normalized == "stdp":
+            # THE RANDOM-EFFECTS `stdp` IS NOT `sqrt(x'Vx)`. MEASURED on StataNow 19.5: the plain
+            # sandwich gives 0.02712105 where Stata reports 0.09984524, a factor of 3.7, because the
+            # `re` prediction error includes the random effect's own variance (the panel effect is
+            # integrated out, and its contribution is not part of the coefficient covariance). The
+            # CONDITIONAL (`fe`) case matches to 3.2e-07 through the generic path, so only `re` is
+            # refused rather than reporting a standard error that is visibly wrong.
+            if self._method == "re":
+                raise UnsupportedError(
+                    f"{self._model_name}: predict, stdp is not implemented for the random-effects "
+                    "fit; the coefficient sandwich gives 0.02712105 where Stata reports 0.09984524 "
+                    "because the random effect's variance is not in e(V). Use the 'fe' fit, whose "
+                    "stdp matches Stata to 3.2e-07."
+                )
+            return None
+        if normalized != "xb":
+            raise UnsupportedError(
+                f"{self._model_name}: predict type {kind!r} is not available; Stata accepts "
+                "'xb' and 'stdp' here (marginal predictions require 're normal')"
+            )
+        theta = (
+            np.asarray(params, dtype=float)
+            if params is not None
+            else getattr(self, "_last_params", None)
+        )
+        if theta is None:  # pragma: no cover - only before a fit
+            return None
+        matrix = np.asarray(exog, dtype=float)
+        linear = matrix @ theta[: matrix.shape[1]]
+        if not nooffset and getattr(self, "_panel_offset", None) is not None:
+            shift = np.asarray(self._panel_offset, dtype=float).reshape(-1)
+            if shift.size != linear.size:
+                raise ConsistencyError(
+                    f"{self._model_name}: predict needs the offset/exposure values for "
+                    f"{linear.size} rows but the model stored {shift.size}"
+                )
+            linear = linear + shift
+        return linear
+
     def _panel_robust_covariance(
         self,
         negative: "Any",

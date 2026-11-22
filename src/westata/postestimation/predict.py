@@ -1169,6 +1169,13 @@ def _is_auxiliary_name(name: str) -> bool:
         return True
     if text.startswith("cut") and text[len("cut") :].isdigit():
         return True
+    # THE PANEL ESTIMATORS REPORT THEIR DISPERSION WITHOUT THE SLASH. `xtpoisson, re` carries
+    # `param_names == ['_cons', 'x', 'lnalpha']` while its own design matrix names the same column
+    # `/lnalpha`; the slash test therefore counted `lnalpha` as a regressor and `predict, stdp` raised
+    #   "exog has 1 column(s) but the model has 3 coefficient(s)".
+    # `lnsig2u` is the Gaussian random effect's equivalent (`xtpoisson, re normal`).
+    if text in ("lnalpha", "lnsig2u", "lndelta"):
+        return True
     return text.startswith("var(e.")
 
 

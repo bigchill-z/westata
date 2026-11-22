@@ -3487,38 +3487,51 @@ Stata **不是**简单地在平衡设计上对导数取平均。当前实现对
 下一轮转向 `within()` 或其他审计块。
 
 
-## 【之二十九】2026-11-23 `xtpoisson` 没有注册任何 `predict` 类型
+## 【之二十九】2026-11-23 `xtpoisson, re` 的 `predict, stdp`
 
-**状态：待决策。`predict` 的 `nooffset` 已实现并修复默认行为（第 86 轮），剩此项。**
+**状态：待决策。`fe` 的三项预测全部精确，`re` 的 `stdp` 明确拒绝。**
 
-### 已确认
+### 已实现并验证（StataNow 19.5，20×6 面板 + exposure）
+
+| 模型 | `xb` | `stdp` | `xb nooffset` |
+|---|---|---|---|
+| **`fe`** | **0.11356363**（差 3.9e-09） | **0.06498979**（差 3.2e-07） | **0.00720185**（差 3.4e-09） |
+| `re` | 0.31942176 | **拒绝** | 0.21305998 |
+
+### `re` 的 `stdp` 为什么拒绝
+
+纯 sandwich `sqrt(x'Vx)` 给出 **0.02712105**，而 Stata 报 **0.09984524** —— **差 3.7 倍**。
+原因是 `re` 的预测误差包含**随机效应自身的方差**（已被积分掉，不在 `e(V)` 里）。
+
+条件（`fe`）情形走通用路径与 Stata 吻合到 3.2e-07，所以只拒绝 `re`。
+
+### `re` 的点预测为什么差 1.1e-5
+
+**不是 predict 的问题**：系数本身就有这个量级的差异
+（`x` 0.45431157 对 Stata 0.45431411，`lnalpha` -16.89 对 -17.09，两者都贴边界）。
+这是长期存在的 `re` 边界退化问题（§13.88 已记录）。测试因此断言
+**与 `nooffset` 的差值**（即位移本身），而不是与 Stata 的绝对差。
+
+### `n` 在两种模型下都拒绝
+
+Stata 自身拒绝：
 
 ```
-UnsupportedError: predict: no prediction types registered for 'xtpoisson, re';
-known models: [...]
+option n not allowed
+marginal predictions allowed only after xtpoisson, re normal
+r(198);
 ```
-
-上一轮给 `xtpoisson` 加了 `exposure`/`offset`，但它**完全没有 predict 类型**。
-相较之下 `Poisson`（`discrete.py`）有通用路径可用。
-
-### 为什么本轮没做
-
-`xtpoisson` 的 `re`/`fe`/`pa` 结果对象由 `panel_nonlinear.py` 组装，
-需要单独注册 `_predict_dispatch` 或 `_predict_types`。本轮已把时间用在
-`predict` 默认 offset 的修复上（影响面更大，覆盖所有含 offset 的模型）。
 
 ### 下一轮的候选
 
-**A. 给 `PanelPoisson` 注册 predict 类型**（推荐）
-需要提供 `xb`/`n`/`stdp`，并与刚修好的 `offset_values` 机制一致
-（`xtpoisson` 的 offset 存在 `_panel_offset` 上，需要同样挂到结果对象）。
+**A. 实现 `re` 的 `stdp`**
+需要把随机效应方差并入预测误差。已知锚点（0.09984524）与候选（0.02712105）。
 
-**B. 转向其他审计块**
-`xtpoisson` 的 predict 是较小范围，可与其他项合并处理。
+**B. 实现 `re normal` 的 `n`**
+`re normal` 允许 `n`（实测 1.5997771），且本包已支持 `distribution="normal"`。
 
 ### 需要你拍板
 
 选 **A** / **B**？
 
-**在你答复前维持现状**：`predict` 的 offset 默认行为已修复（430 项测试通过），
-`xtpoisson` 的 predict 仍不可用。
+**在你答复前维持现状**：`fe` 全精确，`re` 的 `stdp` 与两侧的 `n` 均明确拒绝。

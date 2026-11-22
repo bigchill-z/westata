@@ -987,7 +987,9 @@
 |---|---|---|---|---|
 | `xb`/`stdp`/`score`/`scores`/`stddp` | `kind=` 对应值 | ✅ | predict.py:51-72 | 逐模型注册 |
 | `nooffset` | `nooffset=` | ✅ | predict.py `_linear_index` | **默认已含 offset**（原为永久 nooffset，见 §13.106）；`equation()` 仍缺 |
-| 命令专属 `pr()`/`e()`/`ystar`/`hat`/`cooksd`/`dfbeta`/`u`/`xbu`/`ue`/`psel`/`mills`/`cte` 等 | `kind`+`lower`/`upper`/`outcome`/`n` | ✅ | predict.py:50-208；GAP_REGISTER | 覆盖面较广 |
+| 命令专属 `pr()`/`e()`/`ystar`/`hat`/`cooksd`/`dfbeta`/`u`/`xbu`/`ue`/`psel`/`mills`/`cte` 等 | `kind`+`lower`/`upper`/`outcome`/`n` |
+| `xtpoisson` 的 `xb`/`stdp` | `kind=` | ✅ | panel_nonlinear.py `_panel_predict_hook` | `fe` 三项精确；`re` 的 `stdp` 明确拒绝（sandwich 差 3.7 倍）；见 §13.107 |
+| `xtpoisson` 的 `n` | — | ⛔ | | Stata 自身 r(198) 拒绝（需 `re normal`）| ✅ | predict.py:50-208；GAP_REGISTER | 覆盖面较广 |
 | `if e(sample)` | 由结果对象样本决定 | ⚠️ | sthlp:124 | |
 
 ### 9.3 `lincom`/`nlcom`/`test`/`testnl`
@@ -8611,3 +8613,68 @@ Stata 要求 out-of-sample 预测必须提供 offset。
    只改一处会让两者给出不一致的答案。提取 `_linear_index` 后无此风险。
 3. **"比值等于某个因子"是一个容易错的假设。** 两个均值之比不等于因子的均值；
    记录位移时应当用**差值**。
+
+
+### 13.107 `xtpoisson` 的 `predict`：`fe` 三项精确，`re` 的 `stdp` 与 `n` 拒绝
+
+审计 §9.2 记 `xtpoisson` 的 predict 完全不可用（`no prediction types registered`）。本轮注册。
+
+#### 13.107.1 目标值与结果（StataNow 19.5，20×6 面板，带 exposure）
+
+| 模型 | `xb` | `stdp` | `xb nooffset` |
+|---|---|---|---|
+| **`fe`** | **0.11356363**（差 3.9e-09） | **0.06498979**（差 3.2e-07） | **0.00720185**（差 3.4e-09） |
+| `re` | 0.31942176（差 1.1e-05） | **拒绝** | 0.21305998 |
+
+#### 13.107.2 `re` 的 `stdp` 差 3.7 倍，拒绝而非发布
+
+纯 sandwich `sqrt(x'Vx)` = **0.02712105**，Stata 报 **0.09984524**。
+
+原因：`re` 的预测误差含**随机效应自身的方差**，它被积分掉了、不在 `e(V)` 里。
+`fe` 情形走通用路径与 Stata 吻合到 3.2e-07，所以只拒绝 `re`。
+
+#### 13.107.3 `re` 点预测差 1.1e-05 不是 predict 的问题
+
+系数本身就有这个量级的差异（`x` 0.45431157 对 0.45431411；`lnalpha` −16.89 对 −17.09，
+两者都贴边界）。这是 §13.88 记录的边界退化。
+
+所以测试**断言与 `nooffset` 的差值**（位移本身），而不是绝对差 —— 后者受系数精度限制，
+断言它会变成"测试一个已知的、与本改动无关的缺陷"。
+
+#### 13.107.4 `n` 在两种模型下都拒绝（Stata 也拒绝）
+
+```
+option n not allowed
+marginal predictions allowed only after xtpoisson, re normal
+r(198);
+```
+
+#### 13.107.5 三处顺带修复的缺陷
+
+发现并修复：
+
+1. **`param_names` 里 `lnalpha` 没有 `/` 前缀**，导致 `_is_auxiliary_name` 把它当回归元，
+   `predict, stdp` 报 "exog has 1 column(s) but the model has 3 coefficient(s)"。
+2. **`design_matrix` 的矩阵与名字宽度不一致**：`re` 存了 3 个名字但 1 列矩阵；
+   `fe` 存了 2 个名字但 1 列。
+3. **`_coefficient_block` 需要识别不带斜杠的 `lnalpha`/`lnsig2u`/`lndelta`。**
+
+这三处若不修，`stdp` 在任何面板模型上都不可用 —— 不只是 `xtpoisson`。
+
+#### 13.107.6 测试
+
+`tests/test_xtpoisson_predict.py`（**9 项**）：`fe` 的 `xb`/`stdp` 与 Stata、
+`fe` 的 `nooffset`、**默认确实应用了位移**（否则两者相同）、
+结果对象携带 `offset_values`、`re` 的**位移差值**正确、
+两种模型下 `n` 均被拒、`re` 的 `stdp` 被拒并说明差值。
+
+回归：`panel_nonlinear`/`predict`/`xtpoisson` → **437 passed**；`check_naming.py` → 0 finding。
+
+#### 13.107.7 三条教训
+
+1. **`param_names` 与设计矩阵的命名约定可能不一致。** 同一列在设计矩阵里叫 `/lnalpha`、
+   在参数里叫 `lnalpha`；按斜杠判断辅助参数会漏掉后者。
+2. **矩阵与名字必须同宽。** 面板结果一度存了 3 个名字配 1 列矩阵，
+   任何按列数做的检查都会失败。**存储结构自身要自洽，否则下游无从下手。**
+3. **"差 3.7 倍"要查缺了什么成分，而不是调系数。** `re` 的 `stdp` 缺的是随机效应方差，
+   不是缩放因子 —— 这与 §13.98 的比值判据一致。

@@ -2658,3 +2658,69 @@ lev = df["lev"].describe(); lev["max"] / lev["mean"]
 | A. 维持现状（当前）| 记录为已知差异 | `max/mean` 类比值最多差 ~1e-8 |
 | B. 仅对 leverage 用 Kahan 求和 | 局部改动，只影响 `predict lev` 的汇总 | 需自定义 `describe` 路径 |
 | C. 全局改 Kahan 求和 | 所有 `mean` 类输出与 Stata 对齐 | 波及面大，需全量回归 |
+
+
+## 【之十四】2026-11-23 `rd_robust` 的 MSE 最优带宽选择（`bwselect`）是否继续做
+
+**状态：待决策。**
+
+### 背景
+
+审计里 `rd_robust` 的「MSE 最优带宽选择」记为**尚未实现**：不传 `bandwidth=` 会抛
+`UnsupportedError`。这是审计列出的最后一个**估计类**缺口。
+
+### 已经查明的部分
+
+`src/westata/estimators/rdbandwidth.py` 已有**组合层**的全部实现（含决定性的符号差异）：
+
+- `pilot_bandwidth(running)`：`C_c · min(1, (iqr/sd)/1.349) · N^(-1/5)`，`stdvars(on)` 语义，
+  三个核常数 `C_C_TRIANGULAR=2.576` / `C_C_EPANECHNIKOV=2.34` / `C_C_UNIFORM=1.843`；
+- `combine_mserd`（`C_r[2] - C_l[2]`，**减号**）、`combine_msesum`（**加号**）、
+  `combine_msetwo`（逐侧）；
+- `rd_exponent(order)` / `derivative_scale(order)`。
+
+### 已经验证到什么程度（本机实测，StataNow 19.5，600 行 fixture）
+
+`rdrobust y x` 的默认 `bwselect(mserd)` 给 `h = 0.23446477111400932`、
+`b = 0.3795104359041146`。用「两侧局部多项式估 `m''`、`s²`、密度」的文献公式，
+拿 `Cc=2.576`、`s² = rss/k`，能算出 `h = 0.2345081475`，**相对误差 1.85e-4**。
+
+也就是说 `h` 的公式形式已经复现到 1e-4 量级，但**没有达到本项目的精度门槛**（其它命令都是
+1e-10 级）。而 `b` 差得远：目标 `b/base = 2.1207`，即常数 ≈ **192.9**，与 `h` 的 `2.576² ≈ 6.64`
+完全无关 —— 说明 `b` 还有额外的正则化项与不同的变量组合，我未能确定其形式。
+
+### 阻塞原因（技术）
+
+`rdrobust_bw()` 本体在 `rdrobust` 的 **Mata 库（不可读字节码）**里，`rdbwselect.ado` 只负责
+参数分派与显示。`rdbandwidth.py` 的 docstring 也写明「`C[1..3]` come from `rdrobust_bw()` in the
+Mata library, which is non-readable bytecode -- so this function is the COMBINATION step only」。
+
+已实测到的 6 种 `bwselect` 全部目标值（同一 fixture）：
+`mserd` h=0.23446477111400932 b=0.3795104359041146；
+`msetwo` h=(0.33605075902781145, 0.15951410817255374) b=0.5908217769712362；
+`msesum` h=0.17966074799844553 b=0.3607946456536614；
+`cerrd` h=0.17028250706604134（b 同 mserd）；
+`certwo` h=(0.24406039967887838, 0.11584879947196126)；
+`cersum` h=0.13048050862898963。
+另有 `p(2)` / `q(3)` / `kernel(uniform)` 三种变体各一组值。
+
+### 三个选项
+
+**A. 只接线 `mserd` 且接受 1e-4 精度（不推荐）**
+把已验证的 `h` 公式接上，`b` 用实测常数凑。问题：`b` 的常数没有物理依据，换一份数据就会偏；
+而且必须在 docstring 里写「本带宽选择与 Stata 差 1e-4」，与全包 1e-10 的口径不一致。
+这正是审计反复批评的「半成品并入」。
+
+**B. 完整实现（推荐，但工作量大）**
+补齐 `C` 系数估计（`m''`、`s²`、密度、以及 `b` 的正则化项），对 6 种 `bwselect` × 3 种核 ×
+`p/q` 组合逐一与上面 9 组实测值对齐到 1e-10。需要先从 Stata 侧做**参数扫描**反推
+`rdrobust_bw` 的每个中间量（可用 `rdbwselect` 的未文档化 `sigmavar`/`detail` 选项辅助），
+预计需要一个完整轮次。
+
+**C. 保持现状**
+继续抛 `UnsupportedError`（错误信息已明确说明「pass bandwidth= explicitly」），
+把审计条目标为「**已确认为不可达**：核心在 Mata 字节码，且本包已有显式拒绝而非静默猜测」。
+
+### 需要你拍板
+
+选 **A** / **B** / **C**？若选 B，是否接受它占用一个完整轮次（含大量 Stata 侧参数扫描）？

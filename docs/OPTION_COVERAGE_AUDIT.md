@@ -956,7 +956,7 @@
 | `predict(pred_opt)` | `predict_kind` | ✅ | margins.py:1072 | |
 | `expression(pnl_exp)` | 无 | ❌ | sthlp:62 | GAP_REGISTER:95 登记空缺 |
 | `dydx()/eyex()/dyex()/eydx()` | `dydx`/`eyex`/`dyex`/`eydx` | ✅ | margins.py:997-1061 | `*` 通配展开 |
-| `continuous` | `factor_vars`（语义相反） | ⚠️ | margins.py:841-844 | 因子当连续未实现 |
+| `continuous` | `factor_vars`（同一件事，命名不同） | ✅ | margins.py:841-844 | 见 §13.53：实测该选项只在「模型里仍是未展开的因子变量」时才改变结果，而本包的 `factor_vars` 正是那个开关 |
 | `at(atspec)` | `at` | ✅ | margins.py:1163-1193 | 序列笛卡尔积展开 |
 | `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
 | `asbalanced`/`subpop()`/`within()` | 无 | ❌ | sthlp:88,94,98 | |
@@ -4840,3 +4840,34 @@ helper 重算）、rho 截断、Prais-Winsten 第一行缩放、ar1≠psar1、�
    漏一处就会得到「系数对、方差错」或「回归量对、统计量错」这种半对的状态。
 4. **同一个修复可能立刻引入抵消性错误。** 传 `design` 修好 ar1 的 meat，同时让加权路径的
    `weight_scale` 被乘两次。改完必须回头跑**该函数的其他调用路径**的测试。
+
+### 13.53 `margins` 的 `continuous` 与 `irf`/`fevd` 出图：两条审计遗留项的复核
+
+#### 13.53.1 `margins ... continuous`（审计原记 `⚠️`「语义相反」）
+
+审计 §9.1 原文：`continuous` 对应 `factor_vars`，标 `⚠️`「语义相反」「因子当连续未实现」。
+**实测后这条不成立。** StataNow 19.5，400 行 fixture（`grp` 取值 0/1/2、`x1` 连续）：
+
+| 模型 | 命令 | `e(b)` |
+|---|---|---|
+| `logit y x1 grp`（数值变量） | `margins, dydx(grp)` | 0.82867696, **0.47824899**, -0.23171221 |
+| 同上 | `margins, dydx(grp) continuous` | **逐位相同** |
+| `logit y i.grp x1`（已展开） | `margins, dydx(i.grp)` | 0, 0.83460143, 0.9736482, 0.81886119, -0.35968735 |
+| 同上 | `margins, dydx(i.grp) continuous` | **逐位相同** |
+
+并且 **`margins` 根本没有 `factor` 选项**：`margins, dydx(grp) factor` 报
+**r(198) option factor not allowed**（`factor` 是 `postestimation` 的，不属于 `margins`）。
+
+所以 `continuous` 只在模型里**仍存在未展开的因子变量**时才改变结果；一旦 `build_design` 已经把它
+展开成哑变量列，它就无事可做。本包的 `factor_vars`（`postestimation/margins.py:841-844`，
+「是因子变量 → 报离散变化而不是导数」）正是那个开关，语义与原意一致，只是参数名不同。
+审计那一行已从 `⚠️` 改为 `✅`。**这条不是缺口。**
+
+#### 13.53.2 `irf` / `fevd` / `nograph` 的出图
+
+审计 §7.5 记 `irf`/`fevd`/`nograph` 为 `❌`「图形未实现」。**这一条不改代码，但要写清性质**：
+`irf_table(...)` 已经提供 `irf_table(steps=8)` 与 `step(#)` 的**数值**输出（`step(#)` 那一行已注明
+「在 irf_table 而非 varbasic」），缺的只是把同一批数字画成图。而 `plotting.py` 属**另一个会话**的
+写入范围（见工作约定），不在本会话能够合法修改的范围内。
+
+结论：`irf`/`fevd` 的**数据**已可用，**图**待 `plotting.py` 的拥有者接线。

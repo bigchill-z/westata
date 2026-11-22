@@ -619,3 +619,14 @@ from westata._compat import install_aliases as _install_aliases
 
 _install_aliases(_sys.modules[__name__])
 del _install_aliases, _sys
+
+# `level(#)` IS A UNIVERSAL ESTIMATION OPTION, so it is installed once here rather than retyped into
+# every estimator's `fit`. See westata/_level.py for why a post-hoc attribute is not a shortcut.
+from westata._level import install_level_option as _install_level_option
+
+_install_level_option(
+    [_value for _value in tuple(globals().values()) if isinstance(_value, type)]
+)
+del _install_level_option
+if "_value" in dir():
+    del _value

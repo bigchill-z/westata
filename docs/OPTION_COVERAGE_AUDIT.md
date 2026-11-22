@@ -5626,3 +5626,89 @@ test_nonlinear.py test_weight_inventory.py` → **218 passed**；`check_naming.p
    不能因为一族对了就推断另一族。
 2. **短别名要在进入通用工具之前归一化。** `iw` 通过了本方法的守卫却在
    `normalize_weights` 里以另一个错误信息失败 —— 两处各有一张表，必然漂移。
+
+
+### 13.63 `level(#)` 其实是**全局缺口**：116 个估计器里只有 16 个接受它
+
+前面 §13.61 只处理了 `sureg`/`mvreg` 两条。做系统性复核（`inspect.signature` 扫全部导出类）时
+发现这不是两条，而是**100 条**：
+
+```
+total estimators 116   with level 16   WITHOUT level 100
+```
+
+也就是说 `Tobit().fit(level=0.99)`、`GARCH().fit(level=...)`、`QuantileRegress().fit(...)`、
+DID、面板全族、`teffects` 全族、`svy` 全族、`VAR`/`VECM`、`Heckman`、`Intreg` … 全部抛
+
+```
+TypeError: <Class>.fit() got an unexpected keyword argument 'level'
+```
+
+而 `level(#)` 是 Stata 的**通用估计选项**（`[R] estimation options`），出现在几乎所有 `e()` 类命令的
+语法里。
+
+#### 13.63.1 为什么这是「形状」问题而不是 100 个独立缺口
+
+`StataResults` **早已支持** `level`：它把值存进 `_level`，`conf_int()` 从它推临界值。
+缺的只是「`fit()` 不接这个参数、也不往结果上写」。把这个参数逐类补进 100 个 `fit` 并各自转发到
+自己的 `StataResults(...)` 调用，等于制造 100 次「漏一个」的机会 —— 而这正是要修的缺陷本身。
+
+所以改在**一处**：新增 `src/westata/_level.py`，用 `add_level_option` 包装 `fit`，
+`__init__.py` 在导出表建好后对所有导出类统一安装一次。
+
+#### 13.63.2 为什么「事后设属性」不是走捷径
+
+因为 `level` **可证明只影响区间**。实测 StataNow 19.5：`sureg` 带与不带 `level(99)` 的
+`e(b)`、`e(V)` **逐位相同**；离散族同样。所以这里没有省掉任何计算 —— 只需要换临界值。
+
+测试对**六个不相关的族**（`Tobit`/`truncreg`/`nl`/`qreg`/`logit`/`regress`）同时断言两件事：
+
+- 区间随 `level` **变宽**；
+- **估计量与协方差不移动**（`rtol=1e-14`）。
+
+#### 13.63.3 两个实现陷阱（都是「改了但看不见」）
+
+**(1) `functools.wraps` 让包装对 `inspect.signature` 不可见。**
+包装成功了（`cls.fit is not original` 为真），但 `inspect.signature` 仍报原签名、没有 `level`，
+于是后续安装全部跳过。修法：显式设置 `wrapper.__signature__`。
+
+**(2) 用「函数上的标记位」判断是否已包装是错的。**
+一次半途失败的导入留下了 `_westata_level_option = True`，但包装器没生效；
+之后每次安装都因该标记跳过，`level` 永远不出现。修法：**按签名判断**，标记只作辅助。
+
+#### 13.63.4 校验仍然发生
+
+坏值必须报错而不是悄悄给出 95% 区间，所以包装器自己按 `StataResults` 的同一规则校验：
+分数在 `(0, 1)` 或百分比在 `(1, 100)`，否则 `ValueError`。实测 `0`/`1`/`100`/`-1`/`150`/`"x"` 全部被拒。
+
+#### 13.63.5 覆盖结果
+
+| | 数量 |
+|---|---|
+| 估计器总数 | 116 |
+| 安装前接受 `level` | 16 |
+| 安装后接受 `level` | **115** |
+| 签名里看不到但实际可用 | 1（`IVGMM`，`fit(**kwargs)` 转发） |
+
+`IVGMM` 是唯一例外：它的 `fit` 用 `**kwargs` 透传，`inspect.signature` 无法显示 `level`，
+但**实测可用**（区间确实变宽），所以测试单独钉住它而不是把它当缺口。
+
+#### 13.63.6 测试
+
+`tests/test_level_universal.py`（**26 项**）：覆盖面回归（除 `IVGMM` 外全部可见）、
+已实现该选项的类**不被二次包装**、包装**幂等**、两种拼写归一化、六个坏值被拒、
+坏值在调用点报错、六个族的「变宽 + 估计不变」、两种拼写一致、默认等于 95%、
+宽度÷分位数=2σ 的结构性检查（含 `regress` 的 t 分位数与自由度的正确处理）、`IVGMM` 经 `kwargs` 可用。
+
+回归：`test_level_universal.py test_system_level.py test_nl_iweight.py test_api_conventions.py
+test_default_paths.py test_estimator_sweep_status.py` → **106 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.63.7 三条教训
+
+1. **「每条命令缺一个小选项」有时是一个架构缺陷。** 逐条修的冲动会把它变成 100 次重复劳动，
+   而且每次都可能漏。先问「这个选项在所有命令里语义相同吗」—— 相同就该放一处。
+2. **`functools.wraps` 会让包装对签名内省不可见。** 只要下游有代码按签名判断能力，就必须显式
+   设置 `__signature__`；否则包装"成功"了却没人看得见。
+3. **不要用函数上的标记位来判断"是否已处理"。** 半途失败的导入会留下孤立标记，之后永久跳过。
+   判据应当从**可观测的状态**（签名、行为）读，而不是从自己写下的标记读。

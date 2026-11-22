@@ -214,7 +214,8 @@
 | `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | discrete.py | 实测 `e(offset)` = `"ln(expo)"` / `"off"`（见 §13.69） |
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
-| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
 | `level(#)` / `irr` | 无 | ❌/⛔ | | |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
@@ -237,7 +238,8 @@
 | （无 noconstant） | `_Ordered.from_formula` 删 Intercept | ✅ | discrete.py:2048-2056 | cutpoints 替代截距 |
 | `offset()` / `constraints()` | 无 | ❌ | | |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
-| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
 | `level(#)` / `or`（ologit） | 无 | ❌/⛔ | | |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight` | 实际被拒 | ❌ | discrete.py:454 | 支持标志为 False，Stata 支持 |
@@ -263,7 +265,8 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `exposure()/offset()/constraints()` | 无 | ❌ | | |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
-| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
 | `level(#)` / `irr` | 无 | ❌/⛔ | | |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | `freq_weights` 被显式拒绝 | ❌ | counts.py:806-811 | |
@@ -280,7 +283,8 @@
 | `nolrtest` | 无 | ❌ | | |
 | `exposure()/offset()/constraints()` | 无 | ❌ | | |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
-| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
+| `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
 | `level(#)`/`irr`/权重/显示 | 无 | ❌/⛔ | | |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
@@ -6443,3 +6447,83 @@ IndexError: index 2 is out of bounds for axis 1 with size 2
    本轮据此直接命中 `inv(S'S)`。
 3. **巧合的数值相等要警惕。** sigma 项比值恰等于 sigma 估计值，我一度据此推出"尺度雅可比"，
    结果是 5% 的误差。**当某个"因子"恰好等于某个估计量时，先问这是不是中间量比较的产物。**
+
+
+### 13.74 `frontier vce(opg)` 实装；`zip` 的 `opg` 方差对、**标签错**
+
+#### 13.74.1 `nl`：审计陈旧，无缺口
+
+审计 §5.x 记 `nl` 的 `vce(opg/...)` 为 `❌`。实测 Stata 的 `nl` **拒绝** `opg`：
+
+| 调用 | 结果 |
+|---|---|
+| `nl (y = {b0} + {b1}*x)` | se = 0.0201008053, 0.0213127119（`e(vce)="gnr"`） |
+| `, vce(robust)` | 0.0201395877, 0.0274504948 |
+| `, vce(hc2)` | 0.0201624747, 0.0276215263 |
+| **`, vce(opg)`** | **r(198) `vcetype opg not allowed`** |
+
+本包的 `robust`/`hc2` 与 Stata **逐位吻合**，`opg` 的拒绝也与 Stata 一致。`nl` 该行应记为「与 Stata 一致」而非缺口。
+
+#### 13.74.2 `frontier vce(opg)`：家族第三个落到同一条规则
+
+Stata 的 `frontier` **接受** `vce(opg)`（`hc2`/`gnr` 被 r(198) 拒绝）：
+
+| | `se`（x, _cons, /lnsig2v, /lnsig2u） |
+|---|---|
+| oim | 0.0217987, 0.06796999, 0.23884568, 0.47540223 |
+| robust | 0.02104925, 0.06367655, 0.22451275, 0.4504446 |
+| **opg** | **0.02277277, 0.07282865, 0.25501287, 0.50411259** |
+
+`inv(S'S)` 复现 `opg` 列（1e-5 内，其余为优化容差）。这是**第三个**落到同一条规则的家族
+（`discrete` → `limited` → `frontier`），说明它是估计量的性质而非某个命令的巧合。
+
+**顺带修掉一个无人报告的遗漏**：`frontier` 之前**既不发布 `e(vce)` 也不发布 `e(vcetype)`**，
+调用方无法得知用了哪个方差估计量。现已按 Stata 补上（`oim`/空串、`robust`/`Robust`、`opg`/`Robust`）。
+
+#### 13.74.3 `zip`：方差正确，`e(vce)` 却写着 `"robust"`
+
+`zip` 的 `vce(opg)` 返回的标准误**本来就对**（`_vce_from_derivatives` 已实现 `opg`），
+但 `e(vce)` 是 `"robust"`。根因是 `_CountBase._stata_scalars` 里一行：
+
+```python
+robust = canonical != "nonrobust"
+```
+
+它把**任何**显式 VCE 都归入 robust 分支，标签于是也写死成 `"robust"`。
+实测 `zip yz x, inflate(x)`（400 行）：
+
+| | `se`（包顺序） |
+|---|---|
+| oim | 0.08337244, 0.06941639, 0.20078811, 0.18733797 |
+| robust | 0.07978406, 0.07739935, 0.19556654, 0.17284532 |
+| **opg** | **0.08789724, 0.06456337, 0.20729834, 0.2045694** |
+
+本包三种 VCE 的数值都对，只有标签错。修法：把 `opg` 从 `robust` 分支里分出来，
+`e(vce)="opg"`、`e(vcetype)="Robust"`（Stata 对 opg 也印 Robust 横幅 —— 它命名的是**显示**
+而非代数）。
+
+**一个被实测推翻的猜测**：我原以为「任何显式 VCE 请求都会把头部切成 Wald」，
+但 `zip ... vce(opg)` 实测 `chi2type="LR"`，且 `chi2` 与默认拟合**完全相同**
+（57.039007771974525）。所以 `chi2type` 保持 `LR`，代码跟着 Stata 而非我的猜测。
+
+#### 13.74.4 测试
+
+`tests/test_frontier_opg.py`（**13 项**）：`frontier` 三种 VCE 与 Stata、`opg` 不是 score 的
+sandwich、三者互不相同、`e(vce)`/`e(vcetype)` 三档、点估计不移动、`hc2`/`gnr`/`hc3` 仍被拒、
+`cluster` 与 `opg` 并存。
+
+`tests/test_counts_opg_label.py`（**11 项**）：`zip` 三种 VCE 与 Stata、`e(vce)="opg"`、
+`e(vcetype)="Robust"`、**`chi2type` 保持 `LR` 且 chi2 与默认相同**（钉住那个错误猜测）、
+`robust` 仍切 Wald、三者互不相同、点估计不动、`ztp`/`tnbreg` 同样正确标注。
+
+回归：`counts_opg_label`/`frontier_opg`/`frontier_vce`/`counts_offset`/`tnbreg_dispersion`/
+`discrete_opg`/`limited_opg` → **123 passed**；`check_naming.py` → 0 finding。
+
+#### 13.74.5 三条教训
+
+1. **"方差对、标签错"与"标签对、方差错"一样危险。** 前者让调用方以为用了 sandwich，
+   从而在报告里写错估计量名称。核对 VCE 时必须**同时**检查数值与 `e(vce)`/`e(vcetype)`。
+2. **一行 `canonical != "nonrobust"` 会把新选项静默并入旧分支。** 新增 VCE 时，
+   凡是用「不等于默认值」来分类的地方都要逐一检查。
+3. **对 Stata 行为的猜测必须实测。** 我以为显式 VCE 一定切 Wald，实测 `zip vce(opg)` 是 `LR`；
+   若按猜测写，就会引入一个与 Stata 不符的行为，还带着"看起来合理"的解释。

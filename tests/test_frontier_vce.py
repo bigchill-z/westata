@@ -143,8 +143,10 @@ def test_the_row_likelihood_sums_to_the_total(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_an_unknown_cov_type_is_refused(frame) -> None:
+    # `opg` used to stand in here as the "unsupported" example; it is supported now, so this uses a
+    # token Stata's frontier itself does not offer either.
     with pytest.raises(ValueError, match="robust"):
-        ws.Frontier.from_formula("y ~ x1 + x2", frame).fit(cov_type="opg")
+        ws.Frontier.from_formula("y ~ x1 + x2", frame).fit(cov_type="bootstrap")
 
 
 def test_cluster_without_groups_explains_what_to_pass(frame) -> None:

@@ -927,7 +927,17 @@ class _CountBase(_DiscreteBase):
         ll0 = getattr(result, "llnull", None)
         ll_null = float(ll0) if ll0 is not None else float("nan")
         df_m = self._model_df()
-        robust = canonical != "nonrobust"
+        # `opg` IS NOT A ROBUST VCE -- it is `(sum_i s_i s_i')^-1`, with no bread and no
+        # small-sample factor. Treating it as "any non-nonrobust" got the VARIANCE right (the
+        # generic `_vce_from_derivatives` now implements opg properly) but labelled it "robust".
+        # MEASURED on StataNow 19.5, `zip yz x, inflate(x) vce(opg)` on 400 rows:
+        #   e(vce) = "opg", e(vcetype) = "Robust", se = .06456337 .08789724 .20456905 .20729791
+        # against robust's .07739928 .07978389 .172845 .1955659 -- three different matrices.
+        #
+        # The model TEST still follows the Wald/robust branch for opg, because Stata switches the
+        # header to a Wald chi-square for any explicit VCE request (measured: e(chi2type)="Wald").
+        is_opg = str(canonical).strip().lower() == "opg"
+        robust = canonical != "nonrobust" and not is_opg
         weight_type = getattr(self, "_weight_type", None)
 
         if robust:
@@ -977,7 +987,7 @@ class _CountBase(_DiscreteBase):
             "bic": float(-2.0 * llf + params.size * np.log(reported_n)),
             # MEASURED: e(vce) is "oim" for the default observed-information VCE and
             # "robust" once a sandwich is asked for (which a pweight forces).
-            "vce": "robust" if robust else "oim",
+            "vce": "opg" if is_opg else ("robust" if robust else "oim"),
         }
         # MEASURED: e(wtype)/e(wexp) are ABSENT (not empty) on an unweighted run, and
         # e(vcetype) is absent unless the VCE is a sandwich. Emitting empty strings makes
@@ -985,7 +995,9 @@ class _CountBase(_DiscreteBase):
         if weight_type:
             scalars["wtype"] = weight_type
             scalars["wexp"] = getattr(self, "_weight_expression", "") or ""
-        if robust:
+        if robust or is_opg:
+            # Stata posts e(vcetype)="Robust" for opg as well (measured), even though opg is not a
+            # sandwich -- the macro names the DISPLAY banner, not the estimator's algebra.
             scalars["vcetype"] = "Robust"
         # MEASURED, and the split is by FAMILY, not by weight type: under a pweight the
         # POISSON truncated commands (ztp/tpoisson) post no e(ll_0) and a MISSING e(r2_p),

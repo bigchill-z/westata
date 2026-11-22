@@ -2201,11 +2201,11 @@ class Frontier:
         """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() not in ("nonrobust", "oim", "robust", "cluster"):
+        if requested.lower() not in ("nonrobust", "oim", "robust", "cluster", "opg"):
             raise ValueError(
-                "frontier: cov_type must be 'nonrobust' (vce(oim)), 'robust' or 'cluster'; got "
-                f"{cov_type!r}. Stata's frontier also offers vce(opg), vce(bootstrap) and "
-                "vce(jackknife), which are not implemented here."
+                "frontier: cov_type must be 'nonrobust' (vce(oim)), 'robust', 'cluster' or 'opg'; "
+                f"got {cov_type!r}. Stata's frontier also offers vce(bootstrap) and vce(jackknife), "
+                "which are not implemented here."
             )
         _canonical = requested.lower()
         if _canonical == "oim":
@@ -2525,6 +2525,30 @@ class Frontier:
                 "estimates are not a maximum (try different starting values)"
             )
 
+        if _canonical == "opg":
+            # OPG IS THE INVERSE OF THE OUTER PRODUCT OF GRADIENTS -- NOT a sandwich around it. Same
+            # finding as the discrete family and the limited-dependent family; the third family to
+            # fall to the same rule.
+            #
+            # MEASURED on StataNow 19.5 (`frontier y x`, 300 rows, order (_cons, x, /lnsig2v,
+            # /lnsig2u), Stata prints (x, _cons, /lnsig2v, /lnsig2u)):
+            #   oim     0.0217987   0.06796999  0.23884568  0.47540223
+            #   robust  0.02104925  0.06367655  0.22451275  0.4504446
+            #   opg     0.02277277  0.07282865  0.25501287  0.50411259
+            # `inv(S'S)` reproduces the opg column; a sandwich of the same scores would give the
+            # robust one. `hc2`/`gnr` are NOT offered here -- Stata rejects them with r(198).
+            scores = frontier_scores(theta, y, X)
+            if _pweights is not None:
+                scores = scores * _pweights[:, None]
+            try:
+                covariance = np.linalg.inv(scores.T @ scores)
+            except np.linalg.LinAlgError:
+                raise ConsistencyError(
+                    "frontier: vce(opg) needs the inverse of the outer product of gradients, and "
+                    "that matrix is singular here; a regressor is probably collinear"
+                ) from None
+            covariance = (covariance + covariance.T) / 2.0
+
         if _canonical in ("robust", "cluster"):
             # FACTORS MEASURED against Stata (error.md #39 -- every command so far has differed):
             #   robust   n/(n-1)
@@ -2596,6 +2620,15 @@ class Frontier:
             "cmd": self._stata_command,
             "cmdline": "frontier " + " ".join(self._param_names),
         }
+        # e(vce)/e(vcetype): Stata posts both on `frontier`. MEASURED on StataNow 19.5:
+        #   frontier y x              -> e(vce)="oim"
+        #   frontier y x, vce(robust) -> e(vce)="robust", e(vcetype)="Robust"
+        #   frontier y x, vce(opg)    -> e(vce)="opg",    e(vcetype)="Robust"
+        # Neither macro was published before, so a caller could not tell which variance
+        # estimator had been used -- the same class of omission as a capability flag with no
+        # implementation behind it.
+        e["vce"] = "oim" if _canonical == "nonrobust" else _canonical
+        e["vcetype"] = "" if _canonical == "nonrobust" else "Robust"
 
         return StataResults(
             params=theta,

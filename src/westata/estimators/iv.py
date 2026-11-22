@@ -543,6 +543,25 @@ class IV2SLS:
         weights = kwargs.pop("weights", None)
         weight_type = kwargs.pop("weight_type", None)
         subset = kwargs.pop("subset", None)
+        # Stata's `hascons`: the model already carries a constant, so do NOT add one. It yields the
+        # same coefficients as `noconstant` and differs only in `e(df_m)` -- see the measurement at
+        # the `_ensure_intercept` call below.
+        hascons = bool(kwargs.pop("hascons", False))
+        # `absorb`/`dfabsorb` ARE STATA FEATURES this adapter cannot reach. MEASURED
+        # (`ivregress 2sls y x2 (x = z), absorb(g)` on a 20-group x 20-period fixture): the absorbed
+        # version returns 0.73185, -0.290349, 1.172471 against 0.747534, -0.263313, 1.172884, and
+        # `e(rank)` stays 3 -- the absorbed dimensions do NOT count. Reaching that needs a within
+        # transform before the 2SLS fit, which `linearmodels.iv.IV2SLS` does not offer, so a caller
+        # passing the option is told exactly that instead of getting an unabsorbed answer.
+        for unsupported in ("absorb", "dfabsorb"):
+            if kwargs.pop(unsupported, None) is not None:
+                raise UnsupportedError(
+                    f"ivregress: {unsupported}() is not implemented. Stata absorbs the named "
+                    "categorical variables by de-meaning within their groups before the 2SLS fit, "
+                    "and reports e(rank) WITHOUT the absorbed dimensions; this adapter delegates to "
+                    "linearmodels' IV2SLS, which has no absorb. Fit the model on within-transformed "
+                    "data to get the same estimates."
+                )
         _reject_unsupported_kwargs(kwargs)
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -562,7 +581,19 @@ class IV2SLS:
         # given, while linearmodels only includes one if the formula says so.
         # Add it here so the same formula produces the same parameters in both,
         # instead of silently returning one coefficient fewer.
-        formula = _ensure_intercept(formula)
+        #
+        # `hascons` SUPPRESSES that automatic constant, saying "the model already has one". MEASURED
+        # on StataNow 19.5 (`ivregress 2sls y x2 (x = z)`, 400 rows):
+        #
+        #   (default)     b = 0.731091, -0.296599, 0.994466      e(df_m) = 2
+        #   hascons       b = 0.792969, -0.301024                e(df_m) = 1
+        #   noconstant    b = 0.792969, -0.301024                e(df_m) = 2
+        #
+        # So `hascons` gives the SAME COEFFICIENTS as `noconstant` and differs only in `e(df_m)`:
+        # the constant is still counted for the degrees of freedom (there are not 1 but 3
+        # parameters being explained) while it is not estimated. Both are recorded here.
+        if not bool(hascons):
+            formula = _ensure_intercept(formula)
 
         # DROP the rows this formula needs before handing the frame to formulaic.
         #
@@ -652,6 +683,9 @@ class IV2SLS:
         model._exog_names = [str(c) for c in exog.columns]
         model._endog_names = [str(c) for c in endog.columns]
         model._instr_names = [str(c) for c in instruments.columns]
+        # Stashed for `fit`, which is where `e(df_m)` is assembled: `hascons` declares a constant the
+        # model does not estimate, and Stata leaves it out of the explained count.
+        model._hascons = bool(hascons)
         return model
 
     # ------------------------------------------------------------------- fit
@@ -1178,6 +1212,13 @@ class IV2SLS:
 
         tested = np.array([not is_constant[j] for j in range(k_params)])
         df_m = int(tested.sum())
+        if getattr(self, "_hascons", False) and df_m > 0:
+            # `hascons` DECLARES A CONSTANT THE MODEL DOES NOT ESTIMATE, and Stata counts it out of
+            # e(df_m). MEASURED: `ivregress 2sls y x2 (x = z), hascons` stores e(df_m) = 1 where the
+            # same fit without the option stores 2, even though the coefficient VECTOR is the same
+            # one `noconstant` produces (0.792969, -0.301024). So the one "explained" term is the
+            # declared-but-absent constant.
+            df_m = max(df_m - 1, 0)
         wald = _quadratic_form(params[tested], cov[np.ix_(tested, tested)])
         fvalue = wald / df_m if df_m > 0 and np.isfinite(wald) else float("nan")
 

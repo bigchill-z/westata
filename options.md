@@ -3048,3 +3048,74 @@ pyfixest 而不可得"。代价是少一个 Stata 有的选项。
 选 **A** / **B** / **C**？若选 A，是否接受用半个轮次做 Stata 侧反推？
 
 **在你答复前按 B 处理**（至少不会让错误论断继续留在文档里）。
+
+
+## 【之二十】2026-11-23 `ivregress` 的 `absorb()` / `dfabsorb`
+
+**状态：待决策。（同一轮的 `hascons` 已完成。）**
+
+### 已完成：`hascons`
+
+`ivregress.sthlp:73,211` 列出 `hascons`，本包原先没有（`from_formula(..., hascons=True)` 报
+`TypeError: unexpected keyword argument(s): hascons`）。
+
+**实测（StataNow 19.5，400 行）**：
+
+| | `e(b)` | `e(df_m)` |
+|---|---|---|
+| 默认 | 0.731091, -0.296599, **0.994466** | 2 |
+| `hascons` | 0.792969, -0.301024 | **1** |
+| `noconstant` | 0.792969, -0.301024 | 2 |
+
+**`hascons` 的系数与 `noconstant` 完全相同，只有 `e(df_m)` 不同** —— 它声明"模型已有常数"，
+因此不再估计一个，但 Stata 仍把它算作 1 个"被解释项之外"的项递减。所以：
+- 系数侧 = 跳过自动加截距；
+- `e(df_m)` 侧 = 在计数的非截距项上**再减 1**。
+
+实现后两者都逐位吻合（`b = [-0.301024, 0.792969]` 是参数顺序差异，`df_m = 1`）。
+
+### 未完成：`absorb(varlist[, method])` 与 `dfabsorb`
+
+`ivregress.sthlp:70-71,173-201`：`absorb()` 指定**类别变量**作为固定效应吸收，
+`dfabsorb` 额外调整共线性带来的自由度。
+
+**实测（StataNow 19.5，20 组 × 20 期，组内随机效应）**：
+
+| | `e(b)` | `e(rank)` | `e(df_m)` |
+|---|---|---|---|
+| 无 | 0.747534, -0.263313, 1.172884 | 3 | 2 |
+| `absorb(g)` | **0.73185, -0.290349, 1.172471** | 3 | 2 |
+| `absorb(g) dfabsorb` | 同上 | 3 | 2 |
+
+注意 `e(rank)` 仍是 **3** —— 吸收掉的组固定效应**不计入 rank**，这是与 `reghdfe` 系
+（`i.k` 的 `K_FIXEF` 语义）不同的地方。
+
+### 阻塞原因（不是技术不可行）
+
+`ivregress` 的 `absorb()` 需要先做 **within 变换**（按吸收变量的组内去均值），再在变换后的数据上
+跑 2SLS/GMM，同时保持 `e(rank)` 不含被吸收维度。本包 `iv.py` 目前完全委托
+`linearmodels.iv.IV2SLS`（它没有 `absorb`），所以要么：
+
+1. 自己先做 within 变换再交给后端（工作量中等，且要小心 `e(rank)`/`e(df_m)` 的修正）；
+2. 或改用已有的 `RegressHighDimFixedEffects`（`reghdfe` 系）承载，但它对 IV 的支持是另一套。
+
+### 三个选项
+
+**A. 自己做 within 变换后再委托后端（推荐）**
+按 `absorb` 变量分组去均值 → 在变换后的 `y`/`X`/`Z` 上跑现有 2SLS/GMM →
+按 Stata 口径修正 `e(rank)`（不含被吸收维度）与 `e(df_m)`。需要先在 Stata 侧确认
+`dfabsorb` 在**有共线**时到底减几个自由度（构造一个组内有共线变量的 fixture）。
+
+**B. 用 `RegressHighDimFixedEffects` 承载**
+复用已有的吸收机制，但它是 OLS 系（`reghdfe`），要接 IV 需要额外的 2SLS 变换，
+两条路径的 `e()` 口径需要对齐。工作量更大。
+
+**C. 保持拒绝，但在错误信息里写明是后端缺 `absorb`**
+不改数值行为，只把「未实现」写清为「linearmodels 的 IV2SLS 没有 absorb，需自建 within 变换」。
+按本轮对 `xtreg hc2` 的处理先例，这是**至少不会让错误论断误导后来者**的做法。
+
+### 需要你拍板
+
+选 **A** / **B** / **C**？若选 A，是否接受用半个轮次（含 Stata 侧 `dfabsorb` 反推）？
+
+**在你答复前按 C 处理**。

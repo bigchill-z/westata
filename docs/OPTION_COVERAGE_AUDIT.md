@@ -117,9 +117,9 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | estimator `2sls`/`liml`/`gmm` | 三个独立类 | ✅ | iv.py:406,1376,1404 | |
-| `absorb()` / `dfabsorb` | 无 | ❌ | sthlp L70-71；iv.py:413-424 | 仅 2sls |
+| `absorb()` / `dfabsorb` | 显式拒绝（说明后端无 absorb） | ⚠️ | iv.py | Stata 支持（0.7475→0.7319）；见 options.md 之二十 |
 | `noconstant` | 公式 `0`/`-1` | ⚠️ | sthlp L72；iv.py:193-219 | 无同名选项；对所有估计量生效 |
-| `hascons` | 无 | ❌ | sthlp L73,211 | |
+| `hascons` | `from_formula(hascons=True)` | ✅ | iv.py | 系数同 `noconstant`、`e(df_m)` 减 1，实测逐位（见 §13.68） |
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
 | `wmatrix(hac/unadjusted)` | 无 | ❌ | sthlp L230-268 | HAC 仅作 VCE，非权重矩阵 |
@@ -6005,3 +6005,73 @@ Stata 的 `wls` 就是 `reweight`：每个实体均值按该实体的期数加�
    本轮的 `hc2` 属于后者 —— 但自建需要先确认 Stata 的杠杆值口径（within 后的设计对不上）。
 3. **恒等变换类的选项必须在能让它生效的数据上测。** `wls` 在平衡面板上等于没做，
    在不等大面板上才有效果。写这类测试前先问「什么数据能让这个选项起作用」。
+
+
+### 13.68 `ivregress hascons`：系数与 `noconstant` 相同，`e(df_m)` 却差一
+
+审计 §4.5 记 `hascons` 为 `❌`。`ivregress.sthlp:73,211` 确实列出它，本轮实现。
+
+#### 13.68.1 实测：三项对比揭示语义
+
+`ivregress 2sls y x2 (x = z)`，400 行：
+
+| | `e(b)` | `e(df_m)` |
+|---|---|---|
+| 默认 | -0.296599, 0.731091, **0.994466** | 2 |
+| `hascons` | -0.301024, 0.792969 | **1** |
+| `noconstant` | -0.301024, 0.792969 | 2 |
+
+**`hascons` 与 `noconstant` 的系数完全相同**，唯一差别是 `e(df_m)`：`hascons` 少 1。
+
+语义正是字面意思：**「模型已经有一个常数，不要再加」**。但 Stata 仍把这个「被声明却不被估计」
+的常数算作解释集之外的一项，所以被解释的项数比默认拟合少 1。
+
+#### 13.68.2 实现：两处都要改
+
+1. **系数侧**：`if not hascons: formula = _ensure_intercept(formula)` —— 跳过自动加截距；
+2. **`e(df_m)` 侧**：`if self._hascons and df_m > 0: df_m = max(df_m - 1, 0)`。
+
+`hascons` 在 `from_formula` 里解析，而 `df_m` 在 `fit` 里组装，所以要用
+`model._hascons` 存到实例上。
+
+实现后：系数 `-0.301024 / 0.792969`、`e(df_m) = 1`，与 Stata 一致。
+
+#### 13.68.3 顺带处理：`absorb()` / `dfabsorb` 显式拒绝
+
+`ivregress.sthlp:70-71` 的 `absorb(varlist)` 只接受**类别变量**（我最初拿连续变量 x2 试，
+Stata 给了一个无意义的结果 0.0/0.991824 —— 那是把它当工具变量处理，不是吸收）。
+用正确的类别变量实测：
+
+| | `e(b)` | `e(rank)` | `e(df_m)` |
+|---|---|---|---|
+| 无 | 0.747534, -0.263313, 1.172884 | 3 | 2 |
+| `absorb(g)` | **0.73185, -0.290349, 1.172471** | **3** | 2 |
+
+**注意 `e(rank)` 仍是 3** —— 被吸收的组固定效应**不计入 rank**，这与 `reghdfe` 系的
+`K_FIXEF` 语义不同。
+
+本包 `iv.py` 完全委托 `linearmodels.iv.IV2SLS`，它没有 `absorb`；实现需要先做 within 变换。
+本轮按「显式拒绝 + 说明出路」处理：错误信息写明 Stata 的做法（组内去均值）与本包的替代方案
+（调用方自己在变换后的数据上拟合），而不是笼统的「未实现」。决策记入 `options.md` 之二十。
+
+#### 13.68.4 测试
+
+`tests/test_iv_hascons.py`（**11 项**）：默认拟合与 Stata 逐位、`hascons` 系数与 Stata、
+`hascons` 确实抑制常数、两者确实不同、**`e(df_m)` 从 2 降到 1**（本节的核心）、
+`hascons=False` 等于省略、与 `cov_type` 组合、与 `level` 组合、`absorb`/`dfabsorb` 各自被拒、
+拒绝信息里给出可行替代。
+
+**一个测试写法教训**：这个 fixture 上 Stata 打印的行顺序是 `(x2, x, _cons)`，但**数值归属**
+是 `x` = 0.731091、`x2` = -0.296599 —— 与打印顺序相反。第一次按 `zip(("x2","x"), ...)` 配对
+导致两条断言失败。**必须按名字取值，不能按位置配对。**
+
+回归：全部 `*iv*` 测试 → **335 passed**；`check_naming.py` → 0 finding。
+
+#### 13.68.5 三条教训
+
+1. **「系数相同、某个标量不同」是最容易被忽略的一类选项。** `hascons` 与 `noconstant`
+   产出完全相同的 `e(b)`，只在 `e(df_m)` 上差 1。只比系数的测试会认为两者等价。
+2. **Stata 的 `absorb` 类选项不计入 `e(rank)`。** 这与 `reghdfe` 系（`K_FIXEF`）是相反的口径，
+   混用会让自由度全部错位。
+3. **测试里按位置配对参数是危险的。** Stata 的打印顺序与参数的数值归属可能不一致；
+   必须按名字取值。

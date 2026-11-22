@@ -2201,3 +2201,60 @@ NB1：`lgamma(y+m) − lgamma(y+1) − lgamma(m) + lndelta·y − (y+m)·ln(1+ex
 
 **仍缺**：`ologit`/`oprobit`/`mlogit` 的 `pweight`（已显式拒绝，非静默）；其余约 79 个入口的权重支持。
 
+### 13.24 `ologit` / `oprobit` 的 `pweight`
+
+§13.23 完成了 `nbreg`。本节扩到有序离散模型，它们此前是**显式拒绝**。
+
+#### 实测（69 行，权重 1..5，回归元 `price/1000`）
+
+两者都接受 `pweight`，都存 `e(vce)="robust"`、`e(wtype)="pweight"`、`e(N)=69`：
+
+| 模型 | 参数 | 标准误 |
+|---|---|---|
+| `ologit` | `price_k .0125201`、`/cut1 -3.124391`、`/cut2 -1.500577`、`/cut3 .5257944`、`/cut4 1.923329` | `.0961158 / 1.044692 / .7044501 / .6475132 / .6686183` |
+| `oprobit` | `price_k .0137901`、`/cut1 -1.677463`、`/cut2 -.863785`、`/cut3 .3662037`、`/cut4 1.183422` | `.0533174 / .5093559 / .3903349 / .3656118 / .3700711` |
+
+#### 关键点：切点是**参数向量的一部分**
+
+有序模型用切点标识位置，所以参数是 `[beta..., cut1..cutK]`——**恰好就是 Stata 报告的尺度**，无需任何变换，
+标准误可直接比较。似然为 `P(lower < y* ≤ upper) = F(upper − xb) − F(lower − xb)`，两端边界按 ±∞ 处理，
+使首尾类别各少一项。
+
+切点必须保持**有序**，因此优化起点是 `linspace(-2, 1, n_cuts)` 而非零向量。
+
+#### 因子
+
+`n/(n−1)`。实测否定项：`1` 使 `ologit` 斜率的 SE 偏低 `0.7%`。
+
+#### 又一次「子类覆盖基类入口」的复发（第四例）
+
+`_Ordered.from_formula` 也覆盖了基类版本——它只做一件事（转换后删去截距，因为有序模型用切点标识位置），
+但**没有转发基类新增的 `pweight`/`weight_type`/`exposure`/`offset`**，于是这些选项对
+`ologit`/`oprobit` **单独失效**，报 `unexpected keyword argument 'pweight'`。
+
+修复方式不是补一个参数，而是**转发基类的全部关键字**，并在注释里写明原因——否则下一个新增选项会再次
+在这里丢失。
+
+**这是本轮的第 4 例同类问题**（前三例见 §13.23）。审计把它作为独立教训记录：
+**给基类新增入口参数时，必须逐个检查覆盖该入口的子类**，两个检查命令：
+
+```python
+[cls.__name__ for cls in vars(module).values()
+ if isinstance(cls, type) and issubclass(cls, Base) and 'fit' in cls.__dict__]
+[cls.__name__ for cls in vars(module).values()
+ if isinstance(cls, type) and issubclass(cls, Base) and 'from_formula' in cls.__dict__]
+```
+
+#### 验证方式（本轮目标已改为「途中不跑全量测试」）
+
+按更新后的目标，**不做全量测试**，只跑定向验证：
+
+- `tests/test_ordered_pweight.py`（10 项，本轮新增）
+- `pytest -k "ordered or ologit or oprobit or discrete or pweight or nbreg or count"` → **537 通过，0 失败**
+- `scripts/check_api_conventions.py` → 38/38，0 to fix
+
+**测试**：`tests/test_ordered_pweight.py`（10 项），含「切点必须递增」、「两种 link 必须不同」、
+「全 1 权重等于无权重点估计」（方向性检查）、`fweight`+`pweight` 并用拒绝。
+
+**仍缺**：`mlogit` 的 `pweight`（仍显式拒绝，其基准类别结构更复杂）；其余约 79 个入口的权重支持。
+

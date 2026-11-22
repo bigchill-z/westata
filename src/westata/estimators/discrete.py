@@ -2655,6 +2655,22 @@ def _cdf(kind: str, value: np.ndarray) -> np.ndarray:
     return np.asarray(out, dtype=float)
 
 
+
+def _ordered_row_loglike_for_weights(
+    y: "np.ndarray",
+    design: "np.ndarray",
+    theta: "np.ndarray",
+    codes: "np.ndarray",
+    n_cuts: int,
+    link: str,
+) -> "np.ndarray":
+    """Per-observation ordered log-likelihood; thin wrapper so `discrete` need not import scipy.stats."""
+
+    from westata.estimators.weighted import _ordered_row_loglike
+
+    return _ordered_row_loglike(y, design, theta, codes, n_cuts, link=link)
+
+
 class _OrderedInterval:
     """Per-observation quantities of the ordered likelihood at ``params``.
 
@@ -2863,11 +2879,23 @@ class _Ordered(_DiscreteBase):
         *,
         subset: Any = None,
         freq_weights: str | None = None,
+        weight_type: str | None = None,
+        pweight: str | None = None,
         exposure: Any = None,
         offset: Any = None,
     ) -> "_DiscreteT":
+        # EVERY keyword the base accepts must be forwarded: this override exists only to strip the
+        # intercept afterwards, and silently dropping an option would make it unavailable for
+        # ologit/oprobit alone (the same defect class as a dropped `fit` override).
         model = super().from_formula(
-            formula, data, subset=subset, freq_weights=freq_weights
+            formula,
+            data,
+            subset=subset,
+            freq_weights=freq_weights,
+            weight_type=weight_type,
+            pweight=pweight,
+            exposure=exposure,
+            offset=offset,
         )
         names = model._param_names
         if "Intercept" in names:
@@ -2996,6 +3024,42 @@ class _Ordered(_DiscreteBase):
         )
         return _vce_from_derivatives(bread, score, canonical, groups)
 
+    def _fit_ordered_pweight(self, maxiter: int) -> StataResults:
+        """Weighted ML for ologit/oprobit, with Stata's robust VCE.
+
+        PARAMETERISATION: the fit works on `[beta..., cut1..cutK]`, the same layout Stata reports, so
+        the standard errors need no transformation. The reported names come from the class's own
+        parameter list plus the cut labels.
+        """
+
+        from westata.estimators.weighted import weighted_ordered
+
+        y = np.asarray(self._y, dtype=float)
+        design = np.asarray(self._X, dtype=float)
+        weights = np.asarray(self._pweight, dtype=float)
+        codes = np.asarray(self._codes, dtype=int)
+        # The code range IS the cut count: codes run 0..n_cuts, so max(code) == n_cuts.
+        n_cuts = int(codes.max())
+        # `_distribution` holds "logit"/"probit"; the weighted routine wants the command spelling.
+        link = "ologit" if str(self._distribution) == "logit" else "oprobit"
+
+        params, covariance = weighted_ordered(
+            y, design, weights, codes, n_cuts, link=link
+        )
+
+        names = list(self._param_names) + [f"/cut{i}" for i in range(1, n_cuts + 1)]
+        llf = float(
+            (
+                weights
+                * _ordered_row_loglike_for_weights(
+                    y, design, params, codes, n_cuts, link
+                )
+            ).sum()
+        )
+        return self._assemble_weighted(
+            params, covariance, names, llf, int(y.size), link
+        )
+
     def fit(
         self,
         cov_type: str | None = None,
@@ -3007,11 +3071,9 @@ class _Ordered(_DiscreteBase):
         strict: bool = False,
     ) -> StataResults:
         if getattr(self, "_pweight", None) is not None:
-            raise ConsistencyError(
-                f"{self._stata_command}: pweight is not implemented for this model. Its likelihood "
-                "is not a single-index form, so it needs its own weighted fit; reporting an "
-                "unweighted answer under a weighted call would be silently wrong."
-            )
+            # Stata accepts pweight for ologit/oprobit and stores e(vce)="robust". The weighted
+            # likelihood and the n/(n-1) factor were verified against it before this dispatch existed.
+            return self._fit_ordered_pweight(maxiter)
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         canonical = self._canonical_cov(requested)
         cov_kwds = dict(cov_kwds or {})

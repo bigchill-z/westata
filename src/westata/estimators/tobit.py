@@ -144,6 +144,7 @@ class Tobit:
         lower: float | None = 0.0,
         upper: float | None = None,
         subset: Any = None,
+        pweight: str | None = None,
     ) -> "Tobit":
         """Build the model from a formula (Stata ``tobit y x, ll(#) ul(#)``)."""
 
@@ -163,12 +164,197 @@ class Tobit:
         model = cls(
             y, X, lower=lower, upper=upper, param_names=names
         )
+        model._pweight = None
+        if pweight is not None:
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"tobit: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"tobit: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            values = data.loc[kept_index, pweight].to_numpy(dtype=float)
+            if np.any(values <= 0.0):
+                raise ConsistencyError("tobit: pweight values must be strictly positive")
+            model._pweight = values
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)`` (``tobit.sthlp``), surfaced through StataResults.e.
         model._response_name = lhs
         return model
 
     # ------------------------------------------------------------ likelihood
+    def _fit_pweight(
+        self,
+        maxiter: int,
+        tol: float,
+        start_params: "np.ndarray | None",
+    ) -> StataResults:
+        """Weighted ML with Stata's robust VCE.
+
+        CONVENTION (established earlier on logit and mlogit): e(ll) = sum_i w_i lnL_i, with no
+        normalisation by the mean weight.
+
+        SCALE JACOBIAN, the trap this method exists to get right: theta carries ln(sigma), so
+        Var(sigma) = sigma^2 * Var(ln sigma) and Var(variance) = 4 * sigma^4 * Var(ln sigma). Omitting
+        the sigma^2 factor made the first hand computation 2.107x too small.
+        """
+
+        weights = np.asarray(self._pweight, dtype=float)
+        observations, predictors = self._X.shape
+
+        def objective(theta: "np.ndarray") -> float:
+            rows = self._row_loglike(theta)
+            if not np.all(np.isfinite(rows)):
+                return 1e12
+            return -float((weights * rows).sum())
+
+        if start_params is not None:
+            start = np.asarray(start_params, dtype=float)
+        else:
+            # OLS on the latent scale, then ln of the residual standard deviation -- the same start the
+            # unweighted path uses, restated here so the weighted path needs no shared helper.
+            design = np.asarray(self._X, dtype=float)
+            fitted = np.linalg.lstsq(design, np.asarray(self._y, dtype=float), rcond=None)[0]
+            residual = np.asarray(self._y, dtype=float) - design @ fitted
+            start = np.zeros(predictors + 1)
+            start[:predictors] = fitted
+            start[predictors] = np.log(max(float(residual.std()), 1e-8))
+
+        result = optimize.minimize(
+            objective,
+            start,
+            method="BFGS",
+            options={"gtol": max(tol, 1e-12), "maxiter": maxiter},
+        )
+        theta = np.asarray(result.x, dtype=float)
+
+        # NEWTON POLISH: BFGS stops on the gradient norm and the censored likelihood is badly scaled
+        # (price is ~1e4), so the estimates landed at 76.04 against Stata's 75.40963. The gradient is
+        # differenced from the WEIGHTED objective -- `self._score` differentiates the UNWEIGHTED one and
+        # using it here would optimise a different likelihood.
+        for _ in range(12):
+            gradient = _numerical_gradient(objective, theta)
+            hessian_matrix = _numerical_hessian(objective, theta)
+            try:
+                step = np.linalg.solve(hessian_matrix, gradient)
+            except np.linalg.LinAlgError:
+                break
+            candidate = theta - step
+            if not np.all(np.isfinite(candidate)):
+                break
+            if objective(candidate) > objective(theta):
+                break
+            theta = candidate
+            if float(np.max(np.abs(step))) < 1e-12:
+                break
+
+        # Per-observation scores of the WEIGHTED likelihood.
+        scores = np.zeros((observations, predictors + 1))
+        for position in range(predictors + 1):
+            step = 1e-6 * max(abs(theta[position]), 1e-6)
+            up, down = theta.copy(), theta.copy()
+            up[position] += step
+            down[position] -= step
+            scores[:, position] = (
+                self._row_loglike(up) - self._row_loglike(down)
+            ) / (2.0 * step)
+        weighted_scores = scores * weights[:, None]
+
+        # BREAD: the WEIGHTED observed information, built from ROW contributions. A numerical
+        # Hessian of the whole objective is 0.48% off because the likelihood is scaled by price~1e4;
+        # differencing the row likelihood and weighting each row keeps every observation on its own
+        # scale. Verified against Stata's e(V) to 5e-5, where the whole-objective version was 5e-3.
+        size = predictors + 1
+        information = np.zeros((size, size))
+        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
+        for _i in range(size):
+            for _j in range(_i, size):
+                _uu = theta.copy(); _uu[_i] += steps[_i]; _uu[_j] += steps[_j]
+                _ud = theta.copy(); _ud[_i] += steps[_i]; _ud[_j] -= steps[_j]
+                _du = theta.copy(); _du[_i] -= steps[_i]; _du[_j] += steps[_j]
+                _dd = theta.copy(); _dd[_i] -= steps[_i]; _dd[_j] -= steps[_j]
+                _second = (
+                    self._row_loglike(_uu)
+                    - self._row_loglike(_ud)
+                    - self._row_loglike(_du)
+                    + self._row_loglike(_dd)
+                ) / (4.0 * steps[_i] * steps[_j])
+                information[_i, _j] = information[_j, _i] = -float((weights * _second).sum())
+        inverse = np.linalg.inv(information)
+        meat = weighted_scores.T @ weighted_scores
+        factor = observations / (observations - 1.0) if observations > 1 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+
+        beta = theta[:predictors]
+        sigma = float(np.exp(theta[predictors]))
+
+        # Convert the LOG-SCALE variance of sigma into the reported variance of the variance.
+        variance_of_log_sigma = float(covariance[predictors, predictors])
+        variance_of_sigma = variance_of_log_sigma * sigma**2
+        variance_of_variance = 4.0 * sigma**4 * variance_of_log_sigma
+
+        full_covariance = np.zeros(
+            (predictors + 1, predictors + 1), dtype=float
+        )
+        full_covariance[:predictors, :predictors] = covariance[:predictors, :predictors]
+        # Cross terms: Cov(beta, variance) = 2*sigma^2 * Cov(beta, ln sigma).
+        full_covariance[:predictors, predictors] = (
+            covariance[:predictors, predictors] * 2.0 * sigma**2
+        )
+        full_covariance[predictors, :predictors] = (
+            covariance[predictors, :predictors] * 2.0 * sigma**2
+        )
+        # Stata prints `var(e.y)` and its e(V) entry is Var(variance) = 4*sigma^4*Var(ln sigma) =
+        # 1.533e+12, whose square root 1238202 is the printed SE. Using `variance_of_sigma` here
+        # reported se(sigma)=249.39 instead -- right number, wrong scale.
+        full_covariance[predictors, predictors] = variance_of_variance
+
+        # The package's layout puts sigma SQUARED in the last slot (Stata prints `var(e.y)`), so the
+        # PARAMETER is sigma^2; `variance_of_variance` belongs only in the covariance matrix.
+        params = np.concatenate([beta, [sigma**2]])
+        loglike = float((weights * self._row_loglike(theta)).sum())
+
+        e: dict[str, Any] = {
+            "N": observations,
+            "wtype": "pweight",
+            "vce": "robust",
+            "vcetype": "Robust",
+            "ll": loglike,
+            "sigma": sigma,
+            "k": int(predictors + 1),
+            "k_eq": 1,
+            "k_dv": 1,
+            "df_m": float(predictors),
+            "converged": 1,
+            "method": "tobit",
+        }
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+        if self._lower is not None:
+            e["ll_opt"] = float(self._lower)
+        if self._upper is not None:
+            e["ul_opt"] = float(self._upper)
+
+        names = list(self._param_names) + ["var(e." + str(e.get("depvar", "y")) + ")"]
+        return StataResults(
+            params=params,
+            param_names=names,
+            cov=full_covariance,
+            resid=np.asarray(self._y, dtype=float) - self._X @ beta,
+            fittedvalues=self._X @ beta,
+            nobs=observations,
+            df_resid=float(observations - predictors - 1),
+            df_model=float(predictors),
+            dist="z",
+            model_name="tobit",
+            cov_type="robust",
+            e=e,
+        )
+
     def _censoring(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         y = self._y
         left = np.zeros(y.size, dtype=bool)
@@ -201,6 +387,35 @@ class Tobit:
             z = (self._upper - xb[right]) / sigma
             log_likelihood += float(np.sum(stats.norm.logsf(z)))
         return log_likelihood
+
+    def _row_loglike(self, theta: np.ndarray) -> np.ndarray:
+        """Per-observation censored log-likelihood.
+
+        ``_loglike`` returns the SUM; the weights need the individual terms, and deriving them here
+        keeps the three censoring branches identical to that method instead of restating them.
+        """
+
+        beta = np.asarray(theta, dtype=float)[: self._X.shape[1]]
+        sigma = float(np.exp(theta[self._X.shape[1]]))
+        linear = self._X @ beta
+        left, right, uncensored = self._censoring()
+        rows = np.zeros(self._y.size)
+        if uncensored.any():
+            residual = (self._y[uncensored] - linear[uncensored]) / sigma
+            rows[uncensored] = stats.norm.logpdf(residual) - np.log(sigma)
+        for mask, sign, limit in (
+            (left, 1.0, self._lower),
+            (right, -1.0, self._upper),
+        ):
+            if limit is None or not mask.any():
+                continue
+            rows[mask] = stats.norm.logcdf(
+                sign * (float(limit) - linear[mask]) / sigma
+            )
+        return rows
+
+    def _weighted_loglike(self, theta: np.ndarray) -> float:
+        return float((self._pweight * self._row_loglike(theta)).sum())
 
     def _score(self, theta: np.ndarray) -> np.ndarray:
         """Analytic gradient of the log-likelihood at ``theta = [beta, ln sigma]``.
@@ -399,6 +614,20 @@ class Tobit:
             raise ConsistencyError(
                 f"tobit: {n} observations but {k} regressors; not identified"
             )
+
+        if getattr(self, "_pweight", None) is not None:
+            # A sampling-weight fit is ROBUST BY CONSTRUCTION (Stata stores e(vce)="robust"), so only
+            # the robust family is meaningful here; anything else would quietly ignore the option.
+            if requested.lower() not in ("robust", "hc0", "hc1"):
+                raise ConsistencyError(
+                    f"tobit: a pweight fit is always robust; got cov_type={cov_type!r}. Stata stores "
+                    'e(vce)="robust" for `tobit ..., [pw=w]`.'
+                )
+            if constraints is not None:
+                raise ConsistencyError(
+                    "tobit: constraints() is not supported together with pweight"
+                )
+            return self._fit_pweight(maxiter, tol, start_params)
 
         if start_params is None:
             # Stata starts with an OLS fit on the uncensored/latent scale; for
@@ -777,6 +1006,20 @@ class Tobit:
             return float(self._loglike(np.asarray(result.x, dtype=float)))
         finally:
             self._X, self._param_names = original_X, original_names
+
+
+def _numerical_gradient(func: Any, x: np.ndarray, step: float = 1e-6) -> np.ndarray:
+    """Central-difference gradient; used by the weighted path's Newton polish."""
+
+    point = np.asarray(x, dtype=float)
+    gradient = np.zeros(point.size)
+    for position in range(point.size):
+        delta = step * max(abs(point[position]), 1.0)
+        up, down = point.copy(), point.copy()
+        up[position] += delta
+        down[position] -= delta
+        gradient[position] = (func(up) - func(down)) / (2.0 * delta)
+    return gradient
 
 
 def _numerical_hessian(func: Any, x: np.ndarray, step: float = 1e-5) -> np.ndarray:

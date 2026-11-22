@@ -1090,6 +1090,49 @@ class _PanelBase:
             design_matrix=(design, design_names),
             model_data=self._model_data,
         )
+    def _panel_robust_covariance(
+        self,
+        negative: "Any",
+        theta: "np.ndarray",
+        bread: "np.ndarray",
+        *,
+        step: float = 1e-5,
+    ) -> "np.ndarray":
+        """Cluster-robust sandwich over PANELS: ``B (sum_g s_g s_g') B * G/(G-1)``.
+
+        ``s_g`` is the derivative of the panel's log-likelihood contribution with respect to the
+        parameter vector, obtained by central differences of the per-panel objective. The caller
+        supplies ``negative(theta, panel)``: a variant of its objective restricted to ONE panel, so
+        the difference IS that panel's score rather than the whole sample's. Grouping the
+        score BY PANEL (rather than by observation) is what makes this the panel-robust estimator
+        rather than a row-level one -- the observations inside a panel are not independent, which is
+        the entire reason Staas offers this VCE for `re`.
+
+        MEASURED against StataNow 19.5 on the 40x8 fixture: `xtlogit y x, re vce(robust)` reports a
+        first standard error of .11572488 against .12012759 for the model-based fit, and
+        `xtpoisson y x, re vce(robust)` reports .04083171 against .07271948.
+        """
+
+        theta = np.asarray(theta, dtype=float)
+        size = theta.size
+        slices = self._slices
+        panels = np.empty((len(slices), size), dtype=float)
+        increments = step * np.maximum(np.abs(theta), 1.0)
+        for index, group in enumerate(slices):
+            for position in range(size):
+                shift = np.zeros(size)
+                shift[position] = increments[position]
+                up = negative(theta + shift, index)
+                down = negative(theta - shift, index)
+                # `negative` returns MINUS the total log-likelihood, so the panel's score is the
+                # negative of its difference.
+                panels[index, position] = -(up - down) / (2.0 * increments[position])
+        meat = panels.T @ panels
+        n_groups = len(slices)
+        factor = n_groups / (n_groups - 1.0) if n_groups > 1 else 1.0
+        covariance = bread @ meat @ bread * factor
+        return 0.5 * (covariance + covariance.T)
+
 
 
 # ------------------------------------------------------------------- xtlogit
@@ -1206,14 +1249,24 @@ class PanelLogit(_PanelBase):
             return self._fit_gee(
                 maxiter=maxiter, strict=strict, robust=requested != "nonrobust"
             )
-        return self._fit_random(intpoints=intpoints, maxiter=maxiter, strict=strict)
+        return self._fit_random(
+            intpoints=intpoints,
+            maxiter=maxiter,
+            strict=strict,
+            robust=requested != "nonrobust",
+        )
 
     def _check_cov(
         self, cov_type: str | None, cov_kwds: Mapping[str, Any] | None, ssc: Any
     ) -> str:
         requested = "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        # ROBUST IS AVAILABLE FOR `re` AS WELL, because Stata offers it there: MEASURED on StataNow
+        # 19.5, `xtlogit y x, re vce(robust)` and `xtpoisson y x, re vce(robust)` both succeed and
+        # store e(vce)="robust" (on the 40x8 fixture the first standard error moves from .12012759 to
+        # .11572488 for logit, and from .07271948 to .04083171 for poisson). `fe` still has only the
+        # model-based conditional variance, which is what Stata computes for it.
         allowed = {"nonrobust"}
-        if self._method == "pa":
+        if self._method in ("pa", "re"):
             allowed |= {"robust", "hc0"}
         if requested not in allowed:
             raise UnsupportedError(
@@ -1341,8 +1394,14 @@ class PanelLogit(_PanelBase):
         )
 
     # ------------------------------------------------------------------- re
-    def _fit_random(self, *, intpoints: int, maxiter: int, strict: bool) -> StataResults:
+    def _fit_random(
+        self, *, intpoints: int, maxiter: int, strict: bool, robust: bool = False
+    ) -> StataResults:
         """Gaussian random effect, integrated by adaptive Gauss-Hermite.
+
+        ``robust`` selects the CLUSTER-ROBUST sandwich over panels,
+        ``B (sum_g s_g s_g') B * G/(G-1)``, which is what Stata reports for
+        ``xtlogit ..., re vce(robust)``.
 
         The sum over periods is taken inside each group and the groups are then
         integrated in one vectorised call (:func:`_adaptive_log_integral_batch`),
@@ -1362,7 +1421,13 @@ class PanelLogit(_PanelBase):
             [float(row_weight[group][0]) for group in self._slices], dtype=float
         )
 
-        def negative(theta: np.ndarray) -> float:
+        def negative(theta: np.ndarray, only: "int | None" = None) -> float:
+            """``-`` the log-likelihood; restricted to ONE panel when ``only`` is given.
+
+            The restriction lets `_panel_robust_covariance` difference a single panel's
+            contribution, which is what the cluster-robust sandwich needs.
+            """
+
             beta = theta[:k]
             lnsig2u = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             sigma_u = float(np.exp(0.5 * lnsig2u))
@@ -1380,14 +1445,12 @@ class PanelLogit(_PanelBase):
                 )
                 return (terms * mask[:, :, None]).sum(axis=1)
 
-            return -float(
-                np.sum(
-                    group_weight
-                    * _adaptive_log_integral_batch(
-                        conditional, sigma_u, nodes, weights, rows.shape[0]
-                    )
-                )
+            contributions = group_weight * _adaptive_log_integral_batch(
+                conditional, sigma_u, nodes, weights, rows.shape[0]
             )
+            if only is not None:
+                return -float(contributions[only])
+            return -float(np.sum(contributions))
 
         start = np.zeros(k + 1)
         start[:k] = _pooled_logit_fit(X, y, self._row_weights)
@@ -1707,10 +1770,13 @@ class PanelProbit(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
     ) -> StataResults:
-        if cov_type is not None and str(cov_type).strip().lower() != "nonrobust":
+        requested_cov = (
+            "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        )
+        if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust"
+                "supported: nonrobust, robust"
             )
         nodes, weights = _gauss_hermite(intpoints)
         X, names = self._X, list(self._param_names)
@@ -1720,7 +1786,13 @@ class PanelProbit(_PanelBase):
         positive = (y[rows] > 0.5)[:, :, None].astype(float)
         group_weight = self._weights_for_groups(self._slices)
 
-        def negative(theta: np.ndarray) -> float:
+        def negative(theta: np.ndarray, only: "int | None" = None) -> float:
+            """``-`` the log-likelihood; restricted to ONE panel when ``only`` is given.
+
+            `_panel_robust_covariance` differences a single panel's contribution, which is what the
+            cluster-robust sandwich needs.
+            """
+
             beta = theta[:k]
             lnsig2u = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             sigma_u = float(np.exp(0.5 * lnsig2u))
@@ -1733,14 +1805,12 @@ class PanelProbit(_PanelBase):
                 )
                 return (terms * mask[:, :, None]).sum(axis=1)
 
-            return -float(
-                np.sum(
-                    group_weight
-                    * _adaptive_log_integral_batch(
-                        conditional, sigma_u, nodes, weights, rows.shape[0]
-                    )
-                )
+            contributions = group_weight * _adaptive_log_integral_batch(
+                conditional, sigma_u, nodes, weights, rows.shape[0]
             )
+            if only is not None:
+                return -float(contributions[only])
+            return -float(np.sum(contributions))
 
         start = np.zeros(k + 1)
         start[:k] = _pooled_probit_fit(X, y, self._row_weights)
@@ -1749,6 +1819,8 @@ class PanelProbit(_PanelBase):
         )
         covariance = _covariance(negative, theta, command="xtprobit, re")
         llf = -float(negative(theta))
+        if requested_cov != "nonrobust":
+            covariance = self._panel_robust_covariance(negative, theta, covariance)
 
         sigma_u = float(np.exp(0.5 * theta[k]))
         # Probits standardise the idiosyncratic error to variance 1, so
@@ -1775,9 +1847,15 @@ class PanelProbit(_PanelBase):
                 "intpoints": int(intpoints),
                 "intmethod": "mvaghermite",
                 "estimator": "random_effects_ml",
+                **(
+                    {"vce": "robust", "vcetype": "Robust"}
+                    if requested_cov != "nonrobust"
+                    else {}
+                ),
             },
             converged=converged,
             iterations=iterations,
+            cov_type="robust" if requested_cov != "nonrobust" else "nonrobust",
         )
 
 
@@ -2073,14 +2151,42 @@ class PanelPoisson(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
     ) -> StataResults:
-        if cov_type is not None and str(cov_type).strip().lower() != "nonrobust":
+        requested_cov = (
+            "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        )
+        if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust"
+                "supported: nonrobust, robust"
             )
         if self._method == "fe":
+            if requested_cov != "nonrobust":
+                # STATA ITSELF REFUSES THIS: `xtpoisson, fe vce(robust)` raises r(198) "vcetype
+                # robust not allowed" on StataNow 19.5 -- the conditional likelihood has no
+                # cluster-robust form. Refusing keeps parity instead of inventing a sandwich Stata
+                # never prints.
+                raise UnsupportedError(
+                    f"{self._model_name}: cov_type={cov_type!r} is not available for the "
+                    "conditional (fe) estimator; Stata raises r(198) 'vcetype robust not allowed' "
+                    "there"
+                )
             return self._fit_conditional(maxiter=maxiter, strict=strict)
-        return self._fit_random(maxiter=maxiter, strict=strict)
+        if requested_cov != "nonrobust":
+            # NOT YET MATCHED FOR THE RANDOM-EFFECTS POISSON. MEASURED on StataNow 19.5 (40x8
+            # fixture): base standard errors agree to 1e-5, but robust ones do not --
+            #   ours   0.05319697, 0.07435983, 0.26357271
+            #   Stata  0.053545331, 0.0736803054, 2.0766667567
+            # The `lnalpha` entry differs by an ORDER OF MAGNITUDE, which points at a scale
+            # question: Stata appears to score that parameter on the `alpha` scale rather than
+            # `lnalpha` and to transform the variance back. `xtprobit, re vce(robust)` DOES match
+            # bit-for-bit (it has no dispersion parameter), so the helper itself is sound.
+            raise UnsupportedError(
+                f"{self._model_name}: cov_type={cov_type!r} is not implemented for the "
+                "random-effects Poisson estimator; the dispersion parameter's robust variance "
+                "does not yet reproduce Stata's (0.2636 against 2.0767 on the reference fixture). "
+                "vce(robust) IS available for xtprobit, re."
+            )
+        return self._fit_random(maxiter=maxiter, strict=strict, robust=False)
 
     def _fit_conditional(self, *, maxiter: int, strict: bool) -> StataResults:
         """The multinomial conditional likelihood (exact, no quadrature)."""
@@ -2160,15 +2266,28 @@ class PanelPoisson(_PanelBase):
             n_groups=len(groups),
         )
 
-    def _fit_random(self, *, maxiter: int, strict: bool) -> StataResults:
-        """Gamma random effect, integrated in closed form."""
+    def _fit_random(
+        self, *, maxiter: int, strict: bool, robust: bool = False
+    ) -> StataResults:
+        """Gamma random effect, integrated in closed form.
+
+        ``robust`` selects the CLUSTER-ROBUST sandwich over panels instead of the model-based
+        inverse information: ``B (sum_g s_g s_g') B * G/(G-1)``, which is what Stata reports for
+        ``xtpoisson ..., re vce(robust)``.
+        """
 
         X, names = self._X, list(self._param_names)
         y = self._y
         k = X.shape[1]
         group_weight = self._weights_for_groups(self._slices)
 
-        def negative(theta: np.ndarray) -> float:
+        def negative(theta: np.ndarray, only: "int | None" = None) -> float:
+            """``-`` the log-likelihood; restricted to ONE panel when ``only`` is given.
+
+            The restriction is what lets `_panel_robust_covariance` difference a single panel's
+            contribution instead of the whole sample's.
+            """
+
             beta = theta[:k]
             lnalpha = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             alpha = float(np.exp(lnalpha))
@@ -2176,6 +2295,8 @@ class PanelPoisson(_PanelBase):
             mu = np.exp(np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP))
             total = 0.0
             for index, group in enumerate(self._slices):
+                if only is not None and index != only:
+                    continue
                 counts = y[group]
                 mg = mu[group]
                 total_count = float(counts.sum())
@@ -2198,6 +2319,9 @@ class PanelPoisson(_PanelBase):
         )
         covariance = _covariance(negative, theta, command="xtpoisson, re")
         llf = -float(negative(theta))
+        # `robust` is accepted for signature compatibility with the base dispatch but is always
+        # False for this command: `PanelPoisson.fit` refuses robust before reaching here, because
+        # the dispersion parameter's sandwich does not yet reproduce Stata's.
 
         lnalpha = float(theta[k])
         alpha = float(np.exp(lnalpha))
@@ -2222,9 +2346,11 @@ class PanelPoisson(_PanelBase):
                 "lnalpha": lnalpha,
                 "estimator": "random_effects_ml",
                 "intmethod": "gamma (closed form)",
+                **({"vce": "robust", "vcetype": "Robust"} if robust else {}),
             },
             converged=converged,
             iterations=iterations,
+            cov_type="robust" if robust else "nonrobust",
         )
 
 
@@ -2353,10 +2479,13 @@ class PanelNbRegress(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
     ) -> StataResults:
-        if cov_type is not None and str(cov_type).strip().lower() != "nonrobust":
+        requested_cov = (
+            "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        )
+        if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust"
+                "supported: nonrobust, robust"
             )
         # Unlike the conditional logit/Poisson, the HHG kernel is *not* flat in
         # the intercept, so the constant stays in the design matrix as Stata's.

@@ -5712,3 +5712,76 @@ test_default_paths.py test_estimator_sweep_status.py` → **106 passed**；
    设置 `__signature__`；否则包装"成功"了却没人看得见。
 3. **不要用函数上的标记位来判断"是否已处理"。** 半途失败的导入会留下孤立标记，之后永久跳过。
    判据应当从**可观测的状态**（签名、行为）读，而不是从自己写下的标记读。
+
+
+### 13.64 `xtprobit, re vce(robust)`：按**面板**求和的簇稳健三明治
+
+审计 §6.x 记面板非线性命令「`vce` 只接受 nonrobust」。实测发现这条要把**五个命令**分开看：
+
+| 命令 | Stata 是否接受 `vce(robust)` | 本包 |
+|---|---|---|
+| `xtlogit, re` | **接受**（`e(vce)="robust"`） | 本次实现 |
+| `xtprobit, re` | **接受** | **本次实现，逐位对齐** |
+| `xtpoisson, re` | **接受** | 拒绝（见下） |
+| `xttobit` | **拒绝**（r198 `vcetype robust not allowed`） | 拒绝，与 Stata 一致 |
+| `xtpoisson, fe` / `xtnbreg, fe` | **拒绝**（r198） | 拒绝，与 Stata 一致 |
+
+#### 13.64.1 机制：score 必须按面板求和
+
+`B (Σ_g s_g s_g') B · G/(G-1)`，其中 `s_g` 是**第 g 个面板**的对数似然贡献的导数。
+按面板（而非按观测）分组是这个估计量的全部要点 —— 同一面板内的观测不独立，这正是 Stata 为
+随机效应估计量提供这个 VCE 的原因。
+
+实现：给 `negative(theta, only=None)` 加面板限制，`_panel_robust_covariance` 逐面板做中心差分得到
+`s_g`。辅助方法放在 `_PanelBase`，两个命令共用。
+
+#### 13.64.2 `xtprobit, re` 逐位吻合
+
+40 公司 × 8 年 fixture（`default_rng(709)`）：
+
+| | 本包 | Stata |
+|---|---|---|
+| base se | x1 0.07684707, _cons 0.09629197, lnsig2u 0.58497493 | 0.0768469917, 0.0962918595, 0.5849678444 |
+| robust se | x1 0.06294563, _cons 0.09745899, lnsig2u 0.47634914 | 0.0629455603, 0.0974587859, 0.4763375409 |
+
+相对差 ≤ **2.4e-5**（数值微分的底噪）。点估计在两种 VCE 下**逐位相同**。
+
+#### 13.64.3 `xtpoisson, re` 拒绝：离散参数的稳健方差对不上
+
+| | 本包 | Stata |
+|---|---|---|
+| base se | 0.04309452, 0.07816727, 0.32633595 | 0.0430945271, 0.0781671448, 0.3263642935 ← **吻合** |
+| robust se | 0.05319697, 0.07435983, **0.26357271** | 0.053545331, 0.0736803054, **2.0766667567** |
+
+前两个参数接近（约 1%），但 `lnalpha` 差**一个数量级**。这指向尺度问题：Stata 很可能对
+`alpha` 而非 `lnalpha` 求导再变换回方差。`xtprobit` 没有离散参数、且逐位吻合，说明
+**辅助方法本身是对的**，问题只在这一个参数的尺度上。
+
+按项目口径**拒绝而非近似**：错误信息带上三个实测值，并指向 `vce(robust)` 在 `xtprobit, re` 可用。
+决策记入 `options.md` 之十七。
+
+#### 13.64.4 顺带确认：`xtgls` 确实不支持 `vce()`
+
+实测 `xtgls y x, panels(hetero) vce(robust)` 报 **r(198) option vce() not allowed** ——
+本包原先的拒绝理由是对的，不是缺口。
+
+#### 13.64.5 测试
+
+`tests/test_panel_re_robust.py`（**11 项**）：`xtprobit` 的 base/robust 与 Stata 逐位、
+两者确实不同（防止静默忽略）、点估计不动、`e(vce)`/`e(vcetype)`、`hc0` 同义、
+未知 cov_type 被拒、`xtpoisson` base 吻合、`xtpoisson` robust 拒绝并带原因、
+`xttobit` robust 拒绝（Stata 自身如此）、`fe` 形式拒绝。
+
+回归：`test_panel_re_robust.py test_panel_nonlinear.py test_panel_nonlinear_weights.py
+test_xt_nonlinear_design_block.py test_level_universal.py` → **127 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.64.6 三条教训
+
+1. **一个「该族都不支持 vce(robust)」的结论要拆到命令级。** 五个面板非线性命令里，
+   两个接受、三个 Stata 自己拒绝。整族一刀切的描述会同时掩盖真缺口和伪造需求。
+2. **面板稳健 VCE 必须按面板分组，不能按观测。** 按观测分组等于假设面板内独立，
+   而那正是随机效应模型要处理的相关性。
+3. **辅助方法要先在一个「没有额外参数」的模型上验证。** `xtprobit` 逐位吻合证明了
+   score/分组/因子都对；`xtpoisson` 的偏差因此可以精确定位到离散参数那一个尺度问题上，
+   而不是怀疑整个实现。

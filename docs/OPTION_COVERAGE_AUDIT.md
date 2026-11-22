@@ -480,7 +480,8 @@
 | `re`/`fe` | `method="re"/"fe"` | ✅ | panel_nonlinear.py:1669-1670 | |
 | `pa` 子模型全套 | 无 | ❌ | help:54-59,126-159 | **整个 PA 子模型缺失** |
 | `normal`（正态随机效应） | 无 | ❌ | help:71 | 固定 gamma 共轭 |
-| `exposure()/offset()/constraints()` | 无 | ❌ | help:69-72,103-105,133 | |
+| `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_resolve_panel_offset` | `fe` 与 `re` **都**生效；见 §13.86 |
+| `constraints()` | 无 | ❌ | | |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
 | `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:75-76,108-109 | |
 | `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 |
@@ -7204,3 +7205,53 @@ psi_i = (a_i - A) + psi_theta @ dA/dtheta
 
 `src/` 与测试保持上次提交状态。交付物是**把偏差从"某个地方"收敛到"β 三项"**，
 并排除了两个已试过的错误方向。
+
+
+### 13.86 `xtpoisson exposure()/offset()`：`fe` **不是**免疫的
+
+审计 §6.4 记 `xtpoisson` 的 `exposure()/offset()/constraints()` 为 `❌`。实测前两项都是真缺口。
+
+#### 13.86.1 目标值（StataNow 19.5，40 面板 × 8 期，**面板内时变**的 exposure 0.5–2.0）
+
+| 调用 | `e(b)` |
+|---|---|
+| `xtpoisson cnt x, fe` | 0.54432572 |
+| `xtpoisson cnt x, fe exposure(expo)` | **0.58222264** |
+| `xtpoisson cnt x, re` | 0.52667666, 0.49000549, -3.61792599 |
+| `xtpoisson cnt x, re exposure(expo)` | **0.53749628, 0.26188563, -6.13070223** |
+
+#### 13.86.2 关键：`fe` 也必须应用这个位移
+
+`xtpoisson, fe` 的条件似然是**面板内多项 logit 形式**，看起来「组内差分会把常数项消掉」。
+但 exposure 在本 fixture 里**随期变化**，它不是组内常数 —— 它是对**每一期**线性指数的已知位移，
+在多项 logit 里**不会抵消**。
+
+实测证实：加 exposure 后 `fe` 的系数从 0.5443 变到 0.5822。**若只给 `re` 接线，
+`fe` 会静默返回未位移的结果。**
+
+#### 13.86.3 实现
+
+- `_resolve_panel_offset(...)`：把 `exposure`/`offset`（列名或数组）解析成一个**位移向量**，
+  并给出 Stata 的 `e(offset)` 字符串（exposure → `"ln(expo)"`，offset → 裸名）；
+  两者互斥、列名必须存在、值必须有限、exposure 必须严格为正；
+- `fe` 路径：`eta = X @ beta + shift`；
+- `re` 路径：`mu = exp(clip(X @ beta + shift))`；
+- `_assemble` 里发布 `e(offset)`，**无选项时该宏缺席**（与 `poisson` 一致）。
+
+#### 13.86.4 测试
+
+`tests/test_xtpoisson_offset.py`（**15 项**）：`fe`/`re` 各自带与不带 exposure 与 Stata 逐位、
+`exposure(expo)` 与 `offset(log(expo))` 系数相同、四种组合的 `e(offset)` 拼写、
+无选项时宏**缺席**、exposure 确实改变拟合、两者同给被拒、未知列名被拒、非正 exposure 被拒。
+
+回归：`xtpoisson`/`panel_nonlinear`/`panel_re_robust`/`xt_nonlinear` → **126 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.86.5 三条教训
+
+1. **「组内差分会消掉常数」不等于「会消掉任何位移」。** 时变的 exposure 是逐期位移，
+   在条件似然里保留。判断某条路径是否需要改，要看**该量在组内是否恒定**，不是看它是否"像常数项"。
+2. **一个选项在多个子模型上都要接线，而"看起来不需要"的那个最容易漏。** `re` 显然需要，
+   `fe` 看起来不需要 —— 实际两侧都需要。
+3. **宏的"缺席"与"空串"要照 Stata 区分。** 无 exposure/offset 时 `e(offset)` 不存在，
+   发空串会让 `"offset" in e` 变成假阳性。

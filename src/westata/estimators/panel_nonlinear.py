@@ -548,6 +548,55 @@ _XT_PLAIN_TITLES = {
 
 
 # ------------------------------------------------------------------ the base
+def _resolve_panel_offset(
+    exposure: Any,
+    offset: Any,
+    data: "pd.DataFrame",
+    model_data: Any,
+    expected: int,
+) -> "tuple[np.ndarray | None, str]":
+    """``exposure()``/``offset()`` as a vector of SHIFTS plus Stata's ``e(offset)`` string.
+
+    ``exposure`` contributes ``ln(exposure)`` -- the log is what enters the predictor, which is why
+    Stata stores ``e(offset) = "ln(expo)"`` for an exposure and the bare name for an offset. Both
+    options take a COLUMN NAME (Stata's ``varname``) or an array.
+    """
+
+    if exposure is not None and offset is not None:
+        raise ConsistencyError(
+            "xtpoisson: exposure() and offset() are alternatives in Stata and cannot be given "
+            "together"
+        )
+    if exposure is None and offset is None:
+        return None, ""
+
+    source, label, take_log = (exposure, "exposure", True) if exposure is not None else (
+        offset, "offset", False
+    )
+    if isinstance(source, str):
+        if source not in data.columns:
+            raise ConsistencyError(
+                f"xtpoisson: {label} names {source!r}, which is not in the data"
+            )
+        raw = data[source].to_numpy(dtype=float)
+        name = f"ln({source})" if take_log else source
+    else:
+        raw = np.asarray(source, dtype=float).reshape(-1)
+        name = ""
+    if raw.size != expected:
+        raise ConsistencyError(
+            f"xtpoisson: {label} has {raw.size} entries but the model has {expected} observations"
+        )
+    if not np.all(np.isfinite(raw)):
+        raise ConsistencyError(f"xtpoisson: {label} contains missing or non-finite values")
+    shift = np.log(raw) if take_log else raw
+    if not np.all(np.isfinite(shift)):
+        raise ConsistencyError(
+            f"xtpoisson: {label} must be strictly positive (its log enters the predictor)"
+        )
+    return np.asarray(shift, dtype=float), name
+
+
 class _PanelBase:
     """Shared plumbing: sample construction, optimiser, assembly, ``e()``."""
 
@@ -1035,6 +1084,13 @@ class _PanelBase:
             # the iteration count lived only here.  It is the SAME number as ``ic``.
             "iterations": int(iterations),
         }
+        # ``e(offset)``: ONE macro covering both `exposure()` and `offset()`. MEASURED on
+        # StataNow 19.5: `xtpoisson cnt x, re exposure(expo)` stores e(offset)="ln(expo)" and
+        # `..., offset(off)` stores "off"; with neither option the macro is ABSENT, so it is
+        # only added when a shift was actually supplied.
+        _offset_name = getattr(self, "_panel_offset_name", "")
+        if _offset_name:
+            e["offset"] = _offset_name
         # ``e(wtype)``/``e(wexp)`` are ABSENT for an unweighted run, not empty strings (measured:
         # `session.macro("e(wtype)")` returns None). Adding the keys unconditionally would make the
         # container claim a weight type Stata never posted.
@@ -2121,6 +2177,8 @@ class PanelPoisson(_PanelBase):
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> "PanelPoisson":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -2139,6 +2197,16 @@ class PanelPoisson(_PanelBase):
         built._entity_name = str(entity)
         built._time_name = "" if time is None else str(time)
         built._depvar_name = formula.split("~", 1)[0].strip()
+        # exposure()/offset(): both contribute a KNOWN shift to the linear index, and BOTH fit
+        # routes need it -- `fe` is not immune, because the exposure varies WITHIN a panel.
+        # MEASURED on StataNow 19.5 (40x8 panel, time-varying exposure over 0.5..2.0):
+        #   xtpoisson cnt x, fe                 b = 0.54432572
+        #   xtpoisson cnt x, fe exposure(expo)  b = 0.58222264
+        #   xtpoisson cnt x, re                 b = 0.52667666, 0.49000549, -3.61792599
+        #   xtpoisson cnt x, re exposure(expo)  b = 0.53749628, 0.26188563, -6.13070223
+        built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
+            exposure, offset, data, model_data, built._y.size
+        )
         return built
 
     def fit(
@@ -2202,8 +2270,15 @@ class PanelPoisson(_PanelBase):
         dropped_obs = int(y.size - sum(group.size for group in groups))
         group_weight = self._weights_for_groups(groups)
 
+        # `exposure`/`offset` SHIFT THE LINEAR INDEX. For `fe` the shift does NOT cancel in the
+        # multinomial reduction because the exposure varies within a panel -- MEASURED:
+        # `xtpoisson cnt x, fe exposure(expo)` gives 0.58222264 against 0.54432572 without.
+        _shift = getattr(self, "_panel_offset", None)
+
         def negative(beta: np.ndarray) -> float:
             eta = X @ beta
+            if _shift is not None:
+                eta = eta + _shift
             total = 0.0
             for index, group in enumerate(groups):
                 counts = y[group]
@@ -2292,7 +2367,10 @@ class PanelPoisson(_PanelBase):
             lnalpha = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             alpha = float(np.exp(lnalpha))
             inverse_alpha = 1.0 / alpha
-            mu = np.exp(np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP))
+            _index = X @ beta
+            if getattr(self, "_panel_offset", None) is not None:
+                _index = _index + self._panel_offset
+            mu = np.exp(np.clip(_index, -_ETA_CLIP, _ETA_CLIP))
             total = 0.0
             for index, group in enumerate(self._slices):
                 if only is not None and index != only:

@@ -255,6 +255,80 @@ def _ordered_row_loglike(
     return np.log(probability)
 
 
+
+def _multinomial_probabilities(
+    design: "np.ndarray", params: "np.ndarray"
+) -> "tuple[np.ndarray, np.ndarray]":
+    """Return (probabilities for the free outcomes, base probability).
+
+    ``params`` is ``(k, J)``: one column per FREE outcome. The base outcome's utility is normalised to
+    zero, so its probability is ``1 / (1 + sum_m exp(x b_m))``.
+    """
+
+    exponential = np.exp(np.clip(design @ params, -50.0, 50.0))
+    denominator = 1.0 + exponential.sum(axis=1)
+    return exponential / denominator[:, None], 1.0 / denominator
+
+
+def _multinomial_row_loglike(
+    codes: "np.ndarray", design: "np.ndarray", theta: "np.ndarray", n_outcomes: int
+) -> "np.ndarray":
+    """Per-observation multinomial logit log-likelihood, BASE CATEGORY INCLUDED.
+
+    Giving base-category rows a zero contribution instead of ``ln p_base`` was one of the two bugs that
+    made the previous round's weighted sum disagree with Stata; those rows are ordinary observations.
+    """
+
+    k = design.shape[1]
+    params = np.asarray(theta, dtype=float).reshape(n_outcomes, k).T
+    probabilities, base_probability = _multinomial_probabilities(design, params)
+
+    rows = np.empty(codes.size)
+    for outcome in range(n_outcomes):
+        mask = codes == outcome
+        if mask.any():
+            rows[mask] = np.log(np.clip(probabilities[mask, outcome], 1e-300, None))
+    in_base = codes < 0
+    if in_base.any():
+        rows[in_base] = np.log(np.clip(base_probability[in_base], 1e-300, None))
+    return rows
+
+
+def weighted_multinomial(
+    codes: "np.ndarray",
+    design: "np.ndarray",
+    weights: "np.ndarray",
+    n_outcomes: int,
+) -> "tuple[np.ndarray, np.ndarray]":
+    """Weighted ML for mlogit; return (theta, covariance) with theta laid out outcome-major.
+
+    FACTOR n/(n-1), matching the rest of the ML family.
+    """
+
+    codes = np.asarray(codes, dtype=int).reshape(-1)
+    design = np.asarray(design, dtype=float)
+    weights = np.asarray(weights, dtype=float).reshape(-1)
+    observations = codes.size
+
+    def objective(theta: "np.ndarray") -> float:
+        rows = _multinomial_row_loglike(codes, design, theta, n_outcomes)
+        if not np.all(np.isfinite(rows)):
+            return 1e12
+        return -float((weights * rows).sum())
+
+    theta = _maximise(objective, np.zeros(n_outcomes * design.shape[1]))
+
+    scores = _per_observation_scores(
+        lambda _y, exog, point: _multinomial_row_loglike(codes, exog, point, n_outcomes),
+        np.zeros(observations),
+        design,
+        theta,
+    )
+    information = _weighted_information(objective, theta)
+    covariance = _pweight_sandwich(information, scores * weights[:, None], weights)
+    return theta, covariance
+
+
 def weighted_ordered(
     y: "np.ndarray",
     design: "np.ndarray",

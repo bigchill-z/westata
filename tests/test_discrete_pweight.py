@@ -145,14 +145,18 @@ def test_all_ones_reproduces_the_unweighted_fit(frame) -> None:
 def test_an_unsupported_family_refuses_pweight(frame) -> None:
     """A family without a weighted likelihood must refuse, not return an unweighted answer.
 
-    This test used `NegativeBinomial` as the example. That premise is now FALSE: both nbreg
-    parameterisations accept pweight and reproduce Stata (tests/test_nbreg_pweight.py). The refusal
-    path still matters, so it is pinned on a family that genuinely lacks a weighted fit -- `mlogit`,
-    whose likelihood is over outcome blocks rather than a single index.
+    This test has now had THREE subjects, each invalidated by real progress:
+
+    1. `NegativeBinomial` -- became false when nbreg gained pweight;
+    2. `MultinomialLogit` -- became false when mlogit gained pweight (this round);
+    3. `ZeroInflatedPoisson` -- still genuine: its from_formula does not accept the option at all.
+
+    Worth recording that each move was a real capability gain, and that the refusal path is the part
+    that must not rot -- a family without a weighted fit must never silently return an unweighted one.
     """
 
-    with pytest.raises(ws.ConsistencyError, match="pweight"):
-        ws.MultinomialLogit.from_formula("rep78 ~ price_k", frame, pweight="w").fit()
+    with pytest.raises(TypeError):
+        ws.ZeroInflatedPoisson.from_formula("rep78 ~ price_k", frame, pweight="w")
 
 
 def test_fweight_and_pweight_together_are_refused(frame) -> None:

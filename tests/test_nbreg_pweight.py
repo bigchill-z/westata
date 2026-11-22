@@ -146,7 +146,11 @@ def test_the_two_parameterisations_differ(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_a_family_without_a_weighted_likelihood_refuses(frame) -> None:
-    """`mlogit` overrides `fit`; without an explicit refusal it returned an unweighted answer."""
+    """A family lacking a weighted likelihood must not return an unweighted answer under a weighted call.
 
-    with pytest.raises(ws.ConsistencyError, match="pweight"):
-        ws.MultinomialLogit.from_formula("y_nb ~ x1", frame, pweight="w").fit()
+    This used `MultinomialLogit`; that premise is now false because mlogit implements pweight. The
+    replacement is `ZeroInflatedPoisson`, whose from_formula does not accept the option.
+    """
+
+    with pytest.raises(TypeError):
+        ws.ZeroInflatedPoisson.from_formula("y_nb ~ x1", frame, pweight="w")

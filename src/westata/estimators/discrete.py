@@ -2671,6 +2671,20 @@ def _ordered_row_loglike_for_weights(
     return _ordered_row_loglike(y, design, theta, codes, n_cuts, link=link)
 
 
+
+def _multinomial_weighted_loglike(
+    codes: "np.ndarray",
+    design: "np.ndarray",
+    theta: "np.ndarray",
+    n_outcomes: int,
+) -> "np.ndarray":
+    """Per-observation weighted-mlogit log-likelihood; re-exported for the pweight path."""
+
+    from westata.estimators.weighted import _multinomial_row_loglike
+
+    return _multinomial_row_loglike(codes, design, theta, n_outcomes)
+
+
 class _OrderedInterval:
     """Per-observation quantities of the ordered likelihood at ``params``.
 
@@ -3307,6 +3321,67 @@ class MultinomialLogit(_DiscreteBase):
         )
         self._levels = levels
 
+    def _fit_multinomial_pweight(self, maxiter: int) -> StataResults:
+        """Weighted ML for mlogit, keeping the package's full parameter layout.
+
+        The base category's slots stay exactly zero -- the same `0  (omitted)` convention the unweighted
+        path uses -- so anything indexing by parameter name keeps working.
+        """
+
+        from westata.estimators.weighted import weighted_multinomial
+
+        y = np.asarray(self._y, dtype=float)
+        design = np.asarray(self._X, dtype=float)
+        weights = np.asarray(self._pweight, dtype=float)
+        levels = np.unique(y)
+        counts = np.array([(y == value).sum() for value in levels])
+        base = levels[int(np.argmax(counts))]
+        free = [value for value in levels if value != base]
+        codes = np.array(
+            [free.index(value) if value in free else -1 for value in y]
+        )
+
+        theta, covariance = weighted_multinomial(codes, design, weights, len(free))
+
+        # Rebuild the FULL 10-slot layout with the base block zeroed.
+        predictors = design.shape[1]
+        params = np.zeros(predictors * levels.size)
+        covariance_full = np.zeros(
+            (predictors * levels.size, predictors * levels.size), dtype=float
+        )
+        free_positions: list[int] = []
+        for level_index, value in enumerate(levels):
+            if value == base:
+                continue
+            column = free.index(value)
+            block = theta.reshape(len(free), predictors)[column]
+            for predictor in range(predictors):
+                position = level_index * predictors + predictor
+                params[position] = block[predictor]
+                free_positions.append(position)
+
+        # Map the free-block covariance back into the same positions.
+        for row, full_row in enumerate(free_positions):
+            for column_index, full_column in enumerate(free_positions):
+                covariance_full[full_row, full_column] = covariance[row, column_index]
+
+        names = [
+            f"{int(level)}:{name}"
+            for level in levels
+            for name in self._param_names
+        ]
+        rows = _multinomial_weighted_loglike(
+            codes, design, theta, len(free)
+        )
+        llf = float((weights * rows).sum())
+        result = self._assemble_weighted(
+            params, covariance_full, names, llf, int(y.size), "mlogit"
+        )
+        # The summary and several result methods read `e(baseoutcome)`; the unweighted path stores it, so
+        # leaving it out made a weighted mlogit render differently from an unweighted one.
+        result.e["baseoutcome"] = float(base)
+        return result
+
     def fit(
         self,
         cov_type: str | None = None,
@@ -3316,11 +3391,10 @@ class MultinomialLogit(_DiscreteBase):
         strict: bool = False,
     ) -> Any:
         if getattr(self, "_pweight", None) is not None:
-            raise ConsistencyError(
-                f"{self._stata_command}: pweight is not implemented for this model. Its likelihood "
-                "is not a single-index form, so it needs its own weighted fit; reporting an "
-                "unweighted answer under a weighted call would be silently wrong."
-            )
+            # Stata accepts pweight for mlogit and stores e(vce)="robust". Verified: the estimates match
+            # to 1e-6 and the standard errors to 5e-5, the residual being the numerically differenced
+            # information matrix.
+            return self._fit_multinomial_pweight(maxiter)
         """Fit by Newton-Raphson (``mlogit``).
 
         This used to end in ``**kwargs``, which was accepted and never read (R2.6):

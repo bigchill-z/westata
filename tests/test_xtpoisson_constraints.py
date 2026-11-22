@@ -125,3 +125,54 @@ def test_a_sequence_of_constraints_is_accepted() -> None:
 
     params = np.asarray(_fit("fe", constraints=["x = 0.5"]).params, dtype=float)
     assert float(params[0]) == pytest.approx(0.5, rel=1e-10)
+
+
+#: A second fixture where the dispersion is INTERIOR (alpha_true = 0.8 -> lnalpha about -2.3).
+#: StataNow 19.5, same panel shape.
+STATA_INTERIOR_BASE = (0.33155697, 0.51030556, -2.29364116)
+STATA_INTERIOR_CONSTRAINED = (0.33585903, 0.5, -2.29581299)
+
+
+def _overdispersed(seed: int = 8802) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    panels, periods = 40, 8
+    entity = np.repeat(np.arange(panels), periods)
+    time = np.tile(np.arange(1, periods + 1), panels)
+    n = entity.size
+    x = rng.normal(size=n)
+    mu = np.exp(0.3 + 0.5 * x)
+    counts = rng.negative_binomial(1 / 0.8, 1 / (1 + 0.8 * mu)).astype(float)
+    return pd.DataFrame({"cnt": counts, "x": x, "ent": entity, "per": time})
+
+
+def test_re_constraint_matches_stata_when_the_dispersion_is_interior() -> None:
+    """THE FIXTURE MATTERS. On the earlier data lnalpha sat at -17, hard against its lower bound,
+    and there the observed information is numerically singular: the UNCONSTRAINED fit already
+    reported a NaN standard error for `x`, so the constrained one could not be compared either.
+
+    With genuine overdispersion (alpha_true = 0.8, lnalpha about -2.3) all three parameters match
+    Stata after the restriction. That is the evidence the constraint implementation is correct and
+    the earlier gap was boundary degeneracy, not wiring.
+    """
+
+    model = ws.PanelPoisson.from_formula(
+        "cnt ~ x", _overdispersed(), entity="ent", time="per"
+    )
+    base = dict(zip(model.fit().param_names, np.asarray(model.fit().params, dtype=float)))
+    for name, expected in zip(("_cons", "x", "lnalpha"), STATA_INTERIOR_BASE):
+        assert base[name] == pytest.approx(expected, rel=1e-5), name
+
+    constrained = model.fit(constraints="x = 0.5")
+    values = dict(zip(constrained.param_names, np.asarray(constrained.params, dtype=float)))
+    for name, expected in zip(("_cons", "x", "lnalpha"), STATA_INTERIOR_CONSTRAINED):
+        assert values[name] == pytest.approx(expected, rel=1e-5), name
+
+
+def test_the_interior_fixture_has_a_usable_covariance() -> None:
+    """A guard on the diagnosis: with lnalpha interior, no standard error is NaN."""
+
+    model = ws.PanelPoisson.from_formula(
+        "cnt ~ x", _overdispersed(), entity="ent", time="per"
+    )
+    errors = np.sqrt(np.diag(np.asarray(model.fit().cov_params(), dtype=float)))
+    assert np.all(np.isfinite(errors))

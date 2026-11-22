@@ -1040,7 +1040,7 @@
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
 | `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
-| `estat vce` | `covariance`/`correlation` ✅ | `equation()`/`block`/`diag`/`format()`/`nolines`/display ❌/⛔ |
+| `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ | `block`/`diag`/`format()`/`nolines`/display 仍缺（**纯显示**）；见 §13.115 |
 | `estat summarize` | `noweights`/`noheader`/`labels` ✅ | `equation`/`group` ❌；display ⛔ |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
 
@@ -9098,3 +9098,63 @@ Stata 要求矩阵的列**带变量名标注**。本包对应地接受：
 2. **两个选项可能正交也可能冲突，必须显式验证。** `all` 选行、`beta` 选系数，本来正交；
    但我的实现让它们共用了一个长度固定的矩阵，于是冲突。**测组合，不只测单项。**
 3. **未知名字要报错，不能当 0。** 静默填零会产出一条可信度很高但完全错误的曲线。
+
+
+### 13.115 `estat vce, equation()`：子矩阵选择，三种形式全部正确
+
+`estat_vce.sthlp:82-87`：`equation(spec)` 选 VCE 的一部分——`eqlist` 列出方程、
+`eqlist1 \ eqlist2` 给行/列两组、`*` 表示全部；并且 `equation()` 隐含 `block`。
+**它是纯显示选择，协方差本身从不重算。**
+
+#### 13.115.1 实测（StataNow 19.5，`sureg (y1 x1 x2) (y2 x1 x3)`）
+
+完整表是 6×6，边距带 `y1:` / `y2:` 前缀；`estat vce, equation(y1)` 打印 3×3 的 `y1` 块。
+
+#### 13.115.2 结果
+
+| 用法 | 形状 | 正确性 |
+|---|---|---|
+| 无 `equation()` | 6×6 | — |
+| `equation("y1")` | 3×3 | **等于 `full[:3,:3]`**（逐位） |
+| `equation("y2")` | 3×3 | **等于 `full[3:,3:]`**（逐位） |
+| `equation("y1 y2")` | 6×6 | 等于完整矩阵 |
+| `equation("*")` | 6×6 | 等于完整矩阵 |
+
+#### 13.115.3 一个分隔符陷阱
+
+Stata 的 `e(b)` 名字用 `:`（`y1:x1`），而本包**打印时**用 `#`（`y1#x1`）。
+`_equation_of` 最初只认 `:`，于是在一个明显有 `y1` 的模型上报
+`equation 'y1' is not in the model; available equations are []`。
+
+修正：同时接受 `:` 与 `#`。
+
+#### 13.115.4 行列拆分被拒绝而非静默成方阵
+
+`eqlist1 \ eqlist2` 可能产出**非方阵**视图，而 `VceMatrix` 是**对称**结构。
+不相等时抛 `UnsupportedError` 并说明原因——静默返回方阵会给出错误形状。
+
+#### 13.115.5 一处既有测试脆弱性的发现（非本改动引起）
+
+合并运行 `*vce*.py` 时 `test_garch_vcetypes.py` 两项失败。**用 `git stash` 撤掉本轮改动后仍然失败**，
+且单独运行该文件 12 项全过 —— 说明是**既有测试间的状态污染**，与 `estat vce` 无关。
+
+已记入 `error.md` 供后续处理（本轮不修，因为它不在本项范围内）。
+
+#### 13.115.6 测试
+
+`tests/test_estat_vce_equation.py`（**9 项**）：完整 6×6、**两个方程各自的块逐位等于对应子矩阵**、
+列出两个方程等于完整、`*` 等于完整、
+**选择确实改变形状**（防丢弃）、未知方程被拒、
+**行列拆分被拒**（非方阵）、**单方程模型无方程名**（应报错而非返回整表）。
+
+回归：`estat vce`/`sureg` → **470 passed**（`test_estat_vce_equation.py` 9 项全过；
+GARCH 的 2 项失败为既有问题，已用 stash 验证）；`check_naming.py` → 0 finding。
+
+#### 13.115.7 三条教训
+
+1. **同一份数据可能有两套命名约定。** `e(b)` 用 `:`、打印用 `#`；
+   任何按名字解析的地方都要同时接受。
+2. **非方阵请求要拒绝，不要"补成方阵"。** `VceMatrix` 对称，
+   行列不等的请求若静默返回方阵，使用者会拿到错误形状而不知情。
+3. **合并运行失败时，先用 `git stash` 排除自己的改动。** 这一步只要一条命令，
+   却能把"我弄坏了"与"本来就坏"区分开 —— 本轮靠它避免了误判。

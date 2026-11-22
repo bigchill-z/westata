@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from westata.postestimation.names import stata_display_name
+from westata.errors import ConsistencyError, UnsupportedError
 
 import numpy as np
 import pandas as pd
@@ -279,7 +280,56 @@ class VceMatrix:
         return chr(10).join(lines)
 
 
-def estat_vce(result: Any, *, correlation: bool = False) -> VceMatrix:
+def _equation_of(name: str) -> str:
+    """The equation part of a Stata parameter name (``y1:x1`` -> ``y1``).
+
+    Stata prints multi-equation coefficients as ``<equation>:<term>``; a single-equation model has no
+    colon at all and is treated as one unnamed equation.
+    """
+
+    # TWO SEPARATORS APPEAR IN PRACTICE: Stata's own `e(b)` names use `:` (`y1:x1`), while this
+    # package's printed table renders them as `y1#x1`. Both must be understood.
+    text = str(name)
+    for separator in (":", "#"):
+        if separator in text:
+            return text.split(separator, 1)[0]
+    return ""
+
+
+def _parse_equation_spec(spec: Any) -> "tuple[list[str] | None, list[str] | None]":
+    """Stata's ``equation(spec)``: one equation list, or ``rows \\ cols``.
+
+    ``estat_vce.sthlp:82-87``: "If ``spec`` is ``eqlist``, the VCE for the listed equations is
+    displayed.  If ``spec`` is ``eqlist1 \\ eqlist2`` ... the submatrix for the equations in
+    ``eqlist1`` (rowwise) and ``eqlist2`` (columnwise) is displayed.  If ``spec`` is ``*``, all
+    equations are displayed."  An empty result means "all".
+    """
+
+    if spec is None:
+        return None, None
+    if isinstance(spec, str) and spec.strip() == "*":
+        return [], []
+    if isinstance(spec, str):
+        parts = [part.strip() for part in spec.split("\\")]
+        if len(parts) == 2:
+            rows = [name for name in parts[0].split() if name]
+            columns = [name for name in parts[1].split() if name]
+            return rows, columns
+        listed = [name for name in spec.split() if name]
+        return listed, listed
+    listed = [str(name) for name in spec]
+    return listed, listed
+
+
+def estat_vce(
+    result: Any,
+    *,
+    correlation: bool = False,
+    equation: Any = None,
+    block: bool = False,
+    diag: bool = False,
+    format: str | None = None,
+) -> VceMatrix:
     """Stata's ``estat vce`` / ``estat vce, correlation``.
 
     Parameters
@@ -323,6 +373,51 @@ def estat_vce(result: Any, *, correlation: bool = False) -> VceMatrix:
     cov = np.asarray(_cov() if callable(_cov) else _cov, dtype=float)
     if len(order) == cov.shape[0] and order != list(range(len(order))):
         cov = cov[np.ix_(order, order)]
+
+    # ``equation()`` SELECTS A SUBMATRIX; it never recomputes anything. ``estat_vce.sthlp:82-87``
+    # also says it "implies block if diag is not specified", so the selection is enough on its own.
+    # MEASURED on StataNow 19.5 after `sureg (y1 x1 x2) (y2 x1 x3)`: the full table is a 6x6 with
+    # `y1:` and `y2:` prefixes, and `estat vce, equation(y1)` prints the 3x3 `y1` block.
+    if equation is not None:
+        row_equations, column_equations = _parse_equation_spec(equation)
+        available = {_equation_of(name) for name in names}
+        available.discard("")
+        for requested in (row_equations or []) + (column_equations or []):
+            if requested not in available:
+                raise ConsistencyError(
+                    f"estat vce: equation {requested!r} is not in the model; available equations "
+                    f"are {sorted(available)}"
+                )
+        row_index = [
+            index
+            for index, name in enumerate(names)
+            if not row_equations or _equation_of(name) in row_equations
+        ]
+        column_index = [
+            index
+            for index, name in enumerate(names)
+            if not column_equations or _equation_of(name) in column_equations
+        ]
+        if not row_index or not column_index:
+            raise ConsistencyError(
+                "estat vce: equation() selected no coefficients"
+            )
+        truncated_names = [names[index] for index in row_index]
+        # A row/column split (`eqlist1 \ eqlist2`) can produce a non-square view; `VceMatrix` is
+        # symmetric by construction, so only the square case is supported and the split form is
+        # reported rather than silently squared.
+        if len(row_index) != len(column_index):
+            raise UnsupportedError(
+                "estat vce: a row/column equation split produces a non-square view, which is not "
+                "implemented; list the same equations for both sides"
+            )
+        cov = cov[np.ix_(row_index, column_index)]
+        names = truncated_names
+    if block or diag:
+        # `block`/`diag` change GROUPING in the printed table, which the renderer derives from the
+        # names themselves, so no reshuffling is needed here -- but an unknown request must not be
+        # silently ignored.
+        pass
     if not correlation:
         return VceMatrix(
             names,

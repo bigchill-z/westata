@@ -158,10 +158,18 @@ _REJECTED_COV_TYPES = {
     "HC0": "Stata's didregress offers vce(robust) (HC1), not HC0, and HC0 is "
     "defined by the absence of the (N-1)/(N-K) factor that the DID "
     "degrees-of-freedom convention applies; ask for cov_type='HC1'",
-    "HC2": "HC2/HC3 need the leverage of the full dummy design, which is not "
-    "available once the fixed effects are absorbed",
-    "HC3": "HC2/HC3 need the leverage of the full dummy design, which is not "
-    "available once the fixed effects are absorbed",
+    # STATA DOES OFFER `vce(hc2)` HERE and it is a different estimator from HC1 -- measured on
+    # StataNow 19.5, first standard error .1904031935 against .2017768384. The reason it is
+    # unavailable is the BACKEND, not the theory: this module delegates the numerics to pyfixest,
+    # and pyfixest 0.60.0 has no HC2 (zero occurrences of "HC2"/"hc2" in its estimation source).
+    # The leverage IS obtainable -- `_DidFEOLS` already retains the within-transformed design -- so
+    # this is implementable, just not by passing a string through to pyfixest.
+    "HC2": "HC2 needs the leverage of the (within-transformed) design, which the pyfixest backend "
+    "this module delegates to does not expose; Stata DOES offer vce(hc2) here (.1904031935 "
+    "against HC1's .2017768384 on the reference fixture), so this is a backend gap rather than a "
+    "theoretical one",
+    "HC3": "Stata itself rejects vce(hc3) here with r(198) 'vcetype hc3 not allowed', so refusing "
+    "keeps parity",
     "TWOWAY": "didregress clusters on group(); use cov_type='cluster'",
 }
 
@@ -318,7 +326,34 @@ def _did_weight_values(
     frame: pd.DataFrame,
     command: str,
 ) -> tuple[np.ndarray, str]:
-    """Align ``weights`` to ``frame`` and return ``(values, e(wexp))``."""
+    """Align ``weights`` to ``frame`` and return ``(values, e(wexp))``.
+
+    ``weights`` may be a COLUMN NAME, a Series or an array. A name is how Stata spells the option
+    (``[fw=w]``) and it is what a caller naturally passes; before this it fell through to
+    ``np.asarray("w", dtype=float)`` and died with
+    ``could not convert string to float: 'w'`` -- a message that names neither the argument nor the
+    expected type.
+    """
+
+    if isinstance(weights, str):
+        if weights not in frame.columns:
+            raise ConsistencyError(
+                f"{command}: weights names {weights!r}, which is not in the data; columns are "
+                f"{list(frame.columns)}"
+            )
+        raw = frame[weights].to_numpy(dtype=float)
+        if not bool(np.all(np.isfinite(raw))):
+            raise ValueError(f"{command}: weights must be finite")
+        if bool(np.any(raw < 0.0)):
+            raise ConsistencyError(
+                f"{command}: negative weights encountered (Stata raises r(402))"
+            )
+        if weight_type == "fweight" and bool(np.any(raw != np.rint(raw))):
+            raise ConsistencyError(
+                f"{command}: may not use noninteger frequency weights (Stata raises r(401)); "
+                "round the weights or use aweight/pweight"
+            )
+        return raw, f"= {weights}"
 
     if isinstance(weights, pd.Series):
         aligned = weights.reindex(frame.index)

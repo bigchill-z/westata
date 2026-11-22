@@ -767,10 +767,10 @@
 | `wildbootstrap(...)` | 无 | ❌ | | |
 | `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
-| `vce(hc2/bootstrap)` | 无 | ❌ | COV_TYPES 仅 cluster/HC1/nonrobust | |
-| `level(#)` | 无 | ❌ | `fit(self, cov_type)` | |
+| `vce(hc2)` | 拒绝（理由已更正为「上游 pyfixest 无 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | Stata 支持（.1904031935 对 HC1 的 .2017768384）；见 §13.66 与 options.md 之十八 |
+| `level(#)` | `fit(level=...)` | ✅ | 全局注入（见 §13.63） | 实测可用 |
 | `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | |
-| 权重 fweight/aweight/pweight | 无 | ❌ | 构造器无 weights | |
+| 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
 | `estat trendplots/granger/bdecomp` | 无 | ❌ | 仅 ptrends 覆盖 | |
@@ -5862,3 +5862,74 @@ builtin GMM 里，没有可读实现可复现。这与本包已记录的说法�
    而它断言的字段叫 `ate`；两者矛盾时，docstring 站在正确的一边。
 3. **「无从实现」也要写成断言。** `se` 是 `NaN` 这件事，一旦有测试钉住，就不会被后来的
    「顺手补个近似值」悄悄改掉。
+
+
+### 13.66 `didregress` 的三种权重：列名被当成数组，报了一条不说人话的错
+
+审计 §8.1 记 `didregress` 的「权重 fweight/aweight/pweight 无 ❌，构造器无 weights」。
+实测：`from_variables` **确实接受** `weights=`，但 `_did_weight_values` 只处理 Series 与数组，
+**列名**（也就是 Stata 的 `[fw=w]` 写法）会掉进 `np.asarray("w", dtype=float)`：
+
+```
+ValueError: could not convert string to float: 'w'
+```
+
+一条既不提参数、也不提期望类型的错误 —— 典型的「参数名/类型都不在错误信息里」。
+
+#### 13.66.1 修法：让解析器接受列名
+
+在 `_did_weight_values` 开头加一个字符串分支：查列名、做同样的三项校验（有限、非负、
+fweight 必须是整数），并返回 `e(wexp) = "= <name>"`。
+
+#### 13.66.2 实测对齐（60 单位 × 6 期，三组处理时点，`default_rng(907)`）
+
+| 权重 | Stata `e(N)` | 本包 `e(N)` | `e(wexp)` |
+|---|---|---|---|
+| 无 | 360 | 360 | 缺键 |
+| `[fw=w]` | **900** | **900** | `"= w"` |
+| `[aw=w]` | 360 | 360 | `"= w"` |
+| `[pw=w]` | 360 | 360 | `"= w"` |
+
+三种权重的**点估计逐位相同**（同一加权最小二乘），只有 `e(N)` 与方差不同。
+`iweight` 被 **Stata 自己拒绝**（r101 `iweights not allowed`），本包拒绝是对的。
+
+#### 13.66.3 顺带复核 `vce`：两条已吻合、两条要区分
+
+| `vce` | Stata `se0` | 本包 |
+|---|---|---|
+| `cluster`（默认） | 0.2087094154 | **逐位吻合** |
+| `vce(robust)`（HC1） | 0.2017768384 | **逐位吻合** |
+| `vce(hc2)` | **0.1904031935** | 拒绝（见下） |
+| `vce(hc3)` | **r198 `vcetype hc3 not allowed`** | 拒绝 = 与 Stata 一致 |
+
+**`vce(hc2)` 的理由被更正了。** 原来写的是「HC2/HC3 need the leverage of the full dummy design,
+which is not available once the fixed effects are absorbed」。这句**把「上游不支持」说成了
+「理论上不可得」**：HC2 在原理上是可算的，而 `_DidFEOLS` 确实已经保留了 within 变换后的设计矩阵。
+
+真实原因是**后端**：本包把数值计算委托给 `pyfixest`，而实测 `pyfixest 0.60.0` 的 `estimation`
+模块源码中 `HC2`/`hc2` 出现次数**均为 0**。所以拒绝是对的，理由应写成「后端不提供」。
+
+决策记入 `options.md` 之十八（A 自建 HC2 sandwich / B 更正措辞 / C 绕开 pyfixest），
+当前按 B 处理。
+
+#### 13.66.4 测试
+
+`tests/test_did_weights_vce.py`（**15 项**）：三种权重的 `e(N)` 与 `e(wtype)`、`e(wexp)`、
+三种权重点估计一致、加权确实改变估计、数组形式不回归、未知列名报错、缺 `weight_type` 被拒、
+`iweight` 拒绝、分数 fweight 拒绝、`cluster` 与 `HC1` 与 Stata 逐位、
+`hc2` 拒绝理由含后端说明、`hc3` 拒绝（Stata 自身如此）。
+
+**fixture 的一个教训**：初版 `_panel()` 多加了一次随机抽样，导致 HC1 报 0.2140 而 Stata 是
+0.2017768384。目标值必须连同**随机数消耗顺序**一起复刻 —— 只复刻公式是不够的。
+
+回归：全部 `*did*` 测试 → **120 passed**；`check_naming.py` → 0 finding。
+
+#### 13.66.5 三条教训
+
+1. **错误信息里没有参数名，就说明解析器漏了一种输入形态。** `could not convert string to float:
+   'w'` 这句话里既没有 `weights` 也没有「期望 Series 或数组」。看到一个"裸类型错误"时，
+   先怀疑某个公开参数少支持了一种写法。
+2. **「不可得」与「后端不提供」是两种不同的结论，措辞会影响后来者的判断。** 前者会让人放弃，
+   后者指明了绕过路径（自己实现或换后端）。
+3. **复刻目标值要连随机数消耗顺序一起复刻。** 多加一次 `rng.normal()` 就会让所有目标漂移，
+   而症状是「公式看起来对、数值就是差一点」，很容易误判成实现错误。

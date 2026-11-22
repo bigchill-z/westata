@@ -2901,3 +2901,72 @@ arch y, arch(1) garch(1) constraints(1)       b = -0.01747085, 0.5, 0.53653204, 
 两个命令分开处理，`xtpoisson` 报 `UnsupportedError` 说明原因。不会输出错误数字。
 
 **在你答复前按 C 处理**：`xtprobit` 已可用，`xtpoisson` 的 `re vce(robust)` 暂时拒绝。
+
+
+## 【之十八】2026-11-23 `didregress` 的 `vce(hc2)`
+
+**状态：待决策。（同一轮的权重接线已完成。）**
+
+### 已完成
+
+`didregress` / `xtdidregress` 的 **fweight / aweight / pweight** 已接线。原先 `from_formula`
+接受 `weights=`，但 `_did_weight_values` 只处理 Series 与数组，**列名**（也就是 Stata 的
+`[fw=w]` 写法）会掉进 `np.asarray("w", dtype=float)`，报
+`could not convert string to float: 'w'` —— 一条既不提参数、也不提期望类型的错误。
+
+**实测（StataNow 19.5 / 本包，60 单位 × 6 期）**：
+
+| 权重 | Stata `e(N)` | 本包 `e(N)` | Stata `e(b)` 首项 | 本包 |
+|---|---|---|---|---|
+| 无 | 360 | 360 | — | — |
+| `[fw=w]` | **900** | **900** | 0.56443695 | 一致 |
+| `[aw=w]` | 360 | 360 | 0.56443695 | 一致 |
+| `[pw=w]` | 360 | 360 | 0.56443695 | 一致 |
+
+同时确认 `iweight` **Stata 拒绝**（r101 `iweights not allowed`），本包拒绝是对的。
+
+`vce(cluster)` 与 `vce(robust)`（HC1）本来就与 Stata **逐位吻合**：
+`se0 = 0.2087094154` / `0.2017768384`。
+
+### 未完成：`vce(hc2)`
+
+**Stata 支持它**，且与 HC1 是不同的估计量：
+
+| vce | `se0` |
+|---|---|
+| `cluster`（默认） | 0.2087094154 |
+| `vce(robust)`（HC1） | 0.2017768384 |
+| **`vce(hc2)`** | **0.1904031935** |
+
+`vce(hc3)` 则 **Stata 拒绝**（r198 `vcetype hc3 not allowed`），本包保持拒绝是对的。
+
+### 阻塞原因
+
+本包 `did.py` 把全部数值计算委托给 `pyfixest`（经由 `RegressHighDimFixedEffects`）。
+实测 **`pyfixest` 0.60.0 不支持 HC2**：其 `estimation` 模块源码中 `HC2`/`hc2` 出现次数均为 **0**。
+`_pyfixest_ssc` 只映射 `k_adj`/`G_adj`，没有杠杆值的概念。
+
+所以 `_REJECTED_COV_TYPES` 里那句「HC2/HC3 need the leverage of the full dummy design, which is
+not available once the fixed effects are absorbed」**技术上成立**，只是措辞把"上游不支持"说成了
+"理论上不可得" —— **HC2 在原理上是可算的**（`J' diag(1/(1-h_ii)) J`），只要拿到吸收固定效应后的
+设计矩阵；而 `_DidFEOLS` 确实已经保留了这个矩阵（`self.capture` / `results.design_matrix`）。
+
+### 三个选项
+
+**A. 自建 HC2 sandwich（推荐，工作量中等）**
+从 `_DidFEOLS` 已保留的 within-transformed 设计矩阵取 `h_ii = x_i'(X'X)^{-1}x_i`，
+构造 `B (J' diag(1/(1-h_ii)) J) B`，再乘上 DID 的自由度约定。需要先确认 Stata 的
+`vce(hc2)` 用的是**吸收前**还是**吸收后**的杠杆值 —— 这一步必须实测（两者数值不同）。
+
+**B. 保持拒绝，但把理由改成"上游不支持"**
+不改代码，只改 `_REJECTED_COV_TYPES` 的措辞，并在审计里记明"Stata 支持、本包因依赖
+pyfixest 而不可得"。代价是少一个 Stata 有的选项。
+
+**C. 绕开 pyfixest，自行拟合 DID**
+用 `RegressHighDimFixedEffects` 的 within 变换自己做 OLS 与 VCE。工作量最大，但能完全控制。
+
+### 需要你拍板
+
+选 **A** / **B** / **C**？若选 A，是否接受再用半个轮次（需要 Stata 侧确认杠杆值口径）？
+
+**在你答复前按 B 处理**（措辞会更准确，但仍是拒绝）。

@@ -538,7 +538,7 @@
 |---|---|---|---|---|
 | `correlation(independent)` | `correlation="independent"` | ✅ | panel_iv.py:1601-1604 | |
 | `correlation(ar1/psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1564-1565,1596-1600 | 有意排除 |
-| `rho(type())`/`np1` | 无 | ❌ | help:45-46 | |
+| `rhotype()` / `np1` | `rhotype=` / `np1=` | ✅ | panel_iv.py `PanelPcse._panel_rho` | 四种 AR(1) 系数算法逐位吻合；`np1` 仅不平衡面板生效；见 §13.95 |
 | `hetonly` / `independent` | `assumption="hetonly"` / `"independent"` | ✅ | panel_iv.py `PanelPcse` | 三种扰动假设，标准误逐位吻合；见 §13.93 |
 | `casewise`/`pairwise` | `selection=` | ✅ | panel_iv.py:1570-1611 | |
 | `nmk` | `nmk=True` | ✅ | panel_iv.py `PanelPcse.fit` | 协方差乘 N/(N−k)，N 是**观测数**；见 §13.94 |
@@ -7811,3 +7811,72 @@ if self._nmk:
    往往来自某个数量搞错了（这里 `N` 用了 320 而非 250）。
 3. **`e()` 标量是计数的权威来源。** `e(N)=250` 一行就否定了 `N=320`。
    手算"面板 × 期数"很容易把同一个量算两遍。
+
+
+### 13.95 `xtpcse rhotype()` / `np1`：四种 AR(1) 系数算法，全部逐位吻合
+
+审计 §6.8 记 `rho(type())`/`np1` 为 `❌`。实测确认 `rhotype()` 有四种算法，
+`np1` 只在**不平衡面板 + `corr(ar1)`** 时生效。
+
+#### 13.95.1 四种算法（`xtpcse.sthlp:152-157`）
+
+| `rhotype` | 公式 |
+|---|---|
+| `regress`（默认） | `Σe_t e_{t-1} / Σe_{t-1}²` |
+| `freg` | `Σe_t e_{t-1} / Σe_t²`（用超前项） |
+| `tscorr` | `Σe_t e_{t-1} / Σe²`（**整个面板**的平方和） |
+| `dw` | `1 - DW/2`，`DW = Σ(e_t - e_{t-1})² / Σe²` |
+
+Stata 自己称之为 "a rarely used option"，四者一致且渐近等价，但**有限样本下不同**。
+
+#### 13.95.2 目标值（StataNow 19.5，25×10，顺序 x1, x2, _cons）
+
+| `rhotype` | 标准误 |
+|---|---|
+| `regress` | 0.06647071, 0.06773394, 0.04901664 |
+| `freg` | 0.06653291, 0.06783457, 0.04875457 |
+| `tscorr` | 0.06662856, 0.06798156, 0.04837546 |
+| `dw` | 0.06582505, 0.06639217, 0.05283369 |
+
+#### 13.95.3 一个只影响两种方法的分母错误
+
+我第一版用 `np.add.at(denominators, codes[after], ...)` 加 `codes[before]` 两遍来凑"整面板平方和"。
+结果：`regress`/`freg` **精确**，`tscorr`/`dw` 分别偏 1.6e-4 / 1.2e-3。
+
+原因：内部期在 `after` 和 `before` 里**各出现一次，被重复计算**。
+改成直接从 `resid` 按 code 汇总后，两者都精确。
+
+这个错误很有欺骗性：**四个方法里两个对、两个错**，而且错的两个偏差很小。
+
+#### 13.95.4 `np1`：平衡面板上是 no-op
+
+`e(rho)` 与全部标准误在 `np1` 下**完全不变**（实测）。文档也说明它只在**不平衡**面板生效：
+默认按 `T_i` 加权，`np1` 按 `T_i - 1`。
+
+因此在默认的平衡 fixture 上，`np1` 的正确行为就是"什么都不变"，测试断言这一点。
+
+#### 13.95.5 一次把参数插错类的返工
+
+新增的 `assumption`/`nmk`/`rhotype`/`np1` 都要传进 `__init__` 与 `from_formula`。
+我用"匹配 `nmk=nmk,` 这一行"来定位插入点，而 **`xtgls` 与 `xtpcse` 两处都有这一行** ——
+结果 `rhotype` 被插进了 `xtgls`，引发 `NameError`，11 项测试失败。
+
+教训与 `error.md` 第 166 条同类：**定位插入点要用类边界，不能用某个碰巧相同的行**。
+
+#### 13.95.6 测试
+
+`tests/test_xtpcse_rhotype.py`（**11 项**）：四种算法各自与 Stata、`regress` 是默认、
+**四种互不相同**（防止选项被忽略）、`tscorr`/`dw` 与 `regress` 明确不同
+（这条专抓上面那个"只错两种"的分母错误）、三种未知值按名拒绝、
+**`np1` 在平衡面板上不变**。
+
+回归：`xtpcse`/`pcse`/`panel_iv`/`gls` → **176 passed**；`check_naming.py` → 0 finding。
+
+#### 13.95.7 三条教训
+
+1. **"部分方法对、部分方法错"要单独设测试。** 如果只测 `regress` 和 `freg`，
+   分母重复计算的错误会完全隐藏。测试要覆盖**所有分支**，而不只是默认分支。
+2. **帮助文档里"这个选项只在 X 情况生效"的句子必须验证。** `np1` 在平衡面板上的正确行为
+   是 no-op，测试断言"不变"才是对的；断言"变了"反而错。
+3. **插入点定位要用类边界。** `nmk=nmk,` 在 `xtgls` 和 `xtpcse` 里都出现，
+   按它定位会把参数插错类。

@@ -1477,7 +1477,16 @@ class PanelGls:
         # the GLS cross-products -- so the estimator is unchanged and the DATA is what differs.
         rho = None
         if self._corr == "ar1":
-            rho, slices = _prais_winsten_rho(weighted_y, weighted_X, self._codes)
+            # `xtgls` shares this helper but has no `rhotype`/`np1` options -- Stata's `xtgls`
+            # only offers the default `regress` form -- so the lookup falls back rather than
+            # forcing a no-op attribute onto a class that has no such option.
+            rho, slices = _prais_winsten_rho(
+                weighted_y,
+                weighted_X,
+                self._codes,
+                getattr(self, "_rhotype", "regress"),
+                getattr(self, "_np1", False),
+            )
             transformed_y, transformed_X = _prais_winsten(weighted_y, weighted_X, slices, rho)
         else:
             transformed_y, transformed_X = weighted_y, weighted_X
@@ -1769,14 +1778,64 @@ def _normalize_gls_corr(corr: str) -> str:
     )
 
 
+#: Stata's ``rhotype`` methods for the per-panel AR(1) coefficient (``xtpcse.sthlp:152-157``).
+_RHOTYPES = ("regress", "freg", "tscorr", "dw")
+
+
+def _panel_ar1_coefficient(residual: np.ndarray, rhotype: str) -> "float | None":
+    """One panel's AR(1) coefficient under ``rhotype``.
+
+    All four are consistent and asymptotically equivalent, so the choice barely matters
+    statistically -- which is why Stata calls this "a rarely used option" -- but each is a DIFFERENT
+    finite-sample expression:
+
+    ==========  =================================================
+    ``regress`` ``sum(e_t e_{t-1}) / sum(e_{t-1}^2)``   (the default)
+    ``freg``    ``sum(e_t e_{t-1}) / sum(e_t^2)``       (regression on leads)
+    ``tscorr``  ``sum(e_t e_{t-1}) / sum(e_t^2)`` over ALL periods in the panel
+    ``dw``      ``1 - DW/2`` with ``DW = sum((e_t - e_{t-1})^2) / sum(e_t^2)``
+    ==========  =================================================
+
+    MEASURED on StataNow 19.5 (25x10 panel): the four give rho = 0.0769894109347355,
+    0.068478729075136, 0.0557422906854096 and 0.1800183611336736 respectively, and reporting
+    ``e(rhotype)`` confirms the label.
+    """
+
+    if residual.size < 2:
+        return None
+    lagged = float(np.sum(residual[1:] * residual[:-1]))
+    if rhotype == "regress":
+        denominator = float(np.sum(residual[:-1] ** 2))
+    elif rhotype in ("freg", "tscorr"):
+        denominator = float(np.sum(residual**2))
+    elif rhotype == "dw":
+        denominator = float(np.sum(residual**2))
+        if denominator <= 0:
+            return None
+        return 1.0 - (float(np.sum(np.diff(residual) ** 2)) / denominator) / 2.0
+    else:  # pragma: no cover - validated at construction
+        raise UnsupportedError(f"xtpcse: unknown rhotype {rhotype!r}")
+    if denominator <= 0:
+        return None
+    return lagged / denominator
+
+
 def _prais_winsten_rho(
-    y: np.ndarray, X: np.ndarray, codes: np.ndarray
+    y: np.ndarray,
+    X: np.ndarray,
+    codes: np.ndarray,
+    rhotype: str = "regress",
+    np1: bool = False,
 ) -> tuple[float, list[np.ndarray]]:
     """Common AR(1) coefficient and the panel row slices, as ``xtgls.ado`` mc1 computes them.
 
-    Per panel the coefficient is the least-squares regression of ``e_t`` on ``e_{t-1}`` without an
-    intercept (``_crcar1``, ``regress`` branch: ``sum(e_t e_{t-1}) / sum(e_{t-1}^2)``), and the panels
-    are then pooled into one number weighted by their observation counts, not averaged equally.
+    Per panel the coefficient comes from :func:`_panel_ar1_coefficient` under ``rhotype``, and the
+    panels are pooled into ONE number weighted by their observation counts -- ``T_i`` by default, or
+    ``T_i - 1`` when ``np1`` is set (``xtpcse.sthlp:164-168``, which also notes that the two only
+    differ for UNBALANCED panels).
+
+    MEASURED on a BALANCED 25x10 panel: ``np1`` leaves both rho and every standard error unchanged,
+    exactly as the help file implies, so the option is a no-op there.
     """
 
     beta, *_ = np.linalg.lstsq(X, y, rcond=None)
@@ -1784,17 +1843,17 @@ def _prais_winsten_rho(
 
     slices = [np.flatnonzero(codes == code) for code in np.unique(codes)]
     weighted = 0.0
-    total = 0
+    total = 0.0
     for index in slices:
-        panel_residual = residual[index]
-        if panel_residual.size < 2:
+        coefficient = _panel_ar1_coefficient(residual[index], rhotype)
+        if coefficient is None:
             continue
-        numerator = float(np.sum(panel_residual[1:] * panel_residual[:-1]))
-        denominator = float(np.sum(panel_residual[:-1] ** 2))
-        if denominator <= 0:
+        count = float(index.size)
+        weight = count if not np1 else count - 1.0
+        if weight <= 0:
             continue
-        weighted += (numerator / denominator) * index.size
-        total += index.size
+        weighted += coefficient * weight
+        total += weight
     rho = weighted / total if total else 0.0
     return rho, slices
 
@@ -1899,6 +1958,8 @@ class PanelPcse:
         param_names: Sequence[str],
         correlation: str = "independent",
         assumption: str = "pcse",
+        rhotype: str = "regress",
+        np1: bool = False,
         nmk: bool = False,
         selection: str = "casewise",
         periods: np.ndarray | None = None,
@@ -1946,6 +2007,28 @@ class PanelPcse:
         # `nmk` normalises the standard errors by N-k instead of N. It changes ONLY the
         # covariance, so the coefficients are untouched.
         self._nmk = bool(nmk)
+        # `rhotype` picks HOW each panel's AR(1) coefficient is computed and `np1` picks the
+        # pooling weight; both only matter for correlation(ar1)/psar1, which replace OLS with
+        # Prais-Winsten. Validated eagerly so a typo fails at construction.
+        _rhotype_key = str(rhotype).strip().lower()
+        if _rhotype_key not in _RHOTYPES:
+            raise UnsupportedError(
+                f"xtpcse: rhotype={rhotype!r} is not implemented; supported methods are "
+                "'regress' (the default), 'freg', 'tscorr' and 'dw'"
+            )
+        self._rhotype = _rhotype_key
+        self._np1 = bool(np1)
+        # `rhotype` picks HOW each panel's AR(1) coefficient is computed and `np1` picks the
+        # pooling weight; both only matter for correlation(ar1)/psar1, which replace OLS with
+        # Prais-Winsten. Validated eagerly so a typo fails at construction rather than at fit.
+        _rhotype_key = str(rhotype).strip().lower()
+        if _rhotype_key not in _RHOTYPES:
+            raise UnsupportedError(
+                f"xtpcse: rhotype={rhotype!r} is not implemented; supported methods are "
+                "'regress' (the default), 'freg', 'tscorr' and 'dw'"
+            )
+        self._rhotype = _rhotype_key
+        self._np1 = bool(np1)
         selection_key = str(selection).strip().lower()
         if selection_key not in ("casewise", "pairwise"):
             raise ValueError(
@@ -1965,6 +2048,8 @@ class PanelPcse:
         time: str | None = None,
         correlation: str = "independent",
         assumption: str = "pcse",
+        rhotype: str = "regress",
+        np1: bool = False,
         nmk: bool = False,
         selection: str = "casewise",
         subset: Any = None,
@@ -1998,6 +2083,8 @@ class PanelPcse:
             correlation=correlation,
             assumption=assumption,
             nmk=nmk,
+            rhotype=rhotype,
+            np1=np1,
             selection=selection,
             periods=periods,
             model_data=kept_frame.reset_index(drop=True),
@@ -2040,21 +2127,56 @@ class PanelPcse:
         return np.concatenate(previous), np.concatenate(current)
 
     def _panel_rho(self, resid: np.ndarray, before: np.ndarray, after: np.ndarray) -> np.ndarray:
-        """Per-panel ``rho`` by Stata's default ``rhotype(regress)``.
+        """Per-panel ``rho`` under ``rhotype``.
 
-        ``_crcar1.ado:33-44`` computes the default rho as
+        ``_crcar1.ado:33-44`` gives the default ``regress`` form
 
             rho = sum(e_t * e_{t-1}) / sum(e_{t-1}^2)
 
-        (no intercept, no small-sample correction), and clamps it to ``[-1, 1]`` unless
-        ``forcerho`` is set. A panel whose denominator is zero keeps rho = 0.
+        (no intercept, no small-sample correction), clamped to ``[-1, 1]``. A panel whose
+        denominator is zero keeps rho = 0.
+
+        THE OTHER THREE ``rhotype`` METHODS CHANGE THE DENOMINATOR (``xtpcse.sthlp:152-157``):
+
+        ==========  =============================================
+        ``regress`` ``sum(e_{t-1}^2)``               the default
+        ``freg``    ``sum(e_t^2)``                   regression on leads
+        ``tscorr``  ``sum(e^2)`` over all periods     time-series form
+        ``dw``      ``1 - DW/2``, ``DW = sum((e_t - e_{t-1})^2)/sum(e^2)``
+        ==========  =============================================
+
+        MEASURED on StataNow 19.5 (25x10 panel): the four pooled rho values are
+        0.0769894109347355, 0.068478729075136, 0.0557422906854096 and 0.1800183611336736, and
+        reporting ``e(rhotype)`` confirms the label. The panel-specific values differ even when the
+        panels are balanced, which is why this cannot be folded into the pooling weight.
         """
 
+        rhotype = getattr(self, "_rhotype", "regress")
         rhos = np.zeros(self._sizes.size, dtype=float)
         denominators = np.zeros(self._sizes.size, dtype=float)
         numerators = np.zeros(self._sizes.size, dtype=float)
         np.add.at(numerators, self._codes[after], resid[after] * resid[before])
-        np.add.at(denominators, self._codes[after], resid[before] ** 2)
+        if rhotype == "dw":
+            # dw needs the full panel sums, not the lagged pairs. `np.add.at` over the
+            # before/after vectors would DOUBLE-COUNT the interior periods (each appears once as
+            # an "after" and once as a "before"), so the sums come straight from `resid`.
+            squared = np.zeros(self._sizes.size, dtype=float)
+            differences = np.zeros(self._sizes.size, dtype=float)
+            np.add.at(squared, self._codes, resid**2)
+            np.add.at(
+                differences,
+                self._codes[after],
+                (resid[after] - resid[before]) ** 2,
+            )
+            usable = squared > 0.0
+            rhos[usable] = 1.0 - (differences[usable] / squared[usable]) / 2.0
+            return np.clip(rhos, -1.0, 1.0)
+        if rhotype == "regress":
+            np.add.at(denominators, self._codes[after], resid[before] ** 2)
+        elif rhotype == "freg":
+            np.add.at(denominators, self._codes[after], resid[after] ** 2)
+        else:  # tscorr -- the denominator is the WHOLE panel's sum of squares
+            np.add.at(denominators, self._codes, resid**2)
         usable = denominators > 0.0
         rhos[usable] = numerators[usable] / denominators[usable]
         return np.clip(rhos, -1.0, 1.0)

@@ -142,7 +142,7 @@
 | `reliab()` | `reliab=`（Mapping） | ✅ | sthlp L38；systems.py:1015-1045 | 校验 0<r≤1 |
 | `level(#)` / `eform` | 无 | ❌ | sthlp L42-43 | |
 | `display_options`/`coeflegend` | 无 | ⛔ | sthlp L44,47 | 纯显示 |
-| `[aw/fw]` | 无 | ❌ | sthlp L55,59；systems.py:1011-1056 | |
+| `[aw/fw]` | `weights` + `weight_type` | ✅ | systems.py | 实测 fw/aw 均可用 |
 
 ### 4.7 `SeeminglyUnrelatedRegress` → `sureg`（`s/sureg.sthlp`）
 
@@ -169,7 +169,7 @@
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()` 存矩阵 | ⚠️ | sthlp L47；systems.py:894-896 | |
 | `display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L48-68 | 纯显示 |
-| `[aw/fw]` | 无 | ❌ | sthlp L36,67 | |
+| `[aw/fw]` | `weights` + `weight_type` | ✅ | systems.py | 实测 fw/aw 均可用，`e(N)` 按类型区分 |
 
 ---
 
@@ -368,7 +368,7 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.58 |
 | `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | 无（拒绝，理由与 sthlp 矛盾） | ❌ | nonlinear.py:1165-1169 | **误判，见 §9** |
 | `level`/`leave`/`title()`/显示/优化 | `maxiter`/`strict` | ⚠️ | | |
-| 权重 | 无 | ❌ | | |
+| 权重（四种） | `weights` + `weight_type` | ✅ | nonlinear.py | 实测四种全部可用；`iweight` 报权重总和（见 §13.62） |
 
 ### 5.16 `QuantileRegress` → `qreg`
 
@@ -5553,3 +5553,76 @@ test_sureg_duplicate_names.py test_sureg_robust.py test_sureg_weights.py test_de
    所以任何数值回归测试都发现不了；只能靠 `conf_int()` 的**宽度随 level 变化**来验证。
 2. **同一个选项名在不同族的实现状态可能不同。** `level(#)` 在 `logit` 早有、
    在 `sureg`/`mvreg` 没有 —— 审计把三者写成一样的 `❌`，实测才发现两条真一条假。
+
+
+### 13.62 `nl` 的四种权重：`iweight` 原本被拒，且这里 `e(N)` 的约定**与离散族相反**
+
+审计把四条权重记为 `❌`（§4.6 `eivreg [aw/fw]`、§4.8 `mvreg [aw/fw]`、§5.15 `nl` 权重、
+§5.16 `qreg` 权重）。实测后**三条早已实现**（`eivreg`/`mvreg`/`qreg` 的 `weights=+weight_type=`
+都能跑），**只有 `nl` 的 `iweight` 是真缺口**。
+
+#### 13.62.1 真缺口：`nl` 拒绝 `iweight`
+
+```python
+>>> Nl.from_formula(MODEL, f, weights="w", weight_type="iweight")
+ConsistencyError: nl: weight_type must be 'fweight', 'aweight' or 'pweight'; got 'iweight'
+```
+
+而 Stata 接受全部四种。
+
+#### 13.62.2 关键实测：`nl` 的 `e(N)` 约定与离散族**相反**
+
+300 行 fixture，权重 1..4 和为 **750**，`default_rng(503)`：
+
+| 权重 | `e(b)` | `e(N)` | `e(vce)` |
+|---|---|---|---|
+| 无 | 2.0424871403, 1.5494064923 | 300 | `gnr` |
+| `[fw=w]` | 2.0187314136, 1.5280347388 | **750** | `gnr` |
+| `[iw=w]` | 2.0187314136, 1.5280347388 | **750** | `gnr` |
+| `[pw=w]` | 2.0187314136, 1.5280347388 | 300 | **`robust`** |
+| `[aw=w]` | 2.0187314136, 1.5280347388 | 300 | `gnr` |
+
+**`iweight` 在这里报 750（权重总和），而 `logit`/`mlogit`/`tobit` 的 `iweight` 报行数。**
+原因：`nl` 最大化的是**残差平方和**，Stata 对它把 `fweight` 与 `iweight` 都当作复制。
+
+`e(df_r)` 随之扩张：750 - 2 = **748**（另两种是 298）。
+
+#### 13.62.3 顺带补齐 `e(wtype)` / `e(wexp)`
+
+实测 Stata：加权时 `e(wtype)="iweight"`、`e(wexp)="= w"`，**未加权时两个宏都不存在**
+（不是空串）。本包原先两者都没发布。
+
+修法：
+1. `from_formula` 记录 `_weight_expression = f"= {weights}"`（仅当传入列名而非数组）；
+2. `fit` 里按权重类型发布 `e(wtype)`/`e(wexp)`，未加权时不写。
+
+#### 13.62.4 顺带修掉一个别名 bug
+
+`weight_type="iw"`（短别名）通过了本方法自己的守卫，却在 `normalize_weights` 里抛
+**不同的错误**（`WeightError: unknown weight_type 'iw'`）。修法：先按别名表归一化成规范名，
+再交给 `normalize_weights`。
+
+#### 13.62.5 改写的一条旧测试
+
+`tests/test_nl_weights.py::test_an_unknown_weight_type_is_refused` 断言
+`weight_type="iweight"` 应被拒 —— 断言的是**已作废的能力边界**。改为用真正未知的拼写
+（`"nonsense"`），并在 docstring 说明原因。
+
+#### 13.62.6 测试
+
+`tests/test_nl_iweight.py`（**23 项**）：四种权重的 `e(b)` 与 Stata 逐位、`fweight`/`iweight`
+报 750 且 `df_r=748`、`aweight`/`pweight` 报 300 且 `df_r=298`、`iweight≡fweight`（逐位）、
+`iweight` 确实改变估计、四种的 `e(wtype)`/`e(wexp)`、未加权时两宏缺失、`pweight` 默认 robust、
+别名 `iweight`/`IW` 都接受、未知类型仍拒、缺类型仍拒、`iweight` 与 `constraints()` 组合、
+分数 `iweight` 接受而分数 `fweight` 拒绝。
+
+回归：`test_nl_iweight.py test_nl.py test_nl_constraints.py test_nl_vce.py test_nl_weights.py
+test_nonlinear.py test_weight_inventory.py` → **218 passed**；`check_naming.py` → 0 finding。
+
+#### 13.62.7 两条教训
+
+1. **同一个权重名在不同命令下可以有相反的 `e(N)` 约定。** `iweight` 在离散族报行数、在 `nl`
+   报权重总和 —— 因为前者是加权似然、后者是残差平方和。**必须逐命令实测**，
+   不能因为一族对了就推断另一族。
+2. **短别名要在进入通用工具之前归一化。** `iw` 通过了本方法的守卫却在
+   `normalize_weights` 里以另一个错误信息失败 —— 两处各有一张表，必然漂移。

@@ -1494,13 +1494,28 @@ class Nl:
                 raise ConsistencyError("nl: weight_type was supplied without weights")
             if weight_type is None:
                 raise ConsistencyError(
-                    "nl: weights were supplied without weight_type; specify 'fweight', 'aweight' or "
-                    "'pweight'"
+                    "nl: weights were supplied without weight_type; specify 'fweight', 'iweight', "
+                    "'aweight' or 'pweight'"
                 )
             normalized = str(weight_type).strip().lower()
-            if normalized not in ("fweight", "fw", "aweight", "aw", "pweight", "pw"):
+            # IWEIGHT IS ACCEPTED AND BEHAVES EXACTLY LIKE FWEIGHT HERE. MEASURED on StataNow 19.5
+            # (`nl (y = {b0} + {b1}*x)` on a 300-row fixture, weights 1..4 summing to 750):
+            #
+            #   none   b = 2.0424871403, 1.5494064923                     e(N) = 300
+            #   fw     b = 2.0187314136, 1.5280347388                     e(N) = 750
+            #   iw     b = 2.0187314136, 1.5280347388  e(wtype)=iweight   e(N) = 750
+            #   pw     b = 2.0187314136, 1.5280347388  e(vce)=robust      e(N) = 300
+            #   aw     b = 2.0187314136, 1.5280347388                     e(N) = 300
+            #
+            # So `nl` reports the WEIGHT TOTAL for an iweight -- the fweight convention, NOT the
+            # row-count one that logit/mlogit/tobit follow. `nl` maximises a SUM of squared
+            # residuals, and Stata treats both fweight and iweight as replication there.
+            if normalized not in (
+                "fweight", "fw", "iweight", "iw", "aweight", "aw", "pweight", "pw"
+            ):
                 raise ConsistencyError(
-                    f"nl: weight_type must be 'fweight', 'aweight' or 'pweight'; got {weight_type!r}"
+                    "nl: weight_type must be 'fweight', 'iweight', 'aweight' or 'pweight'; got "
+                    f"{weight_type!r}"
                 )
             if isinstance(weights, str):
                 if weights not in data.columns:
@@ -1522,7 +1537,19 @@ class Nl:
                     "nl: frequency weights must be whole numbers, because Stata treats them as "
                     "replication counts"
                 )
-            model._weight_spec = normalize_weights(raw, normalized)
+            # `normalize_weights` only knows the canonical names, so the short aliases have to be
+            # expanded BEFORE it sees them -- otherwise `weight_type="iw"` passed this method's own
+            # guard and then died inside the weights helper with a different error.
+            _canonical = {
+                "fw": "fweight", "fweight": "fweight",
+                "iw": "iweight", "iweight": "iweight",
+                "aw": "aweight", "aweight": "aweight",
+                "pw": "pweight", "pweight": "pweight",
+            }[normalized]
+            model._weight_spec = normalize_weights(raw, _canonical)
+            # `e(wexp)` is the weight EXPRESSION Stata echoes back. MEASURED (`nl ... [iw=w]`):
+            # e(wexp) = "= w", and the macro is ABSENT for an unweighted fit.
+            model._weight_expression = f"= {weights}" if isinstance(weights, str) else ""
         return model
 
     # -------------------------------------------------------------------- fit
@@ -1780,9 +1807,14 @@ class Nl:
         rss = float((_root_w**2 * residual**2).sum())
         # `e(N)` is a REPORTED quantity. The internal `n` must stay at the row count because StataResults
         # validates the residual length against it -- the same distinction round 14 needed for iweight.
-        if _weight_type in ("fweight", "fw"):
+        if _weight_type in ("fweight", "fw", "iweight", "iw"):
+            # BOTH REPORT THE WEIGHT TOTAL FOR `nl`. MEASURED on StataNow 19.5: `[fw=w]` and `[iw=w]`
+            # both store e(N) = 750 on a 300-row fixture whose weights sum to 750, while
+            # `[pw=w]`/`[aw=w]` store the row count (300). That is the OPPOSITE convention from
+            # logit/mlogit/tobit, where an iweight reports the row count -- `nl` maximises a sum of
+            # squared residuals, so Stata treats both as replication here.
             reported_n = int(round(float((_root_w**2).sum())))
-            # fweight is the EXPANDED fit, so its degrees of freedom expand too (220 - 2 = 218).
+            # The expanded fit carries expanded degrees of freedom too (750 - 2 = 748).
             effective_n = reported_n
         else:
             reported_n = y.size
@@ -1931,6 +1963,19 @@ class Nl:
             "vce": vce,
             "vcetype": _NL_VCETYPE[vce],
         }
+        if _weight_type is not None:
+            # MEASURED on StataNow 19.5: `nl` stores e(wtype) for every weight type, and
+            # e(wexp) = "= w" alongside it. The macros are ABSENT for an unweighted fit.
+            _wtype_label = {
+                "fw": "fweight", "fweight": "fweight",
+                "iw": "iweight", "iweight": "iweight",
+                "aw": "aweight", "aweight": "aweight",
+                "pw": "pweight", "pweight": "pweight",
+            }.get(str(_weight_type).strip().lower(), str(_weight_type))
+            e["wtype"] = _wtype_label
+            _weight_expression = getattr(self, "_weight_expression", "")
+            if _weight_expression:
+                e["wexp"] = str(_weight_expression)
         if n_clusters is not None:
             # ``nl.ado:1105-1107`` posts the count under ``e(N_clust)`` and the
             # variable name under ``e(clustvar)``; the summary renderer needs both

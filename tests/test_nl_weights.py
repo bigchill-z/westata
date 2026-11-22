@@ -148,8 +148,15 @@ def test_each_weight_type_gives_a_different_variance(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_an_unknown_weight_type_is_refused(frame) -> None:
+    """A genuinely unknown spelling is refused.
+
+    This used to assert that `iweight` was refused, which was an obsolete capability boundary:
+    Stata accepts all four weight types on `nl`, and `iweight` now works (see
+    `tests/test_nl_iweight.py`).
+    """
+
     with pytest.raises(ws.ConsistencyError, match="weight_type must be"):
-        ws.Nl.from_formula(MODEL, frame, start=START, weights="w", weight_type="iweight")
+        ws.Nl.from_formula(MODEL, frame, start=START, weights="w", weight_type="nonsense")
 
 
 def test_weights_without_a_type_are_refused(frame) -> None:

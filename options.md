@@ -2970,3 +2970,81 @@ pyfixest 而不可得"。代价是少一个 Stata 有的选项。
 选 **A** / **B** / **C**？若选 A，是否接受再用半个轮次（需要 Stata 侧确认杠杆值口径）？
 
 **在你答复前按 B 处理**（措辞会更准确，但仍是拒绝）。
+
+
+## 【之十九】2026-11-23 `xtreg, fe` 的 `vce(hc2)`
+
+**状态：待决策。（同一轮的 `xtreg, be wls` 已完成。）**
+
+### 已完成：`xtreg, be wls`
+
+`xtreg.sthlp:148` 列出 `wls`，本包原先没有该参数（`fit(wls=True)` 报 `TypeError`）。
+
+**实测（StataNow 19.5，不等大面板：15 单位 × 8 期 + 15 单位 × 4 期）**：
+
+| | `e(b)`（x1, x2, _cons） | `e(se)` |
+|---|---|---|
+| 无 | 0.29171078, -0.45140514, 0.94089462 | 0.13280177, 0.14066192, 0.05833088 |
+| `wls` | 0.33014506, -0.45393198, 0.96777749 | 0.11543518, 0.13324254, 0.05112003 |
+
+`linearmodels.BetweenOLS.fit(reweight=True)` **逐位复现 wls**、`reweight=False` 复现无权重，
+所以 Stata 的 `wls` 就是 `reweight`：每个实体均值按其期数加权。
+
+**注意必须在不等大面板上测**：平衡面板上 `wls` 是恒等变换，测不出来。
+
+`wls` 在真 `xtreg, re` 上被**拒绝**（Stata 的 re 无此选项）。
+
+### 未完成：`xtreg, fe vce(hc2)`
+
+本包 `panel.py` 的 `_UNSUPPORTED_COV_TYPES` 写着
+「panel HC2 has no Stata xtreg counterpart」，模块 docstring 更明确地断言
+「`xtreg` has no way to ask for a non-clustered heteroskedasticity-robust covariance at all」。
+
+**这个论断是错的。** 实测 StataNow 19.5（40 单位 × 8 期）：
+
+| vce | `e(se)`（x1, x2, _cons） | `e(vce)` |
+|---|---|---|
+| 默认 | 0.0626125, 0.06447848, 0.05932403 | `conventional` |
+| `vce(robust)` | 0.06832066, 0.05990899, 0.00088795 | `cluster` |
+| **`vce(hc2)`** | **0.06855271, 0.06021863, 0.00089233** | **`hc2`** |
+
+三者互不相同 —— `hc2` 是一个**独立的、非聚类的**异方差稳健协方差。
+（`vce(hc3)` 则确实被 Stata 拒绝：r198 `vcetype hc3 not allowed`，本包拒绝是对的。）
+
+### 阻塞原因
+
+本包 `xtreg` 委托给 `linearmodels`。实测：
+- `linearmodels.panel.covariance` 有 `HeteroskedasticCovariance`，但源码中 `HC2`/`hc2` 出现 **0 次**；
+- 该类的 `robust` 给出 `0.06374407`，既不是 Stata 的 cluster（0.06832）也不是 hc2（0.06855），是 **HC0** 类。
+
+所以 `hc2` 必须自己算。我试过用 within 变换后的设计做
+`B (J' diag(e²/(1-h_ii)) J) B`，配三种自由度因子：
+
+| 因子 | `se`（x1, x2） |
+|---|---|
+| 无 | 0.05995519, 0.05699955 |
+| `n/(n-k)` | 0.06014344, 0.05717851 |
+| `(n-1)/(n-k)` | 0.06004939, 0.0570891 |
+| **Stata** | **0.06855271, 0.06021863** |
+
+三种都对不上，且差距约 14%。说明 Stata 的杠杆值口径**不是 within 变换后的设计** ——
+很可能基于**吸收前**的完整哑变量设计（含 G 个实体哑变量）。这一点需要先从 Stata 反推确认。
+
+### 三个选项
+
+**A. 用吸收前的完整设计算杠杆值（推荐，工作量中等）**
+按 `h_ii = x_i'(X'X)^{-1}x_i` 用**含实体哑变量**的完整设计矩阵构造，再投影回 within 空间。
+需先在 Stata 侧确认：`vce(hc2)` 的方差是否随实体数变化（是则说明杠杆值含哑变量）。
+
+**B. 更正文档，保持拒绝**
+把「no Stata counterpart」改成「Stata 支持，但本包依赖的 linearmodels 不提供 HC2；
+自建需要反推杠杆值口径」。不改数值行为。
+
+**C. 保持现状不动**
+风险：模块 docstring 现在的断言是**错的**，会误导后来者放弃一个本可实现的功能。
+
+### 需要你拍板
+
+选 **A** / **B** / **C**？若选 A，是否接受用半个轮次做 Stata 侧反推？
+
+**在你答复前按 B 处理**（至少不会让错误论断继续留在文档里）。

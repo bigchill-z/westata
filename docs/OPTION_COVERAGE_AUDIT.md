@@ -421,14 +421,14 @@
 | `vce(conventional)` | `cov_type=None/"nonrobust"` | ✅ | panel.py:84-87,1027 | |
 | `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
-| `vce(hc2)`（FE） | 无 | ❌ | help:180 | |
+| `vce(hc2)`（FE） | 拒绝（理由待更正） | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 支持**（.06855271 对 cluster 的 .06832066）；见 options.md 之十九 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:103-105,152,179,209 | |
 | `vce(oim)`（MLE） | `cov_type=None`（默认等价） | ⚠️ | help:209；panel.py:2571 | 未显式命名 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` / `nosigmau` / `nouitest` | 无 | ❌ | help:172-175 | |
 | `sa`（RE/CRE） | 无（后端固定 Swamy–Arora） | ⚠️ | help:100,124；panel.py:2055-2073 | |
 | `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
-| `wls`（BE） | 无 | ❌ | help:148 | |
+| `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | panel.py:310-312 | |
 | `cre`+`nomeans` | 无 | ❌ | help:60,133 | **整个 CRE 子模型缺失** |
 | `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | 无 | ❌ | help:87-91,226-246 | **整个 PA 子模型缺失** |
@@ -5933,3 +5933,75 @@ which is not available once the fixed effects are absorbed」。这句**把「�
    后者指明了绕过路径（自己实现或换后端）。
 3. **复刻目标值要连随机数消耗顺序一起复刻。** 多加一次 `rng.normal()` 就会让所有目标漂移，
    而症状是「公式看起来对、数值就是差一点」，很容易误判成实现错误。
+
+
+### 13.67 `xtreg, be wls` 已实现；`xtreg, fe vce(hc2)` 的一条**错误论断**被更正
+
+审计 §6.1 的 7 项里，本轮处理两项，一项实现、一项更正文档。
+
+#### 13.67.1 已实现：`xtreg, be wls`
+
+`xtreg.sthlp:148` 列出 `wls`，本包原先没有该参数（`fit(wls=True)` → `TypeError`）。
+
+**实测（StataNow 19.5，不等大面板：15 单位 × 8 期 + 15 × 4 期）**：
+
+| | `e(b)`（x1, x2, _cons） | `e(se)` |
+|---|---|---|
+| 无 | 0.29171078, -0.45140514, 0.94089462 | 0.13280177, 0.14066192, 0.05833088 |
+| `wls` | 0.33014506, -0.45393198, 0.96777749 | 0.11543518, 0.13324254, 0.05112003 |
+
+`linearmodels.BetweenOLS.fit(reweight=True)` **逐位复现 `wls`**、`reweight=False` 复现无权重 ——
+Stata 的 `wls` 就是 `reweight`：每个实体均值按该实体的期数加权，使短面板不再主导
+「每实体一行」的回归。
+
+实现：`fit(..., wls=False)` → 存到 `self._wls` → `PanelRegressBE._extra_fit_kwargs` 返回
+`{"reweight": True}`。`PanelRegressBE` 继承 `PanelRegressRE.fit`，所以 `wls` 参数必须放在那里；
+**在真 `xtreg, re` 上传它会抛 `UnsupportedError`**（Stata 的 re 无此选项），而不是静默忽略。
+
+**一个测试设计要点**：必须在**不等大**面板上测。平衡面板上每实体期数相同，
+`wls` 是恒等变换 —— 测了也证明不了任何东西。
+
+#### 13.67.2 被更正：`xtreg, fe vce(hc2)` 的拒绝理由**断言了错误的事实**
+
+`panel.py` 的模块 docstring 原文写着：
+
+> Because the two are the same thing in Stata, `xtreg` has no way to ask for a non-clustered
+> heteroskedasticity-robust covariance at all
+
+`_UNSUPPORTED_COV_TYPES["hc2"]` 原文写着 `"panel HC2 has no Stata xtreg counterpart"`。
+
+**两处都是错的。** 实测 StataNow 19.5（40 单位 × 8 期）：
+
+| vce | `e(se)`（x1, x2, _cons） | `e(vce)` |
+|---|---|---|
+| 默认 | 0.0626125, 0.06447848, 0.05932403 | `conventional` |
+| `vce(robust)` | 0.06832066, 0.05990899, 0.00088795 | `cluster` |
+| **`vce(hc2)`** | **0.06855271, 0.06021863, 0.00089233** | **`hc2`** |
+
+三者互不相同，`hc2` 是一个**独立的、非聚类的**异方差稳健协方差。
+（`vce(hc3)` 确实被 Stata 拒绝 —— r198 `vcetype hc3 not allowed`，那条拒绝是对的。）
+
+**真实原因是后端而非理论**：本包委托 `linearmodels`，其 `HeteroskedasticCovariance` 是 HC0
+（实测 0.06374407，既不是 cluster 的 0.06832 也不是 hc2 的 0.06855），源码中 `HC2` 出现 **0 次**。
+
+我试过用 within 变换后的设计构造 `B (J' diag(e²/(1-h_ii)) J) B`，三种自由度因子
+（无 / `n/(n-k)` / `(n-1)/(n-k)`）分别给 0.05995519 / 0.06014344 / 0.06004939，
+**都比 Stata 的 0.06855271 低约 14%**。所以 Stata 的杠杆值口径不是 within 变换后的设计，
+很可能含实体哑变量。决策记入 `options.md` 之十九。
+
+#### 13.67.3 测试
+
+`tests/test_xtreg_be_wls.py`（**9 项**）：fixture 确实不等大（否则测不出 wls）、
+无权重与 wls 的 b/se 各自与 Stata 逐位、wls 确实改变估计、`e(N)` 不变、
+**平衡面板上 wls 是恒等**（反向验证）、真 RE 上传 wls 被拒、默认等于 `wls=False`。
+
+回归：全部 `*panel*` / `*xt*` 测试 → **964 passed**；`check_naming.py` → 0 finding。
+
+#### 13.67.4 三条教训
+
+1. **文档里的"理论不可能"要定期回测。** 那句「`xtreg` 无法请求非聚类异方差稳健协方差」
+   写得很确定，而实测一条命令就推翻了它。**越是断言式的措辞越该被怀疑。**
+2. **在后端不支持时，先分清是"理论不行"还是"这个库不行"。** 前者只能放弃，后者可以自建或换库。
+   本轮的 `hc2` 属于后者 —— 但自建需要先确认 Stata 的杠杆值口径（within 后的设计对不上）。
+3. **恒等变换类的选项必须在能让它生效的数据上测。** `wls` 在平衡面板上等于没做，
+   在不等大面板上才有效果。写这类测试前先问「什么数据能让这个选项起作用」。

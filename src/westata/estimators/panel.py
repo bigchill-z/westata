@@ -97,10 +97,24 @@ heteroskedasticity-only sandwich.  ``HC1`` is kept as an accepted alias
 because that is the spelling older westata code used, but it now names the
 same covariance Stata's ``vce(robust)`` returns for this estimator.
 
-Because the two are the same thing in Stata, ``xtreg`` has no way to ask for a
-non-clustered heteroskedasticity-robust covariance at all; ``HC0``/``HC2``/
-``HC3`` are rejected with :class:`UnsupportedError` rather than being folded
-into a number Stata cannot produce.
+**That last sentence used to claim more than is true.** It read "``xtreg`` has no way to ask for a
+non-clustered heteroskedasticity-robust covariance at all", and that is WRONG: MEASURED on StataNow
+19.5 (40 entities x 8 periods), ``xtreg y x1 x2, fe vce(hc2)`` is accepted, stores
+``e(vce) = "hc2"``, and returns standard errors that differ from both the default and the clustered
+fit::
+
+    default      se = 0.0626125,  0.06447848, 0.05932403   e(vce) = "conventional"
+    vce(robust)  se = 0.06832066, 0.05990899, 0.00088795   e(vce) = "cluster"
+    vce(hc2)     se = 0.06855271, 0.06021863, 0.00089233   e(vce) = "hc2"
+
+``ve(hc3)`` IS refused by Stata (r198 "vcetype hc3 not allowed"), so that refusal is parity.
+
+``HC0``/``HC2``/``HC3`` are still rejected here, but for a BACKEND reason rather than a theoretical
+one: the numerics are delegated to ``linearmodels``, whose ``HeteroskedasticCovariance`` implements
+HC0 (it returns 0.06374407 on the fixture above -- neither Stata's clustered 0.06832 nor its HC2
+0.06855) and has no HC2 at all. Reproducing ``vce(hc2)`` needs the leverage of the design that
+Stata uses, which the within-transformed design does NOT reproduce (three plausible degrees-of-
+freedom factors all landed ~14% low); see ``options.md`` for the open decision.
 
 Known deviations: ``e(df_m)`` and ``e(rank)`` under a clustered VCE
 --------------------------------------------------------------------
@@ -208,7 +222,14 @@ _BACKEND_COV_TYPES: dict[str, str] = {
 #: ``cov_type`` values Stata can express for ``xtreg`` but this adapter cannot.
 _UNSUPPORTED_COV_TYPES: dict[str, str] = {
     "hc0": "HC0 has no xtreg counterpart (Stata's vce(robust) is a cluster VCE)",
-    "hc2": "panel HC2 has no Stata xtreg counterpart",
+    # STATA DOES OFFER `vce(hc2)` FOR THE FE ESTIMATOR -- measured, and it differs from both the
+    # default and the clustered fit (0.06855271 against 0.0626125 and 0.06832066). The reason it is
+    # unavailable here is the BACKEND: this adapter delegates to linearmodels, whose
+    # HeteroskedasticCovariance is HC0 and has no HC2. Reproducing Stata's version needs ITS leverage
+    # definition, which the within-transformed design does not give (three dof factors all came out
+    # ~14% low). See options.md.
+    "hc2": "panel HC2 IS offered by Stata, but this adapter's linearmodels backend has no HC2 and "
+    "reproducing it needs Stata's leverage definition; see options.md",
     "hc3": "panel HC3 has no Stata xtreg counterpart",
     "hac": "vce(HAC) needs newey/xtscc, not xtreg",
     "twoway": "two-way clustering needs a pairs argument this adapter does not expose",
@@ -548,6 +569,7 @@ class PanelRegressFE:
         *,
         entity_effects: bool = True,
         time_effects: bool = False,
+        wls: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -599,6 +621,19 @@ class PanelRegressFE:
         backend_cov, clusters, n_clust = self._resolve_cov(cov_type, cov_kwds)
         settings = resolve_ssc(ssc)
 
+        # `wls` is Stata's `xtreg, be wls`: weight each ENTITY MEAN by the number of periods that
+        # entity contributes, so an unbalanced panel does not let the short panels dominate.
+        # MEASURED on StataNow 19.5 with a panel of 15 units x 8 periods and 15 x 4:
+        #   plain  b = 0.29171078, -0.45140514, 0.94089462   se = 0.13280177, 0.14066192, 0.05833088
+        #   wls    b = 0.33014506, -0.45393198, 0.96777749   se = 0.11543518, 0.13324254, 0.05112003
+        # `linearmodels.BetweenOLS.fit(reweight=True)` reproduces the wls numbers bit-for-bit, and
+        # `reweight=False` the plain ones.
+        if wls and getattr(self, "_estimates_on_entity_means", False) is not True:
+            raise UnsupportedError(
+                f"{self._stata_command}: wls is the between estimator's reweighting; Stata's "
+                "option belongs to `xtreg, be` only"
+            )
+        self._wls = bool(wls)
         model = self._build_model(y, X, entity_effects, time_effects)
         ref = self._fit_backend(model, backend_cov, clusters, settings)
         params = np.asarray(ref.params, dtype=float).reshape(-1)
@@ -2275,13 +2310,27 @@ class PanelRegressRE(PanelRegressFE):
         *,
         entity_effects: bool = False,
         time_effects: bool = False,
+        wls: bool = False,
     ) -> StataResults:
+        """Estimate; ``wls`` is ``xtreg, be wls`` and belongs to the BETWEEN estimator only.
+
+        ``PanelRegressBE`` inherits this method, so the flag has to exist here; passing it to a
+        genuine random-effects fit is refused rather than ignored, because Stata's ``xtreg, re`` has
+        no ``wls`` option.
+        """
+
+        if wls and not getattr(self, "_estimates_on_entity_means", False):
+            raise UnsupportedError(
+                f"{self._stata_command}: wls belongs to `xtreg, be`; the random-effects estimator "
+                "has no such option in Stata"
+            )
         return super().fit(
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             ssc=ssc,
             entity_effects=entity_effects,
             time_effects=time_effects,
+            wls=wls,
         )
 
     def _build_model(
@@ -3320,6 +3369,22 @@ class PanelRegressBE(PanelRegressRE):
 
         self._reject_effects(entity_effects, time_effects)
         return _BackendBetweenOLS(y.to_frame(), X)
+
+    def _extra_fit_kwargs(self, model: Any) -> dict[str, Any]:
+        """Pass ``reweight`` for ``xtreg, be wls``.
+
+        MEASURED on StataNow 19.5 (15 units x 8 periods, 15 x 4): ``xtreg y x1 x2, be wls``
+        returns b = 0.33014506, -0.45393198, 0.96777749 and se = 0.11543518, 0.13324254,
+        0.05112003, while the plain fit returns 0.29171078, -0.45140514, 0.94089462 and
+        0.13280177, 0.14066192, 0.05833088. ``linearmodels.BetweenOLS.fit(reweight=True)`` matches
+        the wls numbers bit-for-bit and ``reweight=False`` the plain ones, so `wls` IS `reweight`.
+
+        Without the option the backend default is used, exactly as before.
+        """
+
+        if getattr(self, "_wls", False):
+            return {"reweight": True}
+        return {}
 
     def _residual_response(self, y: pd.Series) -> pd.Series:
         """The between regression's response is the entity mean."""

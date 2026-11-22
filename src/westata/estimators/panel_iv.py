@@ -245,6 +245,45 @@ def _two_stage(design: np.ndarray, instruments: np.ndarray, y: np.ndarray) -> np
     return _ols(projected, y)
 
 
+def _align_gls_weights(
+    weights: Any,
+    original: pd.DataFrame,
+    kept_frame: pd.DataFrame,
+    command: str,
+) -> pd.Series:
+    """Put the caller's weights onto the ESTIMATION rows, in the caller's row order.
+
+    ``_as_frame`` SORTS the frame by ``(entity, time)``, and ``_listwise`` then drops rows.
+    Both steps reorder or shorten the data, so a weight array carried over positionally would
+    be attached to the wrong observations -- and on a balanced panel the length still matches,
+    so nothing would raise.  Anchoring the weights to ``original.index`` first and reindexing
+    onto ``kept_frame.index`` afterwards is what keeps them on the right rows.
+    """
+
+    if isinstance(weights, pd.Series):
+        aligned = weights.astype(float)
+        if not aligned.index.equals(original.index):
+            if aligned.reindex(original.index).isna().any():
+                raise ConsistencyError(
+                    f"{command}: the weight Series does not cover every row of the data"
+                )
+            aligned = aligned.reindex(original.index)
+    else:
+        values = np.asarray(weights, dtype=float).reshape(-1)
+        if values.size != len(original):
+            raise ConsistencyError(
+                f"{command}: weights have {values.size} entries but the data have "
+                f"{len(original)} rows"
+            )
+        aligned = pd.Series(values, index=original.index)
+    target = kept_frame.index
+    if not all(label in aligned.index for label in target):
+        raise ConsistencyError(
+            f"{command}: the weight Series does not cover the estimation sample"
+        )
+    return aligned.reindex(target)
+
+
 def _as_frame(data: pd.DataFrame, *, entity: str, time: str | None, command: str) -> pd.DataFrame:
     """Sort ``data`` by ``(entity, time)`` after validating the panel columns."""
 
@@ -1303,6 +1342,8 @@ class PanelGls:
         panels: str = "heteroskedastic",
         corr: str = "independent",
         nmk: bool = False,
+        weights: Any = None,
+        weight_type: str | None = None,
         model_data: pd.DataFrame | None = None,
     ) -> None:
         y = np.asarray(endog, dtype=float).reshape(-1)
@@ -1315,6 +1356,21 @@ class PanelGls:
         self._corr = _normalize_gls_corr(corr)
         self._nmk = bool(nmk)
         self._model_data = model_data
+        self._weights = _xtgls_weight_values(weights, y.size)
+        self._resolved_weight_type = _xtgls_weight_type(weight_type, weights)
+        if weights is not None and self._weights is not None:
+            self._weight_mean = float(self._weights.mean()) if self._weights.size else 0.0
+            if self._resolved_weight_type == "aweight" and self._weight_mean <= 0.0:
+                raise ConsistencyError(
+                    "xtgls: aweights average to zero, so the standardisation Stata performs "
+                    "(weight/mean(weight)) cannot be formed"
+                )
+            self._weight_expression = (
+                f"= {weights.name}" if isinstance(weights, pd.Series) and weights.name else ""
+            )
+        else:
+            self._weight_mean = 1.0
+            self._weight_expression = ""
 
     @classmethod
     def from_formula(
@@ -1328,11 +1384,11 @@ class PanelGls:
         corr: str = "independent",
         nmk: bool = False,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "PanelGls":
         """Build the model from a formula and a panel frame."""
 
-        if subset is not None:
-            data = data.loc[subset]
         if subset is not None:
             data = data.loc[subset]
         command = "xtgls"
@@ -1347,6 +1403,13 @@ class PanelGls:
             raise ConsistencyError(
                 "xtgls: the design matrix dropped rows; filter the data first"
             )
+        # Weights describe the SURVIVING rows, so they are reindexed onto ``kept`` rather
+        # than onto the frame the caller passed: listwise deletion above may have dropped
+        # rows, and handing over a longer array would either raise or -- worse -- misalign
+        # silently when the dropped rows happen to keep the length equal.
+        weight_values = weights
+        if weights is not None:
+            weight_values = _align_gls_weights(weights, data, kept_frame, command)
         codes, sizes = _panel_labels(kept_frame, entity, command)
         model = cls(
             kept_frame[lhs].to_numpy(dtype=float),
@@ -1357,6 +1420,8 @@ class PanelGls:
             panels=panels,
             corr=corr,
             nmk=nmk,
+            weights=weight_values,
+            weight_type=weight_type,
             model_data=kept_frame.reset_index(drop=True),
         )
         # The design block names these; without them its Group/Time rows printed ".".
@@ -1388,15 +1453,34 @@ class PanelGls:
         nobs, k = self._X.shape
         n_entities = int(self._sizes.size)
 
+        # aweight: Stata TRANSFORMS THE DATA and then runs the unweighted estimator on it.
+        # ``xtgls.ado:121-152`` is explicit -- ``gen double www = <exp>``, ``replace www =
+        # www/r(mean)`` (standardise to mean 1), then ``gen double varname = var*sqrt(www)``
+        # for every variable, the constant column becoming ``gen double cons = sqrt(www)``,
+        # and finally ``replace www = 1`` so that every later step (including the Sigma
+        # estimate) is effectively unweighted.  Nothing else is weighted: e(N) stays at the
+        # row count, e(df_pear) keeps its N-k-n_cv formula, and the weight does NOT have to be
+        # constant within a panel (unlike xtreg).
+        #
+        # Multiplying every column -- the constant included -- by sqrt(w/mean(w)) reproduces
+        # that transform exactly, because Stata's replacement constant IS sqrt(www).
+        weight_scale: np.ndarray | None = None
+        if self._weights is not None:
+            weight_scale = np.sqrt(self._weights / self._weight_mean)
+            weighted_y = self._y * weight_scale
+            weighted_X = self._X * weight_scale[:, None]
+        else:
+            weighted_y, weighted_X = self._y, self._X
+
         # corr(ar1): transform, then delegate. `xtgls.ado` mc1 computes one common rho from the OLS
         # residuals, applies the Prais-Winsten transform to every variable, and only then accumulates
         # the GLS cross-products -- so the estimator is unchanged and the DATA is what differs.
         rho = None
         if self._corr == "ar1":
-            rho, slices = _prais_winsten_rho(self._y, self._X, self._codes)
-            transformed_y, transformed_X = _prais_winsten(self._y, self._X, slices, rho)
+            rho, slices = _prais_winsten_rho(weighted_y, weighted_X, self._codes)
+            transformed_y, transformed_X = _prais_winsten(weighted_y, weighted_X, slices, rho)
         else:
-            transformed_y, transformed_X = self._y, self._X
+            transformed_y, transformed_X = weighted_y, weighted_X
 
         beta_ols = _ols(transformed_X, transformed_y)
         resid_ols = transformed_y - transformed_X @ beta_ols
@@ -1427,13 +1511,27 @@ class PanelGls:
         wald = self._wald(beta, cov)
         slopes = [i for i, name in enumerate(self._param_names) if not _is_constant(name)]
         df_m = len(slopes)
+        # ``xtgls.ado:612``: ``est scalar df_pear = e(N) - e(n_cv) - e(n_cr) - e(n_cf)``.
+        # The estimated covariance elements are NOT free observations, and Stata charges for
+        # them: panels(heteroskedastic) on G=20 costs 20, panels(correlated) costs G(G+1)/2 and
+        # can go NEGATIVE (measured: -92 on 120 rows with G=20).  This used to be plain N-k,
+        # which printed 118 against Stata's 98.
+        n_covariances = self._n_covariances()
+        # ``xtgls.ado:610-611``: ``local nrho : word count $X_rho`` -- e(n_cr) is the number of
+        # autocorrelation parameters actually estimated.  corr(ar1) estimates one common rho
+        # (1); corr(psar1) one per panel (G); corr(independent) none (0).  This used to be hard
+        # coded 0, which made df_pear one too large under corr(ar1) (117 against Stata's 116).
+        n_autocorrelations = 0
+        if self._corr == "ar1":
+            n_autocorrelations = 1
+        df_pear = float(nobs - n_covariances - n_autocorrelations - k)
         e: dict[str, Any] = {
             "N": int(nobs),
             "N_g": n_entities,
             "N_t": int(round(nobs / n_entities)) if n_entities else 0,
             "n_cf": int(k),
-            "n_cv": self._n_covariances(),
-            "n_cr": 0,
+            "n_cv": n_covariances,
+            "n_cr": n_autocorrelations,
             # The design block names these; without them the block printed "." and used a
             # generic banner. Measured from the captured ``xtgls`` run:
             # "Cross-sectional time-series FGLS regression".
@@ -1442,7 +1540,7 @@ class PanelGls:
             "depvar": str(getattr(self, "_depvar_name", "") or ""),
             "title": "Cross-sectional time-series FGLS regression",
             "df": float(df_m),
-            "df_pear": float(nobs - k),
+            "df_pear": df_pear,
             "rank": int(k),
             "chi2": wald,
             "chi2type": "Wald",
@@ -1459,6 +1557,11 @@ class PanelGls:
             "g_avg": float(nobs / n_entities),
             "g_max": int(self._sizes.max()),
             "rc": 0.0,
+            **(
+                {"wtype": str(self._resolved_weight_type), "wexp": self._weight_expression}
+                if self._weights is not None
+                else {}
+            ),
         }
 
         return StataResults(
@@ -2293,6 +2396,72 @@ def _pcse_weight_values(weights: Any, nobs: int) -> np.ndarray | None:
         raise ConsistencyError("xtpcse: weights contain missing or infinite values")
     if np.any(values < 0.0):
         raise ConsistencyError("xtpcse: weights must be non-negative")
+    return values
+
+
+#: ``xtgls`` takes ANALTIC weights and nothing else. ``xtgls.ado:29`` declares
+#: ``syntax varlist(fv ts) [if] [in] [aw] [, ...]``, and the runtime agrees: ``[fw=]``,
+#: ``[iw=]`` and ``[pw=]`` all raise r(101).  It is the mirror image of ``xtreg, mle``,
+#: which takes iweight only.
+_GL_S_WEIGHT_TYPES: frozenset[str] = frozenset({"aweight"})
+
+_GL_S_WEIGHT_ALIASES: dict[str, str] = {
+    "aweight": "aweight",
+    "aw": "aweight",
+    "fweight": "fweight",
+    "fw": "fweight",
+    "pweight": "pweight",
+    "pw": "pweight",
+    "iweight": "iweight",
+    "iw": "iweight",
+}
+
+
+def _xtgls_weight_type(weight_type: str | None, weights: Any) -> str | None:
+    """Resolve and police the weight type for ``xtgls``.
+
+    MEASURED (StataNow 19.5): only ``aweight`` is accepted; ``fweight``, ``iweight`` and
+    ``pweight`` all raise r(101) "weights not allowed".  Unlike ``xtreg``, ``xtgls`` does NOT
+    require the weight to be constant within a panel -- a weight that varies row by row is
+    accepted and changes the estimates.
+    """
+
+    if weight_type is None:
+        if weights is None:
+            return None
+        raise ConsistencyError(
+            "xtgls: weight_type is required when weights are given; Stata never infers the "
+            "weight type, and the bracket prefix ([aw=]) is part of the estimate"
+        )
+    raw = str(weight_type).strip().lower()
+    resolved = _GL_S_WEIGHT_ALIASES.get(raw)
+    if resolved is None:
+        raise ConsistencyError(
+            f"xtgls: weight_type must be one of 'fweight', 'aweight', 'pweight' or 'iweight'; "
+            f"got {weight_type!r}"
+        )
+    if resolved not in _GL_S_WEIGHT_TYPES:
+        raise ConsistencyError(
+            f"xtgls: Stata allows aweight but not {resolved}; it raises r(101) "
+            "'weights not allowed'"
+        )
+    return resolved
+
+
+def _xtgls_weight_values(weights: Any, nobs: int) -> np.ndarray | None:
+    """The weight array, validated, or ``None`` when the fit is unweighted."""
+
+    if weights is None:
+        return None
+    values = np.asarray(weights, dtype=float).reshape(-1)
+    if values.size != nobs:
+        raise ConsistencyError(
+            f"xtgls: weights have {values.size} entries but the sample has {nobs} rows"
+        )
+    if not np.all(np.isfinite(values)):
+        raise ConsistencyError("xtgls: weights contain missing or infinite values")
+    if np.any(values < 0.0):
+        raise ConsistencyError("xtgls: weights must be non-negative")
     return values
 
 

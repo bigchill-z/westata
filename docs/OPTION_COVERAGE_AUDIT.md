@@ -3632,3 +3632,176 @@ frozenset、`_fweight_rescale` 返回 `None`。本轮在 `PanelRegressMLE` 里�
 **回归**：`pytest -k "xtreg or panel"` → **738 passed**；`pytest tests/test_xtreg_mle_iweight.py
 tests/test_panel_weight_acceptance.py tests/test_weight_inventory.py` → 56 passed；
 `scripts/check_naming.py` → **0 finding**。
+
+### 13.45 `xtgls` 的 `aweight`（**镜像：唯一只收 aweight 的面板命令**）
+
+这是 §13.44 的镜像：`xtreg, mle` 只收 iweight，`xtgls` 只收 **aweight**，`xtpcse`（§13.40）
+收 aweight 与 iweight。三个命令的接受集互不相同，任何"面板命令统一"的假设都会错。
+
+#### 13.45.1 接受集（实测，不是从 `.ado` 推的）
+
+| 命令 | fw | aw | iw | pw |
+|---|---|---|---|---|
+| `xtgls` | **r(101)** | **接受** | **r(101)** | **r(101)** |
+| `xtreg, mle` | r(101) | r(101) | 接受 | r(101) |
+| `xtpcse` | r(101) | 接受 | 接受 | r(101) |
+
+`xtgls.ado:29` 的 `syntax varlist(fv ts) [if] [in] [aw] [, ...]` 与运行期**完全吻合**——
+这是第一份 `.ado` 的 `syntax` 行可以直接当接受集的案例（§13.34 记录的
+`prais`/`xtreg` 都与此相反：`syntax` 声明含权重项，运行期却全拒）。
+
+**与 `xtreg` 的关键差异**：`xtgls` 的 aweight **不要求面板内恒定**。`vw = arange(120)%4+1`
+在 6 期之间来回变化，`xtreg y x [iw=vw], mle` 报 r(199) "weight must be constant within id"，
+而 `xtgls y x [aw=vw]` 正常收敛并给出与常权不同的估计（`b_x` 0.4980 vs 0.5131）。
+
+#### 13.45.2 机制：aweight 是**数据变换**，不是三明治
+
+`xtgls.ado:121-152` 逐行：
+
+```stata
+qui gen double www = <weight exp>
+summ www, meanonly
+qui replace www = www/r(mean)      // 标准化到均值 1
+foreach var of varlist ... {
+    qui gen double `var'j = `var'*sqrt(www)
+}
+if "`constant'" != "noconstant" {
+    qui gen double cons = sqrt(www)   // 常数列换成 sqrt(www)
+    local constant "noconstant"
+}
+...
+qui replace www = 1                 // :144  之后全部无权重
+```
+
+`:144` 的 `replace www = 1` 是决定性的：之后的 regress、Sigma 估计、`glsaccum` 全部在
+**变换后数据上无权重**运行。没有事后缩放，所以 `e(N)` 恒为行数——即使 aweight 在别处
+（`xtreg, fe` 的 fweight）会报权重和。
+
+因为常数列被换成 `sqrt(www)` 而不是 1，才能得到"加权最小二乘"的效果（`noconstant` + 手工
+常数列）。等价写法：`X_t = X * sqrt(w/mean(w))`、`y_t = y * sqrt(w/mean(w))`，然后跑无权重
+两步 FGLS。纯 numpy 复现（`_verify_xtgls_w.py`）三情形系数与 V 对角**逐位命中**（≤1e-16）。
+
+#### 13.45.3 免费的结构性检查：常数倍缩放相消
+
+aweight 标准化到均值 1 ⇒ `cw_double = cw*2` 与 `cw` 给出**逐位相同**的估计。实测：
+
+| 情形 | b (x, _cons) | e(N) | e(wexp) |
+|---|---|---|---|
+| `[aw=cw]` | 0.5131434014680929, 0.6138270946917875 | 120 | `'= cw'` |
+| `[aw=cw_double]` | **同一组数** | 120 | `'= cw_double'` |
+| `[aw=ones]` | 与无权重**逐位相同** | 120 | `'= ones'` |
+
+后者（常数列 1）证明这不是三明治：稳健读数会改变标准误，而标准误也逐位相同。
+
+#### 13.45.4 修复两个与权重无关的既有缺陷
+
+调试 aweight 的过程中发现 `e(df_pear)` 与 `e(n_cr)` 一直都是错的——**与权重无关，无权重时
+也错**，只是此前没人比对过这两个标量。
+
+**`e(df_pear)`**：`xtgls.ado:612` 逐字是
+
+```stata
+est scalar df_pear = e(N) - e(n_cv) - e(n_cr) - e(n_cf)
+```
+
+旧实现是 `float(nobs - k)`。实测：
+
+| `panels()` | n_cv | n_cr | n_cf | Stata `df_pear` | 旧实现 |
+|---|---|---|---|---|---|
+| `iid`（Stata 默认） | 1 | 0 | 2 | **117** | 118 |
+| `heteroskedastic` | 20 | 0 | 2 | **98** | 118 |
+| `correlated` | 210 | 0 | 2 | **−92** | 118 |
+| `corr(ar1)` + het | 20 | 1 | 2 | **97** | 98 |
+
+`panels(correlated)` 下 Stata 自己的答案是 **负数**（210 个协方差参数 + 2 个回归元 > 120 观测）。
+这不是 Stata 的 bug，而是"Pearson 自由度扣掉估计的协方差元素"这一口径的直接后果。
+
+**`e(n_cr)`**：`xtgls.ado:610-611`
+
+```stata
+local nrho : word count $X_rho
+est scalar n_cr = nrho
+```
+
+`corr(ar1)` 估一个**共同** rho ⇒ `n_cr = 1`；`corr(psar1)` 每个面板一个 ⇒ G；`independent` ⇒ 0。
+旧实现恒 0，使 `corr(ar1)` 下的 `df_pear` 多 1（98 而非 97）。
+
+修复后进程内比对（`_verify_xtgls_pkg.py`）：none-as-iid / cw-as-iid / vw-as-iid /
+cw-ar1-iid / cw-ar1-het 五情形的系数与 V **全部 ≤1.05e-15**，`df_pear` 完全相等
+（117/117/117/116/97）。
+
+#### 13.45.5 默认 `panels()` 的命令族差异（记录，不改）
+
+本包 `PanelGls.from_formula(..., panels="heteroskedastic")` 把 heteroskedastic 设为**默认参数**，
+而 Stata 的 `MapPanel`（`xtgls.ado:974-995`）在 `panels()` 为空时设 `global S_1 0` = **iid**。
+裸写 `xtgls y x` 两边默认不同。这是既有设计（docstring 已说明），本轮**不改**，但比对必须
+显式指定同一值——否则会得出"系数全错"的假警报（我第一次比对就撞上了）。
+
+`xtgls.ado:165-167` 在 `MapPanel` 之后紧跟 `local panels`（清空），说明 `panels` 是纯运行期
+选项，不存在隐藏的默认分支。
+
+#### 13.45.6 权重对齐：排序与删行都会破坏按位置传递
+
+`PanelGls.from_formula` 里有两处会改变行序/长度：
+
+1. `_as_frame` 按 `(entity, time)` **排序**；
+2. `_listwise` **删除**缺失行。
+
+在**平衡面板**上两者的行数相同，按位置传权重不会报任何错，只会静默错位。所以新增
+`_align_gls_weights(weights, original, kept_frame, command)`：Series 先 `reindex(original.index)`，
+裸数组长度须等于 `len(original)`，最后 `reindex(kept_frame.index)`。测试
+`test_the_weight_survives_the_entity_sort` 把帧 `sample(frac=1.0)` 打乱后重建 keyed Series，
+要求结果与参考拟合 `rtol=1e-12` 一致。
+
+顺带删掉 `from_formula` 里**重复的两行** `if subset is not None: data = data.loc[subset]`
+（复制粘贴残留，删第二次出现的那份——若 `subset` 是布尔掩码则应删第一次）。
+
+#### 13.45.7 报告量口径
+
+| 量 | 无权重 | aweight |
+|---|---|---|
+| `e(N)` | 行数 | **行数**（不随权重变） |
+| `e(wtype)` | **键不存在** | `'aweight'` |
+| `e(wexp)` | **键不存在** | `'= cw'`（裸数组为空串） |
+| `e(df_pear)` | `N - n_cv - n_cr - n_cf` | 同（与权重无关） |
+| `e(chi2)` | 会变 | 会变 |
+
+"键不存在" vs "空串"是命令族约定：`xtgls`/`xtreg, mle`/`ztp`/`qreg` 不 post 空串，
+而 `mvreg`/`eivreg`/`manova`（§13.41）post `''`。
+
+#### 13.45.8 实现清单
+
+`src/westata/estimators/panel_iv.py`：
+
+- 模块级 `_align_gls_weights`、`_GL_S_WEIGHT_TYPES = frozenset({"aweight"})`、
+  `_GL_S_WEIGHT_ALIASES`、`_xtgls_weight_type`、`_xtgls_weight_values`；
+- `PanelGls.__init__` 新增 `weights`/`weight_type`，存 `_weights`/`_resolved_weight_type`/
+  `_weight_mean`/`_weight_expression`；
+- `PanelGls.from_formula` 转发并在 `kept_frame` 算好后对齐；
+- `PanelGls.fit` 开头 `weight_scale = sqrt(w/mean(w))`、`weighted_y`/`weighted_X`，
+  后续 `_prais_winsten_rho`/`_prais_winsten` 改用加权数据；
+- `fit` 内 `n_covariances`/`n_autocorrelations`/`df_pear` 三行修复；
+- `e` 末尾条件写入 `wtype`/`wexp`。
+
+`tests/test_xtgls_weights.py`（28 项）：六情形系数/方差/标量，加结构性断言
+（常数倍相消、常数列 1 复现无权重、`df_pear` 三口径、键不存在、裸数组 `wexp` 空、
+乱序帧权重仍跟随行），六种非 aweight 类型全拒 + 五个拒绝路径。
+
+#### 13.45.9 本轮三个自身错误
+
+1. **`float(e["wtype"])`**：`e(wtype)` 是字符串，`float()` 抛
+   `ValueError: could not convert string to float: 'aweight'`。两个测试都这么写，两处同修。
+2. **比对时两边默认 `panels()` 不同**（本包 heteroskedastic，Stata iid），得出"系数全错"
+   的假警报；必须显式 `panels="iid"` 对齐。
+3. **`Capture.get()` 只收一个位置参数**：`cap.get('message','')` 抛
+   `TypeError: Capture.get() takes 2 positional arguments but 3 were given`。
+
+另外两次 `edit` 事故（删 `_pcse_cov_label` 的函数头时把它下面的 `if`/`key` 两行一起删了）
+已修复并 import 验证。**教训：`edit` 的 `old_string` 必须完整包含 def 行与其后两行，
+改完立刻 `python -c "from ... import ...` 验证。**
+
+#### 13.45.10 回归
+
+`pytest tests/test_xtgls_weights.py tests/test_panel_iv.py tests/test_weight_inventory.py` →
+**97 passed**；`PanelGls` 移入 `tests/test_weight_inventory.py` 的 SUPPORTED
+（**42 / 14 / 4**）；`scripts/check_naming.py` → **0 finding**。

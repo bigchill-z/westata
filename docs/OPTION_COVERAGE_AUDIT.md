@@ -7396,3 +7396,55 @@ psi_i = (a_i - A) + psi_theta @ dA/dtheta
    alpha 的真值就是 0，`lnalpha → -∞`。**fixture 必须让被测参数可识别。**
 3. **修补病态数据不如换一份数据。** 零空间投影能让约束方向归零，但救不了无约束协方差的病态；
    换 fixture 后一行修补都不需要。
+
+
+### 13.89 `xtpoisson, pa`：GEE 泛化完成，但 Poisson 族的数值仍失败（已回退）
+
+审计 §6.4 记 `pa` 子模型为 `❌`。实测 Stata 支持（`e(corr)="exchangeable"`、`e(ll)` 缺席）。
+
+#### 13.89.1 做了什么
+
+1. 把 `_fit_gee` 从 `PanelLogit` **提升到 `_PanelBase`**（原先是 `PanelLogit` 的最后一个方法）；
+2. 按族参数化：引入 `_mean(index)` 与 `_sd(mu)` 两个内部函数，
+   Poisson 用 `mu = exp(Xb)`、`Var = mu`，二项用 `expit` / `mu(1-mu)`；
+3. 加了两处数值保护：Newton 步长折半、Pearson 除法 `max(sd, 1e-12)`。
+
+这些改动对 logit 的 `pa` **无影响**（75 项测试全绿）。
+
+#### 13.89.2 阻塞点
+
+Poisson 的 GEE 在本 fixture 上仍产生 NaN，最终在 `np.linalg.pinv(model_based)`
+处报 `SVD did not converge`。
+
+**已排除**：
+- **数据本身不是问题**：同一数据的**普通 Poisson Newton** 收敛良好，
+  `beta = 0.302526, 0.484806`，与 Stata 的 `0.3023096, 0.48495334` 接近；
+- `_mean`/`_sd`/`correlation` 都已按族分支，且 `design = X·sd² = X·mu`
+  与标准 Poisson Newton 的权重一致；
+- 参数布局正常（`['_cons','x']`，`_X` 两列）。
+
+**未定位**：NaN 究竟从 `solve_beta`、`estimate_alpha` 还是协方差循环引入。
+
+#### 13.89.3 决定：回退对外暴露，保留内部泛化
+
+- `PanelPoisson._methods` 恢复为 `("fe", "re")`，`pa` 分支移除；
+- `_fit_gee` 的族参数化**保留**（对 logit 无害，且为下一轮铺路）。
+
+决策记入 `options.md` 之二十五（A 继续定位 / B 维持 / C 另写一份）。
+
+#### 13.89.4 一次事故与恢复
+
+回退时我用脚本按"从 `if self._method == 'pa':` 到 `return self._fit_gee(` 的右括号"删除分支，
+**范围算错，误删了 `PanelNbRegress`**，导致 `ImportError`。
+
+用 `git checkout -- src/westata/estimators/panel_nonlinear.py` **一次性恢复**，
+确认 75 项测试全绿后重新开始。**未提交任何损坏状态。**
+
+#### 13.89.5 三条教训
+
+1. **改共享代码前先确认它属于哪个类。** `_fit_gee` 我以为是基类的，实际在 `PanelLogit` 里，
+   第一次"提升"等于原地移动。
+2. **按行删除代码要用结构锚点，不要用"下一个右括号"。** 右括号在嵌套代码里到处都是，
+   我因此删掉了整个 `PanelNbRegress`。
+3. **git 恢复是安全网，但前提是上一次提交是干净的。** 本轮能一键恢复，是因为上一轮的
+   `113 passed` 已被提交；若当时带着未验证的改动提交，这次就无法干净回退。

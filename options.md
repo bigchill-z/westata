@@ -3224,3 +3224,59 @@ link 二阶导会改变它。两条线索必须一起验证。
 选 **A** / **B** / **C**？若选 A，是否接受用半轮时间验证该导数？
 
 **在你答复前按 B 处理**（当前状态：点估计精确、标准误已知偏差并被测试钉住）。
+
+
+## 【之二十五】2026-11-23 `xtpoisson, pa`（GEE 子模型）
+
+**状态：待决策。当前 `xtpoisson` 仅支持 `fe`/`re`。**
+
+### 已确认
+
+Stata 的 `xtpoisson cnt x, pa` 可用（StataNow 19.5，40×8 面板）：
+
+| 方法 | `e(b)` | `e(corr)` | `e(ll)` |
+|---|---|---|---|
+| `re` | 0.48485475, 0.30248894, -15.60795055 | — | -478.905 |
+| **`pa`** | **0.48495334, 0.3023096** | **`exchangeable`** | **缺席** |
+| `re normal` | 0.48481143, 0.30258778, -14.20576244 | — | -478.905 |
+
+`pa` 是 `xtgee(family(poisson) link(log) corr(exchangeable))`：解估计方程，**没有 `e(ll)`**。
+
+### 本轮做到哪一步
+
+1. **`_fit_gee` 已从 `PanelLogit` 提升到 `_PanelBase`** 并按族参数化（`_mean`/`_sd`
+   两个内部函数，Poisson 用 `mu` 而非 `mu(1-mu)`）。这部分对 logit 无影响（75 项测试全绿）。
+2. 也加了步长保护与 Pearson 除法的 `max(sd, 1e-12)` 保护。
+
+### 阻塞点
+
+Poisson 的 GEE 在本 fixture 上仍产生 NaN，最终在
+`np.linalg.pinv(model_based)` 处报 `SVD did not converge`。
+
+**已排除的**：
+- 数据本身：同一数据的**普通 Poisson Newton** 收敛良好
+  （`beta = 0.302526, 0.484806`，与 Stata 的 `0.3023096, 0.48495334` 接近）；
+- `_mean`/`_sd`/`correlation`：都已按族分支，且 `design = X*sd² = X*mu` 与标准 Poisson Newton 一致；
+- 参数布局：`param_names=['_cons','x']`、`_X` 两列，正常。
+
+**未定位**：NaN 具体从 `solve_beta`、`estimate_alpha` 还是协方差循环引入。
+需要在三个位置分别打印中间量才能确定。
+
+### 三个选项
+
+**A. 继续定位（推荐，但需要一整轮）**
+在 `solve_beta` / `estimate_alpha` / 协方差循环三处各加一次中间量检查，
+确定 NaN 来源后再修。logit 的 `pa` 已验证过，所以差异必然在 Poisson 分支。
+
+**B. 只保留 `fe`/`re`，把 `pa` 记为"Stata 支持、本包未实现"**
+当前状态。审计表保持 `❌` 但注明原因。
+
+**C. 不用 GEE，用 Poisson 的解析估计方程另写一份**
+绕开 `_fit_gee` 的通用结构。工作量大，且会与 logit 的 `pa` 产生两套实现。
+
+### 需要你拍板
+
+选 **A** / **B** / **C**？
+
+**在你答复前按 B 处理**：`xtpoisson` 维持 `fe`/`re`，`_fit_gee` 的泛化保留
+（它无害且为将来铺路），但不对外暴露 `pa`。

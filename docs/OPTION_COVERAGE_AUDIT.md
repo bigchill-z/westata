@@ -149,7 +149,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `isure` | `fit(iterate=True)` 抛 `UnsupportedError` | ⛔ | sthlp L73；systems.py:45-49,533-539 | 有意排除：收敛规则未精确记录 |
-| `constraints()` | 无 | ❌ | sthlp L74 | |
+| `constraints()` | `fit(constraints=[...])` | ✅ | systems.py | 实测可用 |
 | `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | sthlp L77；systems.py:318-322 | |
 | `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
 | `vce(cluster/bootstrap/jackknife)` | 无（拒绝） | ❌ | sthlp L78；systems.py:331-333 | |
@@ -190,7 +190,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
 | `offset(varname)` | `offset=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
 | `exposure(varname)` | `exposure=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
-| `asis` / `constraints()` | 无 | ❌ | | |
+| `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py `_fit_with_constraints` | 实数复测：`logit ... constraints(price = 0)` 与 Stata 逐位（见 §13.57） |
 | `vce(oim)` | `cov_type="nonrobust"`（默认） | ✅ | discrete.py:96,829-836 | |
 | `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | discrete.py:128-139,185-196 | |
@@ -5168,3 +5168,88 @@ test_intreg_interval_statistics.py test_tobit_weights.py test_tobit.py` → **14
    `_fit_pweight`（传单位权重）后，只有 `_limited_vce` 一处分派要维护。
 3. **「省略选项」与「显式选择默认」要分开。** `pweight` 不带 `vce()` 是**取默认**（robust），
    不是**要求 oim**；把两者混为一谈会让一个合法调用被拒。
+
+
+### 13.57 `mlogit constraints()`，以及三条 `constraints()` 审计条目的复核
+
+`constraints()` 在审计里出现 7 次（§4.7 `sureg`、§5.1 `logit`、§5.6 `mlogit`、§5.13 `etregress`、
+§5.14 `frontier`、§5.15 `nl`、§7.2 `arch`）。逐条实测后发现**只有 `mlogit` 是真缺口**。
+
+#### 13.57.1 两条已实现的（审计陈旧）
+
+| 命令 | 实测 | 结论 |
+|---|---|---|
+| `logit` | `fit(constraints=["x1 = 0"])` → `b = [0.58939962, 0.0, -0.38587905]`；双约束 `["x1 = x2", "Intercept = 0"]` → `b = [0.0, 0.17562674, 0.17562674]`（两系数相等且截距为 0，符合约束） | **已实现**，`_DiscreteBase._fit_with_constraints` |
+| `sureg` | `fit(constraints=["y1:x1 = 0"])` → `b = [0.0, 1.079486, -0.247566, 2.034216]` | **已实现** |
+
+两条都不是缺口，审计行已改为 ✅。
+
+#### 13.57.2 真缺口：`mlogit`（本次实现）
+
+原先 `MultinomialLogit.fit` **没有 `constraints` 参数**，传进去直接 `TypeError`。
+
+**实测（StataNow 19.5，400 行三水平 fixture，`default_rng(83)`）**：
+
+```
+mlogit y x1 x2                                 ll = -380.57820706783906
+  b(x1) = -0.8571307819495283 | 0 | -1.266619665795417
+
+constraint 1 [1]x1 = [2]x1
+mlogit y x1 x2, constraints(1)                 ll = -396.49287741383677
+  b = 0.0            0.19928753802934365  -0.2639072826913888
+      0.0            0.0                  0.0                    <- 基类块
+      -0.8105120859519308  0.8371463073887263  -0.1831995168954657
+  se = 0.0           0.13422423498339242   0.1278755942224209
+       0             0                     0
+       0.13582492955654893  0.14432628810264847  0.1324630431512444
+```
+
+实现后：系数与标准误**逐位吻合**（`ll` 差 1e-13）。被约束的方向 `1:x1` 同时得到
+**恰好为 0 的方差**（整行整列为零），正是 Stata 打印的 `0  (omitted)`。
+
+#### 13.57.3 实现要点：在 Stata 的**完整布局**上重估，只把基类块剔除
+
+`_DiscreteBase._fit_with_constraints` 已经提供了通用机制（`build_constraint` 生成 `R`、`restricted_fit`
+做零空间重参数化），但 `mlogit` 有两个特殊性：
+
+1. **参数是 `levels × predictors` 的完整布局**，基类块的结构性零**不是参数**。所以先把基类块从
+   `R` 的列和参数向量里剔除（`free_positions`），再交给 `restricted_fit`；回来后把解填回完整向量，
+   并让协方差在基类行/列上保持零。
+2. **似然只吃 free 块**。`_multinomial_weighted_loglike` 期望的是 `(levels-1, k)` 的
+   outcome-major 布局，所以从完整向量里按 `index_map >= 0` 取出 `free_rows` 再 reshape。
+   直接 `reshape(levels, predictors).T` 会得到 9 个参数而似然只要 6 个，报
+   `cannot reshape array of size 9 into shape (2,3)`。
+
+另外给 `restricted_fit` 补了 `information` 回调（中心差分、步长 1e-4），因为它需要观测信息来
+构造零空间下的协方差。
+
+`constraints()` 与 `pweight` 互斥（采样权重隐含稳健 VCE，受限拟合没有自己的 sandwich），
+与 `tobit`/`truncreg` 一致。
+
+#### 13.57.4 Stata 自身的一个 bug（记录以免后来者踩）
+
+`constraint 1 [2]x1 = 0` 让 **Stata 内部报错**：
+
+```
+r(3300): st_matrixcolstripe():  3300  argument out of range
+          _mult_makecns_drop_base_eq()
+```
+
+而 `constraint 1 [1]x1 = [2]x1`（跨方程）正常。所以本包测试只钉跨方程形式，并在 docstring 里
+写明这一点 —— 这不是"本包拒绝"，而是 **Stata 那边失败**。
+
+#### 13.57.5 测试
+
+`tests/test_mlogit_constraints.py`（**11 项**）：未受限/受限的 `ll` 与 Stata 逐位、受限 b 与 se 逐位、
+被约束方向方差恰为 0（且整行整列为零）、约束真的生效（与未受限相差 >1.0 ll）、受限 `ll` 必劣于未受限、
+双约束、约束截距、未知参数名报 `KeyError`、`constraints()` 与 `pweight` 互斥。
+
+回归：`test_mlogit_constraints.py test_mlogit.py test_mlogit_pweight.py test_mlogit_baseoutcome.py
+test_limited_constraints.py test_discrete.py` → **76 passed**；`check_naming.py` → 0 finding。
+
+#### 13.57.6 两条教训
+
+1. **一个选项在审计里出现 7 次，可能只有 1 次是真的。** `constraints()` 这三条复核里两条已实现
+   （`logit`、`sureg`），动手前必须先实测，否则会重写一个已经能用的功能。
+2. **Stata 报内部错误（r33xx）不等于它不支持该选项。** `mlogit` 的 `[2]x1 = 0` 让 Stata 崩在
+   `st_matrixcolstripe`，但跨方程形式正常——判断"支持与否"要换一种写法再试，而不是据一次失败下结论。

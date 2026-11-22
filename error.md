@@ -2301,3 +2301,51 @@ pweight 的默认**本来就是** robust。
 **教训**：区分三种状态：**未指定**、**显式指定默认值**、**显式指定其它值**。用 `== None` 与
 `== "nonrobust"` 两个条件同时判断，才不会把一个合法调用拒掉。这在 `tobit` 上刚刚踩过一次
 （同一轮内），说明它是一个反复出现的形状。
+
+## 83. 一个选项在审计里出现多次，可能只有一次是真的
+
+**现象**：`constraints()` 在审计里出现 7 次（`sureg`/`logit`/`mlogit`/`etregress`/`frontier`/`nl`/`arch`）。
+逐条实测：`logit` 与 `sureg` **早已实现**（`logit ... constraints(["x1 = 0"])` 正常返回），
+只有 `mlogit` 是真缺口。
+
+**教训**：动手前先跑一次。审计是**线索**不是**事实**——尤其当一个选项名在多节重复出现时，
+很可能某一次实现后没有回头更新其它行。本轮 7 条里有 2 条陈旧，比例不低。
+
+---
+
+## 84. Stata 报内部错误（r33xx）不等于它不支持该选项
+
+**现象**：`mlogit` 配 `constraint 1 [2]x1 = 0` 时，Stata 崩在
+`r(3300): st_matrixcolstripe(): 3300 argument out of range / _mult_makecns_drop_base_eq()`。
+若据此判定「Stata 不支持 mlogit 的约束」就错了：换成跨方程形式 `constraint 1 [1]x1 = [2]x1`
+（以及行内形式被拒则是 r(121) invalid numlist）后，约束**正常生效**且能复现逐位结果。
+
+**教训**：`r(3xxx)` 是**内部错误**，与 `r(1xx)`（语法）、`r(4xx)`（数据/收敛）性质不同。
+遇到它应当**换一种等价写法再试**，不能据一次崩溃下"不支持"的结论；同时要把这个坑记进
+docstring/测试，免得后来者重复踩。
+
+---
+
+## 85. 在"完整布局"上做约束时，结构性零不是参数
+
+**现象**：`mlogit` 的 `e(b)` 是 `levels × predictors`（含基类块的零），但 `build_constraint`
+生成的 `R` 会按列数校验，而 `restricted_fit` 不能接受"某些参数恒为 0"——它会试图给这些方向估协方差。
+
+**修法**：先把基类块从 `R` 的列与参数向量里剔除（`free_positions`），在**free 参数**上做零空间重估，
+回来后把解填回完整向量，并让协方差在基类行/列上保持**恰好零**。这同时给出了 Stata 的
+`0  (omitted)` 语义。
+
+**教训**：约束机制是通用的，但「参数向量里有没有非参数的空位」是每个族的特殊性。
+接入通用机制前先回答：**这个向量的每一格都是被估计的吗？** 不是的话，先做投影。
+
+---
+
+## 86. 通用似然函数的参数布局必须逐一核对
+
+**现象**：`_multinomial_weighted_loglike(codes, design, theta, n_outcomes)` 要的是
+`n_outcomes × k` 的 **free** 参数（outcome-major），而从 `mlogit` 的完整向量直接
+`reshape(levels, predictors).T` 会给出 9 个参数，报
+`cannot reshape array of size 9 into shape (2,3)`。
+
+**教训**：跨模块复用似然时，先用「给一个已知 theta、看输出长度」的方式确认布局契约，
+不要按"看起来应该一样"去 reshape。

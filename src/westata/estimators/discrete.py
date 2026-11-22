@@ -3901,8 +3901,13 @@ class MultinomialLogit(_DiscreteBase):
         *,
         maxiter: int = 200,
         strict: bool = False,
+        constraints: Any = None,
     ) -> Any:
         if getattr(self, "_pweight", None) is not None:
+            if constraints is not None:
+                raise ConsistencyError(
+                    "mlogit: constraints() is not supported together with pweight"
+                )
             # Stata accepts pweight for mlogit and stores e(vce)="robust". Verified: the estimates match
             # to 1e-6 and the standard errors to 5e-5, the residual being the numerically differenced
             # information matrix.
@@ -4036,6 +4041,83 @@ class MultinomialLogit(_DiscreteBase):
             )
 
         llf = float(result.llf)
+
+        if constraints is not None:
+            # RESTRICTED RE-ESTIMATION IN STATTA'S FULL LAYOUT. `mlogit` stores one block per outcome
+            # with the base block fixed at zero, so the constraint addresses the FULL vector and the
+            # base rows must be excluded before the null-space fit (they are not parameters).
+            from westata.estimators._constraints import build_constraint, restricted_fit
+
+            names = [
+                f"{int(level)}:{name}" for level in levels for name in base_names
+            ]
+            matrix, rhs = build_constraint(constraints, names)
+            if matrix.shape[1] != params.size:
+                raise ConsistencyError(
+                    "mlogit: constraints() addresses "
+                    f"{matrix.shape[1]} parameter(s) but the fitted model has {params.size}"
+                )
+            free_positions = [index for index, position in enumerate(index_map) if position >= 0]
+            # Drop the base block from both the design of the constraint and the parameter vector.
+            restricted_matrix = matrix[:, free_positions]
+            free_parameter = params[free_positions]
+
+            # The likelihood wants ONLY the free blocks, in outcome-major order -- the same
+            # (levels-1, k) layout statsmodels estimates. Pull them out of Stata's full vector.
+            free_rows = [
+                position for position, slot in enumerate(index_map) if slot >= 0
+            ]
+
+            def objective(vector: "np.ndarray") -> float:
+                full = np.zeros(params.size, dtype=float)
+                full[free_positions] = np.asarray(vector, dtype=float)
+                theta = full[free_rows]
+                rows = _multinomial_weighted_loglike(
+                    codes, design, theta, len(free_levels)
+                )
+                if not np.all(np.isfinite(rows)):
+                    return 1e12
+                return -float(rows.sum())
+
+            def information(vector: "np.ndarray") -> "np.ndarray":
+                """Observed information of the RESTRICTED objective, by central differences.
+
+                ``restricted_fit`` needs it to build the covariance in the null-space
+                parameterisation; deriving it numerically keeps the likelihood the only thing this
+                method has to get right.
+                """
+
+                point = np.asarray(vector, dtype=float)
+                size = point.size
+                steps = 1e-4 * np.maximum(np.abs(point), 1.0)
+                out = np.zeros((size, size))
+                for i in range(size):
+                    for j in range(i, size):
+                        a = point.copy(); a[i] += steps[i]; a[j] += steps[j]
+                        b = point.copy(); b[i] += steps[i]; b[j] -= steps[j]
+                        c = point.copy(); c[i] -= steps[i]; c[j] += steps[j]
+                        d = point.copy(); d[i] -= steps[i]; d[j] -= steps[j]
+                        second = (
+                            objective(a) - objective(b) - objective(c) + objective(d)
+                        ) / (4.0 * steps[i] * steps[j])
+                        out[i, j] = out[j, i] = float(second)
+                return out
+
+            estimate, free_covariance = restricted_fit(
+                objective, free_parameter, restricted_matrix, rhs, information
+            )
+            params = np.zeros(params.size, dtype=float)
+            params[free_positions] = estimate
+            llf = float(-objective(estimate))
+            covariance = np.zeros((params.size, params.size), dtype=float)
+            covariance[np.ix_(free_positions, free_positions)] = free_covariance
+            # The model test becomes the LR statistic of the RESTRICTED fit against the
+            # unrestricted optimum, which is what Stata prints for `constraints()`.
+            nobs = int(response.size)
+            _restricted_llf = llf
+        else:
+            _restricted_llf = None
+
         nobs = int(response.size)
         # e(df_m) and the printed model test, MEASURED rather than assumed. Stata prints
         # "LR chi2(4)" for the default fit and "Wald chi2(4)" for vce(robust); the count is the

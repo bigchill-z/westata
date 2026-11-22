@@ -154,7 +154,7 @@
 | `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
 | `vce(cluster/bootstrap/jackknife)` | 无（拒绝） | ❌ | sthlp L78；systems.py:331-333 | |
 | `small` / `dfk` / `dfk2` | 无 | ❌ | sthlp L81-83 | |
-| `level(#)` | 无 | ❌ | sthlp L86 | |
+| `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()["corr"]` 存矩阵 | ⚠️ | sthlp L87；systems.py:670 | 未执行/展示 BP 检验 |
 | `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L88-97 | 纯显示 |
 | `optimization_options` | 无 | ❌ | sthlp L93 | |
@@ -166,7 +166,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `noconstant` | 无 | ❌ | sthlp L43；systems.py:776-836 | |
-| `level(#)` | 无 | ❌ | sthlp L46；systems.py:838-844 | |
+| `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()` 存矩阵 | ⚠️ | sthlp L47；systems.py:894-896 | |
 | `display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L48-68 | 纯显示 |
 | `[aw/fw]` | 无 | ❌ | sthlp L36,67 | |
@@ -195,7 +195,7 @@
 | `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | discrete.py:128-139,185-196 | |
 | `vce(opg/bootstrap/jackknife)` | 无 | ❌ | `_SUPPORTED_COV` 无此项 | |
-| `level(#)` | 无 | ❌ | | 通用 |
+| `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | discrete.py:454,545-573 | |
@@ -5478,3 +5478,78 @@ test_frontier_constraints.py test_mlogit_constraints.py` → **104 passed**；
    而且数字其实完全正确 —— 这种"正确的数字 + 错误的警告"最难被察觉。
 2. **同一个"写错名字"的错误，不同命令的反应可能相反。** `frontier` 静默失效、
    `etregress` 正常解析。不能把一个命令的失败模式套到另一个命令上，每条都要实测。
+
+
+### 13.61 `level(#)`：三条审计记录的复核，两真实一陈旧
+
+`level(#)` 在审计里出现 3 次（§4.7 `sureg`、§4.8 `mvreg`、§5.1 `logit`），全部记为 `❌`。
+实测后**只有两条是真的**。
+
+#### 13.61.1 `logit` 的 `level(#)` 早已实现
+
+实测（300 行 fixture）：
+
+| `level` | `conf_int()` 第一行 |
+|---|---|
+| `None` | [0.12665829359682973, 0.6267254234079538] |
+| `0.95` | 同上（逐位） |
+| `0.99` | [0.048092053386237676, 0.7052916636185459] |
+| `99` | 同上（逐位） |
+
+`_DiscreteBase.fit` 一直有 `level` 参数，并且**同时接受 `0.99` 与 `99`**。审计这一行陈旧。
+
+#### 13.61.2 `sureg` 与 `mvreg` 是真缺口（本次实现）
+
+两处都补上 `fit(..., level=...)`，直接交给 `StataResults(level=...)` —— 后者已有
+「大于 1 视为百分比」的歧义处理：
+
+```python
+fraction = requested / 100.0 if requested > 1.0 else requested
+```
+
+**实测验签**：
+
+- `sureg`：`level=0.95` 与 `None` 逐位相同；`level=0.99` 区间变宽；`99` 与 `0.99` 逐位相同。
+- `mvreg`：`level=None` → [0.42020961747444485, 0.6544067388139775]，
+  `level=0.99` → [0.3830519458298895, 0.6915644104585328]，`99` 同。
+
+**同时钉住 Stata 的两个契约**：
+
+1. **`level()` 只改区间，不改估计**。实测 Stata 的 `sureg ... level(99)` 与不带该选项
+   `e(b)`、`e(V)` **逐位相同**，所以测试里也断言 `params`/`cov_params` 在 `level` 变化下不变
+   （`rtol=1e-14`）。
+2. **估计值本身要与 Stata 对上**（`level` 不能把它们带偏）：
+   `sureg (y1 x1) (y2 x2)` 的 `e(b)` = `0.5258839646, 0.9349601161, -0.3835399797, 1.9707477859`，
+   测试断言到 1e-8。
+
+#### 13.61.3 最锐利的一条测试：`宽度 ÷ 分位数 = 2σ`
+
+```python
+width = interval[:, 1] - interval[:, 0]
+assert width == 2 * se * norm.ppf(0.5 + level/2)
+```
+
+这一条同时排除三种失效模式：
+
+- 临界值写死 → 得到常数**宽度**而不是常数**比值**；
+- 分位数取错 → 得到非常数**比值**；
+- 区间完全忽略 `level` → 两次宽度相同。
+
+`sureg` 是卡方基（`dist="z"`），所以用正态分位数。
+
+#### 13.61.4 测试
+
+`tests/test_system_level.py`（**13 项**）：两个系统的默认区间就是 95%、level 变宽、
+`99` 与 `0.99` 两种写法一致、`level` 不动估计与协方差、`sureg` 估计值对 Stata、
+宽度与分位数成比例、以及 `logit` 的 `level` 仍然工作（跨族对照）。
+
+回归：`test_system_level.py test_systems.py test_system_weights.py test_sureg_constraints.py
+test_sureg_duplicate_names.py test_sureg_robust.py test_sureg_weights.py test_default_paths.py`
+→ **175 passed**；`check_naming.py` → 0 finding。
+
+#### 13.61.5 两条教训
+
+1. **`level(#)` 这类"只影响报告"的选项，最容易既漏实现又漏测试。** 它不改变任何估计量，
+   所以任何数值回归测试都发现不了；只能靠 `conf_int()` 的**宽度随 level 变化**来验证。
+2. **同一个选项名在不同族的实现状态可能不同。** `level(#)` 在 `logit` 早有、
+   在 `sureg`/`mvreg` 没有 —— 审计把三者写成一样的 `❌`，实测才发现两条真一条假。

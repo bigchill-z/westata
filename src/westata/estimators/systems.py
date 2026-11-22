@@ -676,8 +676,14 @@ class SeeminglyUnrelatedRegress:
         *,
         iterate: bool = False,
         constraints: Any = None,
+        level: float | None = None,
     ) -> StataResults:
         """Estimate the system by feasible GLS.
+
+        ``level`` is Stata's ``level(#)``: it changes only the reported confidence interval, never
+        the point estimates or the standard errors. MEASURED on StataNow 19.5 -- `sureg` with and
+        without ``level(99)`` returns bit-identical e(b) and e(V). Both spellings are accepted
+        (``99`` and ``0.99``), the same convention the rest of the package uses.
 
         ``iterate=True`` is Stata's ``isure`` and raises
         :class:`~westata.errors.UnsupportedError`; see the module docstring.
@@ -927,6 +933,7 @@ class SeeminglyUnrelatedRegress:
             model_name=self._stata_command,
             cov_type=_cov_type_label(resolved),
             e=e,
+            level=level,
             model_data=self._model_data,
         )
         #: ``sureg`` runs through ``reg3`` (``sureg.ado:14,45``), so its predict is
@@ -1163,7 +1170,15 @@ class MultivariateRegress:
         cov_type: str | None = "nonrobust",
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: Any = None,
+        *,
+        level: float | None = None,
     ) -> StataResults:
+        """Estimate the multivariate regression.
+
+        ``level`` is Stata's ``level(#)``; it changes only the reported interval. Both spellings
+        (``99`` and ``0.99``) are accepted, as everywhere else in the package.
+        """
+
         resolved = _resolve_cov_type(cov_type, "mvreg", cov_kwds=cov_kwds, ssc=ssc)
 
         equations = len(self._designs)
@@ -1327,6 +1342,7 @@ class MultivariateRegress:
             model_name=self._stata_command,
             cov_type=_cov_type_label(resolved),
             e=e,
+            level=level,
             model_data=self._model_data,
         )
         #: Retained so the equation-aware ``predict`` can run; without these a

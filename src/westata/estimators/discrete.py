@@ -1240,7 +1240,11 @@ class _DiscreteBase:
         construction -- `vce(robust)` and no vce() option give identical numbers.
         """
 
-        from westata.estimators.weighted import weighted_binary, weighted_count
+        from westata.estimators.weighted import (
+            weighted_binary,
+            weighted_count,
+            weighted_negative_binomial,
+        )
 
         link = getattr(self, "_pweight_link", None)
         if link is None:
@@ -1256,10 +1260,18 @@ class _DiscreteBase:
 
         if link == "poisson":
             params, covariance = weighted_count(y, design, weights)
+        elif link in ("nb1", "nb2"):
+            params, covariance = weighted_negative_binomial(
+                y, design, weights, dispersion="constant" if link == "nb1" else "mean"
+            )
         else:
             params, covariance = weighted_binary(y, design, weights, link=link)
 
         names = list(self._param_names)
+        if link in ("nb1", "nb2"):
+            # The weighted NB fits carry a dispersion parameter the design does not cover, so it needs
+            # a name of its own or the result would report 3 names for 4 parameters.
+            names = names + ["/lndelta" if link == "nb1" else "/lnalpha"]
         llf = self._weighted_loglike(link, y, design, weights, params)
         return self._assemble_weighted(
             params, covariance, names, llf, int(y.size), link
@@ -1275,12 +1287,43 @@ class _DiscreteBase:
     ) -> float:
         from scipy import stats as _stats
 
-        eta = design @ params
+        # `eta` is only defined for the SINGLE-INDEX families: the NB parameter vector carries an
+        # extra dispersion parameter, so `design @ params` would be a shape error. Each branch builds
+        # its own linear predictor from the slope block.
         if link == "logit":
+            eta = design @ params
             term = y * eta - np.logaddexp(0.0, eta)
         elif link == "probit":
+            eta = design @ params
             term = y * _stats.norm.logcdf(eta) + (1.0 - y) * _stats.norm.logcdf(-eta)
+        elif link in ("nb1", "nb2"):
+            from scipy import special as _special
+
+            extra = float(params[-1])
+            slopes = params[:-1]
+            eta = design @ slopes
+            mu = np.exp(np.clip(eta, -30.0, 30.0))
+            if link == "nb2":
+                alpha = float(np.exp(extra))
+                term = (
+                    _special.gammaln(y + 1.0 / alpha)
+                    - _special.gammaln(y + 1.0)
+                    - _special.gammaln(1.0 / alpha)
+                    + y * np.log(alpha * mu)
+                    - (y + 1.0 / alpha) * np.log1p(alpha * mu)
+                )
+            else:
+                lndelta = extra
+                m = np.exp(np.clip(eta - lndelta, -30.0, 30.0))
+                term = (
+                    _special.gammaln(y + m)
+                    - _special.gammaln(y + 1.0)
+                    - _special.gammaln(m)
+                    + lndelta * y
+                    - (y + m) * np.log1p(np.exp(np.clip(lndelta, -30.0, 30.0)))
+                )
         else:
+            eta = design @ params
             mu = np.exp(np.clip(eta, -30.0, 30.0))
             term = y * eta - mu
         return float((weights * term).sum())
@@ -1296,7 +1339,10 @@ class _DiscreteBase:
     ) -> StataResults:
         """Build a StataResults for the weighted path, with Stata's e() surface."""
 
-        fitted = np.asarray(self._X @ params, dtype=float)
+        # Use the SLOPE block: the NB parameter vectors carry a dispersion parameter that the design
+        # does not multiply. `design.shape[1]` is exactly the number of slopes.
+        _design = np.asarray(self._X, dtype=float)
+        fitted = np.asarray(_design @ np.asarray(params, dtype=float)[: _design.shape[1]], dtype=float)
         has_constant = any(name in ("Intercept", "_cons", "const") for name in names)
         e: dict[str, Any] = {
             "N": nobs,
@@ -2158,6 +2204,8 @@ class NegativeBinomialNB1(_DiscreteBase):
     """
 
     _stata_command = "nbreg"
+    #: pweight dispatch token for `westata.estimators.weighted`.
+    _pweight_link = "nb1"
     _aux_count = 1
 
     def _extra_param_names(self, count: int) -> list[str]:
@@ -2184,6 +2232,13 @@ class NegativeBinomialNB1(_DiscreteBase):
         statsmodels-compatible ``"HC0"``/``"HC1"``. See ``_nb1_robust_covariance`` for the measured
         small-sample factors.
         """
+
+        if getattr(self, "_pweight", None) is not None:
+            # The base class's weighted branch is unreachable from here because THIS class overrides
+            # `fit`; without this dispatch a pweight call returned an unweighted answer with
+            # e(vce)="oim" (measured). Same lesson as error.md #36: an override shadows the base.
+            requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+            return self._fit_with_pweight(requested, maxiter, tol)
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         canonical = self._canonical_cov(requested)
@@ -2361,6 +2416,8 @@ class NegativeBinomial(_DiscreteBase):
             return super()._information(model, params)
 
     _stata_command = "nbreg"
+    #: pweight dispatch token for `westata.estimators.weighted`.
+    _pweight_link = "nb2"
     _optimizer = "bfgs"
     _aux_count = 1
 
@@ -2949,6 +3006,12 @@ class _Ordered(_DiscreteBase):
         tol: float = 1e-10,
         strict: bool = False,
     ) -> StataResults:
+        if getattr(self, "_pweight", None) is not None:
+            raise ConsistencyError(
+                f"{self._stata_command}: pweight is not implemented for this model. Its likelihood "
+                "is not a single-index form, so it needs its own weighted fit; reporting an "
+                "unweighted answer under a weighted call would be silently wrong."
+            )
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         canonical = self._canonical_cov(requested)
         cov_kwds = dict(cov_kwds or {})
@@ -3190,6 +3253,12 @@ class MultinomialLogit(_DiscreteBase):
         maxiter: int = 200,
         strict: bool = False,
     ) -> Any:
+        if getattr(self, "_pweight", None) is not None:
+            raise ConsistencyError(
+                f"{self._stata_command}: pweight is not implemented for this model. Its likelihood "
+                "is not a single-index form, so it needs its own weighted fit; reporting an "
+                "unweighted answer under a weighted call would be silently wrong."
+            )
         """Fit by Newton-Raphson (``mlogit``).
 
         This used to end in ``**kwargs``, which was accepted and never read (R2.6):

@@ -2144,3 +2144,60 @@ pweight   e(N)=69（保持原样本量）  e(wtype)="pweight"  e(vce)="robust"
 
 **仍缺**：其余离散模型（`nbreg`/`ologit`/`mlogit` 等）的 `pweight`；其余约 79 个入口的权重支持。
 
+### 13.23 `nbreg` 的 `pweight`（NB1 与 NB2）
+
+§13.22 完成了 logit/probit/poisson 的 `pweight`。本节扩到 `nbreg` 的两种参数化。
+
+#### 实测（600 行 NB 样本，权重 1..5）
+
+两种参数化**都接受** `pweight`，都存 `e(vce)="robust"`、`e(wtype)="pweight"`、`e(N)=600`（原样本量），
+且显式 `vce(robust)` 与省略给出一致结果。
+
+| 模型 | 参数 | 标准误 |
+|---|---|---|
+| NB2（默认）| `x1 .5959396`、`x2 -.2769337`、`_cons .2283697`、`/lnalpha -.6685698` | `.0534392 / .0516238 / .0536553 / .156481` |
+| NB1（`dispersion(constant)`）| `x1 .5442253`、`x2 -.264582`、`_cons .2528374`、`/lndelta -.1708817` | `.0495374 / .0484925 / .0531689 / .1608452` |
+
+两族均已逐位复现。
+
+#### 因子
+
+`n/(n−1)`，与 `tobit`/`NB1`/`mlogit robust`/离散族一致。实测否定项：`1` 使 SE 偏低 `0.08%`；
+`n/(n−4)` 偏高 `0.25%`。
+
+#### 加权 NB 似然（模块 `weighted.py`）
+
+NB2：`lgamma(y+1/a) − lgamma(y+1) − lgamma(1/a) + y·ln(a·mu) − (y+1/a)·ln(1+a·mu)`
+NB1：`lgamma(y+m) − lgamma(y+1) − lgamma(m) + lndelta·y − (y+m)·ln(1+exp(lndelta))`，其中 `m = mu/delta`
+
+#### 三个「基类方法被子类覆盖」的坑（本轮全部踩到并修掉）
+
+这是 `error.md` #36 那条教训的**同类复发**，值得单独记：
+
+1. **`NegativeBinomialNB1` 覆盖了 `fit`**，基类的加权分支根本不会执行——`pweight` 调用**静默返回未加权
+   结果**（`e(vce)="oim"`，估计值与无权重完全相同）。已在它 `fit` 的入口补上分派。
+2. **`_Ordered` 与 `MultinomialLogit` 同样覆盖 `fit`**，且**没有**加权似然。它们原本会静默返回未加权
+   结果，现已改为**显式拒绝**并说明原因。
+3. **NB 的参数向量多一项 dispersion**，而 `_weighted_loglike` 与 `_assemble_weighted` 都假设
+   `design @ params` 有效——三处 shape 错误逐层暴露。已改为按 `design.shape[1]` 取斜率块。
+
+**结论**：给基类加能力时，必须**枚举所有覆盖该方法/构造器的子类**并逐一处理，否则会得到
+「调用了加权选项却拿到未加权结果」这种最危险的静默错误。检查方法：
+
+```python
+[cls.__name__ for cls in vars(module).values()
+ if isinstance(cls, type) and issubclass(cls, Base) and 'fit' in cls.__dict__]
+```
+
+本轮据此查出 3 个覆盖者。
+
+#### 一个测试更新
+
+`tests/test_discrete_pweight.py` 原先用 `NegativeBinomial` 作为「不支持 pweight 的族」的例子。
+该前提现在**不成立**，已改为 `MultinomialLogit`，并在注释里写明为什么换（`error.md` #40：
+新功能使旧断言前提失效时，改断言并说明理由，而不是改实现去迁就断言）。
+
+**测试**：`tests/test_nbreg_pweight.py`（8 项）。
+
+**仍缺**：`ologit`/`oprobit`/`mlogit` 的 `pweight`（已显式拒绝，非静默）；其余约 79 个入口的权重支持。
+

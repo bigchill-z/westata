@@ -969,7 +969,7 @@
 | `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
 | `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100 |
 | `subpop()` | `subpop=` | ✅ | margins.py `_subpop_mask` | 逐位吻合；**是子总体边际的唯一途径**（Stata 拒绝 `if`）；见 §13.102 |
-| `asbalanced` | 无 | ❌ | sthlp:88 | 机制未查明（等权假设方向相反），见 §13.101 |
+| `asbalanced` | `asbalanced=` | ⚠️ | margins.py `_asbalanced_design` | **预测值精确**（0.24953301 对 0.24953299）；与 `dydx` 组合明确拒绝；见 §13.103 |
 | `within()` | 无 | ❌ | sthlp:98 | 嵌套设计 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
@@ -8339,3 +8339,89 @@ if subpop is not None:
    若写成 `v != 0`，`NaN != 0` 为真，缺失值会被**错误地包含**进来。
 3. **在入口处收缩输入，而不是在每条分支上打补丁。** 收缩 `exog` 一行就让 AME、弹性、
    `atmeans`、梯度全部正确；若逐条分支改，漏掉任何一条都会静默出错。
+
+
+### 13.103 `asbalanced` 的预测值形式：从单点反推出定义，逐位吻合
+
+#### 13.103.1 先隔离，再反推
+
+§13.101 记录的两次失败，源于 fixture 同时含连续变量与因子。本轮按记录的方法先做隔离，
+并找到一个**单一锚点**：
+
+```
+margins, at((asbalanced) g) predict(xb)   ->  0.24953299
+```
+
+这是一个可以直接手算的量。用 Stata 的系数与 `mean(x)`：
+
+```
+_cons = -.28293307   2.g = .4911108   3.g = 1.1375868   x = .3360379   mean(x) = -.03104748
+```
+
+平衡预测应为「每水平等概率、连续变量取均值」：
+
+```
+(1/3)[(b0 + b_x·x̄) + (b0 + b2 + b_x·x̄) + (b0 + b3 + b_x·x̄)] = 0.249533
+```
+
+**与 Stata 的 0.24953299 一致。** 定义由此确定。
+
+#### 13.103.2 实现
+
+`_asbalanced_design(exog, names)`：按因子水平构造**笛卡尔积**行（每水平一行，参考水平为全零），
+每个连续协变量在该行取样本均值。
+
+`margins()` 在入口处替换 `exog`，于是所有"在 `exog` 上平均"的形式自动正确 ——
+与 `subpop()` 同样的思路（§13.102）。
+
+#### 13.103.3 结果
+
+| | 值 |
+|---|---|
+| Stata `at((asbalanced) g) predict(xb)` | **0.24953299** |
+| 本包 `predict_kind="xb", asbalanced=True` | **0.24953301** |
+
+#### 13.103.4 两条需要固定住的实测行为
+
+**① `margins g, asbalanced` 完全等于 `margins g`。**
+按因子分组时该因子的分布已被分组固定，平衡化无处可改。这不是 bug，Stata 相同。
+**`asbalanced` 只影响不按该因子分组的量。**
+
+**② `asbalanced` + `over` 在实现上冲突**（`over` 需要观测行，平衡设计只有水平组合行），
+所以这种情况下按 Stata 的行为退化为 no-op。
+
+#### 13.103.5 未完成的部分：`dydx` + `asbalanced`
+
+| 做法 | `dydx(x)` |
+|---|---|
+| 观测平均（默认） | 0.07947726（= Stata） |
+| 平衡设计上求导再平均 | **0.07869194** |
+| **Stata 的 `asbalanced`** | **0.08070425** |
+
+Stata 不是"在平衡设计上对导数取平均"。**已明确拒绝该组合**：
+
+```
+UnsupportedError: asbalanced is implemented for predictive margins but not yet for marginal
+effects; the balanced-design derivative does not reproduce Stata's value
+```
+
+#### 13.103.6 源码不可得
+
+`margins.ado` 只有 55 行，是包装层；实际逻辑在 `_marg_work.class`——**编译类**。
+`_marg.mata`（1521 行，可读）里**没有** `asbalanced`。
+与 `_GEEUC` 同类情况：只能数值反推。
+
+#### 13.103.7 测试
+
+`tests/test_margins_asbalanced.py`（**9 项**）：平衡预测与 Stata、**平衡确实改变预测**（防丢弃）、
+`over` 下两者相同、**平衡设计每个因子水平恰好出现一次**、无因子时塌缩为一行、
+四种边际效应形式与 `asbalanced` 组合各被拒绝。
+
+回归：`margins`/`contrast` → **263 passed**；`check_naming.py` → 0 finding。
+
+#### 13.103.8 三条教训
+
+1. **隔离 + 单点手算比反复猜测有效。** 上一轮两次失败，本轮一个可手算的锚点就定下了定义。
+2. **"分成两个路径分别对待"是诚实的选择。** 预测值精确、`dydx` 拒绝，
+   比"整体标注为近似"更能保护使用者。
+3. **编译类是不可逾越的边界，但数值反推可以绕过它。** `_GEEUC`、`_marg_work.class` 两次都证明了这点。

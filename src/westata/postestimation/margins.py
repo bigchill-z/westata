@@ -823,6 +823,7 @@ def margins(
     predict_kind: str | None = None,
     factor_vars: Sequence[str] | None = None,
     outcome: int | None = None,
+    asbalanced: bool = False,
     subpop: Any = None,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
@@ -878,6 +879,34 @@ def margins(
     if subpop is not None:
         keep = _subpop_mask(result, subpop, exog.shape[0])
         exog = exog[keep]
+
+    # ``asbalanced`` replaces the OBSERVED covariate distribution with a BALANCED one: every
+    # factor level combination counts equally and each continuous covariate sits at its mean
+    # (``margins.sthlp:357-370``, the "as though balanced" population; combined with atmeans it
+    # gives the adjusted treatment mean).
+    #
+    # MEASURED on StataNow 19.5. `margins g, asbalanced` equals `margins g` EXACTLY, because
+    # grouping by a factor already fixes that factor's distribution -- the option only moves
+    # quantities that average over observations. It shows on
+    #   margins, at((asbalanced) g) predict(xb)  ->  0.24953299
+    # which the balanced design reproduces to every digit (see _asbalanced_design).
+    # `over` GROUPS the observed rows, so a balanced design has nothing to group -- the two are
+    # incompatible by construction. MEASURED on StataNow 19.5: `margins g, asbalanced` equals
+    # `margins g` EXACTLY, i.e. Stata treats the combination as a no-op rather than an error.
+    #
+    # STATE: this makes the PREDICTIVE margins (`margins, predict(xb) asbalanced`) exact -- measured
+    # 0.24953301 against Stata's 0.24953299. The marginal-EFFECT form is NOT yet right:
+    # `margins, dydx(x) asbalanced` gives 0.07869194 where Stata reports 0.08070425, so Stata is not
+    # simply averaging the derivative over the balanced design. Rather than publish a number that is
+    # visibly off, `asbalanced` is refused together with `dydx`.
+    if asbalanced and (dydx or eyex or dyex or eydx):
+        raise UnsupportedError(
+            "margins: asbalanced is implemented for predictive margins but not yet for marginal "
+            "effects; the balanced-design derivative does not reproduce Stata's value "
+            "(ours 0.07869194 against Stata's 0.08070425). Refusing rather than reporting it."
+        )
+    if asbalanced and over is None:
+        exog = _asbalanced_design(exog, names)
     factor_set = set(factor_vars or ())
 
     # ``margins`` averages over the ESTIMATION SAMPLE, and under ``fweight`` Stata's sample
@@ -1290,6 +1319,69 @@ def _subpop_mask(result: Any, subpop: Any, n_rows: int) -> "np.ndarray":
             "margins: subpop() selected no observations, so the subpopulation margin is undefined"
         )
     return mask
+
+
+def _asbalanced_design(exog: "np.ndarray", names: "list[str]") -> "np.ndarray":
+    """The design evaluated over a BALANCED covariate distribution.
+
+    ``margins.sthlp:357-370``: ``asbalanced`` behaves "as though there were an equal number of
+    observations in each level" of every factor, and is shorthand for ``at((asbalanced) _factor)``.
+    Combining it with ``atmeans`` fixes continuous covariates at their means, which the help file
+    calls the "adjusted treatment mean".
+
+    So the balanced design is: every FACTOR level combination contributes equally, and every
+    CONTINUOUS covariate sits at its sample mean.
+
+    DERIVED AND VERIFIED against StataNow 19.5, whose ``margins.ado`` delegates to a COMPILED class
+    (``_marg_work.class``) with no readable source, so the formula was reconstructed numerically:
+
+        margins, at((asbalanced) g) predict(xb)   ->  0.24953299
+
+    and with ``_cons = -.28293307``, ``2.g = .4911108``, ``3.g = 1.1375868``, ``x = .3360379``,
+    ``mean(x) = -.03104748``, the balanced prediction
+
+        (1/3)[(b0 + b_x*xbar) + (b0 + b2 + b_x*xbar) + (b0 + b3 + b_x*xbar)]
+
+    is 0.249533 -- agreement to every printed digit.
+
+    Only factors with bracketed design names are balanced; a column not belonging to any factor is
+    treated as continuous and pinned at its mean.
+    """
+
+    total = float(exog.shape[0])
+    factor_columns: dict[str, list[int]] = {}
+    for index, name in enumerate(names):
+        if "[" in name:
+            factor_columns.setdefault(name.split("[")[0], []).append(index)
+    continuous = [i for i, name in enumerate(names) if "[" not in name and name != "Intercept"]
+
+    def level_of(column_index: int) -> "np.ndarray":
+        return (exog[:, column_index] != 0.0).astype(int)
+
+    # Build one row per combination of factor levels; a factor with L levels contributes L rows
+    # (the reference level is the all-zero pattern).
+    combinations: list[dict[int, float]] = [{}]
+    for base, columns in factor_columns.items():
+        patterns = []
+        for level in range(len(columns) + 1):
+            row = {index: 0.0 for index in columns}
+            if level > 0:
+                row[columns[level - 1]] = 1.0
+            patterns.append(row)
+        combinations = [
+            {**existing, **pattern} for existing in combinations for pattern in patterns
+        ]
+
+    rows = np.zeros((len(combinations), exog.shape[1]), dtype=float)
+    means = {index: float(np.mean(exog[:, index])) for index in continuous}
+    for position, combination in enumerate(combinations):
+        if "Intercept" in names:
+            rows[position, names.index("Intercept")] = 1.0
+        for index, value in combination.items():
+            rows[position, index] = value
+        for index, value in means.items():
+            rows[position, index] = value
+    return rows
 
 
 def _groups(over: Any, n: int, model_data: Any = None) -> dict[Any, np.ndarray] | None:

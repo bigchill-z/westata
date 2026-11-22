@@ -8863,3 +8863,59 @@ n_i = E[exp(xb_i + u_i)] = exp(xb_i) · exp(σ_u²/2)
    问题被锁定在 `re` 特有的那一部分。
 3. **"拒绝"一个功能时，要写清它依赖什么。** 上轮写"stdp 未实现"；本轮能写成
    "依赖 `re` 的 `e(V)`，该项本身有差距" —— 后者对下一个人有用得多。
+
+
+### 13.111 `estat classification, all`：被 `model_data` 的范围阻塞
+
+§9.6 记 `estat classification` 的 `all` 为 `❌`。本轮查证了它的语义并确认了阻塞原因。
+
+#### 13.111.1 语义与目标值（StataNow 19.5）
+
+`r_estat_classification.sthlp:41,87`：`all` "display summary statistics for **all observations in
+the data**" —— 即**不受 `if` 条件限制**，用全部数据评分。
+
+用 `logit y x1 x2 if x2 > -2` 限定估计样本（246/270 行）：
+
+| 命令 | `P_corr` | `sens` | `spec` |
+|---|---|---|---|
+| `estat classification` | 66.539924 | 58.536585 | 73.571429 |
+| `estat classification, all` | **66.296296** | **59.375000** | **72.535211** |
+
+分母 246 对 270，正是 `all` 的效果。
+
+#### 13.111.2 本包的 `default` 已精确
+
+实测本包 `estat_classification(r)` = **66.539924 / 58.536585 / 73.571429**，与 Stata 逐位吻合。
+
+#### 13.111.3 阻塞：`model_data` 只含估计样本
+
+```
+full data rows: 300   estimation rows: 263
+result.model_data rows: 263
+```
+
+所以 `all=True` 与默认**必然相同**，无法复现 Stata 的差异。Stata 的 `if` 只影响拟合，
+而 `all` 仍能访问完整数据集；本包没有保存完整帧。
+
+#### 13.111.4 一次已回退的尝试
+
+我在 `estat_classification` 里加了 `all` 参数，用 `model_data` 重建设计矩阵并评分。
+**逻辑正确但不产生差异**，因为 `model_data` 本身就是估计样本。
+
+`git checkout` 已回退（49 行），13 项 classification 测试复核通过。**没有留下无效果的参数** ——
+一个"接受了但什么都不做"的开关比"未实现"更有害。
+
+#### 13.111.5 修法
+
+在拟合时把**完整数据帧**（未过滤）存到结果对象上（例如 `source_data`），
+`all` 用它评分。这与第 86 轮 `offset_values` 同类，但范围更大：
+需要区分"调用方传入的帧"与"过滤后的帧"。
+
+#### 13.111.6 三条教训
+
+1. **"选项没效果"要先确认输入范围。** `all` 的实现看起来正确却无差异，根因是
+   `model_data` 已是估计样本。**先检查数据是否还在**，再写逻辑。
+2. **一个"接受但什么都不做"的开关比未实现更有害。** 它会让人以为功能已支持。
+   回退是正确处置。
+3. **Stata 的 `if` 只影响拟合，不影响"数据集"这个概念。** 本包把两者合并了
+   （过滤后的帧就是"数据"），这是与 Stata 的结构性差异，会影响所有"样本外"功能。

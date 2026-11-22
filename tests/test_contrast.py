@@ -356,13 +356,27 @@ def test_contrast_helmert_and_multiple_comparison_raise(ols_result, method):
         contrast(ols_result, "C(g)", method)
 
 
-def test_pwcompare_bonferroni_raises_unsupported(ols_result):
-    with pytest.raises(UnsupportedError, match="adjustment is not implemented"):
-        pairwise_compare(ols_result, "C(g)", adjust="bonferroni")
+def test_pwcompare_bonferroni_is_now_implemented(ols_result):
+    """SUPERSEDED: this used to assert that bonferroni was refused.
+
+    bonferroni, sidak and scheffe are now applied rather than rejected; the closed-form checks live in
+    tests/test_pwcompare_adjust.py. What remains refused is anything outside that set.
+    """
+
+    rows = pairwise_compare(ols_result, "C(g)", adjust="bonferroni")
+    plain = pairwise_compare(ols_result, "C(g)")
+    assert len(rows) == len(plain)
+    # m = 3 comparisons, so every p-value is inflated threefold (capped at 1).
+    for adjusted, original in zip(rows, plain):
+        assert float(adjusted.pvalue) == pytest.approx(
+            min(1.0, 3.0 * float(original.pvalue)), rel=1e-6
+        )
 
 
-@pytest.mark.parametrize("adjust", ["sidak", "tukey", "scheffe", "dunnett", "none", ""])
-def test_pwcompare_rejects_every_other_adjust(ols_result, adjust):
+@pytest.mark.parametrize("adjust", ["tukey", "dunnett", "holm", "none", ""])
+def test_pwcompare_rejects_unimplemented_adjustments(ols_result, adjust):
+    """The four real methods are supported; everything else must still raise, not be ignored."""
+
     with pytest.raises(UnsupportedError):
         pairwise_compare(ols_result, "C(g)", adjust=adjust)
 

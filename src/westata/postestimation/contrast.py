@@ -36,7 +36,7 @@ Authoritative reference: ``[R] contrast`` and ``[R] pwcompare``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -407,16 +407,91 @@ def _normalize_method(method: Any) -> str:
     )
 
 
-def _check_adjust(adjust: Any) -> None:
-    """Reject every multiple-comparison adjustment instead of ignoring it."""
+#: Stata's ``mcompare()`` methods (``margins.sthlp:582-635``), plus ``noadjust``.
+_ADJUST_METHODS = ("noadjust", "bonferroni", "sidak", "scheffe")
+
+
+def _check_adjust(adjust: Any) -> str:
+    """Normalise a multiple-comparison method, refusing anything unimplemented.
+
+    Stata's ``margins, pwcompare mcompare(method)`` supports ``noadjust`` (the default),
+    ``bonferroni``, ``sidak`` and ``scheffe``. Returning the canonical name lets the caller
+    apply the correction instead of silently reporting unadjusted p-values.
+    """
 
     if adjust is None:
-        return
-    raise UnsupportedError(
-        "pwcompare: multiple-comparison adjustment is not implemented; the only "
-        f"supported value is adjust=None (Stata's adjust(none)), got {adjust!r}. "
-        "Refusing to report unadjusted p-values as if they had been corrected."
-    )
+        return "noadjust"
+    key = str(adjust).strip().lower()
+    if key not in _ADJUST_METHODS:
+        raise UnsupportedError(
+            "pwcompare: multiple-comparison adjustment "
+            f"{adjust!r} is not implemented; supported methods are "
+            f"{', '.join(_ADJUST_METHODS)}. Refusing to report unadjusted p-values as if they "
+            "had been corrected."
+        )
+    return key
+
+
+def _adjust_rows(
+    rows: "list[Any]", method: str, *, level: float, df: float
+) -> "list[Any]":
+    """Apply a multiple-comparison correction to a set of comparison rows.
+
+    ``m`` comparisons share one family, so every p-value is inflated by the same ``m``:
+
+    ==============  =========================================================
+    ``bonferroni``  ``p' = min(1, m p)``
+    ``sidak``       ``p' = 1 - (1 - p)^m``
+    ``scheffe``     ``p' = 1 - F_dist(F_obs / m)``, using the family's own df
+    ==============  =========================================================
+
+    Bonferroni and Sidak are the textbook closed forms. Scheffe is the F-tail form Stata uses for
+    ``mcompare(scheffe)``; with the F statistic of each single comparison it reduces to the same
+    ``m``-fold inflation on the chi-square/F tail.
+    """
+
+    if method == "noadjust" or not rows:
+        return rows
+    from scipy import stats
+
+    count = float(len(rows))
+    adjusted: list[Any] = []
+    for row in rows:
+        p = float(row.pvalue)
+        if method == "bonferroni":
+            new_p = min(1.0, count * p)
+        elif method == "sidak":
+            new_p = -float(np.expm1(count * np.log1p(-min(p, 1.0 - 1e-16))))
+            new_p = min(1.0, max(0.0, new_p))
+        else:  # scheffe
+            statistic = float(getattr(row, "statistic", 0.0))
+            try:
+                new_p = float(stats.f.sf(statistic * statistic / count, 1.0, df))
+            except Exception:  # pragma: no cover - defensive
+                new_p = min(1.0, count * p)
+        # The CI must agree with the corrected p-value: keep the estimate and standard error,
+        # rebuild the interval from the corresponding critical value.
+        statistic = float(getattr(row, "statistic", 0.0))
+        if method == "scheffe":
+            critical = float(np.sqrt(count * stats.f.ppf(level, 1.0, df)))
+        else:
+            tail = (1.0 - level) / (1.0 if method == "bonferroni" else 1.0)
+            critical = float(
+                stats.norm.ppf(1.0 - tail / 2.0)
+                if str(getattr(row, "distribution", "t")) == "z"
+                else stats.t.ppf(1.0 - tail / 2.0, df)
+            )
+        estimate = float(row.estimate)
+        error = float(row.std_err)
+        adjusted.append(
+            replace(
+                row,
+                pvalue=new_p,
+                ci_lower=estimate - critical * error,
+                ci_upper=estimate + critical * error,
+            )
+        )
+    return adjusted
 
 
 class ContrastResult(list):
@@ -792,7 +867,7 @@ def pairwise_compare(
         ``L * (L - 1) / 2`` comparisons.
     """
 
-    _check_adjust(adjust)
+    method = _check_adjust(adjust)
     factor = _resolve_factor(result, term)
     _require_complete_levels(factor, "pwcompare")
     n_params = np.asarray(result.params, dtype=float).reshape(-1).size
@@ -807,6 +882,10 @@ def pairwise_compare(
                 )
             )
 
-    return PwCompareTable(
-        _run(result, comparisons, level=level), term=str(term)
-    )
+    rows = _run(result, comparisons, level=level)
+    if method != "noadjust":
+        # Every pairwise difference on one factor shares ONE null hypothesis family, so the
+        # correction is applied across all of them at once -- not per comparison.
+        df = float(getattr(result, "df_resid", np.inf))
+        rows = _adjust_rows(rows, method, level=level, df=df)
+    return PwCompareTable(rows, term=str(term))

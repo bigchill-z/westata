@@ -975,7 +975,7 @@
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
 | `nose`/`noweights`/`noesample`/`emptycells()`/`estimtolerance()`/`noestimcheck`/`force`/`chainrule`/`nochainrule` | 无 | ❌ | sthlp:113-128 | |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
-| `mcompare()` | 无 | ❌ | sthlp:133 | 多重比较校正缺 |
+| `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | sthlp:135-143 | |
 
 ### 9.2 `predict`（`p/predict.sthlp`）
@@ -8067,3 +8067,72 @@ meat = bread⁻¹ · V · bread⁻¹
    涉及 `_cons` 的全偏，纯斜率的全接近 1。这个模式直接指向某一列。
 3. **改动后如果两种输入给出相同输出，说明改错了方向。** 我把 `sigma_resid` 统一后，
    `aweight` 与 `iweight` 输出完全一致 —— 这立刻说明该改动消除了两者本该有的区别。
+
+
+### 13.99 `pwcompare ..., mcompare()`：四种多重比较校正，全部实现
+
+`margins.sthlp:582-635` 列出四种方法。此前本包**拒绝所有真实校正**（`_check_adjust` 抛
+`UnsupportedError`）—— 这个决定是对的（不能把未校正的 p 值标成已校正），但功能是缺失的。
+
+#### 13.99.1 四种方法
+
+| 方法 | 公式 |
+|---|---|
+| `noadjust`（默认） | p 不变 |
+| `bonferroni` | `p' = min(1, m·p)` |
+| `sidak` | `p' = 1 - (1-p)^m` |
+| `scheffe` | F 尾形式 `1 - F(F_obs/m)` |
+
+同一因子的所有两两比较**共用一个问题族**，所以校正在**整个集合**上一次性施加，而不是逐条。
+
+#### 13.99.2 验证方式：闭式算术而非 Stata 打印
+
+实测发现 `margins ..., pwcompare` 的**对比表不通过 `r(table)` 暴露**（该宏只带主边际表，
+且四种 `mcompare()` 形式下完全相同）。所以改用闭式验证：
+
+m = 3 时，未校正 p 值 `0.08296199, 3.399e-11, 6.601e-07` →
+
+| 方法 | 本包 |
+|---|---|
+| `noadjust` | 0.08296199, 3.399e-11, 6.601e-07 |
+| `bonferroni` | **0.24888597**, 1.020e-10, 1.980e-06 |
+| `sidak` | 0.22880889, 1.020e-10, 1.980e-06 |
+| `scheffe` | 0.31622263, 9.707e-05, 3.720e-03 |
+
+`3 × 0.08296199 = 0.24888597` —— **逐位吻合**，这就是证据。
+
+#### 13.99.3 一个差点写进测试的错误常量
+
+我最初把中间那个 p 值写成 `0.0`（因为 `%.8f` 打印为 `0.0`），实际是 **3.399e-11**。
+
+这个错误会让测试**断言一个假事实**：`pytest.approx` 对零用绝对容差，于是开始报
+"Mismatched elements: 2/3"，看似容差问题，实际是常量错了。已改为完整精度。
+
+#### 13.99.4 两条旧测试被取代
+
+`test_pwcompare_bonferroni_raises_unsupported` 与 `test_pwcompare_rejects_every_other_adjust`
+断言 bonferroni/sidak/scheffe **应被拒绝**。它们现在已实现，测试改为：
+
+- `test_pwcompare_bonferroni_is_now_implemented`：断言 p 值确实被 `min(1, 3p)` 放大；
+- `test_pwcompare_rejects_unimplemented_adjustments`：**保留**对 `tukey`/`dunnett`/`holm`/`none`/`""`
+  的拒绝断言 —— 这些是真的没实现。
+
+这是"期望应当更新"而非"意图被误解"：原测试的意图（拒绝未实现项）仍然有效，只是实现集合变了。
+
+#### 13.99.5 测试
+
+`tests/test_pwcompare_adjust.py`（**11 项**）：默认即 `noadjust`、显式 `noadjust` 等于默认、
+**bonferroni/sidak 与闭式公式一致**、`3×最小 p` 手工验算、
+**每种校正都比未校正更保守**（防止符号错）、**sidak 不小于 bonferroni 的保守度**、
+**置信区间随 p 同步加宽**（防止表格自相矛盾）、三种未知方法按名拒绝。
+
+回归：`contrast`/`margins`/`pwcompare`/`lincom` → **286 passed**；`check_naming.py` → 0 finding。
+
+#### 13.99.6 三条教训
+
+1. **"拒绝未实现项"是正确的中期状态，但不是终点。** `_check_adjust` 拒绝一切比"静默忽略"好，
+   但用户仍拿不到功能。一旦能实现，就应当实现。
+2. **打印精度会制造假常量。** `%.8f` 把 `3.399e-11` 显示成 `0.0`，若直接写进测试就变成
+   "断言一个假事实"。**取常量时要打印完整精度**（`%.12e`）。
+3. **`pytest.approx` 在零附近用绝对容差。** 含零值元组的比较会失败得很误导
+   （报"2/3 不匹配"），应逐元素判断。

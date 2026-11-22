@@ -3472,7 +3472,12 @@ class EndogenousTreatmentRegress:
 
     @classmethod
     def from_formula(
-        cls, formula: str, data: pd.DataFrame, *, subset: Any = None
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        subset: Any = None,
+        pweight: str | None = None,
     ) -> "EndogenousTreatmentRegress":
         """Build the model from ``"y ~ x + treat(t ~ z)"``."""
 
@@ -3507,7 +3512,7 @@ class EndogenousTreatmentRegress:
         augmented = np.column_stack([outcome_x[0], treat_vector])
         names = list(outcome_x[1]) + [treatment_lhs]
 
-        return cls(
+        model = cls(
             data[outcome_lhs].to_numpy(dtype=float),
             augmented,
             treat_vector,
@@ -3517,6 +3522,23 @@ class EndogenousTreatmentRegress:
             treated=treat_vector > 0.5,
             model_data=data,
         )
+        model._pweight = None
+        if pweight is not None:
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"etregress: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"etregress: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            values = data[pweight].to_numpy(dtype=float)
+            if np.any(values <= 0.0):
+                raise ConsistencyError("etregress: pweight values must be strictly positive")
+            model._pweight = values
+        return model
 
     # ------------------------------------------------------------------- fit
     # ------------------------------------------------------------------- fit
@@ -3842,6 +3864,25 @@ class EndogenousTreatmentRegress:
         """
 
         normalized = str(method).strip().lower()
+
+        if getattr(self, "_pweight", None) is not None:
+            # NOT IMPLEMENTED, and deliberately so. The weighted arithmetic reproduces three of Stata's
+            # six parameters, but the model AS SPECIFIED HERE is not identified on ordinary data: this
+            # package's parameter vector and Stata's both give e(ll) = -1497.5177 UNWEIGHTED, so the
+            # likelihood is flat along a direction and the split between the treatment equation and
+            # /athrho is arbitrary. Weighted standard errors then depend on which equivalent point the
+            # optimiser reaches, which would make a numerical match coincidental.
+            #
+            # Blocked on an EXISTING identifiability weakness, not on the weighting itself. Fix the
+            # identification first; the weighted structure from heckman (section 13.30) then applies.
+            raise UnsupportedError(
+                "etregress: pweight is not implemented. The weighted fit needs the model to be "
+                "identified first: on this data the treatment equation and /athrho are not separately "
+                "identified (two different parameter vectors give the same log-likelihood to 5e-9), so "
+                "weighted standard errors would depend on which equivalent point the optimiser reaches. "
+                "See the audit, section 13.31."
+            )
+
         if normalized in ("mle", "maximumlikelihood"):
             # NOT accepted, because Stata does not accept it: a live StataNow 19.5 rejects
             # ``etregress y x, treat(t = z) mle`` with r(198) "option mle not allowed". The alias

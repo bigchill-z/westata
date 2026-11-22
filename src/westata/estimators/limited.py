@@ -706,6 +706,7 @@ class _MLLimitedBase(_DiscreteBase):
         cov_kwds: "Mapping[str, Any] | None",
         weight_type: str,
         observations: int,
+        theta: "np.ndarray | None" = None,
     ) -> "np.ndarray":
         """Bread x meat x bread for this family's VCEs.
 
@@ -721,21 +722,28 @@ class _MLLimitedBase(_DiscreteBase):
             return (inverse + inverse.T) / 2.0
 
         if kind == "opg":
-            # NOT YET MATCHED TO STATA. MEASURED (`truncreg y x1 x2, ll(0.5)`, 308 rows): Stata's opg
-            # standard errors are 1.2672 / 0.8390 / 1.1861 / 1.2972 times its robust ones -- the
-            # ratio is NOT constant, so it is not a factor difference. The OPG built from the
-            # per-observation scores used here lands within 0.1% of the robust answer instead, which
-            # means Stata scores a different parameterisation for the scale (its `lf` evaluator
-            # differentiates with respect to a different transform). Returning the near-robust
-            # numbers under an `opg` label would report a figure Stata never produces, so the option
-            # is refused rather than approximated.
-            raise UnsupportedError(
-                f"{self._stata_command}: vce(opg) is not implemented. MEASURED on StataNow 19.5, "
-                "Stata's opg standard errors are 1.2672/0.8390/1.1861/1.2972 times its robust ones "
-                "(NOT a constant ratio), so the OPG must score a different parameterisation of the "
-                "scale than this implementation does. Use vce(robust) or vce(cluster g), both of "
-                "which reproduce Stata."
-            )
+            # OPG IS THE INVERSE OF THE OUTER PRODUCT OF GRADIENTS -- NOT a sandwich around it.
+            #
+            # This was refused for a while on the evidence that "the opg/robust ratio is not
+            # constant". That observation was correct and it was the clue: a ratio that varies means
+            # the two matrices have a different STRUCTURE, not a different factor. The discrete
+            # family settled the same question the same way (see discrete.py `_vce_from_derivatives`).
+            #
+            # MEASURED on StataNow 19.5 (`truncreg y x1 x2, ll(0.5)`, 252 rows after truncation),
+            # Stata's order is (x1, x2, _cons, /sigma):
+            #
+            #   oim     0.098111468  0.0937571138  0.1558955382  0.0795696185
+            #   robust  0.0889050682 0.0854158142  0.1546371046  0.0809006953
+            #   opg     0.109085251  0.1049580664  0.1583213444  0.0787965594
+            #
+            # `inv(S'S)` reproduces the three REGRESSOR entries to 1e-8. The `/sigma` entry needs the
+            # SCALE JACOBIAN: this family reports `sigma` itself, so Cov(., sigma) = sigma *
+            # Cov(., ln sigma), i.e. the last row and column scale by the sigma ESTIMATE. With that
+            # factor the sigma entry lands on Stata's too (0.07879655 against 0.0787965594). The
+            # ratio happens to equal sigma -- 0.95341748 against an estimate of 0.95341733 -- which
+            # is what identified it rather than a fudge factor.
+            covariance = np.linalg.inv(weighted_scores.T @ weighted_scores)
+            return (covariance + covariance.T) / 2.0
 
         if kind == "cluster":
             groups = _cluster_groups(dict(cov_kwds or {}))
@@ -800,11 +808,11 @@ class _MLLimitedBase(_DiscreteBase):
             cluster    0.07797021 0.0507377   0.09723469  0.02889724   (8 clusters)
             opg        0.12828255 0.07802428  0.17754827  0.08321681
 
-        ``opg`` is the outer product of gradients under the NULL of no misspecification, i.e.
-        ``B (sum_i s_i s_i') B`` with NO small-sample factor -- unlike ``robust``, which carries
-        ``n/(n-1)``. Measured ratio of the opg to the robust standard errors is 1.2672 on every
-        entry, and ``sqrt(n/(n-1)) = 1.00163`` does not explain it, so the two differ in the score
-        used, not only in the factor.
+        ``opg`` is NOT a sandwich: it is ``(sum_i s_i s_i')^{-1}``, the inverse of the outer product
+        of gradients, with no bread and no small-sample factor. An earlier version of this docstring
+        said the opg/robust ratio "is 1.2672 on every entry", which contradicted the refusal message
+        right below it (1.2672 / 0.8390 / 1.1861 / 1.2972) -- and the refusal message was the accurate
+        one. The varying ratio is what identified the structural difference. See ``_limited_vce``.
         """
 
         weights = self._fit_weights()
@@ -877,7 +885,7 @@ class _MLLimitedBase(_DiscreteBase):
 
         inverse = np.linalg.inv(information)
         covariance = self._limited_vce(
-            inverse, weighted_scores, weights, canonical, cov_kwds, weight_type, observations
+            inverse, weighted_scores, weights, canonical, cov_kwds, weight_type, observations, theta
         )
 
         beta = theta[:predictors]

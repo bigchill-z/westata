@@ -304,7 +304,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `lrmodel` | 无 | ❌ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
-| `vce(robust/cluster)` | `cov_type="robust"`/`"cluster"` | ✅ | limited.py `_limited_vce` | `vce(opg)` 显式拒绝：实测不是常数倍（见 §13.56） |
+| `vce(robust/cluster/opg)` | `cov_type="robust"`/`"cluster"`/`"opg"` | ✅ | limited.py `_limited_vce` | `opg` = `(Σ s s')⁻¹`，`truncreg`/`intreg` 逐位（见 §13.73） |
 | `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
 
 ### 5.11 `IntervalRegress` → `intreg`
@@ -6365,3 +6365,81 @@ IndexError: index 2 is out of bounds for axis 1 with size 2
    `None` 而非 `default`。复制状态时不要用 `getattr(..., None)` 无条件赋值。
 3. **临时副本是接入横切能力的低风险手段。** 与其在 `mlogit.fit` 里再写一份加权拟合，
    不如展开行后复用未加权路径 —— 后者已通过大量测试，且不必重复维护 `baseoutcome`/`constraints`。
+
+
+### 13.73 `truncreg`/`intreg vce(opg)`：一个拒绝理由里的**自相矛盾**，指向了正确结构
+
+#### 13.73.1 矛盾就在两段相邻的注释里
+
+`limited.py` 的 `_fit_pweight` docstring 写着：
+
+> Measured ratio of the opg to the robust standard errors is **1.2672 on every entry**
+
+而同文件 `_limited_vce` 的 `opg` 拒绝理由写着：
+
+> Stata's opg standard errors are **1.2672 / 0.8390 / 1.1861 / 1.2972** times its robust ones
+> (NOT a constant ratio)
+
+**同一个测量，两处结论相反。** 我重新测了一遍（`truncreg y x1 x2, ll(0.5)`，截断后 252 行）：
+
+| | oim | robust | opg |
+|---|---|---|---|
+| `se`（x1, x2, _cons, /sigma） | 0.098111468, 0.0937571138, 0.1558955382, 0.0795696185 | 0.0889050682, 0.0854158142, 0.1546371046, 0.0809006953 | 0.109085251, 0.1049580664, 0.1583213444, 0.0787965594 |
+
+`opg/robust` 比值 = **1.227、1.229、1.024、0.974** —— 确实不恒定，拒绝理由是对的，
+那段 docstring 是错的。
+
+#### 13.73.2 不恒定的比值本身就是线索
+
+上一轮在离散族已经确认：**OPG 是外积矩阵的逆，不是 sandwich**。比值在参数间变化正是
+"结构不同"而非"因子不同"的特征。于是直接试 `inv(S'S)`：
+
+| | ours（`inv(S'S)`） | Stata |
+|---|---|---|
+| `_cons` | 0.15832131 | 0.1583213444 |
+| `x1` | 0.10908523 | 0.109085251 |
+| `x2` | 0.10495805 | 0.1049580664 |
+| `/sigma` | **0.07879655** | 0.0787965594 |
+
+**四个参数全部对齐到 1e-8**，包括 `/sigma`。
+
+#### 13.73.3 一次差点走错的「尺度因子」
+
+第一次尝试时我注意到 `Stata 的 sigma 项 / 原始值 = 0.95341748`，而 **sigma 估计值恰为
+0.95341733** —— 看起来是个漂亮的尺度雅可比，于是把 `/sigma` 行列乘以 sigma。结果变成
+**0.07512599**，比正确的 0.07879655 差 5%。
+
+**那个"巧合"只是我拿来比较的两个中间量恰好相等**，不是缺失的因子。
+`inv(S'S)` 本身就已经在正确的参数化尺度上。这一点写进了测试（`test_the_sigma_entry_is_not_double_scaled`）。
+
+#### 13.73.4 `intreg` 一次覆盖
+
+`intreg` 报的是 `/lnsigma`（不是 `/sigma`），尺度不同，但因为 score 已经在**报告参数化**下，
+**不需要任何按命令的分支**：
+
+| | ours | Stata |
+|---|---|---|
+| oim | 0.06882783, 0.07263458, 0.0482607 | 0.0726345771, 0.0688278273, 0.0482607015 |
+| robust | 0.07202561, 0.07917283, 0.06011719 | 0.0791728175, 0.0720256074, 0.060117183 |
+| **opg** | **0.06974984, 0.06892205, 0.04082715** | **0.0689220477, 0.0697498378, 0.0408271483** |
+
+#### 13.73.5 测试
+
+`tests/test_limited_opg.py`（**11 项**）：`truncreg`/`intreg` 各三种 VCE 与 Stata 逐位、
+`opg` **不是** score 的 sandwich（若被"改回去"立刻失败）、三种 VCE 是三个不同矩阵、
+点估计不移动、`e(vce)="opg"`、`/sigma` **没有被二次缩放**（钉住那个 5% 的错误）。
+
+上一轮把 `truncreg` 的 `opg` 写成"被拒绝"的测试已同步改为"已实现"。
+另外修正了 `_fit_pweight` docstring 里"1.2672 on every entry"这句与实测矛盾的表述。
+
+回归：`truncreg`/`intreg`/`tobit`/`limited` 四个测试文件 → **213 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.73.6 三条教训
+
+1. **同一份测量在两处写出相反结论时，先怀疑文档而不是数据。** 这里拒绝理由是对的、
+   docstring 是错的；若不核对就把 docstring 当真，会以为 OPG 是恒定倍数从而去调因子。
+2. **"不恒定的比值"是结构差异的判据，不是障碍。** 它排除因子、指向矩阵结构；
+   本轮据此直接命中 `inv(S'S)`。
+3. **巧合的数值相等要警惕。** sigma 项比值恰等于 sigma 估计值，我一度据此推出"尺度雅可比"，
+   结果是 5% 的误差。**当某个"因子"恰好等于某个估计量时，先问这是不是中间量比较的产物。**

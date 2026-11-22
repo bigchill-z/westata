@@ -118,17 +118,17 @@ def test_the_observed_information_matches_stata() -> None:
     np.testing.assert_allclose(errors, STATA["oim"], rtol=1e-5, atol=1e-9)
 
 
-def test_opg_is_refused_with_the_measured_reason() -> None:
-    """Stata's opg is not a constant multiple of its robust VCE, so it cannot be approximated.
+def test_opg_is_now_implemented() -> None:
+    """SUPERSEDED REFUSAL: the non-constant opg/robust ratio was the CLUE, not the obstacle.
 
-    MEASURED ratios (opg/robust) are 1.2672, 0.8390, 1.1861 and 1.2972 -- not constant, so the
-    difference is not a small-sample factor. An OPG built from this family's own per-observation
-    scores reproduces the ROBUST standard errors to 0.1%, which would be a plausible-looking but
-    wrong answer under an `opg` label.
+    A ratio that varies across parameters means the two matrices have a different STRUCTURE. OPG here
+    is ``(sum_i s_i s_i')^-1`` -- the inverse of the outer product, with NO bread -- which reproduces
+    Stata to 1e-8. See ``tests/test_limited_opg.py`` for the measured values.
     """
 
-    with pytest.raises(UnsupportedError, match="opg"):
-        _fit("opg")
+    result = _fit("opg")
+    assert np.all(np.isfinite(np.diag(np.asarray(result.cov_params(), dtype=float))))
+    assert result.e["vce"] == "opg"
 
 
 def test_the_opg_ratio_is_genuinely_not_constant() -> None:

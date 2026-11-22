@@ -1756,3 +1756,66 @@ cov_type='robust'`，于是旧断言的正则匹配通过。
    再谈是不是代码缺陷。这个指纹以前出现过（权重没送达），但也可能是导入错了。
 4. 当前环境并没有 `pip install -e .`（根目录无 pyproject.toml），
    所以不要假设 site-packages 与源码树同步。
+
+
+## 43. pyfixest 连零权重都拒，而 Stata 把零权重当删行
+
+**现象**：给 `didregress` 加权重支持时，把 Stata 里合法的 `[aw=zw]`（前 10 行权重为 0）
+直接交给 `FEOLS`，得到
+
+```
+ValueError: The weights column '__westata_weight__' must have only non-negative values.
+```
+
+驱动方是 `pyfixest/estimation/formula/utils.py:110 _get_weights` 的
+`if not (w.dropna() > 0.0).all()`：它要求**严格大于 0**，报错文字却说 "non-negative"，
+极具误导性。
+
+**Stata 的语义**：零权重 == 删掉这一行。实测 `didregress (y) (tw) [aw=zw], ...`
+（前 10 行为 0）与「只保留后 230 行、不加权」逐位相同：`N=230`、`df_r=38`、
+`N_clust=39`、`b=1.2168259049409451`、`V=1.86049616645152e-02`。
+
+**规则**：
+
+1. 把权重转交给 pyfixest 之前，**先自己丢掉 `w == 0` 的行，并同步裁掉权重数组**，
+   否则 ValueError 会冒到用户面前，而且报错信息与真实原因相反。
+2. 丢行后要**重新算 `e(N)`/`df_r`/`N_clust`**——它们都跟着行数走。
+3. 第三方库的校验条件与它的报错文字不一致时，**读源码确认条件，别读报错**。
+
+
+## 44. 断言「加权 == 不加权」时，两边必须都是加权/都是不加权
+
+**现象**：写 `test_weights_stay_aligned_when_rows_are_dropped_for_missingness`，
+把「带缺失行 + aweight」的拟合与「`dropna()` 后**不传权重**」的拟合比较，差值
+`1.1715432005430768` vs `1.2038957143429363`，看上去像权重错位。
+
+**真相**：错位不存在，是**断言本身不对称**——左边加权、右边不加权，系数据本来就该不同。
+改成两边都用 `cw` 的 aweight 后完全命中（`abs=1e-12`）。
+
+**规则**：写「对齐/等价」类测试时，先逐字检查**两边的调用参数是否真的等价**。
+一个更保险的写法是让两边走同一个 helper（共享 kwargs），只让被测的那一个维度不同。
+
+
+## 45. `didregress` 的处理变量是交互项，不是 0/1 群体指示符
+
+**现象**：探针里写 `didregress (y) (treated)`，`treated` 是「该单位属于处理组」的
+时不变 0/1 变量，Stata 报
+
+```
+r(198) model is not identified / The treatment variable treated was omitted
+```
+
+我一度据此误判「didregress 要求 aweight 在 panel 内恒定」——因为变权重探针也在
+同一份错 fixture 上跑，报的也是 r(198)。
+
+**真相**：`didregress` 的第二个括号要的是**时变处理指示符**（组×期的交互项），
+时不变的组别指示符正是 `group()` 固定效应本身，必然被吸收。改用
+`tw = treated * post` 后全部正常。
+
+**规则**：
+
+1. 一个「不支持/不识别」的报错，**先确认 fixture 语义对不对**，再谈能力边界；
+2. 同一份 fixture 上连续得到同一类报错时，尤其要怀疑是 fixture 而非命令的问题；
+3. `didregress` 的 r(198) 措辞是 "treatment variable omitted because of collinearity"，
+   不要把它读成 "option not allowed"。rcode 相同不代表原因相同。
+

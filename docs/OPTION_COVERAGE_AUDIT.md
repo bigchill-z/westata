@@ -3805,3 +3805,98 @@ cw-ar1-iid / cw-ar1-het 五情形的系数与 V **全部 ≤1.05e-15**，`df_pea
 `pytest tests/test_xtgls_weights.py tests/test_panel_iv.py tests/test_weight_inventory.py` →
 **97 passed**；`PanelGls` 移入 `tests/test_weight_inventory.py` 的 SUPPORTED
 （**42 / 14 / 4**）；`scripts/check_naming.py` → **0 finding**。
+
+
+---
+
+### 13.46 `didregress` / `xtdidregress` 的 `fweight` / `aweight` / `pweight`（**拒绝 `iweight`**）
+
+时间 2026-11-22。两个拼写共享同一估计器，权重接受集也相同，只有 panel 内恒定这一条不同。
+
+#### 13.46.1 接受集（运行期实测，不是读 `.ado` 的 `syntax` 行）
+
+fixture：40 unit × 6 period = 240 行，`default_rng(2024)`，`tw = treated * post`，
+`cw` 为 panel 内恒定的整数 `arange(40)%4+1`（sum=600），`vw` 为行内变化的 `arange(240)%4+1`。
+
+| 权重 | `didregress` | `xtdidregress` |
+|---|---|---|
+| 无 | ok N=240 df_r=39 N_clust=40 | 同 |
+| `fw=cw` | ok **N=600** | 同 |
+| `aw=cw` / `pw=cw` | ok N=240 | 同 |
+| `fw=vw` / `aw=vw` / `pw=vw` | **ok**（不要求恒定） | **r(199) weight must be constant within entity** |
+| `fw=cwh`（分数） | **r(401) may not use noninteger frequency weights** | 同 |
+| `aw=cwh` / `pw=cwh`（分数） | ok | ok |
+| `iw=cw` | **r(101) iweights not allowed** | 同 |
+| 任何类型含负值 | **r(402) negative weights encountered** | 同 |
+
+**语法位置**：权重必须写在**括号块之后、逗号之前**——
+`didregress (y) (tw) [fw=cw], group(entity) time(period)`。写在逗号之后一律 **r(198)**。
+
+**注意 `didregress` 的第二括号要的是时变处理指示符**（组×期交互项），
+不是时不变的组别指示符；后者正是 `group()` 固定效应本身，会得到
+`r(198) treatment variable omitted because of collinearity`。
+
+#### 13.46.2 三条机制
+
+1. **`e(N)` 只在 `fweight` 下数权重**：600 vs 240。系数三种权重**完全相同**
+   （`1.186215706683979`），所以只比较 `b` 的测试无法发现 `e(N)` 错。
+   `e(df_r)` 恒 39（cluster 下是 `G-1`，与 `N` 无关）；`(N-1)/(N-K)` 因子里的
+   `N` 才跟随权重类型。
+2. **`aw` 与 `pw` 在这条命令上不可区分**：同 fixture 下二者的 `b` 与 `V`
+   **逐位相同**（`0.019189209833660577`）。与 `qreg` 相反——那里 `pw` 隐含 robust
+   并把 V 拉开 8 倍。**不能把某条命令的 pw/aw 关系照搬到另一条。**
+3. **零权重等价于删行**：240 行中前 10 行权重为 0 时，三种权重都与「只保留后 230 行、
+   不加权」逐位相同（`N=230`、`df_r=38`、`N_clust=39`、`b=1.2168259049409451`、
+   `V=1.86049616645152e-02`）。
+
+#### 13.46.3 实现在 `src/westata/estimators/did.py`
+
+- 模块级 `_DID_WEIGHT_TYPES = ("fweight","aweight","pweight")`、`_DID_WEIGHT_ALIASES`
+  （fw/frequency、aw/analytic、pw/sampling、iw/importance）、`_did_weight_type()`
+  （缺 `weight_type` → "Stata never infers the weight type"；`iweight` → 引 r(101)）、
+  `_did_weight_values()`（Series 按 index 重对齐、裸数组按长度校验；非有限、
+  负值引 r(402)、非整数 fweight 引 r(401)）。
+- `_DidFEOLS.__init__` 增加 `weights`/`weight_type` 并 `super().__init__(..., weights=..., weight_type=...)`。
+- `DIDRegress.__init__` 增加同名关键字，构造期解析并保存 `_weight_type`/`_weight_values`/
+  `_weight_expression`；`from_variables`/`from_formula` 转发，`subset=` 下同步切片权重。
+- `_estimation_sample` 保存 `_sample_mask`（删缺失行用的布尔掩码），
+  `_estimation_weights()` 用**同一掩码**切片——权重是位置对齐的，`sample` 又
+  `reset_index(drop=True)`，按 index 对齐会错位。
+- `fit` 内先丢 `w == 0` 的行（pyfixest 拒零权重），再 `_require_identification`，
+  然后 `fe_class(formula, sample, weights=..., weight_type=...)`。
+- `_finalize` 用 `effective_n = float(results.e.get("N") or nobs)` 报 `e(N)`，
+  非 cluster 分支 `df_r = effective_n - rank`；加权时写 `e(wtype)`/`e(wexp)`，
+  无权重时**不写这两个键**（Stata 是 absent 而非空串）。
+- 新增钩子 `_check_weight_constant()`（基类 no-op），`PanelDIDRegress` 覆盖为
+  r(199) 校验（`groupby(entity)` 求 `max-min > 1e-12`）。
+
+#### 13.46.4 验证与测试
+
+进程内比对（`_verify_did_pkg.py`）：四情形 `b` 绝对差 ≤4.1e-14、`V` 相对差 ≤2.7e-13，
+`e(N)`/`e(df_r)`/`e(N_clust)` 全部相等，零权重行与 Stata 的 230 行结果差 6e-13。
+
+`tests/test_did_weights.py`（28 项）：`STATA`/`STATA_PANEL`/`STATA_ZERO` 三张表
+逐情形钉住；结构性断言（三种权重点估计相同但都与无权重差 >0.02、`e(N)` 600/240、
+`aw`≡`pw` 而 `fw` 方差差 >5%、全 1 权重复现无权重、aweight 整体放大 7 倍不变、
+零权重行等于删行、`didregress` 收变权重而 `xtdidregress` 报 r(199)、`wexp="= cw"`、
+裸数组 `wexp=""`、无权重时键不存在、`subset` 与缺失行下权重仍对齐）；
+九条拒绝路径（iweight、panel 内变化 × 三种类型、分数 fweight、负权重 × 三种类型、
+缺 weight_type、未知类型、有类型无权值、数组长度不符、Series 覆盖不全）。
+
+#### 13.46.5 本轮三个自身错误
+
+1. **`float(e["wtype"])`** 与 §13.45 同类，未重犯；但 `Capture.get()` 只收一个位置参数
+   这一条在本轮再次确认。
+2. **零权重直接交给 pyfixest** 得到
+   `ValueError: The weights column '__westata_weight__' must have only non-negative values.`
+   —— 报错说 "non-negative"，源码条件却是 `> 0.0`（`pyfixest/estimation/formula/utils.py:110`）。
+   **读源码，别读报错文字**。（已写入 error.md 第 43 条）
+3. **「加权 == 不加权」的断言本身不对称**：左边带 aweight、右边 `dropna()` 后不传权重，
+   差值 0.03 看起来像权重错位，实为两边参数不等价。（已写入 error.md 第 44 条）
+
+#### 13.46.6 回归
+
+`pytest -k "did or difference_in"` → **111 passed**；
+`pytest tests/test_weight_inventory.py tests/test_did_weights.py tests/test_did.py` → **77 passed**；
+`DIDRegress`/`PanelDIDRegress` 移入 SUPPORTED（**44 / 12 / 4**）；
+`scripts/check_naming.py` → **0 finding**。

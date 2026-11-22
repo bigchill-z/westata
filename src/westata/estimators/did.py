@@ -253,6 +253,107 @@ def _collinearity_error(treatment: str, group: str, detail: str) -> ConsistencyE
     )
 
 
+# --------------------------------------------------------------------- weights
+_DID_WEIGHT_TYPES = ("fweight", "aweight", "pweight")
+"""Weight types ``didregress``/``xtdidregress`` accept.
+
+Measured, not guessed: ``didregress (y) (d) [w=...], group(u) time(t)`` accepts
+``fweight``, ``aweight`` and ``pweight`` and rejects ``iweight`` with Stata's
+``r(101) "iweights not allowed"``.
+"""
+
+_DID_WEIGHT_ALIASES = {
+    "fweight": "fweight",
+    "fw": "fweight",
+    "frequency": "fweight",
+    "aweight": "aweight",
+    "aw": "aweight",
+    "analytic": "aweight",
+    "pweight": "pweight",
+    "pw": "pweight",
+    "sampling": "pweight",
+    "iweight": "iweight",
+    "iw": "iweight",
+    "importance": "iweight",
+}
+
+
+def _did_weight_type(
+    weight_type: str | None, weights: Any, command: str
+) -> str | None:
+    """Resolve the weight type, mirroring Stata's accept/reject set."""
+
+    if weights is None:
+        if weight_type is not None:
+            raise ValueError(
+                f"{command}: weight_type was supplied without weights; pass the "
+                "weight values as well, or drop weight_type"
+            )
+        return None
+    if weight_type is None:
+        raise ValueError(
+            f"{command}: weights were supplied without weight_type; Stata never "
+            "infers the weight type ([U] 20.24), so pass weight_type="
+            + " or ".join(repr(kind) for kind in _DID_WEIGHT_TYPES)
+        )
+
+    key = str(weight_type).strip().lower()
+    resolved = _DID_WEIGHT_ALIASES.get(key)
+    if resolved is None:
+        raise ValueError(
+            f"{command}: unknown weight_type {weight_type!r}; supported types "
+            "are " + ", ".join(repr(kind) for kind in _DID_WEIGHT_TYPES)
+        )
+    if resolved == "iweight":
+        raise ConsistencyError(
+            f"{command}: Stata does not allow iweights here; it raises r(101) "
+            "'iweights not allowed'. Pass fweight, aweight or pweight instead."
+        )
+    return resolved
+
+
+def _did_weight_values(
+    weights: Any,
+    weight_type: str,
+    frame: pd.DataFrame,
+    command: str,
+) -> tuple[np.ndarray, str]:
+    """Align ``weights`` to ``frame`` and return ``(values, e(wexp))``."""
+
+    if isinstance(weights, pd.Series):
+        aligned = weights.reindex(frame.index)
+        if bool(aligned.isna().any()):
+            raise ConsistencyError(
+                f"{command}: the weight Series does not cover every row of the "
+                f"data ({int(aligned.isna().sum())} of {frame.shape[0]} rows are "
+                "missing); align it with the estimation data before fitting"
+            )
+        raw = aligned.to_numpy(dtype=float)
+        expression = f"= {weights.name}" if weights.name is not None else ""
+    else:
+        raw = np.asarray(weights, dtype=float).reshape(-1)
+        if raw.size != frame.shape[0]:
+            raise ConsistencyError(
+                f"{command}: weights have {raw.size} entries but the data have "
+                f"{frame.shape[0]} rows"
+            )
+        expression = ""
+
+    if not bool(np.all(np.isfinite(raw))):
+        raise ValueError(f"{command}: weights must be finite")
+    if bool(np.any(raw < 0.0)):
+        # Measured: all three accepted types raise this, including pweight.
+        raise ConsistencyError(
+            f"{command}: negative weights encountered (Stata raises r(402))"
+        )
+    if weight_type == "fweight" and bool(np.any(raw != np.rint(raw))):
+        raise ConsistencyError(
+            f"{command}: may not use noninteger frequency weights (Stata raises "
+            "r(401)); round the weights or use aweight/pweight"
+        )
+    return raw, expression
+
+
 # ------------------------------------------------------------------- FE plumbing
 class _DidFEOLS(RegressHighDimFixedEffects):
     """``FEOLS`` with a DID degrees-of-freedom convention and design capture.
@@ -274,8 +375,15 @@ class _DidFEOLS(RegressHighDimFixedEffects):
     #: underlying ``reghdfe``.
     MODEL_NAME = "didregress"
 
-    def __init__(self, formula: str, data: pd.DataFrame) -> None:
-        super().__init__(formula, data)
+    def __init__(
+        self,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        weights: Any = None,
+        weight_type: str | None = None,
+    ) -> None:
+        super().__init__(formula, data, weights=weights, weight_type=weight_type)
         self.capture: dict[str, Any] = {}
 
     @classmethod
@@ -447,6 +555,14 @@ class DIDRegress:
         block.  Pass ``covariates="all"`` to use every remaining time-varying
         numeric column (the previous, opt-in behaviour) -- that path warns and
         reports the list through :attr:`inferred_covariates`.
+    weights:
+        Stata's ``[fw=]``/``[aw=]``/``[pw=]``: a sequence aligned positionally
+        with ``data``, or a Series indexed like it (whose name becomes
+        ``e(wexp)``).  ``iweight`` is refused with Stata's ``r(101)``.
+    weight_type:
+        ``"fweight"``, ``"aweight"`` or ``"pweight"`` (aliases ``fw``/``aw``/
+        ``pw``).  Stata never infers the weight type, so passing ``weights``
+        without it is an error.
 
     Examples
     --------
@@ -475,6 +591,8 @@ class DIDRegress:
         group: str,
         time: str,
         covariates: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         if not isinstance(data, pd.DataFrame):
             raise TypeError(
@@ -523,6 +641,17 @@ class DIDRegress:
         self._treatment = treatment_name
         self._group = group_name
         self._time = time_name
+        # Weights are aligned POSITIONALLY to ``data`` as it arrived (after any
+        # ``subset=``), which is the same order ``reset_index(drop=True)`` keeps --
+        # so one array stays aligned to ``self._data`` until ``fit`` slices it.
+        self._weight_type = _did_weight_type(weight_type, weights, self.model_name)
+        if self._weight_type is None:
+            self._weight_values: np.ndarray | None = None
+            self._weight_expression = ""
+        else:
+            self._weight_values, self._weight_expression = _did_weight_values(
+                weights, self._weight_type, data, self.model_name
+            )
 
         required = [depvar, treatment_name, group_name, time_name, *explicit]
         missing = [name for name in required if name not in self._data]
@@ -589,7 +718,6 @@ class DIDRegress:
 
     # ----------------------------------------------------------- construction
     @classmethod
-    @classmethod
     def from_variables(
         cls,
         outcome: Any,
@@ -600,6 +728,8 @@ class DIDRegress:
         time: str,
         covariates: Any = None,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "DIDRegress":
         """Build a model from Stata's ``didregress (y x1) (treated)`` spelling.
 
@@ -616,8 +746,25 @@ class DIDRegress:
 
         if subset is not None:
             data = data.loc[subset]
+            if weights is not None:
+                # The weights must follow the rows through the same ``if``/``in``
+                # restriction, or a positional array would silently stay full length
+                # and trip the "weights have N entries but the data have M rows" check.
+                if isinstance(weights, pd.Series):
+                    weights = weights.loc[subset]
+                else:
+                    mask = np.asarray(subset)
+                    if mask.dtype == bool and mask.size == len(weights):
+                        weights = np.asarray(weights)[mask]
         return cls(
-            outcome, treatment, data, group=group, time=time, covariates=covariates
+            outcome,
+            treatment,
+            data,
+            group=group,
+            time=time,
+            covariates=covariates,
+            weights=weights,
+            weight_type=weight_type,
         )
 
     @classmethod
@@ -631,6 +778,8 @@ class DIDRegress:
         time: str,
         covariates: Any = None,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "DIDRegress":
         """Deprecated alias of :meth:`from_variables` (R3.2).
 
@@ -647,6 +796,8 @@ class DIDRegress:
             time=time,
             covariates=covariates,
             subset=subset,
+            weights=weights,
+            weight_type=weight_type,
         )
 
     @staticmethod
@@ -791,9 +942,26 @@ class DIDRegress:
 
         canonical = _normalize_cov_type(cov_type)
         sample = self._estimation_sample()
+        weights = self._estimation_weights()
+        if weights is not None:
+            # Stata treats a zero weight as a dropped observation: measured on a
+            # 240-row fixture whose first 10 weights are zero, all three weight
+            # types reproduce the unweighted fit on the remaining 230 rows exactly
+            # (N=230, df_r=38, N_clust=39). PyFixest REFUSES zero weights outright
+            # ("must have only non-negative values"), so the rows are removed here
+            # rather than handed over.
+            keep = weights > 0.0
+            if not bool(keep.all()):
+                sample = sample.loc[keep].reset_index(drop=True)
+                weights = weights[keep]
+                self._n_used = int(sample.shape[0])
         self._require_identification(sample)
+        if weights is not None:
+            self._check_weight_constant(sample, weights)
 
-        model = self.fe_class(self.formula, sample)
+        model = self.fe_class(
+            self.formula, sample, weights=weights, weight_type=self._weight_type
+        )
         cov_kwds = {"cluster": self._group} if canonical == "cluster" else None
 
         # FEOLS reports absorbed regressors as a RuntimeWarning.  Capture them
@@ -839,6 +1007,10 @@ class DIDRegress:
         used = self._data[self._columns]
         missing = used.isna().any(axis=1)
         self._n_dropped_missing = int(missing.sum())
+        # Retained so ``fit`` can slice the weights with the SAME row mask: the
+        # weights are positional on ``self._data``, and ``sample`` resets its index
+        # when rows were dropped, so index-based alignment would lose the mapping.
+        self._sample_mask = ~missing.to_numpy()
         sample = (
             self._data.loc[~missing].reset_index(drop=True)
             if self._n_dropped_missing
@@ -852,6 +1024,16 @@ class DIDRegress:
         self._n_used = int(sample.shape[0])
         self._validate_sample(sample)
         return sample
+
+    def _estimation_weights(self) -> np.ndarray | None:
+        """Weights aligned to :meth:`_estimation_sample`, or ``None``."""
+
+        if self._weight_values is None:
+            return None
+        mask = getattr(self, "_sample_mask", None)
+        if mask is not None and mask.size == self._weight_values.size:
+            return np.asarray(self._weight_values, dtype=float)[mask]
+        return np.asarray(self._weight_values, dtype=float)
 
     def _validate_sample(self, sample: pd.DataFrame) -> None:
         """Check the sample shape both spellings require."""
@@ -909,6 +1091,11 @@ class DIDRegress:
             )
         self._check_panel_cells(sample)
 
+    def _check_weight_constant(
+        self, sample: pd.DataFrame, weights: np.ndarray
+    ) -> None:
+        """Hook for the panel spelling; ``didregress`` accepts varying weights."""
+
     def _check_panel_cells(self, sample: pd.DataFrame) -> None:
         """Hook for the panel spelling; the pooled one accepts any layout."""
 
@@ -923,9 +1110,14 @@ class DIDRegress:
         """Attach the DID ``e()`` conventions and the estimation provenance."""
 
         nobs = float(results.nobs)
+        # ``results.nobs`` counts ROWS (the residual vector's length); ``e(N)`` counts
+        # what Stata counts. The two differ under fweight: a 240-row fixture with
+        # weights summing to 600 reports ``N = 600`` and keeps ``N - K = 600 - 7``
+        # inside ``(N-1)/(N-K)``. ``aweight``/``pweight`` keep the row count.
+        effective_n = float(results.e.get("N") or nobs)
         rank = float(capture["rank"])
         updates: dict[str, Any] = {
-            "N": nobs,
+            "N": effective_n,
             # Stata publishes no e(df_m) for didregress; westata reports the
             # number of coefficients shown in the table (ATET + controls), which
             # is exactly what the joint F statistic tests.
@@ -944,8 +1136,14 @@ class DIDRegress:
             # No clustering, so no nested-effect reduction: e(df_r) is N - K with
             # every absorbed fixed-effect parameter counted, which is what
             # `capture["rank"]` already holds for both spellings.
-            updates["df_r"] = nobs - rank
+            updates["df_r"] = effective_n - rank
         results.e.update(updates)
+        if self._weight_type is not None:
+            # Stata posts neither e(wtype) nor e(wexp) when no weight is given, so
+            # these keys must be ABSENT rather than empty -- measured on the
+            # no-weight fit, where both are missing from e().
+            results.e["wtype"] = self._weight_type
+            results.e["wexp"] = self._weight_expression
 
         # Provenance: the within-transformed design (no dummy columns) and the
         # rows actually used, so postestimation and audits need not rebuild the
@@ -975,6 +1173,31 @@ class PanelDIDRegress(DIDRegress):
     model_name = "xtdidregress"
     data_type = "Longitudinal"
     fe_class: type[_DidFEOLS] = _PanelFEOLS
+
+    def _check_weight_constant(
+        self, sample: pd.DataFrame, weights: np.ndarray
+    ) -> None:
+        """``xtdidregress`` requires the weight to be constant within a panel.
+
+        Measured on a 40-unit fixture: all three accepted weight types raise
+        ``r(199) "weight must be constant within <group>"`` when the weight varies
+        inside a unit, while the pooled ``didregress`` accepts the same data. The
+        message names the panel variable the way Stata does (``variable entity_``).
+        """
+
+        grouped = pd.Series(np.asarray(weights, dtype=float)).groupby(
+            sample[self._group].to_numpy(), sort=False
+        )
+        spread = grouped.max() - grouped.min()
+        offenders = spread[spread > 1e-12]
+        if not offenders.empty:
+            raise ConsistencyError(
+                f"xtdidregress: weight must be constant within "
+                f"variable {self._group} (Stata raises r(199)); "
+                f"{int(offenders.size)} of {int(spread.size)} panels carry more "
+                "than one weight value. Use didregress for a repeated "
+                "cross-section, or collapse the weights to one value per panel."
+            )
 
     def _check_panel_cells(self, sample: pd.DataFrame) -> None:
         repeated = sample.duplicated(subset=[self._group, self._time])

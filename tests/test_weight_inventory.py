@@ -24,6 +24,7 @@ import westata as ws
 SUPPORTED = {
     "Areg",
     "BetweenOLS",
+    "DIDRegress",
     "Eivreg",
     "EndogenousTreatmentRegress",
     "FEOLS",
@@ -49,6 +50,7 @@ SUPPORTED = {
     "PanelLogit",
     "PanelNbRegress",
     "PanelPcse",
+    "PanelDIDRegress",
     "PanelGls",
     "PanelPoisson",
     "PanelRegressMLE",
@@ -70,10 +72,8 @@ SUPPORTED = {
 UNSUPPORTED = {
     "Bootstrap",
     "BootstrappedQuantileRegress",
-    "DIDRegress",
     "Jackknife",
     "PanelAbond",
-    "PanelDIDRegress",
     "PanelIVRegress",
     "PanelRegressRE",
     "PanelUnitroot",

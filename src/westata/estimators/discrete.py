@@ -1477,6 +1477,22 @@ class _DiscreteBase:
             results.freq_weights = np.asarray(
                 self._freq_weights, dtype=float
             ).reshape(-1)
+        # THE OFFSET/EXPOSURE VALUES MUST SURVIVE THE FIT. `e(offset)` carries only a NAME
+        # ("ln(expo)") and `predict` cannot rebuild the numbers from it, so the default
+        # prediction silently omitted the shift -- behaving as `nooffset` always. MEASURED on
+        # StataNow 19.5 (200-row Poisson with an exposure): mean(xb) was 0.27522901 where Stata
+        # reports 0.3952524, and 0.27522905 in Stata's own nooffset column.
+        # Attached as a private attribute rather than an e() macro: Stata publishes the NAME, not
+        # the array.
+        _shift_parts = []
+        if getattr(self, "_offset", None) is not None:
+            _shift_parts.append(np.asarray(self._offset, dtype=float).reshape(-1))
+        if getattr(self, "_exposure", None) is not None:
+            _shift_parts.append(np.log(np.asarray(self._exposure, dtype=float).reshape(-1)))
+        if _shift_parts:
+            results.offset_values = (
+                _shift_parts[0] if len(_shift_parts) == 1 else np.sum(_shift_parts, axis=0)
+            )
         _notes = self._count_data_notes()
         if _notes:
             results._stata_notes = _notes
@@ -1705,7 +1721,18 @@ class _DiscreteBase:
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
-        return StataResults(
+        # THE OFFSET/EXPOSURE VALUES MUST SURVIVE THE FIT. `e(offset)` is only a NAME
+        # ("ln(expo)"), and `predict` cannot reconstruct the numbers from it. Without these the
+        # default prediction silently omitted the shift, i.e. behaved as `nooffset` -- MEASURED
+        # against Stata: mean(xb) 0.27522901 where Stata reports 0.3952524 (and 0.27522905 under
+        # nooffset). Attached as a private attribute, not an e() macro: Stata does not publish
+        # the array, only its name.
+        _shift_parts = []
+        if getattr(self, "_offset", None) is not None:
+            _shift_parts.append(np.asarray(self._offset, dtype=float).reshape(-1))
+        if getattr(self, "_exposure", None) is not None:
+            _shift_parts.append(np.log(np.asarray(self._exposure, dtype=float).reshape(-1)))
+        _result = StataResults(
             params=params,
             param_names=names,
             cov=covariance,
@@ -1719,6 +1746,13 @@ class _DiscreteBase:
             cov_type=normalized,
             e=e,
         )
+        if _shift_parts:
+            _result.offset_values = (
+                _shift_parts[0]
+                if len(_shift_parts) == 1
+                else np.sum(_shift_parts, axis=0)
+            )
+        return _result
 
     def _fit_with_constraints(
         self,

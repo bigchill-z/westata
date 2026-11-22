@@ -986,7 +986,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `xb`/`stdp`/`score`/`scores`/`stddp` | `kind=` 对应值 | ✅ | predict.py:51-72 | 逐模型注册 |
-| `nooffset`/`equation(eqno)` | 无 | ❌ | sthlp:57,68,74 | |
+| `nooffset` | `nooffset=` | ✅ | predict.py `_linear_index` | **默认已含 offset**（原为永久 nooffset，见 §13.106）；`equation()` 仍缺 |
 | 命令专属 `pr()`/`e()`/`ystar`/`hat`/`cooksd`/`dfbeta`/`u`/`xbu`/`ue`/`psel`/`mills`/`cte` 等 | `kind`+`lower`/`upper`/`outcome`/`n` | ✅ | predict.py:50-208；GAP_REGISTER | 覆盖面较广 |
 | `if e(sample)` | 由结果对象样本决定 | ⚠️ | sthlp:124 | |
 
@@ -8544,3 +8544,70 @@ UnsupportedError: predict: no prediction types registered for 'xtpoisson, re'
    不需要读文档就能推断。
 3. **结果对象缺数据会让下游功能整片不可用。** `e(offset)` 只有名字没有数值，
    `predict` 就无从重建。**"记录了什么"决定了"下游能做什么"。**
+
+
+### 13.106 `predict` 默认不包含 offset：已修复，且补上 `nooffset`
+
+§13.105 记录了"本包 `predict` 等于永久 `nooffset`"。本轮修复。
+
+#### 13.106.1 目标值与修复后结果（200 行 Poisson + exposure）
+
+| 量 | 修复前 | **修复后** | Stata 默认 | Stata `nooffset` |
+|---|---|---|---|---|
+| `xb` 均值 | 0.27522901 | **0.39525236** | 0.3952524 | 0.27522905 |
+| `n` 均值 | 1.48898447 | **1.78000000** | 1.7800001 | 1.4889845 |
+
+**四项全部吻合。** 修复前本包的默认正是 Stata 的 `nooffset` 列。
+
+#### 13.106.2 三处修改
+
+**① 估计器必须保存 offset 数值。**
+`discrete.py` 的 `_DiscreteBase.fit` 无权重路径在返回前挂上：
+
+```python
+_shift_parts = []          # offset 直接进入，exposure 取对数
+result.offset_values = ...
+```
+
+用**私有属性**而非 `e()` 宏——Stata 只发布名字（`"ln(expo)"`），不发布数组。
+
+**② `predict` 的线性指数统一走一个 helper。**
+新增 `_linear_index(result, exog, params, nooffset=)`，`xb`/`n` 等路径全部调用它。
+原来 `xb` 与 `n` 各自写 `exog @ params`，**只改一处会让两者不一致**。
+
+**③ 子类覆盖也要接受 `nooffset`。**
+`_CountBase`/`_ZeroInflatedBase`/`_TruncatedBase` 各有一个 `_predict_kind` 覆盖，
+统一加 `nooffset` 关键字并调用 `_predict_shift`。
+
+#### 13.106.3 一次找错文件的教训
+
+我最初在 `counts.py` 的 `_predict_kind` 上改，但那是 `zip`/`zinb`/`ztp` 的基类。
+`Poisson` 继承的是 `discrete.py` 的 `_DiscreteBase`，**完全不走那条路径**。
+
+发现方式：`Poisson.__mro__` 里没有 `_CountBase`。**一行 `__mro__` 就能确认改的是不是对的类。**
+
+#### 13.106.4 越界预测被拒绝
+
+预测新行时若 offset 数组长度不匹配，抛 `ConsistencyError` 而非静默丢弃：
+Stata 要求 out-of-sample 预测必须提供 offset。
+
+#### 13.106.5 测试
+
+`tests/test_predict_nooffset.py`（**9 项**）：默认含 offset（`xb`/`n` 各一）、
+`nooffset` 与 Stata、**`offset_values` 确实挂在结果上**、
+`offset(log(x))` 与 `exposure(x)` 一致、**无 offset 时属性缺席**（而不是零数组）、
+越界预测被拒、差值即位移本身。
+
+最后一条我第一版写成"比值等于 `exp(mean(log(expo)))`"，实测比值 1.4361 而该式给出 1.1275，
+**差了 27%**——比值是两个均值之比，不等于单一因子的均值。改为断言**差值**后正确。
+
+回归：`predict`/`offset`/`count` → **430 passed**；`check_naming.py` → 0 finding。
+
+#### 13.106.6 三条教训
+
+1. **一处改错文件会白费一整轮。** `counts.py` 与 `discrete.py` 都有计数模型的预测逻辑，
+   `Poisson.__mro__` 的**一行输出**就能避免这个错误。
+2. **同一个量的多条计算路径必须收敛到一处。** `xb` 与 `n` 各自写 `exog @ params`，
+   只改一处会让两者给出不一致的答案。提取 `_linear_index` 后无此风险。
+3. **"比值等于某个因子"是一个容易错的假设。** 两个均值之比不等于因子的均值；
+   记录位移时应当用**差值**。

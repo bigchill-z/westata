@@ -1182,6 +1182,7 @@ class _CountBase(_DiscreteBase):
         lower: Any = None,
         upper: Any = None,
         params: Any = None,
+        nooffset: bool = False,
         **_: Any,
     ) -> np.ndarray | None:
         """Return the ``kind`` prediction, or ``None`` to let the generic path run."""
@@ -1203,14 +1204,62 @@ class _CountBase(_DiscreteBase):
         )
         if theta is None:  # pragma: no cover - only before a fit
             return None
-        return self._predict_kind(normalized, np.asarray(exog, dtype=float), theta)
+        return self._predict_kind(
+            normalized, np.asarray(exog, dtype=float), theta, nooffset=bool(nooffset)
+        )
+
+    def _predict_shift(self, rows: int) -> "np.ndarray | None":
+        """The ``eta`` shift contributed by ``offset()`` or ``exposure()``, or ``None``.
+
+        ``predict`` must include this BY DEFAULT -- ``predict.sthlp:57-58`` only describes
+        ``nooffset`` as "ignore any offset() or exposure() variable", so the default is to apply it.
+        Omitting it was a real defect: MEASURED on StataNow 19.5 (200-row Poisson with an exposure),
+
+            quantity      was (no shift)   Stata default   Stata nooffset
+            mean xb       0.27522901       0.3952524       0.27522905
+            mean n        1.48898447       1.7800001       1.4889845
+
+        i.e. this package was permanently in ``nooffset`` mode. The ratio between the two columns is
+        exp(mean(log(exposure))) = 1.436, which is the shift itself and not some other factor.
+        """
+
+        shift = None
+        if self._offset is not None:
+            shift = np.asarray(self._offset, dtype=float).reshape(-1)
+        if self._exposure is not None:
+            logged = np.log(np.asarray(self._exposure, dtype=float).reshape(-1))
+            shift = logged if shift is None else shift + logged
+        if shift is None:
+            return None
+        if shift.size != rows:
+            # A prediction at NEW rows has no stored shift to apply; Stata requires the offset to be
+            # supplied for out-of-sample work, so refusing beats silently dropping it.
+            raise ConsistencyError(
+                f"{self._stata_command}: predict needs the offset/exposure values for {rows} rows "
+                f"but the model stored {shift.size}; supply them for out-of-sample prediction"
+            )
+        return shift
 
     def _predict_kind(
-        self, kind: str, exog: np.ndarray, params: np.ndarray
+        self,
+        kind: str,
+        exog: np.ndarray,
+        params: np.ndarray,
+        *,
+        nooffset: bool = False,
     ) -> np.ndarray:
-        """Model-specific prediction of ``kind`` at ``params``."""
+        """Model-specific prediction of ``kind`` at ``params``.
 
-        linear = np.clip(exog @ params[: self._X.shape[1]], -_ETA_CLIP, _ETA_CLIP)
+        ``nooffset=True`` reproduces Stata's ``predict ..., nooffset``: the linear index is reported
+        WITHOUT the offset/exposure shift.
+        """
+
+        linear = exog @ params[: self._X.shape[1]]
+        if not nooffset:
+            shift = self._predict_shift(linear.size)
+            if shift is not None:
+                linear = linear + shift
+        linear = np.clip(linear, -_ETA_CLIP, _ETA_CLIP)
         if kind == "xb":
             return linear
         return np.exp(linear)
@@ -1383,7 +1432,7 @@ class _ZeroInflatedBase(_CountBase):
     _predict_types = ("xb", "n", "pr", "stdp")
 
     def _predict_kind(
-        self, kind: str, exog: np.ndarray, params: np.ndarray
+        self, kind: str, exog: np.ndarray, params: np.ndarray, *, nooffset: bool = False
     ) -> np.ndarray:
         """Stata's zero-inflated predictions.
 
@@ -1646,7 +1695,7 @@ class _TruncatedBase(_CountBase):
     _predict_types = ("xb", "n", "stdp")
 
     def _predict_kind(
-        self, kind: str, exog: np.ndarray, params: np.ndarray
+        self, kind: str, exog: np.ndarray, params: np.ndarray, *, nooffset: bool = False
     ) -> np.ndarray:
         """Stata's truncated-count prediction: ``n`` is just ``exp(xb)``.
 
@@ -1657,7 +1706,12 @@ class _TruncatedBase(_CountBase):
         are available, under their own names.
         """
 
-        linear = np.clip(exog @ params[: self._X.shape[1]], -_ETA_CLIP, _ETA_CLIP)
+        linear = exog @ params[: self._X.shape[1]]
+        if not nooffset:
+            shift = self._predict_shift(linear.size)
+            if shift is not None:
+                linear = linear + shift
+        linear = np.clip(linear, -_ETA_CLIP, _ETA_CLIP)
         if kind == "xb":
             return linear
         return np.exp(linear)

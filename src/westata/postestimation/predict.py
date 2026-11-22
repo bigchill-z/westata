@@ -376,6 +376,7 @@ def _dispatch_prediction(
     *,
     lower: float | None,
     upper: float | None,
+    nooffset: bool = False,
 ) -> np.ndarray | None:
     """Hand one prediction to the model's own ``_predict_dispatch``.
 
@@ -402,6 +403,7 @@ def _dispatch_prediction(
         "exog": exog,
         "lower": lower,
         "upper": upper,
+        "nooffset": nooffset,
     }
     if signature is None:
         value = dispatch(kind, exog)
@@ -1750,6 +1752,39 @@ def _unsupported_reason(model_name: str, kind: str, allowed: Any) -> str:
     return f"predict: {model_name!r} supports {allowed}; got {kind!r}"
 
 
+def _linear_index(
+    result: Any,
+    exog: np.ndarray,
+    params: np.ndarray,
+    *,
+    nooffset: bool = False,
+) -> np.ndarray:
+    """``exog @ beta`` plus the offset/exposure shift, unless ``nooffset`` was requested.
+
+    ``predict.sthlp:57-58`` describes ``nooffset`` as "ignore any offset() or exposure() variable", so
+    the DEFAULT applies the shift. Leaving it out made every count model's default prediction equal to
+    ``nooffset``: MEASURED on StataNow 19.5 (200-row Poisson with an exposure) the mean ``xb`` was
+    0.27522901 where Stata reports 0.3952524, and 0.27522905 in Stata's own ``nooffset`` column.
+
+    ONE helper rather than three copies: ``xb``, ``n`` and the mean-based paths all rebuild the same
+    index, and a branch that forgot the shift would look plausible while being wrong by a constant.
+    """
+
+    linear = exog @ params[: exog.shape[1]]
+    if nooffset:
+        return linear
+    shift = getattr(result, "offset_values", None)
+    if shift is None:
+        return linear
+    shift = np.asarray(shift, dtype=float).reshape(-1)
+    if shift.size != linear.size:
+        raise ConsistencyError(
+            f"predict: the offset/exposure shift has {shift.size} values but the design has "
+            f"{linear.size} rows; Stata requires the offset for out-of-sample work"
+        )
+    return linear + shift
+
+
 def predict(
     result: Any,
     exog: np.ndarray,
@@ -1759,6 +1794,7 @@ def predict(
     upper: float | None = None,
     outcome: int | None = None,
     n: int | float | None = None,
+    nooffset: bool = False,
 ) -> np.ndarray:
     """Return a prediction of the requested ``kind`` for ``exog``.
 
@@ -1834,6 +1870,7 @@ def predict(
             exog,
             lower=lower,
             upper=upper,
+            nooffset=nooffset,
         )
         if delegated is not None:
             return delegated
@@ -1897,7 +1934,7 @@ def predict(
         return _predict_diagnostic(result, exog, normalized)
 
     if normalized in ("xb", "fitted"):
-        return exog @ params[: exog.shape[1]]
+        return _linear_index(result, exog, params, nooffset=nooffset)
 
     if normalized == "residuals":
         return np.asarray(result.resid, dtype=float).reshape(-1)
@@ -1964,7 +2001,7 @@ def predict(
                 "likelihood. Available here: "
                 + ", ".join(SUPPORTED_TYPES.get(model_name, ()))
             )
-        mean = np.exp(exog @ params[: exog.shape[1]])
+        mean = np.exp(_linear_index(result, exog, params, nooffset=nooffset))
         observed = np.asarray(result.resid, dtype=float).reshape(-1) + np.asarray(
             result.fittedvalues, dtype=float
         ).reshape(-1)
@@ -2016,7 +2053,7 @@ def predict(
         # exposure in the model -- which is the only case this package fits -- that is
         # exactly ``n``, so ``ir`` is an alias rather than a second formula.
         if normalized in ("n", "ir"):
-            return np.exp(exog @ params[: exog.shape[1]])
+            return np.exp(_linear_index(result, exog, params, nooffset=nooffset))
 
         # ``pr(n)`` -- the probability mass at a count, NOT the count mean.
         # ONLY the count families reach here: for ``logit``/``probit``/``ologit`` the
@@ -2042,7 +2079,7 @@ def predict(
                     "Pass n=<integer> for a point mass, or lower=/upper= for an "
                     "interval."
                 )
-            mean = np.exp(exog @ params[: exog.shape[1]])
+            mean = np.exp(_linear_index(result, exog, params, nooffset=nooffset))
             from scipy import stats as _dist
 
             if model_name == "poisson":

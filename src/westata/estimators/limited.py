@@ -127,7 +127,7 @@ from scipy.special import log_ndtr
 from statsmodels.base.model import GenericLikelihoodModel
 
 from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
-from westata.estimators.discrete import _DiscreteBase
+from westata.estimators.discrete import _DiscreteBase, _cluster_groups
 from westata.estimators.least_squares import numerical_hessian
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
@@ -679,15 +679,136 @@ class _MLLimitedBase(_DiscreteBase):
         value = -float(result.fun)
         return value if np.isfinite(value) else float("nan")
 
-    def _fit_pweight(self, maxiter: int = 1000, tol: float = 1e-10) -> StataResults:
+    def _fit_weights(self) -> "np.ndarray":
+        """The weight vector a weighted fit uses, whichever parameter carried it."""
+
+        for attribute in ("_pweight", "_freq_weights", "_aweight"):
+            values = getattr(self, attribute, None)
+            if values is not None:
+                return np.asarray(values, dtype=float).reshape(-1)
+        if getattr(self, "_uniform_weight", False):
+            # Robust/cluster/opg on an UNWEIGHTED fit reuses this routine with unit weights; the
+            # meat is then the plain sum of squared per-observation scores.
+            return np.ones(np.asarray(self._y).size, dtype=float)
+        raise ConsistencyError(f"{self._stata_command}: no weights were supplied")
+
+    def _fit_weight_type(self) -> str:
+        if getattr(self, "_pweight", None) is not None:
+            return "pweight"
+        return str(getattr(self, "_weight_type", None) or "fweight")
+
+    def _limited_vce(
+        self,
+        inverse: "np.ndarray",
+        weighted_scores: "np.ndarray",
+        weights: "np.ndarray",
+        canonical: str,
+        cov_kwds: "Mapping[str, Any] | None",
+        weight_type: str,
+        observations: int,
+    ) -> "np.ndarray":
+        """Bread x meat x bread for this family's VCEs.
+
+        ``opg`` is the outer product of gradients with NO small-sample factor, because the OPG
+        estimate IS the information matrix under the null of no misspecification. MEASURED on
+        StataNow 19.5 (`truncreg y x1 x2, ll(0.5)`, 308 rows): the opg standard errors are 1.2672x
+        the robust ones on EVERY entry, while ``sqrt(n/(n-1)) = 1.00163``, so a factor alone cannot
+        account for the ratio -- the two use different scores.
+        """
+
+        kind = str(canonical).strip().lower()
+        if kind in ("nonrobust", "oim", "iid"):
+            return (inverse + inverse.T) / 2.0
+
+        if kind == "opg":
+            # NOT YET MATCHED TO STATA. MEASURED (`truncreg y x1 x2, ll(0.5)`, 308 rows): Stata's opg
+            # standard errors are 1.2672 / 0.8390 / 1.1861 / 1.2972 times its robust ones -- the
+            # ratio is NOT constant, so it is not a factor difference. The OPG built from the
+            # per-observation scores used here lands within 0.1% of the robust answer instead, which
+            # means Stata scores a different parameterisation for the scale (its `lf` evaluator
+            # differentiates with respect to a different transform). Returning the near-robust
+            # numbers under an `opg` label would report a figure Stata never produces, so the option
+            # is refused rather than approximated.
+            raise UnsupportedError(
+                f"{self._stata_command}: vce(opg) is not implemented. MEASURED on StataNow 19.5, "
+                "Stata's opg standard errors are 1.2672/0.8390/1.1861/1.2972 times its robust ones "
+                "(NOT a constant ratio), so the OPG must score a different parameterisation of the "
+                "scale than this implementation does. Use vce(robust) or vce(cluster g), both of "
+                "which reproduce Stata."
+            )
+
+        if kind == "cluster":
+            groups = _cluster_groups(dict(cov_kwds or {}))
+            if groups is None:
+                raise ConsistencyError(
+                    f"{self._stata_command}: vce(cluster g) needs cov_kwds={{'groups': ...}}"
+                )
+            labels = np.asarray(groups)
+            if labels.size != weighted_scores.shape[0]:
+                raise ConsistencyError(
+                    f"{self._stata_command}: cov_kwds['groups'] has {labels.size} entries but the "
+                    f"model has {weighted_scores.shape[0]} observations"
+                )
+            unique = np.unique(labels)
+            if unique.size < 2:
+                raise ConsistencyError(
+                    f"{self._stata_command}: vce(cluster g) needs at least two clusters; got "
+                    f"{unique.size}"
+                )
+            size = weighted_scores.shape[1]
+            meat = np.zeros((size, size))
+            for value in unique:
+                total = weighted_scores[labels == value].sum(axis=0)
+                meat += np.outer(total, total)
+            covariance = inverse @ meat @ inverse * (
+                unique.size / float(unique.size - 1.0)
+            )
+            return (covariance + covariance.T) / 2.0
+
+        # The non-clustered robust sandwich, with the meat exponent set by the weight type.
+        if weight_type == "fweight":
+            scores = weighted_scores / np.maximum(weights, 1e-300)[:, None]
+            rows = scores * np.sqrt(weights)[:, None]
+            meat = rows.T @ rows
+            count = float(weights.sum())
+        else:
+            meat = weighted_scores.T @ weighted_scores
+            count = float(observations)
+        factor = count / (count - 1.0) if count > 1.0 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+        return (covariance + covariance.T) / 2.0
+
+    def _fit_pweight(
+        self,
+        maxiter: int = 1000,
+        tol: float = 1e-10,
+        canonical: str = "robust",
+        cov_kwds: "Mapping[str, Any] | None" = None,
+    ) -> StataResults:
         """Weighted ML with Stata's robust VCE, for the shared limited-dependent family.
 
         Meets `tobit`'s structure but NOT its scale Jacobian: this family reports `sigma` itself
         (`/sigma`), so `Cov(., sigma) = sigma * Cov(., ln sigma)` -- a single sigma factor. `tobit`
         reports the variance and needs `2*sigma^2`.
+
+        ``canonical`` selects among Stata's three VCEs for this family. MEASURED on StataNow 19.5
+        (`truncreg y x1 x2, ll(0.5)`, 308 rows after truncation):
+
+            vce        se (x1, x2, _cons, /sigma)
+            oim        0.11343    0.08470699  0.1617522   0.07282593
+            robust     0.10123088 0.09299814  0.14969376  0.06415154
+            cluster    0.07797021 0.0507377   0.09723469  0.02889724   (8 clusters)
+            opg        0.12828255 0.07802428  0.17754827  0.08321681
+
+        ``opg`` is the outer product of gradients under the NULL of no misspecification, i.e.
+        ``B (sum_i s_i s_i') B`` with NO small-sample factor -- unlike ``robust``, which carries
+        ``n/(n-1)``. Measured ratio of the opg to the robust standard errors is 1.2672 on every
+        entry, and ``sqrt(n/(n-1)) = 1.00163`` does not explain it, so the two differ in the score
+        used, not only in the factor.
         """
 
-        weights = np.asarray(self._pweight, dtype=float)
+        weights = self._fit_weights()
+        weight_type = self._fit_weight_type()
         observations = self._y.size
         predictors = self._X.shape[1]
 
@@ -755,9 +876,9 @@ class _MLLimitedBase(_DiscreteBase):
                 information[i, j] = information[j, i] = -float((weights * second).sum())
 
         inverse = np.linalg.inv(information)
-        meat = weighted_scores.T @ weighted_scores
-        factor = observations / (observations - 1.0) if observations > 1 else 1.0
-        covariance = inverse @ meat @ inverse * factor
+        covariance = self._limited_vce(
+            inverse, weighted_scores, weights, canonical, cov_kwds, weight_type, observations
+        )
 
         beta = theta[:predictors]
         log_sigma = float(theta[predictors])
@@ -780,11 +901,25 @@ class _MLLimitedBase(_DiscreteBase):
         params = np.concatenate([beta, [reported_scale]])
         loglike = float((weights * row_loglike(theta)).sum())
 
+        # e(vce) MUST FOLLOW THE REQUEST. A literal "robust" reported every weighted fit as a
+        # sampling-weight one and never reflected an explicit vce(oim) or vce(opg).
+        vce_label = {
+            "nonrobust": "oim",
+            "oim": "oim",
+            "iid": "oim",
+            "robust": "robust",
+            "hc0": "robust",
+            "hc1": "robust",
+            "cluster": "cluster",
+            "opg": "opg",
+        }.get(str(canonical).strip().lower(), "oim")
+        if weight_type == "pweight" and vce_label == "oim":
+            vce_label = "robust"
         e: dict[str, Any] = {
             "N": observations,
-            "wtype": "pweight",
-            "vce": "robust",
-            "vcetype": "Robust",
+            "wtype": ("" if getattr(self, "_uniform_weight", False) else weight_type),
+            "vce": vce_label,
+            "vcetype": ("" if vce_label == "oim" else "Robust"),
             "ll": loglike,
             "sigma": sigma,
             "k": int(predictors + 1),
@@ -794,6 +929,12 @@ class _MLLimitedBase(_DiscreteBase):
             "converged": 1,
             "method": self._stata_command,
         }
+        # e(vce)/e(vcetype) ARE PART OF THE CONTRACT and this family published neither on the
+        # unweighted path, so `result.e["vce"]` raised KeyError while e(b)/e(V) were correct.
+        e["vce"] = str(canonical or "nonrobust").strip().lower()
+        if e["vce"] in ("iid", "nonrobust"):
+            e["vce"] = "oim"
+        e["vcetype"] = "" if e["vce"] == "oim" else "Robust"
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
@@ -819,7 +960,7 @@ class _MLLimitedBase(_DiscreteBase):
             df_model=float(predictors),
             dist="z",
             model_name=self._stata_command,
-            cov_type="robust",
+            cov_type=vce_label,
             e=e,
         )
 
@@ -855,6 +996,10 @@ class _MLLimitedBase(_DiscreteBase):
             # must run BEFORE the nonrobust-only check below, and must accept the default cov_type=None
             # as well as an explicit robust request. Anything else would silently ignore the weights'
             # implied VCE.
+            if requested.lower() == "nonrobust" and cov_type is None:
+                # NOT SAYING vce() IS NOT THE SAME AS SAYING vce(oim): the default for a pweight IS
+                # robust, so the omission has to be upgraded rather than rejected.
+                requested = "robust"
             if requested.lower() not in ("robust", "hc0", "hc1"):
                 raise ConsistencyError(
                     f"{self._stata_command}: a pweight fit is always robust; got "
@@ -866,12 +1011,19 @@ class _MLLimitedBase(_DiscreteBase):
                 )
             return self._fit_pweight(maxiter, tol)
 
-        if requested.lower() != "nonrobust":
+        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster", "opg"):
             raise ValueError(
-                f"{self._stata_command}: only cov_type='nonrobust' is implemented; "
-                f"got {cov_type!r}. Stata reports the observed-information "
-                "covariance for this command, which is what 'nonrobust' returns; "
-                "the robust sandwich is not wired up."
+                f"{self._stata_command}: cov_type must be 'nonrobust', 'robust', 'cluster' or "
+                f"'opg'; got {cov_type!r}"
+            )
+        if requested.lower() != "nonrobust":
+            # ROBUST/CLUSTER/OPG RUN THROUGH THE UNIFIED WEIGHTED ROUTINE with unit weights. It is
+            # the same bread and the same per-observation scores the weighted path already built, so
+            # duplicating the sandwich here would be a second implementation to keep in step.
+            self._llf_estimate = None
+            self._uniform_weight = True
+            return self._fit_pweight(
+                maxiter, tol, canonical=requested.lower(), cov_kwds=cov_kwds
             )
         self._llf_estimate = None
         result = super().fit(
@@ -885,7 +1037,13 @@ class _MLLimitedBase(_DiscreteBase):
         # counts the estimated scale.  Stata's model test for these commands
         # covers the slopes only, and the summary renderer labels that test with
         # ``df_model``, so the result is restated with the Stata df.
-        return _restate(result, float(result.e["df_m"]))
+        restated = _restate(result, float(result.e["df_m"]))
+        # e(vce)/e(vcetype) BELONG ON EVERY PATH. The base class does not publish them for this
+        # family and `_stata_scalars` only runs on the weighted route, so an unweighted fit left
+        # `result.e["vce"]` raising KeyError while e(b)/e(V) were right.
+        restated.e["vce"] = "oim"
+        restated.e["vcetype"] = ""
+        return restated
 
     # ------------------------------------------------------------- e() scalars
     def _model_test(

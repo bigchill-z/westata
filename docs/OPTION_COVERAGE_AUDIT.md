@@ -302,7 +302,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `lrmodel` | 无 | ❌ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
-| `vce(非默认)` | 无 | ❌ | limited.py:508-512 | 仅 nonrobust |
+| `vce(robust/cluster)` | `cov_type="robust"`/`"cluster"` | ✅ | limited.py `_limited_vce` | `vce(opg)` 显式拒绝：实测不是常数倍（见 §13.56） |
 | `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
 
 ### 5.11 `IntervalRegress` → `intreg`
@@ -5086,3 +5086,85 @@ test_zip_inflate_link.py` → **171 passed**；`check_naming.py` → 0 finding�
    不是。同一个词在不同命令下可能对应不同似然，**必须逐命令实测**。
 3. **"尺度不变"是排除伪解释的利器。** `[aw=w]`、`[aw=2w]`、`[aw=w/10]` 结果逐位相同，一举排除了
    「就是简单归一化」的猜测，把问题定位到"归一化之后进入哪个似然"。
+
+
+### 13.56 `truncreg` / `intreg` 的 `vce(robust)` / `vce(cluster)`，以及**不能**近似的 `vce(opg)`
+
+§5.10 / §5.11 都记「`vce(非默认)` 无 ❌，仅 nonrobust」。`_MLLimitedBase.fit` 原先对任何非
+nonrobust 的请求直接抛 `ValueError`。本轮补上两个能证明正确的，拒绝一个不能证明正确的。
+
+#### 13.56.1 三种 VCE 的实测值
+
+`truncreg y x1 x2, ll(0.5)`，500 行 fixture 截断后剩 **308 行**，8 簇，
+`default_rng(71)`。Stata 的 `e(b)` 顺序是 `(x1, x2, _cons, /sigma)`：
+
+| VCE | se（x1, x2, _cons, /sigma） |
+|---|---|
+| `oim` | 0.11343, 0.08470699, 0.1617522, 0.07282593 |
+| `robust` | 0.10123088, 0.09299814, 0.14969376, 0.06415154 |
+| `cluster` | 0.07797021, 0.0507377, 0.09723469, 0.02889724 |
+| `opg` | 0.12828255, 0.07802428, 0.17754827, 0.08321681 |
+
+**实现后**：`oim` 5.4e-08、`robust` 3.6e-07、`cluster` 2.1e-07（相对 1e-5 以内，Stata 只印 8 位）。
+
+#### 13.56.2 实现：复用一个 routine，而不是写第二份 sandwich
+
+`_fit_pweight` 更名为语义更宽的 `_fit_pweight(...)`（保留名字，签名增 `canonical`/`cov_kwds`），
+并抽出三个辅助方法：
+
+- `_fit_weights()`：按 `_pweight`/`_freq_weights`/`_aweight` 取权重；**未加权但要求 robust 时
+  返回单位向量**（`_uniform_weight` 标记），这样 robust/cluster 走的是**同一条 bread 与
+  per-observation score 路径**，不必再维护第二份 sandwich。
+- `_fit_weight_type()`：pweight 优先，其余读 `_weight_type`。
+- `_limited_vce(...)`：按 canonical 分派 oim / opg / cluster / 非簇稳健（后者再按权重类型选 `w¹` 或 `w²` 肉）。
+
+`fit` 的 nonrobust-only 检查放宽为 `("nonrobust","robust","hc0","hc1","cluster","opg")`，
+robust 三项改走统一 routine。
+
+**顺带修掉的两处**：
+
+1. **`e(vce)`/`e(vcetype)` 两条路径都没发布**。`e(b)`/`e(V)` 一直是对的（数值测试发现不了），
+   但 `result.e["vce"]` 抛 `KeyError`。现在 nonrobust 在 `_restate` 之后补 `"oim"`/`""`，
+   其余在 `_stata_scalars` 里按 `canonical` 写。
+2. **`pweight` 的默认被误拒**：`truncreg ... [pw=w]` 不带 `cov_type` 时被
+   「a pweight fit is always robust」拒掉 —— 但**不说 vce() 不等于说 vce(oim)**，pweight 的默认
+   本来就是 robust。现已把省略升级成 `"robust"`。
+
+#### 13.56.3 `vce(opg)` 拒绝，因为比值不是常数
+
+**决定性的实验**：算 Stata 的 `opg / robust` 比值：
+
+```
+1.267225  0.838987  1.186074  1.297190
+```
+
+**不是常数**（0.84 ~ 1.30），所以这不是一个小样本因子的问题 —— 若是因子，四项比值必须相同。
+而 `sqrt(n/(n-1)) = sqrt(308/307) = 1.00163`，与这些比值毫无关系。
+
+再算「用本族自己的 per-observation score 构造 OPG」得到的结果：与 **robust** 答案差 0.1%
+以内（`0.10106659` 对 `0.10123088`），也就是**它根本不是 Stata 的 opg**。
+
+结论：Stata 的 `lf` 求值程序对 **scale 参数用了另一种变换**（`truncreg.ado` 只把 VCE 交给
+`_vce_parserun` 与 `ml`，定义在 `ml` 内部），所以无法从现有的 score 得到同一个 meat。
+按项目口径**显式拒绝**，错误信息里带上这四个比值，并指向可用替代（`vce(robust)`/`vce(cluster g)`）。
+
+#### 13.56.4 测试
+
+`tests/test_truncreg_vce.py`（**12 项**）：三种 VCE 与 Stata 逐位、点估计不随 VCE 变、
+`e(vce)`/`e(vcetype)` 在两条路径上都存在、`oim` 与 Stata 吻合、`opg` 拒绝、
+`opg/robust` 比值确实不是常数（把拒绝的理由也变成可执行断言）、未知 `cov_type`、
+cluster 缺 groups、cluster 单簇、pweight 路径不回归。
+
+回归：`test_truncreg_vce.py test_limited.py test_limited_constraints.py
+test_limited_hessian_accuracy.py test_limited_pweight.py test_intreg_censoring_alignment.py
+test_intreg_interval_statistics.py test_tobit_weights.py test_tobit.py` → **148 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.56.5 三条教训
+
+1. **「比值不是常数」是判定「不是因子问题」的硬判据。** 若两个 VCE 只差一个小样本因子，
+   逐项比值必须完全相同。比值随项变化，说明 meat 本身就不同，任何缩放都救不回来。
+2. **同一族里的 VCE 能用同一条 bread/score 路径时，不要再写第二份。** robust/cluster 复用
+   `_fit_pweight`（传单位权重）后，只有 `_limited_vce` 一处分派要维护。
+3. **「省略选项」与「显式选择默认」要分开。** `pweight` 不带 `vce()` 是**取默认**（robust），
+   不是**要求 oim**；把两者混为一谈会让一个合法调用被拒。

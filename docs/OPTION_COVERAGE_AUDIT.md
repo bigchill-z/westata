@@ -967,7 +967,10 @@
 | `continuous` | `factor_vars`（同一件事，命名不同） | ✅ | margins.py:841-844 | 见 §13.53：实测该选项只在「模型里仍是未展开的因子变量」时才改变结果，而本包的 `factor_vars` 正是那个开关 |
 | `at(atspec)` | `at` | ✅ | margins.py:1163-1193 | 序列笛卡尔积展开 |
 | `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
-| `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100；`asbalanced`/`subpop()`/`within()` 仍缺 |
+| `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100 |
+| `subpop()` | `subpop=` | ✅ | margins.py `_subpop_mask` | 逐位吻合；**是子总体边际的唯一途径**（Stata 拒绝 `if`）；见 §13.102 |
+| `asbalanced` | 无 | ❌ | sthlp:88 | 机制未查明（等权假设方向相反），见 §13.101 |
+| `within()` | 无 | ❌ | sthlp:98 | 嵌套设计 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |

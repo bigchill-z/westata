@@ -8493,3 +8493,54 @@ r(111);
    用 `model_data.columns` 判断会放过非协变量。
 3. **因子在设计矩阵里是展开形式。** 协变量检查必须同时接受 `grp`、`grp[...]`、`C(grp)` 三种写法，
    只写前两种会让所有因子用例失败。
+
+
+### 13.105 `predict` 忽略 offset：一处与 Stata 默认**相反**的行为
+
+审计 §9.2 记 `predict` 的 `nooffset` 为 `❌`。查证时发现更严重的问题：
+**本包的 `predict` 根本不包含 offset**，等于把 `nooffset` 永久打开。
+
+#### 13.105.1 实测（StataNow 19.5，200 行，`poisson y x, exposure(expo)`）
+
+| 量 | 本包 | Stata 默认 | Stata `nooffset` |
+|---|---|---|---|
+| `xb` 均值 | **0.27522901** | 0.3952524 | 0.27522905 |
+| `n` 均值 | **1.48898447** | 1.7800001 | 1.4889845 |
+
+**本包的默认 = Stata 的 `nooffset`。** 而 `predict.sthlp:57-58` 把 `nooffset` 描述为
+"忽略 offset 或 exposure 变量"，可见 Stata 的**默认是包含**的。
+
+比值验证：`0.3952524 / 0.27522905 = 1.436`，而 `exp(mean(ln(expo))) = 1.436` ——
+差值正是 offset 的贡献，不是别的因子。
+
+#### 13.105.2 为什么没能在本轮修
+
+修它需要**在拟合时把 offset 数值存到结果对象**上。目前结果对象只带 `e(offset)`（一个字符串），
+而 offset 数值是估计器的私有属性 `self._offset`。
+
+这牵动 `counts.py`、`discrete.py` 等多个估计器，超出本轮剩余时间。**未做任何代码变更。**
+
+#### 13.105.3 顺带发现的第二个缺口
+
+`xtpoisson`（上一轮刚加了 `exposure`/`offset`）**没有注册任何 predict 类型**：
+
+```
+UnsupportedError: predict: no prediction types registered for 'xtpoisson, re'
+```
+
+即该命令的 `predict` 完全不可用。
+
+#### 13.105.4 下一轮的做法
+
+修法与 `subpop`/`within` 同构 —— **入口处一行**：
+`predict` 读 `result.offset_values`，不传 `nooffset` 时加到线性指数上，传了就不加。
+前提是先把该数组存下来。
+
+#### 13.105.5 三条教训
+
+1. **"选项缺失"可能掩盖"默认行为错了"。** `nooffset` 未实现，但真正的问题是默认等于
+   `nooffset`。**先验证默认是否正确，再补选项。**
+2. **一个选项名可以暴露默认方向。** `nooffset` 这个命名本身说明默认**带** offset ——
+   不需要读文档就能推断。
+3. **结果对象缺数据会让下游功能整片不可用。** `e(offset)` 只有名字没有数值，
+   `predict` 就无从重建。**"记录了什么"决定了"下游能做什么"。**

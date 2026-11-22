@@ -3485,3 +3485,57 @@ Stata **不是**简单地在平衡设计上对导数取平均。当前实现对
 
 **在你答复前维持 B**：`asbalanced` 保持"预测值可用、`dydx` 拒绝"的状态，
 下一轮转向 `within()` 或其他审计块。
+
+
+## 【之二十九】2026-11-23 `predict` 忽略 offset / `nooffset` / `xtpoisson` 的 predict 类型
+
+**状态：待决策。确认了两处真实缺陷，本轮未修改代码。**
+
+### 缺陷一：`predict` **不包含** offset，与 Stata 默认相反
+
+实测（StataNow 19.5，200 行，`poisson y x, exposure(expo)`）：
+
+| 量 | 本包 | Stata 默认 | Stata `nooffset` |
+|---|---|---|---|
+| `xb` 均值 | **0.27522901** | 0.3952524 | 0.27522905 |
+| `n` 均值 | **1.48898447** | 1.7800001 | 1.4889845 |
+
+**本包的默认结果等于 Stata 的 `nooffset`，而不是 Stata 的默认。**
+
+Stata 的默认是**包含** offset/exposure 的（`predict.sthlp:57-58` 只把 `nooffset` 描述为"忽略"）。
+本包等于把这个选项**永久打开**了。
+
+比值验证：`0.3952524 / 0.27522905 = 1.436 ≈ exp(mean(ln(expo)))`，正是 offset 的贡献。
+
+### 缺陷二：`xtpoisson` 没有注册任何 `predict` 类型
+
+```
+UnsupportedError: predict: no prediction types registered for 'xtpoisson, re';
+known models: [...]
+```
+
+上一轮给 `xtpoisson` 加了 `exposure`/`offset`，但 `predict` 完全不可用。
+
+### 为什么本轮没改
+
+修正缺陷一需要在**拟合时把 offset 数值保存到结果对象**上（目前只保存 `e(offset)` 字符串）。
+`counts.py` 里 offset 数值是 `self._offset`（模型私有），结果对象没有携带它。
+这牵动 `counts.py`、`discrete.py` 等多个估计器，超出本轮剩余时间。
+
+修法和 `subpop`/`within` 一样应是"入口处一行"：`predict` 读 `result.offset_values`，
+不传 `nooffset` 时加到线性指数上。前提是先把这个数组存下来。
+
+### 下一轮的候选
+
+**A. 先存 offset 数组**（推荐）
+在结果对象上设 `offset_values`，然后 `predict` 默认加、`nooffset=True` 时不加。
+两个缺陷里缺陷一影响面更大（所有含 offset 的模型）。
+
+**B. 先给 `xtpoisson` 注册 predict 类型**
+范围小，但 `predict` 一旦可用就会暴露缺陷一。
+
+### 需要你拍板
+
+选 **A** / **B**？
+
+**在你答复前维持现状**：本轮无代码变更，287 项 predict 测试复核通过。

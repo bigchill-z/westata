@@ -479,7 +479,7 @@
 |---|---|---|---|---|
 | `re`/`fe` | `method="re"/"fe"` | ✅ | panel_nonlinear.py:1669-1670 | |
 | `pa` 子模型 | `method="pa"` | ✅ | panel_nonlinear.py `_fit_gee` | 复用 xtlogit 的估计方程，按族参数化；见 §13.90 |
-| `normal`（正态随机效应） | 无 | ❌ | help:71 | 固定 gamma 共轭 |
+| `normal`（正态随机效应） | `distribution="normal"` | ✅ | panel_nonlinear.py `_fit_random` | 自适应高斯-埃尔米特；`/lnsig2u` 而非 `/lnalpha`；见 §13.91 |
 | `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_resolve_panel_offset` | `fe` 与 `re` **都**生效；见 §13.86 |
 | `constraints()` | 无 | ❌ | | |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
@@ -7533,3 +7533,80 @@ else:
 2. **初值必须与被估的族匹配。** logit 的初值喂给计数数据不会报错，只会让下游矩阵奇异，
    而错误在很远的地方才显形。
 3. **批量替换要排除被替换函数自身。** 否则得到的是无限递归，而不是预期的重构。
+
+
+### 13.91 `xtpoisson, re normal`：高斯随机效应，参数名也不同
+
+审计 §6.4 记 `normal` 为 `❌`（"固定 gamma 共轭"）。实测确认它是**另一个模型**，不是拟合选项。
+
+#### 13.91.1 目标值（StataNow 19.5，真 `sigma_u = 0.5` 的面板，使两种离散参数都在内部）
+
+| 调用 | `e(b)` | `e(ll)` |
+|---|---|---|
+| `xtpoisson cnt x, re normal` | 0.47205882, 0.43038863, **-2.15114416** | -509.0789464 |
+| `xtpoisson cnt x, re` | 0.47014271, 0.48903881, **-2.14731123** | -509.2839222 |
+
+**参数名不同**：`normal` 报告 `/lnsig2u`（随机效应**方差**的对数），gamma 报告 `/lnalpha`。
+
+#### 13.91.2 实现
+
+gamma 是共轭的、有闭式；高斯没有，必须数值积分。复用了 `xttobit` 已有的
+`_adaptive_log_integral_batch`（自适应高斯-埃尔米特，每个面板有自己的中心与尺度）：
+
+```python
+sigma_u = np.exp(0.5 * lnalpha)
+if _distribution == "normal":
+    conditional = ...  # (G, M) 个随机效应抽样 -> 每组的条件对数似然
+    integrals = _adaptive_log_integral_batch(conditional, sigma_u, nodes, weights, G)
+```
+
+组装时按分布切换参数名（`/lnsig2u` vs `/lnalpha`）。
+
+#### 13.91.3 第一次尝试漏了 `-μ`，目标函数无界
+
+我最初写的条件似然是 `y log μ - log y!`，**漏掉了 Poisson 的 `-μ`**。
+
+后果：没有任何项惩罚大的 `μ`，优化器把 `sigma_u` 推向无穷、目标函数"持续改善"：
+
+| | 漏 `-μ` | 正确 |
+|---|---|---|
+| 离散参数 | 23.05 | -2.151 |
+| `e(ll)` | **+353210** | -509.079 |
+
+补上后立刻对上。**面板似然是 `Σ[y log μ - μ - log y!]`，每一项都是承重的。**
+
+#### 13.91.4 结果（内部 fixture）
+
+| | 本包 | Stata |
+|---|---|---|
+| `normal`（x, _cons, disp） | 0.47205882, 0.43038865, -2.15114425 | 0.47205882, 0.43038863, -2.15114416 |
+| `normal` `ll` | -509.07894640215 | -509.0789464 |
+| `gamma`（x, _cons, disp） | 0.47014271, 0.48903884, -2.14731187 | 0.47014271, 0.48903881, -2.14731123 |
+| `gamma` `ll` | -509.28392219631 | -509.2839222 |
+
+**两者都吻合到 8 位有效数字。**
+
+#### 13.91.5 关于裸 fixture 的说明
+
+在无随机效应的纯泊松数据上，两个模型的离散参数都趋近 0（本包 -32.66、Stata -14.21），
+**无法比较** —— 这与此前 `constraints` 那轮是同一类问题（§13.88）：
+**fixture 必须让被测参数可识别**。因此测试改用真 `sigma_u = 0.5` 的面板。
+
+#### 13.91.6 测试
+
+`tests/test_xtpoisson_normal.py`（**11 项**）：`normal` 的系数/离散参数/`ll` 与 Stata、
+**`/lnsig2u` 必须出现**、gamma 仍是 `/lnalpha` 且仍与 Stata 一致、
+两种分布给出不同答案（防止选项被忽略）、**`ll` 不得跑飞**（对"漏 `-μ`"这个 bug 的直接守卫，
+断言量级而非容差）、三种未知分布按名拒绝。
+
+回归：`panel_nonlinear`/`xtpoisson`/`panel_re_robust` → **143 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.91.7 三条教训
+
+1. **换随机效应分布就是换模型，连参数名都会变。** `/lnsig2u` 是方差的对数，`/lnalpha` 是
+   gamma 形状的对数，二者不能混用标签。
+2. **Poisson 对数似然的 `-μ` 是承重项。** 漏掉它不会报错，只会让目标函数在方差方向无界，
+   表现为"优化成功但结果荒谬"（`ll = +353210`）。
+3. **"优化器给出更好的目标值"不等于"模型对"。** 判断依据是量级与符号的合理性
+   （似然必须为负、离散参数不应爆掉），测试要用这种结构性断言，而不是容差。

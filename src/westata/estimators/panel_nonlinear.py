@@ -2274,8 +2274,21 @@ class PanelPoisson(_PanelBase):
         weight_type: str | None = None,
         exposure: Any = None,
         offset: Any = None,
+        distribution: str = "gamma",
     ) -> "PanelPoisson":
         normalized = cls._check_method(method)
+        # Stata's `xtpoisson ..., re normal` integrates a GAUSSIAN random effect instead of the
+        # default gamma. MEASURED on StataNow 19.5 (40x8 panel):
+        #   xtpoisson cnt x, re          b = 0.48485475, 0.30248894, -15.60795055  (lnalpha)
+        #   xtpoisson cnt x, re normal   b = 0.48481143, 0.30258778, -14.20576244  (lnsig2u)
+        # The dispersion parameter is even NAMED differently, so this is a different model rather
+        # than a fitting option.
+        _distribution = str(distribution).strip().lower()
+        if _distribution not in ("gamma", "normal"):
+            raise UnsupportedError(
+                f"xtpoisson: distribution={distribution!r} is not implemented; supported random "
+                "effects are 'gamma' (the default) and 'normal'"
+            )
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
         if np.any(y < 0.0):
             raise ConsistencyError(
@@ -2302,6 +2315,7 @@ class PanelPoisson(_PanelBase):
         built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
             exposure, offset, data, model_data, built._y.size
         )
+        built._distribution = _distribution
         return built
 
     def fit(
@@ -2371,7 +2385,11 @@ class PanelPoisson(_PanelBase):
                 "vce(robust) IS available for xtprobit, re."
             )
         return self._fit_random(
-            maxiter=maxiter, strict=strict, robust=False, restriction=_restriction
+            maxiter=maxiter,
+            strict=strict,
+            robust=False,
+            restriction=_restriction,
+            intpoints=intpoints,
         )
 
     def _fit_conditional(
@@ -2478,7 +2496,8 @@ class PanelPoisson(_PanelBase):
         )
 
     def _fit_random(
-        self, *, maxiter: int, strict: bool, robust: bool = False, restriction: Any = None
+        self, *, maxiter: int, strict: bool, robust: bool = False, restriction: Any = None,
+        intpoints: int = 12,
     ) -> StataResults:
         """Gamma random effect, integrated in closed form.
 
@@ -2501,11 +2520,47 @@ class PanelPoisson(_PanelBase):
 
             beta = theta[:k]
             lnalpha = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
-            alpha = float(np.exp(lnalpha))
-            inverse_alpha = 1.0 / alpha
             _index = X @ beta
             if getattr(self, "_panel_offset", None) is not None:
                 _index = _index + self._panel_offset
+            if getattr(self, "_distribution", "gamma") == "normal":
+                # GAUSSIAN RANDOM EFFECT (`re normal`): no conjugate closed form, so the panel
+                # likelihood is integrated numerically with the same adaptive Gauss-Hermite rule
+                # `xttobit` uses. The dispersion is `lnsig2u`, i.e. the log of the random effect's
+                # VARIANCE -- a different parameter than gamma's `lnalpha`, not a rescaling of it.
+                sigma_u = float(np.exp(0.5 * lnalpha))
+                nodes, weights = _gauss_hermite(intpoints)
+                rows, mask = _pad_groups(self._slices, self._n_groups)
+                outcomes = y[rows]
+                eta = _index[rows][:, :, None]
+
+                def conditional(tau: np.ndarray) -> np.ndarray:
+                    counts = outcomes[:, :, None]
+                    mean = np.exp(np.clip(eta + np.asarray(tau)[:, None, :], -_ETA_CLIP, _ETA_CLIP))
+                    # THE `- mean` TERM IS PART OF THE POISSON LOG-LIKELIHOOD, not a constant:
+                    #   y log(mu) - mu - log(y!)
+                    # Omitting it makes the conditional likelihood INCREASE without bound as the
+                    # random effect grows -- there is no penalty against a huge `exp(eta+u)` -- so
+                    # the optimiser drives sigma_u to infinity and "improves" the objective
+                    # (measured: lnalpha 23.05, ll +353210).
+                    terms = (
+                        counts * np.log(np.maximum(mean, 1e-300))
+                        - mean
+                        - special.gammaln(counts + 1.0)
+                    )
+                    return (terms * mask[:, :, None]).sum(axis=1)
+
+                integrals = _adaptive_log_integral_batch(
+                    conditional, sigma_u, nodes, weights, rows.shape[0]
+                )
+                total = 0.0
+                for index, group in enumerate(self._slices):
+                    if only is not None and index != only:
+                        continue
+                    total += group_weight[index] * float(integrals[index])
+                return -total
+            alpha = float(np.exp(lnalpha))
+            inverse_alpha = 1.0 / alpha
             mu = np.exp(np.clip(_index, -_ETA_CLIP, _ETA_CLIP))
             total = 0.0
             for index, group in enumerate(self._slices):
@@ -2554,9 +2609,17 @@ class PanelPoisson(_PanelBase):
         statistic, p_value = self._wald(theta, covariance, positions)
         mu = np.exp(np.clip(X @ theta[:k], -_ETA_CLIP, _ETA_CLIP))
 
+        # THE DISPERSION'S NAME DEPENDS ON THE DISTRIBUTION: gamma reports `/lnalpha` (log of the
+        # gamma shape) while a Gaussian random effect reports `/lnsig2u` (log of its VARIANCE).
+        # Stata prints exactly these two strings; using one for the other mislabels the parameter.
+        _dispersion_name = (
+            "/lnsig2u"
+            if getattr(self, "_distribution", "gamma") == "normal"
+            else "/lnalpha"
+        )
         return self._assemble(
             theta,
-            names + ["/lnalpha"],
+            names + [_dispersion_name],
             covariance,
             rows=np.arange(y.size),
             fitted=mu,

@@ -711,10 +711,31 @@ def test_xtpcse_nonrobust_covariance_is_ols() -> None:
     assert nonrobust.cov_type == "nonrobust"
 
 
-def test_xtpcse_rejects_autocorrelation() -> None:
-    with pytest.raises(UnsupportedError, match="correlation"):
+def test_xtpcse_accepts_every_correlation_stata_offers() -> None:
+    """``correlation(ar1)``/``(psar1)`` used to raise; Stata implements both.
+
+    ``xtpcse.ado:143`` has the weight-constant check commented out, but the ESTIMATION is not:
+    ``:257-290`` runs ``doPrais`` and refits, and ``Getar1``/``Getpsar1`` at ``:616``/``:662``
+    estimate one common rho or one per panel. Measured on a 20-panel x 6-period fixture, all three
+    settings are accepted and ``e(n_cr)`` is 0 / 1 / 20.
+    """
+
+    frame = count_panel()
+    counts = {}
+    for correlation in ("independent", "ar1", "psar1"):
+        fitted = PanelPcse.from_formula(
+            "y ~ x1", frame, entity="firm", time="year", correlation=correlation
+        ).fit()
+        assert np.all(np.isfinite(np.asarray(fitted.params, dtype=float)))
+        assert fitted.e["corr"] == correlation
+        counts[correlation] = fitted.e["n_cr"]
+    assert counts == {"independent": 0, "ar1": 1, "psar1": frame["firm"].nunique()}
+
+
+def test_xtpcse_rejects_an_unknown_correlation() -> None:
+    with pytest.raises(ValueError, match="correlation"):
         PanelPcse.from_formula(
-            "y ~ x1", count_panel(), entity="firm", time="year", correlation="ar1"
+            "y ~ x1", count_panel(), entity="firm", time="year", correlation="nonsense"
         )
 
 

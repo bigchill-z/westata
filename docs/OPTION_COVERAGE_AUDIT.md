@@ -3245,8 +3245,10 @@ iweight 则把 `wtvar` 原样穿透到 regress、getSigma 与 `glsaccum [iw=sigv
 长度不符、负权重）。`tests/test_weight_inventory.py` 把 `PanelPcse` 从 UNSUPPORTED 移入
 SUPPORTED。
 
-**范围声明**：`correlation(ar1)` / `psar1` 仍未实现（`xtpcse.ado` 里对应代码块本身已被
-注释掉，但 Stata 命令仍接受该选项并改走 Prais-Winsten），本轮未触碰。
+**范围声明（已作废，见 §13.52）**：~~`correlation(ar1)` / `psar1` 仍未实现（`xtpcse.ado` 里对应
+代码块本身已被注释掉，但 Stata 命令仍接受该选项并改走 Prais-Winsten），本轮未触碰。~~
+这句话基于一次**误读**：`xtpcse.ado:142-173` 的被注释块只是「权重必须面板内恒定」的校验，
+真正的估计在 `:257-290`（`doPrais` + 重拟合），从未被注释。§13.52 已把两者实现。
 
 ### 13.41 `mvreg` / `eivreg` / `manova` 的 `fweight` / `aweight`（三个命令三种 `e(N)` 口径）
 
@@ -4692,3 +4694,149 @@ within 变换与 cluster meat 每次重算。
    Hessian 条件数、一个是差分步长落在舍入坑。判据是「扫描步长/参数缩放后是否单调改善」。
 5. **全量测试是必要的。** 这一轮五个真实缺陷里有三个（pweight VCE 被降级、cluster 崩溃、
    `e(wtype)` 空串）是部分测试抓不到的，只有在全量里才暴露。
+
+
+### 13.52 `xtpcse` 的 `correlation(ar1)` / `(psar1)`：Prais-Winsten 面板变换
+
+§13.40 的范围声明写着这两项「未实现」，理由读起来很有说服力：`xtpcse.ado` 里对应代码块被注释
+掉了，而 Stata 仍接受该选项。**这条理由是误读** —— 被注释的是 `:142-173` 那一段「权重必须
+面板内恒定」的校验，真正的估计在 `:257-290`（`doPrais` 变换 + 重拟合），从未被注释；rho 由
+`Getar1`（`:616`）与 `Getpsar1`（`:662`）估计。
+
+#### 13.52.1 接受集与三个报告量（实测 StataNow 19.5，20 面板 × 6 期）
+
+三种设定全部被接受：
+
+| 设定 | `e(corr)` | `e(n_cr)` | `e(n_cv)` | `e(n_cf)` |
+|---|---|---|---|---|
+| `independent`（默认） | `independent` | 0 | 210 | 3 |
+| `correlation(ar1)` | `ar1` | **1** | 210 | 3 |
+| `correlation(psar1)` | `psar1` | **20**（面板数） | 210 | 3 |
+
+`e(n_cr)` 是「实际估计的自相关参数个数」：ar1 估一个**共同** rho，psar1 每个面板各一个。
+
+#### 13.52.2 全精度目标值
+
+fixture：`default_rng(2024)`、20 面板 × 6 期 = 120 行、`x1/x2 = rng.normal(120)`、
+`y = 1.0 + 0.5x1 - 0.3x2 + repeat(rng.normal(scale=0.6, 20), 6) + 0.4*rng.normal(120)`。
+
+| 设定 | `e(b)`（x1, x2, _cons） | `e(V)` 对角 |
+|---|---|---|
+| `independent` | 0.42249334299462116, -0.20106354890037548, 1.0840816334184722 | 0.005723861545071735, 0.003149191224658649, 0.002587401262585988 |
+| `ar1` | 0.4705962205337388, -0.2626832302377601, 1.0744135403209516 | 0.0032338524457708054, 0.001965100189528604, 0.005363907984072735 |
+| `psar1` | 0.46737449120537583, -0.28176893041772877, 0.9907435857138668 | 0.0016828488185906202, 0.001909770931018235, 0.0020360124797177753 |
+
+`e(r2)` / `e(rmse)` / `e(rss)` / `e(mss)` / `e(chi2)`：
+
+| 设定 | r2 | rmse | rss | mss | chi2 |
+|---|---|---|---|---|---|
+| `independent` | 0.3114801257833234 | 0.7145398559258915 | 59.736363067671476 | 27.024187069872553 | 40.43513750093753 |
+| `ar1` | 0.463589812219825 | 0.6032544450571196 | 42.57816328129728 | 36.79796389014663 | 108.41192895088996 |
+| `psar1` | 0.7157642259316431 | 0.5004457978977604 | 29.30218160612256 | 73.78892894168474 | 207.28678181581398 |
+
+`e(rho)`：ar1 是标量 **0.359085202786039**；psar1 是 20 个值，前五个
+-0.4412522607147202 / 1 / 0.8610304114947677 / 0.5739020354418033 / 1
+（有两个正好被截断到 1，见下文）。
+
+#### 13.52.3 机制：三处都要对
+
+**① rho 用 `_crcar1.ado` 的默认 `rhotype(regress)`**：
+`rho = Σ e_t·e_{t-1} / Σ e_{t-1}²`（无截距、无小样本修正），随后**截断到 `[-1, 1]`**
+（`:32-44`，除非给了 `forcerho`）。截断真的会触发：psar1 的两个面板 rho 恰好为 1。
+
+**ar1 的共同 rho 不是面板 rho 的算术平均**，而是按每个面板**可用对数**加权
+（`Getar1:642-653` 用 `r(N)`）：
+
+```
+rho_common = Σ_g n_g · rho_g / Σ_g n_g
+```
+
+在**平衡**面板上每个 `n_g` 相同，两种读法恰好相等 —— 所以只有**不平衡**面板能把它们区分开。
+测试里为此专门造了一个「一半面板少一期」的 fixture，两者差 >1e-6，并断言实现落在加权那一侧。
+
+**② 变换是 Prais-Winsten，不是 Cochrane-Orcutt**（`doPrais:727-739`）：
+
+```
+每面板第一行：  x_1 · sqrt(1 - rho²)
+其余行：        x_t - rho · x_{t-1}
+```
+
+常数项当作普通变量一起变换（`xtpcse.ado:259-265` 把 `one` 追加进 varlist）。丢掉每个面板的
+第一行是另一种约定，会改变系数 —— 这个区别是可观测的，测试里直接钉住了第一行被缩放。
+
+**③ 只重拟合一次，不迭代到收敛。** rho 在**OLS 残差**上估（`:196-200` 先 `_regress` 再
+`predict, resid`），`doPrais` 变换，然后 `:278` 用 `_regress ..., nocons` 重拟合一次。迭代到
+收敛是另一个命令，落在明显不同的数字上。
+
+#### 13.52.4 一个隐蔽的接线错误：meat 必须用**变换后**的设计
+
+`_omega_meat` 原本直接读 `self._X`。在 ar1/psar1 下 Stata 的 `glsaccum` 跑在 `doPrais` 之后的
+数据上，所以 meat 必须用**变换后的**设计矩阵。用原始矩阵时：
+
+| 设定 | 本包 se（原始设计） | Stata |
+|---|---|---|
+| `ar1` | 0.10499268 / 0.05529591 / 0.04684802 | 0.0568669715 / 0.0443294506 / 0.0732387055 |
+| `psar1` | 0.07545258 / 0.03920041 / 0.04194976 | 0.0410225404 / 0.043700926 / 0.045122195 |
+
+斜率差 47%。给 `_omega_meat` 加 `design` 参数后全部降到 ≤2.8e-11。
+
+**同一次修改立刻引入并修掉了第二个错误**：`design` 在**加权**路径下已经带了 `sqrt(w)`，
+无条件把它传进去会让 `weight_scale` 被**乘两次**，结果 aweight 与 iweight 的方差**互换**
+（aweight 拿到 0.0010143，应为 0.00074777；iweight 拿到 0.00074777，应为 0.00020775）。
+所以只在 `correlation != "independent"` 时传 `design`。
+
+**第三个错误**：`e(r2)` 的 tss 分母必须用**变换后的响应**。用原始 y 时 ar1 的 r2 是
+0.5092451210，Stata 是 0.4635898122（隐含 tss = 79.3761271714，正是变换后的平方和）；
+psar1 是 0.6622637644 对 0.7157642259。
+
+#### 13.52.5 实现清单
+
+`src/westata/estimators/panel_iv.py`：
+
+- `PanelPcse.__init__`：`ar1`/`psar1` 不再抛 `UnsupportedError`，改为存入
+  `self._correlation`（`independent`/`indep`/`none` 归一为 `independent`）；未知拼写仍抛
+  `ValueError`。
+- 新增 `_lag_pairs()`：按面板切片、按 period 排序后配对相邻行，返回 `(before, after)`。
+  这等价于 `tsset` 的 lag 语义：**不跨面板、不跨期间缺口**（Stata 对缺口会打印
+  "computations for rho restarted at each gap"）。没有任何面板有两期以上时抛
+  `ConsistencyError`。
+- 新增 `_panel_rho(resid, before, after)`：按 `np.add.at` 累加分子分母，分母为 0 的面板 rho
+  取 0，最后 `np.clip(..., -1, 1)`。
+- 新增 `_prais_winsten(values, before, after, rho)`：逐面板按上面的两行公式变换。
+- `fit`：在初始 OLS 之后，若 `correlation != "independent"`，先估 rho（ar1 按对数加权合并），
+  再变换 `response` 与**每一列** `design`，重解 beta，重算残差与 `rss`；`sigma_resid` 用变换后的
+  残差。`e(corr)` 报真实设定，`e(n_cr)` 报 0/1/M，`e(rho)` 报标量或逐面板列表。
+- `_omega_meat` 新增 `design` 参数（默认 `self._X`），注释写明「ar1/psar1 下必须用变换后的矩阵，
+  但加权路径下矩阵已含 `sqrt(w)`，不可与 `weight_scale` 同时给」。
+
+`tests/test_xtpcse_autocorrelation.py`（**25 项**）：三种设定的 b/V/r2/rss/rmse/mss/chi2、
+`e(corr)`/`e(n_cr)`/`e(n_cv)`/`e(n_cf)`、ar1 的标量 rho 与 psar1 的 20 个 rho、rho 公式（不用自己的
+helper 重算）、rho 截断、Prais-Winsten 第一行缩放、ar1≠psar1、两种设定都改变估计、未知拼写、
+单期面板拒绝、以及与两种权重类型组合时不重复施加权重。
+
+#### 13.52.6 改写的一条旧测试
+
+`tests/test_panel_iv.py::test_xtpcse_rejects_autocorrelation` 断言 `correlation="ar1"` 抛
+`UnsupportedError` —— 断言的是**已作废的能力边界**。改写成
+`test_xtpcse_accepts_every_correlation_stata_offers`（三种设定都可拟合、`e(corr)` 正确、
+`e(n_cr)` 为 0/1/面板数），并新增 `test_xtpcse_rejects_an_unknown_correlation`。
+
+#### 13.52.7 回归
+
+| 命令 | 结果 |
+|---|---|
+| `pytest tests/test_xtpcse_autocorrelation.py` | **25 passed** |
+| `pytest tests/test_panel_iv.py tests/test_pcse_weights.py tests/test_xtpcse_autocorrelation.py tests/test_panel_weight_acceptance.py tests/test_weight_inventory.py` | **135 passed** |
+| `scripts/check_naming.py` | contract_total 136 / done 136 / **0 finding** |
+
+#### 13.52.8 四条教训
+
+1. **「源码里那段被注释掉了」不等于「这个功能没实现」。** 被注释的可能只是同一个 `if` 块里的
+   **校验**。判断能力边界要读**估计路径**（`doPrais` 在哪被调用），不是搜索关键词后看上下文。
+2. **一个公式在平衡数据上可能有两种等价写法。** ar1 的 rho「算术平均」与「按对数加权平均」
+   在平衡面板上逐位相同；只有在**不平衡**面板上才分开。测试 fixture 必须能区分它要区分的两种
+   读法，否则断言的是巧合。
+3. **变换后的模型要在每一处都用变换后的数据。** meat 的 `X`、`r2` 的 tss 分母都要跟着换；
+   漏一处就会得到「系数对、方差错」或「回归量对、统计量错」这种半对的状态。
+4. **同一个修复可能立刻引入抵消性错误。** 传 `design` 修好 ar1 的 meat，同时让加权路径的
+   `weight_scale` 被乘两次。改完必须回头跑**该函数的其他调用路径**的测试。

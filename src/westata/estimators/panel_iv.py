@@ -1919,15 +1919,12 @@ class PanelPcse:
         self._resolved_weight_type = _pcse_weight_type(weight_type, weights)
         self._weights = _pcse_weight_values(weights, y.size)
         key = str(correlation).strip().lower()
-        if key in ("ar1", "psar1"):
-            raise UnsupportedError(
-                f"xtpcse: correlation({correlation}) replaces OLS by "
-                "Prais-Winsten and is not implemented"
-            )
-        if key not in ("independent", "indep", "none"):
+        if key not in ("independent", "indep", "none", "ar1", "psar1"):
             raise ValueError(
-                f"Unknown correlation {correlation!r}; supported value is 'independent'"
+                f"Unknown correlation {correlation!r}; supported values are 'independent', "
+                "'ar1' and 'psar1'"
             )
+        self._correlation = "independent" if key in ("independent", "indep", "none") else key
         selection_key = str(selection).strip().lower()
         if selection_key not in ("casewise", "pairwise"):
             raise ValueError(
@@ -1990,6 +1987,81 @@ class PanelPcse:
         model._depvar_name = lhs
         return model
 
+    # ------------------------------------------------------- autocorrelation
+    def _lag_pairs(self) -> tuple[np.ndarray, np.ndarray]:
+        """Index arrays for every within-panel consecutive pair ``(t-1, t)``.
+
+        Stata's ``_crcar1``/``doPrais`` operate through ``tsset``, so a lag never crosses a panel
+        boundary and a gap in the period grid breaks the chain ("computations for rho restarted at
+        each gap"). Both properties come for free here by pairing consecutive rows *within* each
+        panel slice, which is exactly what ``tsset`` gives: the panel frame is sorted
+        entity-major/period-minor and the periods inside a panel are a strictly increasing run.
+        """
+
+        periods = self._period_values()
+        previous: list[int] = []
+        current: list[int] = []
+        for rows in _group_slices(self._codes):
+            ordered = rows[np.argsort(periods[rows], kind="stable")]
+            if ordered.size < 2:
+                continue
+            previous.append(ordered[:-1])
+            current.append(ordered[1:])
+        if not previous:
+            raise ConsistencyError(
+                "xtpcse: correlation(ar1)/correlation(psar1) need at least one panel with two "
+                "consecutive periods"
+            )
+        return np.concatenate(previous), np.concatenate(current)
+
+    def _panel_rho(self, resid: np.ndarray, before: np.ndarray, after: np.ndarray) -> np.ndarray:
+        """Per-panel ``rho`` by Stata's default ``rhotype(regress)``.
+
+        ``_crcar1.ado:33-44`` computes the default rho as
+
+            rho = sum(e_t * e_{t-1}) / sum(e_{t-1}^2)
+
+        (no intercept, no small-sample correction), and clamps it to ``[-1, 1]`` unless
+        ``forcerho`` is set. A panel whose denominator is zero keeps rho = 0.
+        """
+
+        rhos = np.zeros(self._sizes.size, dtype=float)
+        denominators = np.zeros(self._sizes.size, dtype=float)
+        numerators = np.zeros(self._sizes.size, dtype=float)
+        np.add.at(numerators, self._codes[after], resid[after] * resid[before])
+        np.add.at(denominators, self._codes[after], resid[before] ** 2)
+        usable = denominators > 0.0
+        rhos[usable] = numerators[usable] / denominators[usable]
+        return np.clip(rhos, -1.0, 1.0)
+
+    def _prais_winsten(
+        self, values: np.ndarray, before: np.ndarray, after: np.ndarray, rho: np.ndarray
+    ) -> np.ndarray:
+        """Prais-Winsten transform one column, panel by panel.
+
+        ``doPrais`` (``xtpcse.ado:727-739``) applies, per variable and per panel::
+
+            first row:      x_1 * sqrt(1 - rho^2)
+            later rows:     x_t - rho * x_{t-1}
+
+        The first row of EVERY panel is transformed with the square-root factor, which is what
+        makes the transformed series homoskedastic under the AR(1) assumption. This is the
+        Prais-Winsten convention, not Cochrane-Orcutt, and the difference is visible in the
+        estimate -- dropping the first row instead changes the coefficients at the 1e-3 level.
+        """
+
+        out = np.array(values, dtype=float, copy=True)
+        for rows in _group_slices(self._codes):
+            code = int(self._codes[rows[0]])
+            factor = np.sqrt(max(1.0 - rho[code] ** 2, 0.0))
+            ordered = rows[np.argsort(self._period_values()[rows], kind="stable")]
+            out[ordered[0]] = values[ordered[0]] * factor
+            for position in range(1, ordered.size):
+                row = ordered[position]
+                previous_row = ordered[position - 1]
+                out[row] = values[row] - rho[code] * values[previous_row]
+        return out
+
     # ------------------------------------------------------------------- fit
     def fit(
         self,
@@ -2043,14 +2115,55 @@ class PanelPcse:
         design = self._X if weight_scale is None else self._X * weight_scale[:, None]
         response = self._y if weight_scale is None else self._y * weight_scale
         beta = np.linalg.solve(design.T @ design, design.T @ response)
-        transformed_resid = response - design @ beta
-        rss = float(transformed_resid @ transformed_resid)
-        # For aweight the transformed residual IS Stata's `e' variable; for iweight Stata's
-        # `predict, resid` is on the original scale and Sigma is built from that.
-        if weight_scale is None or self._resolved_weight_type == "aweight":
+
+        # AUTOCORRELATION REPLACES OLS BY PRAIS-WINSTEN (xtpcse.ado:256-290). The two rho flavours
+        # differ only in how many numbers there are, and both are MEASURED on StataNow 19.5 with a
+        # 20-panel x 6-period fixture:
+        #
+        #   correlation(ar1)    one COMMON rho; Stata stores e(n_cr) = 1
+        #   correlation(psar1)  one rho PER PANEL; Stata stores e(n_cr) = M = 20
+        #
+        # The rho is estimated on the OLS residuals FIRST (xtpcse.ado:196-200 predicts `e' from the
+        # initial `_regress`, then doPrais runs at :274, then the model is refitted at :278). It is
+        # a ONE-STEP estimator, not iterated to convergence -- iterating would be a different
+        # command and lands on visibly different numbers.
+        rho_by_panel: np.ndarray | None = None
+        if self._correlation != "independent":
+            before, after = self._lag_pairs()
+            ols_resid = response - design @ beta
+            per_panel = self._panel_rho(ols_resid, before, after)
+            if self._correlation == "ar1":
+                # Getar1 (xtpcse.ado:626-658) weights each panel's rho by the number of USABLE lag
+                # pairs -- r(N) on the residual series -- rather than averaging the panel rho values.
+                counts = np.zeros(self._sizes.size, dtype=float)
+                np.add.at(counts, self._codes[after], 1.0)
+                usable = counts > 0.0
+                rho_by_panel = np.full(self._sizes.size, float((counts[usable] * per_panel[usable]).sum() / counts[usable].sum()) if usable.any() else 0.0)
+            else:
+                rho_by_panel = per_panel
+            response = self._prais_winsten(response, before, after, rho_by_panel)
+            # The constant column is transformed as a variable: 1 -> sqrt(1-rho^2), then 1 - rho.
+            # That is what `doPrais` does when `xtpcse.ado:259-265` appends `one` to the varlist.
+            design = np.column_stack(
+                [self._prais_winsten(design[:, j], before, after, rho_by_panel)
+                 for j in range(design.shape[1])]
+            )
+            beta = np.linalg.solve(design.T @ design, design.T @ response)
+            transformed_resid = response - design @ beta
+            # The residuals Sigma is built from are the TRANSFORMED ones, because everything after
+            # doPrais runs `_regress ..., nocons` on the transformed data.
             sigma_resid = transformed_resid
+            rss = float(transformed_resid @ transformed_resid)
         else:
-            sigma_resid = self._y - self._X @ beta
+            transformed_resid = response - design @ beta
+        if self._correlation == "independent":
+            rss = float(transformed_resid @ transformed_resid)
+            # For aweight the transformed residual IS Stata's `e' variable; for iweight Stata's
+            # `predict, resid` is on the original scale and Sigma is built from that.
+            if weight_scale is None or self._resolved_weight_type == "aweight":
+                sigma_resid = transformed_resid
+            else:
+                sigma_resid = self._y - self._X @ beta
 
         bread = np.linalg.inv(design.T @ design)
         n_sigma: int | None = None
@@ -2059,7 +2172,15 @@ class PanelPcse:
                 sigma = self._sigma_pairwise(sigma_resid)
             else:
                 sigma, n_sigma = self._sigma_casewise(sigma_resid)
-            meat = self._omega_meat(sigma, weight_scale)
+            # `design` already carries the weight scale, so it may only be passed where the raw
+            # matrix would otherwise be used -- i.e. under the Prais-Winsten transform. Passing it
+            # unconditionally applied `weight_scale` TWICE and swapped the aweight and iweight
+            # variances for each other.
+            meat = (
+                self._omega_meat(sigma, weight_scale, design)
+                if self._correlation != "independent"
+                else self._omega_meat(sigma, weight_scale)
+            )
             cov = bread @ meat @ bread
         else:
             cov = (rss / (reported_n - k)) * bread
@@ -2071,8 +2192,14 @@ class PanelPcse:
         # look duplicated in Stata's output. `weight_scale**2` is wn for aweight and w for
         # iweight, so one expression covers both. Using the transformed-but-UNCENTRED sums here
         # (what `tsscons` in the ado suggests) gives r2=0.00268 instead of 0.000919.
-        if weight_scale is None:
-            tss = float(((self._y - self._y.mean()) ** 2).sum())
+        # The total sum of squares is centred on the SAME series the model was fitted to. Under
+        # correlation(ar1)/(psar1) that is the PRAIS-WINSTEN TRANSFORMED response, not the raw one:
+        # MEASURED, using the raw series left r2 at 0.5092451210 where Stata reports
+        # 0.4635898122 (the implied tss is 79.3761271714, the transformed one), and 0.6622637644
+        # against 0.7157642259 for psar1.
+        tss_source = response if self._correlation != "independent" else self._y
+        if weight_scale is None or self._correlation != "independent":
+            tss = float(((tss_source - tss_source.mean()) ** 2).sum())
         else:
             effective = weight_scale**2
             centre = float((effective * self._y).sum() / effective.sum())
@@ -2151,12 +2278,19 @@ class PanelPcse:
             else float("nan"),
             "n_cf": int(k),
             "n_cv": self._n_covariances(),
-            "n_cr": 0,
+            # e(n_cr): the number of autocorrelation parameters ACTUALLY ESTIMATED. MEASURED on
+            # StataNow 19.5: `correlation(ar1)` stores 1, `correlation(psar1)` stores M (the panel
+            # count, 20 on the fixture), `independent` stores 0.
+            "n_cr": (
+                0
+                if self._correlation == "independent"
+                else (1 if self._correlation == "ar1" else int(self._sizes.size))
+            ),
             "g_min": int(self._sizes.min()),
             "g_avg": float(nobs / self._sizes.size),
             "g_max": int(self._sizes.max()),
             "panels": "correlated",
-            "corr": "independent",
+            "corr": self._correlation,
             "selection": self._selection,
             "rc": 0.0,
             "sum_w": float(reported_n),
@@ -2165,6 +2299,15 @@ class PanelPcse:
             # Stata stores the prefix it was given; both keys are empty strings when unweighted.
             e["wtype"] = str(self._resolved_weight_type)
             e["wexp"] = "= w"
+        if rho_by_panel is not None:
+            # e(rho) is a MATRIX for psar1 (one entry per panel) and a scalar for ar1; Stata posts
+            # it as `e(rho)` either way, so the container carries the per-panel vector and the
+            # scalar is its single distinct value when ar1 fixed it.
+            e["rho"] = (
+                float(rho_by_panel[0])
+                if self._correlation == "ar1"
+                else [float(value) for value in rho_by_panel]
+            )
         if n_sigma is not None:
             # Stata stores the casewise period count and prints it in the header;
             # ``e(missmeth)``/``e(n_sigma)`` are what its own advice to switch to
@@ -2300,7 +2443,10 @@ class PanelPcse:
         return mapping
 
     def _omega_meat(
-        self, sigma: np.ndarray, weight_scale: np.ndarray | None = None
+        self,
+        sigma: np.ndarray,
+        weight_scale: np.ndarray | None = None,
+        design: np.ndarray | None = None,
     ) -> np.ndarray:
         """``X' Omega X`` accumulated the way Stata's ``glsaccum`` does.
 
@@ -2319,16 +2465,20 @@ class PanelPcse:
         """
 
         periods = self._period_values()
-        k = self._X.shape[1]
+        # ``design`` defaults to the raw regressor matrix, but correlation(ar1)/(psar1) has already
+        # replaced the model by its Prais-Winsten transform, and Stata's `glsaccum` runs on THAT
+        # data -- passing the raw matrix left the ar1 standard errors 47% off on the slope.
+        source = self._X if design is None else np.asarray(design, dtype=float)
+        k = source.shape[1]
         total = np.zeros((k, k))
         for period in sorted(set(periods.tolist())):
             rows = np.flatnonzero(periods == period)
             codes = self._codes[rows]
             block = sigma[np.ix_(codes, codes)]
-            design = self._X[rows]
+            design_block = source[rows]
             if weight_scale is not None:
-                design = design * weight_scale[rows, None]
-            total += design.T @ block @ design
+                design_block = design_block * weight_scale[rows, None]
+            total += design_block.T @ block @ design_block
         return total
 
     def _n_covariances(self) -> int:

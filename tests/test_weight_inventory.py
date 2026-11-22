@@ -24,6 +24,7 @@ import westata as ws
 SUPPORTED = {
     "Areg",
     "BetweenOLS",
+    "Eivreg",
     "EndogenousTreatmentRegress",
     "FEOLS",
     "FirstDifferenceOLS",
@@ -34,7 +35,9 @@ SUPPORTED = {
     "IVLIML",
     "IntervalRegress",
     "Logit",
+    "Manova",
     "MultinomialLogit",
+    "MultivariateRegress",
     "NegativeBinomial",
     "NegativeBinomialNB1",
     "Newey",
@@ -63,10 +66,7 @@ UNSUPPORTED = {
     "Bootstrap",
     "BootstrappedQuantileRegress",
     "DIDRegress",
-    "Eivreg",
     "Jackknife",
-    "Manova",
-    "MultivariateRegress",
     "PanelAbond",
     "PanelDIDRegress",
     "PanelGls",
@@ -74,18 +74,15 @@ UNSUPPORTED = {
     "PanelRegressMLE",
     "PanelRegressRE",
     "PanelUnitroot",
-    "SeeminglyUnrelatedRegress",
-    "Permanent_placeholder_unused",
     "Permute",
     "Prais",
     "QuantileRegress",
     "RobustRegress",
-    "SeeminglyUnrelatedRegress",
     "SimultaneousQuantileRegress",
     "TruncatedNegativeBinomial",
     "TruncatedPoisson",
     "VAR",
-} - {"Permanent_placeholder_unused"}
+}
 
 #: Classes needing extra arguments before weights can be probed at all.
 UNPROBEABLE = {"AIPW", "IPW", "NearestNeighbourMatching", "RegressionAdjustment"}

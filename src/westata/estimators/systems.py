@@ -948,6 +948,121 @@ def _correlation(sigma: np.ndarray) -> np.ndarray:
         return sigma / np.outer(scale, scale)
 
 
+# ------------------------------------------------------------------ weights
+#: The weight types Stata accepts for ``mvreg``, ``eivreg`` and ``manova``.
+_SYSTEM_WEIGHT_TYPES = ("fweight", "aweight")
+
+_SYSTEM_WEIGHT_ALIASES = {
+    "fweight": "fweight",
+    "fw": "fweight",
+    "aweight": "aweight",
+    "aw": "aweight",
+}
+
+
+def _system_weights(
+    command: str,
+    weights: Any,
+    weight_type: str | None,
+    data: pd.DataFrame,
+    kept: np.ndarray,
+) -> tuple[Any, str]:
+    """Resolve ``weights``/``weight_type``; return ``(spec, e(wexp))``.
+
+    MEASURED ACCEPTANCE: ``mvreg``, ``eivreg`` and ``manova`` each accept
+    ``[fw=w]`` and ``[aw=w]`` and reject the other two with r(101) -- "iweights
+    not allowed" for ``[iw=w]``, "pweights not allowed" for ``[pw=w]`` (live
+    StataNow 19.5, 200 observations).  Accepting a weight type Stata refuses
+    would advertise an estimator Stata does not have, so the refusal is
+    reproduced verbatim here rather than silently downgraded to aweight.
+    """
+
+    if weights is None and weight_type is None:
+        return None, ""
+    from westata.data.weights import normalize_weights
+
+    if weights is None:
+        raise ConsistencyError(f"{command}: weight_type was supplied without weights")
+    if weight_type is None:
+        raise ConsistencyError(
+            f"{command}: weights were supplied without weight_type; specify "
+            "'fweight' or 'aweight'"
+        )
+    requested = str(weight_type).strip().lower()
+    if requested in ("pweight", "pw"):
+        raise ConsistencyError(
+            f"{command}: pweight is not allowed. Stata rejects "
+            f"`{command} ... [pw=w]` with r(101) ('pweights not allowed'), so "
+            "accepting it here would offer an estimator Stata does not have."
+        )
+    if requested in ("iweight", "iw"):
+        raise ConsistencyError(
+            f"{command}: iweight is not allowed. Stata rejects "
+            f"`{command} ... [iw=w]` with r(101) ('iweights not allowed'), so "
+            "accepting it here would offer an estimator Stata does not have."
+        )
+    canonical = _SYSTEM_WEIGHT_ALIASES.get(requested)
+    if canonical is None:
+        allowed = " or ".join(repr(kind) for kind in _SYSTEM_WEIGHT_TYPES)
+        raise ConsistencyError(
+            f"{command}: weight_type must be {allowed}; got {weight_type!r}"
+        )
+    if isinstance(weights, str):
+        if weights not in data.columns:
+            raise ConsistencyError(
+                f"{command}: weights names {weights!r}, which is not in the data; "
+                f"columns are {list(data.columns)}"
+            )
+        raw = data.loc[kept, weights].to_numpy(dtype=float)
+        expression = f"= {weights}"
+    else:
+        raw = np.asarray(weights, dtype=float).reshape(-1)
+        rows = int(np.size(kept))
+        if raw.size != rows:
+            raise ConsistencyError(
+                f"{command}: weights have {raw.size} entries but the estimation "
+                f"sample has {rows} rows"
+            )
+        expression = "= w"
+    if not np.all(np.isfinite(raw)):
+        raise ConsistencyError(f"{command}: weights must be finite")
+    if np.any(raw <= 0.0):
+        raise ConsistencyError(f"{command}: weights must be strictly positive")
+    if canonical == "fweight" and not np.allclose(np.rint(raw), raw):
+        raise ConsistencyError(
+            f"{command}: frequency weights must be whole numbers, because Stata "
+            "treats them as replication counts"
+        )
+    return normalize_weights(raw, canonical), expression
+
+
+def _system_weight_columns(spec: Any) -> tuple[np.ndarray, str]:
+    """Turn a resolved spec into ``(weight, canonical_type)``.
+
+    ``aweight`` is first rescaled to mean one, so ``sum(w) == n``.  That is
+    literally what ``eivreg.ado`` does (``wt = wt/sum(wt)*N``) and what makes
+    ``eivreg``'s coefficients insensitive to the weight's absolute scale: with
+    raw aweights its ``A`` matrix is scaled by ``mean(w)`` and so is ``b``, and
+    the two cancel -- but the VCE, which uses ``w^2``, does NOT cancel.  Getting
+    this wrong leaves the coefficients right and every standard error 3x off.
+    """
+
+    raw = np.asarray(spec.weights, dtype=float).reshape(-1)
+    kind = str(spec.weight_type).strip().lower()
+    if kind in ("fweight", "fw"):
+        return raw, "fweight"
+    return raw / float(raw.mean()), "aweight"
+
+
+def _weighted_centre(values: np.ndarray, weight: np.ndarray, total: float) -> np.ndarray:
+    """Weighted column means, the centre every weighted fit statistic needs."""
+
+    if values.ndim == 1:
+        return np.array([float((weight * values).sum() / total)])
+    return (weight[:, None] * values).sum(axis=0) / total
+
+
+
 # ----------------------------------------------------------------------- mvreg
 class MultivariateRegress:
     """Multivariate regression (Stata ``mvreg``).
@@ -1003,10 +1118,19 @@ class MultivariateRegress:
                     "designs differ in shape"
                 )
         self._model_data = model_data
+        #: Filled in by :meth:`from_formula`; ``None`` means unweighted.
+        self._weight_spec: Any = None
+        self._weight_expression = ""
 
     @classmethod
     def from_formula(
-        cls, formula: str, data: pd.DataFrame, *, subset: Any = None
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "MultivariateRegress":
         """Build from ``"y1 y2 = x1 x2 x3"`` (every regressor in every equation)."""
 
@@ -1022,13 +1146,17 @@ class MultivariateRegress:
         X, param_names, kept = _design(
             f"{outcomes[0]} ~ " + " + ".join(regressors), data
         )
-        return cls(
+        model = cls(
             [X for _ in outcomes],
             [data.loc[kept, name].to_numpy(dtype=float) for name in outcomes],
             outcome_names=outcomes,
             param_names=param_names,
             model_data=data,
         )
+        model._weight_spec, model._weight_expression = _system_weights(
+            "mvreg", weights, weight_type, data, kept
+        )
+        return model
 
     def fit(
         self,
@@ -1048,21 +1176,46 @@ class MultivariateRegress:
             )
         total = equations * k
 
-        coefficients, residuals = [], []
-        for y in self._responses:
-            beta, *_ = np.linalg.lstsq(X, y, rcond=None)
-            coefficients.append(beta)
-            residuals.append(y - X @ beta)
+        # WEIGHTS (measured).  ``mvreg`` takes fweight and aweight.  The two differ in exactly
+        # two reported places and nowhere else:
+        #   * e(N) / e(df_r): fweight counts the replicated rows (600 / 596), aweight keeps the
+        #     row count (200 / 196) -- even though aweight is internally rescaled to sum to N.
+        #   * Sigma: the divisor is ``sum(w) - k``.  With aweight rescaled to mean 1 that equals
+        #     ``n - k``, which is why an aweight fit cannot distinguish the two rules and a
+        #     fweight fit can (600-4 against 200-4).
+        # The coefficient and V formulas below are the same for both, so one branch suffices.
+        spec = getattr(self, "_weight_spec", None)
+        if spec is None:
+            weight = np.ones(n, dtype=float)
+            weight_label = None
+            reported_n = n
+            df_resid = n - k
+        else:
+            weight, weight_label = _system_weight_columns(spec)
+            reported_n = int(round(float(weight.sum()))) if weight_label == "fweight" else n
+            df_resid = float(weight.sum()) - k
 
-        # Sigma_ij = u_i'u_j / (n - k): the multivariate least-squares MLE.
+        weighted_design = X * weight[:, None]
+        bread = np.linalg.inv(X.T @ weighted_design)
+        stacked = np.column_stack(self._responses)
+        coefficient_matrix = bread @ (weighted_design.T @ stacked)
+        coefficients = [coefficient_matrix[:, j] for j in range(equations)]
+        residuals = [stacked[:, j] - X @ coefficients[j] for j in range(equations)]
+
+        # Sigma_ij = sum_t w_t u_i(t) u_j(t) / (sum(w) - k): the weighted multivariate
+        # least-squares estimate.  The weights enter the numerator and, through sum(w), the
+        # divisor, so an unweighted fit is the special case w = 1.
         sigma = np.empty((equations, equations), dtype=float)
+        total_weight = float(weight.sum())
         for i in range(equations):
             for j in range(i, equations):
-                value = float(residuals[i] @ residuals[j]) / (n - k)
+                value = float((weight * residuals[i] * residuals[j]).sum()) / (
+                    total_weight - k
+                )
                 sigma[i, j] = value
                 sigma[j, i] = value
 
-        covariance = np.kron(sigma, np.linalg.inv(X.T @ X))
+        covariance = np.kron(sigma, bread)
         beta = np.concatenate(coefficients)
 
         names: list[str] = []
@@ -1070,7 +1223,7 @@ class MultivariateRegress:
             names.extend(f"{outcome}:{name}" for name in self._param_names)
 
         e: dict[str, Any] = {
-            "N": n,
+            "N": reported_n,
             # ``e(title)``: measured from a live ``mvreg y ybin = x1``. mvreg prints NO
             # banner -- its table opens straight at "Equation Obs Parms RMSE" -- so this
             # string is not rendered; it is recorded because e(title) is the documented
@@ -1079,7 +1232,7 @@ class MultivariateRegress:
             "k_eq": equations,
             "k": k,
             "rank": total,
-            "df_r": float(n - k),
+            "df_r": df_resid,
             "df_m": float(k - 1),
             "outcomes": list(self._outcome_names),
             # ``mvreg.sthlp:194`` spells it ``e(Sigma)``: "Sigma hat matrix",
@@ -1105,6 +1258,11 @@ class MultivariateRegress:
             "asbalanced": "",
             "asobserved": "",
             "vce": "unadjusted",
+            # ``e(wtype)``/``e(wexp)`` are MACROS: measured "" when unweighted, "fweight"/"aweight"
+            # with "= w" otherwise.  ``mvreg`` posts no ``e(sum_w)`` at all, so the replicated-row
+            # count lives only in ``e(N)``.
+            "wtype": weight_label or "",
+            "wexp": self._weight_expression or "",
         }
         # Stata prints per-equation fit rows above the coefficient table and
         # stores them as *macros* -- e(r2) = " .8134 .6004" -- because a single
@@ -1120,15 +1278,25 @@ class MultivariateRegress:
         for position, (outcome, response) in enumerate(
             zip(self._outcome_names, self._responses)
         ):
-            rss = float(residuals[position] @ residuals[position])
-            tss = float(((response - response.mean()) ** 2).sum())
+            # Weighted fit statistics.  ``mvreg`` reports these per equation as MACROS (a single
+            # scalar cannot describe two equations), so the only place they can be checked is
+            # this loop: measured on 200 observations, r2/rmse for all three weight cases match
+            # Stata's printed rows to every digit they print.
+            #   * rss and tss are both weighted, and tss is centred on the WEIGHTED mean -- an
+            #     unweighted centre leaves r2 visibly wrong under fweight.
+            #   * rmse divides by e(df_r), which is ``sum(w) - k`` under fweight (596) and
+            #     ``n - k`` under aweight (196).  That single divisor is the whole difference
+            #     between the two weight types' rmse rows.
+            rss = float((weight * residuals[position] ** 2).sum())
+            centre = float((weight * response).sum() / total_weight)
+            tss = float((weight * (response - centre) ** 2).sum())
             r2 = 1.0 - rss / tss if tss > 0 else float("nan")
-            rmse = float(np.sqrt(rss / (n - k)))
+            rmse = float(np.sqrt(rss / df_resid))
             statistic = float("nan")
             if slopes and np.isfinite(r2):
-                statistic = (r2 / len(slopes)) / ((1.0 - r2) / (n - k))
+                statistic = (r2 / len(slopes)) / ((1.0 - r2) / df_resid)
             pvalue = (
-                float(stats.f.sf(statistic, len(slopes), n - k))
+                float(stats.f.sf(statistic, len(slopes), df_resid))
                 if np.isfinite(statistic)
                 else float("nan")
             )
@@ -1239,6 +1407,9 @@ class ErrorsInVariablesRegress:
                     f"got {value}"
                 )
         self._model_data = model_data
+        #: Filled in by :meth:`from_formula`; ``None`` means unweighted.
+        self._weight_spec: Any = None
+        self._weight_expression = ""
 
     @classmethod
     def from_formula(
@@ -1248,6 +1419,8 @@ class ErrorsInVariablesRegress:
         *,
         reliab: Mapping[str, float] | None = None,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "ErrorsInVariablesRegress":
         """Build from ``"y ~ x1 + x2"`` and ``reliab={"x1": 0.7}``."""
 
@@ -1263,13 +1436,17 @@ class ErrorsInVariablesRegress:
             raise ConsistencyError(
                 f"eivreg: the left-hand side must be a plain column name, got {lhs!r}"
             )
-        return cls(
+        model = cls(
             data.loc[kept, lhs].to_numpy(dtype=float),
             X,
             reliab,
             param_names=param_names,
             model_data=data,
         )
+        model._weight_spec, model._weight_expression = _system_weights(
+            "eivreg", weights, weight_type, data, kept
+        )
+        return model
 
     def fit(
         self,
@@ -1292,16 +1469,35 @@ class ErrorsInVariablesRegress:
             if name in self._reliab:
                 reliability[position] = self._reliab[name]
 
-        # Sample variances use the 1/n divisor (Stata's `summarize` convention
-        # for eivreg's correction); with 1/(n-1) x1 comes out 2.074996 instead
-        # of 2.073214.
-        variance = np.var(X, axis=0, ddof=0)
-        measurement = np.diag((1.0 - reliability) * variance)
+        # WEIGHTS.  ``eivreg`` takes fweight and aweight.  The whole estimator below is written
+        # in the weighted form, with ``weight = 1`` as the unweighted special case, because that
+        # is the only way to keep one code path: every quantity eivreg reports (A, b, V, rmse, r2)
+        # has a weight in it, and reproducing Stata required getting THREE separate details right
+        # that a "just multiply by w" patch would miss.
+        spec = getattr(self, "_weight_spec", None)
+        if spec is None:
+            weight = np.ones(n, dtype=float)
+            weight_label = None
+        else:
+            # aweight is rescaled to mean one (``sum(w) == n``); this is literally what
+            # ``eivreg.ado`` does (``wt = wt/sum(wt)*N``) and it is what makes the coefficients
+            # invariant to the weight's absolute scale while leaving the VCE -- which uses w^2 --
+            # genuinely different.
+            weight, weight_label = _system_weight_columns(spec)
+        total = float(weight.sum())
+        reported_n = int(round(total)) if weight_label == "fweight" else n
 
-        # Normalise the cross-product: `measurement` is a per-observation
-        # quantity, so X'X must be too.  Using the raw X'X makes the correction
-        # ~n times too small and leaves x1 at 1.452 instead of 2.073.
-        cross = X.T @ X / n - measurement
+        # Weighted centre and weighted variance.  The variance uses the ``1/M`` divisor (M = sum
+        # of weights), Stata's ``summarize``-style convention for eivreg's correction.
+        centre = (weight[:, None] * X).sum(axis=0) / total
+        centred_squared = (X - centre) ** 2
+        variance = (weight[:, None] * centred_squared).sum(axis=0) / total
+
+        # S = M diag((1 - r) s).  The M multiplies: ``measurement`` is a per-observation
+        # quantity and A is a raw (unnormalised) cross-product, so leaving the M out makes the
+        # correction M times too small.
+        measurement = np.diag(total * (1.0 - reliability) * variance)
+        cross = (X * weight[:, None]).T @ X - measurement
         try:
             inverse = np.linalg.inv(cross)
         except np.linalg.LinAlgError:
@@ -1309,21 +1505,33 @@ class ErrorsInVariablesRegress:
                 "eivreg: A = X'X/n - S is singular; the measurement-error "
                 "correction leaves too little variation in a regressor"
             ) from None
-        beta = inverse @ (X.T @ y / n)
+        beta = inverse @ ((X * weight[:, None]).T @ y)
         residual = y - X @ beta
 
-        # Score: the OLS estimating equation plus the derivative of the
-        # measurement-error correction with respect to b.
-        centred_squared = (X - X.mean(axis=0)) ** 2
+        # Score: the estimating equation plus the derivative of the measurement-error
+        # correction with respect to b.
         score = residual[:, None] * X + centred_squared * ((1.0 - reliability) * beta)
-        covariance = inverse @ (score.T @ score / n) @ inverse / n
+        # MEASURED: fweight squares nothing, aweight squares the weight.  Using the plain weight
+        # for aweight leaves every standard error about 3.4x too small (x1 .0437 against Stata's
+        # .0849 on 200 observations); using w^2 for fweight is 3.4x too large.
+        meat_weight = weight**2 if weight_label == "aweight" else weight
+        meat = (score * meat_weight[:, None]).T @ score
+        covariance = inverse @ meat @ inverse
 
-        dof = n - k
-        # Root MSE uses the corrected cross-product: y'y - n b'Ab, where A is the
-        # normalised matrix (so n*A = X'X - n*S).
-        sigma2 = float(y @ y - n * (beta @ cross @ beta)) / dof
-        tss = float(((y - y.mean()) ** 2).sum())
-        r2 = 1.0 - sigma2 * dof / tss if tss > 0 else float("nan")
+        dof = total - k
+        # Root MSE is sqrt((y'Wy - b'Ab) / (M - k)) -- NOT sqrt(sum(w e^2)/(M-k)).  The two
+        # agree only when A is the plain X'X; the measurement correction moves them apart.
+        sigma2 = float((weight * y * y).sum() - beta @ cross @ beta) / dof
+        centred_mean = float((weight * y).sum()) ** 2 / total
+        tss = float((weight * y * y).sum()) - centred_mean
+        # R^2 is (b'Ab - ybar_w^2 M) / (y'Wy - ybar_w^2 M).  The centre must be the WEIGHTED mean:
+        # an unweighted one gives -1.967 under fweight and 0.01096 under aweight instead of the
+        # 0.014327 Stata prints for both.
+        r2 = (
+            (float(beta @ cross @ beta) - centred_mean) / tss
+            if tss > 0
+            else float("nan")
+        )
 
         slopes = _slope_positions(self._param_names)
         statistic = float("nan")
@@ -1339,9 +1547,9 @@ class ErrorsInVariablesRegress:
             pvalue = float(stats.f.sf(statistic, len(slopes), dof))
 
         e: dict[str, Any] = {
-        # ``e(title)``: measured from a live run -- "Errors-in-variables regression".
-        "title": "Errors-in-variables regression",
-            "N": n,
+            # ``e(title)``: measured from a live run -- "Errors-in-variables regression".
+            "title": "Errors-in-variables regression",
+            "N": reported_n,
             "df_m": float(len(slopes)),
             "df_r": float(dof),
             "rank": k,
@@ -1351,6 +1559,9 @@ class ErrorsInVariablesRegress:
             "p": pvalue,
             "reliab": dict(self._reliab),
             "vce": "unadjusted",
+            # MACROS: measured "" when unweighted, "fweight"/"aweight" with "= w" otherwise.
+            "wtype": weight_label or "",
+            "wexp": self._weight_expression or "",
         }
 
         return _SystemResults(
@@ -1359,6 +1570,8 @@ class ErrorsInVariablesRegress:
             cov=covariance,
             resid=residual,
             fittedvalues=X @ beta,
+            # ``nobs`` stays the ROW count even under fweight, where e(N) is the replicated count:
+            # ``resid`` has n entries and StataResults rejects a nobs that disagrees with it.
             nobs=n,
             df_resid=float(dof),
             df_model=float(len(slopes)),
@@ -1414,6 +1627,9 @@ class ManovaResults(ResultSerialisation):
     fitted_values: Any = None
     #: The observed response matrix, used by ``residuals``.
     responses: Any = None
+    #: ``e(wtype)``/``e(wexp)``: macros, "" when unweighted.
+    wtype: str = ""
+    wexp: str = ""
 
     # -- aliases kept for the previously exported attribute names ----------
     @property
@@ -1783,6 +1999,9 @@ class ManovaResults(ResultSerialisation):
             result["rmse"] = list(self.rmse_by_equation)
             result["F"] = list(self.f_by_equation)
             result["p_F"] = list(self.p_f_by_equation)
+        # MACROS: measured "" when unweighted, "fweight"/"aweight" with "= w" otherwise.
+        result["wtype"] = self.wtype
+        result["wexp"] = self.wexp
         return result
 
 
@@ -1803,6 +2022,8 @@ class Manova:
         groups: Any,
         *,
         term: str = "group",
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         Y = np.atleast_2d(np.asarray(responses, dtype=float))
         if Y.shape[0] == 1:
@@ -1820,10 +2041,29 @@ class Manova:
         #: ``e(depvar)`` -- filled by ``from_formula``; the array constructor has
         #: no names to record.
         self._response_names: list[str] = []
+        #: WEIGHTS.  ``manova`` takes fweight and aweight (measured: ``[iw=w]`` and
+        #: ``[pw=w]`` are both r(101)).  Resolution happens in :meth:`from_formula`,
+        #: which is the only place the data frame and its column names are known;
+        #: this constructor takes the already-resolved per-observation array.
+        self._weight_spec: Any = None
+        self._weight_expression = ""
+        if weights is not None:
+            raw = np.asarray(weights, dtype=float).reshape(-1)
+            if raw.size != Y.shape[0]:
+                raise ValueError(
+                    f"manova: {raw.size} weights but {Y.shape[0]} observations"
+                )
+            self._weight_spec = raw
 
     @classmethod
     def from_formula(
-        cls, formula: str, data: pd.DataFrame, *, subset: Any = None
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "Manova":
         """Build from ``"y1 y2 = g"``."""
 
@@ -1848,11 +2088,20 @@ class Manova:
                 "valued (Stata: 'factor variables may not contain noninteger "
                 "values'); covariates are not implemented"
             )
+        # Weight resolution needs the data frame, so it happens here rather than in
+        # ``__init__``: the constructor only ever sees a bare array.  ``manova`` uses
+        # every row of the (already subsetted) frame, so the kept index is all of it.
+        kept = np.arange(len(data))
+        spec, expression = _system_weights(
+            "manova", weights, weight_type, data, kept
+        )
         model = cls(
             data[outcomes].to_numpy(dtype=float),
             predictor.to_numpy(),
             term=factor,
         )
+        model._weight_spec = spec
+        model._weight_expression = expression
         #: ``e(depvar)``: the response names, space-separated as Stata stores them.
         model._response_names = list(outcomes)
         return model
@@ -1868,23 +2117,56 @@ class Manova:
             raise ConsistencyError(
                 "manova: the factor has a single level, so there is nothing to test"
             )
-        df_error = n - g
+
+        # ---- weights ---------------------------------------------------------
+        #
+        # ``manova`` takes fweight and aweight; ``[iw=w]`` and ``[pw=w]`` are r(101).
+        # The two weight types differ in exactly two places and agree everywhere else:
+        #
+        #   * the SCALE.  fweight uses the raw counts (so sum(w) = 660 here);
+        #     aweight is normalised to mean one (sum(w) = n).  Both give the same
+        #     Wilks' lambda, because scaling W and H by the same constant cancels
+        #     inside E^-1 H -- measured: raw and mean-one aweight agree to 1e-10 on
+        #     lambda, F and r2, and disagree only on rmse.
+        #   * the DEGREES OF FREEDOM.  e(df_r) is sum(w) - g under fweight (657)
+        #     and n - g under aweight (117).  That single divisor is the whole
+        #     difference between the two weight types' rmse rows: 0.9857164 against
+        #     0.9960024 on the probe fixture, both reproduced to every digit Stata
+        #     prints.
+        spec = getattr(self, "_weight_spec", None)
+        if spec is None:
+            weight = np.ones(n, dtype=float)
+            weight_label = None
+        else:
+            weight, weight_label = _system_weight_columns(spec)
+        total_weight = float(weight.sum())
+        reported_n = int(round(total_weight)) if weight_label == "fweight" else n
+
+        df_error = total_weight - g if weight_label == "fweight" else n - g
         if df_error <= 0:
             raise ConsistencyError(
                 f"manova: {n} observations in {g} groups leave no residual degrees "
                 "of freedom"
             )
 
-        grand_mean = Y.mean(axis=0)
+        # Weighted group means and cross-products.  ``within`` is the weighted
+        # scatter inside groups and ``between`` the weighted scatter of the group
+        # means around the weighted grand mean -- both need the WEIGHTED mean, not
+        # the plain one: on the probe fixture an unweighted centre leaves Wilks'
+        # lambda at 0.2457 under fweight where Stata prints 0.2525.
+        grand_mean = (weight[:, None] * Y).sum(axis=0) / total_weight
         within = np.zeros((p, p))
         between = np.zeros((p, p))
         for code in groups:
-            block = Y[self._codes == code]
-            block_mean = block.mean(axis=0)
+            mask = self._codes == code
+            block = Y[mask]
+            block_weight = weight[mask]
+            block_total = float(block_weight.sum())
+            block_mean = (block_weight[:, None] * block).sum(axis=0) / block_total
             centred = block - block_mean
-            within += centred.T @ centred
+            within += (block_weight[:, None] * centred).T @ centred
             difference = (block_mean - grand_mean).reshape(-1, 1)
-            between += block.shape[0] * (difference @ difference.T)
+            between += block_total * (difference @ difference.T)
 
         # Wilks' lambda = |W| / |W + B|
         denominator = float(np.linalg.det(within + between))
@@ -2005,18 +2287,25 @@ class Manova:
         rmse_by_equation: list[float] = []
         f_by_equation: list[float] = []
         p_f_by_equation: list[float] = []
+        # Per-equation fit measures, WEIGHTED.  Stata's rows use the weighted
+        # total, the weighted group means and e(df_r) as the divisor -- measured:
+        # under fweight the r2 rows are 0.1584/0.7402 (unweighted would be
+        # 0.1924/0.7469) and rmse divides by 657, not 117.
         for j in range(p):
             response = Y[:, j]
-            total = float(np.sum((response - response.mean()) ** 2))
-            # Within-group residual sum of squares for this equation.
+            centre = float((weight * response).sum() / total_weight)
+            total = float((weight * (response - centre) ** 2).sum())
             residuals = np.zeros_like(response)
             for code in groups:
                 mask = self._codes == code
                 block = response[mask]
-                residuals[mask] = block - block.mean()
-            rss_j = float(residuals @ residuals)
+                block_weight = weight[mask]
+                residuals[mask] = block - float(
+                    (block_weight * block).sum() / block_weight.sum()
+                )
+            rss_j = float((weight * residuals**2).sum())
             r2_j = 1.0 - rss_j / total if total > 0.0 else float("nan")
-            df_resid_j = n - design_columns
+            df_resid_j = float(df_error)
             rmse_j = (
                 float(np.sqrt(rss_j / df_resid_j)) if df_resid_j > 0 else float("nan")
             )
@@ -2040,7 +2329,7 @@ class Manova:
             F=float(statistic),
             p=pvalue,
             term=self._term,
-            nobs=int(n),
+            nobs=reported_n,
             groups=g,
             n_equations=int(p),
             statistics={
@@ -2060,4 +2349,6 @@ class Manova:
             coefficients=coefficients,
             fitted_values=design @ coefficients,
             responses=Y,
+            wtype=weight_label or "",
+            wexp=self._weight_expression or "",
         )

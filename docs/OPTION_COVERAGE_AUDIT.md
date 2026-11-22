@@ -3244,3 +3244,99 @@ SUPPORTED。
 
 **范围声明**：`correlation(ar1)` / `psar1` 仍未实现（`xtpcse.ado` 里对应代码块本身已被
 注释掉，但 Stata 命令仍接受该选项并改走 Prais-Winsten），本轮未触碰。
+
+### 13.41 `mvreg` / `eivreg` / `manova` 的 `fweight` / `aweight`（三个命令三种 `e(N)` 口径）
+
+**实测接受集（StataNow 19.5，200 行 fixture）**：三者都接受 `[fw=w]` 与 `[aw=w]`，都拒绝
+`[iw=w]`（r(101) "iweights not allowed"）与 `[pw=w]`（r(101) "pweights not allowed"）。本包
+逐条复现 r(101) 原文，不静默降级为 aweight——「接受 Stata 拒绝的权重」等于对外提供一个
+Stata 并不存在的估计量。
+
+**fixture**：`np.random.default_rng(4242)`，`N=200`，`y1 = normal + 1.5`、`y2 = 0.6*normal - 0.4`、
+`x1/x2/x3 = normal`、`w = arange(N) % 5 + 1`（**sum(w) = 600 ≠ n = 200**）。
+权重刻意循环而不是全 1：`sum(w) - k` 与 `n - k` 在 sum(w)==n 时**恒等**，那样写测试等于没测。
+
+**三个命令的 `e(N)` 口径各不相同**（这是本轮最容易搞错的一点，且没有统一规律）：
+
+| 命令 | fweight 的 `e(N)` | aweight 的 `e(N)` | fweight 的 `e(df_r)` | aweight 的 `e(df_r)` |
+|---|---|---|---|---|
+| `mvreg` | **sum(w) = 600** | 200 | 596 | 196 |
+| `eivreg` | **sum(w) = 600** | 200 | 596 | 196 |
+| `manova` | **sum(w) = 660** | 120 | 657 | 117 |
+
+（manova 的 fixture 是 120 行三组各 40，`w = arange % 10 + 1`，sum(w)=660。）
+
+**`mvreg` 的公式**（aweight 先归一化到均值 1，使 sum(w)=n；fweight 用原值）：
+
+```
+total = weight.sum()
+bread = inv(X' W X)                       # W = diag(weight)
+beta  = bread @ (X' W Y)
+Sigma = (resid * weight[:,None]).T @ resid / (total - k)
+cov   = kron(Sigma, bread)
+```
+
+`k` 是**设计矩阵宽度**（3 斜率 + 截距 = 4），所以除数是 600 - 4 = 596。第一版测试写成
+`weight.sum() - 3`（只数斜率），得到 1.7e-3 的相对误差——正是这条测试要抓的错误本身。
+
+逐方程拟合量（Stata 里 `e(r2)`/`e(rmse)`/`e(F)`/`e(p_F)` 是**宏**不是标量，形如
+`' .0134 .0138'`）：`rss = sum(w*resid^2)`、`centre = sum(w*y)/total`、
+`tss = sum(w*(y-centre)^2)`、`r2 = 1 - rss/tss`、`rmse = sqrt(rss/df_r)`。
+
+**`eivreg` 的公式**（逐字实现 `eivreg.ado:243-288` 的 mata `getnewcov`）：
+
+```
+if aweight: wt = wt/sum(wt)*N        # 归一化到 sum=N
+M = sum(wt);  X_bar = mean(X, wt);  s = mean((X-X_bar)^2, wt)
+S = M * diag((1-r):*s)               # 注意乘 M
+A = cross(X, wt, X) - S;  invA = invsym(A)
+b = invA * cross(X, wt, y)
+v = y - X'b;  rb = (1-r):*b'
+H = v:*X :+ (X-X_bar)^2 :* rb'       # 逐观测
+if aweight: wt = wt:^2               # 仅 aweight 平方
+G = cross(H, wt, H);  V = invA*G*invA
+```
+
+**三个必须分开处理的细节**（任一搞错都会让「系数看起来对、标准误全错」）：
+
+1. **aweight 必须先归一化到 sum=N**。`A` 与 `b` 随 `w` 的整体尺度同比例缩放，二者相消，所以
+   系数对尺度不敏感；但 VCE 用 `w^2`，**不相消**。
+2. **VCE 的权重：fweight 用 `w`，aweight 用 `w^2`**。用错是 3.4 倍的 SE 误差（x1 得 .0437
+   对 Stata 的 .0849）；反过来给 fweight 用 `w^2` 也是 3.4 倍偏大。
+3. **`e(rmse) = sqrt((y'Wy - b'Ab)/(M-k))`**，不是 `sqrt(sum(w*e^2)/(M-k))`。两者只在 `A` 恰为
+   朴素 `X'X` 时相等，测量误差修正会把它们分开。
+4. **`e(r2)` 的分子分母都必须用加权中心**：`r2 = (b'Ab - ym2)/(y'Wy - ym2)`，`ym2 = (sum(w*y))^2/M`。
+   用未加权中心时 fweight 给 -1.967、aweight 给 0.01096，而两者正确的值同为 0.014327。
+
+**`eivreg` 的一个反直觉事实**：fweight 与 aweight 的**系数与 r2 逐位相同**（差 1.8e-15），
+因为归一化后 `A`/`b` 整体缩放抵消；但 V 相差 3 倍以上。测试把这条固化为断言。
+
+**`manova` 的公式**：W（组内）与 H（组间）都用**加权**均值——加权组均值与加权总均值。
+`W += (w[:,None]*centred).T @ centred`、`H += block_total * diff@diff.T`。aweight 归一化到均值 1
+（缩放同时作用于 W 与 H，在 `E^-1 H` 里相消），fweight 用原值——因此两者给出**相同**的 Wilks /
+F(逐方程) / r2，**只有 rmse 不同**，因为 `e(df_r)` 是 657 对 117。而多元 F 的 Rao 变换也用
+`e(df_r)`，故 **manova 的总 F 在两权重下不同**（324.71 对 57.42）。
+
+**`manova` 不 post 的量**：`e(W)`、`e(H)`（`matrix e(W) not found`，r111）、`e(N_g)`、
+`e(wilks_lambda)`。它 post `e(N)`/`e(df_r)`/`e(df_m)`/`e(B)`/`e(V)` 与上面四个宏。
+
+**早期误判与本轮教训**：第一版 manova 探针用 `w = arange%4+1` 且只打印 `e(B)`，三种情形看起来
+完全一样，差点得出「`e(B)` 不受权重影响」。换 `w = arange%10+1`（组内剧烈变化）后 fweight 的
+`e(B)` 明显改变（`2.g` 的 y1 从 .72089781 变成 .42339036）。**打印值相同先怀疑探针的输入没有
+变化，而不是先相信结论**——这是本项目第 5 次同类错误的变体。
+
+**测试**：`tests/test_system_weights.py`（50 项）。逐情形钉住系数/V/`e(N)`/`e(df_r)`/r2/rmse/F，
+外加四条结构性断言：
+- `mvreg` 的 fweight **必须等于 `expand w` 后的无权重拟合**（系数与 V 都到 1e-10，N 都是 600）；
+- `mvreg` 的 Sigma 除数**必须是 `sum(w) - k`**，且 `kron(Sigma, bread)` 必须精确重建 V；
+- `manova` 的两种权重**共享 Wilks/r2、不共享 rmse 与总 F**；
+- `e(wtype)`/`e(wexp)` 在无权重时为空串、加权时为 `"fweight"`/`"aweight"` + `"= w"`。
+
+容差按 Stata 的**打印精度**逐项设定而非一律 1e-9：Wilks 印 4 位小数（0.2457 对应真值
+0.24573183，绝对差 5e-5 而相对差 2e-4），故用 `abs=5e-5`；`e(r2)` 宏印 4 位有效数字，故用
+`atol=5e-5`；`e(rmse)` 宏 aweight 行印 7 位有效数字，故 `rtol=1e-6`（实测 1.3e-7）。
+
+**回归**：`pytest tests\test_system_weights.py tests\test_systems.py tests\test_manova_vecrank_e.py
+tests\test_manova_statistics.py tests\test_weight_inventory.py -q` → **162 passed**；命名规范
+38/38、0 待修。`tests/test_weight_inventory.py` 把 `MultivariateRegress`/`Eivreg`/`Manova` 从
+UNSUPPORTED 移入 SUPPORTED，并修掉此前遗留的重复项与垃圾占位符。

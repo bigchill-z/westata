@@ -2148,3 +2148,69 @@ aweight 与 iweight 的方差**互换**（aweight 拿到 0.0010143，应 0.00074
 
 **教训**：改一个内部函数的签名/语义时，必须回头跑**它所有其他调用路径**的测试。这次是
 `tests/test_pcse_weights.py` 抓到的 —— 只跑新写的 ar1 测试会完全看不到。
+
+## 71. 内部对象的构造是参数传递最容易断的地方
+
+**现象**：给 `tnbreg` 加 NB1（`dispersion(constant)`）时，我在 estimator 上设了
+`self._dispersion = "constant"`，参数名也正确变成 `/lndelta`，但 `e(ll)` 是
+**-411.5060280967** 而 Stata 给 **-412.8440006982596** —— 名字对了、数字是 NB2 的。
+
+**根因**：`_make_sm_model()` 会**新建**一个 `_CountLikelihood(self._y, self._X, ...)`，
+参数要显式列在构造调用里。在 estimator 上设的属性不会自动过去，新对象拿默认值 `"mean"` 走了 NB2。
+
+**修法**：`_CountLikelihood.__init__` 增加 `dispersion=`，`_make_sm_model` 显式传
+`getattr(self, "_dispersion", "mean")`。
+
+**教训**：改「配置型属性」时，先找**所有会把配置复制到另一个对象的地方**
+（`_make_sm_model`、`clone`、`deepcopy`、序列化往返）。只在新对象上读回一次，就能立刻发现。
+
+---
+
+## 72. 「选项被接受」不等于「选项生效」，而静默失效比报错危险得多
+
+**现象**：本轮三条缺口里，`tnbreg dispersion(constant)` 与 `zip/zinb probit` **都是命令正常收敛、
+数字看起来合理**。NB1 的 `ll` 与 NB2 只差 1.34（-412.84 对 -411.51），probit 与 logit 的 `ll` 差
+4.8e-4。没有任何报错、没有 NaN、没有奇异矩阵。
+
+**判断方法**：唯一可靠的是对着 Stata 的 `e(b)` 与 `e(ll)` 比。**"ll 差一点点"恰恰是最该警惕的
+信号** —— 真正的同模型应该到 1e-12，差 1e-3 以上就是另一个模型。
+
+**教训**：新增/核查一个选项时，"跑通了"不构成验收。必须钉住至少一个**该选项专属的判别量**：
+NB1 用 `e(ll)` + 参数名 `/lndelta`；probit 用通胀斜率 + `e(inflate)`。
+
+---
+
+## 73. 参数名与 `e()` 宏名是契约的一部分，不是装饰
+
+**现象**：`tnbreg dispersion(constant)` 在 Stata 里参数叫 **`/lndelta`**、宏叫 **`e(lndelta)`/`e(delta)`**，
+而默认 NB2 叫 `/lnalpha`、`e(lnalpha)`/`e(alpha)`。本包原先只发 `lnalpha`/`alpha`，NB1 拟合也照发。
+同理 `e(inflate)` 只写过 `"none"`，inflated 拟合时是**空串**，而 Stata 写的是链接名
+`"logit"`/`"probit"`。
+
+**为什么是契约**：`nlcom`/`lincom` 的表达式按名字索引、结果表的行名按名字打印、调用方的
+`results.e["alpha"]` 按名字取值。发错名字 = 对数不对。
+
+**教训**：加一个参数化变体时，同步清单是四项：**参数名、`e()` 标量名、`e()` 是否应缺键、
+以及该名字在其它 API（`lincom`/`predict`/序列化）里的可索引性**。
+
+---
+
+## 74. 覆盖钩子存在，不等于所有路径都尊重它
+
+**现象**：`mlogit` 的基类水平早就有 `_base_category` 覆盖钩子，但两处没接：
+`from_formula` 从未暴露参数（所以调用方根本设不了），而 `_fit_multinomial_pweight` 又**自己**
+按众数选基类 `base = levels[argmax(counts)]`，于是加权 + `baseoutcome=2` 会**静默返回默认参数化**，
+`e(baseoutcome)` 报 3。
+
+**教训**：实现一个覆盖开关后，要 grep **所有独立决定该值的代码路径**（本例是加权路径自己又选了一次），
+而不是只改主路径。这是个反复出现的形状：主路径走钩子、旁路自己算。
+
+---
+
+## 75. 审计条目也会多记：`zip nolrtest` 根本不存在
+
+**现象**：审计把 `zip ... nolrtest` 记为 `❌ 未实现`。实测
+`zip y x, inflate(x) nolrtest` 报 **r(198) option nolrtest not allowed** —— `zip` 没有这个选项。
+
+**教训**：一条 `❌` 在动手前必须先确认「Stata 到底接不接受它」。不接受的要标成
+「Stata 本身拒绝，本包无需实现」，而不是留成待办 —— 否则会去做一个**不存在**的功能。

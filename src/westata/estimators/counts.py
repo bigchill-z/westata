@@ -292,6 +292,44 @@ def _nb_logsf(k: float, mu: np.ndarray, alpha: float) -> np.ndarray:
     return stats.nbinom.logsf(k, size, p)
 
 
+def _nb1_terms(mu: np.ndarray, delta: float) -> tuple[np.ndarray, np.ndarray]:
+    """``(size, p)`` of the NB1 mass written as ``nbinom(size, p)``.
+
+    NB1 IS A DIFFERENT DISTRIBUTION FROM NB2, not the same one renamed. NB1 has a LINEAR variance
+    function ``Var = mu*(1 + delta)``, so its size parameter DEPENDS ON ``mu``:
+    ``size = mu/delta`` and ``p = 1/(1 + delta)``. NB2 instead has ``Var = mu + alpha*mu^2`` with a
+    CONSTANT ``size = 1/alpha``. MEASURED on StataNow 19.5, ``tnbreg y x1 x2, ll(1)
+    dispersion(constant)`` reports ``e(b) = 0.7897227129184197, -0.4163072733019305,
+    -0.23240269550331813, -3.411713355729364`` with ``ll = -412.8440006982596`` and the last
+    parameter NAMED ``lndelta`` -- Stata spells the NB1 dispersion ``delta`` and the NB2 one
+    ``alpha``, which is the clearest signal that they are not interchangeable.
+    """
+
+    bounded = max(float(delta), 1e-12)
+    return mu / bounded, 1.0 / (1.0 + bounded)
+
+
+def _nb1_logpmf(y: np.ndarray, mu: np.ndarray, delta: float) -> np.ndarray:
+    size, p = _nb1_terms(mu, delta)
+    return (
+        gammaln(y + size)
+        - gammaln(size)
+        - gammaln(y + 1.0)
+        + size * np.log(p)
+        + y * np.log(np.maximum(1.0 - p, 1e-300))
+    )
+
+
+def _nb1_cdf(k: float, mu: np.ndarray, delta: float) -> np.ndarray:
+    size, p = _nb1_terms(mu, delta)
+    return stats.nbinom.cdf(k, size, p)
+
+
+def _nb1_logsf(k: float, mu: np.ndarray, delta: float) -> np.ndarray:
+    size, p = _nb1_terms(mu, delta)
+    return stats.nbinom.logsf(k, size, p)
+
+
 # ---------------------------------------------------------- statsmodels backend
 
 
@@ -343,11 +381,33 @@ class _CountLikelihood(GenericLikelihoodModel):
         weights: Any = None,
         offset: Any = None,
         exposure: Any = None,
+        dispersion: str = "mean",
+        inflate_link: str = "logit",
         **kwargs: Any,
     ) -> None:
         if family not in ("poisson", "nb"):
             raise ValueError(f"unknown count family {family!r}")
         self.family = family
+        # THE INFLATION EQUATION HAS A LINK, and `zip`/`zinb` accept `probit` for it.
+        # MEASURED on StataNow 19.5 (800 rows, 30% inflated): `zinb y x1 x2, inflate(x1)` gives
+        # ll -1064.6929328298 while the SAME call with `probit` gives -1064.6924493636 and different
+        # inflation coefficients (-0.05787040 vs -0.03569080 on x1). So the option really changes
+        # the estimate and cannot be accepted-and-ignored. The count equation is untouched.
+        key = str(inflate_link).strip().lower()
+        if key not in ("logit", "probit"):
+            raise ValueError(
+                f"unknown inflation link {inflate_link!r}; Stata offers 'logit' or 'probit'"
+            )
+        self._inflate_link = key
+        # THE DISPERSION HAS TO TRAVEL WITH THE LIKELIHOOD OBJECT. `_make_sm_model` builds a FRESH
+        # `_CountLikelihood`, so setting `_dispersion` on the estimator alone left this object at its
+        # default: `tnbreg ..., dispersion(constant)` fitted NB2 and reported ll = -411.5060280967
+        # where Stata gives -412.8440006986. MEASURED after passing it through: b agrees with
+        # StataNow 19.5 to 5e-8 and ll to 3e-10.
+        self._dispersion = (
+            "constant" if str(dispersion).strip().lower() in ("constant", "nb1", "linear")
+            else "mean"
+        )
         # WEIGHTS MULTIPLY THE LOG-LIKELIHOOD, as Stata does for ``ztp``/``tnbreg``: ``fweight``,
         # ``iweight`` and ``pweight`` all enter the likelihood the same way and differ ONLY in what
         # ``e(N)`` reports and (for ``pweight``) in the VCE. MEASURED: `ztp y x1 [fw=w]` and
@@ -489,6 +549,10 @@ class _CountLikelihood(GenericLikelihoodModel):
             gamma = self._inflate_exog @ params[k : k + m]
         alpha = None
         if self.family == "nb":
+            # ONE SLOT, TWO DISTRIBUTIONS: NB2 reads it as `alpha` (Var = mu + alpha*mu^2), NB1 as
+            # `delta` (Var = mu*(1 + delta)). Both are estimated on the log scale, so the same
+            # exponentiation is right for either; which one it means is decided by
+            # `_dispersion`, and the accessors below dispatch on it.
             alpha = float(np.exp(np.clip(params[-1], -_ETA_CLIP, _ETA_CLIP)))
         return mu, gamma, alpha
 
@@ -496,6 +560,8 @@ class _CountLikelihood(GenericLikelihoodModel):
     def _log_mass(self, mu: np.ndarray, alpha: float | None) -> np.ndarray:
         if alpha is None:
             return _poisson_logpmf(np.asarray(self.endog, dtype=float), mu)
+        if getattr(self, "_dispersion", "mean") == "constant":
+            return _nb1_logpmf(np.asarray(self.endog, dtype=float), mu, alpha)
         return _nb_logpmf(np.asarray(self.endog, dtype=float), mu, alpha)
 
     def _log_truncation(self, mu: np.ndarray, alpha: float | None) -> np.ndarray:
@@ -506,10 +572,15 @@ class _CountLikelihood(GenericLikelihoodModel):
         if self.upper is None:
             if alpha is None:
                 return stats.poisson.logsf(below, mu)
+            if getattr(self, "_dispersion", "mean") == "constant":
+                return _nb1_logsf(below, mu, alpha)
             return _nb_logsf(below, mu, alpha)
         if alpha is None:
             upper_cdf = stats.poisson.cdf(self.upper, mu)
             lower_cdf = stats.poisson.cdf(below, mu)
+        elif getattr(self, "_dispersion", "mean") == "constant":
+            upper_cdf = _nb1_cdf(self.upper, mu, alpha)
+            lower_cdf = _nb1_cdf(below, mu, alpha)
         else:
             upper_cdf = _nb_cdf(self.upper, mu, alpha)
             lower_cdf = _nb_cdf(below, mu, alpha)
@@ -535,8 +606,14 @@ class _CountLikelihood(GenericLikelihoodModel):
         # Both logarithms are taken in log-space (log sigmoid / log 1-sigmoid)
         # so a near-certain structural zero cannot underflow to log(0).
         gamma = np.clip(gamma, -_ETA_CLIP, _ETA_CLIP)
-        log_pi = -np.logaddexp(0.0, -gamma)
-        log_one_minus = -np.logaddexp(0.0, gamma)
+        if getattr(self, "_inflate_link", "logit") == "probit":
+            # pi = Phi(gamma), so log pi = log Phi(gamma) and log(1-pi) = log Phi(-gamma). Keeping
+            # those in log space means a near-certain structural zero cannot underflow.
+            log_pi = stats.norm.logcdf(gamma)
+            log_one_minus = stats.norm.logcdf(-gamma)
+        else:
+            log_pi = -np.logaddexp(0.0, -gamma)
+            log_one_minus = -np.logaddexp(0.0, gamma)
         log_zero = np.logaddexp(log_pi, log_one_minus + self._zero_log_mass(mu, alpha))
         y = np.asarray(self.endog, dtype=float)
         return np.where(y == 0.0, log_zero, log_one_minus + log_f)
@@ -780,6 +857,8 @@ class _CountBase(_DiscreteBase):
             weights=getattr(self, "_truncation_weights", None),
             offset=getattr(self, "_offset_values", None),
             exposure=getattr(self, "_exposure_values", None),
+            dispersion=getattr(self, "_dispersion", "mean"),
+            inflate_link=getattr(self, "_inflate_link", "logit"),
         )
 
     def _resolve_shift(
@@ -919,9 +998,22 @@ class _CountBase(_DiscreteBase):
         if groups is not None:
             scalars["N_clust"] = int(np.unique(groups).size)
         if self._family == "nb":
-            lnalpha = float(params[-1])
-            scalars["lnalpha"] = lnalpha
-            scalars["alpha"] = float(np.exp(np.clip(lnalpha, -_ETA_CLIP, _ETA_CLIP)))
+            # STATA RENAMES THE DISPERSION SCALARS WITH THE PARAMETERISATION. MEASURED on
+            # StataNow 19.5: `tnbreg ..., dispersion(constant)` posts e(lndelta) and e(delta)
+            # (delta = 0.032984637515905066 on the fixture) and does NOT post alpha at all,
+            # while the default posts e(lnalpha)/e(alpha). Publishing both names would let a
+            # caller read a number under a label Stata never issued.
+            dispersion_value = float(params[-1])
+            if getattr(self, "_dispersion", "mean") == "constant":
+                scalars["lndelta"] = dispersion_value
+                scalars["delta"] = float(
+                    np.exp(np.clip(dispersion_value, -_ETA_CLIP, _ETA_CLIP))
+                )
+            else:
+                scalars["lnalpha"] = dispersion_value
+                scalars["alpha"] = float(
+                    np.exp(np.clip(dispersion_value, -_ETA_CLIP, _ETA_CLIP))
+                )
             scalars["k_aux"] = 1
         return scalars
 
@@ -1153,6 +1245,7 @@ class _ZeroInflatedBase(_CountBase):
         freq_weights: str | None = None,
         offset: Any = None,
         exposure: Any = None,
+        inflate_link: str = "logit",
     ) -> "_ZeroInflatedBaseT":
         """Build the model from a formula (Stata ``zip y x, inflate(z)``).
 
@@ -1178,6 +1271,18 @@ class _ZeroInflatedBase(_CountBase):
             )
 
         model = super().from_formula(formula, data, subset=subset)
+        # `probit` switches the INFLATION equation's link only. MEASURED (StataNow 19.5, 800 rows,
+        # 30% structural zeros): `zinb y x1 x2, inflate(x1)` -> ll -1064.6929328298, and the same
+        # call with `probit` -> -1064.6924493636 with a different inflation slope (-0.05787040 vs
+        # -0.03569080). The count equation is unaffected, so this is a one-line link swap rather
+        # than a second likelihood.
+        key = str(inflate_link).strip().lower()
+        if key not in ("logit", "probit"):
+            raise ConsistencyError(
+                f"{cls._stata_command}: inflate_link must be 'logit' or 'probit'; got "
+                f"{inflate_link!r}"
+            )
+        model._inflate_link = key
         if inflate is not None:
             model._set_inflate(formula, str(inflate).strip(), model._model_data)
         # Resolved on the estimation rows, exactly as the shared `_DiscreteBase.from_formula`
@@ -1246,6 +1351,12 @@ class _ZeroInflatedBase(_CountBase):
         if self._inflate_exog is None:
             scalars["inflate"] = "none"
         else:
+            # e(inflate) IS THE LINK, not just "yes". MEASURED on StataNow 19.5:
+            # `zip y x, inflate(z)` -> e(inflate) = "logit"; the same with `probit` -> "probit".
+            # The package only ever wrote "none" for the uninflated case, so `e(inflate)` was an
+            # empty string for every inflated fit and a caller could not tell the two models apart
+            # from e() alone.
+            scalars["inflate"] = str(getattr(self, "_inflate_link", "logit"))
             # A zero-inflated model has two linear predictors, so Stata's
             # ``e(k_eq)`` is 2 rather than the default 1 that ``_DiscreteBase``
             # records for the single-equation models -- and both equations carry
@@ -1342,9 +1453,39 @@ class _TruncatedBase(_CountBase):
         lower: float | None = 1,
         upper: float | None = None,
         param_names: list[str] | None = None,
+        dispersion: str = "mean",
     ) -> None:
         super().__init__(endog, exog, param_names=param_names)
+        self._set_dispersion(dispersion)
         self._set_limits(lower, upper)
+
+    def _set_dispersion(self, dispersion: str) -> None:
+        """``dispersion(mean)`` = NB2 (Stata's default for ``tnbreg``), ``dispersion(constant)`` = NB1.
+
+        MEASURED on StataNow 19.5: ``tnbreg y x1 x2, dispersion(constant)`` names its last
+        parameter ``lndelta`` and fits ``Var = mu*(1 + delta)``, while the default (NB2) names it
+        ``lnalpha`` and fits ``Var = mu + alpha*mu^2``. ``dispersion(mean)`` is accepted as an
+        explicit spelling of the default; Stata does not implement anything else here.
+        """
+
+        key = str(dispersion).strip().lower()
+        # `constant` is Stata's vocabulary for NB1 in tnbreg/nbreg, but the package already uses
+        # "constant"/"mean" for nbreg's dispersion argument -- keep those two names and add the
+        # NB1 alias so a caller who read the Stata help is not forced to translate.
+        if key in ("constant", "nb1", "linear"):
+            self._dispersion = "constant"
+        elif key in ("mean", "nb2", "quadratic"):
+            self._dispersion = "mean"
+        else:
+            raise ConsistencyError(
+                f"{self._base_command}: dispersion must be 'mean' (NB2) or 'constant' (NB1); "
+                f"got {dispersion!r}"
+            )
+        if self._dispersion == "constant" and self._family != "nb":
+            raise ConsistencyError(
+                f"{self._base_command}: dispersion() only applies to the negative binomial; "
+                "a Poisson model has no dispersion parameter"
+            )
 
     def _set_limits(self, lower: float | None, upper: float | None) -> None:
         if lower is None:
@@ -1395,6 +1536,7 @@ class _TruncatedBase(_CountBase):
         weight_type: str | None = None,
         offset: Any = None,
         exposure: Any = None,
+        dispersion: str = "mean",
     ) -> "_TruncatedBaseT":
         """Build from a formula (Stata ``ztp y x``, ``tpoisson y x, ll(1)``).
 
@@ -1430,7 +1572,9 @@ class _TruncatedBase(_CountBase):
         values = _truncation_weight_values(
             weights, resolved, data, kept_index, cls._base_command
         )
-        model = cls(y, X, lower=lower, upper=upper, param_names=names)
+        model = cls(
+            y, X, lower=lower, upper=upper, param_names=names, dispersion=dispersion
+        )
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         # This override builds the design itself, so it must record the response name too:
         # the base class does it for the ordinary count models, and without it e(depvar) is
@@ -1458,7 +1602,17 @@ class _TruncatedBase(_CountBase):
         return model
 
     def _extra_param_names(self, count: int) -> list[str]:
-        names = ["/lnalpha"] if self._family == "nb" else []
+        # STATA RENAMES THE PARAMETER WITH THE DISPERSION, and the name is what `nlcom`/`lincom`
+        # expressions and the coefficient table read. MEASURED on StataNow 19.5: `tnbreg ...,
+        # dispersion(constant)` posts `/lndelta` while the default posts `/lnalpha`.
+        if self._family == "nb":
+            names = (
+                ["/lndelta"]
+                if getattr(self, "_dispersion", "mean") == "constant"
+                else ["/lnalpha"]
+            )
+        else:
+            names = []
         return (names + [f"param{i + 1}" for i in range(count)])[:count]
 
     def _extra_scalars(self) -> dict[str, Any]:

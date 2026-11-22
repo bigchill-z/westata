@@ -4871,3 +4871,125 @@ helper 重算）、rho 截断、Prais-Winsten 第一行缩放、ar1≠psar1、�
 写入范围（见工作约定），不在本会话能够合法修改的范围内。
 
 结论：`irf`/`fevd` 的**数据**已可用，**图**待 `plotting.py` 的拥有者接线。
+
+
+### 13.54 三个「选项被接受但没有接线」的缺口：`mlogit baseoutcome()`、`tnbreg dispersion(constant)`、`zip/zinb probit`
+
+三条都在审计里记为 `❌`，实测后发现它们的性质不同：一条是**覆盖机制已存在但没暴露**，一条是
+**分布根本没有实现**，一条是**似然算对了但参数没传下去**。
+
+#### 13.54.1 `mlogit baseoutcome(#)`
+
+`e(baseoutcome)` 本来就发布，但**固定写成众数水平**，调用方无法改变。而
+`_Ordered`/`MultinomialLogit.fit` 里早就有 `_base_category` 这个覆盖钩子，只是 `from_formula`
+从未把它接出来 —— 典型的「机制在、出口没有」。
+
+**实测（StataNow 19.5，600 行三水平 fixture，`default_rng(77)`）**：四种拼法
+`e(ll)` **完全相同** `-570.9477023202843`，而 `e(b)` 不同 —— 基类是一个**归一化**，只改变
+参数化，不改变拟合：
+
+```
+baseoutcome(1)  b = 0,0,0 | 0.5938315696519947 -0.3240394305688916 0.00011300329286488721
+                        | -0.6756366670442615 0.5561105935521062 -0.021516270994475024
+baseoutcome(2)  b = -0.5938315696519947 0.3240394305688916 -0.00011300329286470426 | 0,0,0
+                        | -1.2694682366962562 0.8801500241209979 -0.02162927428733982
+```
+
+Stata 把基类那一块标成 `o.x1` 这样的列名并存零；本包用自己的 `<level>:<name>` 命名、同样归零，
+所以测试比的是数值契约。
+
+**修法**：`from_formula` 新增 `baseoutcome=`，只对 `_is_multinomial` 生效（`logit` 上传它会报
+「不是本命令的选项」，复现 Stata 的边界），并对不在结局取值里的水平报错。
+
+**顺带发现的真实遗漏**：`_fit_multinomial_pweight` 自己按众数选基类，忽略 `_base_category` ——
+于是 `baseoutcome=2` 的加权拟合会**静默返回默认参数化**，`e(baseoutcome)` 报 3。已修。
+
+#### 13.54.2 `tnbreg dispersion(constant)` —— NB1 是一个**不同的分布**
+
+`tnbreg.sthlp:143-147` 写得很清楚：
+
+- `dispersion(mean)`（默认，NB2）：dispersion `= 1 + alpha*exp(xb + offset)`，
+  `Var = mu + alpha*mu^2`，dispersion 参数**不随 mu 变**，`size = 1/alpha`；Stata 命名 `/lnalpha`。
+- `dispersion(constant)`（NB1）：dispersion `= 1 + delta`，`Var = mu*(1 + delta)`，
+  方差**对均值线性**，`size = mu/delta`、`p = 1/(1+delta)`；Stata 命名 **`/lndelta`**。
+
+**参数名不同就是最明确的信号**：这两个不是同一个东西换个叫法。
+
+**实测（StataNow 19.5，400 行零截断 fixture，`default_rng(53)`）**：
+
+```
+tnbreg y x1 x2, dispersion(constant)
+  b  = 0.7897227129184197, -0.4163072733019305, -0.23240269550331813, -3.411713355729364
+       (x1, x2, _cons, lndelta)
+  ll = -412.8440006982596
+  e(delta) = 0.032984637515905066
+```
+
+同一个数据上默认 NB2 给 `ll = -411.5060280967`、斜率 0.8374 —— **命令能收敛、数字看起来正常**，
+这正是缺失分支一直没被发现的原因。
+
+**修法**：
+- 新增 `_nb1_terms/_nb1_logpmf/_nb1_cdf/_nb1_logsf`（NB2 的四个函数旁边），NB1 的 `size` 是**向量**
+  `mu/delta`，NB2 是标量 `1/alpha`；
+- `_TruncatedBase` 与 `_CountLikelihood` 各增 `dispersion=`，`_log_mass`/`_log_truncation`/
+  `_zero_log_mass` 按 `_dispersion` 分派；
+- 参数名与 `e()` 同步改名：`/lndelta` + `e(lndelta)`/`e(delta)`，且**不再发布** `alpha`/`lnalpha`
+  （Stata 在该参数化下不发布它们）。
+
+**踩到的坑（已写入 error.md）**：只在 estimator 上设 `_dispersion` 不够 —— `_make_sm_model`
+会**新建**一个 `_CountLikelihood`，它拿默认值走 NB2，于是 `e(/lndelta)` 名字对了、数字却是 NB2 的
+（`ll = -411.5060280967` 而不是 `-412.844`）。
+
+**精度**：`e(ll)` 与 Stata 差 **1.1e-14 相对**；系数最差 1.8e-6 相对（`lndelta` 方向似然很平，
+这是优化器的收敛底噪，不是公式问题）。
+
+#### 13.54.3 `zip`/`zinb` 的 `probit`
+
+通胀方程默认 `pi = logistic(z'g)`，`probit` 只把它换成 `pi = Phi(z'g)`；计数方程完全不动。
+
+**实测（800 行、30% 结构零，`default_rng(91)`）**：
+
+| 命令 | `e(b)` | `e(ll)` |
+|---|---|---|
+| `zip y x1 x2, inflate(x1)` | 0.4329526778910137, -0.32077445627931467, 0.34949969585825635, -0.05785973355907806, -0.5850826570697854 | -1064.6929302802514 |
+| `... probit` | 0.4329284754895034, -0.32076901048343254, 0.3495286961828571, -0.03569091031061235, -0.3643379860041733 | -1064.6924484041335 |
+
+通胀斜率从 -0.05785973 移到 -0.03569091，**似然还变好了** —— 两个链接是真正不同的模型，所以
+「接受并忽略」是一个静默的错误答案。
+
+**修法**：`_CountLikelihood` 与 `_ZeroInflatedBase.from_formula` 各增 `inflate_link=`，
+用 `stats.norm.logcdf(±gamma)`（保持对数空间，避免「几乎必然的结构零」下溢）。
+
+**顺带发现的真实遗漏**：`e(inflate)` 此前**只写 `"none"`**，inflated 拟合时是空串；
+Stata 在 inflated 时写的是链接名 `"logit"`/`"probit"`。已修。
+
+#### 13.54.4 复核掉的一条
+
+审计 §… 记 `zip nolrtest` 为 `❌`。实测 **`zip y x, inflate(x) nolrtest` 报 r(198) option
+nolrtest not allowed** —— `zip` 根本没有这个选项，`nolrtest` 属于 `nbreg`/`zinb` 一类的 LR 检验
+控制。这条不是缺口，是审计多记的。
+
+#### 13.54.5 测试与回归
+
+| 文件 | 项数 |
+|---|---|
+| `tests/test_mlogit_baseoutcome.py` | 13 |
+| `tests/test_tnbreg_dispersion.py` | 21 |
+| `tests/test_zip_inflate_link.py` | 12 |
+
+回归：`pytest tests/test_counts_offset.py tests/test_truncated_weights.py tests/test_nbreg_pweight.py
+tests/test_discrete.py tests/test_discrete_pweight.py tests/test_mlogit.py tests/test_mlogit_pweight.py
+tests/test_mlogit_baseoutcome.py tests/test_zip_inflate_link.py tests/test_tnbreg_dispersion.py
+tests/test_weight_inventory.py` → **219 passed**；`check_naming.py` → 0 finding。
+
+#### 13.54.6 五条教训
+
+1. **「选项被接受」与「选项生效」是两件事，而静默失效最危险。** 三条缺口里有两条（NB1、
+   probit）都是**命令收敛、数字正常**，只有对着 Stata 的 `e(b)`/`e(ll)` 才能发现。
+2. **参数名是契约的一部分。** `/lndelta` vs `/lnalpha`、`e(delta)` vs `e(alpha)`、`e(inflate)` 的
+   链接名 —— `nlcom`/`lincom` 表达式和结果表都读它们，所以名字错了就是错了。
+3. **覆盖钩子要真的接出来。** `_base_category` 存在但 `from_formula` 没暴露，等于没有；
+   而 `_fit_multinomial_pweight` 又绕过它，说明「有一个钩子」不等于「所有路径都尊重它」。
+4. **内部对象的构造是参数传递最容易断的地方。** `_make_sm_model` 新建 `_CountLikelihood`，
+   在 estimator 上设的属性不会自动过去。改完必须**在新对象上读回**确认。
+5. **审计条目要一条条实测。** 这一轮三条 `❌` 里两条真、一条假（`zip nolrtest`）。

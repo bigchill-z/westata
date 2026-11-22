@@ -863,6 +863,7 @@ class _DiscreteBase:
         pweight: str | None = None,
         exposure: Any = None,
         offset: Any = None,
+        baseoutcome: Any = None,
     ) -> "_DiscreteT":
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -918,6 +919,27 @@ class _DiscreteBase:
             model = cls(y, X, param_names=names, freq_weights=weights)
         # Assigned AFTER construction so a subclass with its own `__init__` needs no new parameter.
         # Every estimator shares this from_formula, so the option reaches all of them at once.
+        # `baseoutcome(#)` -- mlogit only. Stata's default base is the MODE of the outcome
+        # (MEASURED: `mlogit rep78 price` picks level 3 on the auto data, the most frequent one), and
+        # the option simply overrides which level is normalised to zero. MEASURED on StataNow 19.5:
+        # `mlogit y x1 x2, baseoutcome(2)` moves the base to 2, the 2-block becomes the all-zero
+        # block, `e(baseoutcome)` reports 2, and every other coefficient is re-expressed RELATIVE to
+        # 2 -- so the estimates are not the default ones relabelled, they are a different
+        # parameterisation of the same likelihood (same e(ll), different e(b)).
+        if baseoutcome is not None:
+            if not getattr(cls, "_is_multinomial", False):
+                raise ConsistencyError(
+                    f"{cls._stata_command}: baseoutcome() selects which level of the outcome is "
+                    "normalised to zero, which only mlogit does; it is not an option of this command"
+                )
+            present = np.unique(model._y)
+            requested = float(baseoutcome)
+            if not np.any(np.isclose(present, requested)):
+                raise ConsistencyError(
+                    f"{cls._stata_command}: baseoutcome({baseoutcome}) names a level the outcome "
+                    f"does not take; the levels are {sorted(float(value) for value in present)}"
+                )
+            model._base_category = requested
         model._exposure = _check_offset_like(_exposure, model._y.size, "exposure")
         model._offset = _check_offset_like(_offset, model._y.size, "offset")
         if model._exposure is not None and model._offset is not None:
@@ -3819,7 +3841,13 @@ class MultinomialLogit(_DiscreteBase):
         weights = np.asarray(self._pweight, dtype=float)
         levels = np.unique(y)
         counts = np.array([(y == value).sum() for value in levels])
-        base = levels[int(np.argmax(counts))]
+        # `baseoutcome(#)` must reach this route too: the weighted fit rebuilds the same full
+        # layout, so ignoring `_base_category` here produced `e(baseoutcome)` 3 -- the DEFAULT mode
+        # -- while the caller had asked for 2, and silently returned the default parameterisation.
+        base = getattr(self, "_base_category", None)
+        if base is None:
+            base = levels[int(np.argmax(counts))]
+        base = float(base)
         free = [value for value in levels if value != base]
         codes = np.array(
             [free.index(value) if value in free else -1 for value in y]

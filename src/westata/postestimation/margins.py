@@ -927,17 +927,23 @@ def margins(
                     weight_vector = np.repeat(np.ones(counts.size), counts)
                 else:
                     weight_vector = None
+        # THE KEY MUST BE THE ACTUAL DESIGN COLUMN, not the base factor name. A factor expands to
+        # `C(g)[T.2.0]`, `C(g)[T.3.0]`, ... and `_apply_at` looks values up by those exact names.
+        # Keying by `C(g)` instead raised `at(): column 'C(g)' not in [...]` for EVERY model with a
+        # factor -- measured on `y ~ x + C(g)`, so `atmeans` was unusable there rather than merely
+        # approximate.
+        #
+        # Each indicator column gets its own mean, which is exactly Stata's behaviour: for a 3-level
+        # balanced factor the two indicators average 1/3 and 1/3, and the reference level is the
+        # omitted category that both carry zero on.
         for name, position in position_by_name.items():
             if str(name) == "Intercept":
                 continue
-            base = str(name).split("[")[0]
-            if base in means:
-                continue
             column = exog[:, position]
             if weight_vector is None:
-                means[base] = float(np.mean(column))
+                means[str(name)] = float(np.mean(column))
             else:
-                means[base] = float(np.average(column, weights=weight_vector))
+                means[str(name)] = float(np.average(column, weights=weight_vector))
         at = means
 
     # ``at()`` with a SEQUENCE of values produces one result per value (and one per

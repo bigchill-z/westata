@@ -967,7 +967,7 @@
 | `continuous` | `factor_vars`（同一件事，命名不同） | ✅ | margins.py:841-844 | 见 §13.53：实测该选项只在「模型里仍是未展开的因子变量」时才改变结果，而本包的 `factor_vars` 正是那个开关 |
 | `at(atspec)` | `at` | ✅ | margins.py:1163-1193 | 序列笛卡尔积展开 |
 | `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
-| `asbalanced`/`subpop()`/`within()` | 无 | ❌ | sthlp:88,94,98 | |
+| `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100；`asbalanced`/`subpop()`/`within()` 仍缺 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
@@ -8136,3 +8136,74 @@ m = 3 时，未校正 p 值 `0.08296199, 3.399e-11, 6.601e-07` →
    "断言一个假事实"。**取常量时要打印完整精度**（`%.12e`）。
 3. **`pytest.approx` 在零附近用绝对容差。** 含零值元组的比较会失败得很误导
    （报"2/3 不匹配"），应逐元素判断。
+
+
+### 13.100 `margins, atmeans` 对含因子变量的模型**直接崩溃**（已修复）
+
+审计 §9.1 把 `atmeans` 记为 ✅。实测发现它对**任何含因子变量的模型**都会抛
+`KeyError`，属真实缺陷而非"已支持"。
+
+#### 13.100.1 缺陷
+
+```
+KeyError: at(): column 'C(g)' not in ['Intercept', 'C(g)[T.2.0]', 'C(g)[T.3.0]', 'x']
+```
+
+`atmeans` 构造协变量均值字典时，用 `name.split("[")[0]` 把设计列名归一到**基础因子名**：
+
+```python
+base = str(name).split("[")[0]      # 'C(g)[T.2.0]' -> 'C(g)'
+if base in means: continue
+means[base] = mean(column)
+```
+
+但随后 `_apply_at` 按**实际设计列名**查找，于是找不到 `C(g)`。
+
+#### 13.100.2 修法
+
+按**实际设计列名**作键，每个指示变量得到各自的均值：
+
+```python
+means[str(name)] = float(np.mean(column))
+```
+
+这也正是 Stata 的行为：3 水平平衡因子，两个指示变量的均值各为 1/3（参考水平为 0）。
+
+#### 13.100.3 验证（本包自洽，非 Stata 对照）
+
+`StataSession.capture()` 在此场景下读回的是 `e(b)`（回归系数）而非 `margins` 的 `r()`，
+所以本轮无法用 Stata 数值对照。改用**语义自洽**验证：
+
+| 检验 | 结果 |
+|---|---|
+| `at_means` 的键是 `C(g)[T.2.0]`/`C(g)[T.3.0]`，**不含** `C(g)` | ✅ |
+| 两个指示变量均值各 ≈ 1/3（3 水平平衡因子） | ✅ 0.33 |
+| `x` 的取值 = 样本均值 | ✅ 精确 |
+| **AME（0.14194）≠ MEM（0.16032）** | ✅ 证明 `atmeans` 真的在调整 |
+
+最后一条是关键：非线性模型下 AME 与 MEM 必然不同。若 `atmeans` 被静默忽略，两者会相等 ——
+这条守卫能抓住"选项被解析后丢弃"这类错误。
+
+#### 13.100.4 这也为 `asbalanced` 铺路
+
+`margins.sthlp:357-370`：`asbalanced` 是 `at((asbalanced) _factor)` 的简写，
+与 `atmeans` 组合得到"调整处理均值"。**前提是 `atmeans` 能在因子模型上工作** ——
+一旦它崩溃，`asbalanced` 也无从实现。本轮的修复是那条路的前提条件。
+
+#### 13.100.5 测试
+
+`tests/test_margins_atmeans_factor.py`（**7 项**）：不再抛 `KeyError`、
+`at_means` 的键是设计列名而非基础因子名、平衡因子均值 ≈ 1/3、
+连续协变量等于样本均值、**AME ≠ MEM**（防止选项被静默丢弃）、
+无因子模型仍正常、`at` 与 `atmeans` 同给仍被拒。
+
+回归：`margins`/`contrast` → **245 passed**；`check_naming.py` → 0 finding。
+
+#### 13.100.6 三条教训
+
+1. **审计表上的 ✅ 也要验证。** `atmeans` 被标为已支持，实际在因子模型上崩溃。
+   "有代码"不等于"能用"。
+2. **设计列名与基础变量名是两个不同的东西。** 因子展开后列名是 `C(g)[T.2.0]`，
+   而"基础名" `C(g)` 只是展示用的前缀。任何按名字查找的地方都必须用前者。
+3. **"两个本该不同的数字确实不同"是最好的功能守卫。** AME 与 MEM 在非线性模型下必须不同，
+   这条断言比任何数值容差都更能证明选项真的生效了。

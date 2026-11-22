@@ -50,8 +50,7 @@ def data():
 
 def test_the_uncapped_estimate_matches_stata(data) -> None:
     result = ws.treatment_effects_psmatch(
-        data["re78"], data["treat"], data[COVARIATES].to_numpy(float)
-    )
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), estimand="atet")
     assert float(result.ate) == pytest.approx(2639.8646, abs=5e-4)
 
 
@@ -59,8 +58,7 @@ def test_a_loose_caliper_changes_nothing(data) -> None:
     """0.1 excludes no control on this sample, so the answer must be identical."""
 
     capped = ws.treatment_effects_psmatch(
-        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=0.1
-    )
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=0.1, estimand="atet")
     assert float(capped.ate) == pytest.approx(2639.8646, abs=5e-4)
     assert float(capped.caliper) == pytest.approx(0.1)
 
@@ -74,20 +72,17 @@ def test_matches_stay_inside_the_caliper(data) -> None:
     """
 
     uncapped = ws.treatment_effects_psmatch(
-        data["re78"], data["treat"], data[COVARIATES].to_numpy(float)
-    )
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), estimand="atet")
     for limit in (0.05, 0.01, 1e-3):
         capped = ws.treatment_effects_psmatch(
-            data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=limit
-        )
+            data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=limit, estimand="atet")
         assert capped.matches_max <= uncapped.matches_max
         assert capped.matches_min >= 1
 
 
 def test_the_caliper_is_reported(data) -> None:
     uncapped = ws.treatment_effects_psmatch(
-        data["re78"], data["treat"], data[COVARIATES].to_numpy(float)
-    )
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), estimand="atet")
     assert np.isnan(float(uncapped.caliper))
 
 
@@ -95,8 +90,7 @@ def test_a_tight_but_feasible_caliper_only_removes_matches(data) -> None:
     """A caliper between 0 and 0.1 may drop some treated units but cannot add any."""
 
     tight = ws.treatment_effects_psmatch(
-        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=0.05
-    )
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=0.05, estimand="atet")
     assert tight.matches_min >= 1
     assert tight.matches_max <= 8  # the uncapped maximum measured on this sample
 
@@ -112,8 +106,7 @@ def test_every_nneighbor_count_matches_stata(data, nneighbor: int) -> None:
         data["re78"],
         data["treat"],
         data[COVARIATES].to_numpy(float),
-        nneighbor=nneighbor,
-    )
+        nneighbor=nneighbor, estimand="atet",)
     assert float(result.ate) == pytest.approx(
         STATA_BY_NNEIGHBOR[nneighbor], abs=5e-4
     )
@@ -132,14 +125,12 @@ def test_the_tolerance_does_not_merge_distinct_distances(data) -> None:
         data["treat"],
         data[COVARIATES].to_numpy(float),
         nneighbor=3,
-        tie_tolerance=1e-6,
-    )
+        tie_tolerance=1e-6, estimand="atet",)
     tight = ws.treatment_effects_psmatch(
         data["re78"],
         data["treat"],
         data[COVARIATES].to_numpy(float),
-        nneighbor=3,
-    )
+        nneighbor=3, estimand="atet",)
     assert float(tight.ate) == pytest.approx(2397.636, abs=5e-4)
     # And the loose tolerance is demonstrably a different, wrong answer.
     assert abs(float(loose.ate) - 2397.636) > 10.0

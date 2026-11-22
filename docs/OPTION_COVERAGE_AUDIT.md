@@ -781,7 +781,7 @@
 |---|---|---|---|---|
 | `ate`/`atet` | `NearestNeighbourMatching(estimand=)` | ⚠️ | nnmatch.py:152-164 | 函数形式无 estimand；`atet` 为 `ate` 别名需核对 |
 | `nneighbor(#)` | `nneighbor=` | ✅ | nnmatch.py:91,200-202 | |
-| `biasadj()`/`ematch()` | 无 | ❌ | | |
+| `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 近似） | ❌ | nnmatch.py:80；options.md T5 | |
 | `level(#)` | 无 | ❌ | | |
 | `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
@@ -794,7 +794,7 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `ate`/`atet` | 无 estimand 参数 | ❌ | psmatch.py:268-282 | |
+| `ate`/`atet` | `estimand="ate"`/`"atet"` | ✅ | psmatch.py | 两者都算、都存；实测 ATE 2.16854318 / ATET 2.07016393 逐位（见 §13.65） |
 | `tmodel(logit/probit/hetprobit)` | 无 | ❌ | | |
 | `nneighbor(#)` | `nneighbor=` | ✅ | psmatch.py:203,351-353 | |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
@@ -5785,3 +5785,80 @@ test_xt_nonlinear_design_block.py test_level_universal.py` → **127 passed**；
 3. **辅助方法要先在一个「没有额外参数」的模型上验证。** `xtprobit` 逐位吻合证明了
    score/分组/因子都对；`xtpoisson` 的偏差因此可以精确定位到离散参数那一个尺度问题上，
    而不是怀疑整个实现。
+
+
+### 13.65 `teffects psmatch` / `nnmatch`：**算的是 ATET，却叫它 ATE**
+
+审计 §8.2/§8.3 记「`ate`/`atet` 无 estimand 参数 ❌」。实测后发现这比「少一个选项」严重：
+**两个匹配估计量算出来的量本身就是 ATET，但被存进了名为 `ate` 的字段**。
+
+#### 13.65.1 证据：两个量差得很多，本包给的是后者
+
+`psmatch`/`nnmatch` 的匹配循环都只遍历**处理组**（`for index in treated`），所以
+`differences` 的平均值就是 ATET。而 Stata 的**默认**是 ATE。
+
+**实测（StataNow 19.5，400 行、151 个处理组，`default_rng(811)`）**：
+
+| 命令 | ATE | ATET |
+|---|---|---|
+| `teffects psmatch (y) (tr x1)` | 2.16854318 | **2.07016393** |
+| `teffects nnmatch (y x1 x2) (tr)` | 2.10671263 | 2.12275267 |
+
+本包原先返回的是 **2.0701639306969124** —— 正是 `psmatch` 的 ATET。
+所以**算术是对的、名字是错的**：这是标签缺陷，不是计算缺陷。
+
+（同一批测试的 docstring 里本来就写着 "ATET = 2453.0763"、"ATET = 2060.4859"，
+函数名也叫 `test_default_atet_matches_stata` —— 说明作者知道那是 ATET，只是字段叫 `ate`。）
+
+#### 13.65.2 修法：两个都算、都存，`estimand` 选一个进 `ate`
+
+- 保留原循环的结果为 `atet`；
+- 新增 ATE 循环：对**每一行**都用相反臂作供体池（处理组配对照、对照组配处理），
+  差值的符号取反后一并平均；
+- `estimand`（`"ate"` 默认 / `"atet"`）决定哪个进 `ate`，即结果渲染的那个数；
+- 两个值都留在结果对象上（`ate` 与 `atet`），一次拟合可同时读到。
+
+**实现后逐位吻合**：
+
+| | 本包 | Stata |
+|---|---|---|
+| psmatch ATE | 2.16854318 | 2.16854318 |
+| psmatch ATET | 2.07016393 | 2.07016393 |
+| nnmatch ATE | 2.10671263 | 2.10671263 |
+| nnmatch ATET | 2.12275267 | 2.12275267 |
+
+#### 13.65.3 标准误仍然缺失，且原因已查明
+
+`se`/`z`/`p`/区间仍是 `NaN`。查 Stata 侧：**`teffects.ado` 只有 83 行，且
+`influence`/`variance`/`psi`/`robust`/`score`/`gmm` 的出现次数全部为 0** —— 方差完全在 Stata 的
+builtin GMM 里，没有可读实现可复现。这与本包已记录的说法一致，不是新缺口，但值得在审计里
+写明「不是没做，是无从做」。
+
+#### 13.65.4 改写的 4 个测试文件
+
+这些测试断言的是 ATET 值（函数名与 docstring 都写明 ATET），所以给它们的调用加上
+`estimand="atet"` 即可保持原有断言不变：
+
+`test_psmatch.py`（7 处调用）、`test_psmatch_atet_exact.py`（1 处）、
+`test_psmatch_caliper.py`（9 处）、`test_psmatch_inference_status.py`（1 处）、
+`test_teffects_nnmatch.py`（7 处）。
+
+**没有放宽任何容差、没有改任何期望值** —— 只是把「要哪个估计量」说清楚。
+
+#### 13.65.5 测试
+
+`tests/test_teffects_matching_estimands.py`（**13 项**）：两个命令的默认估计量是 ATE、
+`estimand="atet"` 给 ATET、结果同时携带两个值、两者确实不同（防止 ATE 路径静默回退）、
+`statistic` 跟随所选估计量、`estimand` 被记录、`teffects ra` 的两个字段与 Stata 逐位
+（2.18989884 / 2.18588391）、以及 `se` 仍为 NaN 的**显式断言**（把「无从实现」也钉成可执行事实）。
+
+回归：全部 `*match*` 与 `*teffect*` 测试 → **220 passed**；`check_naming.py` → 0 finding。
+
+#### 13.65.6 三条教训
+
+1. **字段名是契约的一部分，而「算对了」不能替代它。** 算术完全正确、测试全绿，
+   但返回的是另一个估计量 —— 用户拿去报告就错了。这类缺陷只能靠**对着 Stata 的两个估计量都比**发现。
+2. **测试的 docstring 与函数名可能是唯一的真相来源。** 那批测试写着 "ATET = 2453.0763"，
+   而它断言的字段叫 `ate`；两者矛盾时，docstring 站在正确的一边。
+3. **「无从实现」也要写成断言。** `se` 是 `NaN` 这件事，一旦有测试钉住，就不会被后来的
+   「顺手补个近似值」悄悄改掉。

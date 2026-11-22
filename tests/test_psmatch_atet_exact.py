@@ -34,8 +34,7 @@ def matched():
     except FileNotFoundError:  # pragma: no cover
         pytest.skip("nsw_dw.dta is not available")
     return ws.treatment_effects_psmatch(
-        frame["re78"], frame["treat"], frame[COVARIATES]
-    )
+        frame["re78"], frame["treat"], frame[COVARIATES], estimand="atet")
 
 
 def test_the_atet_matches_stata(matched) -> None:

@@ -88,6 +88,10 @@ class PsmatchResults:
     matches_max: int
     outcome: str
     caliper: float = float("nan")
+    #: The OTHER estimand. `ate` holds whichever `estimand` selected; this always holds the
+    #: average over the treated, so a caller can read both without refitting.
+    atet: float = float("nan")
+    estimand: str = "ate"
     treatment_model: str = "logit"
     se: float = float("nan")
     z: float = float("nan")
@@ -269,6 +273,7 @@ def treatment_effects_psmatch(
     tie_tolerance: float = 1e-9,
     outcome: str = "",
     caliper: float | None = None,
+    estimand: str = "ate",
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`."""
 
@@ -280,6 +285,7 @@ def treatment_effects_psmatch(
         tie_tolerance=tie_tolerance,
         outcome=outcome,
         caliper=caliper,
+        estimand=estimand,
     )
 
 
@@ -292,8 +298,15 @@ def _teffects_psmatch_impl(
     tie_tolerance: float = 1e-9,
     outcome: str = "",
     caliper: float | None = None,
+    estimand: str = "ate",
 ) -> PsmatchResults:
-    """ATET by propensity-score matching, as ``teffects psmatch ..., atet``.
+    """Average treatment effect by propensity-score matching (``teffects psmatch``).
+
+    ``estimand`` is Stata's ``ate`` (the default) or ``atet`` (its ``atet`` option). BOTH are
+    computed and both are stored on the result; ``ate`` holds whichever was selected, which is how
+    the printed row is read. MEASURED on StataNow 19.5: on the same data the two differ materially
+    (ATE 2.16854318 against ATET 2.07016393), so calling the matched-treated difference an "ATE"
+    reported a number Stata prints under a different name.
 
     ``covariates`` is an ``(n, k)`` array. The propensity score comes from a logit of
     ``treatment`` on those covariates with an intercept, which is what Stata's treatment
@@ -361,6 +374,9 @@ def _teffects_psmatch_impl(
 
     controls = np.flatnonzero(d == 0.0)
     treated = np.flatnonzero(d == 1.0)
+    # A set of the treated ROW INDICES, so the ATE loop can ask "is this row treated?" in O(1)
+    # instead of scanning the array once per observation.
+    treated_set = set(int(value) for value in treated)
     if not controls.size or not treated.size:
         raise ConsistencyError(
             "teffects psmatch: both treatment levels must have at least one observation"
@@ -399,9 +415,44 @@ def _teffects_psmatch_impl(
         differences.append(float(y[index] - np.mean(y[selected])))
         match_counts.append(int(selected.size))
 
-    ate = float(np.mean(differences))
+    # THE MATCHED DIFFERENCE ABOVE ONLY VISITS THE TREATED, so it IS the ATET -- and it was
+    # labelled `ate`. MEASURED on StataNow 19.5 (400 rows, 151 treated) the two differ a lot:
+    #
+    #   teffects psmatch (y) (tr x1)         ATE  = 2.16854318  (se .13996307)
+    #   teffects psmatch (y) (tr x1), atet   ATET = 2.07016393  (se .16295738)
+    #
+    # and this package's number, 2.0701639306969124, is exactly the ATET. So the arithmetic was
+    # right and the NAME was wrong. `estimand` now selects, matching Stata's `ate` default and its
+    # `atet` option; both are computed so a caller can ask for either.
+    atet = float(np.mean(differences))
+    # ATE: the same nearest-neighbour match run for EVERY observation, using the opposite arm as the
+    # donor pool. A treated row is compared with its matched controls, a control row with its matched
+    # treated observations, and the two halves are averaged -- which is what `teffects psmatch`
+    # reports for the population rather than the treated.
+    all_differences: list[float] = []
+    for index in range(y.size):
+        if index in treated_set:
+            donors = controls
+            sign = 1.0
+        else:
+            donors = treated
+            sign = -1.0
+        distance = np.abs(score[donors] - score[index])
+        threshold = np.sort(distance)[min(nneighbor, distance.size) - 1]
+        selected = donors[distance <= threshold + tie_tolerance]
+        selected = selected[
+            np.abs(score[index] - score[selected])
+            <= (caliper if caliper is not None else np.inf) + tie_tolerance
+        ]
+        if selected.size == 0:  # pragma: no cover
+            continue
+        all_differences.append(sign * float(y[index] - np.mean(y[selected])))
+    ate = float(np.mean(all_differences)) if all_differences else float("nan")
+    chosen = ate if str(estimand).strip().lower() == "ate" else atet
     return PsmatchResults(
-        ate=ate,
+        ate=chosen,
+        atet=atet,
+        estimand=str(estimand).strip().lower(),
         nobs=int(y.size),
         treated=int(treated.size),
         controls=int(controls.size),

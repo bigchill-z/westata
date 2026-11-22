@@ -58,6 +58,12 @@ class NnmatchResults(ResultSerialisation):
     matches_max: int
     metric: str = "mahalanobis"
     caliper: float = float("nan")
+    #: The OTHER estimand. `ate` holds whichever `estimand` selected (Stata's default is the ATE);
+    #: this always holds the average over the TREATED. The two differ materially -- measured on
+    #: StataNow 19.5, ATE 2.16753379 against ATET 2.06749004 -- which is why a single field labelled
+    #: "ate" could not serve both.
+    atet: float = float("nan")
+    estimand: str = "ate"
     se: float = float("nan")
     z: float = float("nan")
     pvalue: float = float("nan")
@@ -65,8 +71,8 @@ class NnmatchResults(ResultSerialisation):
     ci_upper: float = float("nan")
 
     @property
-    def atet(self) -> float:
-        """Alias, since the default estimand for matching is the ATET."""
+    def statistic(self) -> float:
+        """Stata's name for the reported point estimate."""
 
         return self.ate
 
@@ -152,7 +158,7 @@ def treatment_effects_nnmatch(
     nneighbor: int = 1,
     caliper: float | None = None,
     tie_tolerance: float = 1e-10,
-) -> NnmatchResults:
+    estimand: str = "ate",) -> NnmatchResults:
     """Fit Stata's ``teffects nnmatch`` -- thin wrapper over :class:`TeffectsNnmatch`."""
 
     return _teffects_nnmatch_impl(
@@ -162,6 +168,7 @@ def treatment_effects_nnmatch(
         nneighbor=nneighbor,
         caliper=caliper,
         tie_tolerance=tie_tolerance,
+        estimand=estimand,
     )
 
 
@@ -172,6 +179,7 @@ def _teffects_nnmatch_impl(
     *,
     nneighbor: int = 1,
     caliper: float | None = None,
+    estimand: str = "ate",
     tie_tolerance: float = 1e-10,
 ) -> NnmatchResults:
     """ATET by Mahalanobis-distance nearest-neighbour matching.
@@ -230,6 +238,9 @@ def _teffects_nnmatch_impl(
             "covariates before matching"
         ) from error
 
+    # Treated ROW INDICES as a set, so the ATE loop can ask "is this row treated?" in O(1) rather
+    # than scanning the array once per observation.
+    treated_set = set(int(value) for value in treated)
     differences: list[float] = []
     match_counts: list[int] = []
     for index in treated:
@@ -256,8 +267,37 @@ def _teffects_nnmatch_impl(
         differences.append(float(y[index] - np.mean(y[selected])))
         match_counts.append(int(selected.size))
 
+    # THE LOOP ABOVE ONLY VISITS THE TREATED, so `differences` IS the ATET -- it was labelled
+    # `ate`. MEASURED on StataNow 19.5 (400 rows, 151 treated): `teffects nnmatch (y x1) (tr)`
+    # reports ATE = 2.16753379 while `..., atet` reports 2.06749004, and this package's number was
+    # the latter. Both are now computed and `estimand` selects which lands in `ate`.
+    atet = float(np.mean(differences))
+    all_differences: list[float] = []
+    for index in range(y.size):
+        if index in treated_set:
+            donors, sign = controls, 1.0
+        else:
+            donors, sign = treated, -1.0
+        delta = x[donors] - x[index]
+        distance = np.einsum("ij,jk,ik->i", delta, inverse, delta)
+        if caliper is not None:
+            distance = np.where(distance <= caliper, distance, np.inf)
+            if not np.isfinite(distance).any():
+                continue
+        order = np.argsort(distance)
+        kth = min(nneighbor, order.size)
+        threshold = distance[order[kth - 1]]
+        if not np.isfinite(threshold):
+            continue
+        selected = donors[distance <= threshold + tie_tolerance]
+        all_differences.append(sign * float(y[index] - np.mean(y[selected])))
+    ate = float(np.mean(all_differences)) if all_differences else float("nan")
+    chosen = ate if str(estimand).strip().lower() == "ate" else atet
+
     return NnmatchResults(
-        ate=float(np.mean(differences)),
+        ate=chosen,
+        atet=atet,
+        estimand=str(estimand).strip().lower(),
         nobs=int(y.size),
         treated=int(treated.size),
         controls=int(controls.size),

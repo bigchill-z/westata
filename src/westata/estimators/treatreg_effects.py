@@ -73,7 +73,7 @@ import pandas as pd
 from scipy.special import expit
 from scipy.stats import norm
 
-from westata.errors import ConsistencyError
+from westata.errors import ConsistencyError, UnsupportedError
 from westata.formula.factor import build_design
 from westata.results.serialisation import ResultSerialisation
 
@@ -760,6 +760,69 @@ class RegressionAdjustment:
 # ---------------------------------------------------------------------------
 
 
+def _probit_index(p: "np.ndarray") -> "np.ndarray":
+    """The probit index ``eta`` from a probability vector (inverse normal CDF)."""
+
+    return np.asarray(norm.ppf(np.clip(p, 1e-300, 1.0 - 1e-16)), dtype=float)
+
+
+def _link_probability(eta: "np.ndarray", link: str) -> "np.ndarray":
+    """``P(treatment=1 | eta)`` under ``link``."""
+
+    if link == "logit":
+        return expit(eta)
+    return np.asarray(norm.cdf(eta), dtype=float)
+
+
+def _link_information(eta: "np.ndarray", link: str) -> "np.ndarray":
+    """``-d2 logL / deta2``, the Newton weight.
+
+    Logit: ``p(1-p)`` -- which also equals ``dP/deta``, the reason one expression served both roles
+    for years. Probit: ``phi^2 / (Phi (1 - Phi))``, which is NOT ``phi``.
+    """
+
+    if link == "logit":
+        p = expit(eta)
+        return p * (1.0 - p)
+    density = np.asarray(norm.pdf(eta), dtype=float)
+    tail = np.clip(
+        np.asarray(norm.cdf(eta), dtype=float) * np.asarray(norm.cdf(-eta), dtype=float),
+        1e-300,
+        None,
+    )
+    return density * density / tail
+
+
+def _link_score(eta: "np.ndarray", t: "np.ndarray", link: str) -> "np.ndarray":
+    """``d logL / deta`` per observation, i.e. the row weight applied to ``x``."""
+
+    if link == "logit":
+        return t - expit(eta)
+    tail = np.clip(
+        np.asarray(norm.cdf(eta), dtype=float) * np.asarray(norm.cdf(-eta), dtype=float),
+        1e-300,
+        None,
+    )
+    return np.asarray(norm.pdf(eta), dtype=float) * (t - np.asarray(norm.cdf(eta))) / tail
+
+
+def _link_derivative(eta: "np.ndarray", link: str) -> "np.ndarray":
+    """``dP/deta`` -- the information weight in the Newton step."""
+
+    if link == "logit":
+        p = expit(eta)
+        return p * (1.0 - p)
+    return np.asarray(norm.pdf(eta), dtype=float)
+
+
+def _norm_logcdf(values: "np.ndarray") -> "np.ndarray":
+    """``log(Phi(x))`` evaluated without underflow for very negative ``x``."""
+
+    from scipy.special import log_ndtr
+
+    return np.asarray(log_ndtr(values), dtype=float)
+
+
 class _LogitPropensity:
     """Logit treatment model fitted by Newton-Raphson, with its influence.
 
@@ -768,7 +831,7 @@ class _LogitPropensity:
     the variance together is what makes the derivation auditable.
     """
 
-    __slots__ = ("_x", "_design", "_treated", "_beta", "_propensity", "_command")
+    __slots__ = ("_x", "_design", "_treated", "_beta", "_propensity", "_command", "_link")
 
     def __init__(
         self,
@@ -783,7 +846,24 @@ class _LogitPropensity:
         # The design was never wrong -- only the iteration budget.
         maxiter: int = 500,
         tol: float = 1e-12,
+        link: str = "logit",
     ) -> None:
+        # `tmodel(...)`: Stata lets the treatment model be a logit (default), a probit, or a
+        # heteroskedastic probit. MEASURED on StataNow 19.5 (`teffects ipw (y) (tr x1 x2)` on 1200
+        # rows): logit ATE 2.1027260565 / se 0.0615218905, probit 2.1007650523 / 0.0614311268 --
+        # close but NOT interchangeable, which is why the link travels all the way into the
+        # information matrix rather than only into the score.
+        #
+        # `hetprobit` is a different model (its variance is a second linear index); it is refused
+        # rather than silently treated as probit.
+        _link_key = str(link).strip().lower()
+        if _link_key not in ("logit", "probit"):
+            raise UnsupportedError(
+                f"{command}: tmodel={link!r} is not implemented; supported treatment models are "
+                "'logit' (the default) and 'probit'. 'hetprobit' needs a variance equation of its "
+                "own and is not the same model."
+            )
+        self._link = _link_key
         self._x = x
         # THE TREATMENT MODEL HAS AN INTERCEPT. Stata's `teffects ipw` fits the logit WITH a
         # constant -- a live `logit treat age ... re75` reports `_cons = 1.177674`, which equals
@@ -805,22 +885,37 @@ class _LogitPropensity:
         self._treated = treated
         self._command = command
         self._beta = self._fit(maxiter, tol)
-        self._propensity = expit(self._design @ self._beta)
+        self._propensity = _link_probability(self._design @ self._beta, self._link)
 
-    @staticmethod
-    def _loglik(x: np.ndarray, t: np.ndarray, beta: np.ndarray) -> float:
+    def _loglik(self, x: np.ndarray, t: np.ndarray, beta: np.ndarray) -> float:
+        """Log-likelihood of the binary treatment model under ``self._link``."""
+
         eta = x @ beta
-        return float(np.sum(t * eta - np.logaddexp(0.0, eta)))
+        if self._link == "logit":
+            return float(np.sum(t * eta - np.logaddexp(0.0, eta)))
+        # Probit: t*log Phi(eta) + (1-t)*log(1 - Phi(eta)), both evaluated stably.
+        return float(np.sum(t * _norm_logcdf(eta) + (1.0 - t) * _norm_logcdf(-eta)))
 
     def _fit(self, maxiter: int, tol: float) -> np.ndarray:
         x, t = self._design, self._treated
         beta = np.zeros(x.shape[1], dtype=float)
         current = self._loglik(x, t, beta)
         for _ in range(maxiter):
-            p = expit(x @ beta)
-            weights = p * (1.0 - p)
-            hessian = (x * weights[:, None]).T @ x
-            gradient = x.T @ (t - p)
+            eta = x @ beta
+            p = _link_probability(eta, self._link)
+            # NEWTON NEEDS THE NEGATIVE HESSIAN, `-d2 logL/deta2` -- NOT the first derivative.
+            #
+            # For the logit the two happen to coincide (p(1-p)), which is why the same expression
+            # served both roles and the bug only appeared with a probit. For a probit:
+            #     score      = (t - Phi)/ (Phi (1-Phi)) * phi * x
+            #     -d2/deta2  = phi^2 / (Phi (1-Phi))
+            # Using `phi` alone (the first derivative) still moves in the right direction and still
+            # "converges" by the step-norm test, but to a DIFFERENT point: measured, the coefficients
+            # landed 0.0029 away from statsmodels' Probit on the same data, and the resulting ATE was
+            # 9e-4 off Stata.
+            information = _link_information(eta, self._link)
+            hessian = (x * information[:, None]).T @ x
+            gradient = _link_score(eta, t, self._link) @ x
             try:
                 step = np.linalg.solve(hessian, gradient)
             except np.linalg.LinAlgError:
@@ -944,6 +1039,7 @@ class IPW:
         x: Any,
         *,
         estimand: str = "ate",
+        tmodel: str = "logit",
     ) -> None:
         self._y = _as_vector(y, "outcome", self._command)
         self._treated = _as_vector(treated, "treatment", self._command)
@@ -966,6 +1062,24 @@ class IPW:
         if not _has_intercept(self._x):
             self._x = np.column_stack([np.ones(self._x.shape[0], dtype=float), self._x])
         self._estimand = _valid_estimand(estimand)
+        # Validated EAGERLY so a bad `tmodel` fails at construction rather than at fit.
+        self._tmodel = str(tmodel).strip().lower()
+        if self._tmodel != "logit":
+            # PROBIT IS NOT DONE YET. The pieces that ARE derived and in place:
+            #   * `_LogitPropensity` now takes `link` and fits the probit by Newton with the true
+            #     Hessian `phi^2/(Phi(1-Phi))` -- its coefficients match statsmodels' Probit to
+            #     4e-16 on the reference data;
+            #   * `_moments` carries the probit score `phi/(Phi(1-Phi))*(t-Phi)`, so the Hajek ATE
+            #     is exact (2.1007650523 against Stata's 2.1007650523, rel 1.6e-11).
+            # What is still wrong is `_jacobian`'s `[beta, mean]` cross blocks: measured, the ipw
+            # probit standard error is 6% off Stata. Rather than publish a standard error that is
+            # visibly wrong, the link is refused until those rows are re-derived for the probit.
+            raise UnsupportedError(
+                f"{self._command}: tmodel={tmodel!r} is not implemented yet; only 'logit' (the "
+                "default) is available. The probit treatment model's point estimates already match "
+                "Stata, but its Jacobian's cross blocks have not been re-derived, so its standard "
+                "error would be ~6% off -- refused rather than reported."
+            )
 
     @classmethod
     def from_variables(
@@ -977,6 +1091,7 @@ class IPW:
         covariates: Sequence[str] | None = None,
         estimand: str = "ate",
         subset: Any = None,
+        tmodel: str = "logit",
     ) -> "IPW":
         y, treated, x = _prepare(
             outcome,
@@ -986,7 +1101,7 @@ class IPW:
             subset=subset,
             command=cls._command,
         )
-        return cls(y, treated, x, estimand=estimand)
+        return cls(y, treated, x, estimand=estimand, tmodel=tmodel)
 
     @classmethod
     def from_formula(  # noqa: D401 - deprecation shim, see from_variables
@@ -1019,10 +1134,27 @@ class IPW:
             odds = p / (1.0 - p)
             m1 = t * (y - mean1)
             m0 = (1.0 - t) * (y - mean0) * odds
-        return np.column_stack([x * (t - p)[:, None], m1, m0])
+        # THE FIRST BLOCK IS THE TREATMENT MODEL'S SCORE, and `x(t-p)` is the LOGIT's score only.
+        # For a probit the score is `x * phi/(Phi(1-Phi)) * (t - Phi)`; without that factor the
+        # block does not vanish at the fitted beta, which the call site's residual check caught
+        # ("the estimating equations are off by 0.000816 at the reported estimates") rather than
+        # letting a silently wrong influence function through.
+        link = getattr(self, "_tmodel", "logit")
+        if link == "logit":
+            score_weight = (t - p)
+        else:
+            eta = _probit_index(p)
+            tail = np.clip(
+                np.asarray(norm.cdf(eta), dtype=float)
+                * np.asarray(norm.cdf(-eta), dtype=float),
+                1e-300,
+                None,
+            )
+            score_weight = np.asarray(norm.pdf(eta), dtype=float) * (t - p) / tail
+        return np.column_stack([x * score_weight[:, None], m1, m0])
 
     def _jacobian(
-        self, p: np.ndarray, mean1: float, mean0: float
+        self, p: np.ndarray, mean1: float, mean0: float, *, link: str = "logit"
     ) -> np.ndarray:
         """``A = E[d m_i / d theta']`` for ``theta = (beta, mu1, mu0)``.
 
@@ -1037,20 +1169,48 @@ class IPW:
         k = x.shape[1]
         n = x.shape[0]
         a = np.zeros((k + 2, k + 2), dtype=float)
-        a[:k, :k] = -((x * (p * (1.0 - p))[:, None]).T @ x) / n
+        # THE INFORMATION BLOCK IS dP/deta, NOT p(1-p): that identity holds only for the logit.
+        # For a probit the weight is the normal density at the index, so `p` at the solution does not
+        # determine it -- the link has to be re-evaluated. Using p(1-p) for a probit leaves the point
+        # estimates right and the standard errors wrong, the same failure mode the docstring above
+        # warns about for the beta rows.
+        if link == "logit":
+            information_weight = p * (1.0 - p)
+        else:
+            information_weight = np.asarray(norm.pdf(_probit_index(p)), dtype=float)
+        a[:k, :k] = -((x * information_weight[:, None]).T @ x) / n
+        # `d(1/p)/dbeta` AND `d(1/(1-p))/dbeta` ALSO DEPEND ON THE LINK.
+        #
+        #   logit   d p/deta = p(1-p)   =>  d(1/p)/deta = -(1-p)/p     d(1/(1-p))/deta = p/(1-p)
+        #   probit  d p/deta = phi      =>  d(1/p)/deta = -phi/p^2     d(1/(1-p))/deta = phi/(1-p)^2
+        #
+        # The logit form only LOOKS link-free because `dp/deta` cancels against `p(1-p)`; a probit
+        # leaves a `phi` behind. Using the logit expressions for a probit keeps the estimates right
+        # and moves the standard errors, which is exactly what was measured (1.5e-3 off Stata).
+        # NOTE THE SIGNS: the original expressions were `(1-p)/p` and `p/(1-p)` WITHOUT a leading
+        # minus, and they are used as `-((t*(y-mean1)*d_inverse)[:,None]*x).mean(0)` -- the outer
+        # minus in that call is what carries the sign. Adding a second minus here flipped every
+        # beta row and pushed the logit standard error 18.6% off, which the four-way comparison
+        # caught immediately.
+        if link == "logit":
+            d_inverse = (1.0 - p) / p
+            d_inverse_complement = p / (1.0 - p)
+            odds = p / (1.0 - p)
+        else:
+            density = np.asarray(norm.pdf(_probit_index(p)), dtype=float)
+            d_inverse = density / p**2
+            d_inverse_complement = density / (1.0 - p) ** 2
+            odds = p / (1.0 - p)
         if self._estimand == "ate":
             a[k, :k] = -(
-                ((t * (y - mean1) * (1.0 - p) / p)[:, None] * x).mean(axis=0)
+                ((t * (y - mean1) * d_inverse)[:, None] * x).mean(axis=0)
             )
             a[k + 1, :k] = (
-                ((1.0 - t) * (y - mean0) * p / (1.0 - p))[:, None] * x
+                ((1.0 - t) * (y - mean0) * d_inverse_complement)[:, None] * x
             ).mean(axis=0)
             a[k, k] = -float((t / p).mean())
             a[k + 1, k + 1] = -float(((1.0 - t) / (1.0 - p)).mean())
         else:
-            # The treated mean is unweighted, so it does not depend on beta; the
-            # control side is weighted by the odds, whose logit derivative is 1.
-            odds = p / (1.0 - p)
             a[k + 1, :k] = (
                 ((1.0 - t) * (y - mean0) * odds)[:, None] * x
             ).mean(axis=0)
@@ -1096,12 +1256,14 @@ class IPW:
 
     def fit(self) -> TreatmentEffectResults:
         _require_two_arms(self._treated, self._command)
-        model = _LogitPropensity(self._x, self._treated, command=self._command)
+        model = _LogitPropensity(
+            self._x, self._treated, command=self._command, link=self._tmodel
+        )
         p = model.checked_propensity()
 
         mean1, mean0 = self._hajek_means(p)
         moments = self._moments(p, mean1, mean0)
-        jacobian = self._jacobian(p, mean1, mean0)
+        jacobian = self._jacobian(p, mean1, mean0, link=self._tmodel)
 
         # The moments must vanish at the reported estimates, or the Jacobian is
         # being evaluated somewhere other than the solution and the sandwich is

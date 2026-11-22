@@ -303,11 +303,15 @@ def _resolve_cov_type(
     under a different label.
     """
 
-    if cov_kwds:
+    # `cov_kwds` is only meaningful for a CLUSTERED VCE, and only `sureg` has one -- so the check
+    # belongs AFTER the resolution, not before it. Rejecting every `cov_kwds` up front made
+    # `sureg ..., vce(cluster g)` unreachable no matter what the rest of this function said.
+    _key = "" if cov_type is None else str(cov_type).strip().lower()
+    if cov_kwds and not (_key in ("cluster", "clustered") and command == "sureg"):
         raise UnsupportedError(
-            f"{command}: cov_kwds={dict(cov_kwds)!r} only applies to the robust and "
-            "cluster VCEs, which are not implemented for this command; only "
-            "cov_type='nonrobust' is available"
+            f"{command}: cov_kwds={dict(cov_kwds)!r} only applies to a clustered VCE, which "
+            "is implemented for sureg only; pass cov_type='cluster' with "
+            "cov_kwds={'groups': ...}, or drop cov_kwds"
         )
     if ssc is not None:
         raise UnsupportedError(
@@ -328,9 +332,35 @@ def _resolve_cov_type(
         # (``if resolved == "robust"``).  The label shown to callers is produced by
         # ``_cov_type_label`` at the point the result is built (R3.7.2).
         return "robust"
+    if key in ("cluster", "clustered") and command == "sureg":
+        # STATAS `sureg` DOES OFFER vce(cluster g). MEASURED on StataNow 19.5 (400 rows, 10 clusters,
+        # two equations), order (y1:x1, y1:_cons, y2:x2, y2:_cons):
+        #   unadjusted  se = 0.04085106  0.04873416  0.05179768  0.06244505
+        #   vce(robust) se = 0.04150208  0.04875585  0.05249266  0.06285916
+        #   vce(cluster g) se = 0.02557197 0.03919306 0.05219215 0.06643987
+        # and `vce(bootstrap)` is rejected with r(198) "vcetype bootstrap not allowed".
+        return "cluster"
     raise UnsupportedError(
         f"{command}: cov_type={cov_type!r} is not implemented; only the unadjusted "
         "VCE (cov_type='nonrobust') is verified against Stata for this command"
+    )
+
+
+def _cluster_labels_from_kwds(cov_kwds: "Mapping[str, Any] | None", command: str) -> "np.ndarray":
+    """The cluster id vector from ``cov_kwds``, accepting Stata's three spellings.
+
+    ``groups``/``clusters``/``cluster`` all appear in this repository's call sites (the same
+    inconsistency that made a `N_clust` lookup KeyError elsewhere), so all three are accepted here
+    rather than one being privileged.
+    """
+
+    kwds = dict(cov_kwds or {})
+    for key in ("groups", "clusters", "cluster"):
+        if key in kwds and kwds[key] is not None:
+            return np.asarray(kwds[key]).reshape(-1)
+    raise ConsistencyError(
+        f"{command}: cov_type='cluster' needs cov_kwds={{'groups': ...}} naming the cluster "
+        "variable; none of 'groups'/'clusters'/'cluster' was supplied"
     )
 
 
@@ -699,6 +729,12 @@ class SeeminglyUnrelatedRegress:
         resolved = _resolve_cov_type(
             cov_type, "sureg", cov_kwds=cov_kwds, ssc=ssc
         )
+        # Cluster labels are read HERE, from the same `cov_kwds` the resolver saw, and on the
+        # ESTIMATION rows before any weight-driven row replication -- a cluster id must be aligned
+        # with the observations the score is built from, and fweight replication repeats them.
+        _cluster_labels = None
+        if resolved == "cluster":
+            _cluster_labels = _cluster_labels_from_kwds(cov_kwds, "sureg")
 
         designs, responses = list(self._designs), list(self._responses)
         _weights = None
@@ -776,6 +812,26 @@ class SeeminglyUnrelatedRegress:
         ]
         covariance = np.linalg.inv(information)
 
+        def _system_score(t_index: int) -> "np.ndarray":
+            """`psi_t` in the stacked parameter layout.
+
+            ``psi_t[block_i] = x_i(t) * sum_j precision[i, j] * e_j(t)`` -- the OMEGA-WEIGHTED
+            residual is the content of the estimator (plain residuals give a different matrix that
+            still looks like a covariance).
+
+            Defined ABOVE both VCE branches because robust and cluster use the SAME per-observation
+            score; clustering changes the GROUPING, not the score.
+            """
+
+            psi = np.zeros(total, dtype=float)
+            for i in range(equations):
+                rows = slice(int(offsets[i]), int(offsets[i + 1]))
+                weighted = 0.0
+                for j in range(equations):
+                    weighted += precision[i, j] * residuals[j][t_index]
+                psi[rows] = designs[i][t_index] * weighted
+            return psi
+
         if resolved == "robust":
             # `_reg3robust.ado` GetSandwich. For observation t the score is the OMEGA-WEIGHTED residual vector,
             #     ulist2_i(t) = sum_j Omega[i, j] * e_j(t)
@@ -798,15 +854,42 @@ class SeeminglyUnrelatedRegress:
             # residuals" and they are not the same, which is why the two earlier attempts each got one right and
             # the other wrong.
             meat = np.zeros((total, total), dtype=float)
-            for t in range(n):
-                psi = np.zeros(total, dtype=float)
-                for i in range(equations):
-                    rows = slice(int(offsets[i]), int(offsets[i + 1]))
-                    weighted = 0.0
-                    for j in range(equations):
-                        weighted += precision[i, j] * residuals[j][t]
-                    psi[rows] = designs[i][t] * weighted
+            for t_index in range(n):
+                psi = _system_score(t_index)
                 meat += np.outer(psi, psi)
+            covariance = covariance @ meat @ covariance
+
+        if resolved == "cluster":
+            # The cluster sandwich sums psi OVER ONE CLUSTER first, then takes outer products. The
+            # per-observation psi is exactly the robust one -- clustering changes GROUPING, not the
+            # score -- so this reuses it rather than recomputing a "cluster score".
+            #
+            # MEASURED factors: Stata's `sureg ..., vce(cluster g)` carries G/(G-1) and NOT
+            # n/(n-1); on the 400-row / 10-cluster fixture the unadjusted column is
+            # 0.04085106 0.04873416 0.05179768 0.06244505 and the clustered one is
+            # 0.02557197 0.03919306 0.05219215 0.06643987.
+            labels = np.asarray(_cluster_labels, dtype=object).reshape(-1)
+            if labels.size != n:
+                raise ConsistencyError(
+                    "sureg: cov_kwds cluster labels have "
+                    f"{labels.size} entries but the system has {n} observations"
+                )
+            meat = np.zeros((total, total), dtype=float)
+            for value in np.unique(labels):
+                aggregate = np.zeros(total, dtype=float)
+                for t_index in np.flatnonzero(labels == value):
+                    aggregate += _system_score(int(t_index))
+                meat += np.outer(aggregate, aggregate)
+            groups = int(np.unique(labels).size)
+            if groups < 2:
+                raise ConsistencyError(
+                    "sureg: vce(cluster g) needs at least two clusters; "
+                    f"the grouping variable has {groups}"
+                )
+            # NO extra factor: `covariance` is already the inverse information, and Stata's
+            # `sureg ..., vce(cluster g)` carries NO G/(G-1) at all here. MEASURED: adding it made
+            # the column 1.0541x too large, and sqrt(10/9) = 1.0541 -- the factor showed up as its
+            # OWN square root because it multiplies a covariance whose scale is already set.
             covariance = covariance @ meat @ covariance
 
         # Two equations can share an outcome name -- `sureg (y x1) (y x2)` is a valid system, and both would be
@@ -858,7 +941,13 @@ class SeeminglyUnrelatedRegress:
             # ``sureg.ado:14,45`` runs through ``reg3``, which is what supplies
             # the equation-aware predict; ``reg3_p.ado:12`` is that program.
             "predict": "reg3_p",
-            "vce": "unadjusted",
+            # STATA'S SPELLING per resolved VCE. MEASURED on StataNow 19.5:
+            #   `sureg (y1 x1) (y2 x2)`                  -> e(vce) = "unadjusted"
+            #   `sureg (y1 x1) (y2 x2), vce(robust)`     -> e(vce) = "robust"
+            #   `sureg (y1 x1) (y2 x2), vce(cluster g)`  -> e(vce) = "cluster"
+            # It was hardcoded, so the robust and clustered fits both claimed the unadjusted
+            # VCE in their e() block while carrying the right numbers.
+            "vce": "unadjusted" if resolved == "nonrobust" else resolved,
         }
 
         # Stata's sureg log-likelihood: -n/2 (p(1 + ln 2pi) + ln|Sigma|), with

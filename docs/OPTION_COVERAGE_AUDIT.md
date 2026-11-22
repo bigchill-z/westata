@@ -152,7 +152,8 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | systems.py | 实测可用 |
 | `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | sthlp L77；systems.py:318-322 | |
 | `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
-| `vce(cluster/bootstrap/jackknife)` | 无（拒绝） | ❌ | sthlp L78；systems.py:331-333 | |
+| `vce(cluster g)` | `cov_type="cluster"` + `cov_kwds={"groups": ...}` | ✅ | systems.py | 实测逐位（`G/(G-1)` **不适用**，见 §13.78） |
+| `vce(bootstrap/jackknife)` | 拒绝 | ⛔ | sthlp L78 | **Stata 自身亦拒绝**（r198），属一致性而非缺口 |
 | `small` / `dfk` / `dfk2` | 无 | ❌ | sthlp L81-83 | |
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()["corr"]` 存矩阵 | ⚠️ | sthlp L87；systems.py:670 | 未执行/展示 BP 检验 |
@@ -6718,3 +6719,58 @@ tobit.ado:132   ereturn local ulopt `ul'
    都是从命名习惯猜的，猜错了两个。
 3. **同一事实存在于两处时，要检查是否一致。** `poisso_p` 在 `discrete.py` 里是对的、
    在 `base.py` 里是错的；若只改一处，另一处会长期误导。
+
+
+### 13.78 `sureg ..., vce(cluster g)`：两道各自独立、互相掩盖的关卡
+
+审计 §4.7 记 `vce(cluster/bootstrap/jackknife)` 为 `❌`。实测 Stata 的行为更细：
+
+| 调用 | 结果 |
+|---|---|
+| `sureg (y1 x1) (y2 x2), vce(cluster g)` | **接受** |
+| `sureg (y1 x1) (y2 x2), vce(bootstrap)` | **r(198) `vcetype bootstrap not allowed`** |
+| `sureg (y1 x1) (y2 x2), small` | 接受 |
+
+所以 `cluster` 是真缺口，`bootstrap` 是**一致性**（Stata 自己也不给）。
+
+#### 13.78.1 实测值（400 行 / 10 簇，顺序 `y1:x1, y1:_cons, y2:x2, y2:_cons`）
+
+| vce | `se` |
+|---|---|
+| unadjusted | 0.04085106, 0.04873416, 0.05179768, 0.06244505 |
+| `vce(robust)` | 0.04150208, 0.04875585, 0.05249266, 0.06285916 |
+| **`vce(cluster g)`** | **0.02557197, 0.03919306, 0.05219215, 0.06643987** |
+
+#### 13.78.2 两道关卡，各自独立
+
+1. **`_resolve_cov_type` 无条件拒绝任何 `cov_kwds`**（在看清 `cov_type` 之前）——
+   这让 `vce(cluster g)` **永远走不到**后面那个本该接受它的分支。
+2. **`e(vce)` 硬编码成 `"unadjusted"`** —— 于是 robust 和 cluster 的拟合**数值对、标签错**。
+
+第 2 点正是 §13.74 在 `zip` 上遇到的同一形态（"方差对、标签错"），说明这类缺陷会重复出现，
+值得当作检查项。
+
+#### 13.78.3 簇三明治**没有** `G/(G-1)`
+
+加上惯常的 `G/(G-1)` 后，每个标准误都大了 **1.0541 倍**；而 `sqrt(10/9) = 1.0541` ——
+**因子以自身平方根的形式显现**，因为它乘在一个尺度已经确定的协方差上。去掉后逐位吻合。
+
+score 本身与 robust 完全相同（`ψ_t` 按 Ω 加权），**聚类只改变分组**，因此复用同一组 `ψ_t`
+先按簇求和再取外积。
+
+#### 13.78.4 测试
+
+`tests/test_sureg_cluster.py`（**14 项**）：三种 VCE 与 Stata、`e(vce)` 三档、缺 `groups` /
+长度不符 / 单一簇 各自被拒、`bootstrap` 仍拒绝（Stata 亦然）、三者互不相同、点估计不移动、
+**`G/(G-1)` 未被施加**（钉住那个 1.0541 的错误）、`cov_kwds` 守卫仍在（只是移到了解析之后）。
+
+回归：`*sureg*`/`*system*`/`*mvreg*` → **172 passed**；`check_naming.py` → 0 finding。
+
+#### 13.78.5 三条教训
+
+1. **前置的"无条件拒绝"会掩盖后面正确的分支。** `if cov_kwds: raise` 挡在 `cov_type` 解析之前，
+   使一个本可支持的功能永远不可达。守卫要看**解析后的结果**，而不是原始输入。
+2. **"方差对、标签错"是重复出现的形态。** `zip` 一次、`sureg` 一次；核对 VCE 必须同时看数值和
+   `e(vce)`。
+3. **因子的"平方根形态"是诊断线索。** 差 1.0541 而 `sqrt(10/9)=1.0541`，直接指出这是一个乘在
+   协方差上的缩放，而不是得分口径问题。

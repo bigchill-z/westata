@@ -29,6 +29,8 @@ from typing import Any
 
 import numpy as np
 
+from westata.errors import ConsistencyError
+
 __all__ = ["AucResults", "estat_auc"]
 
 #: Model names whose ``estat`` program dispatches ``auc`` to ``lroc``.
@@ -66,7 +68,7 @@ class AucResults:
         return {"area": self.area, "N": float(self.n)}
 
 
-def estat_auc(result: Any) -> AucResults:
+def estat_auc(result: Any, *, all: bool = False) -> AucResults:
     """Area under the ROC curve for a binary-outcome fit.
 
     Parameters
@@ -89,9 +91,47 @@ def estat_auc(result: Any) -> AucResults:
             f"no e(estat_cmd) at all; got a {model_name or 'non-binary'} result"
         )
 
-    fitted = np.asarray(result.fittedvalues, dtype=float).reshape(-1)
-    residual = np.asarray(result.resid, dtype=float).reshape(-1)
-    observed = fitted + residual
+    # ``all`` COMPUTES OVER EVERY OBSERVATION IN THE DATA, not just the estimation sample.
+    # ``lroc.sthlp:41,108``: "compute area under ROC curve and graph curve for all observations in the
+    # data". MEASURED on StataNow 19.5 with the fit restricted to ``if x2 > -2``:
+    #   lroc, nograph          area = 0.70940767
+    #   lroc, all nograph      area = 0.70807658
+    # The extra rows come from ``result.source_data`` (the pre-subset frame), which is the same
+    # mechanism `estat classification, all` uses.
+    if all:
+        frame = getattr(result, "source_data", None)
+        stored = getattr(result, "design_matrix", None)
+        if frame is None or stored is None:
+            raise ConsistencyError(
+                "estat auc, all: the result does not retain the full data frame, so the observations "
+                "outside the estimation sample cannot be scored"
+            )
+        response = getattr(result, "response_name", None) or str(
+            getattr(result, "e", {}).get("depvar", "") or ""
+        )
+        design_names = [str(name) for name in stored[1]]
+        covariates = [name for name in design_names if name in frame.columns]
+        if not response or response not in frame.columns:
+            raise ConsistencyError(
+                "estat auc, all: the dependent variable is not in the retained frame"
+            )
+        subset = frame[[response, *covariates]].dropna()
+        if covariates:
+            from westata.formula.factor import build_design as _build_design
+
+            design, _, _ = _build_design(
+                f"{response} ~ " + " + ".join(covariates), subset
+            )
+        else:  # pragma: no cover - every supported model keeps at least a constant
+            design = np.ones((len(subset), 1), dtype=float)
+        from westata.postestimation.predict import predict as _predict
+
+        observed = np.asarray(subset[response], dtype=float).reshape(-1)
+        fitted = np.asarray(_predict(result, design, kind="pr"), dtype=float).reshape(-1)
+    else:
+        fitted = np.asarray(result.fittedvalues, dtype=float).reshape(-1)
+        residual = np.asarray(result.resid, dtype=float).reshape(-1)
+        observed = fitted + residual
     outcome = (observed != 0).astype(int)
 
     positive = fitted[outcome == 1]

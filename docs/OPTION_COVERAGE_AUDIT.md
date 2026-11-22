@@ -1036,7 +1036,7 @@
 | `estat gof` | Poisson 无选项 ✅、logit `group()` ✅ | nbreg ⛔（Stata 本身无此命令） |
 | `estat classification` | `cutoff()` ✅ / `all=` ✅ | **完全覆盖**；`all` 需 `result.source_data`，见 §13.112 |
 | `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
-| `estat lroc`/auc | AUC 计算（=`lroc, nograph`）✅ | `all`/`beta()` ❌；绘图项 ⛔ |
+| `estat lroc`/auc | AUC 计算 ✅ + `all=` ✅ | `beta()` ❌；绘图项 ⛔；见 §13.113 |
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
 | `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
@@ -8985,3 +8985,51 @@ results.source_data = _source_data       # 挂到结果上
    这是与 Stata 的结构性差异，会影响所有"样本外"功能。
 3. **"必须不同"的断言是最好的规约。** 写不出它就说明功能没生效；写得出来并通过，
    就同时证明了实现和接线都对。
+
+
+### 13.113 `lroc ..., all` / `estat auc ..., all`：复用 `source_data`，两项逐位吻合
+
+§9.6 记 `estat lroc`/`auc` 的 `all` 为 `❌`。本轮实现，且**复用了第 92 轮建立的 `source_data`**，
+没有新增任何存储机制。
+
+#### 13.113.1 目标值（StataNow 19.5，`if x2 > -2` 限定拟合）
+
+| 命令 | AUC |
+|---|---|
+| `lroc, nograph` | 0.70940767 |
+| `lroc, all nograph` | **0.70807658** |
+
+#### 13.113.2 结果
+
+| | 本包 | Stata |
+|---|---|---|
+| 默认 | 0.70940767 | 0.70940767 |
+| **`all`** | **0.70807658** | **0.70807658** |
+
+**两者逐位吻合。** `r(N)` 分别是 263（估计样本）与 270（全数据）。
+
+#### 13.113.3 这是 `source_data` 的第二次收益
+
+第 92 轮为 `estat classification, all` 加入了 `result.source_data`（收窄 `subset` 之前的完整帧）。
+本轮 `estat auc, all` **只改了一个函数**，没有碰任何估计器 —— 数据已经在结果对象上了。
+
+这正是"存对了数据，下游免费"的价值。若第 92 轮只针对 `classification` 做局部修改，
+本轮就要再改一遍估计器。
+
+#### 13.113.4 测试
+
+`tests/test_lroc_all.py`（**6 项**）：默认与 Stata、**`all` 与 Stata**、
+**`all` 确实改变 AUC**（证明接线）、
+`r(N)` 由 263 变 270、无 `subset` 时两者相同（防止过度生效）、
+**`probit` 也遵守 `all`**（两条路径共享 dispatch，存储必须一致）。
+
+回归：`auc`/`lroc`/`classification`/`estat` → **925 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.113.5 三条教训
+
+1. **存对了数据，下游功能就是免费的。** 第 92 轮的 `source_data` 让本轮只改一个函数就完成。
+   **遇到"某个显示选项需要额外数据"时，应当问"还有谁会用到这份数据"**，一次性存下来。
+2. **同族命令共享 dispatch，测试要覆盖两个入口。** `logit_estat.ado` 把 `auc` 转发给 `lroc`，
+   所以 `logit` 与 `probit` 都走同一路径 —— 测试因此同时覆盖两者。
+3. **"无 `subset` 时两者相同"是必要守卫。** 它防止选项在本该 no-op 的场景下过度生效。

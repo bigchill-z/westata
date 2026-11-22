@@ -2559,6 +2559,10 @@ class NegativeBinomialNB1(_DiscreteBase):
     _stata_command = "nbreg"
     #: pweight dispatch token for `westata.estimators.weighted`.
     _pweight_link = "nb1"
+    #: STATA ACCEPTS fweight FOR THE NB1 VARIANT TOO -- MEASURED on StataNow 19.5:
+    #: `nbreg ynb x [fw=w], dispersion(constant)` reports e(N)=1000 and
+    #: b = 0.50465672, 0.26345704, -0.03857148 against 0.49682972, 0.26855255, -0.14051723 unweighted.
+    _supports_freq_weights = True
     _aux_count = 1
 
     def _extra_param_names(self, count: int) -> list[str]:
@@ -2613,6 +2617,16 @@ class NegativeBinomialNB1(_DiscreteBase):
 
         y = np.asarray(self._y, dtype=float)
         X = np.asarray(self._X, dtype=float)
+        # FREQUENCY WEIGHTS EXPAND THE ROWS, the same convention `_weighted` uses for the binary
+        # family and for NB2. MEASURED on StataNow 19.5: `nbreg ynb x [fw=w], dispersion(constant)`
+        # reports e(N)=1000 on a 400-row sample with weights 1..4 and b = 0.50465672, 0.26345704,
+        # -0.03857148, against 0.49682972, 0.26855255, -0.14051723 unweighted. Without the expansion
+        # the flag let the call through and this method fitted the UNWEIGHTED sample.
+        if getattr(self, "_freq_weights", None) is not None:
+            rows = self._order_rows()
+            if rows is not None:
+                y = y[rows]
+                X = X[rows]
         k = X.shape[1]
 
         if groups is not None and groups.size != y.size:
@@ -2783,6 +2797,12 @@ class NegativeBinomial(_DiscreteBase):
     _stata_command = "nbreg"
     #: pweight dispatch token for `westata.estimators.weighted`.
     _pweight_link = "nb2"
+    #: STATA ACCEPTS fweight FOR nbreg -- MEASURED on StataNow 19.5 (400 rows, weights 1..4):
+    #: `nbreg ynb x [fw=w]` reports e(N)=1000 and b = 0.55579908, 0.23517676, -0.48556033, against
+    #: 0.53847032, 0.24501431, -0.59849447 for the unweighted fit. iweight and pweight are accepted
+    #: too (both e(N)=400, the ROW count), while aweight is refused with r(101). This flag only turns
+    #: on the fweight path; `aweight` stays refused by the shared validation.
+    _supports_freq_weights = True
     _optimizer = "bfgs"
     _aux_count = 1
 
@@ -2883,7 +2903,11 @@ class NegativeBinomial(_DiscreteBase):
     def _make_sm_model(self) -> Any:
         import statsmodels.api as sm
 
-        return sm.NegativeBinomial(self._y, self._X)
+        # THROUGH `_weighted`, like Poisson and the binary family. Building the model directly was
+        # silently wrong once fweights were enabled for NB2: the flag let the call through but this
+        # line ignored the weights, so `nbreg y x [fw=w]` returned e(N)=400 and the UNWEIGHTED
+        # coefficients -- a weighted invocation reporting an unweighted answer, with no error.
+        return self._weighted(sm.NegativeBinomial)
 
     def _comparison_loglik(self, llf: float) -> float | None:
         """``e(ll_c)``: the Poisson fit of the same regressors.

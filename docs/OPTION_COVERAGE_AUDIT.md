@@ -194,7 +194,8 @@
 | `vce(oim)` | `cov_type="nonrobust"`（默认） | ✅ | discrete.py:96,829-836 | |
 | `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | discrete.py:128-139,185-196 | |
-| `vce(opg/bootstrap/jackknife)` | 无 | ❌ | `_SUPPORTED_COV` 无此项 | |
+| `vce(opg)` | 显式拒绝（实测与教科书 OPG 不符） | ⚠️ | discrete.py `_vce_from_derivatives` | 见 §13.69 与 options.md 之二十一 |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需独立的重抽样类 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
@@ -210,7 +211,8 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
-| `exposure()` / `offset()` / `constraints()` | 无 | ❌ | discrete.py:934-936 | Stata 特有 |
+| `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | discrete.py | 实测 `e(offset)` = `"ln(expo)"` / `"off"`（见 §13.69） |
+| `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg/bootstrap/jackknife)` | 无 | ❌ | | |
 | `level(#)` / `irr` | 无 | ❌/⛔ | | |
@@ -6075,3 +6077,73 @@ Stata 给了一个无意义的结果 0.0/0.991824 —— 那是把它当工具�
    混用会让自由度全部错位。
 3. **测试里按位置配对参数是危险的。** Stata 的打印顺序与参数的数值归属可能不一致；
    必须按名字取值。
+
+
+### 13.69 两条离散族审计条目的复核：`poisson offset/exposure` 已实现，`vce(opg)` 是一个**方向相反**的差异
+
+#### 13.69.1 `poisson offset()` / `exposure()` —— 审计陈旧
+
+审计 §5.3 记「`exposure()`/`offset()`/`constraints()` 无 ❌，`discrete.py:934-936`」。
+实测三者**全部已实现**：
+
+| | `e(b)` | `e(offset)` |
+|---|---|---|
+| 无 | 0.54219431, 0.48637227 | （缺键） |
+| `exposure(expo)` | 0.3272092, 0.52932461 | `"ln(expo)"` |
+| `offset(off)` | 0.3272092, 0.52932461 | `"off"` |
+
+`exposure` 与 `offset(log(expo))` **逐位相同**（都是把 `ln(expo)` 加进线性指数），
+且都与无 exposure 的拟合**明显不同**（0.5422 → 0.3272）。`constraints()` 同样早已可用。
+
+#### 13.69.2 `vce(opg)` —— 真缺口，且差异**方向相反**，因此不能靠一个因子修好
+
+`logit.sthlp:61` 列出 `vce(oim|opg|robust|cluster)`。实测三者是**不同的矩阵**：
+
+| vce | `e(se)`（x, _cons） |
+|---|---|
+| `oim` | 0.1228859964, 0.1068823169 |
+| `vce(robust)` | 0.1308673578, 0.1061954349 |
+| **`vce(opg)`** | **0.1159618909, 0.1080107371** |
+
+我用教科书定义 `B (Σ s_i s_i') B`（无小样本因子，`s_i` 取自 statsmodels `score_obs`）得到：
+
+| | 斜率 | 常数 |
+|---|---|---|
+| 教科书 OPG | **0.13070367** | **0.10606261** |
+| Stata `vce(opg)` | **0.1159618909** | **0.1080107371** |
+| 方向 | 我们**大 12.7%** | 我们**小 1.8%** |
+
+**两个参数的差异方向相反** —— 这是判定「不是小样本因子问题」的硬证据（若是因子，两项必须同向
+同比例）。所以 Stata 在此处 score 的不是普通的逐观测对数似然梯度。
+
+另试两种缩放（`inv(H/n) @ (S'S/n) @ inv(H/n)`、乘 `n`）均不对。
+
+按项目口径**显式拒绝**，错误信息带两组实测值。决策记入 `options.md` 之二十一。
+
+**这一项的影响面很大**：`_vce_from_derivatives` 被**整个离散族**共用
+（logit/probit/poisson/nbreg/ologit/oprobit/mlogit），所以 `opg` 一旦确定，一次即可覆盖全部；
+反之，在没有确定之前把它接上会让**所有**这些命令都输出错误的 `opg` 标准误。
+
+#### 13.69.3 顺带修掉的一处导入缺失
+
+`_vce_from_derivatives` 里新加的 `opg` 分支抛 `UnsupportedError`，而 `discrete.py` **没有导入**
+它，实测报 `NameError: name 'UnsupportedError' is not defined` —— 一个只在错误路径上出现的
+二次错误，正常测试路径完全看不到。已在模块头部补上导入。
+
+#### 13.69.4 测试
+
+`tests/test_discrete_offset_and_opg.py`（**11 项**）：`exposure`/`offset` 各自发布正确的
+`e(offset)`、两者拟合相同、确实改变估计、无 exposure 时宏缺键、两者不能同时给、
+`oim`/`robust` 与 Stata 逐位（防止 opg 的工作扰动它们）、`opg` 被拒且信息含两组实测值、
+`hc0`/`hc1` 仍可用、未知 `cov_type` 仍被拒。
+
+回归：离散族七个测试文件 → **167 passed**；`check_naming.py` → 0 finding。
+
+#### 13.69.5 三条教训
+
+1. **「差异方向相反」是判定「不是因子问题」的最强判据。** 若两个估计量只差一个缩放，
+   每个参数上的比值必须相同。一侧偏大、另一侧偏小，说明被估的量本身不同。
+2. **共用组件的改动要按"最坏影响面"评估。** `_vce_from_derivatives` 服务整个离散族，
+   所以它上面的任何不确定都必须以"全族都不敢用"的方式处理，而不是先接上再逐个验证。
+3. **错误路径上的 `NameError` 是最隐蔽的一类。** 新增一个 `raise SomeError(...)` 而忘记导入，
+   正常路径永远不走那条分支，测试不覆盖错误路径就永远发现不了。

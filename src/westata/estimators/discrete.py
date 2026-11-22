@@ -86,7 +86,7 @@ from typing import Any, Mapping, TypeVar
 import numpy as np
 import pandas as pd
 
-from westata.errors import ConsistencyError, ConvergenceError
+from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
 from westata.estimators.least_squares import slope_positions
@@ -102,7 +102,7 @@ __all__ = [
 
 #: Accepted ``cov_type`` values.  ``robust``/``cluster`` are Stata's VCEs;
 #: ``HC0``/``HC1`` are statsmodels' (kept for API compatibility).
-_SUPPORTED_COV = ("nonrobust", "robust", "HC0", "HC1", "cluster")
+_SUPPORTED_COV = ("nonrobust", "robust", "HC0", "HC1", "cluster", "opg")
 
 #: The same set lowercased, for the membership tests that run on a canonicalised request.
 #: Derived rather than written out, so a value added to ``_SUPPORTED_COV`` cannot be accepted by
@@ -498,6 +498,25 @@ def _vce_from_derivatives(
         return _sandwich(bread, score.T @ score, factor)
     if kind == "robust":
         return _sandwich(bread, score.T @ score, n_obs / float(n_obs - 1.0))
+    if kind == "opg":
+        # NOT YET MATCHED TO STATA, so it is refused rather than approximated.
+        # MEASURED on StataNow 19.5 (`logit y x`, 400 rows, Stata's order is (x, _cons)):
+        #   oim     se = 0.1228859964, 0.1068823169
+        #   robust  se = 0.1308673578, 0.1061954349
+        #   OPG     se = 0.1159618909, 0.1080107371
+        # The textbook OPG -- `B (sum_i s_i s_i') B` with NO small-sample factor, using statsmodels'
+        # `score_obs` -- gives 0.13070367, 0.10606261 in the package's (Intercept, x) order, i.e.
+        # 0.10606261 for the constant and 0.13070367 for the slope. That is LARGER than Stata's slope
+        # standard error and SMALLER for the constant, so the discrepancy is not a single factor: Stata
+        # scores something other than the plain per-observation log-likelihood gradient here.
+        # Returning the textbook number under an `opg` label would report a figure Stata never prints.
+        raise UnsupportedError(
+            f"vce(opg) is not implemented for this command. MEASURED on StataNow 19.5, `logit y x` "
+            "stores 0.1159618909 / 0.1080107371 while the textbook outer product of gradients "
+            "gives 0.13070367 / 0.10606261 -- larger on the slope and smaller on the constant, so "
+            "the difference is not a small-sample factor. Use vce(robust) or vce(cluster g), both "
+            "of which reproduce Stata."
+        )
     if kind == "cluster":
         if groups is None:  # pragma: no cover - callers validate first
             raise ValueError("cov_type='cluster' requires cov_kwds={'groups': ...}")

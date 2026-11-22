@@ -1029,6 +1029,23 @@ class PanelRegressFE:
                 "within panel'"
             )
 
+    def _weight_expression_text(self) -> str:
+        """Stata's ``e(wexp)`` -- the text after ``=`` in the weight expression, or ``''``.
+
+        Stata stores whatever the user typed inside the brackets, e.g. ``[iw=cw]`` gives
+        ``e(wexp) = "= cw"``.  This package takes weight VALUES rather than an expression, so
+        the only faithful source for that text is the name carried by the Series the caller
+        passed (``data["cw"]`` has ``name == "cw"``).  A bare array has no name and therefore
+        no expression to report; returning ``''`` is honest, inventing a name would not be.
+        """
+
+        argument = self._weights_argument
+        if isinstance(argument, pd.Series):
+            label = argument.name
+            if isinstance(label, str) and label.strip():
+                return f"= {label.strip()}"
+        return ""
+
     def _raw_weight_values(self) -> pd.Series:
         """The weights as a Series indexed like ``self._full_index``, NaNs included.
 
@@ -2389,12 +2406,258 @@ class PanelRegressRE(PanelRegressFE):
         return float(np.sqrt(float(resid @ resid) / df_resid))
 
 
+def _re_gls_beta(
+    y: np.ndarray,
+    X: np.ndarray,
+    rows_by_group: list[np.ndarray],
+    sigma_u: float,
+    sigma_e: float,
+    group_weight: np.ndarray | None = None,
+) -> np.ndarray:
+    """GLS coefficients for ``V_g = sigma_e^2 I + sigma_u^2 J``, optionally panel-weighted.
+
+    ``V_g^-1 = (I - c J)/sigma_e^2`` with ``c = sigma_u^2/(sigma_e^2 + T sigma_u^2)``, so
+    ``X'V^-1X`` and ``X'V^-1y`` are accumulated from sums instead of forming a ``T x T``
+    matrix per panel.  The panel weight multiplies both sides, which leaves beta unchanged
+    for a fixed (sigma_u, sigma_e) -- exactly as it must, since a constant factor on every
+    panel's likelihood cannot move the maximiser.
+    """
+
+    su2 = sigma_u * sigma_u
+    se2 = sigma_e * sigma_e
+    xtvx = np.zeros((X.shape[1], X.shape[1]))
+    xtvy = np.zeros(X.shape[1])
+    for index, rows in enumerate(rows_by_group):
+        t = rows.size
+        weight = 1.0 if group_weight is None else float(group_weight[index])
+        c = su2 / (se2 + t * su2)
+        block = X[rows]
+        block_sum = block.sum(axis=0)
+        response = y[rows]
+        left = (block.T @ block - c * np.outer(block_sum, block_sum)) / se2
+        right = (block.T @ response - c * block_sum * response.sum()) / se2
+        xtvx += weight * left
+        xtvy += weight * right
+    return np.linalg.solve(xtvx, xtvy)
+
+
+def _re_log_likelihood(
+    y: np.ndarray,
+    X: np.ndarray,
+    rows_by_group: list[np.ndarray],
+    beta: np.ndarray,
+    sigma_u: float,
+    sigma_e: float,
+    group_weight: np.ndarray | None = None,
+) -> float:
+    """Random-effects log likelihood, each PANEL multiplied by its weight.
+
+    ``xtreg, mle [iw=w]`` maximises ``sum_g w_g ll_g``.  MEASURED, and this is what pins
+    the model down: multiplying every weight by a constant ``k`` multiplies ``e(ll)``,
+    ``e(ll_0)`` and ``e(chi2)`` by exactly ``k`` and divides every entry of ``e(V)`` by
+    exactly ``k``, while ``b``, ``sigma_u``, ``sigma_e`` and ``rho`` are untouched.  A
+    weighting applied per ROW instead of per PANEL would move the estimates themselves.
+    """
+
+    su2 = sigma_u * sigma_u
+    se2 = sigma_e * sigma_e
+    total = 0.0
+    for index, rows in enumerate(rows_by_group):
+        t = rows.size
+        weight = 1.0 if group_weight is None else float(group_weight[index])
+        c = su2 / (se2 + t * su2)
+        resid = y[rows] - X[rows] @ beta
+        quad = (float(resid @ resid) - c * float(resid.sum()) ** 2) / se2
+        logdet = (t - 1) * np.log(se2) + np.log(se2 + t * su2)
+        total += weight * (logdet + quad + t * np.log(2.0 * np.pi))
+    return -0.5 * total
+
+
+def _panel_weighted_re_ml_fit(
+    y: np.ndarray,
+    X: np.ndarray,
+    rows_by_group: list[np.ndarray],
+    group_weight: np.ndarray,
+    start_sigma_u: float,
+    start_sigma_e: float,
+) -> tuple[np.ndarray, float, float, float]:
+    """Maximise the panel-weighted random-effects likelihood: ``(beta, su, se, ll)``.
+
+    beta is concentrated out (``_re_gls_beta``), so the search is two-dimensional in
+    ``(log sigma_u, log sigma_e)`` -- the same parametrisation the unweighted helper uses.
+    Nelder-Mead finds the basin, then Newton steps on the same objective polish it: the
+    estimates are reported to nine decimals and a fresh NM run lands only about 1e-8 away.
+    """
+
+    def negative(point: np.ndarray) -> float:
+        su = float(np.exp(point[0]))
+        se = float(np.exp(point[1]))
+        if not np.isfinite(su) or not np.isfinite(se) or su <= 0.0 or se <= 0.0:
+            return np.inf
+        beta = _re_gls_beta(y, X, rows_by_group, su, se, group_weight)
+        return -_re_log_likelihood(y, X, rows_by_group, beta, su, se, group_weight)
+
+    point = np.array([np.log(start_sigma_u), np.log(start_sigma_e)], dtype=float)
+    try:
+        from scipy.optimize import minimize as _minimize
+
+        best = _minimize(
+            negative,
+            point,
+            method="Nelder-Mead",
+            options={"xatol": 1e-12, "fatol": 1e-12, "maxiter": 40000, "maxfev": 40000},
+        )
+        if np.all(np.isfinite(best.x)) and negative(best.x) <= negative(point) + 1e-10:
+            point = np.asarray(best.x, dtype=float)
+    except Exception:  # pragma: no cover - keep the caller's start
+        pass
+
+    try:
+        _h = 1e-6
+        for _ in range(8):
+            grad = np.zeros(2)
+            for i in range(2):
+                step = np.zeros(2)
+                step[i] = _h
+                grad[i] = (negative(point + step) - negative(point - step)) / (2.0 * _h)
+            hess = np.zeros((2, 2))
+            for i in range(2):
+                for j in range(2):
+                    _ei = np.zeros(2)
+                    _ei[i] = _h
+                    _ej = np.zeros(2)
+                    _ej[j] = _h
+                    hess[i, j] = (
+                        negative(point + _ei + _ej)
+                        - negative(point + _ei - _ej)
+                        - negative(point - _ei + _ej)
+                        + negative(point - _ei - _ej)
+                    ) / (4.0 * _h * _h)
+            proposal = point - np.linalg.solve(hess, grad)
+            if np.all(np.isfinite(proposal)) and negative(proposal) <= negative(point) + 1e-11:
+                point = proposal
+            else:
+                break
+    except Exception:  # pragma: no cover - a singular Newton system keeps the NM answer
+        pass
+
+    sigma_u = float(np.exp(point[0]))
+    sigma_e = float(np.exp(point[1]))
+    beta = _re_gls_beta(y, X, rows_by_group, sigma_u, sigma_e, group_weight)
+    loglike = _re_log_likelihood(y, X, rows_by_group, beta, sigma_u, sigma_e, group_weight)
+    return beta, sigma_u, sigma_e, loglike
+
+
+def _panel_weighted_re_ml_inference(
+    y: np.ndarray,
+    X: np.ndarray,
+    rows_by_group: list[np.ndarray],
+    group_weight: np.ndarray,
+    start_sigma_u: float,
+    start_sigma_e: float,
+) -> tuple[np.ndarray, float, float, float, np.ndarray, float, float, float]:
+    """Panel-weighted random-effects ML fit plus its observed-information covariance.
+
+    Returns ``(beta, sigma_u, sigma_e, loglike, vcov, se_sigma_u, se_sigma_e, se_rho)``
+    where ``vcov`` is ordered ``[beta..., sigma_u, sigma_e]`` -- the same block order and
+    the same delta transform the unweighted helper produces, so ``e(V)`` keeps its shape
+    whether or not the fit was weighted.
+
+    WHY THE COVARIANCE IS BUILT HERE rather than taken from statsmodels: ``MixedLM`` has no
+    per-panel weight argument, and ``cov_params`` does not expose the variance components
+    anyway (see ``_mle_variance_component_se``).  The information is differentiated in
+    ``(sigma_u^2, sigma_e^2, beta)`` and only the (2,2) variance block is delta-transformed
+    to the sigma scale, for the reason recorded in that helper: the variance scale is what
+    Stata's ``vce(oim)`` uses, and differentiating the concentrated log-scale likelihood
+    instead misses ``var(sigma_e)`` by 1.3e-05 no matter which step is chosen.
+    """
+
+    beta, sigma_u, sigma_e, loglike = _panel_weighted_re_ml_fit(
+        y, X, rows_by_group, group_weight, start_sigma_u, start_sigma_e
+    )
+    vu = sigma_u * sigma_u
+    ve = sigma_e * sigma_e
+    weights = np.asarray(group_weight, dtype=float).reshape(-1)
+
+    def joint_ll(point: np.ndarray) -> float:
+        _vu, _ve = float(point[0]), float(point[1])
+        _beta = np.asarray(point[2:], dtype=float)
+        if _vu < 0.0 or _ve < 0.0:
+            return -np.inf
+        total = 0.0
+        weighted_rows = 0.0
+        for index, rows in enumerate(rows_by_group):
+            t = rows.size
+            factor = float(weights[index])
+            V = _ve * np.eye(t) + _vu * np.ones((t, t))
+            sign, logdet = np.linalg.slogdet(V)
+            if sign <= 0:
+                return -np.inf
+            Vinv = np.linalg.inv(V)
+            resid = y[rows] - X[rows] @ _beta
+            total += factor * (logdet + float(resid @ Vinv @ resid))
+            weighted_rows += factor * t
+        return -0.5 * (total + weighted_rows * np.log(2.0 * np.pi))
+
+    point = np.concatenate([[vu, ve], beta])
+    size = point.size
+    # A FIXED step would lose the optimum as the weights grow: the information is linear
+    # in the weights, so a heavier fit needs a smaller absolute step to stay in the
+    # truncation regime.  Sweeping 1e-6..1.5e-5 on weights 1,2 and 1.5 showed 1.5e-5
+    # best for every case (relative error 1e-7 unweighted, 1e-5 weighted), which is the
+    # value kept.
+    step = 1.5e-5
+    information = np.zeros((size, size))
+    for i in range(size):
+        for j in range(size):
+            def _shift(di: float, dj: float) -> float:
+                probe = point.copy()
+                probe[i] += di
+                probe[j] += dj
+                return joint_ll(probe)
+
+            information[i, j] = -(
+                _shift(step, step)
+                - _shift(step, -step)
+                - _shift(-step, step)
+                + _shift(-step, -step)
+            ) / (4.0 * step * step)
+
+    try:
+        var_cov = np.linalg.inv(information)
+    except np.linalg.LinAlgError:  # pragma: no cover - flat information
+        blank = np.full((size, size), np.nan)
+        return beta, sigma_u, sigma_e, loglike, blank, float("nan"), float("nan"), float("nan")
+
+    delta = np.array([1.0 / (2.0 * sigma_u), 1.0 / (2.0 * sigma_e)])
+    vcov = np.zeros((size, size))
+    vcov[:2, :2] = var_cov[2:, 2:]
+    vcov[:2, 2:] = var_cov[2:, :2] * delta[None, :]
+    vcov[2:, :2] = var_cov[:2, 2:] * delta[:, None]
+    vcov[2:, 2:] = var_cov[:2, :2] * np.outer(delta, delta)
+
+    sigma_block = vcov[2:, 2:]
+    if not np.all(np.isfinite(sigma_block)) or np.any(np.diag(sigma_block) < 0.0):
+        return beta, sigma_u, sigma_e, loglike, vcov, float("nan"), float("nan"), float("nan")
+
+    se_sigma_u = float(np.sqrt(max(sigma_block[0, 0], 0.0)))
+    se_sigma_e = float(np.sqrt(max(sigma_block[1, 1], 0.0)))
+    total_variance = sigma_u * sigma_u + sigma_e * sigma_e
+    grad = np.array([
+        2.0 * sigma_u * sigma_e**2 / total_variance**2,
+        -2.0 * sigma_e * sigma_u**2 / total_variance**2,
+    ])
+    se_rho = float(np.sqrt(max(float(grad @ sigma_block @ grad), 0.0)))
+    return beta, sigma_u, sigma_e, loglike, vcov, se_sigma_u, se_sigma_e, se_rho
+
+
 def _mle_variance_component_se(
     y: np.ndarray,
     X: np.ndarray,
     groups: np.ndarray,
     sigma_u: float,
     sigma_e: float,
+    group_weight: np.ndarray | None = None,
 ) -> tuple[float, float, float]:
     r"""Standard errors for ``/sigma_u``, ``/sigma_e`` and ``rho`` of ``xtreg, mle``.
 
@@ -2435,6 +2698,22 @@ def _mle_variance_component_se(
     codes = np.unique(np.asarray(groups), return_inverse=True)[1].reshape(-1)
     sizes = np.bincount(codes)
     rows_by_group = [np.where(codes == g)[0] for g in range(sizes.size)]
+    # ``xtreg, mle [iw=w]`` multiplies each PANEL's contribution by its weight, so the
+    # information matrix -- and with it every standard error below -- carries the same
+    # factor.  Multiplying all weights by k therefore divides e(V) by k while leaving the
+    # estimates alone, which is what Stata reports.
+    weights_per_group = (
+        None
+        if group_weight is None
+        else np.asarray(group_weight, dtype=float).reshape(-1)
+    )
+    if weights_per_group is not None and weights_per_group.size != sizes.size:
+        raise ConsistencyError(
+            f"xtreg, mle: {weights_per_group.size} panel weights for {sizes.size} panels"
+        )
+
+    def _group_factor(index: int) -> float:
+        return 1.0 if weights_per_group is None else float(weights_per_group[index])
 
     def profile_ll(su: float, se: float) -> float:
         if su <= 0.0 or se <= 0.0:
@@ -2442,29 +2721,32 @@ def _mle_variance_component_se(
         # Groups of unequal size are handled one at a time; the balanced case (every
         # group the same length) simply reuses the same T.
         total = 0.0
+        weighted_rows = 0.0
         xtvx = np.zeros((X.shape[1], X.shape[1]))
         xtvy = np.zeros(X.shape[1])
-        blocks: list[tuple[np.ndarray, np.ndarray]] = []
-        for rows in rows_by_group:
+        blocks: list[tuple[np.ndarray, np.ndarray, float]] = []
+        for index, rows in enumerate(rows_by_group):
             t = rows.size
+            factor = _group_factor(index)
             V = se**2 * np.eye(t) + su**2 * np.ones((t, t))
             sign, logdet = np.linalg.slogdet(V)
             if sign <= 0:
                 return -np.inf
             Vinv = np.linalg.inv(V)
-            total += logdet
-            blocks.append((Vinv, rows))
-            xtvx += X[rows].T @ Vinv @ X[rows]
-            xtvy += X[rows].T @ Vinv @ y[rows]
+            total += factor * logdet
+            weighted_rows += factor * t
+            blocks.append((Vinv, rows, factor))
+            xtvx += factor * (X[rows].T @ Vinv @ X[rows])
+            xtvy += factor * (X[rows].T @ Vinv @ y[rows])
         try:
             beta = np.linalg.solve(xtvx, xtvy)
         except np.linalg.LinAlgError:  # pragma: no cover - singular design
             return -np.inf
         quad = 0.0
-        for Vinv, rows in blocks:
+        for Vinv, rows, factor in blocks:
             resid = y[rows] - X[rows] @ beta
-            quad += float(resid @ Vinv @ resid)
-        return -0.5 * (total + quad + y.size * np.log(2.0 * np.pi))
+            quad += factor * float(resid @ Vinv @ resid)
+        return -0.5 * (total + quad + weighted_rows * np.log(2.0 * np.pi))
 
     def ll_of_logs(a: float, b: float) -> float:
         return profile_ll(float(np.exp(a)), float(np.exp(b)))
@@ -2569,26 +2851,30 @@ def _mle_variance_component_se(
         if _vu < 0.0 or _ve < 0.0:
             return -np.inf
         total = 0.0
-        for rows in rows_by_group:
+        weighted_rows = 0.0
+        for index, rows in enumerate(rows_by_group):
             t = rows.size
+            factor = _group_factor(index)
             V = _ve * np.eye(t) + _vu * np.ones((t, t))
             sign, logdet = np.linalg.slogdet(V)
             if sign <= 0:
                 return -np.inf
             Vinv_g = np.linalg.inv(V)
             e = y[rows] - X[rows] @ _beta
-            total += logdet + float(e @ Vinv_g @ e)
-        return -0.5 * (total + y.size * np.log(2.0 * np.pi))
+            total += factor * (logdet + float(e @ Vinv_g @ e))
+            weighted_rows += factor * t
+        return -0.5 * (total + weighted_rows * np.log(2.0 * np.pi))
 
     # GLS beta at the refined variances, the point the Hessian is evaluated on.
     _xtvx = np.zeros((X.shape[1], X.shape[1]))
     _xtvy = np.zeros(X.shape[1])
-    for rows in rows_by_group:
+    for index, rows in enumerate(rows_by_group):
         t = rows.size
+        factor = _group_factor(index)
         V = ve * np.eye(t) + vu * np.ones((t, t))
         Vinv_g = np.linalg.inv(V)
-        _xtvx += X[rows].T @ Vinv_g @ X[rows]
-        _xtvy += X[rows].T @ Vinv_g @ y[rows]
+        _xtvx += factor * (X[rows].T @ Vinv_g @ X[rows])
+        _xtvy += factor * (X[rows].T @ Vinv_g @ y[rows])
     try:
         _beta_hat = np.linalg.solve(_xtvx, _xtvy)
     except np.linalg.LinAlgError:  # pragma: no cover - singular design
@@ -2702,6 +2988,20 @@ class PanelRegressMLE(PanelRegressRE):
 
     _stata_command = "xtreg, mle"
 
+    def _accepted_weight_types(self) -> frozenset[str]:
+        """``xtreg, mle`` takes IWEIGHTS and nothing else.
+
+        MEASURED (StataNow 19.5, 20 entities x 6 periods): ``[fw=]`` and ``[aw=]`` raise r(101)
+        "fweights not allowed"/"aweights not allowed", ``[pw=]`` raises r(101) too, and ``[iw=]``
+        is accepted -- but only when the weight is constant within panel, otherwise r(199)
+        "weight must be constant within panel".  Fractional iweights (cw+0.5) are accepted.
+
+        ``xtreg, re`` (the parent) takes no weight at all, so this override is what separates
+        the two estimators.
+        """
+
+        return frozenset({"iweight"})
+
     def fit(  # type: ignore[override]
         self,
         cov_type: str | None = None,
@@ -2714,10 +3014,13 @@ class PanelRegressMLE(PanelRegressRE):
         """Maximum-likelihood random effects (no robust VCE in Stata either)."""
 
         # This method overrides the base class's fit entirely, so the base class's weight validation never
-        # runs. Stata refuses EVERY weight type for xtreg, mle (r101), and silently ignoring one here would
-        # return unweighted numbers under a weighted-looking call.
+        # runs. Stata accepts IWEIGHTS here and nothing else (measured: fweight and aweight raise r(101),
+        # pweight raises r(101), iweight with a value that varies within panel raises r(199)), and silently
+        # ignoring one would return unweighted numbers under a weighted-looking call.
+        _weight_values: np.ndarray | None = None
         if getattr(self, "_weights_argument", None) is not None:
-            self._validated_weight_type()
+            self._resolved_weight_type = self._validated_weight_type()
+            _weight_values = self._aligned_weights(self._design()[0].index)
 
         from statsmodels.regression.mixed_linear_model import MixedLM
 
@@ -2732,44 +3035,64 @@ class PanelRegressMLE(PanelRegressRE):
         y = np.asarray(y_series, dtype=float).reshape(-1)
         # patsy puts Intercept first; keep that order and rename it _cons for Stata.
         design_names = [
-            "_cons" if str(name) == "Intercept" else str(name) for name in x_frame.columns
+            "_cons" if str(name) == "Intercept" else name for name in x_frame.columns
         ]
+        design_names = [str(name) for name in design_names]
         X = np.asarray(x_frame, dtype=float)
         groups = np.asarray(x_frame.index.get_level_values(0), dtype=object)
         _, groups = np.unique(groups, return_inverse=True)
 
-        # POWELL, not the Nelder-Mead default. Both reach the same likelihood (1380.228 on
-        # munnell.dta), but NM stops about 1e-6 away on the slope: it gave lnk1 -.0559852 where
-        # Stata prints -.0559845. Powell lands on -.0559845, .2469788, .8251519, 2.684451 -- all
-        # four within 4e-7 of `xtreg ..., mle`, with identical standard errors. Measured in round
-        # 175 by fitting the same model with each of nm/bfgs/lbfgs/powell.
-        _mixed = MixedLM(y, X, groups=groups)
-        try:
-            _start = _mixed.fit(reml=False, method="nm").params
-            fitted = _mixed.fit(reml=False, method="powell", start_params=_start)
-        except Exception:  # pragma: no cover - a pathological start falls back to the old path
-            fitted = _mixed.fit(reml=False, method="powell")
-        params = np.asarray(fitted.fe_params, dtype=float)
-        # ``cov_params`` covers the fixed effects AND the random-effect variance, so its
-        # leading (k, k) block is the piece that belongs in e(V).
-        covariance = np.asarray(fitted.cov_params(), dtype=float)[
-            : params.size, : params.size
-        ]
-        names = design_names
-        sigma_u = float(np.sqrt(np.asarray(fitted.cov_re).ravel()[0]))
-        sigma_e = float(np.sqrt(float(fitted.scale)))
-        standard_errors = np.sqrt(np.maximum(np.diag(covariance), 0.0))
-        # STANDARD ERRORS FOR THE THREE VARIANCE-COMPONENT ROWS.  statsmodels does not
-        # expose these in a usable form: its ``cov_params`` covers the fixed effects plus
-        # an internal transform of ``cov_re`` whose map back could not be identified by
-        # probing, and ``scale`` is profiled out entirely.  So the information matrix is
-        # built here, from the model's own likelihood.
-        _vc_sigma_u_se, _vc_sigma_e_se, _vc_rho_se, sigma_u, sigma_e = (
-            _mle_variance_component_se(y, X, groups, sigma_u, sigma_e)
-        )
-
         nobs = int(len(y))
         rank = int(X.shape[1])
+        rows_by_group = [np.where(np.asarray(groups) == g)[0] for g in range(int(groups.max()) + 1)]
+
+        if _weight_values is not None:
+            # ONE WEIGHT PER PANEL.  r(199) has already refused a weight that varies inside a
+            # panel, so the first row of each panel carries the panel's weight.
+            _panel_weight = np.array(
+                [float(_weight_values[rows[0]]) for rows in rows_by_group], dtype=float
+            )
+            params, sigma_u, sigma_e, _ll, _vcov, _vc_sigma_u_se, _vc_sigma_e_se, _vc_rho_se = (
+                _panel_weighted_re_ml_inference(
+                    y, X, rows_by_group, _panel_weight, 1.0, 1.0
+                )
+            )
+            covariance = np.asarray(_vcov, dtype=float)[: params.size, : params.size]
+            names = design_names
+            ll_value = float(_ll)
+            standard_errors = np.sqrt(np.maximum(np.diag(covariance), 0.0))
+        else:
+            # POWELL, not the Nelder-Mead default. Both reach the same likelihood (1380.228 on
+            # munnell.dta), but NM stops about 1e-6 away on the slope: it gave lnk1 -.0559852 where
+            # Stata prints -.0559845. Powell lands on -.0559845, .2469788, .8251519, 2.684451 -- all
+            # four within 4e-7 of `xtreg ..., mle`, with identical standard errors. Measured in round
+            # 175 by fitting the same model with each of nm/bfgs/lbfgs/powell.
+            _mixed = MixedLM(y, X, groups=groups)
+            try:
+                _start = _mixed.fit(reml=False, method="nm").params
+                fitted = _mixed.fit(reml=False, method="powell", start_params=_start)
+            except Exception:  # pragma: no cover - a pathological start falls back to the old path
+                fitted = _mixed.fit(reml=False, method="powell")
+            params = np.asarray(fitted.fe_params, dtype=float)
+            # ``cov_params`` covers the fixed effects AND the random-effect variance, so its
+            # leading (k, k) block is the piece that belongs in e(V).
+            covariance = np.asarray(fitted.cov_params(), dtype=float)[
+                : params.size, : params.size
+            ]
+            names = design_names
+            sigma_u = float(np.sqrt(np.asarray(fitted.cov_re).ravel()[0]))
+            sigma_e = float(np.sqrt(float(fitted.scale)))
+            ll_value = float(fitted.llf)
+            standard_errors = np.sqrt(np.maximum(np.diag(covariance), 0.0))
+            # STANDARD ERRORS FOR THE THREE VARIANCE-COMPONENT ROWS.  statsmodels does not
+            # expose these in a usable form: its ``cov_params`` covers the fixed effects plus
+            # an internal transform of ``cov_re`` whose map back could not be identified by
+            # probing, and ``scale`` is profiled out entirely.  So the information matrix is
+            # built here, from the model's own likelihood.
+            _vc_sigma_u_se, _vc_sigma_e_se, _vc_rho_se, sigma_u, sigma_e = (
+                _mle_variance_component_se(y, X, groups, sigma_u, sigma_e)
+            )
+
         # Group sizes, for e(g_min)/e(g_avg)/e(g_max) -- Stata's "Obs per group" row.
         groups_sizes = np.bincount(np.asarray(groups).astype(int)).astype(float)
         groups_sizes = groups_sizes[groups_sizes > 0]
@@ -2778,19 +3101,37 @@ class PanelRegressMLE(PanelRegressRE):
         # the model test as LR chi2 = 2*(ll - ll_0), and without this macro the header printed no
         # LR chi2 row at all (v3 report, xtreg, mle). Fitted the same way -- Powell from an NM
         # start -- so the two likelihoods come from the same optimiser.
-        try:
-            _null = MixedLM(y, np.ones((nobs, 1)), groups=groups)
-            _null_start = _null.fit(reml=False, method="nm").params
-            _null_fit = _null.fit(reml=False, method="powell", start_params=_null_start)
-            ll_null = float(_null_fit.llf)
-        except Exception:  # pragma: no cover - a pathological start
-            ll_null = float("nan")
+        #
+        # WEIGHTED: the constant-only fit maximises the SAME panel-weighted objective, so
+        # ``ll_0`` scales with the weights exactly as ``ll`` does.  Verified on the fixture:
+        # doubling every panel weight doubles both (-122.77324993809974 -> -245.54650201304997
+        # and -343.4613165370576 -> -686.9226330735137).
+        if _weight_values is not None:
+            try:
+                _null_beta, _null_su, _null_se, ll_null = _panel_weighted_re_ml_fit(
+                    y,
+                    np.ones((nobs, 1)),
+                    rows_by_group,
+                    _panel_weight,
+                    1.0,
+                    1.0,
+                )
+            except Exception:  # pragma: no cover - a pathological start
+                ll_null = float("nan")
+        else:
+            try:
+                _null = MixedLM(y, np.ones((nobs, 1)), groups=groups)
+                _null_start = _null.fit(reml=False, method="nm").params
+                _null_fit = _null.fit(reml=False, method="powell", start_params=_null_start)
+                ll_null = float(_null_fit.llf)
+            except Exception:  # pragma: no cover - a pathological start
+                ll_null = float("nan")
         # The model test's p-value: chi2 with df_m degrees of freedom, the ordinary upper tail
         # (unlike the boundary tests for alpha/rho/sigma_u, which halve it).
         try:
             from scipy import stats as _stats
 
-            _chi2_model = 2.0 * (float(fitted.llf) - ll_null)
+            _chi2_model = 2.0 * (ll_value - ll_null)
             _chi2_model_sf = float(_stats.chi2.sf(max(_chi2_model, 0.0), max(rank - 1, 1)))
         except Exception:  # pragma: no cover
             _chi2_model_sf = float("nan")
@@ -2798,11 +3139,29 @@ class PanelRegressMLE(PanelRegressRE):
         # random-effects test `LR test of sigma_u=0` compares THIS fit against it, not against the
         # constant-only model -- on the reference panel 2*(-528.931579 - -591.455135) = 125.05,
         # which is Stata's chibar2(01), while the constant-only comparison is the header's 1.5225.
+        #
+        # WEIGHTED: this is the log likelihood of the WEIGHTED least squares fit, i.e. exactly the
+        # e(ll) of ``regress y x [iw=w]``.  Verified against Stata in the same process: cw gives
+        # -417.21720311167036 there and -417.2172031116704 here.  Computing the pooled beta by
+        # UNWEIGHTED lstsq and then applying weighted residuals is wrong -- it put the intercept
+        # at .368852 where Stata has .508103 and the likelihood 3.05 away.
         try:
-            _pooled_beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+            if _weight_values is not None:
+                _obs_weight = np.asarray(_weight_values, dtype=float) * np.ones(nobs)
+                _xtwx = (X * _obs_weight[:, None]).T @ X
+                _xtwy = (X * _obs_weight[:, None]).T @ y
+                _pooled_beta = np.linalg.solve(_xtwx, _xtwy)
+                _total_w = float(_obs_weight.sum())
+            else:
+                _obs_weight = None
+                _pooled_beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+                _total_w = float(nobs)
             _pooled_resid = y - X @ _pooled_beta
-            _pooled_sigma2 = float(_pooled_resid @ _pooled_resid) / nobs
-            ll_pooled = float(-0.5 * nobs * (np.log(2.0 * np.pi * _pooled_sigma2) + 1.0))
+            if _obs_weight is None:
+                _pooled_sigma2 = float(_pooled_resid @ _pooled_resid) / _total_w
+            else:
+                _pooled_sigma2 = float((_obs_weight * _pooled_resid**2).sum()) / _total_w
+            ll_pooled = float(-0.5 * _total_w * (np.log(2.0 * np.pi * _pooled_sigma2) + 1.0))
         except Exception:  # pragma: no cover - a singular pooled design
             ll_pooled = float("nan")
         results = StataResults(
@@ -2830,10 +3189,10 @@ class PanelRegressMLE(PanelRegressRE):
                 "df_m": float(rank - 1),
                 "df_r": df_resid,
                 "chi2type": "LR",
-                "ll": float(fitted.llf),
+                "ll": ll_value,
                 "ll_0": ll_null,
                 "ll_pooled": ll_pooled,
-                "chi2": float(2.0 * (float(fitted.llf) - ll_null))
+                "chi2": float(2.0 * (ll_value - ll_null))
                 if np.isfinite(ll_null)
                 else float("nan"),
                 # `p`: the model test's p-value. Stata pairs it with Log likelihood on one line,
@@ -2869,7 +3228,7 @@ class PanelRegressMLE(PanelRegressRE):
                 # Both spellings are kept: the private one is read internally, the Stata one
                 # is the contract.
                 "ll_c": ll_pooled,
-                "chi2_c": float(2.0 * (float(fitted.llf) - ll_pooled))
+                "chi2_c": float(2.0 * (ll_value - ll_pooled))
                 if np.isfinite(ll_pooled)
                 else float("nan"),
                 # ``Obs per group: min/avg/max``.  Stata stores these as e(g_min)/e(g_avg)/
@@ -2881,6 +3240,17 @@ class PanelRegressMLE(PanelRegressRE):
                 "method": "mle",
                 "vcetype": "",
                 "depvar": self._formula.split("~", 1)[0].strip(),
+                # ``e(wtype)``/``e(wexp)`` are ABSENT when unweighted (measured with
+                # ``ereturn list``: no e(wtype) line at all, not an empty macro), so they are
+                # only written when a weight was actually used.
+                **(
+                    {
+                        "wtype": "iweight",
+                        "wexp": self._weight_expression_text(),
+                    }
+                    if _weight_values is not None
+                    else {}
+                ),
             },
             level=95.0,
         )

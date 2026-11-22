@@ -60,7 +60,12 @@ def weights(frame: pd.DataFrame) -> np.ndarray:
 
 
 #: Classes whose Stata command refuses EVERY weight type.
-REFUSES_ALL = ["PanelRegressRE", "PanelRegressMLE", "PanelRegressBE"]
+REFUSES_ALL = ["PanelRegressRE", "PanelRegressBE"]
+
+#: ``xtreg, mle`` is the odd one out: it refuses fweight/aweight/pweight but ACCEPTS iweight,
+#: provided the weight is constant within panel (measured; a varying iweight raises r(199)
+#: rather than r(101), which is what proves the type is accepted at all).
+REFUSES_ALL_BUT_IWEIGHT = ["PanelRegressMLE"]
 
 
 @pytest.mark.parametrize("class_name", REFUSES_ALL)
@@ -68,7 +73,7 @@ REFUSES_ALL = ["PanelRegressRE", "PanelRegressMLE", "PanelRegressBE"]
 def test_re_commands_refuse_every_weight(
     frame: pd.DataFrame, weights: np.ndarray, class_name: str, weight_type: str
 ) -> None:
-    """Stata: r(101) weights not allowed for xtreg, re / mle / be -- fweight included."""
+    """Stata: r(101) weights not allowed for xtreg, re / be -- fweight included."""
 
     model_class = getattr(ws, class_name)
     with pytest.raises(ConsistencyError, match=r"no weights at all|r\(101\)"):
@@ -82,7 +87,26 @@ def test_re_commands_refuse_every_weight(
         ).fit()
 
 
-@pytest.mark.parametrize("class_name", REFUSES_ALL)
+@pytest.mark.parametrize("class_name", REFUSES_ALL_BUT_IWEIGHT)
+@pytest.mark.parametrize("weight_type", ["fweight", "aweight", "pweight"])
+def test_mle_refuses_every_weight_but_iweight(
+    frame: pd.DataFrame, weights: np.ndarray, class_name: str, weight_type: str
+) -> None:
+    """``xtreg, mle`` takes iweight only; the other three raise r(101)."""
+
+    model_class = getattr(ws, class_name)
+    with pytest.raises(ConsistencyError, match=r"iweight|r\(101\)"):
+        model_class.from_formula(
+            "price ~ mpg",
+            frame,
+            entity="panel",
+            time="period",
+            weights=weights,
+            weight_type=weight_type,
+        ).fit()
+
+
+@pytest.mark.parametrize("class_name", REFUSES_ALL + REFUSES_ALL_BUT_IWEIGHT)
 def test_re_commands_still_estimate_unweighted(
     frame: pd.DataFrame, class_name: str
 ) -> None:

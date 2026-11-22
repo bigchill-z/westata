@@ -1734,3 +1734,25 @@ cov_type='robust'`，于是旧断言的正则匹配通过。
 
 ---
 
+
+## 42. 探针脚本读到的是 site-packages 里的旧副本，而不是 src/ 源码树
+
+**现象**：2026-11-22，写了一组 `_probe_*.py` 放在仓库根目录，用 `python _probe_x.py` 跑，
+得出「`PanelRegressRE`/`PanelRegressMLE` 接受四种权重但坍缩成一致的系数」——看上去是个严重缺陷。
+
+**真相**：`python _probe_x.py` 在仓库根目录运行时，`import westata` 命中
+`C:\Users\zjl\AppData\Local\Programs\Python\Python310\lib\site-packages\westata\`，
+不是 `src/westata/`。测试套件之所以行为不同，是因为 `tests/conftest.py` 把 `src/` 插入了
+`sys.path`。所以探针与测试**跑的是两份不同的代码**。
+
+**代价**：在一个错误前提上连续多轮推理，并且接近去改一个**本来没问题**的类。
+
+**规则**：
+
+1. 任何临时脚本只要 `import westata`，**第一行先插路径**：
+   `sys.path.insert(0, r"D:\myCodeProject\statapy\src")`。
+2. 探针开头必须 `print(westata.__file__)`，确认解析到 `src\westata\__init__.py`。
+3. 看到「四种权重给完全相同的数字」时，**先怀疑自己导入的是哪一份代码**，
+   再谈是不是代码缺陷。这个指纹以前出现过（权重没送达），但也可能是导入错了。
+4. 当前环境并没有 `pip install -e .`（根目录无 pyproject.toml），
+   所以不要假设 site-packages 与源码树同步。

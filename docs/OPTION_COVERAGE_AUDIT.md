@@ -3528,3 +3528,107 @@ pweight 与 iweight 点估计相同但方差比 8.08、robust 下 `sparsity`/`f_
 **回归**：`pytest -k "qreg or quantile or robust"` → **615 passed**、14 skipped（缺 rdrobust
 参考数据，与本轮无关）；`scripts/check_naming.py` → 136/136、**0 finding**。
 
+
+### 13.44 `xtreg, mle` 的 `iweight`（**唯一接受 iweight 的面板回归命令**）
+
+#### 13.44.1 接受集
+
+MEASURED（StataNow 19.5，20 entity × 6 period，权重在逗号**之前**）：
+
+| 写法 | 结果 |
+|---|---|
+| `xtreg y x, mle` | ok |
+| `xtreg y x [fw=cw], mle` | **r(101) fweights not allowed** |
+| `xtreg y x [aw=cw], mle` | **r(101) aweights not allowed** |
+| `xtreg y x [pw=cw], mle` | **r(101) pweights not allowed** |
+| `xtreg y x [iw=cw], mle`（panel 内恒定） | **ok** |
+| `xtreg y x [iw=vw], mle`（panel 内变化） | **r(199) weight must be constant within panel** |
+
+`r(199)` 而不是 `r(101)` 是**iweight 被接受**的证据：完全不吃权重的命令（`xtreg, re`/`be`）对变化权重也报 r(101)。
+分数 iweight（`cw+0.5`、`cw/3+0.25`）同样接受。
+
+**与父类的关系**：`PanelRegressMLE` 继承 `PanelRegressRE`，而后者的 `_accepted_weight_types()` 返回空
+frozenset、`_fweight_rescale` 返回 `None`。本轮在 `PanelRegressMLE` 里覆写
+`_accepted_weight_types() -> frozenset({"iweight"})`，这是两个估计量唯一的权重差异点。
+
+#### 13.44.2 三条机制（全部进程内验证）
+
+1. **加权似然乘在 PANEL 上，不是行上**：`L(b, su, se) = sum_g w_g * ll_g`，其中
+   `ll_g = -0.5 * (T_g log 2pi + log|Sigma_g| + r_g' Sigma_g^-1 r_g)`、`Sigma_g = se^2 I + su^2 J`。
+   闭式 `Sigma_g^-1 = (I - cJ)/se^2`、`c = su^2/(se^2 + T su^2)`、
+   `mahal = (sum r^2 - c (sum r)^2)/se^2`、`logdet = (T-1) log se^2 + log(se^2 + T su^2)`。
+   **判据**：全体权重乘 k 时 `e(ll)`/`e(ll_0)`/`e(chi2)` 精确乘 k、`e(V)` 精确除 k，而
+   `b`/`sigma_u`/`sigma_e`/`rho` **不动**。行级加权会移动点估计，因此这里没有歧义。
+2. **`e(ll_0)` 是同一个加权目标在常数项设计上的最大化**（`X = ones`），所以它同样随 k 缩放。
+3. **`e(ll_c)` 是 `regress y x [iw=w]` 的 `e(ll)`**——不是未加权 lstsq 的似然。公式：
+   `beta = (X'WX)^-1 X'Wy`、`rss = sum(w resid^2)`、`s2 = rss / sum(w)`、
+   `ll = -0.5 * sum(w) * (log(2 pi s2) + 1)`、`rmse = sqrt(rss/(sum(w)-k))`。
+   **踩过**：先按未加权 `lstsq` 求 beta 再套加权残差，截距给 .368852（Stata .508103）、ll 差 3.05。
+4. **`e(V)` = 加权目标函数在 `(vu, ve, beta)` 尺度上的观测信息矩阵之逆**，再对两个方差分量做
+   `1/(2 sigma)` 的 delta 变换；`h = 1.5e-5` 是对全部四种情形最优的步长（`h=1e-6` 退化到 1e-3）。
+
+#### 13.44.3 报告量口径
+
+| 量 | 情形 | 值 |
+|---|---|---|
+| `e(N)` | 四种情形（含 cw2） | **恒为行数 120**（iweight 不膨胀样本量，与 `xtreg, fe` 的 fweight 相反） |
+| `e(df_r)` | —— | **Stata 根本不 post**（与 `xtreg, fe` 不同） |
+| `sigma_u_se`/`sigma_e_se`/`rho_se` | —— | **Stata 不 post 这三个标量**，只在输出表里印；本包仍写入（超集，不算错） |
+| `e(wtype)`/`e(wexp)` | 无权重 | **absent**（不是空串）；加权时 `'iweight'` + `'= cw'` |
+| `e(method)` | —— | **absent**；`e(vce)='oim'`、`e(chi2type)='LR'`、`e(vcetype)` 全 absent |
+
+#### 13.44.4 实现清单
+
+`src/westata/estimators/panel.py`：
+
+* 模块级新增 `_re_gls_beta`（闭式 `X'V^-1X`/`X'V^-1y` 累加，组权重乘两侧；固定
+  `(su, se)` 时组权重不改 beta，与「每组的常数因子不能移动最大化点」一致）、`_re_log_likelihood`
+  （每组乘权重）、`_panel_weighted_re_ml_fit`（Nelder-Mead 两参数 `(log su, log se)` 集中消去 beta
+  + 8 轮 Newton 精化，返回 `(beta, su, se, ll)`）、`_panel_weighted_re_ml_inference`
+  （联合信息矩阵 + delta + rho 梯度，返回 `(beta, su, se, ll, vcov, se_su, se_se, se_rho)`）。
+* `_mle_variance_component_se` 新增 `group_weight` 参数（`profile_ll`/`_joint_ll`/GLS 累加全乘权重）。
+* `PanelRegressMLE._accepted_weight_types()` 覆写为 `frozenset({"iweight"})`。
+* `PanelRegressMLE.fit` 开头走 `_validated_weight_type()` + `_aligned_weights()`；主体分叉成
+  「加权 → 上述 helper」与「无权重 → 原 MixedLM + Powell」两条路径，都产出 `ll_value`；
+  `ll_0`/`ll_c` 各有加权分支；`e` 字典的 `ll`/`chi2`/`chi2_c` 改用 `ll_value`（原读 `fitted.llf`，
+  加权路径没有 `fitted`）；末尾按有无权重条件写入 `wtype`/`wexp`。
+* `_weight_expression_text()` 新增：从 Series 的 `name` 还原 Stata 的 `e(wexp)` 文本；裸数组
+  没有列名，返回 `''` 而不是编造一个。
+
+#### 13.44.5 进程内验证
+
+`_verify_xtreg_mle_pkg.py`（同一进程里跑 Stata 与 westata）：四种情形
+（none / cw / cw2 / cwf）系数绝对差 ≤1.4e-13（cw2 的 x 为 1.3e-10）、方差相对差 ≤1.3e-4
+（cw2 的 `V:x`，见下）、`ll` ≤2.1e-6、`ll_0`/`ll_c`/`chi2`/`chi2_c` ≤1e-8、
+`sigma_u`/`sigma_e`/`rho` ≤2.7e-9、`e(N)` 恒 120、`e(wtype)`/`e(wexp)` 逐字相同。
+
+**cw2 的 1.3e-4 不是公式错**：Stata 自己 `cw` 与 `cw2` 的 `e(V)` 也**不精确成比例**
+（`V:x` 2.4854677197005547e-04 vs 1.2425738266012452e-04，相对差 1.3e-4），而本包严格成比例。
+两边都在对数值 Hessian 求逆，残差来自 Stata 的差分噪声。测试按 `rel=5e-4` 断言。
+
+#### 13.44.6 三个自身错误
+
+1. **按名字读 `e(b)` 撞名**：`xtreg, mle` 的 `e(b)` 是 1×4，`names = ['x','_cons','_cons','_cons']`
+   ——两个方差分量**复用** `_cons`。用 `{name: value}` 字典读会让固定效应被方差分量覆盖，
+   得到 `_cons` 差 0.1079、`V:x` 差 54 倍的假警报。改为**按位置**取（x 第 0、截距第 1）。
+2. **`xtreg y x, mle [iw=cw]` → r(198) `option [ not allowed`**：权重必须在逗号之前。
+   这是第四次同类语法错误（前三次：`xtset` 的 time 值重复、`ll(1)` 等于数据最小值、`eivreg` 用 `=`）。
+3. **`Capture.scalars`/`.macros` 的键是裸名**（`"N"`、`"wtype"`），不是 `"e(N)"`；写成后者
+   全部返回 `ABSENT`，白跑一轮。
+
+#### 13.44.7 测试
+
+`tests/test_xtreg_mle_iweight.py`（30 项）：四种情形逐案钉住系数/方差/`ll`/`ll_0`/`ll_c`/`chi2`/
+`chi2_c`/`sigma_u`/`sigma_e`/`rho`；结构性断言（常数 2 倍权重使 ll 精确翻倍、`e(V)` 精确减半而
+`b`/`sigma_*`/`rho` 不动；全 1 权重复现无权重拟合；常数权重 k 使 `e(ll)` 精确乘 k；`e(N)` 恒
+120；无权重时 `wtype`/`wexp` 键不存在；加权时 `'iweight'`/`'= cw'`；分数 iweight 必须接受；
+裸数组的 `wexp` 为空串）；六条拒绝路径（fw/aw/pw、panel 内变化 r199、缺类型、父类仍全拒）。
+
+`tests/test_panel_weight_acceptance.py` 同步修正：`PanelRegressMLE` 从 `REFUSES_ALL` 移到新的
+`REFUSES_ALL_BUT_IWEIGHT`，并新增 `test_mle_refuses_every_weight_but_iweight`。
+
+`tests/test_weight_inventory.py`：`PanelRegressMLE` 移入 SUPPORTED（现 **41/15/4**）。
+
+**回归**：`pytest -k "xtreg or panel"` → **738 passed**；`pytest tests/test_xtreg_mle_iweight.py
+tests/test_panel_weight_acceptance.py tests/test_weight_inventory.py` → 56 passed；
+`scripts/check_naming.py` → **0 finding**。

@@ -4561,10 +4561,24 @@ class GARCH:
         self._depvar_name = str(getattr(endog, "name", "") or "")
 
     # -- covariance conventions ------------------------------------------
+    #: Stata's ``arch`` vcetypes mapped onto what this module computes.
+    #:
+    #: MEASURED on StataNow 19.5 (`arch y, arch(1) garch(1)`, 499 observations):
+    #:   default (= vce(opg))  se = 0.02923485, 0.03250121, 0.05452935, 0.01292244
+    #:   vce(oim)              se = 0.02869710, 0.02961313, 0.04782681, 0.01214131
+    #:   vce(robust)           se = 0.02893518, 0.02791869, 0.04310656, 0.01192056
+    #: and `vce(classic)` is REJECTED with r(198) -- the token does not exist in Stata.
+    #:
+    #: `oim` was missing entirely (the lookup raised), while `classic` -- a name Stata does not
+    #: accept -- was exposed as if it were a Stata vcetype. `classic` here is the BACKEND's name for
+    #: the inverse observed-information matrix, which IS Stata's `oim`: measured 0.02875626,
+    #: 0.02961805, 0.04783061, 0.01214168 against Stata's 0.02869710, 0.02961313, 0.04782681,
+    #: 0.01214131. `classic` stays as an accepted alias because callers already use it.
     _COV_TYPES = {
         "opg": "OPG",
         "bhhh": "OPG",
         "robust": "robust",
+        "oim": "classic",
         "classic": "classic",
         "nonrobust": "classic",
         "hessian": "classic",
@@ -4604,8 +4618,8 @@ class GARCH:
         covariance = self._COV_TYPES.get(str(cov_type).strip().lower())
         if covariance is None:
             raise ValueError(
-                "arch: cov_type must be 'opg' (Stata's vcetype), 'robust' or "
-                f"'classic', got {cov_type!r}"
+                "arch: cov_type must be 'opg' (Stata's default vcetype), 'oim' or 'robust'; "
+                f"got {cov_type!r}"
             )
         mode = str(presample).strip().lower()
         if mode not in ("stata", "arch"):
@@ -4724,6 +4738,10 @@ class GARCH:
                 if name.startswith(prefix + "[")
             )
 
+        # The internal covariance token -> Stata's e(vce) spelling. `classic` is the BACKEND's name
+        # for the observed-information inverse, which Stata calls `oim`.
+        _stata_vce_name = {"OPG": "opg", "classic": "oim", "robust": "robust"}[covariance]
+
         e: dict[str, Any] = {
             "N": nobs,
             "ll": float(result.loglikelihood),
@@ -4742,7 +4760,12 @@ class GARCH:
             # with it and Stata prints it again as the first group label.
             "depvar": str(self._depvar_name or "y"),
             "converged": int(converged),
-            "vcetype": covariance,
+            # Stata's OWN spellings. MEASURED on StataNow 19.5: `arch y, arch(1) garch(1)` stores
+            # e(vce)="opg" (the DEFAULT), vce(oim) stores "oim", vce(robust) stores "robust".
+            # This used to write the INTERNAL token (`"OPG"`/`"classic"`), which is neither Stata's
+            # case nor Stata's vocabulary -- `classic` is not a Stata vcetype at all.
+            "vce": _stata_vce_name,
+            "vcetype": _stata_vce_name,
             # Stata's e(archi): the presample variance the recursion starts from.
             "archi": float(backcast) if backcast is not None else float("nan"),
             "alpha": _pick("alpha"),

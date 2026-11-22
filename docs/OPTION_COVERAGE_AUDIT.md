@@ -616,7 +616,7 @@
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
 | `arma0()`/`condobs()` | 无 | ❌ | | |
-| `vce(opg/robust/oim)` | `cov_type` | ⚠️ | tseries.py:4358-65,4398 | oim≈classic |
+| `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"` | ✅ | tseries.py `_COV_TYPES` | 默认即 `opg`（非 `oim`）；`classic` 是后端名、实为 Stata 的 `oim`；见 §13.75 |
 | `level()`/`detail`/display 等 | 无 | ❌/⛔ | | 纯显示为主 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:4371 | |
 
@@ -6527,3 +6527,61 @@ sandwich、三者互不相同、`e(vce)`/`e(vcetype)` 三档、点估计不移�
    凡是用「不等于默认值」来分类的地方都要逐一检查。
 3. **对 Stata 行为的猜测必须实测。** 我以为显式 VCE 一定切 Wald，实测 `zip vce(opg)` 是 `LR`；
    若按猜测写，就会引入一个与 Stata 不符的行为，还带着"看起来合理"的解释。
+
+
+### 13.75 `arch`/`GARCH` 的 vcetype：审计把默认值**写反了**
+
+审计 §7.2 记 `vce(opg/robust/oim)` 为 `⚠️`，备注「**oim≈classic**」。
+
+#### 13.75.1 实测：默认是 `opg`，不是 `oim`
+
+**StataNow 19.5，`arch y, arch(1) garch(1)`，499 个观测**（顺序 `y, omega, alpha[1], beta[1]`）：
+
+| 调用 | `se` | `e(vce)` |
+|---|---|---|
+| 默认 | 0.02923485, 0.03250121, 0.05452935, 0.01292244 | **`opg`** |
+| `vce(opg)` | 同上（**逐位相同**） | `opg` |
+| `vce(oim)` | 0.02869710, 0.02961313, 0.04782681, 0.01214131 | `oim` |
+| `vce(robust)` | 0.02893518, 0.02791869, 0.04310656, 0.01192056 | `robust` |
+| **`vce(classic)`** | **r(198) 拒绝** —— Stata 没有这个 vcetype | — |
+
+所以：「`oim≈classic`」这句把关系说反了 —— **默认等于 `opg`**，而 `classic` 根本不是 Stata 的词。
+
+#### 13.75.2 本包的两处偏差
+
+1. **`oim` 被拒绝**：`_COV_TYPES` 里没有 `oim`，调用直接 `ValueError`。而 Stata 支持它。
+2. **标签用了后端的词汇**：`e(vcetype)` 写的是 `"OPG"`/`"classic"`（`arch` 包的内部 token），
+   既不是 Stata 的大小写，也不是 Stata 的词；且**完全没有 `e(vce)`**。
+
+`classic` 在 `arch` 包里是**观测信息矩阵的逆**，也就是 Stata 的 `oim`。实测佐证：
+
+| | ours（`classic`） | Stata `oim` |
+|---|---|---|
+| se | 0.02875626, 0.02961805, 0.04783061, 0.01214168 | 0.02869710, 0.02961313, 0.04782681, 0.01214131 |
+
+相对差约 0.2%，与 `robust` 的相对差同量级 —— 都是 `arch` 包自身的优化容差。
+
+#### 13.75.3 修法
+
+- `_COV_TYPES` 加入 `"oim": "classic"`（`classic` 保留为别名，既有调用方不受影响）；
+- `e(vce)`/`e(vcetype)` 改用 Stata 拼写：`OPG→"opg"`、`classic→"oim"`、`robust→"robust"`。
+
+修复后三种 vcetype 的标签与数值都与 Stata 对齐，`classic` 如实报为 `oim`。
+
+#### 13.75.4 测试
+
+`tests/test_garch_vcetypes.py`（**12 项**）：三种 vcetype 与 Stata（容差 1e-2，并在注释里写明
+"这是后端优化容差，`robust` 上同样可见"）、`oim` 可被接受、`e(vce)`/`e(vcetype)` 用 Stata 拼写、
+`classic` 报为 `oim`、`classic` 与 `oim` 是同一矩阵、**默认是 `opg` 而非 `oim`**（钉住审计写反的那条）、
+三者互不相同、未知 vcetype 被拒。
+
+回归：`*garch*`/`*arch*`/`*arima*` → **52 passed**；`check_naming.py` → 0 finding。
+
+#### 13.75.5 三条教训
+
+1. **「A≈B」的备注要写清方向。** 审计写「`oim≈classic`」暗示默认是 `oim`，实际默认是 `opg`。
+   一个近似符号省掉的那半句话，后面要花一整轮去纠正。
+2. **向后端词汇泄露到 `e()` 是常见缺陷。** `e(vcetype)` 输出 `"OPG"`/`"classic"`（第三方包的
+   token）而不是 Stata 的 `"opg"`/`"oim"`。凡是从第三方库直接取字符串写入 `e()` 的地方都要检查。
+3. **别名要映射到它真实的身份。** `classic` 不是"另一个估计量"，它就是 `oim`；
+   保留别名没问题，但报出来的名字必须是它实际代表的那个。

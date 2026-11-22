@@ -626,9 +626,32 @@ class PanelRegressFE:
             df_resid = self._stata_clustered_df_resid(n_clust, nobs, rank, model_df)
             scalar_df = self._stata_clustered_scalar_df(nobs, rank, model_df)
 
+        # ---- fweight: replication counts report the EXPANDED counts, and the variance follows.
+        # The ratio uses the residual df because the panel count already sits there. Measured exactly:
+        # V_aweight [4253.7184, 1967912.7] * (36/108) = [1417.9061, 655970.9] = V_fweight.
+        # `reported_n` is what e(N) says; `nobs` stays the row count because StataResults validates the
+        # residual length against it. Round 14 (iweight) and round 27 (Nl) both hit this same wall.
+        reported_n = nobs
+        # Weight scale for the reported rss: aweight normalises to mean 1, fweight does not.
+        _wv = self._aligned_weights(self._data.index) if self._weights_argument is not None else None
+        if _wv is None:
+            self._scalar_weight_scale = None
+        elif getattr(self, "_resolved_weight_type", None) == "aweight":
+            self._scalar_weight_scale = np.asarray(_wv, dtype=float) / float(np.mean(_wv))
+        else:
+            self._scalar_weight_scale = np.asarray(_wv, dtype=float)
+
+        rescale = self._fweight_rescale(nobs, rank, effect_df)
+        if rescale is not None:
+            expanded_n, variance_ratio = rescale
+            cov = cov * variance_ratio
+            reported_n = expanded_n
+            df_resid = self._stata_df_resid(expanded_n, rank, effect_df)
+            scalar_df = df_resid
+
         e = self._stata_scalars(
             ref,
-            nobs=nobs,
+            nobs=reported_n,
             resid=resid,
             df_model=df_model,
             df_resid=df_resid,
@@ -913,6 +936,99 @@ class PanelRegressFE:
             time_effects=bool(time_effects),
         )
 
+    def _fweight_rescale(
+        self, nobs: int, rank: int, effect_df: float
+    ) -> tuple[int, float] | None:
+        """``(expanded_n, variance_ratio)`` for an fweight fit, ``None`` for the other weight types.
+
+        ``fweight`` weights are replication counts, so Stata reports ``e(N) = sum(w)`` and the EXPANDED
+        residual degrees of freedom. The variance scales by ``df_aweight / df_fweight``; for a weight that is
+        constant within panel that ratio is the entire difference between the two estimators (measured
+        exactly 1/3 = 36/108).
+
+        A row expansion is NOT performed: replicating rows would create repeated ``(entity, time)`` cells,
+        which this package refuses for good reason.
+        """
+
+        if getattr(self, "_resolved_weight_type", None) != "fweight":
+            return None
+        if self._weights_argument is None:
+            return None
+        values = self._aligned_weights(self._data.index)
+        if values is None:
+            return None
+        expanded_n = int(np.rint(np.asarray(values, dtype=float)).sum())
+        df_unweighted = self._stata_df_resid(nobs, rank, effect_df)
+        df_expanded = self._stata_df_resid(expanded_n, rank, effect_df)
+        if df_expanded <= 0 or df_unweighted <= 0:
+            return None
+        return expanded_n, float(df_unweighted) / float(df_expanded)
+
+    def _accepted_weight_types(self) -> frozenset[str]:
+        """Which weight types Stata accepts for THIS command. Measured, not guessed."""
+
+        return frozenset({"fweight", "aweight"})
+
+    def _validated_weight_type(self) -> str | None:
+        """The weight type, checked against what ``xtreg`` actually accepts.
+
+        MEASURED (StataNow 19.5): ``xtreg, fe`` allows ``fweight`` and ``aweight`` only -- pweight and
+        iweight raise r(101) "weights not allowed". ``xtreg, re``/``mle`` allow NO weight at all.
+
+        This check matters because ``self._weight_type`` used to be assigned in ``__init__`` and NEVER READ:
+        every type silently took the aweight path, so a pweight Stata rejects and an fweight whose variance
+        is on a different scale both returned numbers with no error.
+        """
+
+        if self._weights_argument is None:
+            return None
+        raw = self._weight_type
+        if raw is None:
+            return None
+        ALIASES = {
+            "fweight": "fweight",
+            "fw": "fweight",
+            "aweight": "aweight",
+            "aw": "aweight",
+            "pweight": "pweight",
+            "pw": "pweight",
+            "iweight": "iweight",
+            "iw": "iweight",
+        }
+        normalized = str(raw).strip().lower()
+        if normalized not in ALIASES:
+            raise ConsistencyError(
+                f"{self._stata_command}: weight_type must be one of 'fweight', 'aweight', 'pweight' or "
+                f"'iweight'; got {raw!r}"
+            )
+        resolved = ALIASES[normalized]
+        allowed = self._accepted_weight_types()
+        if resolved not in allowed:
+            accepted = ", ".join(sorted(allowed)) if allowed else "no weights at all"
+            raise ConsistencyError(
+                f"{self._stata_command}: Stata allows {accepted} but not {resolved}; it raises r(101) "
+                "'weights not allowed'"
+            )
+        return resolved
+
+    def _require_constant_within_panel(self, values: np.ndarray, index: pd.Index) -> None:
+        """Stata's r(199) "weight must be constant within panel".
+
+        Checked on the ESTIMATION SAMPLE: a weight that is constant over the full frame but varies among the
+        surviving rows would still be refused, and that is exactly the case a full-frame check would miss.
+        """
+
+        labels = index.get_level_values(self._entity)
+        table = pd.Series(np.asarray(values, dtype=float), index=pd.Index(labels))
+        spread = table.groupby(level=0).agg(lambda column: float(column.max() - column.min()))
+        varying = int((spread > 1e-12).sum())
+        if varying:
+            raise ConsistencyError(
+                f"{self._stata_command}: the weight must be constant within panel; {varying} panel(s) "
+                "have a weight that varies, which Stata refuses with r(199) 'weight must be constant "
+                "within panel'"
+            )
+
     def _raw_weight_values(self) -> pd.Series:
         """The weights as a Series indexed like ``self._full_index``, NaNs included.
 
@@ -955,6 +1071,9 @@ class PanelRegressFE:
         if self._weights_argument is None:
             return None
 
+        # Refuse the types Stata refuses BEFORE any fitting happens, so a rejected weight costs nothing.
+        self._resolved_weight_type = self._validated_weight_type()
+
         values = np.asarray(self._raw_weight_values().reindex(index), dtype=float)
         if np.any(np.isnan(values)):
             raise ConsistencyError(
@@ -968,6 +1087,10 @@ class PanelRegressFE:
             )
         if np.any(values < 0):
             raise ConsistencyError(f"{self._stata_command}: weights must be non-negative")
+        if getattr(self, "_resolved_weight_type", None) is not None:
+            # Stata's r(199): the weight has to be constant within panel. Required by every xtreg estimator
+            # that accepts weights, and it is what makes fweight a panel-preserving replication.
+            self._require_constant_within_panel(values, index)
         return values
 
     def _fit_backend(
@@ -1339,7 +1462,17 @@ class PanelRegressFE:
         """
 
         scalar_df = (df_resid if scalar_df is None else scalar_df)
-        rss = float(resid @ resid)
+        # WEIGHTED rss. Stata's e(rmse) is sqrt(sum(w * e^2) / df) with the aweight normalisation applied:
+        # aweight divides by mean(w), fweight does not. Measured to land exactly for both:
+        #   aweight sum((w/mean(w))*e^2)/36 = 156745094.45 -> rmse 2086.6314 (Stata 2086.6314)
+        #   fweight sum(w*e^2)/108         = 309253835.00 -> rmse 1692.1765 (Stata 1692.1765)
+        # The unweighted sum(e^2) gives 2236.7060, which is neither, so this was a defect in the aweight
+        # path as well rather than only a missing fweight feature.
+        weight_scale = getattr(self, "_scalar_weight_scale", None)
+        if weight_scale is None:
+            rss = float(resid @ resid)
+        else:
+            rss = float((weight_scale * np.asarray(resid, dtype=float) ** 2).sum())
         r2 = float(getattr(ref, "rsquared", float("nan")))
         f_stat = self._stata_f(ref, df_model)
         r2_a = self._stata_r2_adjusted(r2, nobs, scalar_df)
@@ -2059,6 +2192,21 @@ class PanelRegressRE(PanelRegressFE):
 
     _stata_command = "xtreg, re"
 
+    def _accepted_weight_types(self) -> frozenset[str]:
+        """NO weight type: Stata refuses them all for ``xtreg, re`` (r101 "weights not allowed").
+
+        MEASURED on StataNow 19.5 -- fweight, aweight and pweight all raise r(101) for `xtreg, re`, `mle` and
+        `be`. This override exists because those classes inherit PanelRegressFE's weighting machinery, which
+        would otherwise accept weights the real command rejects.
+        """
+
+        return frozenset()
+
+    def _fweight_rescale(self, nobs: int, rank: int, effect_df: float):
+        """Never rescale: `re` has no fweight path at all (see ``_accepted_weight_types``)."""
+
+        return None
+
     # Stata stores no ``e(r2)`` for ``xtreg, re`` and its ``e(r2_w)`` is not the
     # GLS ``rsquared`` the backend reports, so the alias is disabled.
     _within_r2_is_backend_r2 = False
@@ -2564,6 +2712,12 @@ class PanelRegressMLE(PanelRegressRE):
         time_effects: bool = False,
     ) -> StataResults:
         """Maximum-likelihood random effects (no robust VCE in Stata either)."""
+
+        # This method overrides the base class's fit entirely, so the base class's weight validation never
+        # runs. Stata refuses EVERY weight type for xtreg, mle (r101), and silently ignoring one here would
+        # return unweighted numbers under a weighted-looking call.
+        if getattr(self, "_weights_argument", None) is not None:
+            self._validated_weight_type()
 
         from statsmodels.regression.mixed_linear_model import MixedLM
 

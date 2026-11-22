@@ -2992,3 +2992,100 @@ auto.dta，74 行，`w` 循环 1..5（`sum(w)=220`）：
 
 **缺口清单更新**：`Nl` 从 22 个缺口移出，剩余 21 个。
 
+### 13.38 面板族权重普查 + `xtreg, fe` 的 `fweight` / `aweight`
+
+第 28 轮把面板族 9 个类列为「权重缺口」。实测后**其中 3 个不是缺口**：Stata 对这些命令本身就拒绝
+一切权重，所以「补齐」不存在，本包若接受反而是在宣称一个真实命令没有的能力。
+
+#### 实测接受的权重（StataNow 19.5，37 面板 × 2 期，权重在面板内恒定，`sum(w)=146`）
+
+| 命令 | `fweight` | `aweight` | `iweight` | `pweight` |
+|---|---|---|---|---|
+| `xtreg, fe` | ✅ | ✅ | r101 | r101 |
+| `xtreg, re` | r101 | r101 | r101 | r101 |
+| `xtreg, mle` | r101 | r101 | r101 | r101 |
+| `xtreg, be` | r101 | r101 | r101 | r101 |
+| `xtpoisson` / `xtlogit` / `xtprobit` | r101 | r101 | ✅ | r101 |
+| `xtnbreg` / `xttobit` | r101 | r101 | ✅ | r101 |
+| `xtgls` | r101 | r101 | r101 | r101 |
+| `xtivreg` | r101 | r101 | r101 | r101 |
+| `xtabond` | r101 | r101 | r101 | r101 |
+| `xtunitroot` | r101 | r101 | r101 | r101 |
+| `xtpcse` | r101 | ✅ | r101 | r101 |
+
+**另有一条形状要求**：`xtreg, fe` 的两种权重都必须在**面板内恒定**，否则 r(199)
+`weight must be constant within panel`。第一版探针用了一个面板内变化的权重，拿到 r199，一度把这条
+**形状约束**误读成**拒绝**——这是本轮最先要记下的教训。
+
+所以真正的剩余工作是 **6 个类**（`PanelOLS` 本轮完成，加 5 个只吃 `iweight` 的离散命令与
+`PanelPcse` 的 `aweight`），不是 9 个。
+
+#### 实测目标值（`xtreg price mpg, fe`）
+
+| 权重 | `e(b)` | `e(V)` 对角 | `e(N)` | `e(df_r)` | `e(rmse)` |
+|---|---|---|---|---|---|
+| 无 | `[-268.13203, 11875.744]` | `[4986.6265, 2328925.8]` | 74 | 36 | `2228.6049` |
+| `fweight` | `[-231.97277, 11156.608]` | `[1417.9061, 655970.9]` | **146** | **108** | `1692.1765` |
+| `aweight` | `[-231.97277, 11156.608]` | `[4253.7184, 1967912.7]` | 74 | 36 | `2086.6314` |
+
+三者 `e(b)` 相同（面板在复制意义下是同一个），差异只在方差尺度。
+
+#### 方差关系是精确的，不需要重新估计
+
+`V_aweight = 3 × V_fweight`，三个元素**全部**成立（`4253.7184/1417.9061`、
+`1967912.7/655970.9`、`-90114.733/-30038.244`），而 `3 = 108/36` 正是**残差自由度之比**。
+原因：`aweight` 把权重归一化到均值 1，`fweight` 不归一化；对面板内恒定的权重，这个归一化就是全部差异。
+
+**关键是不能按观测数比**（146/74 = 1.973）：比值取的是**含面板数的残差自由度**，按观测数算会在截距上
+差 2.4%。
+
+#### 行展开不可行，所以只改报告量
+
+`fweight` 的字面含义是逐行复制，但复制会产生**重复的 `(entity, time)` 单元格**，本包直接拒绝
+（`the panel has repeated (entity, time) cells`）。Stata 允许是因为它的 `fweight` 复制并不是新面板。
+所以修正落在**报告量**上：`e(N)=sum(w)`、`e(df_r)` 用展开值、协方差乘 `df_a/df_f`。
+
+#### 两个既有缺陷（不是本轮新增功能，是修 bug）
+
+1. **`self._weight_type` 只在 `__init__` 赋值，从未被读取**。任何 `weight_type`——包括 Stata 明确
+   拒绝的 `pweight`——都静默走 `aweight` 路径。`weight_type="fweight"` 得到的是 `aweight` 的方差
+   （`1967912.7` 而非 `655970.9`）且**不报错**。现在按命令的接受集逐个校验。
+2. **`_stata_scalars` 里 `rss = resid @ resid` 是未加权的**。Stata 的 `e(rmse)` 用**加权** rss，
+   且 `aweight` 会除以 `mean(w)`：
+   - `aweight`：`sum((w/mean(w))·e²)/36 = 156745094.45` → `2086.6314` ✅（原实现给 `2236.7060`）
+   - `fweight`：`sum(w·e²)/108 = 309253835.00` → `1692.1765` ✅
+
+   所以 `aweight` 的 `rmse` 此前一直是错的，只是没人比对过这个量。
+
+#### 第五次「子类覆盖基类入口」
+
+`PanelRegressMLE.fit` 完全覆盖基类（statsmodels `MixedLM`），基类的权重校验一行都不跑，于是
+`xtreg, mle` 接受了 Stata 拒绝的全部三种权重。已在 `fit` 入口显式调用校验。前四次：第 14 轮
+`NegativeBinomialNB1`、`_Ordered`、`MultinomialLogit`，第 17 轮 `_Ordered.from_formula`。
+
+#### 错误广告也是缺陷
+
+`PanelRegressRE`/`MLE`/`BE` 继承 `PanelRegressFE` 的加权代码，默认会**接受** Stata 拒绝的权重。已在
+子类把接受集覆盖为**空集**（并让 `_fweight_rescale` 恒返回 `None`）。理由：用户拿到数字而 Stata 报错，
+比「不支持」更糟。
+
+#### 又一次「内部 n 与报告 e(N) 不是同一个量」
+
+改 `nobs` 触发 `resid has 74 entries but nobs is 146`。这已经是**第三次**（第 14 轮 `iweight`、
+第 27 轮 `Nl`），故引入 `reported_n` 与内部 `nobs` 分离，并把这条写进代码注释。
+
+#### 测试
+
+- `tests/test_panel_fe_weights.py`（16 项）：三种权重的 `e(b)`/`e(V)`/`e(N)`/`e(df_r)`/`e(rmse)`
+  全部对照 Stata；`V_a/V_f` 在**每个元素**（含非对角）上都等于 3；`pweight`/`iweight`/面板内变化权重/
+  未知类型/缺类型五种拒绝；无权重 `rmse` 不被改动。
+- `tests/test_panel_weight_acceptance.py`（17 项）：`xtreg re/mle/be` 拒绝全部四种权重、且**无权重路径
+  仍能估计**；`xtreg fe` 接受两种；离散面板命令不静默接受 `fweight`。
+
+**方法教训（本轮最重要的一条）**：探针里的权重形状必须与被测命令的**真实约束**一致。用面板内变化的
+权重测 `xtreg, fe` 只会拿到 r199，而这个 r199 说的是「形状不对」，不是「不支持权重」。把形状错误
+当成能力缺失，会把 6 个真缺口写成 9 个，并让其中 3 个变成「计划去实现 Stata 拒绝的功能」。
+
+**缺口清单更新**：`PanelRegressRE`/`PanelRegressMLE` 从 SUPPORTED **移出**（它们不应当支持）；
+`PanelOLS` 的 `fweight`/`aweight` 补齐。面板族剩余 5 个只吃 `iweight` 的离散命令 + `PanelPcse`。
+

@@ -6654,3 +6654,67 @@ extra = sorted(set(result.e.keys()) - stata)
    而前几轮的 `oim` 是**少**。两者都表现为"与 Stata 不一致"，但修法相反。
 3. **删除时要确认作用域。** `e(sigma)` 在 `regress` 上是多余的，在 `tobit` 系上却是**正确**的；
    只按名字删会让正确的那个一起消失。测试里专门留了一条 `tobit` 的反向断言。
+
+
+### 13.77 承接 §13.76：`e(model)` 被多发了四个命令，`poisson` 的 `e(predict)` 拼写也错了
+
+§13.76 记录了 `tobit` 的 `marginsnotok`/`ulopt` 和 `logit` 的 `model` 三项「待定性」。本轮逐条核实，
+结果分成两类：**两项是本包对的、我误判了**；**一项是真缺陷，且牵连出第五个问题**。
+
+#### 13.77.1 我误判的两项：`tobit.ado` 源码证明它们真实存在
+
+用 `capture()` 抓不到值就判"缺失"是**我的方法错了**——空值宏抓不到。改查 `.ado` 源码：
+
+```
+tobit.ado:149   ereturn local marginsnotok          <- 空值，确实存在
+tobit.ado:131   ereturn local llopt `ll'
+tobit.ado:132   ereturn local ulopt `ul'
+```
+
+所以本包 `tobit` 发布 `marginsnotok=""`、`llopt`、`ulopt` 都是**正确的**，且代码注释里本来就
+引了这些行号。**教训：阴性结果要用第二种方法复核**，尤其"缺失"这种结论。
+
+#### 13.77.2 真缺陷：`e(model)` 被五个命令一起发布，而 Stata 只有 `regress` 有
+
+实测（StataNow 19.5，逐命令）：
+
+| 命令 | `e(model)` | `e(predict)` |
+|---|---|---|
+| `regress y x` | **`'ols'`** | `'regres_p'` |
+| `logit yb x` | **无** | `'logit_p'` |
+| `probit yb x` | **无** | `'probit_p'` |
+| `poisson yp x` | **无** | **`'poisso_p'`** |
+| `nbreg yp x` | **无** | `'nbreg_p'` |
+
+而 `results/base.py` 里那张 `_predict_routines` 表带了**第二列**，为五个命令都填了
+`e(model)`，值是 `"logistic"`/`"probit"`/`"poisson"`/`"negbin"` —— **Stata 从不写这些**。
+
+同时发现表里 `poisson` 的 routine 写成 `"pois_p"`，而 Stata 是 **`"poisso_p"`**
+（`poissance` 的 8 字符截断，少一个 `n`）。这两个猜测都源自"按命名规律推断"而非实测。
+
+#### 13.77.3 修法
+
+- 表改成单列，只保留 `e(predict)`；
+- `e(model)` 只在 `regress` 上 `setdefault("model", "ols")`；
+- `poisson` 的 routine 改为 `"poisso_p"`。
+
+**旁证**：`discrete.py:668` 和 `tests/test_predict_program_macros.py` **早就**记录了 `poisso_p`，
+后者甚至验证 `poisso_p.ado` 文件存在。所以正确值在仓库里已有，只是 `base.py` 那张表没跟上 ——
+**同一份事实存在于两处、其中一处是错的**。
+
+#### 13.77.4 测试
+
+`tests/test_e_macro_surface.py` 扩到 **16 项**，新增参数化用例：
+五个命令的 `e(model)`（只有 `regress` 有）与 `e(predict)`（含 `poisso_p` 拼写）逐个与 Stata 比对。
+
+回归：`*e_macro*`/`*predict*`/`*e_macros*`/`*api_conv*`/`*margins*` → **624 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.77.5 三条教训
+
+1. **「缺失」这个结论要用第二种方法复核。** `capture()` 抓不到空值宏，我据此判了三个"泄露"，
+   其中两个其实正确。改查 `.ado` 源码才定案。
+2. **凡是"按规律推断"出来的宏值都要实测。** `pois_p` vs `poisso_p`、`e(model)` 是否存在，
+   都是从命名习惯猜的，猜错了两个。
+3. **同一事实存在于两处时，要检查是否一致。** `poisso_p` 在 `discrete.py` 里是对的、
+   在 `base.py` 里是错的；若只改一处，另一处会长期误导。

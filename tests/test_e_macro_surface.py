@@ -127,3 +127,56 @@ def test_the_commands_that_do_store_sigma_keep_it() -> None:
     result = ws.Tobit.from_formula("y ~ x", frame, lower=0.0).fit()
     assert "sigma" in result.e
     assert float(result.e["sigma"]) > 0.0
+
+
+# ------------------------------------------------------------------ e(model) / e(predict)
+#: MEASURED on StataNow 19.5, one command at a time.
+STATA_MODEL_AND_PREDICT = {
+    "regress": ("ols", "regres_p"),
+    "logit": (None, "logit_p"),
+    "probit": (None, "probit_p"),
+    "poisson": (None, "poisso_p"),
+    "nbreg": (None, "nbreg_p"),
+}
+
+
+def _fits_for_macros():
+    rng = np.random.default_rng(3301)
+    n = 300
+    x = rng.normal(size=n)
+    frame = pd.DataFrame(
+        {
+            "x": x,
+            "y": 1.0 + 0.5 * x + rng.normal(size=n),
+            "yb": (rng.uniform(size=n) < 1.0 / (1.0 + np.exp(-(0.3 + 0.7 * x)))).astype(float),
+            "yp": rng.poisson(np.exp(0.3 + 0.5 * x)).astype(float),
+        }
+    )
+    return {
+        "regress": ws.Regress.from_formula("y ~ x", frame).fit(),
+        "logit": ws.Logit.from_formula("yb ~ x", frame).fit(),
+        "probit": ws.Probit.from_formula("yb ~ x", frame).fit(),
+        "poisson": ws.Poisson.from_formula("yp ~ x", frame).fit(),
+        "nbreg": ws.NegativeBinomial.from_formula("yp ~ x", frame).fit(),
+    }
+
+
+@pytest.mark.parametrize("command", sorted(STATA_MODEL_AND_PREDICT))
+def test_e_model_matches_stata(command: str) -> None:
+    """ONLY `regress` stores ``e(model)``. The map used to publish it for all five, with family
+    names ("logistic", "probit", "poisson", "negbin") that Stata never writes."""
+
+    expected_model, _ = STATA_MODEL_AND_PREDICT[command]
+    result = _fits_for_macros()[command]
+    if expected_model is None:
+        assert "model" not in result.e
+    else:
+        assert result.e["model"] == expected_model
+
+
+@pytest.mark.parametrize("command", sorted(STATA_MODEL_AND_PREDICT))
+def test_e_predict_matches_stata(command: str) -> None:
+    """Including `poisson`'s ``poisso_p`` -- eight characters, one ``n`` short of the command."""
+
+    _, expected_predict = STATA_MODEL_AND_PREDICT[command]
+    assert _fits_for_macros()[command].e["predict"] == expected_predict

@@ -1213,22 +1213,33 @@ class StataResults:
             # per-command English strings with no derivable source, so they are
             # left absent rather than guessed.
             self._e["properties"] = "b V"
-        # ``e(predict)`` and ``e(model)`` are FIXED per command -- they name the prediction
-        # routine Stata ships and the estimator family it belongs to, not anything the user
-        # typed. Both are recoverable for the commands this package implements; anything not in
-        # the map is left absent rather than guessed, which is why the map is explicit.
+        # ``e(predict)`` is FIXED per command -- it names the prediction routine Stata ships, not
+        # anything the user typed. MEASURED on StataNow 19.5, one command at a time:
+        #
+        #   regress y x     e(predict)="regres_p"   e(model)="ols"
+        #   logit yb x      e(predict)="logit_p"    e(model) ABSENT
+        #   probit yb x     e(predict)="probit_p"   e(model) ABSENT
+        #   poisson yp x    e(predict)="poisso_p"   e(model) ABSENT   <- note "poisso_p"
+        #   nbreg yp x      e(predict)="nbreg_p"    e(model) ABSENT
+        #
+        # The map below used to carry a SECOND column and published `e(model)` for all five, with
+        # values ("logistic", "probit", "poisson", "negbin") that Stata never stores. Only `regress`
+        # has that macro, so only `regress` gets it.
+        #
+        # `poisson`'s routine is spelled "poisso_p" (one s from "poisso" + "_p"), not "pois_p";
+        # the guessed spelling would have made `e(predict)` point at a routine that does not exist.
         _predict_routines = {
-            "regress": ("regres_p", "ols"),
-            "logit": ("logit_p", "logistic"),
-            "probit": ("probit_p", "probit"),
-            "poisson": ("pois_p", "poisson"),
-            "nbreg": ("nbreg_p", "negbin"),
+            "regress": "regres_p",
+            "logit": "logit_p",
+            "probit": "probit_p",
+            "poisson": "poisso_p",
+            "nbreg": "nbreg_p",
         }
         _model_name_for_macros = str(getattr(self, "_model_name", "") or "")
         if _model_name_for_macros in _predict_routines:
-            routine, family = _predict_routines[_model_name_for_macros]
-            self._e.setdefault("predict", routine)
-            self._e.setdefault("model", family)
+            self._e.setdefault("predict", _predict_routines[_model_name_for_macros])
+        if _model_name_for_macros == "regress":
+            self._e.setdefault("model", "ols")
         return self._e
 
     def _e_scalar(self, key: str) -> float:

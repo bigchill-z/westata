@@ -102,6 +102,111 @@ __all__ = [
 _ETA_CLIP = 700.0
 
 
+# --------------------------------------------------------------------- weights
+
+#: Weights the truncated count commands accept.  MEASURED on StataNow 19.5 with
+#: ``ztp``/``tpoisson``/``tnbreg``: ``fweight``, ``iweight`` and ``pweight`` are
+#: all accepted, and ``aweight`` is refused everywhere with r(101) "aweights not
+#: allowed".  That is the reverse of ``mvreg``/``eivreg``/``manova`` (which take
+#: ``fweight``/``aweight`` and refuse ``iweight``/``pweight``), so the option set
+#: cannot be shared between the two families.
+_TRUNCATION_WEIGHT_TYPES: tuple[str, ...] = ("fweight", "iweight", "pweight")
+
+_TRUNCATION_WEIGHT_ALIASES: dict[str, str] = {
+    "fweight": "fweight",
+    "fw": "fweight",
+    "frequency": "fweight",
+    "iweight": "iweight",
+    "iw": "iweight",
+    "importance": "iweight",
+    "pweight": "pweight",
+    "pw": "pweight",
+    "sampling": "pweight",
+}
+
+#: Weight spellings Stata understands but REJECTS for these commands.  Naming
+#: them separately keeps the error message truthful ("Stata refuses aweight")
+#: instead of pretending the option was never heard of.
+_REFUSED_TRUNCATION_WEIGHTS: dict[str, str] = {
+    "aweight": "aweights not allowed",
+    "aw": "aweights not allowed",
+    "analytic": "aweights not allowed",
+}
+
+
+def _truncation_weight_type(weight_type: Any, weights: Any, command: str) -> str | None:
+    """Resolve the weight type, refusing what Stata refuses, for a truncated count model."""
+
+    if weights is None:
+        if weight_type is not None:
+            raise ConsistencyError(
+                f"{command}: weight_type={weight_type!r} was given without any weights"
+            )
+        return None
+    if weight_type is None:
+        # Stata NEVER infers the weight type from the prefix alone ([U] 20.24):
+        # `ztp y x1 [w=w]` is an error, not a guess.  Defaulting to iweight here
+        # would answer a question Stata insists on having answered explicitly.
+        raise ConsistencyError(
+            f"{command}: weights were given without weight_type. Stata never infers the "
+            "weight type; pass weight_type='fweight', 'iweight' or 'pweight'."
+        )
+    requested = str(weight_type).strip().lower()
+    if requested in _REFUSED_TRUNCATION_WEIGHTS:
+        raise ConsistencyError(
+            f"{command}: {requested} is not allowed. Stata REJECTS it for this command "
+            f'(r(101) "{_REFUSED_TRUNCATION_WEIGHTS[requested]}"); use fweight, iweight '
+            "or pweight instead."
+        )
+    if requested not in _TRUNCATION_WEIGHT_ALIASES:
+        allowed = " or ".join(repr(kind) for kind in _TRUNCATION_WEIGHT_TYPES)
+        raise ConsistencyError(
+            f"{command}: weight_type must be {allowed}; got {weight_type!r}"
+        )
+    return _TRUNCATION_WEIGHT_ALIASES[requested]
+
+
+def _truncation_weight_values(
+    weights: Any,
+    weight_type: str | None,
+    data: pd.DataFrame,
+    kept_index: Any,
+    command: str,
+) -> np.ndarray | None:
+    """Resolve the weight column on the rows the design kept."""
+
+    if weights is None:
+        return None
+    if not isinstance(weights, str):
+        raise ConsistencyError(
+            f"{command}: weights must be the NAME of a column, not a "
+            f"{type(weights).__name__}; pass e.g. weights='w'"
+        )
+    if weights not in data.columns:
+        raise ConsistencyError(
+            f"{command}: weights names {weights!r}, which is not in the data; "
+            f"columns are {list(data.columns)}"
+        )
+    values = data.loc[kept_index, weights].to_numpy(dtype=float)
+    if not np.all(np.isfinite(values)):
+        raise ConsistencyError(f"{command}: the weights contain non-finite values")
+    if np.any(values <= 0.0):
+        raise ConsistencyError(
+            f"{command}: weights must be strictly positive; "
+            f"{int(np.sum(values <= 0.0))} observation(s) have a weight <= 0"
+        )
+    if weight_type == "fweight" and not np.allclose(values, np.round(values)):
+        # MEASURED: `ztp y x1 [fw=wf], ll(0)` with wf = 0.5 + 0.25*(i%4) gives
+        # r(401) "may not use noninteger frequency weights", while `[iw=wf]` and
+        # `[pw=wf]` are accepted with the same non-integer column.
+        raise ConsistencyError(
+            f"{command}: may not use noninteger frequency weights; an fweight must "
+            "count whole observations (use iweight for a non-integer scale)"
+        )
+    return values
+
+
+
 # ----------------------------------------------------------------- mass functions
 
 
@@ -191,11 +296,22 @@ class _CountLikelihood(GenericLikelihoodModel):
         inflate_exog: Any = None,
         lower: float | None = None,
         upper: float | None = None,
+        weights: Any = None,
         **kwargs: Any,
     ) -> None:
         if family not in ("poisson", "nb"):
             raise ValueError(f"unknown count family {family!r}")
         self.family = family
+        # WEIGHTS MULTIPLY THE LOG-LIKELIHOOD, as Stata does for ``ztp``/``tnbreg``: ``fweight``,
+        # ``iweight`` and ``pweight`` all enter the likelihood the same way and differ ONLY in what
+        # ``e(N)`` reports and (for ``pweight``) in the VCE. MEASURED: `ztp y x1 [fw=w]` and
+        # `[iw=w]` give bit-identical coefficients, standard errors and ``e(ll)`` while ``e(N)`` is
+        # 1200 versus 400, and ``[pw=w]`` gives the same point estimates again with a sandwich VCE.
+        # Row expansion (which is how ``fweight`` works for ``logit``/``poisson``) would reproduce
+        # the same likelihood for an integer ``fweight`` but not for a non-integer ``iweight``.
+        self._weights = (
+            None if weights is None else np.asarray(weights, dtype=float).reshape(-1)
+        )
         self._inflate_exog = (
             None if inflate_exog is None else np.asarray(inflate_exog, dtype=float)
         )
@@ -289,6 +405,12 @@ class _CountLikelihood(GenericLikelihoodModel):
         return np.log(np.maximum(upper_cdf - lower_cdf, 1e-300))
 
     def loglikeobs(self, params: np.ndarray) -> np.ndarray:
+        values = self._unweighted_loglikeobs(params)
+        if self._weights is None:
+            return values
+        return self._weights * values
+
+    def _unweighted_loglikeobs(self, params: np.ndarray) -> np.ndarray:
         mu, gamma, alpha = self._split(params)
         log_f = self._log_mass(mu, alpha)
 
@@ -393,13 +515,23 @@ class _CountLikelihood(GenericLikelihoodModel):
 
         y = np.asarray(self.endog, dtype=float)
         n = y.shape[0]
+        weight = np.ones(n) if self._weights is None else self._weights
         if self.lower is not None and self.family == "poisson":
             # ztp/tpoisson: single-parameter null at mu = mean(y), truncation kept.
-            mu = np.full(n, max(float(np.mean(y)), 1e-6))
+            # WEIGHTED: measured on the 400-row fixture, `ztp y x1 [fw=w]` reports
+            # e(ll_0) = -1727.961471155567 against -571.379901663369 unweighted, i.e.
+            # exactly ``sum(w * (logpmf - log_trunc))`` at the WEIGHTED mean of y, not
+            # the unweighted null rescaled.  A null built from the unweighted mean
+            # would corrupt e(chi2) and e(r2_p) without any visible shape error.
+            mu = np.full(n, max(float((weight * y).sum() / max(weight.sum(), 1e-300)), 1e-6))
             value = float(
-                np.sum(_poisson_logpmf(y, mu) - self._log_truncation(mu, None))
+                np.sum(weight * (_poisson_logpmf(y, mu) - self._log_truncation(mu, None)))
             )
         else:
+            # tnbreg: the null is the constant-only model REFITTED with the same
+            # weights (measured: -1548.004982698166 for `[fw=w]` versus -512.9001
+            # unweighted).  Passing the weights through ``type(self)`` keeps that
+            # identity without a second weighting convention.
             null = type(self)(
                 self.endog,
                 np.ones((n, 1)),
@@ -407,6 +539,7 @@ class _CountLikelihood(GenericLikelihoodModel):
                 inflate_exog=self._inflate_exog,
                 lower=self.lower,
                 upper=self.upper,
+                weights=self._weights,
             )
             try:
                 fitted = null.fit(
@@ -465,6 +598,13 @@ class _CountBase(_DiscreteBase):
 
     _family = "poisson"
 
+    #: Resolved weight column and its type; ``None`` until ``from_formula`` sets them.
+    #: Initialised as CLASS defaults so a directly-constructed model (as the tests do)
+    #: is simply unweighted rather than raising AttributeError from ``_make_sm_model``.
+    _truncation_weights: np.ndarray | None = None
+    _weight_type: str | None = None
+    _weight_expression: str = ""
+
     def _main_count(self) -> int:
         """Regressors in the main equation (including the constant)."""
 
@@ -491,6 +631,7 @@ class _CountBase(_DiscreteBase):
             inflate_exog=getattr(self, "_inflate_exog", None),
             lower=getattr(self, "_lower", None),
             upper=getattr(self, "_upper", None),
+            weights=getattr(self, "_truncation_weights", None),
         )
 
     # -- derivatives -------------------------------------------------------
@@ -533,6 +674,7 @@ class _CountBase(_DiscreteBase):
         ll_null = float(ll0) if ll0 is not None else float("nan")
         df_m = self._model_df()
         robust = canonical != "nonrobust"
+        weight_type = getattr(self, "_weight_type", None)
 
         if robust:
             chi2type, chi2, df_test = _count_model_test(params, cov, names, df_m)
@@ -559,8 +701,16 @@ class _CountBase(_DiscreteBase):
         else:
             p_value = _chi2_pvalue(chi2, df_test)
 
+        # e(N) SPLITS BY WEIGHT TYPE, exactly as in `regress`: `ztp y x1 [fw=w]` stores
+        # e(N) = 1200 (the weight total) while `[iw=w]` and `[pw=w]` store 400 (the rows
+        # supplied), with bit-identical coefficients in all three cases. Reporting the row
+        # count for an fweight would understate the sample without moving any estimate.
+        reported_n = nobs
+        if weight_type == "fweight" and getattr(self, "_truncation_weights", None) is not None:
+            reported_n = int(round(float(np.sum(self._truncation_weights))))
+
         scalars: dict[str, Any] = {
-            "N": nobs,
+            "N": reported_n,
             "df_m": df_m,
             "rank": int(params.size),
             "ll": float(llf),
@@ -570,8 +720,27 @@ class _CountBase(_DiscreteBase):
             "p": p_value,
             "r2_p": pseudo_r2,
             "aic": float(-2.0 * llf + 2.0 * params.size),
-            "bic": float(-2.0 * llf + params.size * np.log(nobs)),
+            "bic": float(-2.0 * llf + params.size * np.log(reported_n)),
+            # MEASURED: e(vce) is "oim" for the default observed-information VCE and
+            # "robust" once a sandwich is asked for (which a pweight forces).
+            "vce": "robust" if robust else "oim",
         }
+        # MEASURED: e(wtype)/e(wexp) are ABSENT (not empty) on an unweighted run, and
+        # e(vcetype) is absent unless the VCE is a sandwich. Emitting empty strings makes
+        # `e(wtype) != ""` a false positive for downstream code that tests for weighting.
+        if weight_type:
+            scalars["wtype"] = weight_type
+            scalars["wexp"] = getattr(self, "_weight_expression", "") or ""
+        if robust:
+            scalars["vcetype"] = "Robust"
+        # MEASURED, and the split is by FAMILY, not by weight type: under a pweight the
+        # POISSON truncated commands (ztp/tpoisson) post no e(ll_0) and a MISSING e(r2_p),
+        # while tnbreg still posts both (a weighted null is available for it because its
+        # null is a refit rather than a closed form at mean(y)). Getting this backwards
+        # either hides a statistic Stata prints or prints one it refuses to.
+        if weight_type == "pweight" and self._family == "poisson":
+            scalars.pop("ll_0", None)
+            scalars["r2_p"] = float("nan")
         if groups is not None:
             scalars["N_clust"] = int(np.unique(groups).size)
         if self._family == "nb":
@@ -649,6 +818,12 @@ class _CountBase(_DiscreteBase):
 
         if self._optimizer == "newton":
             tol = self._optimizer_tolerance(tol)
+        if self._weight_type == "pweight" and cov_type is None:
+            # PWEIGHT IS ROBUST BY CONSTRUCTION. MEASURED: `ztp y x1 [pw=w]` stores
+            # e(vce)="robust" and e(chi2type)="Wald", and `vce(robust)` gives the same
+            # numbers as no vce() option. Leaving the default observed-information VCE in
+            # place would print a standard error 3.6x too small.
+            cov_type = "robust"
         result = super().fit(
             cov_type=cov_type,
             cov_kwds=cov_kwds,
@@ -1002,6 +1177,8 @@ class _TruncatedBase(_CountBase):
         lower: float | None = 1,
         upper: float | None = None,
         subset: Any = None,
+        weights: str | None = None,
+        weight_type: str | None = None,
     ) -> "_TruncatedBaseT":
         """Build from a formula (Stata ``ztp y x``, ``tpoisson y x, ll(1)``).
 
@@ -1009,6 +1186,10 @@ class _TruncatedBase(_CountBase):
         but passes the truncation limits into ``__init__``, where the data are
         validated: the design construction itself is the shared
         :func:`westata.formula.factor.build_design`.
+
+        ``weights``/``weight_type`` implement Stata's ``[fw=]``/``[iw=]``/``[pw=]``.
+        MEASURED on StataNow 19.5: all three are accepted by ``ztp``, ``tpoisson``
+        and ``tnbreg``; ``[aw=]`` is refused with r(101) "aweights not allowed".
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -1025,12 +1206,22 @@ class _TruncatedBase(_CountBase):
                 f"name, got {lhs!r}"
             )
         y = data.loc[kept_index, lhs].to_numpy(dtype=float)
+        resolved = _truncation_weight_type(weight_type, weights, cls._base_command)
+        values = _truncation_weight_values(
+            weights, resolved, data, kept_index, cls._base_command
+        )
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         # This override builds the design itself, so it must record the response name too:
         # the base class does it for the ordinary count models, and without it e(depvar) is
         # absent and the table's row-name column prints blank.
         model._response_name = lhs
+        # Assigned AFTER construction so the subclass constructors need no new parameter --
+        # the same pattern as `_DiscreteBase.from_formula`, which the truncated branch
+        # cannot reuse because it builds the design itself.
+        model._truncation_weights = values
+        model._weight_type = resolved
+        model._weight_expression = "" if weights is None else f"= {weights}"
         return model
 
     def _extra_param_names(self, count: int) -> list[str]:

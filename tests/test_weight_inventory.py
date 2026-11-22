@@ -56,6 +56,8 @@ SUPPORTED = {
     "Probit",
     "SeeminglyUnrelatedRegress",
     "Tobit",
+    "TruncatedNegativeBinomial",
+    "TruncatedPoisson",
     "TruncatedRegress",
     "ZeroInflatedNegativeBinomial",
     "ZeroInflatedPoisson",
@@ -79,8 +81,6 @@ UNSUPPORTED = {
     "QuantileRegress",
     "RobustRegress",
     "SimultaneousQuantileRegress",
-    "TruncatedNegativeBinomial",
-    "TruncatedPoisson",
     "VAR",
 }
 

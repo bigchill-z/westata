@@ -3340,3 +3340,80 @@ F(逐方程) / r2，**只有 rmse 不同**，因为 `e(df_r)` 是 657 对 117。
 tests\test_manova_statistics.py tests\test_weight_inventory.py -q` → **162 passed**；命名规范
 38/38、0 待修。`tests/test_weight_inventory.py` 把 `MultivariateRegress`/`Eivreg`/`Manova` 从
 UNSUPPORTED 移入 SUPPORTED，并修掉此前遗留的重复项与垃圾占位符。
+
+### 13.42 `ztp` / `tpoisson` / `tnbreg` 的 `fweight` / `iweight` / `pweight`（**拒绝 aweight**）
+
+**实测接受集（StataNow 19.5，400 行 fixture）**：三个命令都接受 `[fw=w]`/`[iw=w]`/`[pw=w]`，
+都**拒绝** `[aw=w]`，报 r(101) "aweights not allowed"。这与同族的 `xtpoisson`（只吃 iweight）、
+`Poisson`（吃四种）都不同，故不能从族内推导，只能逐命令实测。
+
+**fixture**：`np.random.default_rng(91)`，`N=400`，`x1 = normal`，
+`y = poisson(exp(0.4 + 0.5*x1))` 且 `y[y<1] = 1`（截断族要求所有观测都在保留区），
+`w = arange(N) % 5 + 1`（**sum(w) = 1200 ≠ n = 400**）。
+
+**三条机制（全部数值验证，最差相对误差 1.9e-06）**：
+
+1. **fweight 与 iweight 给出逐位相同的系数、V 与 ll**，唯一的区别是 `e(N)`：1200 对 400。
+   权重不是「复制行」，而是乘在对数似然上——`ll_fweight = sum(w_i * ll_i)`，恰好是 iweight 的
+   同一个和，所以两者必然同值，而 `e(N)` 是报告口径而非估计量的一部分。
+2. **pweight 进入似然的方式与 fweight 相同**（系数与 ll 依然逐位一致，`e(N)` 保持行数），
+   但 **VCE 换成稳健三明治，meat 是 `sum(w_i^2 s_i s_i')` 而不是 `sum(w_i s_i s_i')`**。
+   决定性证据：用 `w` 时 V 相对差 7.2e-01（差 3.6 倍），用 `w^2` 降到 2.5e-03，再乘
+   `n/(n-1)` 后为 1.0e-06（Poisson）/ 6.1e-04（NB）。这与包内 `weighted.py` 的
+   `_pweight_sandwich(information, scores * weights[:, None], weights)` 一致（内部
+   `rows.T @ rows` 已含 `w^2`）。
+3. **null 模型也必须加权**，否则 `e(chi2)` 与 `e(r2_p)` 在比较两个不同的样本。Poisson 的
+   null 是「`mu = 加权均值`、截断保留」的加权似然（-571.38 → -1727.96）；NB 的 null 是
+   **加权重拟合常数项模型**（含 alpha）。用未加权 null 会让这两个统计量全错。
+
+**报告量的三个分裂（都不是统一规律）**：
+
+- `e(N)`：fweight 报 `sum(w) = 1200`，iweight 与 pweight 报行数 400。
+- **`e(ll_0)` / `e(r2_p)` 的分裂按 FAMILY，不按权重类型**：`ztp`/`tpoisson` 在 pweight 下
+  **完全不 post `e(ll_0)`** 且 `e(r2_p)` 存为**缺失（nan）**；`tnbreg` 在 pweight 下**照常
+  post 两者**（-1548.004982698166 / 0.1116414456378042）。我第一版写成「所有 pweight 都
+  drop 这两个键」，被 `_probe_trunc_surface.py` 抓出 `tnbreg [pw]` 少两个键。
+- `e(vce)`：默认 `'oim'`、pweight `'robust'`；`e(vcetype)` **只在稳健时**为 `'Robust'`，
+  否则**键不存在**（不是空串）。
+
+**「不存在」与「空串」的区别**：`ztp`/`tnbreg` 在**无权重**时不 post `e(wtype)`/`e(wexp)`/
+`e(vcetype)` 中的任何一个——键是 absent，不是 `""`。§13.41 的 `mvreg`/`manova` 则是 post
+空串。**同一套 e() 表面上，不同命令族的约定不同**，下游任何 `e("wtype") == ""` 判断都会在
+counts 族上抛异常，故本包按命令族分别实现，而不是统一。
+
+**非整数权重**：`[fw=wf]`（`wf = 0.5 + 0.25*(arange%4)`）报 r(401) "may not use noninteger
+frequency weights"；`[iw=wf]`/`[pw=wf]` **接受**。本包同样只对 fweight 要求整数。
+
+**实现（`src/westata/estimators/counts.py`）**：
+- 模块级 `_TRUNCATION_WEIGHT_TYPES = ("fweight","iweight","pweight")`、别名表、
+  `_REFUSED_TRUNCATION_WEIGHTS`（aweight → 引 r(101) 原文）、`_truncation_weight_type`、
+  `_truncation_weight_values`（`weights` 是**列名**不是数组；非有限/非正/非整数 fweight 全拒）。
+- `_CountLikelihood` 新增 `weights`，`loglikeobs` 改为 `self._weights * self._unweighted_loglikeobs(params)`
+  （原实现整体改名，保证标量与逐观测两条路径可分别测试）。
+- `null_loglike` 的 Poisson 分支用加权均值，NB 分支把 `weights` 传进重拟合。
+- `_CountBase` 用**类属性**默认 `_truncation_weights = None` / `_weight_type = None` /
+  `_weight_expression = ""`，使直接构造（不经 `from_formula`）的模型不会在 `_make_sm_model`
+  里 `AttributeError`。
+- `_CountBase.fit` 开头：`if self._weight_type == "pweight" and cov_type is None: cov_type = "robust"`。
+- `_stata_scalars` 里 `reported_n` 与 `bic` 用 `reported_n`；`wtype`/`wexp`/`vcetype` 条件写入。
+
+**测试**：`tests/test_truncated_weights.py`（56 项）。八种情形（2 命令 × 4 权重）的系数/V/ll/
+chi2/`e(N)` 逐项钉住；结构性断言把上面三条机制各自固化成一条（fweight≡iweight 但 `e(N)` 分裂、
+pweight 的 V 落在 ML 的 1~10 倍之间、常数权重 1 必须复现无权重拟合、加权 null 必须不等于未加权
+null）；八条拒绝路径（aweight、缺 weight_type、未知类型、缺列、非整数 fweight、非正权重、数组
+当列名）。`tests/test_weight_inventory.py` 把两个类移入 SUPPORTED。
+
+**本轮我自己的三处错误（都白白消耗了一轮测试）**：
+1. **`tnbreg` 用 `lower=0` 拟合**——fixture 的 y 最小值是 1，`lower=0` 时所有观测都在保留区
+   内，模型退化，alpha 跑到边界 `-12.5`，ll 给 `-591.23` 而不是 `-459.25`。Stata 的 `ll(0)`
+   在 y≥1 的数据上等价于 `lower=1`。**「同一选项的两种写法在不同数据上等价，我的测试用了不等价
+   的那一种」**。
+2. **按列位置比对系数**——本包是 `[Intercept, x1]`，Stata 是 `[x1, _cons]`，直接对数组得到
+   0.67 的「误差」。改为按名映射（`STATA_NAMES = {"x1": "x1", "Intercept": "_cons",
+   "/lnalpha": "lnalpha"}` + `_stata_order()`）。**这是本项目第 3 次因按位置读取而错判**。
+3. **用 PowerShell 的 `-replace`/`Set-Content` 改 UTF-8 测试文件**，把中文注释写成非法字节，
+   触发 `SyntaxError: (unicode error) 'utf-8' codec can't decode bytes`。改用 Python 的
+   `io.open(..., encoding='utf-8')` 读写。
+
+**回归**：`pytest tests\test_truncated_weights.py tests\test_counts.py tests\test_weight_inventory.py
+-q` → **108 passed**；命名规范 38/38、0 待修。

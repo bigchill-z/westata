@@ -1377,6 +1377,8 @@ class Nl:
         *,
         start: Mapping[str, float] | None = None,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "Nl":
         """Build the model from ``"y = {b0} * exp(-{b1} * x)"``.
 
@@ -1474,7 +1476,7 @@ class Nl:
                 f"nl: {endog.size} observations but {len(parameter_names)} "
                 "parameters; the model is not identified"
             )
-        return cls(
+        model = cls(
             endog,
             data,
             parameter_names,
@@ -1484,6 +1486,44 @@ class Nl:
             formula=formula.strip(),
             model_data=data,
         )
+        model._weight_spec = None
+        if weights is not None or weight_type is not None:
+            from westata.data.weights import normalize_weights
+
+            if weights is None:
+                raise ConsistencyError("nl: weight_type was supplied without weights")
+            if weight_type is None:
+                raise ConsistencyError(
+                    "nl: weights were supplied without weight_type; specify 'fweight', 'aweight' or "
+                    "'pweight'"
+                )
+            normalized = str(weight_type).strip().lower()
+            if normalized not in ("fweight", "fw", "aweight", "aw", "pweight", "pw"):
+                raise ConsistencyError(
+                    f"nl: weight_type must be 'fweight', 'aweight' or 'pweight'; got {weight_type!r}"
+                )
+            if isinstance(weights, str):
+                if weights not in data.columns:
+                    raise ConsistencyError(
+                        f"nl: weights names {weights!r}, which is not in the data; columns are "
+                        f"{list(data.columns)}"
+                    )
+                raw = data[weights].to_numpy(dtype=float)
+            else:
+                raw = np.asarray(weights, dtype=float).reshape(-1)
+                if raw.size != endog.size:
+                    raise ConsistencyError(
+                        f"nl: weights have {raw.size} entries but the model has {endog.size} rows"
+                    )
+            if np.any(raw <= 0.0):
+                raise ConsistencyError("nl: weights must be strictly positive")
+            if normalized in ("fweight", "fw") and not np.allclose(np.rint(raw), raw):
+                raise ConsistencyError(
+                    "nl: frequency weights must be whole numbers, because Stata treats them as "
+                    "replication counts"
+                )
+            model._weight_spec = normalize_weights(raw, normalized)
+        return model
 
     # -------------------------------------------------------------------- fit
     def _starting_values(self, objective: Callable[[np.ndarray], float]) -> np.ndarray:
@@ -1574,6 +1614,20 @@ class Nl:
 
         vce = _normalize_nl_cov_type(cov_type)
 
+        # THE WEIGHTED OBJECTIVE. `least_squares` minimises the norm of whatever `residuals` returns, so
+        # multiplying by sqrt(w) achieves weighted least squares for all three weight types at once.
+        _spec = getattr(self, "_weight_spec", None)
+        _weight_type = None if _spec is None else str(_spec.weight_type).strip().lower()
+        _root_w = (
+            np.ones(self._y.size, dtype=float)
+            if _spec is None
+            else np.sqrt(np.asarray(_spec.weights, dtype=float).reshape(-1))
+        )
+        if _spec is not None and _weight_type in ("pweight", "pw") and cov_type is None:
+            # MEASURED: `nl ... [pw=w]` stores e(vce)="robust", so a pweight fit is robust unless the
+            # caller asks for something else explicitly.
+            vce = _normalize_nl_cov_type("robust")
+
         names = self._parameter_names
         k = len(names)
         y = self._y
@@ -1594,7 +1648,8 @@ class Nl:
             return self._predictor(dict(zip(names, values)), self._frame)
 
         def residuals(values: np.ndarray) -> np.ndarray:
-            return y - np.asarray(predict(values), dtype=float)
+            # sqrt(w) is what makes least_squares solve the WEIGHTED problem.
+            return _root_w * (y - np.asarray(predict(values), dtype=float))
 
         def objective(values: np.ndarray) -> float:
             with np.errstate(all="ignore"):
@@ -1652,7 +1707,18 @@ class Nl:
 
         fitted = np.asarray(predict(theta), dtype=float)
         residual = y - fitted
-        rss = float(residual @ residual)
+        # WEIGHTED sums of squares. `least_squares` optimised sum(w*e^2), so every reported quantity that
+        # derives from rss must use the same sum or the variance comes out on the wrong scale.
+        rss = float((_root_w**2 * residual**2).sum())
+        # `e(N)` is a REPORTED quantity. The internal `n` must stay at the row count because StataResults
+        # validates the residual length against it -- the same distinction round 14 needed for iweight.
+        if _weight_type in ("fweight", "fw"):
+            reported_n = int(round(float((_root_w**2).sum())))
+            # fweight is the EXPANDED fit, so its degrees of freedom expand too (220 - 2 = 218).
+            effective_n = reported_n
+        else:
+            reported_n = y.size
+            effective_n = y.size
 
         # Stata's constant-term test decides the SS basis (see module docstring).
         if self._has_constant:
@@ -1665,7 +1731,9 @@ class Nl:
         mss = total - rss
         r2 = 1.0 - rss / total if total > 0 else float("nan")
 
-        jacobian = _jacobian(predict, theta)
+        # The weighted Gauss-Newton bread is J'WJ, so the Jacobian carries the SAME sqrt(w) as the
+        # residuals. Leaving it unweighted made every weighted variance come out on the wrong scale.
+        jacobian = _jacobian(predict, theta) * _root_w[:, None]
         prediction_scale = float(np.max(np.abs(fitted)))
 
         # ---- degrees of freedom, as Stata derives them
@@ -1679,7 +1747,7 @@ class Nl:
         # e(df_r) = G-1, e(rmse) = sqrt(rss/(n-rank)),
         # e(r2_a) = 1-(1-r2)*G/(G-1), and the printed P>|t| uses t(G-1).
         rank = k
-        df_t = n - constant_terms
+        df_t = effective_n - constant_terms
         if vce == "cluster":
             assert cluster_groups is not None
             n_groups = int(np.unique(cluster_groups).size)
@@ -1696,7 +1764,7 @@ class Nl:
         # ``e(rmse)`` divides by ``n - e(rank)``, which under clustering is NOT
         # ``e(df_r)``: with G = 2 the residual degrees of freedom is 1 while the
         # RMSE still uses n - rank.
-        rmse_denominator = n - rank
+        rmse_denominator = effective_n - rank
         sigma2 = rss / rmse_denominator if rmse_denominator > 0 else float("nan")
         r2_adj = (
             1.0 - (1.0 - r2) * df_t / df_r
@@ -1714,7 +1782,8 @@ class Nl:
             # docstring for the measurements that forced it.
             covariance = _gauss_newton_covariance(
                 jacobian,
-                rss / (n - k),
+                # `effective_n` is the EXPANDED count for fweight (220), the row count otherwise.
+                rss / (effective_n - k),
                 names,
                 prediction_scale=prediction_scale,
             )
@@ -1722,7 +1791,8 @@ class Nl:
         else:
             covariance, n_clusters = _nl_robust_covariance(
                 jacobian,
-                residual,
+                # Weighted residuals, matching the weighted Jacobian above.
+                _root_w * residual,
                 names,
                 cov_type=vce,
                 groups=cluster_groups,
@@ -1735,7 +1805,7 @@ class Nl:
             )
 
         e: dict[str, Any] = {
-            "N": n,
+            "N": reported_n,
             "df_m": df_m,
             "df_r": float(df_r),
             "df_t": float(df_t),

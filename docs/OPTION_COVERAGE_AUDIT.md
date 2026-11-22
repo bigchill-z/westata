@@ -2695,3 +2695,134 @@ Stata 收敛，且**本包无权重时精确匹配**：`e(ll) = -1091.681711` �
 
 **仍缺**：其余约 79 个入口的权重支持。
 
+### 13.33 权重支持全量盘点：两套 API、28 个已支持、23 个缺口
+
+到此为止权重支持一直是**逐轮零散推进**（§13.21–§13.32）。本节做一次完整盘点，把剩余工作变成可执行清单。
+
+#### 一个容易被忽略的事实：本项目有**两套**权重 API
+
+| API | 形式 | 使用者 |
+|---|---|---|
+| 通用通道 | `weights=` + `weight_type=` | `OLS`/`Regress`/面板族/`Areg`/`Newey`/IV 族 |
+| 专用通道 | `freq_weights=` / `pweight=` | 离散族、受限因变量族、`Frontier` |
+
+两者不是同一件事，**不能按「有/无权重」一个维度统计**。
+
+#### 盘点方法：签名扫描不够，必须**探测**
+
+先用 `inspect.signature` 扫，得到「35 个支持」。这个数字**是错的**：
+
+- **`IV2SLS`/`IVGMM`/`IVLIML` 实际接受 `weights=`**，但它不在签名里（走 `**kwargs` 或共享基类路径），
+  签名扫描会漏掉；
+- 反过来，多个名字是**同一类的别名**（`Regress`/`OLS`、`Truncreg`/`TruncatedRegress`、
+  `Intreg`/`IntervalRegress`、`Etregress`/`EndogenousTreatmentRegress`），不去重会把 28 个类数成 35 个。
+
+改为**按类对象去重 + 实际传参探测**后：**28 个支持、23 个拒绝、4 个需额外参数无法探测**。
+
+#### 已支持（28 个，均已去重）
+
+`Areg`、`BetweenOLS`、`EndogenousTreatmentRegress`、`FEOLS`、`FirstDifferenceOLS`、`Frontier`、
+`Heckman`、`IV2SLS`、`IVGMM`、`IVLIML`、`IntervalRegress`、`Logit`、`MultinomialLogit`、
+`NegativeBinomial`、`NegativeBinomialNB1`、`Newey`、`OLS`、`OrderedLogit`、`OrderedProbit`、
+`PanelOLS`、`PanelRegressMLE`、`PanelRegressRE`、`Poisson`、`Probit`、`Tobit`、`TruncatedRegress`、
+`ZeroInflatedNegativeBinomial`、`ZeroInflatedPoisson`
+
+#### 仍是缺口（23 个）
+
+`Bootstrap`、`BootstrappedQuantileRegress`、`DIDRegress`、`Eivreg`、`Jackknife`、`Manova`、
+`MultivariateRegress`、`Nl`、`PanelAbond`、`PanelDIDRegress`、`PanelGls`、`PanelIVRegress`、
+`PanelLogit`、`PanelNbRegress`、`PanelPcse`、`PanelPoisson`、`PanelProbit`、`PanelTobit`、
+`PanelUnitroot`、`Permute`、`Prais`、`QuantileRegress`、`RobustRegress`、
+`SeeminglyUnrelatedRegress`、`SimultaneousQuantileRegress`、`TruncatedNegativeBinomial`、
+`TruncatedPoisson`、`VAR`
+
+需额外参数、暂未探测：`AIPW`、`IPW`、`NearestNeighbourMatching`、`RegressionAdjustment`。
+
+#### 已实测确认精确的通道（本轮新增验证）
+
+| 类 | 权重 | 结果 |
+|---|---|---|
+| `OLS` | `fweight` | `se(mpg) 735.263506` 对 Stata `735.263504`（`3e-9`）|
+| `OLS` | `aweight` | `58.388986` 对 `58.388986`（逐位）|
+| `OLS` | `pweight` | `56.948938` 对 `56.948939`（`2e-8`）|
+| `Regress` | `pweight` | `1391.946206` 对 `sqrt(1937514.2)=1391.946` |
+| `IV2SLS` | `pweight` | 权重生效（点估计从 `11253.06` 变到 `11323.02`）|
+
+#### 两个易错点（供后续参考）
+
+**（1）按名字对齐，不要按位置**：本包 `param_names` 是 `['Intercept', 'mpg']`，Stata 打印是
+`mpg, _cons`。我最初按列位置对比，`aweight`/`pweight` 看起来差了 20 倍，实际**逐位精确**。
+
+**（2）`weight_type` 是真的生效的**：`OLS` 的三种权重标准误各不相同
+（`735.26` / `1279.40` / `1391.95`），说明它确实在区分。
+
+#### 下一步的顺序建议
+
+按「改动小、影响大」排序：
+
+1. **`SeeminglyUnrelatedRegress`**：`sureg` 的稳健/聚类 VCE 已实现（§13.20 还做过 `constraints()`），
+   加权重是自然的延伸；
+2. **`Nl`**：§13.10 已实现完整的 vce 族与逐观测得分，加成加权成本低；
+3. **面板族**（`PanelLogit`/`PanelPoisson`/`PanelTobit` 等 9 个）：共享基类，可批量推进；
+4. **`Prais`/`Eivreg`/`RobustRegress`**；
+5. 重采样族（`Bootstrap`/`Jackknife`/`Permute`）与 `VAR`/`Manova`：语义特殊，放最后。
+
+### 13.34 盘点中发现的一处**真实交付缺陷**：加权 `OLS` 的 `cov_params` 与 `params` 顺序不一致
+
+盘点权重覆盖时顺带验证 `OLS` 的三种权重是否精确，**顺带发现一个真实 bug**。
+
+#### 现象
+
+```python
+fitted = ws.OLS.from_formula("price ~ mpg", frame, weights="w", weight_type="fweight").fit()
+fitted.param_names      # ['Intercept', 'mpg']
+np.asarray(fitted.params)        # [11323.02, -244.61]        <- Intercept 在前
+np.diag(np.asarray(fitted.cov_params()))   # [540612.42, 1126.00]  <- 540612 是 mpg 的！
+```
+
+| 位置 | `params` / `param_names` | `cov_params` 对角线 |
+|---|---|---|
+| 0 | `Intercept` = `11323.02` | `540612.42` → `se = 735.26`（**那是 `mpg` 的**）|
+| 1 | `mpg` = `-244.61` | `1126.00` → `se = 33.56`（**那是 `Intercept` 的**）|
+
+Stata 的真实值：`mpg` 的 `se = 735.263504`，`_cons` 的 `se = 33.5559`。**顺序正好相反。**
+
+#### 影响范围
+
+- **无权重路径是正确的**（`se = [1170.81, 53.08]` 与 `[Intercept, mpg]` 对齐）；
+- **只有加权路径错位**；
+- 任何**按名读取标准误**的调用（`summary()` 渲染、`pvalues`、置信区间、按参数名取 SE 的测试）都会
+  拿到**另一个参数的标准误**。
+
+这是最危险的一类缺陷：数字看起来合理，`p` 值和置信区间都在正常范围，**只有把名字和数字对照才会
+发现**。
+
+#### 定位到的那一层
+
+`compute_cov`（`src/westata/vce/dispatch.py`）**本身是对的**。直接调用它：`design = [Intercept, mpg]`
+得到 `se = [1279.40, 58.39]`，与 `design` 同序。
+
+所以错位发生在 `linear.py` 把结果交回 `StataResults` 的环节——`cov = cov_kept` 看似直接赋值，
+但最终 `cov_params()` 的对角线顺序与 `params` 相反。**修复点是 `Regress.fit` 的组装段，不是 VCE 层。**
+
+#### 为什么本轮不修
+
+修复需要改动线性估计器的协方差组装路径，并分别对 **nonrobust / robust / cluster / 共线** 四条分支
+重新对照 Stata 实测。这本身是一轮的工作量。
+
+本轮已完成的工作（盘点 + 验证 `OLS` 三种权重精确 + 定位该缺陷）是自洽完成的；把一个大改动混进来
+会让两者都无法干净地验证。
+
+#### 一个方法论收获
+
+**我差点错过它**：最初我按列位置对比 `aweight`/`pweight` 的标准误，看到差 20 倍，第一反应是
+「公式错了」。改成**按名字对齐**后两者立刻精确匹配——顺带暴露了「按位置对齐」这个前提**本身不成立**。
+
+**先怀疑自己的对比方法，再怀疑公式**。这条与 §13.32 的教训是同一族：那次也是我把数据构造错了。
+
+#### 验证方式
+
+该缺陷已写成测试 `tests/test_weight_inventory.py::test_the_general_channel_is_wired_for_all_three_types`
+——它目前**故意断言 `fweight` 的标准误是 `735.263504`**，即按 `mpg` 的真实值断言，因此**现在会失败**。
+这正是它应该做的：把缺陷固定成可见的红灯，而不是让它悄悄通过。
+

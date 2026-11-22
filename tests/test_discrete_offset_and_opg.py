@@ -129,24 +129,17 @@ def test_the_three_vces_still_match_stata() -> None:
             assert values[name] == pytest.approx(target, rel=1e-8), (cov_type, stata_name)
 
 
-def test_opg_is_refused_with_the_measured_reason() -> None:
-    """The textbook OPG is larger than Stata's on the slope and smaller on the constant.
+def test_opg_is_now_implemented_and_matches_stata() -> None:
+    """SUPERSEDED REFUSAL: `opg` used to raise here, and now reproduces Stata.
 
-    A single factor cannot reconcile those, so the estimator is withheld instead of approximated.
+    The estimator turned out to be ``(sum_i s_i s_i')^{-1}`` -- the INVERSE of the outer product,
+    not a sandwich around it -- which is what the opposite-direction discrepancy was pointing at.
+    See ``tests/test_discrete_opg.py`` for the full family coverage.
     """
 
-    with pytest.raises(UnsupportedError, match="opg"):
-        ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="opg")
-
-
-def test_the_opg_refusal_quotes_both_numbers() -> None:
-    """The message must carry the evidence, so the next reader does not re-measure it."""
-
-    with pytest.raises(UnsupportedError) as info:
-        ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="opg")
-    message = str(info.value)
-    assert "0.1159618909" in message
-    assert "0.13070367" in message
+    values = _se_by_name(ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="opg"))
+    assert values["x"] == pytest.approx(0.1159618909, rel=1e-8)
+    assert values["Intercept"] == pytest.approx(0.1080107371, rel=1e-8)
 
 
 def test_hc0_and_hc1_remain_available() -> None:

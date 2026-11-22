@@ -255,6 +255,45 @@ def _mlogit_free_scores(
     return scores
 
 
+def _mlogit_opg_covariance(
+    result: Any,
+    design: "np.ndarray",
+    codes: "np.ndarray",
+    free_count: int,
+    blocked: "np.ndarray",
+    index_map: list[int],
+    predictors: int,
+    level_count: int,
+) -> "np.ndarray":
+    """Stata's ``vce(opg)`` for ``mlogit``: the INVERSE of the outer product, not a sandwich.
+
+    Every other VCE in this module wraps ``meat`` in ``bread @ ... @ bread``; OPG does NOT. The
+    inverse of ``sum_i s_i s_i'`` IS the variance estimate, which is why the file-wide
+    ``_vce_from_derivatives`` returns ``inv(score.T @ score)`` for it too.
+
+    MEASURED on StataNow 19.5 (`mlogit cat3 x`, 400 rows, Stata's order)::
+
+        oim     se = 0.20123,  0.17005,  0.148284, 0.121888, 0.0, 0.0
+        opg     se = 0.20982,  0.170788, 0.146199, 0.123058, 0.0, 0.0
+
+    The base outcome keeps a STRUCTURALLY ZERO row and column, exactly as under the other VCEs.
+    """
+
+    scores = _mlogit_free_scores(result, design, codes, free_count, predictors)
+    try:
+        opg = np.linalg.inv(scores.T @ scores)
+    except np.linalg.LinAlgError:
+        raise ConsistencyError(
+            "mlogit: vce(opg) needs the inverse of the outer product of gradients, and that "
+            "matrix is singular here; a predictor is probably collinear or perfectly predicts an "
+            "outcome"
+        ) from None
+    free_positions = [row for row in range(level_count * predictors) if index_map[row] >= 0]
+    full = np.zeros_like(blocked)
+    full[np.ix_(free_positions, free_positions)] = opg
+    return full
+
+
 def _mlogit_embed(
     blocked: "np.ndarray",
     index_map: list[int],
@@ -499,24 +538,33 @@ def _vce_from_derivatives(
     if kind == "robust":
         return _sandwich(bread, score.T @ score, n_obs / float(n_obs - 1.0))
     if kind == "opg":
-        # NOT YET MATCHED TO STATA, so it is refused rather than approximated.
+        # OPG IS THE INVERSE OF THE OUTER PRODUCT OF GRADIENTS -- NOT a sandwich around it.
+        #
+        # This is the whole difference, and it is easy to miss because "outer product of gradients"
+        # names the MEAT in every other VCE. Here the matrix IS the variance estimate:
+        #
+        #       V_opg = (sum_i s_i s_i')^{-1}
+        #
         # MEASURED on StataNow 19.5 (`logit y x`, 400 rows, Stata's order is (x, _cons)):
-        #   oim     se = 0.1228859964, 0.1068823169
-        #   robust  se = 0.1308673578, 0.1061954349
-        #   OPG     se = 0.1159618909, 0.1080107371
-        # The textbook OPG -- `B (sum_i s_i s_i') B` with NO small-sample factor, using statsmodels'
-        # `score_obs` -- gives 0.13070367, 0.10606261 in the package's (Intercept, x) order, i.e.
-        # 0.10606261 for the constant and 0.13070367 for the slope. That is LARGER than Stata's slope
-        # standard error and SMALLER for the constant, so the discrepancy is not a single factor: Stata
-        # scores something other than the plain per-observation log-likelihood gradient here.
-        # Returning the textbook number under an `opg` label would report a figure Stata never prints.
-        raise UnsupportedError(
-            f"vce(opg) is not implemented for this command. MEASURED on StataNow 19.5, `logit y x` "
-            "stores 0.1159618909 / 0.1080107371 while the textbook outer product of gradients "
-            "gives 0.13070367 / 0.10606261 -- larger on the slope and smaller on the constant, so "
-            "the difference is not a small-sample factor. Use vce(robust) or vce(cluster g), both "
-            "of which reproduce Stata."
-        )
+        #   oim     se = 0.1228859964,   0.1068823169
+        #   robust  se = 0.1308673578,   0.1061954349
+        #   OPG     se = 0.1159618909,   0.1080107371
+        # and `inv(S'S)` reproduces the OPG column to 1e-10: 0.1159618909, 0.1080107372.
+        #
+        # The SANDWICH form `B (S'S) B` -- what a textbook calls the OPG estimator -- gives
+        # 0.13070367 for the slope and 0.10606261 for the constant: LARGER on one, SMALLER on the
+        # other. That opposite-direction signature is what proved it was not a scaling factor and
+        # pointed at the structure being different rather than the constant.
+        #
+        # Note `bread` is deliberately unused here: Stata does not sandwich this one.
+        try:
+            return np.linalg.inv(score.T @ score)
+        except np.linalg.LinAlgError:
+            raise ConsistencyError(
+                "vce(opg): the outer product of gradients is singular, so it has no inverse and "
+                "the OPG variance does not exist; a regressor is probably collinear or perfectly "
+                "predicted"
+            ) from None
     if kind == "cluster":
         if groups is None:  # pragma: no cover - callers validate first
             raise ValueError("cov_type='cluster' requires cov_kwds={'groups': ...}")
@@ -4057,6 +4105,11 @@ class MultinomialLogit(_DiscreteBase):
             covariance = _mlogit_cluster_covariance(
                 result, design, codes, len(free_levels), covariance, index_map, predictors,
                 len(levels), groups,
+            )
+        elif canonical == "opg":
+            covariance = _mlogit_opg_covariance(
+                result, design, codes, len(free_levels), covariance, index_map, predictors,
+                len(levels),
             )
 
         llf = float(result.llf)

@@ -1898,6 +1898,7 @@ class PanelPcse:
         *,
         param_names: Sequence[str],
         correlation: str = "independent",
+        assumption: str = "pcse",
         selection: str = "casewise",
         periods: np.ndarray | None = None,
         model_data: pd.DataFrame | None = None,
@@ -1925,6 +1926,22 @@ class PanelPcse:
                 "'ar1' and 'psar1'"
             )
         self._correlation = "independent" if key in ("independent", "indep", "none") else key
+        # Stata's `hetonly` / `independent` select ALTERNATIVE DISTURBANCE ASSUMPTIONS, not a
+        # correlation structure:
+        #   pcse         panel heteroskedasticity AND contemporaneous correlation (the default)
+        #   hetonly      panel heteroskedasticity only; panel covariances are ZERO
+        #   independent  one variance common to every observation
+        # MEASURED on StataNow 19.5 (25x10 panel), standard errors in (x1, x2, _cons) order:
+        #   xtpcse y x1 x2                0.06708293, 0.06856871, 0.04688564
+        #   xtpcse y x1 x2, hetonly       0.07016489, 0.06524704, 0.06485891
+        #   xtpcse y x1 x2, independent   0.06956849, 0.06288556, 0.06482353
+        _assumption_key = str(assumption).strip().lower()
+        if _assumption_key not in ("pcse", "hetonly", "independent"):
+            raise UnsupportedError(
+                f"xtpcse: assumption={assumption!r} is not implemented; supported forms are "
+                "'pcse' (the default), 'hetonly' and 'independent'"
+            )
+        self._assumption = _assumption_key
         selection_key = str(selection).strip().lower()
         if selection_key not in ("casewise", "pairwise"):
             raise ValueError(
@@ -1943,6 +1960,7 @@ class PanelPcse:
         entity: str,
         time: str | None = None,
         correlation: str = "independent",
+        assumption: str = "pcse",
         selection: str = "casewise",
         subset: Any = None,
         weights: Any = None,
@@ -1973,6 +1991,7 @@ class PanelPcse:
             sizes,
             param_names=names,
             correlation=correlation,
+            assumption=assumption,
             selection=selection,
             periods=periods,
             model_data=kept_frame.reset_index(drop=True),
@@ -2172,6 +2191,16 @@ class PanelPcse:
                 sigma = self._sigma_pairwise(sigma_resid)
             else:
                 sigma, n_sigma = self._sigma_casewise(sigma_resid)
+            # `hetonly` KEEPS the panel variances and ZEROES every contemporaneous covariance;
+            # `independent` collapses to ONE variance common to all observations (the mean of the
+            # diagonal, which is the pooled residual variance). Both leave the point estimates
+            # untouched and change only the disturbance covariance, which is why Stata's
+            # coefficients are identical across the three forms.
+            if self._assumption == "hetonly":
+                sigma = np.diag(np.diag(sigma))
+            elif self._assumption == "independent":
+                common = float(np.mean(np.diag(sigma)))
+                sigma = np.eye(sigma.shape[0]) * common
             # `design` already carries the weight scale, so it may only be passed where the raw
             # matrix would otherwise be used -- i.e. under the Prais-Winsten transform. Passing it
             # unconditionally applied `weight_scale` TWICE and swapped the aweight and iweight

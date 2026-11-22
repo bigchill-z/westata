@@ -539,7 +539,7 @@
 | `correlation(independent)` | `correlation="independent"` | ✅ | panel_iv.py:1601-1604 | |
 | `correlation(ar1/psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1564-1565,1596-1600 | 有意排除 |
 | `rho(type())`/`np1` | 无 | ❌ | help:45-46 | |
-| `hetonly`/`independent`（截面） | 无 | ❌ | help:47-48 | |
+| `hetonly` / `independent` | `assumption="hetonly"` / `"independent"` | ✅ | panel_iv.py `PanelPcse` | 三种扰动假设，标准误逐位吻合；见 §13.93 |
 | `casewise`/`pairwise` | `selection=` | ✅ | panel_iv.py:1570-1611 | |
 | `nmk` | 无 | ❌ | help:55 | |
 | `detail` | 无 | ❌ | help:59 | 纯显示 |
@@ -7673,3 +7673,73 @@ if _distribution == "normal":
    整个方向。**先读 `e()` 再动手。**
 3. **源码不可得时，`e(b)`/`e(V)` 是最强的反推工具。** 在 Stata 自己的估计点算工作矩阵的逆，
    能直接判断某个假设差多少倍，比重新拟合再比较更干净。
+
+
+### 13.93 `xtpcse hetonly` / `independent`：三种扰动假设，标准误逐位吻合
+
+审计 §6.8 记 `hetonly`/`independent`（截面）为 `❌`。实测确认它们**不是相关结构选项**，
+而是**扰动假设**（`xtpcse.sthlp:171-184`）：
+
+| 形式 | 假设 |
+|---|---|
+| 默认 | 面板异方差 **且** 同期截面相关（每对面板有自己的协方差） |
+| `hetonly` | 仅面板异方差，**无**跨截面协方差 |
+| `independent` | **一个**方差，所有观测共用 |
+
+#### 13.93.1 目标值（StataNow 19.5，25 面板 × 10 期，顺序 x1, x2, _cons）
+
+| 形式 | 标准误 |
+|---|---|
+| `xtpcse y x1 x2` | 0.06708293, 0.06856871, 0.04688564 |
+| `xtpcse y x1 x2, hetonly` | 0.07016489, 0.06524704, 0.06485891 |
+| `xtpcse y x1 x2, independent` | 0.06956849, 0.06288556, 0.06482353 |
+
+**三者的点估计完全相同** —— 因为它们都是未加权 OLS，只有扰动的协方差结构变了。
+
+#### 13.93.2 实现
+
+在构造 `Sigma` 之后、`_omega_meat` 之前加两行分支：
+
+```python
+if self._assumption == "hetonly":
+    sigma = np.diag(np.diag(sigma))              # 保留面板方差，置零截面协方差
+elif self._assumption == "independent":
+    common = float(np.mean(np.diag(sigma)))      # 单一公共方差
+    sigma = np.eye(sigma.shape[0]) * common
+```
+
+`assumption` 参数从 `from_formula` 一路传到 `__init__`，并**在构造时校验**（未知值立即报错）。
+
+#### 13.93.3 结果
+
+三种形式的标准误**全部逐位吻合**（本包列序为 `Intercept, x1, x2`）：
+
+| 形式 | 本包（重排后） | Stata |
+|---|---|---|
+| `pcse` | 0.06708293, 0.06856871, 0.04688564 | 同 |
+| `hetonly` | 0.07016489, 0.06524704, 0.06485891 | 同 |
+| `independent` | 0.06956849, 0.06288556, 0.06482353 | 同 |
+
+#### 13.93.4 一次关键的"先确认语义"省下了整轮
+
+我最初按"选项名"猜测 `hetonly` 是某种相关结构。读了 `xtpcse.sthlp:171-184` 三行之后，
+立刻确认它是**扰动假设**——三句话把三种形式的关系说清楚了。
+这与 §13.92 的教训一致（**先确认"是什么"，再写实现**）。
+
+#### 13.93.5 测试
+
+`tests/test_xtpcse_assumption.py`（**12 项**）：三种形式各自与 Stata 一致（参数化）、
+**点估计与假设无关**（三种形式的系数逐位相同）、
+**三者标准误互不相同**（防止选项被忽略）、`pcse` 是默认、机制守卫（三者协方差互不相同）、
+三种未知值按名拒绝。
+
+回归：`xtpcse`/`pcse`/`panel_iv` → **120 passed**；`check_naming.py` → 0 finding。
+
+#### 13.93.6 三条教训
+
+1. **先读帮助文件里"这个选项改变什么"，再动手。** 三行文档确认了 `hetonly`/`independent`
+   是扰动假设而非相关结构，避免了一次错误的实现方向。
+2. **点估计不变、只有标准误变——这是一类可识别的选项。** 认出这个模式后，
+   实现位置自然落在 `Sigma` 构造处，而不用碰拟合过程。
+3. **本包已有的 `correlation` 参数差点被误用。** `correlation(ar1/psar1)` 是另一回事
+   （它替换 OLS 为 Prais-Winsten），与 `assumption` 正交，两者必须分开建模。

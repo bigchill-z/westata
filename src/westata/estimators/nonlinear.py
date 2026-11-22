@@ -1584,6 +1584,7 @@ class Nl:
         *,
         maxiter: int = 200,
         strict: bool = True,
+        constraints: Any = None,
     ) -> StataResults:
         """Minimise the residual sum of squares.
 
@@ -1662,17 +1663,84 @@ class Nl:
 
         initial = self._starting_values(objective)
 
-        with np.errstate(all="ignore"):
-            result = optimize.least_squares(
-                residuals,
-                initial,
-                method="lm",
-                xtol=1e-15,
-                ftol=1e-15,
-                gtol=1e-15,
-                max_nfev=max(int(maxiter), 1),
+        # CONSTRAINTS ARE IMPOSED THROUGH A NULL-SPACE REPARAMETERISATION, the same mechanism the
+        # discrete family uses. MEASURED on StataNow 19.5 (`nl (y = {b0} + {b1}*x)`, 300 rows):
+        #   unconstrained      b = 1.91810253, 1.53805386
+        #   constraint 1 /b1 = 1
+        #   with constraints(1)   b = 1.88512709, 1.0
+        # NOTE THE CONSTRAINT SYNTAX: `nl` names its parameters `b0`/`b1` and a constraint must refer
+        # to them as `/b1`, NOT `[b1]_cons` -- the latter raises r(412) "redundant or inconsistent
+        # constraints", which is Stata rejecting the NAME rather than finding a conflict.
+        _constraint_matrix = None
+        _constraint_rhs = None
+        if constraints is not None:
+            from westata.estimators._constraints import build_constraint, null_space, particular_solution
+
+            _constraint_matrix, _constraint_rhs = build_constraint(constraints, list(names))
+            if _constraint_matrix.shape[1] != k:
+                raise ConsistencyError(
+                    f"nl: constraints() addresses {_constraint_matrix.shape[1]} parameter(s) but the "
+                    f"model has {k}"
+                )
+
+        if _constraint_matrix is None:
+            with np.errstate(all="ignore"):
+                result = optimize.least_squares(
+                    residuals,
+                    initial,
+                    method="lm",
+                    xtol=1e-15,
+                    ftol=1e-15,
+                    gtol=1e-15,
+                    max_nfev=max(int(maxiter), 1),
+                )
+            theta = np.asarray(result.x, dtype=float)
+        else:
+            # CONSTRAINED: optimise inside the feasible affine set, then map back.
+            basis = null_space(_constraint_matrix)
+            offset = particular_solution(_constraint_matrix, _constraint_rhs)
+            if basis.shape[1] == 0:
+                # FULLY DETERMINED BY THE CONSTRAINTS: nothing is left to optimise, so the
+                # particular solution IS the answer. A zero-width basis sent into
+                # `least_squares` produced
+                # `ValueError: zero-size array to reduction operation maximum which has no identity`.
+                theta = np.asarray(offset, dtype=float)
+                outcome = optimize.OptimizeResult(
+                    x=np.zeros(0),
+                    fun=np.asarray(residuals(theta), dtype=float),
+                    success=True,
+                    status=1,
+                    message="fully determined by the constraints",
+                )
+
+            else:
+
+                def reduced(vector: "np.ndarray") -> "np.ndarray":
+                    return residuals(offset + basis @ np.asarray(vector, dtype=float))
+
+                with np.errstate(all="ignore"):
+                    outcome = optimize.least_squares(
+                        reduced,
+                        np.zeros(basis.shape[1]),
+                        method="lm",
+                        xtol=1e-15,
+                        ftol=1e-15,
+                        gtol=1e-15,
+                        max_nfev=max(int(maxiter), 1),
+                    )
+                theta = offset + basis @ np.asarray(outcome.x, dtype=float)
+            # The downstream code reads `result.success`/`result.status`/`result.message` to decide
+            # whether to polish and whether to warn. A constrained optimum legitimately has a
+            # NON-zero gradient of the FULL objective (it is a stationary point of the reduced one),
+            # so the gradient test below must not be applied here -- carry the reduced fit's status.
+            result = optimize.OptimizeResult(
+                x=theta,
+                fun=float(np.sum(np.asarray(outcome.fun, dtype=float) ** 2)),
+                success=bool(outcome.success),
+                status=int(outcome.status),
+                message=f"constraints: {outcome.message}",
             )
-        theta = np.asarray(result.x, dtype=float)
+        theta = np.asarray(theta, dtype=float)
         best = objective(theta)
         converged = bool(result.success)
 
@@ -1734,6 +1802,24 @@ class Nl:
         # The weighted Gauss-Newton bread is J'WJ, so the Jacobian carries the SAME sqrt(w) as the
         # residuals. Leaving it unweighted made every weighted variance come out on the wrong scale.
         jacobian = _jacobian(predict, theta) * _root_w[:, None]
+
+        if _constraint_matrix is not None:
+            # A CONSTRAINED DIRECTION HAS EXACTLY ZERO COVARIANCE, and Stata prints it that way.
+            # MEASURED (`nl (y = {b0} + {b1}*x)` with `constraint 1 /b1 = 1`): e(V) is
+            # [[0.004374221405738577, 0.0], [0.0, 0.0]] -- the whole constrained row and column are
+            # zero, not merely small. The null-space fit only estimates the FREE directions, so the
+            # Jacobian has to be projected onto that basis before the bread is formed.
+            from westata.estimators._constraints import null_space
+
+            basis = null_space(_constraint_matrix)
+            projected = jacobian @ basis
+            try:
+                free_bread = np.linalg.inv(projected.T @ projected)
+            except np.linalg.LinAlgError:
+                free_bread = np.linalg.pinv(projected.T @ projected)
+            bread = basis @ free_bread @ basis.T
+            covariance = bread * (rss / float(max(effective_n - (k - _constraint_matrix.shape[0]), 1)))
+            covariance = (covariance + covariance.T) / 2.0
         prediction_scale = float(np.max(np.abs(fitted)))
 
         # ---- degrees of freedom, as Stata derives them
@@ -1746,7 +1832,15 @@ class Nl:
         # and k = 3: e(rank) = min(k, G-1), e(df_m) = rank - const, e(df_t) = G,
         # e(df_r) = G-1, e(rmse) = sqrt(rss/(n-rank)),
         # e(r2_a) = 1-(1-r2)*G/(G-1), and the printed P>|t| uses t(G-1).
-        rank = k
+        # A CONSTRAINED PARAMETER IS NOT ESTIMATED, so it leaves `df_m` and returns to `df_r`.
+        # MEASURED (`nl ... constraints(1)` with one restriction on two parameters): Stata stores
+        # e(df_m) = 0 and e(df_r) = 299 against 1 and 298 for the free fit, i.e. `rank` drops by one
+        # per independent restriction.
+        _n_restrictions = 0 if _constraint_matrix is None else int(_constraint_matrix.shape[0])
+        # `df_m` cannot go negative: with every parameter restricted nothing is estimated, so the
+        # model test has zero degrees of freedom (Stata's own `df_m = rank - const` bottoms out at 0
+        # the same way).
+        rank = max(k - _n_restrictions, 0)
         df_t = effective_n - constant_terms
         if vce == "cluster":
             assert cluster_groups is not None
@@ -1759,7 +1853,10 @@ class Nl:
             # At G = 6, k = 2 that is df_m = 2 but df_r = 5 (not 4); verified.
             df_r = n_groups - 1
         else:
-            df_m = rank - constant_terms
+            # `df_m` is floored at 0: when every parameter is restricted `rank` is 0 and
+            # `rank - constant_terms` would go negative, but the model test then has no degrees of
+            # freedom at all rather than a negative count.
+            df_m = max(rank - constant_terms, 0)
             df_r = df_t - df_m
         # ``e(rmse)`` divides by ``n - e(rank)``, which under clustering is NOT
         # ``e(df_r)``: with G = 2 the residual degrees of freedom is 1 while the
@@ -1777,7 +1874,12 @@ class Nl:
         else:
             log_likelihood = float("inf")
 
-        if vce == "nonrobust" or vce == "gnr":
+        if _constraint_matrix is not None:
+            # KEEP THE PROJECTED COVARIANCE built above. Recomputing it from the FULL Jacobian would
+            # put a non-zero variance on a coefficient that was fixed by the constraint, which is
+            # exactly what Stata does not do.
+            n_clusters = None
+        elif vce == "nonrobust" or vce == "gnr":
             # Rank-checked QR solve, never ``pinv(J'J)``: see the helper's
             # docstring for the measurements that forced it.
             covariance = _gauss_newton_covariance(

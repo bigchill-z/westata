@@ -41,6 +41,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from westata.errors import ConsistencyError
+
 __all__ = ["ClassificationResults", "estat_classification"]
 
 #: Commands Stata's ``logit_estat`` routes ``classification`` from.
@@ -306,6 +308,7 @@ def estat_classification(
     cutoff: float = 0.5,
     y: Any = None,
     probabilities: Any = None,
+    all: bool = False,
 ) -> ClassificationResults:
     """Stata's ``estat classification`` after ``logit``/``probit``.
 
@@ -343,6 +346,47 @@ def estat_classification(
         raise ValueError(
             f"cutoff must be between 0 and 1; got {cutoff!r}"
         )
+
+    # ``all`` SCORES EVERY OBSERVATION IN THE DATA, not just the estimation sample.
+    # ``r_estat_classification.sthlp:41,87``: "display summary statistics for all observations in the
+    # data". In Stata the `if` qualifier restricts FITTING while the dataset stays whole; this package
+    # now keeps that distinction too (`result.source_data` is the pre-`subset` frame).
+    #
+    # MEASURED on StataNow 19.5 with the fit restricted to `if x2 > -2` (246 of 270 usable rows):
+    #   estat classification         P_corr 66.539924  sens 58.536585  spec 73.571429
+    #   estat classification, all    P_corr 66.296296  sens 59.375000  spec 72.535211
+    # The denominators differ (246 against 270), which is the entire effect.
+    if all:
+        frame = getattr(result, "source_data", None)
+        stored = getattr(result, "design_matrix", None)
+        if frame is None or stored is None:
+            raise ConsistencyError(
+                "estat classification, all: the result does not retain the full data frame, so the "
+                "observations outside the estimation sample cannot be scored"
+            )
+        response = getattr(result, "response_name", None) or str(
+            getattr(result, "e", {}).get("depvar", "") or ""
+        )
+        design_names = [str(name) for name in stored[1]]
+        covariates = [name for name in design_names if name in frame.columns]
+        if not response or response not in frame.columns:
+            raise ConsistencyError(
+                "estat classification, all: the dependent variable is not in the retained frame"
+            )
+        wanted = [response, *covariates]
+        subset = frame[wanted].dropna()
+        if covariates:
+            from westata.formula.factor import build_design as _build_design
+
+            design, _, _ = _build_design(
+                f"{response} ~ " + " + ".join(covariates), subset
+            )
+        else:  # pragma: no cover - every supported model keeps at least a constant
+            design = np.ones((len(subset), 1), dtype=float)
+        from westata.postestimation.predict import predict as _predict
+
+        probabilities = _predict(result, design, kind="pr")
+        y = np.asarray(subset[response], dtype=float).reshape(-1)
 
     # Predicted probabilities of the positive class.
     if probabilities is None:

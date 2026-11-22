@@ -1034,7 +1034,7 @@
 | `estat ovtest` | `rhs` ✅ | **完全覆盖** |
 | `estat firststage` | `all`/`forcenonrobust` ✅ | **完全覆盖** |
 | `estat gof` | Poisson 无选项 ✅、logit `group()` ✅ | nbreg ⛔（Stata 本身无此命令） |
-| `estat classification` | `cutoff()` ✅ | `all` ❌ |
+| `estat classification` | `cutoff()` ✅ / `all=` ✅ | **完全覆盖**；`all` 需 `result.source_data`，见 §13.112 |
 | `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
 | `estat lroc`/auc | AUC 计算（=`lroc, nograph`）✅ | `all`/`beta()` ❌；绘图项 ⛔ |
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
@@ -8919,3 +8919,69 @@ result.model_data rows: 263
    回退是正确处置。
 3. **Stata 的 `if` 只影响拟合，不影响"数据集"这个概念。** 本包把两者合并了
    （过滤后的帧就是"数据"），这是与 Stata 的结构性差异，会影响所有"样本外"功能。
+
+
+### 13.112 `estat classification, all`：靠 `source_data` 打通，两项均逐位吻合
+
+§13.111 记录 `all` 被 `model_data` 的范围阻塞。本轮打通。
+
+#### 13.112.1 结构性改动：区分「数据」与「样本」
+
+`from_formula` 里 `data = data.loc[subset]` 就地把帧收窄了，于是 `model_data` 只剩估计样本，
+`all` 必然等于默认。修法是在收窄**之前**留下原帧：
+
+```python
+_source_data = data                      # 收窄前
+data = data.loc[subset]                  # 收窄后
+...
+model._source_data = _source_data if subset is not None else model._model_data
+...
+results.source_data = _source_data       # 挂到结果上
+```
+
+这正是 Stata 的语义：`if` 只限制**拟合**，"数据集"本身保持完整。
+
+#### 13.112.2 结果：两项均逐位吻合
+
+估计样本 246/270（Stata）对应本包 263/300：
+
+| | `P_corr` | `sens` | `spec` |
+|---|---|---|---|
+| `estat classification`（本包） | 66.539924 | 58.536585 | 73.571429 |
+| Stata | 66.539924 | 58.536585 | 73.571429 |
+| **`estat classification, all`（本包）** | **66.296296** | **59.375000** | **72.535211** |
+| Stata | 66.296296 | 59.375000 | 72.535211 |
+
+**两项都与 Stata 逐位吻合。**
+
+#### 13.112.3 上一轮的回退是对的
+
+上一轮我写了 `all` 的实现又回退，因为它在 `model_data` 上无法生效。
+本轮补上 `source_data` 后，**同一段逻辑直接生效** —— 说明上一轮缺的确实只是数据，不是逻辑。
+
+#### 13.112.4 一个关键的测试
+
+`test_all_actually_changes_the_numbers` 断言 `all` 与默认**必须不同**。
+上一轮正是写不出这条断言才发现了阻塞；本轮它能通过，就证明改动真的生效了。
+
+这与 `error.md` #227 的规则一致：**每个新选项都要有一条"结果必须不同"的断言。**
+
+#### 13.112.5 测试
+
+`tests/test_estat_classification_all.py`（**6 项**）：默认与 Stata、
+**`all` 与 Stata**、**`all` 确实改变数值**（上一轮无法通过的断言）、
+结果同时保留两个帧（263 与 300）、
+**无 `subset` 时两帧相同且 `all` 等于默认**（防止过度生效）、
+`all` 的总数确实是 270。
+
+回归：`classification`/`estat`/`discrete` → **1027 passed**；
+`margins`/`predict` → **521 passed, 1 skipped**；`check_naming.py` → 0 finding。
+
+#### 13.112.6 三条教训
+
+1. **"缺数据"和"逻辑错"要分清。** 上一轮的回退保住了正确的逻辑；本轮只补数据，
+   逻辑一行未改就生效了。
+2. **Stata 的 `if` 只限制拟合，不限制数据集。** 本包原先两者是同一个对象，
+   这是与 Stata 的结构性差异，会影响所有"样本外"功能。
+3. **"必须不同"的断言是最好的规约。** 写不出它就说明功能没生效；写得出来并通过，
+   就同时证明了实现和接线都对。

@@ -935,6 +935,14 @@ class _DiscreteBase:
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
+            # THE FULL FRAME MUST SURVIVE `subset`. Stata's `if` restricts FITTING only; the
+            # dataset itself stays whole, which is what `estat classification, all` scores.
+            # MEASURED on StataNow 19.5 with `if x2 > -2` (246 of 270 usable rows):
+            #   estat classification         P_corr 66.539924
+            #   estat classification, all    P_corr 66.296296
+            # Keeping only the filtered rows made the two identical, so the option could not
+            # work at all.
+            _source_data = data
             data = data.loc[subset]
         data = data.reset_index(drop=True)
 
@@ -1105,6 +1113,12 @@ class _DiscreteBase:
         elif model._pweight is not None:
             model._weight_expression = f"= {pweight}"
         model._model_data = data.loc[kept_index].reset_index(drop=True)
+        # The UNFILTERED frame, for post-estimation that reaches outside the estimation sample
+        # (`estat classification, all`). Set only when a `subset` was actually applied; otherwise the
+        # two frames are the same object and keeping a second reference would be misleading.
+        model._source_data = (
+            _source_data.reset_index(drop=True) if subset is not None else model._model_data
+        )
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,
         #: which ``estat summarize`` and ``estat gof`` read (``lfit.ado:120``
@@ -1468,6 +1482,11 @@ class _DiscreteBase:
         )
         if response:
             results.response_name = str(response)
+        # The pre-`subset` frame, so `estat classification, all` can score rows outside the
+        # estimation sample -- the distinction Stata draws between "the data" and "the sample".
+        _source = getattr(self, "_source_data", None)
+        if _source is not None:
+            results.source_data = _source
         # Post-estimation commands that average over the SAMPLE must expand frequency
         # weights: Stata's ``margins``/``estat clas`` work on the fweight-expanded
         # observation set, not the collapsed rows. Without this the titanic logit was

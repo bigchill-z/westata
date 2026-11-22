@@ -458,6 +458,8 @@ class SeeminglyUnrelatedRegress:
         *,
         names: Sequence[str] | None = None,
         subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> "SeeminglyUnrelatedRegress":
         """Build from formulas such as ``["y1 ~ x1 + x2", "y2 ~ x2 + x3"]``.
 
@@ -507,13 +509,65 @@ class SeeminglyUnrelatedRegress:
                 )
             labels = [str(name) for name in names]
 
-        return cls(
+        model = cls(
             designs,
             responses,
             equation_names=labels,
             param_names=names_per_equation,
             model_data=data,
         )
+        model._weight_spec = None
+        if weights is not None or weight_type is not None:
+            from westata.data.weights import normalize_weights
+
+            if weights is None:
+                raise ConsistencyError(
+                    "sureg: weight_type was supplied without weights"
+                )
+            if weight_type is None:
+                raise ConsistencyError(
+                    "sureg: weights were supplied without weight_type; specify 'fweight' or 'aweight'"
+                )
+            normalized = str(weight_type).strip().lower()
+            # Stata accepts exactly these two for sureg, measured on a live StataNow 19.5.
+            if normalized in ("pweight", "pw"):
+                raise ConsistencyError(
+                    "sureg: pweight is not allowed. Stata rejects `sureg ..., [pw=w]` with r(101) "
+                    "('pweights not allowed'), so accepting it here would offer an estimator Stata "
+                    "does not have."
+                )
+            if normalized not in ("fweight", "fw", "aweight", "aw"):
+                raise ConsistencyError(
+                    f"sureg: weight_type must be 'fweight' or 'aweight'; got {weight_type!r}"
+                )
+            # Resolve a column NAME against the estimation sample, or accept a raw array.
+            if isinstance(weights, str):
+                if weights not in data.columns:
+                    raise ConsistencyError(
+                        f"sureg: weights names {weights!r}, which is not in the data; columns are "
+                        f"{list(data.columns)}"
+                    )
+                raw = data.loc[common_index, weights].to_numpy(dtype=float)
+            else:
+                raw = np.asarray(weights, dtype=float).reshape(-1)
+                if raw.size != int(np.asarray(common_index).size if common_index is not None
+                                   else len(data)):
+                    raise ConsistencyError(
+                        f"sureg: weights have {raw.size} entries but the estimation sample has "
+                        f"{len(data)} rows"
+                    )
+            if np.any(raw <= 0.0):
+                raise ConsistencyError("sureg: weights must be strictly positive")
+            spec = normalize_weights(raw, normalized)
+            if normalized in ("fweight", "fw") and not np.allclose(
+                np.rint(raw), raw
+            ):
+                raise ConsistencyError(
+                    "sureg: frequency weights must be whole numbers, because Stata treats them as "
+                    "replication counts"
+                )
+            model._weight_spec = spec
+        return model
 
     # ------------------------------------------------------------------ fit
     def _reduce_for_constraints(
@@ -641,6 +695,24 @@ class SeeminglyUnrelatedRegress:
         )
 
         designs, responses = list(self._designs), list(self._responses)
+        _weights = None
+        _weight_label = None
+        _spec = getattr(self, "_weight_spec", None)
+        if _spec is not None:
+            _raw = np.asarray(_spec.weights, dtype=float).reshape(-1)
+            _weight_label = str(_spec.weight_type).strip().lower()
+            if _weight_label in ("fweight", "fw"):
+                # ROW REPLICATION. Proven identical to `expand w` in Stata to every printed digit.
+                _counts = np.rint(_raw).astype(int)
+                _rows = np.repeat(np.arange(_raw.size), _counts)
+                designs = [design[_rows] for design in designs]
+                responses = [response[_rows] for response in responses]
+            else:
+                # aweight: keep N, scale the moments by sqrt(w). `_weights` is threaded into Sigma below.
+                _weights = _raw
+                _root = np.sqrt(_weights)
+                designs = [design * _root[:, None] for design in designs]
+                responses = [response * _root for response in responses]
         kept_columns: list[list[int]] | None = None
         if constraints is not None:
             designs, kept_columns = self._reduce_for_constraints(constraints)

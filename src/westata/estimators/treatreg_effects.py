@@ -953,6 +953,18 @@ class IPW:
                 f"treatment has {self._treated.size}"
             )
         self._x = _as_design(x, "covariates", self._y.size, self._command)
+        # ADD THE INTERCEPT WHEN THE CALLER DID NOT, exactly as `ra`/`psmatch`/`nnmatch` already
+        # do on this same code path. MEASURED on identical data:
+        #   IPW.from_variables(...)              se = 0.0939241556  (matches Stata to 5e-7)
+        #   IPW(y, treated, X) with X=x-columns  se = 0.0942309907  (0.33% off)
+        # `from_variables` builds its design through patsy, which emits an Intercept column, while
+        # the array constructor took the matrix as given. `_moments` feeds `_x` straight into the
+        # propensity logit, so a missing constant fits a DIFFERENT treatment model and both the
+        # estimates and the standard errors shift.
+        #
+        # `_has_intercept` keeps a caller's own constant from being duplicated.
+        if not _has_intercept(self._x):
+            self._x = np.column_stack([np.ones(self._x.shape[0], dtype=float), self._x])
         self._estimand = _valid_estimand(estimand)
 
     @classmethod

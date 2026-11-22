@@ -47,12 +47,21 @@ def test_the_ate_matches_stata(fitted) -> None:
     assert float(fitted.estimate) == pytest.approx(STATA_ATE, abs=1e-6)
 
 
-def test_the_standard_error_is_close_but_not_exact(fitted) -> None:
-    """0.24% high. The guard fails if it drifts outside a quarter of a percent either way."""
+def test_the_standard_error_is_now_exact(fitted) -> None:
+    """SUPERSEDED: this used to be "close but not exact" -- 0.24% high.
 
-    assert float(fitted.std_err) == pytest.approx(STATA_SE, rel=2.5e-3)
-    # And it is NOT exact -- this line is the reminder that the gap is known.
-    assert float(fitted.std_err) != pytest.approx(STATA_SE, rel=1e-5)
+    The fixture goes through the ATTRIBUTE constructor with a covariate matrix that has no constant
+    column. `IPW`/`AIPW` used to take that matrix as given, so the propensity logit had no intercept
+    and fitted a different treatment model; `ra`/`psmatch` already added one. With the array path
+    unified (see tests/test_teffects_array_intercept.py) the gap closed:
+
+        before  0.24% high
+        after   671.0452109764744 against 671.0452132  -- 3e-9
+    """
+
+    assert float(fitted.std_err) == pytest.approx(STATA_SE, rel=1e-6)
+    # And the value is not trivially large: it still has to be finite and positive.
+    assert np.isfinite(float(fitted.std_err)) and float(fitted.std_err) > 0.0
 
 
 def test_the_estimand_is_reported(fitted) -> None:

@@ -2143,8 +2143,17 @@ class Frontier:
         *,
         maxiter: int = 500,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
-        """Maximise the half-normal frontier likelihood."""
+        """Maximise the half-normal frontier likelihood.
+
+        ``constraints`` imposes Stata's ``constraints()``. NOTE the syntax differs from what one
+        would guess: ``frontier.sthlp:50`` says the constraints are applied in the UNTRANSFORMED
+        metric, and MEASURED on StataNow 19.5 the reference must be ``[y]x1 = 1`` -- ``/x1 = 1``,
+        ``[x1]x1 = 1`` and ``[frontier]x1 = 1`` are all silently ACCEPTED but have no effect at all
+        (the estimates come back bit-identical to the unconstrained fit). So a wrong equation name
+        fails open here, which is one more reason to pin the numbers rather than the option.
+        """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         if requested.lower() not in ("nonrobust", "oim", "robust", "cluster"):
@@ -2247,14 +2256,87 @@ class Frontier:
                 return -frontier_exponential_gradient(theta, y, X)
             return -frontier_gradient(theta, y, X)
 
-        result = optimize.minimize(
-            negative,
-            start,
-            method="BFGS",
-            jac=gradient_of_negative,
-            options={"maxiter": int(maxiter), "gtol": 1e-10},
-        )
-        theta = np.asarray(result.x, dtype=float)
+        # CONSTRAINTS: the same null-space scheme `nl` uses, applied to the frontier likelihood.
+        # `build_constraint` indexes by the model's parameter names, which for this command are the
+        # regressor names plus `Intercept` for the constant.
+        _constraint_matrix = None
+        _constraint_rhs = None
+        if constraints is not None:
+            from westata.estimators._constraints import (
+                build_constraint,
+                null_space,
+                particular_solution,
+            )
+
+            _constraint_matrix, _constraint_rhs = build_constraint(
+                constraints, list(self._param_names)
+            )
+            # `build_constraint` addresses the k REGRESSOR coefficients (the names it was given),
+            # but the optimisation vector is `[beta, lnsig2v, lnsig2u]`. Pad with zero columns so a
+            # constraint on a slope does not implicitly pin the two variance parameters.
+            if _constraint_matrix.shape[1] == k and int(start.size) == k + 2:
+                _constraint_matrix = np.hstack(
+                    [
+                        _constraint_matrix,
+                        np.zeros((_constraint_matrix.shape[0], 2), dtype=float),
+                    ]
+                )
+            if _constraint_matrix.shape[1] != int(start.size):
+                raise ConsistencyError(
+                    "frontier: constraints() addresses "
+                    f"{_constraint_matrix.shape[1]} parameter(s) but the model has {start.size}"
+                )
+
+        if _constraint_matrix is None:
+            result = optimize.minimize(
+                negative,
+                start,
+                method="BFGS",
+                jac=gradient_of_negative,
+                options={"maxiter": int(maxiter), "gtol": 1e-10},
+            )
+            theta = np.asarray(result.x, dtype=float)
+        else:
+            _basis = null_space(_constraint_matrix)
+            _offset = particular_solution(_constraint_matrix, _constraint_rhs)
+            if _basis.shape[1] == 0:
+                # Fully determined by the constraints: nothing is left to optimise.
+                theta = np.asarray(_offset, dtype=float)
+                result = optimize.OptimizeResult(
+                    x=theta, success=True, status=1,
+                    message="fully determined by the constraints",
+                )
+            else:
+                # START INSIDE THE FEASIBLE SET, NEAR THE UNCONSTRAINED OPTIMUM. Starting at
+                # `np.zeros` means starting the variance parameters at lnsig2 = 0 (i.e. sigma2 = 1),
+                # which is far from the optimum and lets BFGS stop almost immediately -- the
+                # constrained fit then came back bit-identical to the free one. Projecting the free
+                # optimum's deviation from the particular solution onto the null space gives a start
+                # that already satisfies `R theta = r`.
+                _free = optimize.minimize(
+                    negative,
+                    start,
+                    method="BFGS",
+                    jac=gradient_of_negative,
+                    options={"maxiter": int(maxiter), "gtol": 1e-10},
+                )
+                _delta = np.asarray(_free.x, dtype=float) - _offset
+                _start_reduced = _basis.T @ _delta
+
+                def reduced(vector: "np.ndarray") -> float:
+                    return negative(_offset + _basis @ np.asarray(vector, dtype=float))
+
+                outcome = optimize.minimize(
+                    reduced,
+                    _start_reduced,
+                    method="BFGS",
+                    options={"maxiter": int(maxiter), "gtol": 1e-10},
+                )
+                theta = _offset + _basis @ np.asarray(outcome.x, dtype=float)
+                result = optimize.OptimizeResult(
+                    x=theta, success=bool(outcome.success), status=int(outcome.status),
+                    message=f"constraints: {outcome.message}",
+                )
         best = negative(theta)
         converged = bool(result.success)
 
@@ -2262,20 +2344,53 @@ class Frontier:
         # optimiser: ``maxiter=1`` must mean one iteration, not "one BFGS
         # iteration plus 4000 Nelder-Mead ones".
         if not converged and int(result.status) != 1:
-            refined = optimize.minimize(
-                negative,
-                theta,
-                method="Nelder-Mead",
-                options={
-                    "maxiter": max(4000, int(maxiter) * 8),
-                    "xatol": 1e-11,
-                    "fatol": 1e-13,
-                },
-            )
-            if float(refined.fun) <= best:
-                theta = np.asarray(refined.x, dtype=float)
-                best = float(refined.fun)
-                converged = bool(refined.success)
+            if _constraint_matrix is None:
+                refined = optimize.minimize(
+                    negative,
+                    theta,
+                    method="Nelder-Mead",
+                    options={
+                        "maxiter": max(4000, int(maxiter) * 8),
+                        "xatol": 1e-11,
+                        "fatol": 1e-13,
+                    },
+                )
+                if float(refined.fun) <= best:
+                    theta = np.asarray(refined.x, dtype=float)
+                    best = float(refined.fun)
+                    converged = bool(refined.success)
+            else:
+                # THE POLISH MUST STAY INSIDE THE FEASIBLE SET. Minimising over all parameters walks
+                # straight off `R theta = r` and the constrained fit then reports the UNCONSTRAINED
+                # optimum -- measured: `theta` was correct at [1.004409, 1.0, ...] before this block
+                # and [1.036556, 0.793486, ...] after it.
+                from westata.estimators._constraints import (
+                    null_space as _ns,
+                    particular_solution as _ps,
+                )
+
+                _pb = _ns(_constraint_matrix)
+                _po = _ps(_constraint_matrix, _constraint_rhs)
+                if _pb.shape[1] > 0:
+                    _reduced_best = _pb.T @ (np.asarray(theta, dtype=float) - _po)
+
+                    def _polish_objective(vector: "np.ndarray") -> float:
+                        return negative(_po + _pb @ np.asarray(vector, dtype=float))
+
+                    refined = optimize.minimize(
+                        _polish_objective,
+                        _reduced_best,
+                        method="Nelder-Mead",
+                        options={
+                            "maxiter": max(4000, int(maxiter) * 8),
+                            "xatol": 1e-11,
+                            "fatol": 1e-13,
+                        },
+                    )
+                    if float(refined.fun) <= best:
+                        theta = _po + _pb @ np.asarray(refined.x, dtype=float)
+                        best = float(refined.fun)
+                        converged = bool(refined.success)
         if not converged and best < 1e12:
             converged = _gradient_infinity_norm(negative, theta) < _GRADIENT_TOLERANCE
 
@@ -2323,7 +2438,27 @@ class Frontier:
                 negative, theta, gradient=lambda point: -gradient_for(point, y, X)
             )
         try:
-            covariance = np.linalg.inv(hessian)
+            if _constraint_matrix is not None:
+                # A CONSTRAINED DIRECTION IS NOT ESTIMATED, so its variance is exactly zero and its
+                # whole covariance row/column vanishes -- the same contract `nl` follows. Projecting
+                # the information onto the constraint's null space and mapping back produces that
+                # structurally rather than by zeroing entries afterwards.
+                from westata.estimators._constraints import null_space as _null_space
+
+                _b = _null_space(_constraint_matrix)
+                # The information of the FREE directions is `B' H B`. MEASURED: using `H @ B` for the
+                # left factor instead made the whole constrained row vanish, while Stata reports
+                # NON-ZERO cross terms there (0.0012865667718180932 on [0,1] for `[y]x1 = 1`). The
+                # constrained direction itself still has exactly zero variance, which is the part
+                # Stata prints as `0  (omitted)`.
+                _free_information = _b.T @ hessian @ _b
+                try:
+                    _free_inverse = np.linalg.inv(_free_information)
+                except np.linalg.LinAlgError:
+                    _free_inverse = np.linalg.pinv(_free_information)
+                covariance = _b @ _free_inverse @ _b.T
+            else:
+                covariance = np.linalg.inv(hessian)
         except np.linalg.LinAlgError:
             # A singular Hessian whose diagonal is still non-negative is a
             # flat direction, not a saddle: fall back to the pseudo-inverse,

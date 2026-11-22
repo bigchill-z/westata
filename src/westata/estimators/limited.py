@@ -558,6 +558,40 @@ _LIMITED_TITLES = {
 }
 
 
+
+def _limited_gradient(func: Any, x: np.ndarray, step: float = 1e-6) -> np.ndarray:
+    """Central-difference gradient for the weighted path's Newton polish."""
+
+    point = np.asarray(x, dtype=float)
+    gradient = np.zeros(point.size)
+    for position in range(point.size):
+        delta = step * max(abs(point[position]), 1.0)
+        up, down = point.copy(), point.copy()
+        up[position] += delta
+        down[position] -= delta
+        gradient[position] = (func(up) - func(down)) / (2.0 * delta)
+    return gradient
+
+
+def _limited_hessian(func: Any, x: np.ndarray, step: float = 1e-5) -> np.ndarray:
+    """Central-difference Hessian for the weighted path's Newton polish."""
+
+    point = np.asarray(x, dtype=float)
+    size = point.size
+    deltas = step * np.maximum(np.abs(point), 1.0)
+    matrix = np.zeros((size, size))
+    for i in range(size):
+        for j in range(i, size):
+            uu = point.copy(); uu[i] += deltas[i]; uu[j] += deltas[j]
+            ud = point.copy(); ud[i] += deltas[i]; ud[j] -= deltas[j]
+            du = point.copy(); du[i] -= deltas[i]; du[j] += deltas[j]
+            dd = point.copy(); dd[i] -= deltas[i]; dd[j] -= deltas[j]
+            matrix[i, j] = matrix[j, i] = (
+                func(uu) - func(ud) - func(du) + func(dd)
+            ) / (4.0 * deltas[i] * deltas[j])
+    return matrix
+
+
 class _MLLimitedBase(_DiscreteBase):
     """Shared Stata layer for the self-implemented truncated/interval models.
 
@@ -645,6 +679,150 @@ class _MLLimitedBase(_DiscreteBase):
         value = -float(result.fun)
         return value if np.isfinite(value) else float("nan")
 
+    def _fit_pweight(self, maxiter: int = 1000, tol: float = 1e-10) -> StataResults:
+        """Weighted ML with Stata's robust VCE, for the shared limited-dependent family.
+
+        Meets `tobit`'s structure but NOT its scale Jacobian: this family reports `sigma` itself
+        (`/sigma`), so `Cov(., sigma) = sigma * Cov(., ln sigma)` -- a single sigma factor. `tobit`
+        reports the variance and needs `2*sigma^2`.
+        """
+
+        weights = np.asarray(self._pweight, dtype=float)
+        observations = self._y.size
+        predictors = self._X.shape[1]
+
+        def row_loglike(theta: np.ndarray) -> np.ndarray:
+            return np.asarray(
+                self._loglike_with(self._X, self._y, np.asarray(theta, dtype=float)),
+                dtype=float,
+            )
+
+        def objective(theta: np.ndarray) -> float:
+            rows = row_loglike(theta)
+            if not np.all(np.isfinite(rows)):
+                return 1e12
+            return -float((weights * rows).sum())
+
+        start = np.zeros(predictors + 1)
+        slopes, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
+        start[:predictors] = slopes
+        start[predictors] = np.log(max(float(np.std(self._y - self._X @ slopes)), 1e-8))
+
+        result = optimize.minimize(
+            objective, start, method="BFGS",
+            options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
+        )
+        theta = np.asarray(result.x, dtype=float)
+
+        # Newton polish: the censored likelihood is badly scaled, so BFGS alone stops short.
+        for _ in range(12):
+            gradient = _limited_gradient(objective, theta)
+            hessian = _limited_hessian(objective, theta)
+            try:
+                step = np.linalg.solve(hessian, gradient)
+            except np.linalg.LinAlgError:
+                break
+            candidate = theta - step
+            if not np.all(np.isfinite(candidate)) or objective(candidate) > objective(theta):
+                break
+            theta = candidate
+            if float(np.max(np.abs(step))) < 1e-12:
+                break
+
+        # Per-observation scores of the WEIGHTED likelihood.
+        scores = np.zeros((observations, predictors + 1))
+        for position in range(predictors + 1):
+            delta = 1e-6 * max(abs(theta[position]), 1e-6)
+            up, down = theta.copy(), theta.copy()
+            up[position] += delta
+            down[position] -= delta
+            scores[:, position] = (row_loglike(up) - row_loglike(down)) / (2.0 * delta)
+        weighted_scores = scores * weights[:, None]
+
+        # BREAD from ROW-weighted information (section 13.28's fix).
+        size = predictors + 1
+        information = np.zeros((size, size))
+        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
+        for i in range(size):
+            for j in range(i, size):
+                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
+                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
+                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
+                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
+                second = (row_loglike(uu) - row_loglike(ud) - row_loglike(du) + row_loglike(dd)) / (
+                    4.0 * steps[i] * steps[j]
+                )
+                information[i, j] = information[j, i] = -float((weights * second).sum())
+
+        inverse = np.linalg.inv(information)
+        meat = weighted_scores.T @ weighted_scores
+        factor = observations / (observations - 1.0) if observations > 1 else 1.0
+        covariance = inverse @ meat @ inverse * factor
+
+        beta = theta[:predictors]
+        log_sigma = float(theta[predictors])
+        sigma = float(np.exp(log_sigma))
+
+        # THE REPORTED SCALE DIFFERS BY COMMAND, from Stata's own e(b):
+        #   truncreg  /sigma   = 2612.1128   -> natural scale, Jacobian sigma
+        #   intreg    lnsigma  = 7.7671948   -> LOG scale,     Jacobian identity
+        # `_loglike_with` always takes ln(sigma), so the transform back must follow the command.
+        reports_log_scale = "lnsigma" in str(self._scale_name).lower()
+        jacobian = 1.0 if reports_log_scale else sigma
+
+        full_covariance = np.zeros((size, size), dtype=float)
+        full_covariance[:predictors, :predictors] = covariance[:predictors, :predictors]
+        full_covariance[:predictors, predictors] = covariance[:predictors, predictors] * jacobian
+        full_covariance[predictors, :predictors] = covariance[predictors, :predictors] * jacobian
+        full_covariance[predictors, predictors] = covariance[predictors, predictors] * jacobian**2
+
+        reported_scale = log_sigma if reports_log_scale else sigma
+        params = np.concatenate([beta, [reported_scale]])
+        loglike = float((weights * row_loglike(theta)).sum())
+
+        e: dict[str, Any] = {
+            "N": observations,
+            "wtype": "pweight",
+            "vce": "robust",
+            "vcetype": "Robust",
+            "ll": loglike,
+            "sigma": sigma,
+            "k": int(predictors + 1),
+            "k_eq": 1,
+            "k_dv": 1,
+            "df_m": float(predictors),
+            "converged": 1,
+            "method": self._stata_command,
+        }
+        response = getattr(self, "_response_name", None)
+        if response:
+            e["depvar"] = str(response)
+        # `_lower`/`_upper` are SCALARS for truncreg but PER-OBSERVATION ARRAYS for intreg, so emitting
+        # these options must be guarded: a blind `float()` raises for intreg, whose bounds are already
+        # described by e(depvar) as the two column names.
+        _lower = getattr(self, "_lower", None)
+        if _lower is not None and np.asarray(_lower).size == 1:
+            e["ll_opt"] = float(np.asarray(_lower).reshape(-1)[0])
+        _upper = getattr(self, "_upper", None)
+        if _upper is not None and np.asarray(_upper).size == 1:
+            e["ul_opt"] = float(np.asarray(_upper).reshape(-1)[0])
+
+        names = list(self._param_names) + [self._scale_name]
+        return StataResults(
+            params=params,
+            param_names=names,
+            cov=full_covariance,
+            resid=np.asarray(self._y, dtype=float) - self._X @ beta,
+            fittedvalues=self._X @ beta,
+            nobs=observations,
+            df_resid=float(observations - predictors - 1),
+            df_model=float(predictors),
+            dist="z",
+            model_name=self._stata_command,
+            cov_type="robust",
+            e=e,
+        )
+
     def _make_sm_model(self) -> Any:
         beta0, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
         scale0 = max(float(np.std(self._y - self._X @ beta0)), 1e-3)
@@ -671,6 +849,23 @@ class _MLLimitedBase(_DiscreteBase):
         constraints: Any = None,
     ) -> StataResults:
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+
+        if getattr(self, "_pweight", None) is not None:
+            # A sampling-weight fit is ROBUST BY CONSTRUCTION (Stata stores e(vce)="robust"), so this
+            # must run BEFORE the nonrobust-only check below, and must accept the default cov_type=None
+            # as well as an explicit robust request. Anything else would silently ignore the weights'
+            # implied VCE.
+            if requested.lower() not in ("robust", "hc0", "hc1"):
+                raise ConsistencyError(
+                    f"{self._stata_command}: a pweight fit is always robust; got "
+                    f'cov_type={cov_type!r}. Stata stores e(vce)="robust" for a pweight fit.'
+                )
+            if constraints is not None:
+                raise ConsistencyError(
+                    f"{self._stata_command}: constraints() is not supported together with pweight"
+                )
+            return self._fit_pweight(maxiter, tol)
+
         if requested.lower() != "nonrobust":
             raise ValueError(
                 f"{self._stata_command}: only cov_type='nonrobust' is implemented; "
@@ -935,6 +1130,7 @@ class TruncatedRegress(_MLLimitedBase):
         lower: float | None = None,
         upper: float | None = None,
         subset: Any = None,
+        pweight: str | None = None,
     ) -> "TruncatedRegress":
         """Build the model from a formula (Stata ``truncreg y x, ll(#) ul(#)``)."""
 
@@ -955,9 +1151,27 @@ class TruncatedRegress(_MLLimitedBase):
         # observations outside the truncation limits in ``__init__``.
         frame = data.loc[kept_index].reset_index(drop=True)
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
-        model._model_data = frame.loc[_truncation_mask(y, lower, upper)].reset_index(
-            drop=True
-        )
+        mask = _truncation_mask(y, lower, upper)
+        model._model_data = frame.loc[mask].reset_index(drop=True)
+        # THE WEIGHTS MUST BE FILTERED BY THE SAME MASK. `__init__` drops the truncated-out rows, so an
+        # unfiltered weight vector would keep the right LENGTH while pairing weights with the wrong
+        # observations -- a silent misalignment no shape check can detect.
+        model._pweight = None
+        if pweight is not None:
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"truncreg: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"truncreg: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            selected = data.loc[kept_index, pweight].to_numpy(dtype=float)[mask]
+            if np.any(selected <= 0.0):
+                raise ConsistencyError("truncreg: pweight values must be strictly positive")
+            model._pweight = selected
         #: ``e(depvar)`` (``truncreg.sthlp``), surfaced through ``StataResults.e``.
         model._response_name = lhs
         #: ``e(N_bf)`` -- "number of observations before truncation"
@@ -1197,7 +1411,12 @@ class IntervalRegress(_MLLimitedBase):
 
     @classmethod
     def from_formula(
-        cls, formula: str, data: pd.DataFrame, *, subset: Any = None
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        subset: Any = None,
+        pweight: str | None = None,
     ) -> "IntervalRegress":
         """Build from a formula whose left-hand side is ``"lower upper"``."""
 
@@ -1234,6 +1453,22 @@ class IntervalRegress(_MLLimitedBase):
         upper = data.loc[kept_index, upper_column].to_numpy(dtype=float)
         model = cls(lower, upper, X, param_names=names)
         model._model_data = data.loc[kept_index].reset_index(drop=True)
+        model._pweight = None
+        if pweight is not None:
+            if not isinstance(pweight, str):
+                raise ConsistencyError(
+                    f"intreg: pweight must be the NAME of a column, not "
+                    f"{type(pweight).__name__}; pass e.g. pweight='w'"
+                )
+            if pweight not in data.columns:
+                raise ConsistencyError(
+                    f"intreg: pweight names {pweight!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            selected = data.loc[kept_index, pweight].to_numpy(dtype=float)
+            if np.any(selected <= 0.0):
+                raise ConsistencyError("intreg: pweight values must be strictly positive")
+            model._pweight = selected
         #: ``e(depvar)`` (``intreg.sthlp``): the interval is given by TWO columns,
         #: and Stata records both, space-separated.
         model._response_name = f"{lower_column} {upper_column}"

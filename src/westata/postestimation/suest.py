@@ -375,7 +375,12 @@ def suest(
         meat = stacked_scores.T @ stacked_scores
     else:
         meat = _clustered_meat(stacked_scores, cluster_labels)
-    covariance = bread @ meat @ bread
+    # STATA APPLIES A SMALL-SAMPLE FACTOR n/(n-1) THAT THIS PACKAGE WAS OMITTING. MEASURED on StataNow 19.5
+    # (300 rows, two regressions): all four standard errors were low by exactly 1.001670, and
+    # sqrt(n/(n-1)) = 1.00167084. The ratio is the same for every coefficient, which is what identifies it as a
+    # scale correction rather than an error in the scores.
+    correction = float(count) / max(float(count) - 1.0, 1.0)
+    covariance = bread @ meat @ bread * correction
     # The denominator for a joint Wald test: the smallest component's residual df.
     residual_df = min(
         float(getattr(model, "df_resid", count - 1)) for model in models

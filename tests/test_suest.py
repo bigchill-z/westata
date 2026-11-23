@@ -162,7 +162,10 @@ def test_the_meat_is_built_observation_by_observation(two_models) -> None:
     bread = np.zeros((width, width))
     bread[: bread_first.shape[0], : bread_first.shape[0]] = bread_first
     bread[bread_first.shape[0] :, bread_first.shape[0] :] = bread_second
-    expected = bread @ (scores.T @ scores) @ bread
+    # ROUND 222: Stata applies a small-sample factor n/(n-1), so the reconstruction includes it. MEASURED on
+    # StataNow 19.5: all four standard errors were low by exactly 1.001670 and sqrt(n/(n-1)) = 1.00167084.
+    rows = scores.shape[0]
+    expected = bread @ (scores.T @ scores) @ bread * (rows / (rows - 1.0))
 
     assert np.allclose(first.suest(second).covariance, expected, rtol=1e-10)
 
@@ -434,7 +437,10 @@ def test_clustering_matches_a_hand_built_sandwich() -> None:
     bread = np.zeros((width, width))
     bread[:size_first, :size_first] = np.linalg.inv(design_first.T @ design_first)
     bread[size_first:, size_first:] = np.linalg.inv(design_second.T @ design_second)
-    expected = bread @ (aggregated.T @ aggregated) @ bread
+    # ROUND 222: the n/(n-1) small-sample factor applies to the clustered meat too (Stata's suest uses one
+    # correction for the whole sandwich).
+    rows = scores.shape[0]
+    expected = bread @ (aggregated.T @ aggregated) @ bread * (rows / (rows - 1.0))
 
     produced = first.suest(
         second, names=["a", "b"], cluster=frame["g"]

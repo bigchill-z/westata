@@ -809,7 +809,7 @@
 | `tmodel(logit/probit/hetprobit)` | 无 | ❌ | | |
 | `nneighbor(#)` | `nneighbor=` | ✅ | psmatch.py:203,351-353 | |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
-| `level(#)` | 无 | ❌ | | |
+| `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
 | `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
 | fweight | 无 | ❌ | | |
@@ -956,7 +956,7 @@
 | `vce(linearized)`（默认） | 固定 linearized | ✅ | survey.py:643-648 | |
 | `vce(bootstrap\|brr\|jackknife\|sdr\|...)` | 无 | ❌ | | 无重复权数设计 |
 | `subpop()`/`poststrata()`/`postweight()`/`calibrate`/`msp` | 无 | ❌ | | |
-| `svy, dof(#)`/`level(#)` | 无 | ❌/⛔ | | |
+| `svy, dof(#)`/`level(#)` | `fit(level=)` | ✅/⛔ | survey.py `_level` 装饰器 | **`level` 已实现**：lv95 [0.44585969, 0.60170334]、lv99 [0.41946230, 0.62810073]；`dof(#)` 仍缺；见 §13.165 |
 | `svy: mean/total/proportion/regress/logit` | 对应 Survey* 类 | ✅ | survey.py:677-1390 | |
 
 ---
@@ -12393,3 +12393,83 @@ robust   0.0043067770
    **宽度比、单调性、不随 level 变化**这类关系才不会白白失败。
 3. **"变宽了"比"能用"更强。** 一个只接受参数的实现也能让调用成功，
    但只有真的用了 level，区间才会按分位数比加宽。
+
+
+### 13.165 `level(#)` 横跨各族：批量核对，并澄清一处**真**不可用
+
+前四轮各自发现一次 `level` 误标（139/163/146/164）。本轮改为**批量核对**，
+并把"误标"与"真不可用"明确分开。
+
+#### 13.165.1 批量扫描的结果
+
+用 `inspect.signature(cls.fit)` 扫描全部估计器，`level` 出现在 **40 个类**上。
+其中审计表仍标 `❌` 的两处：
+
+| 行 | 章节 | 结论 |
+|---|---|---|
+| 812 | §8.3 `teffects psmatch` | **标记正确**（见下）|
+| 959 | §8.14 `svy` | **误标**，已实现 |
+
+#### 13.165.2 `svy` 的 `level` 确实可用
+
+`SurveyRegress.from_frame(frame, "y ~ x", design).fit(level=...)`：
+
+| level | `ci[0]` |
+|---|---|
+| 0.95 | [0.44585969, 0.60170334] |
+| **0.99** | **[0.41946230, 0.62810073]** |
+
+已实现（`level` 由 `_level.py` 的装饰器注入，`conf_int()` 读取 `_level`）。
+
+#### 13.165.3 `teffects psmatch` 是**真的**不可用
+
+| level | `ate` | `se` | `ci` |
+|---|---|---|---|
+| 0.95 | 2.01267234 | **nan** | **nan** |
+| 0.99 | 2.01267234 | **nan** | **nan** |
+
+`level` 被接受，但 `se` 是 NaN（Abadie–Imbens 影响函数未实现，见 §13.155），
+所以**区间在任何 level 下都是 NaN**。
+
+**这一行审计表是对的。** 它与前四轮的区别很重要：
+
+| 情形 | 特征 | 处置 |
+|---|---|---|
+| 误标 | 参数在 `fit` 上，测试者只查了 `from_formula` | 改表格 |
+| **真不可用** | 参数存在但下游依赖缺失（`se` 为 NaN） | **保留记录** |
+
+#### 13.165.4 一个我自己犯的分布假设错误
+
+批量测试最初断言宽度比恒等于 `z(0.995)/z(0.975) = 1.3142`。
+`SurveyRegress` 实测 **1.3388**，`PanelRegressFE` 实测 **1.3176**——都失败。
+
+原因：`conf_int()`（`results/base.py:1022-1024`）在 `dist == "t"` 时用
+**t 分位数**，否则用正态分位数。调查数据与面板固定效应都是 t 分布。
+
+修法：新增 `_ratio_for(result)`，**从结果自身读出 `dist` 与 `df_resid`** 再算理论比值：
+
+```
+PanelRegressFE  df_resid=274  →  t 比值 1.3175925   实测 1.317593   ✓
+SurveyRegress                 →  t 比值（按自身 df）
+```
+
+**这是本轮最有价值的教训**：断言"比例关系"时必须用**被测对象自身的参考分布**，
+不能假定正态。
+
+#### 13.165.5 测试
+
+`tests/test_level_across_families.py`（**7 项**）：
+`SurveyRegress`、`PanelRegressFE`、`XtLogit`、`XtGls`/`XtPcse` 各自的宽度比、
+**`psmatch` 的 `level` 被接受但区间为 NaN**（显式区分真不可用）、
+**结构守卫**（9 个类的 `fit` 必须有 `level`，重构时立刻失败并点名）。
+
+回归：四个 `level` 测试文件合计 → **34 passed**；`check_naming.py` → 0 finding。
+
+#### 13.165.6 三条教训
+
+1. **批量核对优于逐个深挖。** 前四轮每次发现 1 处，本轮一次覆盖 40 个类、
+   并区分出"误标"与"真不可用"两类。
+2. **断言比例关系要用被测对象自己的参考分布。** t 与正态的分位数比差 1.9%
+   （1.3388 对 1.3142），足以让正确的实现看起来错误。
+3. **"参数存在"与"参数可用"要分开记录。** `psmatch` 的 `level` 是后者 ——
+   **保留 `⚠️` 并写明下游缺失**，而不是改成 `✅`。

@@ -624,7 +624,7 @@
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
 | `arma0()`/`condobs()` | 无 | ❌ | | |
-| `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"` | ✅ | tseries.py `_COV_TYPES` | 默认即 `opg`（非 `oim`）；`classic` 是后端名、实为 Stata 的 `oim`；见 §13.75 |
+| `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**`None` 默认 `opg`** | ✅ | tseries.py `_COV_TYPES` | **三种逐位吻合**；**`None` 修复**：此前 `GARCH(s).fit()` 会报错（`str(None)`→`"none"` 查表落空），现与 `"opg"` 位全等；见 §13.185 |
 | `level()`/`detail`/display 等 | 无 | ❌/⛔ | | 纯显示为主 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:4371 | |
 
@@ -14024,3 +14024,76 @@ Stata 侧同样全部接受（`poisson y x1, vce(oim)` 与 `nbreg y x1, vce(oim)
    排序后取前 N 个就把它当成了系数。**必须按名字选。**
 3. **上一轮的测试可能被本轮推翻——这是正常的。** 关键是**更新它并说明为什么变**，
    而不是删掉或让它继续失败。
+
+### 13.185 `fit(cov_type=None)` 必须表示「Stata 默认」——`GARCH` 是唯一拒绝它的
+
+前四轮（164–167）都在补某个估计器拒绝 Stata 默认 VCE **拼写**的缺陷。
+本轮做了**本应在它们之前做的那次扫描**：枚举**所有** `cov_type` 校验点，并检查**默认路径**，
+而不只是显式拼写。
+
+#### 13.185.1 校验点分布
+
+`grep` 四类特征消息（`cov_type must be` / `supported cov_type` / `unsupported cov_type` /
+`unknown cov_type`），共 **23 处，分布 12 个模块**。
+
+绝大多数校验点把 `None` 当作「用默认值」。**`GARCH` 是唯一不行的**：
+
+```
+GARCH(series).fit()                 ValueError: arch: cov_type must be 'opg' ...
+GARCH(series).fit(cov_type="opg")   正常
+```
+
+#### 13.185.2 原因
+
+```python
+covariance = self._COV_TYPES.get(str(cov_type).strip().lower())
+```
+
+`str(None)` 得到 **`"none"`**，查表落空即报错。
+
+**所以本包自己的最小示例 `GARCH(s).fit()` 都无法运行**，而所有其他估计器都接受。
+
+#### 13.185.3 修复与验证
+
+`None` 解析为 `"opg"`（`arch` 的 Stata 默认，`arch.sthlp` 的 `vcetype(opg)`）。
+
+实测：
+
+| `cov_type` | `params` |
+|---|---|
+| `None` | −0.0246717798, 0.095665057, 0.7007508961, 0.2096707087 |
+| `"opg"` | **完全相同** |
+
+`params` 与 `cov_params()` 均**位全等**（`rtol=0, atol=0`）。
+
+#### 13.185.4 为什么既有 29 项 GARCH 测试都没发现
+
+**每一个 GARCH 测试都显式传了 `cov_type`。**
+一个「默认值会抛异常」的缺陷，对一个**总是指定该参数**的测试套件是**不可见**的。
+
+#### 13.185.5 新增的扫描测试
+
+`test_the_other_estimators_accept_none_too` 对 **9 个估计器**逐一调用 `fit()`（不传 `cov_type`）：
+
+`Regress`、`Areg`、`Logit`、`Poisson`、`Tobit`、`TruncatedRegress`、`Frontier`、
+`QuantileRegress`、`SeeminglyUnrelatedRegress` —— **全部通过**。
+
+外加 `test_the_validation_sites_are_enumerable`，把「校验面有多宽」变成可测事实
+（断言 ≥20 处、≥10 个模块），供将来的扫描知道工作量级。
+
+#### 13.185.6 测试
+
+`tests/test_default_cov_type_accepted.py`（**8 项**）：`GARCH` 接受默认、
+**`None` ≡ `"opg"`（位全等）**、未知值仍被拒、三种 VCE 仍可用、
+**9 个估计器都接受 `fit()`**、校验点数量可枚举。
+
+回归：GARCH/arch 系 **29 passed**；vce 系 **43 passed**；`check_naming.py` → 0 finding。
+
+#### 13.185.7 三条教训
+
+1. **「默认路径」需要独立测试，不能靠代表性测试覆盖。** 29 项 GARCH 测试全过，
+   却没人跑过 `fit()`。**每个估计器至少要有一条不传 `cov_type` 的测试。**
+2. **`str(None)` 是陷阱。** `str(None).strip().lower()` = `"none"`，
+   它能通过任何「非空字符串」检查，然后落进查表逻辑。**先判 `is None`，再做字符串处理。**
+3. **前四轮的单点修复应当以一次扫描收尾。** 164–167 各修一个估计器，
+   本轮一次枚举 23 处校验点——**同类问题应先用扫描界定范围，而不是逐点发现。**

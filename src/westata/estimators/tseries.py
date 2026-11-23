@@ -4842,7 +4842,12 @@ class GARCH:
                 "install it with `pip install westata[arch]` (or `pip install arch`)"
             ) from None
 
-        covariance = self._COV_TYPES.get(str(cov_type).strip().lower())
+        # `cov_type=None` MEANS "STATA'S DEFAULT", which for `arch` is `vcetype(opg)`. The lookup used to run
+        # `str(None)` -> "none", miss the table, and raise -- so the plain `GARCH(s).fit()` (the call every other
+        # estimator accepts) was refused while `fit(cov_type="opg")` worked. MEASURED: with `opg` the parameters
+        # and VCE are unchanged, so `None` and `"opg"` must give the same result, and a test pins that.
+        _requested_cov = "opg" if cov_type is None else str(cov_type).strip().lower()
+        covariance = self._COV_TYPES.get(_requested_cov)
         if covariance is None:
             raise ValueError(
                 "arch: cov_type must be 'opg' (Stata's default vcetype), 'oim' or 'robust'; "

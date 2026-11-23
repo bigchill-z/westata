@@ -61,10 +61,10 @@
 |---|---|---|---|---|
 | `noconstant` | 公式 `y ~ x - 1` | ⚠️ | sthlp L55；linear.py:281-289 | 无同名参数，但可表达 |
 | `hascons` / `tsscons` | 无 | ❌ | sthlp L56-57 | 编程/罕用选项 |
-| `vce(ols)` | `cov_type="nonrobust"/None` | ✅ | sthlp L61；linear.py:535-549 | |
+| `vce(ols)` | `cov_type="nonrobust"/None` 或 **`"ols"`** | ✅ | vce/dispatch.py `_ALIASES` | **`ols` 别名已补**：`regress` 接受且与默认位全等；**`tobit`/`newey` 不接受**，已写成测试防止扩展跨界；见 §13.182 |
 | `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
-| `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | sthlp L63；dispatch.py:29,68-79 | |
+| `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | linear.py | **逐位吻合**：hc2 `[0.06100854, 0.05975854, 0.05880478]`、hc3 `[0.06152366, 0.06028906, 0.05911166]`；见 §13.182 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L62；dispatch.py:29 | 靠独立 Bootstrap/Jackknife 类 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
@@ -107,7 +107,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `lag(#)`（必需） | `lag=` | ✅ | sthlp L36；newey.py:458,329-336 | 归构造函数 |
-| `noconstant` | `noconstant=` | ✅ | sthlp L44；newey.py:461,346-349 | |
+| `noconstant` | `noconstant=` | ✅ | newey.py | **逐位吻合**：`noconstant` 下 `b=0.45093845`、`se=0.07745892；默认 `1.06731803/0.48573292` 亦对；见 §13.182 |
 | `level(#)`（含 replay `newey, level(99)`） | `Level` 已实现（0.3.53） | ✅ | sthlp L47,148-149；newey.py | **`fit(level=)` 已通传；replay 形式仍无** |
 | `display_options`/`coeflegend` | 无 | ⛔ | sthlp L48,51 | 纯显示 |
 | `[aw]` | `weights` + `weight_type="aweight"` | ✅ | sthlp L69；newey.py:338-344 | 仅 aweight（与 Stata 一致） |
@@ -13782,3 +13782,75 @@ cov_type='ols' -> ValueError: Unknown cov_type 'ols' for Areg; supported ...
    而失败暴露了 `Areg` 有一条独有路径——**一次错误的断言换来了一个正确的事实**。
 3. **容差不能比参照的抄录精度更严。** 参照只给 8 位有效数字时，`rtol=1e-9` 测的是抄录而非计算。
    **写容差前先数一下参照有几位。**
+
+### 13.182 `vce(ols)`：`Regress` 也缺这个别名，但**不是所有命令都接受**
+
+承接 §13.181（`areg` 的 `vce(ols)` 被拒绝）。本轮在 §4.1 `Regress` 上发现**同一个缺陷**，
+并进一步确认 `ols` 是**按命令而异**的拼写，不是通用的。
+
+#### 13.182.1 三个命令，三种答案（StataNow 19.5）
+
+| 命令 | `vce(ols)` |
+|---|---|
+| `regress y x z, vce(ols)` | **接受**，与裸命令完全相同（se 0.05905358 / 0.05998616 / 0.05784155）|
+| `areg y x, absorb(g), vce(ols)` | **接受**（§13.181）|
+| `tobit y x, vce(ols)` | **r(198) vcetype ols not allowed** |
+| `newey y x, lag(2), vce(ols)` | **r(198) option vce() not allowed** |
+| **`newey ..., vce(robust)`** | **同样 r(198)** —— `newey` **整个不接受 `vce()`** |
+
+#### 13.182.2 修复
+
+`vce/dispatch.py` 的 `_ALIASES` 增加 `"OLS": "nonrobust"`。
+
+修复后 `Regress` 的 `ols` / `nonrobust` / 默认**位全等**，且与 Stata 逐位吻合（顺序不同）。
+
+#### 13.182.3 为什么加在共享表里是安全的——以及什么证明它安全
+
+`vce/dispatch.py` 是**多个估计器共用**的表。加一个别名可能**静默宣称本包支持参照实现不支持的东西**，
+所以必须验证两个**绕开该表**的家族仍然绕开：
+
+| 命令 | 路径 | `ols` |
+|---|---|---|
+| `tobit` | 在 `limited.py` 自己校验 | **仍然拒绝** ✅ |
+| `newey` | `fit()` **没有 `cov_type` 参数** | 无从传入 ✅ |
+
+两条都写成了测试。**如果将来有重构把 `tobit` 改走 dispatch 表，测试会失败**，
+而不是行为悄悄漂移成"什么都接受"。
+
+#### 13.182.4 一处既有失败，与本轮无关（已用 `git stash` 验证）
+
+`tests/test_garch_vcetypes.py::test_classic_and_oim_are_the_same_matrix`
+在**整批运行时失败、单独运行时通过**。
+
+用 `git stash` 撤掉本轮改动后**仍然失败**，因此是**测试间的状态污染**，不是 `OLS` 别名引入的。
+记录在此，供后续处理。
+
+#### 13.182.5 顺带确认 `newey` 的 `noconstant` 正确
+
+§4.4 第 110 行 `noconstant` 的证据列是空的，本轮实测：
+
+| | 本包 | Stata |
+|---|---|---|
+| 默认 `b` | 1.06731803, 0.48573292 | 0.48573292, 1.06731803 |
+| **`noconstant` `b`** | **0.45093845** | **0.45093845** |
+| **`noconstant` `se`** | **0.07745892** | **0.07745892** |
+
+**逐位吻合。**
+
+#### 13.182.6 测试
+
+`tests/test_vce_ols_alias_scope.py`（**7 项**）：`Regress` 接受 `ols` 且与 Stata 一致、
+`ols` ≡ 默认（位全等）、`Areg` 也接受、**`Tobit` 仍然拒绝**、
+**`Newey.fit` 无 `cov_type` 参数**、**dispatch 别名归一化**、未知拼写仍被拒。
+
+回归：`vce` 系（除 `garch`）→ **481 passed**；`check_naming.py` → 0 finding。
+
+#### 13.182.7 三条教训
+
+1. **同一拼写在不同命令上可能含义不同，甚至不被接受。** `ols` 在 `regress`/`areg` 上是默认的拼写，
+   在 `tobit` 上非法，在 `newey` 上整个 `vce()` 都非法。
+   **找到一个缺失的别名后，不能假设所有估计器都该加。**
+2. **扩大共享别名表必须同时钉住"谁不该受影响"。** 这是本轮最重要的做法：
+   `tobit` 与 `newey` 的拒绝被写成测试——**否则一次重构就会让支持面悄悄变宽**。
+3. **整批失败、单跑通过 ⇒ 先怀疑测试间污染，并立刻用 `git stash` 排除自己。**
+   本轮 30 秒内就把一处失败与自身改动切割开，避免了把别人的问题记在自己账上。

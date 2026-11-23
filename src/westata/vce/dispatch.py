@@ -67,6 +67,13 @@ a promise this module cannot keep, so it is not made.
 
 _ALIASES = {
     "NONROBUST": "nonrobust",
+    # ``ols`` IS STATA'S SPELLING for the default VCE of the OLS-shaped commands. MEASURED on StataNow 19.5:
+    # ``regress y x z, vce(ols)`` and the bare ``regress y x z`` return the SAME b AND bse
+    # (0.05905358 / 0.05998616 / 0.05784155), and ``areg ..., vce(ols)`` likewise matches its default.  It is NOT
+    # universal: ``tobit y x, vce(ols)`` is r(198) "vcetype ols not allowed", and ``newey`` refuses ``vce()``
+    # entirely -- both are checked in ``tests/test_vce_ols_alias_scope.py`` so widening this alias cannot silently
+    # claim support the reference lacks.
+    "OLS": "nonrobust",
     "HC0": "HC0",
     "HC1": "HC1",
     "HC2": "HC2",

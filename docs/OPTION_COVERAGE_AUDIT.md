@@ -388,7 +388,7 @@
 | `wlsiter(#)` | 无 | ❌ | | |
 | `reps`（fit 中） | 收下但从不引用（死参数） | ❌ | quantile.py:377 | 见 §9 |
 | `level`/显示/优化 | `maxiter`/`strict` ⚠️ | | | |
-| 权重 | 无 | ❌ | | |
+| 权重 | — | ⛔ | | **Stata 自身拒绝**：`teffects` 全族 `[aw=]`/`[fw=]`/`[iw=]`/`[pw=]` 均 r(101)/r(198) |
 
 ### 5.17 `RobustRegress` → `rreg`
 
@@ -9302,3 +9302,67 @@ np.testing.assert_allclose(
    但 `teffects` 的 `1/n` 归一化让它不出现；照搬会偏 2.6%。
 3. **"每个簇一个总和"是这类实现最常见的错。** 把总和写回每个成员会让结果膨胀
    `sqrt(簇大小)`，而数量级看起来"大得合理"，不易察觉。
+
+
+### 13.118 `teffects` 的 `nnmatch vce(cluster)` 与权重：两项都是 Stata 拒绝
+
+承接 §13.117，本轮核实了 §8.4/§8.5 剩余的两项。
+
+#### 13.118.1 `teffects nnmatch` 不接受 `vce(cluster)`
+
+```
+. teffects nnmatch (y x1 x2) (tr), vce(cluster g)
+vce(cluster g) is not allowed
+r(198);
+```
+
+所以 `vce(cluster)` 在 `nnmatch` 上**不需要实现**——它是 Stata 的限制，不是本包的缺口。
+`ra`/`ipw`/`aipw` 三个接受它的模型已在 §13.117 中逐位对齐。
+
+#### 13.118.2 `teffects` 全族不接受任何权重
+
+| 权重 | 结果 |
+|---|---|
+| `[fw=w]` | r(198) |
+| `[aw=w]` | r(101) `aweights not allowed` |
+| `[iw=w]` | r(198) |
+| `[pw=w]` | r(198) `options [pw=w] are not allowed` |
+
+`ra`/`ipw`/`aipw` 三个命令上 `[aw=w]` 都是 r(101)。**权重不是缺口**，
+审计表中该行已改为 ⛔ 并附上实测依据。
+
+#### 13.118.3 顺带补上 `atet` 的聚类验证
+
+`vce` 的方差路径由两种 estimand 共用，因此 `atet` 也必须能聚类：
+
+| 用法 | 本包 | Stata |
+|---|---|---|
+| `atet` 默认 | 0.1080766172 | 同 |
+| **`atet vce(cluster g)`** | **0.1000445874** | **同** |
+
+已加入 `tests/test_teffects_vce.py`（该文件现 **11 项**）。
+
+#### 13.118.4 §8.4/§8.5 的收敛状态
+
+| 项 | 状态 |
+|---|---|
+| `tmodel(logit/probit)` | ✅ 实现（§13.82） |
+| `omodel(linear/logit/probit)` | ⚠️ 点估计精确、`se` 差 0.17%/0.28%（§13.83） |
+| `ate`/`atet` | ✅ |
+| `vce(robust/cluster)` | ✅ 逐位（§13.117） |
+| `vce(bootstrap/jackknife)` | ⛔ 需重抽样，明确拒绝 |
+| `noconstant` | ⛔ Stata r(198) |
+| AIPW `nls`/`wnls` | ⛔ Stata r(198) |
+| 权重 | ⛔ Stata r(101)/r(198) |
+| `nnmatch vce(cluster)` | ⛔ Stata r(198) |
+
+**两个表只剩 `omodel` 的 `se` 与纯显示项未完成。**
+
+#### 13.118.5 三条教训
+
+1. **"缺口"与"Stata 限制"要逐项实测区分。** 权重和 `nnmatch` 的聚类看起来像缺失功能，
+   实测都是 Stata 自己拒绝；把它们记成 ⛔ 而不是 ❌，审计表才可信。
+2. **共用路径要验证两个入口。** `vce` 同时服务 `ate` 与 `atet`；只测 `ate` 会漏掉
+   `atet` 的差异。
+3. **一个族的"收敛"要按行清点。** §8.4/§8.5 现在每行都有实测依据，
+   这才是"可以收尾"的判据，而不是"看起来项数不多了"。

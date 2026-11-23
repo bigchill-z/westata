@@ -145,3 +145,24 @@ def test_resampling_vce_forms_are_refused() -> None:
     for form in ("bootstrap", "jackknife"):
         with pytest.raises(UnsupportedError, match="not implemented"):
             _model(ws.IPW).fit(vce=form)
+
+
+#: StataNow 19.5, `teffects ipw (y) (tr x1 x2), atet [vce(cluster g)]`.
+STATA_ATET_DEFAULT = 0.1080766172
+STATA_ATET_CLUSTER = 0.1000445874
+
+
+def test_the_atet_estimand_clusters_too() -> None:
+    """The variance path is shared by both estimands, so `atet` must cluster as well.
+
+    MEASURED: `atet` default 0.1080766172, `atet vce(cluster g)` 0.1000445874.
+    """
+
+    frame = _frame()
+    model = ws.IPW.from_variables(
+        "y", "tr", frame, covariates=["x1", "x2"], estimand="atet"
+    )
+    assert float(model.fit().std_err) == pytest.approx(STATA_ATET_DEFAULT, rel=1e-9)
+    assert float(model.fit(vce="cluster", clusters=frame["g"]).std_err) == pytest.approx(
+        STATA_ATET_CLUSTER, rel=1e-9
+    )

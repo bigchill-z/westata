@@ -2817,6 +2817,12 @@ def _apply_limited_eform(result: "Any") -> None:
     result.eform_ci = (lower, upper)
     result.eform_rows = regression_rows
     result.eform_scale_rows = scale_rows
+    # THE RENDERER READS THE FLAGS BELOW, NOT THE ARRAYS ABOVE. Same defect as `ologit ..., or` before round
+    # 191: the transform was computed into eform_b/eform_se/eform_ci and nothing printed it, so `fit(eform=True)`
+    # produced a table identical to the plain fit. MEASURED on StataNow 19.5 (`tobit ypos x, ll(0) eform`):
+    # header "exp(b)" and the closing note "Note: Estimates are transformed only in the first equation."
+    result._eform_label = "exp(b)"
+    result._eform_note = "Note: Estimates are transformed only in the first equation."
 
 
 def _heckman_offset_vector(

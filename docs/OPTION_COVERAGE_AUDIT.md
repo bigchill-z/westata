@@ -314,7 +314,7 @@
 | `offset()/constraints()` | 无 | ❌ | | |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
 | 显示/权重 | 权重 ✅ | ❌/⛔ | | 显示类仍缺 |
-| `level`/`eform`/显示/权重 | **`fit(level=, eform=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 与 `eform` 均已实现**：`level` 95/90 宽度比 **1.1916**（z）；**此前 `❌/⛔/❌` 是误标**；见 §13.200 |
+| `level`/`eform`/显示/权重 | **`fit(level=, eform=True)`** | ✅ | limited.py / tobit.py | **`eform` 现已生效**（此前算了但不打印）：表头 **`exp(b)`**、`Note: Estimates are transformed only in the first equation.`；**scale 行不变换**；**`probit` 已改为拒绝**（Stata r(198)）；见 §13.217 |
 
 ### 5.11 `IntervalRegress` → `intreg`
 
@@ -16286,3 +16286,89 @@ Note: _cons estimates baseline incidence rate.
    **判据：变换类选项必须显式列出"不参与变换的行"。**
 3. **同一份输出里可以有多处错误，且严重程度不同。** 本轮的标签错误（§13.215 同类）与
    **数值错误（辅助行被变换）**并存——**先修数值，再修标签。**
+
+### 13.217 `tobit`/`truncreg`/`intreg ..., eform`：**算了但不打印**；`probit` 则**不该接受它**
+
+本轮按上一轮的教训"列出所有支持 `eform` 的类逐个核对"，发现**三个缺陷**。
+
+#### 13.217.1 缺陷一（最严重）：`probit` 接受 Stata **拒绝**的选项
+
+实测（StataNow 19.5）：
+
+| 命令 | 结果 |
+|---|---|
+| `probit ybin x, or` | **r(198) option or not allowed** |
+| `probit ybin x, eform` | **r(198) option eform not allowed** |
+
+本包 `Probit` 却渲染出 **`Odds ratio`** 表头——**在一个没有 odds 的链接函数上**。
+
+**与 §13.208 的 `oprobit` 完全同类**：`_DiscreteBase.fit` 是共享的，probit 子类继承了该标志。已改为明确拒绝。
+
+#### 13.217.2 缺陷二：`eform` 对 tobit/truncreg/intreg **完全无效**
+
+`_apply_limited_eform`（`limited.py:2763`）与 `_apply_tobit_eform`（`tobit.py:129`）
+把变换算进了 `eform_b`/`eform_se`/`eform_ci`，**而渲染器一个都不读**：
+
+```python
+plain = Tobit(...).fit().summary()
+viewed = Tobit(...).fit(eform=True).summary()
+plain == viewed   # True —— 逐字节相同
+```
+
+**这是同一形态的第三次出现**：§13.208 的 `ologit or_`、更早的 `_DiscreteBase`、现在这两个 helper。
+**"算出答案"与"显示答案"是两件事。**
+
+修复：两个 helper 现在设置 `_eform_label = "exp(b)"` 与 `_eform_note`，渲染器读这两个。
+
+#### 13.217.3 缺陷三（顺带核实）：scale 行不被变换
+
+实测：
+
+| 命令 | 表头 | scale 行 |
+|---|---|---|
+| `tobit ypos x, ll(0) eform` | **`exp(b)`** | `var(e.ypos)` **`.5987593`（原始）** |
+| `truncreg ypos x, ll(0) eform` | **`exp(b)`** | `/sigma` **`.9602774`（原始）** |
+
+两者都以 `Note: Estimates are transformed only in the first equation.` 结尾。
+
+本包修复后：
+
+```
+tobit:     x 1.260907  .0633285  4.62   _cons 3.647814  .1785316  26.44   var(e.ypos) .5987593
+truncreg:  x 1.424902  ...                                              /sigma .9602774
+```
+
+**数值与 Stata 逐位一致，且 scale 行保持不变。**
+
+#### 13.217.4 一个测试设计上的自我修正
+
+我第一版断言"打印的 scale 值等于 `params` 里的原始值"——**失败**，因为 `params` 存的是内部参数化
+（`0.7737954`），而打印的 `var(e.ypos)` 是从它派生的 `0.5987593`。
+
+**正确的断言是"该行不受 `eform` 影响"**：
+
+```python
+assert scale_line() == scale_line(eform=True)
+assert ".5987593" in scale_line(eform=True)   # 且确实是 Stata 的值
+```
+
+**这两条一起，才既验证"未变换"又验证"值正确"，而不依赖内部参数化。**
+
+#### 13.217.5 测试
+
+`tests/test_limited_eform_rendering.py`（**11 项**）：
+**`probit` 拒绝 `eform`**、`probit` 仍能正常拟合、**`logit` 不受影响**、
+**`tobit` 的 `eform` 现在改变输出**、表头与注释、**两行与 Stata 一致**、
+**scale 行不受影响且是 Stata 的值**、
+**`truncreg` 同理**（含 `/sigma`）、估计值不变、不传时表头是 `Coefficient`。
+
+回归：`limited`/`tobit`/`probit` 系 → **242 passed**；`check_naming.py` → 0 finding。
+
+#### 13.217.6 三条教训
+
+1. **同一形态的缺陷会重复出现，直到规则落到"必经之处"。** 这是第三次"算了不打印"。
+   **判据：新增一个"设置某属性的 helper"时，立刻确认渲染器读了那个属性。**
+2. **共享基类会把"不该有的选项"带给子类。** probit 继承了 logit 的 `eform`。
+   **凡共享 `fit` 的族，逐个确认每个成员的参照实现是否接受该选项。**
+3. **测试内部参数化是脆的；测试"不受影响"是稳的。** 我第一版断言"打印值 == 原始参数"，
+   而两者本就不同（一个是内部参数化，一个是派生量）。**测"A 与 B 相同"比测"A 等于某个我从 B 猜出来的值"更可靠。**

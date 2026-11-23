@@ -1514,6 +1514,17 @@ class _DiscreteBase:
         #
         # All three exponentiate the estimate, its standard error and both endpoints and leave z/p alone, so the
         # numbers cannot tell them apart -- only the word and the note can.
+        if eform and str(self._stata_command) in ("probit", "oprobit"):
+            # STATA REFUSES `or`/`eform` FOR THE PROBIT LINK. MEASURED on StataNow 19.5:
+            #   probit ybin x, or      r(198) "option or not allowed"
+            #   probit ybin x, eform   r(198) "option eform not allowed"
+            # An odds ratio is defined by the logit link; a probit model has none, so there is no quantity to
+            # report. Rendering "Odds ratio" on it would name something that does not exist.
+            raise UnsupportedError(
+                f"{self._stata_command}: `eform` is not available; Stata rejects it for the probit "
+                "link (r(198) 'option eform not allowed'). Odds ratios are defined for the logit "
+                "link only -- use logit, or report the probit coefficients."
+            )
         if eform:
             # `nbreg`/`xtnbreg` ARE COUNT MODELS TOO and Stata labels them `IRR` as well. MEASURED on StataNow 19.5
             # (`nbreg yn x, irr`): header "IRR", closing notes "Estimates are transformed only in the first

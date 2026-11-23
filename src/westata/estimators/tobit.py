@@ -131,6 +131,12 @@ def _apply_tobit_eform(result: "Any") -> None:
     result.eform_ci = (lower, upper)
     result.eform_rows = regression_rows
     result.eform_scale_rows = scale_rows
+    # THE RENDERER READS THESE FLAGS, NOT THE ARRAYS ABOVE -- the same wiring gap that `ologit ..., or` had
+    # before round 191 and that `_apply_limited_eform` had until this round. MEASURED on StataNow 19.5
+    # (`tobit ypos x, ll(0) eform`): header "exp(b)" plus "Note: Estimates are transformed only in the first
+    # equation."; the scale row is NOT transformed.
+    result._eform_label = "exp(b)"
+    result._eform_note = "Note: Estimates are transformed only in the first equation."
 
 
 class Tobit:

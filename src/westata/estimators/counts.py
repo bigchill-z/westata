@@ -1157,7 +1157,11 @@ class _CountBase(_DiscreteBase):
         # INFLATE block keeps raw coefficients (0.0929906, not 1.0974). `e(b)` is unchanged by
         # the option, so this is a display transform rather than a different fit.
         if irr:
-            _apply_irr_display(final, self._inflate_names)
+            # `_inflate_names` EXISTS ONLY ON THE ZERO-INFLATED MODELS. The truncated ones (`ztp`,
+            # `tnbreg`) share this `fit` through `_CountBase` but have no inflation equation, so
+            # reading the attribute unconditionally raised AttributeError -- which is what
+            # `ztp(...).fit(irr=True)` did before this guard.
+            _apply_irr_display(final, getattr(self, "_inflate_names", None))
         # `zinb ..., zip` COMPARES THE ZINB FIT WITH A ZIP FIT ON THE SAME DATA.
         # `zinb.sthlp:180-181`: "requests that a likelihood-ratio test comparing the ZINB model
         # with the zero-inflated Poisson model be included in the output". `zinb.ado:310-319` does

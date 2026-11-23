@@ -5211,3 +5211,53 @@ print(ws.A is ws.B)
 
 **教训**：给每个实现找一条**结构性性质**（不变性、单调性、对称性）做断言，
 比再多对照值更有约束力。
+
+## 287. 「签名里有」不等于「能调用」
+
+**现象**：`ztp(...).fit(irr=True)`。
+
+- `inspect.signature(ws.TruncatedPoisson.fit)` **显示 `irr`**；
+- `ws.TruncatedPoisson.fit is ws.CountBase.fit` 也成立；
+- 看代码，`irr` 分支就在那里。
+
+但真正调用时：
+
+```
+AttributeError: 'TruncatedPoisson' object has no attribute '_inflate_names'
+```
+
+`_CountBase.fit` 服务四个模型（`zip`/`zinb`/`ztp`/`tnbreg`），
+而 `_inflate_names` **只存在于零膨胀的两个**。
+
+**教训**：验证一个选项是否可用，**必须真的调用一次**。
+`inspect.signature`、继承关系、代码阅读三者都通过了，仍然可能一调用就崩。
+这与第 282 条同类但更极端：那是"接受但无效"，这是"接受但崩溃"。
+
+---
+
+## 288. 共享基类的属性要区分归属
+
+**现象**：`_CountBase.fit` 是一个"宽"方法：它同时服务零膨胀与截断两类模型。
+`irr` 分支里的 `self._inflate_names` 看似自然，实际只有一半子类拥有它。
+
+**教训**：在**共享基类**的方法里读 `self._X` 之前，先问：
+
+> 这个属性是**所有**子类都有，还是只有一部分？
+
+只有一部分 → 用 `getattr(self, "_X", None)` 或把它提升到基类（带默认值）。
+判据：**基类方法里出现 `self._` 但不在此基类 `__init__` 中赋值的属性，都是可疑的。**
+
+---
+
+## 289. 修一个分支要测另一个分支
+
+**现象**：修 `ztp(irr=True)` 时我改的是 `_CountBase.fit` 里的一行，而这段代码
+**同时**被 `zip`/`zinb` 使用——它们依赖 `_inflate_names` 来"只变换计数方程、保持膨胀块原值"。
+
+如果我用 `getattr(self, "_inflate_names", [])` 之类的写法，很可能把零膨胀的行为也改掉。
+
+**做法**：测试里显式加一条"零膨胀模型在 `irr` 下膨胀块仍保持原值"，
+确保修复没有以削弱另一方为代价。
+
+**教训**：**共享代码的修复必须两边都测。** 只测被修的那一侧，
+很容易用"让 A 能跑"的方式破坏 B。

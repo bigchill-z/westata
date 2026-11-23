@@ -280,13 +280,13 @@
 | `ll(#\|varname)`/`ul()` | `lower=`/`upper=`（**仅标量**） | ⚠️ | counts.py:948-995 | 不支持按观测 varname |
 | ztp 固定零截断 | `lower=1` 默认 | ✅ | counts.py:989-994 | |
 | `dispersion(mean)`（tnbreg 默认） | 默认 NB2 | ✅ | | |
-| `dispersion(constant)`（tnbreg） | 无 | ❌ | | 无 NB1 截断变体 |
+| `dispersion(constant)`（tnbreg） | `dispersion="constant"` | ✅ | counts.py `_set_dispersion` | **早已实现**（NB1，参数名 `/lndelta`）；见 §13.136 |
 | `nolrtest` | 无 | ❌ | | |
-| `exposure()/offset()/constraints()` | 无 | ❌ | | |
+| `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
-| `level(#)`/`irr`/权重/显示 | 无 | ❌/⛔ | | |
+| `level(#)`/`irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | **修复了 `ztp(irr=True)` 抛 `AttributeError`**；见 §13.136 |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
 ### 5.9 `Tobit` → `tobit`
@@ -10444,3 +10444,60 @@ Stata 接受用户提供的缩放矩阵；本包的接口是数组，没有对�
 2. **尺度不变性是区分度量的好判据。** `mahalanobis` 对协变量线性缩放不变，
    `euclidean` 不是——这一条不依赖 Stata 值就能区分两者。
 3. **用户提供矩阵的选项要明确拒绝。** 静默回退到默认会让调用方以为用了自己的矩阵。
+
+
+### 13.136 `ztp`/`tnbreg`：`exposure`/`offset`/`dispersion(constant)` 早已实现，`irr` 抛异常已修
+
+§5.8 的五行本轮一次性核实，结果是**三项早已实现**、**一项真缺陷**、一项确为缺口。
+
+#### 13.136.1 三项早已实现（零成本）
+
+| 项 | 实测 |
+|---|---|
+| `exposure()` | `ztp y x1 x2, exposure(expo)` → 本包 `x1` 0.59560233 对 Stata 0.59560228（差 5e-8） |
+| `offset()` | `offset(logexpo)` 与 `exposure(expo)` 参数**逐位相同**（Stata 亦然） |
+| `dispersion(constant)` | 已实现，NB1 参数名为 `/lndelta`（不是 `/lnalpha`）|
+
+`dispersion(constant)` 的对照：本包 `ll` −439.687363 对 Stata −439.687319（差 4e-5），
+`x1` 0.60469040 对 0.60469693。
+
+#### 13.136.2 一项真缺陷：`ztp(irr=True)` 抛 `AttributeError`
+
+```
+AttributeError: 'TruncatedPoisson' object has no attribute '_inflate_names'
+```
+
+`_CountBase.fit` 是 `zip`/`zinb`/`ztp`/`tnbreg` **共用**的，其中 `irr` 分支无条件读取
+`self._inflate_names` —— 而该属性**只存在于零膨胀模型**。截断模型没有膨胀方程，
+于是**一旦调用就崩**。
+
+**为什么容易漏**：`inspect.signature` 显示 `irr` 在签名里，`_TruncatedBase.fit is _CountBase.fit`
+也成立，**看起来完全支持**——只有真正调用才会暴露。第 282 条（"接受但无效比未实现更危险"）
+在这里表现为更极端的形式：**接受但崩溃**。
+
+修法：`getattr(self, "_inflate_names", None)`。
+
+#### 13.136.3 结果
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| `ztp` `b`（`x1`） | 0.60475767 | 0.60475764 |
+| `ztp` `irr`（`x1`） | 1.83080849 | 1.83087138 |
+| `e(b)` 是否被 `irr` 改变 | 否 | 否 |
+
+#### 13.136.4 测试
+
+`tests/test_truncated_irr.py`（**7 项**）：**不再抛异常**（回归本身）、系数与 Stata、
+`irr` 即 `exp(b)`、**`params` 不被改写**、`irr` 视图与原始系数不同、
+**`tnbreg` 同样可用**、**零膨胀模型不受影响**（防止为了修截断分支而削弱另一方）。
+
+回归：`count`/`zip`/`trunc`/`tnbreg` → **266 passed**；`check_naming.py` → 0 finding。
+
+#### 13.136.5 三条教训
+
+1. **"签名里有"不等于"能调用"。** `irr` 在签名里、继承关系也正确，但一调用就抛异常。
+   验证一个选项必须**真的调用一次**，不能只看 `inspect.signature`。
+2. **共享基类的属性要区分归属。** `_CountBase.fit` 服务四个模型，其中只有两个有
+   `_inflate_names`。**读属性前先问：这个属性是所有子类都有吗？**
+3. **修一个分支要测另一个分支。** 让 `irr` 兼容截断模型时，必须确认零膨胀模型的
+   "膨胀块保持原值"行为没被削弱——两者共用同一段代码。

@@ -430,7 +430,7 @@
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
 | `vce(hc2)`（FE） | 拒绝 | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 的实为「按 panelvar 聚类的 HC2」**（`xtreg.sthlp:596-597`）；公式待定，见 §13.131 与 options.md 之三十二 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:103-105,152,179,209 | |
-| `vce(oim)`（MLE） | `cov_type=None`（默认等价） | ⚠️ | help:209；panel.py:2571 | 未显式命名 |
+| `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` / `nosigmau` / `nouitest` | 无 | ❌ | help:172-175 | |
 | `sa`（RE/CRE） | 无（后端固定 Swamy–Arora） | ⚠️ | help:100,124；panel.py:2055-2073 | |
@@ -10501,3 +10501,66 @@ AttributeError: 'TruncatedPoisson' object has no attribute '_inflate_names'
    `_inflate_names`。**读属性前先问：这个属性是所有子类都有吗？**
 3. **修一个分支要测另一个分支。** 让 `irr` 兼容截断模型时，必须确认零膨胀模型的
    "膨胀块保持原值"行为没被削弱——两者共用同一段代码。
+
+
+### 13.137 `xtreg, mle vce(oim)`：默认选项自己的名字被拒绝
+
+§6.1 记该项为 `⚠️`（"未显式命名"）。实测发现比标注更严重：**它被错误拒绝**。
+
+#### 13.137.1 缺陷
+
+```
+ws.PanelRegressMLE(...).fit(cov_type="oim")
+-> ConsistencyError: xtreg, mle: Stata's mle estimator does not accept a robust or
+   clustered VCE; got cov_type='oim'
+```
+
+白名单是 `(None, "", "nonrobust", "unadjusted")`——**漏掉了 `oim`**。
+而 `oim` 恰恰是 Stata 的 `mle` 默认 VCE 的**正式名字**（`xtreg.sthlp:209`）。
+
+#### 13.137.2 目标值（StataNow 19.5，40 组×6 期）
+
+| 命令 | `se` |
+|---|---|
+| `xtreg y x, mle` | 0.0356278639 |
+| **`xtreg y x, mle vce(oim)`** | **0.0356278639**（与默认相同）|
+| `xtreg y x, mle vce(robust)` | **0.0332890022**（不同）|
+
+#### 13.137.3 同一次测量还证伪了原拒绝理由的后半句
+
+原消息说 "Stata's mle estimator **does not accept** a robust or clustered VCE"。
+
+**这句话是错的**：`vce(robust)` 在 Stata 下被接受，且给出不同的 `se`（0.0332890022）。
+
+本实现仍不能提供它的稳健三明治，但拒绝理由已改为如实陈述：
+
+> "Stata does accept vce(robust) for this estimator (measured: se 0.0332890022 against the default
+> 0.0356278639), but this implementation has no robust sandwich..."
+
+#### 13.137.4 结果
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| `b`（`x`） | 0.5561310425 | 0.5561310604 |
+| `se` 默认 / `oim` | 0.035630783 | 0.0356278639（差 0.008%）|
+| `cov_type="oim"` 与默认 | **逐位相同** | 逐位相同 |
+
+`se` 的 0.008% 是随机效应 MLE 的数值残差，已在测试中作为已知偏差钉住。
+
+#### 13.137.5 测试
+
+`tests/test_xtreg_mle_oim.py`（**6 项**）：`oim` 被接受、
+**`oim` 与默认逐位相同**（`rtol=0, atol=0`）、系数与 Stata、
+默认 `se` 在 0.1% 内、**`robust` 的拒绝理由必须说"Stata 确实支持"**（钉住新措辞，
+防止退回旧错误信息）、未知类型被拒。
+
+回归：`panel` 族 → **381 passed**；`check_naming.py` → 0 finding。
+
+#### 13.137.6 三条教训
+
+1. **默认选项的正式名字必须被接受。** 白名单漏掉"默认值的别名"是最容易犯的错之一，
+   因为它只在用户显式写出默认时才暴露。**每个白名单都该包含默认值的所有拼写。**
+2. **拒绝理由里的"Stata 不支持"必须实测。** 原消息声称 Stata 不看 robust，
+   实测它接受并给出不同数值。**错误的理由会误导后来者**（与第 275 条同类）。
+3. **"未显式命名"这类含糊标注值得追查。** 审计表原本只写"未显式命名"，
+   实际是**主动拒绝**。含糊的标注会掩盖真实缺陷。

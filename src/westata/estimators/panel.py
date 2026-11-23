@@ -3074,10 +3074,30 @@ class PanelRegressMLE(PanelRegressRE):
         from statsmodels.regression.mixed_linear_model import MixedLM
 
         self._reject_effects(entity_effects, time_effects)
-        if cov_type not in (None, "", "nonrobust", "unadjusted"):
+        # `oim` IS A LEGAL SPELLING AND IS THE DEFAULT'S NAME. `xtreg.sthlp:209` lists vce(oim) among
+        # the MLE options, and MEASURED on StataNow 19.5 the two are identical::
+        #
+        #     xtreg y x, mle              se 0.0356278639
+        #     xtreg y x, mle vce(oim)     se 0.0356278639
+        #
+        # The old whitelist omitted it, so asking for the DEFAULT by name raised "does not accept a
+        # robust or clustered VCE" -- a refusal of something Stata treats as the baseline.
+        #
+        # `robust` is ALSO ACCEPTED BY STATA HERE and gives a different number (0.0332890022 against
+        # the default 0.0356278639), contrary to the old message's claim. That is a separate gap: this
+        # estimator has no robust sandwich, so the request is refused with an honest reason rather than
+        # silently returning the OIM standard error under a robust label.
+        if cov_type not in (None, "", "nonrobust", "unadjusted", "oim"):
+            if str(cov_type).strip().lower() in ("robust", "hc1", "cluster", "clustered"):
+                raise ConsistencyError(
+                    "xtreg, mle: Stata does accept vce(robust) for this estimator (measured: se "
+                    "0.0332890022 against the default 0.0356278639), but this implementation has no "
+                    "robust sandwich for the random-effects MLE. Returning the OIM standard error "
+                    "under a robust label would misreport it."
+                )
             raise ConsistencyError(
-                "xtreg, mle: Stata's mle estimator does not accept a robust or clustered "
-                f"VCE; got cov_type={cov_type!r}"
+                "xtreg, mle: the only VCE Stata recognises here is vce(oim), which equals the "
+                f"default; got cov_type={cov_type!r}"
             )
 
         y_series, x_frame = self._design()

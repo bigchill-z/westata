@@ -81,6 +81,54 @@ from westata.estimators.least_squares import numerical_hessian
 __all__ = ["Tobit"]
 
 
+def _apply_tobit_eform(result: "Any") -> None:
+    """Attach Stata's ``tobit ..., eform`` view: ``exp(b)`` on the REGRESSION equation only.
+
+    MEASURED on StataNow 19.5 (``tobit y x, ll(0) eform``)::
+
+        y      |  exp(b)   Std. err.      t    P>|t|     [95% conf. interval]
+        x      |  1.4253   .0717206     7.04   0.000     1.290923    1.573666
+        _cons  | 3.955244  .1822039    29.85   0.000     3.612452    4.330564
+        var(e.y)|  .63628    .051952                       .541833      .74719
+
+        Note: Estimates are transformed only in the first equation.
+
+    So the scale row keeps its RAW value and its RAW interval, exactly as ``ologit ..., or`` keeps the cut
+    points (round 135). A single transform over the whole table would put ``var(e.y)``'s interval around
+    ``exp(0.63628) = 1.89``, which Stata does not print.
+
+    Stored separately rather than by rewriting ``params``: ``e(b)`` is unchanged by the option, so replacing the
+    parameters would misreport the model to every later command.
+    """
+
+    names = [str(name) for name in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    errors = np.sqrt(np.diag(np.asarray(result.cov_params(), dtype=float)))
+    transformed = np.array(params, dtype=float, copy=True)
+    transformed_se = np.array(errors, dtype=float, copy=True)
+    lower = np.array(params, dtype=float, copy=True)
+    upper = np.array(params, dtype=float, copy=True)
+    regression_rows: list[int] = []
+    scale_rows: list[int] = []
+    level = float(getattr(result, "_level", 0.95) or 0.95)
+    critical = float(stats.norm.ppf(0.5 + level / 2.0))
+    for index, name in enumerate(names):
+        if name.startswith("var(") or name in ("/sigma", "/lnsigma"):
+            scale_rows.append(index)
+            continue
+        regression_rows.append(index)
+        ratio = float(np.exp(params[index]))
+        transformed[index] = ratio
+        transformed_se[index] = abs(ratio) * float(errors[index])
+        lower[index] = float(np.exp(params[index] - critical * errors[index]))
+        upper[index] = float(np.exp(params[index] + critical * errors[index]))
+    result.eform_b = transformed
+    result.eform_se = transformed_se
+    result.eform_ci = (lower, upper)
+    result.eform_rows = regression_rows
+    result.eform_scale_rows = scale_rows
+
+
 class Tobit:
     """Tobit regression with lower and/or upper censoring (Stata ``tobit``).
 
@@ -822,6 +870,7 @@ class Tobit:
         strict: bool = False,
         start_params: np.ndarray | None = None,
         constraints: Any = None,
+        eform: bool = False,
     ) -> StataResults:
         """Maximise the censored likelihood and return a Stata-style result."""
 
@@ -1094,6 +1143,14 @@ class Tobit:
         if response:
             results.response_name = str(response)
             results.e["depvar"] = str(response)
+        # `tobit ..., eform` EXPONENTIATES THE REGRESSION EQUATION ONLY.
+        # MEASURED on StataNow 19.5 (`tobit y x, ll(0) eform`): x -> 1.4253, _cons -> 3.955244,
+        # while `var(e.y)` stays .63628, and Stata prints
+        #   'Note: Estimates are transformed only in the first equation.'
+        # The scale parameter keeps its raw value and its raw interval, so this is the same
+        # per-row rule as `ologit ..., or` (round 135) rather than one transform over the table.
+        if eform:
+            _apply_tobit_eform(results)
         return results
 
     # -------------------------------------------------------------- internals

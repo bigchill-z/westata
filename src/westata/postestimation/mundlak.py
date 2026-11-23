@@ -133,6 +133,57 @@ def _joint_wald(result: Any, terms: Sequence[str]) -> tuple[float, float, float]
     return statistic, df, float(scipy_stats.chi2.sf(statistic, df))
 
 
+def _quasi_demeaned_fit(
+    frame: "pd.DataFrame",
+    response: str,
+    regressors: list[str],
+    labels: Any,
+    theta: float,
+) -> Any:
+    """Fit ``response`` on ``regressors`` after quasi-demeaning at a FIXED ``theta``.
+
+    Returns a :class:`westata.results.base.StataResults`, so ``_joint_wald`` reads it the same way it reads a real
+    estimator fit. The transform is Stata's: subtract ``theta`` times the group mean from every column INCLUDING the
+    constant, which becomes ``1 - theta``.
+
+    THE CONSTANT IS THE PART THAT IS EASY TO MISS. Dropping it made the two group-mean coefficients come out with the
+    wrong sign (-.1935832 / .1986002 against Stata's .1844528 / -.3313774) while the first two still matched, so a
+    check on the slopes alone would not have caught it.
+    """
+
+    from westata.results.base import StataResults
+
+    values = frame.copy()
+    transformed = {}
+    for name in [response, *regressors]:
+        column = pd.Series(np.asarray(values[name], dtype=float), index=values.index)
+        transformed[name] = (column - theta * column.groupby(labels).transform("mean")).to_numpy()
+    design = np.column_stack([transformed[name] for name in regressors])
+    design = np.column_stack([design, np.full(len(values), 1.0 - theta)])
+    names = list(regressors) + ["_cons"]
+    target = transformed[response]
+    coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
+    residual = target - design @ coefficients
+    dof = max(len(values) - design.shape[1], 1)
+    sigma2 = float(residual @ residual) / dof
+    covariance = sigma2 * np.linalg.inv(design.T @ design)
+    return StataResults(
+        params=coefficients,
+        param_names=names,
+        cov=covariance,
+        resid=residual,
+        fittedvalues=design @ coefficients,
+        nobs=len(values),
+        df_resid=float(dof),
+        df_model=float(design.shape[1] - 1),
+        dist="z",
+        model_name="xtreg_re_mundlak",
+        cov_type="nonrobust",
+        e={},
+        design_matrix=(design, names),
+    )
+
+
 def estat_mundlak(
     result: Any,
     *,
@@ -205,10 +256,24 @@ def estat_mundlak(
             raise ValueError(
                 "estat mundlak: the result records no response name; pass storer="
             )
-        formula = f"{response} ~ " + " + ".join(list(slopes) + terms)
-        refit = PanelRegressRE.from_formula(
-            formula, augmented, entity=entity, time=time
-        ).fit()
+        # STATA HOLDS THE ORIGINAL VARIANCE COMPONENTS FIXED. MEASURED on StataNow 19.5 (300 rows, 30 groups x
+        # 10 periods): the un-augmented `xtreg, re` stores rho = .17212784, and the AUGMENTED model reports the SAME
+        # rho -- while a full refit here moved it to .17054994 and shifted the Wald statistic from 1.61 to 1.5168.
+        #
+        # So the augmented equation is fitted by QUASI-DEMEANING AT THE ORIGINAL theta (1 - sigma_e/sqrt(T
+        # sigma_u^2 + sigma_e^2)), then plain OLS on the transformed data. Verified against all five of Stata's
+        # augmented numbers -- coefficients .451902 / -.2442596 / .1844528 / -.3313774 / .8910008, standard errors
+        # .0611279 / .0645283 / .3653393 / .2778907 / .1035656, and chi2 1.610763 against its printed 1.61.
+        theta = float((getattr(result, "e", None) or {}).get("theta", float("nan")))
+        if not np.isfinite(theta):
+            formula = f"{response} ~ " + " + ".join(list(slopes) + terms)
+            refit = PanelRegressRE.from_formula(
+                formula, augmented, entity=entity, time=time
+            ).fit()
+        else:
+            refit = _quasi_demeaned_fit(
+                augmented, response, list(slopes) + terms, labels, theta
+            )
     else:
         refit = storer(augmented)
 

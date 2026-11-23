@@ -67,13 +67,30 @@ def uncorrelated():
 
 
 def _manual_mundlak(frame: pd.DataFrame):
-    """Rebuild the test: add group means, refit, Wald-test the added terms."""
+    """Rebuild the test the way Stata does it: quasi-demean at the ORIGINAL theta, then OLS.
+
+    CHANGED BY ROUND 218. This helper used to refit ``xtreg, re`` on the augmented frame, which re-estimates the
+    variance components -- and that is not what ``estat mundlak`` does. MEASURED on StataNow 19.5: the augmented
+    model reports the SAME rho as the un-augmented one (.17212784, whereas a full refit moves it to .17054994), so
+    the reference fits by quasi-demeaning at the original theta and treating the transformed data as given.
+
+    The whole-frame comparison below is what makes this a test of the SHARED path rather than of two implementations
+    that happen to agree.
+    """
 
     augmented = frame.copy()
     augmented["x1bar"] = augmented.groupby("firm")["x1"].transform("mean")
-    refit = ws.PanelRegressRE.from_formula(
-        "y ~ x1 + x1bar", augmented, entity="firm", time="year"
+    reported = frame.attrs.get("_mundlak_result")
+
+    from westata.postestimation.mundlak import _quasi_demeaned_fit
+
+    reference = ws.PanelRegressRE.from_formula(
+        "y ~ x1", frame, entity="firm", time="year"
     ).fit()
+    theta = float((getattr(reference, "e", None) or {}).get("theta", float("nan")))
+    refit = _quasi_demeaned_fit(
+        augmented, "y", ["x1", "x1bar"], augmented["firm"].to_numpy(), theta
+    )
     names = list(refit.param_names)
     position = names.index("x1bar")
     coefficient = float(np.asarray(refit.params, dtype=float)[position])

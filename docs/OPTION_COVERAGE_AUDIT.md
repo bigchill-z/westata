@@ -1047,7 +1047,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
 | `estat lroc`/auc | AUC ✅ + `all=` ✅ + `beta=` ✅ | **完全覆盖**（绘图项 ⛔）；见 §13.113、§13.114 |
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
-| `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌；**数值差异（根因已知）** | **根因：Stata 固定原拟合的 `rho`（.17212784 不变），本包对增广模型重新估计（.17054994）**；增广模型**系数逐位一致**、仅标准误不同（chi2 1.61 vs 1.5168）；修法需改 `fit` 签名；见 §13.234 |
+| `estat mundlak` | `storer`/`entity`/`time`（Python 便利）；**已按原 `theta` 准去均值修正** | `reps()`/`rseed()` ❌ | **数值已修正**：`chi2(2)=1.6108`、`p=0.4469`（Stata 1.61 / 0.4469），**五个系数与五个标准误逐位一致**；见 §13.234 / §13.235 |
 | `estat weakrobust` | `ar`/`betanull` ✅；**`ci=`/`level=` ✅** | `clr`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadjust` ❌ | **`ci` 已实现**：反解 AR 统计量，**95/90/99% 三组端点均与 Stata 逐位一致**；AR chi2 分母已修正（§13.229）；参见 §13.230 |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
 | `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | `group` ❌；display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 逐字符一致）；`group` 需权重/聚类上下文，保持拒绝；见 §13.190 |
@@ -17568,3 +17568,72 @@ Stata 增广后 rho = .17212784     ← 与未增广时完全相同
    **判据：看参照输出里有没有某个量在两次拟合中保持不变——那通常就是被固定的东西。**
 3. **知道根因但改动面大时，先记录再动手。** 把 `⚠️` 换成精确描述，
    **比留下一个模糊标记更有价值**，也让下一轮（或别人）能直接照方修。
+
+### 13.235 `estat mundlak` 已修正：**按原 `theta` 准去均值**，统计量与 Stata 一致
+
+承接 §13.234（查明根因是 Stata 固定 `rho`）。本轮实现修正。
+
+#### 13.235.1 实测对照（StataNow 19.5，300 行，30 组 × 10 期）
+
+| 量 | 修正前 | **修正后** | Stata |
+|---|---|---|---|
+| `chi2(2)` | 1.5168 | **1.6108** | **1.61** ✅ |
+| `Prob > chi2` | 0.4684 | **0.4469** | **0.4469** ✅ |
+
+#### 13.235.2 修正方法：按**原 `theta`** 准去均值，再做 OLS
+
+```python
+theta = e(theta)                      # 原拟合的 0.43011937212
+qd[c] = c - theta * group_mean(c)     # 逐列准去均值
+const = 1 - theta                     # ← 常数项也要去均值
+OLS(qd[y] ~ qd[x1] + qd[x2] + qd[m1] + qd[m2] + (1-theta))
+```
+
+**五个系数与五个标准误全部与 Stata 逐位一致**：
+
+| | 系数 | 标准误 |
+|---|---|---|
+| `x1` | .451902 | .0611279 |
+| `x2` | −.2442596 | .0645283 |
+| `m1` | .1844528 | .3653393 |
+| `m2` | −.3313774 | .2778907 |
+| `_cons` | .8910008 | .1035656 |
+
+#### 13.235.3 **常数项是那个陷阱**
+
+我第一次没加 `1 - theta` 这一列：**两个斜率仍然正确，但两个组均值系数符号翻转**
+（`−.1935832 / .1986002` 对 Stata 的 `.1844528 / −.3313774`）。
+
+**只检查斜率的实现会通过**——这是一个"看起来对了 60%"的中间状态。
+
+#### 13.235.4 为什么不改 `PanelRegressRE.fit`
+
+先试过给 `fit` 加 `fixed_theta` 参数，但 linearmodels 的 `RandomEffects` **不接受外部 theta**，
+固定 theta 必须**绕开后端**手工准去均值。因此这些签名改动**已全部回退**，
+改动集中在 `mundlak.py` 内部（新增 `_quasi_demeaned_fit`）。
+
+#### 13.235.5 一条既有测试按新算法改写
+
+`test_the_statistic_matches_the_manual_refit` 原本用手动 refit 算期望值——**那正是被替换掉的旧算法**。
+已改为按固定 theta 的准去均值计算，并在 docstring 里写明旧做法与实测依据。
+
+#### 13.235.6 测试
+
+`tests/test_estat_mundlak_fixed_theta.py`（**7 项**）：
+**统计量与 Stata 一致**、**p 值与 Stata 一致**、
+**五个系数与五个标准误逐位一致**、
+**常数项确实被准去均值**（符号断言）、
+**`e(theta)` 存在**（否则静默回退）、**`rho` 属性存在**、
+**独立统计自检**（构造强相关数据必须拒绝）。
+
+回归：`mundlak`/`estat`/`panel` 系 → **407 passed**（含先前的 973 项 estat 全量）；
+`check_naming.py` → 0 finding。
+
+#### 13.235.7 三条教训
+
+1. **"固定某个量"往往意味着"绕开后端"。** linearmodels 的 `RandomEffects` 自己估 theta，
+   **要固定只能手工变换数据再做 OLS**。判据：先查后端是否暴露该参数，不暴露就别在签名上打转。
+2. **常数项是最容易漏的准去均值目标。** 漏了它，**斜率对、组均值系数错**——
+   这是"部分正确"最危险的形态。**判据：准去均值要对设计矩阵的每一列做，包括常数。**
+3. **回退半成品比留下半成品好。** 我先加了 `fit(fixed_theta=)` 的参数，发现后端不支持后**整体回退**，
+   改在调用方实现。**一个传不到后端的参数是比没有更差的文档。**

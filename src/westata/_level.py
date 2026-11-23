@@ -70,6 +70,18 @@ def normalize_level(level: Any) -> float | None:
         raise ValueError(
             f"level must be a fraction in (0, 1) or a percentage in (1, 100); got {level!r}"
         )
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: `regress y x, level(10)` and
+    # `level(99.99)` are accepted, while `level(9.99)`, `level(100)`, `level(1.5)` and `level(150)` all return
+    # r(198) "level() must be between 10 and 99.99 inclusive".
+    #
+    # The earlier check only required 0 < fraction < 1, so `level=1.5` was read as a 1.5 PERCENT interval and
+    # silently produced a near-zero-width one -- a value Stata rejects outright. Applying Stata's own range is
+    # what makes an absurd request an error rather than a plausible-looking table.
+    if not 0.10 <= fraction <= 0.9999:
+        raise ValueError(
+            f"level must lie between 10 and 99.99 (Stata's own range); got {level!r} "
+            f"({fraction * 100:g}%)"
+        )
     return fraction
 
 

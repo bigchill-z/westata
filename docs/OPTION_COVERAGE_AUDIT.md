@@ -314,7 +314,7 @@
 | `offset()/constraints()` | 无 | ❌ | | |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
 | 显示/权重 | 权重 ✅ | ❌/⛔ | | 显示类仍缺 |
-| `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
+| `level`/`eform`/显示/权重 | **`fit(level=, eform=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 与 `eform` 均已实现**：`level` 95/90 宽度比 **1.1916**（z）；**此前 `❌/⛔/❌` 是误标**；见 §13.200 |
 
 ### 5.11 `IntervalRegress` → `intreg`
 
@@ -325,7 +325,7 @@
 | `offset()/constraints()` | 无 | ❌ | | |
 | `vce(robust/oim)` | `cov_type=` | ✅ | limited.py `IntervalRegress.fit` | **已实现**：`robust` se 0.04863372/0.05069482/0.03641312 对 Stata 逐位；见 §13.163 |
 | `eform` | `fit(eform=)` | ✅ | limited.py `_apply_limited_eform` | **已实现**：`x`、`Intercept` 取 `exp`，`/lnsigma` 不变换且区间保留原值；见 §13.167 |
-| `eform`/显示/权重 | 无 | ❌/⛔ | | 纯显示与权重 |
+| `eform`/显示/权重 | **`fit(eform=)`** / 显示⛔ | ✅/⛔ | limited.py `_apply_limited_eform` | **`eform` 已实现**（见 §13.172）；见 §13.200 |
 
 ### 5.12 `Heckman` → `heckman`
 
@@ -339,7 +339,7 @@
 | `first` / `lrmodel` | 无 | ❌ | | |
 | `nshazard()/mills()` | `predict(kind=...)` 可算量，不能生成变量 | ⚠️ | limited.py:1807-1809 | |
 | `rhosigma/rhotrunc/rholimited/rhoforce` | 无 | ❌ | | two-step 语法 |
-| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+| `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；此前 `❌/⛔/❌` 是误标；见 §13.200 |
 
 ### 5.13 `EndogenousTreatmentRegress` → `etregress`
 
@@ -352,7 +352,7 @@
 | `constraints()` | `fit(method="ml", constraints=[...])` | ✅ | limited.py（零空间重估，ML only） | 见 §13.60 |
 | `vce(非默认)` | 无 | ❌ | limited.py:2204-2206,2408-2410 | |
 | `first`/`hazard()`/`lrmodel` | 无 | ❌ | | |
-| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+| `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；见 §13.200 |
 
 ### 5.14 `Frontier` → `frontier`
 
@@ -366,7 +366,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.59 |
 | `vce(robust/cluster/opg/bootstrap/jackknife)` | 无 | ❌ | nonlinear.py:1426-1430 | |
-| `level`/显示/权重 | 无 | ❌/⛔/❌ | | |
+| `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | nonlinear.py | **`level` 已实现**：95/90 宽度比 **1.1916**；见 §13.200 |
 
 ### 5.15 `Nl` → `nl`
 
@@ -413,7 +413,7 @@
 | `quantile(#)`（bsqreg） | `quantile=` | ✅ | quantile_boot.py:360,378 | |
 | `quantiles(# # ...)`（sqreg） | `quantiles=`（默认 .25/.5/.75） | ✅ | quantile_boot.py:63,93 | |
 | `reps(#)` | `reps=`（默认 200） | ✅ | quantile_boot.py:123,403 | |
-| `level`/显示 | 无 | ❌/⛔ | | |
+| `level`/显示 | **`fit(level=)`** / 显示⛔ | ✅/⛔ | quantile.py | **`level` 已实现**；见 §13.200 |
 | `nodots`（sqreg） | 无 | ⛔ | | 纯显示 |
 | `seed=`（westata 扩展） | `seed=` | ➕ | quantile_boot.py:404 | 非 Stata 选项 |
 
@@ -625,7 +625,7 @@
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
 | `arma0()`/`condobs()` | 无 | ❌ | | |
 | `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**`None` 默认 `opg`** | ✅ | tseries.py `_COV_TYPES` | **三种逐位吻合**；**`None` 修复**：此前 `GARCH(s).fit()` 会报错（`str(None)`→`"none"` 查表落空），现与 `"opg"` 位全等；见 §13.185 |
-| `level()`/`detail`/display 等 | 无 | ❌/⛔ | | 纯显示为主 |
+| `level()`/`detail`/display 等 | **`fit(level=)`** / 其余⛔ | ✅/⛔ | tseries.py | **`level` 已实现**：区间宽度随水平单调变化；见 §13.200 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:4371 | |
 
 ### 7.3 `VAR` → `var`（`v/var.sthlp`）
@@ -15090,3 +15090,75 @@ Stata 的 G2SLS 第一阶段把**面板结构**代入 VCE，而共享渲染器�
    **判据：断言"两者必须显著不同" + "各自与参照一致"，两条都要。**
 3. **`None`/`False` 的等价性要单独断言。** `demean=None` 表示"用默认"，而默认就是非 demean——
    **若实现把 `None` 当作"未指定所以随便"，可能静默选 True。**
+
+### 13.200 `level` 的边界：Stata 要求 **[10, 99.99]**，本包此前接受 `level=1.5`
+
+承接 §13.199（`demean` 的混合标记）。本轮把**混合标记行里的 `level` 部分**批量核实了一遍，
+结果分两半：**七行误标为 `❌`**，以及**一个真实的边界缺陷**。
+
+#### 13.200.1 七行误标：`level` 与 `eform` 本来就已实现
+
+| 章节 | 原标记 | 实测 |
+|---|---|---|
+| §5.10 `truncreg` | `❌/⛔/❌` | `level` ✅ `eform` ✅ |
+| §5.11 `intreg` | `❌/⛔` | `eform` ✅ |
+| §5.12 `heckman` | `❌/⛔/❌` | `level` ✅ |
+| §5.13 `etregress` | `❌/⛔/❌` | `level` ✅ |
+| §5.14 `frontier` | `❌/⛔/❌` | `level` ✅ |
+| §5.18 `bsqreg` | `❌/⛔` | `level` ✅ |
+| §7.2 `GARCH` | `❌/⛔` | `level` ✅ |
+
+**`level` 确实改变区间**（不只是被接受），用 95%/90% 宽度比验证：
+
+| 估计器 | 宽度比 |
+|---|---|
+| `Tobit` | **1.1933**（t 分布，随自由度略宽）|
+| `TruncatedRegress` / `Frontier` / `MultinomialLogit` / `Poisson` | **1.1916** |
+
+1.1916 = z(0.975)/z(0.95) = 1.959964/1.644854。**两种比值都是正确响应**，不是容差问题。
+
+#### 13.200.2 **一个真实缺陷**：`level` 的合法范围
+
+实测 Stata（StataNow 19.5）：
+
+| 值 | Stata |
+|---|---|
+| `level(10)` | 接受 |
+| `level(99.99)` | 接受 |
+| `level(9.99)` | **r(198) level() must be between 10 and 99.99 inclusive** |
+| `level(100)` / `level(150)` / `level(1.5)` | **同上，拒绝** |
+
+而本包 `normalize_level` 此前只检查 `0 < fraction < 1`，于是：
+
+```
+level=1.5  ->  被当作 1.5%  ->  产出近乎零宽的区间  ->  静默通过
+```
+
+**这是一个合法但荒谬的请求变成了一个看起来正常的表格。**
+
+#### 13.200.3 两处修复
+
+**① 加上 Stata 的范围检查**（`_level.py`）：`0.10 <= fraction <= 0.9999`。
+
+**② 补一条被绕过的校验路径**（`discrete.py`）：`_DiscreteBase.fit` **自己声明了 `level`**，
+所以 `add_level_option` 的"签名已有 `level` 就跳过包装"守卫会让它**完全不被校验**——
+`level` 被直接塞进 `StataResults`。现在改为先过 `normalize_level`。
+
+**这一条是隐蔽的**：装饰器正常工作，只是**因为目标已声明该参数而主动跳过**。
+
+#### 13.200.4 测试
+
+`tests/test_level_across_families_flat.py`（**8 项**）：
+五个族的**宽度比**（1.1916 / 1.1933）、
+**`level=0.95` ≡ 默认**（位全等）、**`level` 不改变估计值与协方差**、**非法值被拒**。
+
+回归：`level` 系 → **120 passed**；`check_naming.py` → 0 finding。
+
+#### 13.200.5 三条教训
+
+1. **混合标记行里的每个选项都要单独核实。** 七行里 `level`/`eform` 全是误标 `❌`，
+   但同一批探查也挖出一个**真缺陷**。**混合标记既掩盖了"已完成"，也可能掩盖"有 bug"。**
+2. **"被接受"要用"是否改变输出"来验证。** 宽度比是这里的正确判据——
+   接受但忽略会给出 1.0，正确实现给出 1.1916。
+3. **装饰器的"已实现就跳过"守卫会漏掉校验。** `add_level_option` 看到签名有 `level` 就不包装，
+   于是那个类**完全绕过 `normalize_level`**。**守卫的条件与它保护的职责不一致时，就会出现这种空洞。**

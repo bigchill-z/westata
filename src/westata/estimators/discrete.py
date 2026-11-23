@@ -1474,11 +1474,19 @@ class _DiscreteBase:
         if response:
             e["depvar"] = str(response)
 
+        # VALIDATE `level` THROUGH THE SHARED NORMALISER. This path declares `level` itself, so
+        # `_level.add_level_option` deliberately skips wrapping it (its own guard returns the class untouched
+        # when the signature already takes `level`). Without this call the value went straight into StataResults,
+        # and `level=1.5` was accepted as a 1.5% interval -- a near-zero-width one that Stata rejects with
+        # r(198) "level() must be between 10 and 99.99 inclusive". MEASURED on StataNow 19.5.
+        from westata._level import normalize_level as _normalize_level
+
+        _level_fraction = _normalize_level(level)
         results = StataResults(
             params=params,
             param_names=names,
             cov=cov,
-            level=level,
+            level=_level_fraction,
             resid=np.asarray(result.resid_response, dtype=float).reshape(-1),
             fittedvalues=np.asarray(result.predict(), dtype=float).reshape(-1),
             nobs=nobs,

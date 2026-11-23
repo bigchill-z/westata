@@ -94,6 +94,20 @@ class LRTestResults:
     #: Empty by default so positional construction keeps working.
     restricted_name: str = ""
     unrestricted_name: str = ""
+    #: ``df(#)`` overrides the reported degrees of freedom WITHOUT changing the statistic. MEASURED on StataNow 19.5
+    #: (`lrtest big, df(5)`): the same ``LR chi2 = 19.71`` is printed, with ``chi2(5)`` and the p-value recomputed
+    #: (0.0014 instead of 0.0000). The option exists for models whose df cannot be read off the coefficient counts.
+    df_override: float | None = None
+    #: ``stats`` appends an ``estat ic`` block comparing the two models. MEASURED: two rows (the restricted one as
+    #: "." and the unrestricted one by name), with N, ll(null), ll(model), df, AIC and BIC.
+    show_stats: bool = False
+    #: The parameter counts and log-likelihoods the ``stats`` block needs, captured at test time because the
+    #: models themselves are not retained.
+    k_unrestricted: float = float("nan")
+    k_restricted: float = float("nan")
+    ll_null_unrestricted: float = float("nan")
+    #: Observations behind both fits, for the ``stats`` block's ``N`` column.
+    nobs: float = float("nan")
 
     def __str__(self) -> str:
         """Reproduce ``lrtest`` exactly::
@@ -110,14 +124,72 @@ class LRTestResults:
 
         restricted = str(self.restricted_name or ".")
         unrestricted = str(self.unrestricted_name or ".")
-        return chr(10).join(
-            [
-                "Likelihood-ratio test",
-                f"Assumption: {restricted} nested within {unrestricted}",
-                f"LR chi2({self.df:g}) = {self.statistic:.2f}",
-                f"Prob > chi2 = {self.pvalue:.4f}",
-            ]
+        lines = [
+            "Likelihood-ratio test",
+            f"Assumption: {restricted} nested within {unrestricted}",
+            f"LR chi2({self.df:g}) = {self.statistic:.2f}",
+            f"Prob > chi2 = {self.pvalue:.4f}",
+        ]
+        if self.show_stats:
+            lines.extend(self._stats_block(restricted, unrestricted))
+        return chr(10).join(lines)
+
+    def _stats_block(self, restricted: str, unrestricted: str) -> list[str]:
+        """The ``stats`` block: an ``estat ic`` table for both models.
+
+        MEASURED on StataNow 19.5 (``lrtest big, stats``)::
+
+            Akaike's information criterion and Bayesian information criterion
+
+            -----------------------------------------------------------------------------
+                   Model |          N   ll(null)  ll(model)      df        AIC        BIC
+            -------------+---------------------------------------------------------------
+                       . |        300  -474.4381  -433.2814       2   870.5628   877.9704
+                     big |        300  -474.4381  -423.4284       3   852.8568   863.9682
+            -----------------------------------------------------------------------------
+            Note: BIC uses N = number of observations. See [R] IC note.
+
+        The restricted model is labelled ``.`` (Stata's name for the active estimate) and the unrestricted one by
+        its stored name; the ``ll(null)`` cell is the same on both rows because both were fit against the same
+        constant-only model.
+        """
+
+        title = "Akaike's information criterion and Bayesian information criterion"
+        header = (
+            f"{'Model':>12} |{'N':>11}{'ll(null)':>11}{'ll(model)':>11}"
+            f"{'df':>8}{'AIC':>11}{'BIC':>11}"
         )
+        rule = "-" * 77
+        split = "-" * 13 + "+" + "-" * 63
+
+        def _sig(value: float, width: int) -> str:
+            if not np.isfinite(value):
+                return ".".rjust(width)
+            return f"{float(value):.7g}".rjust(width)
+
+        rows = []
+        for name, loglike, k in (
+            (restricted, float(self.ll_restricted), float(self.k_restricted)),
+            (unrestricted, float(self.ll_unrestricted), float(self.k_unrestricted)),
+        ):
+            aic = -2.0 * loglike + 2.0 * k
+            bic = -2.0 * loglike + float(np.log(self.nobs)) * k if self.nobs else float("nan")
+            rows.append(
+                f"{name[:12]:>12} |{self.nobs:>11,.0f}"
+                f"{_sig(self.ll_null_unrestricted, 11)}{_sig(loglike, 11)}"
+                f"{k:>8.0f}{_sig(aic, 11)}{_sig(bic, 11)}"
+            )
+        return [
+            "",
+            title,
+            "",
+            rule,
+            header,
+            split,
+            *rows,
+            rule,
+            "Note: BIC uses N = number of observations. See [R] IC note.",
+        ]
 
     def to_dict(self) -> dict[str, float]:
         """Flatten to the ``r()`` names ``lrtest.sthlp:216-218`` returns.
@@ -399,7 +471,35 @@ def _loglike(result: Any, *, role: str) -> float:
     return value
 
 
-def lrtest(unrestricted: Any, restricted: Any) -> LRTestResults:
+def _parameter_count(result: Any) -> int:
+    """The number of estimated parameters, which is ``df(model)`` in Stata's ``estat ic`` block."""
+
+    names = getattr(result, "param_names", None)
+    if names is not None:
+        return len(list(names))
+    e = getattr(result, "e", None) or {}
+    if "rank" in e:
+        return int(e["rank"])
+    return 0
+
+
+def _null_loglikelihood(result: Any) -> float:
+    """``e(ll_0)``: the log-likelihood of the constant-only model, absent for some estimators."""
+
+    e = getattr(result, "e", None) or {}
+    try:
+        return float(e["ll_0"])
+    except (KeyError, TypeError, ValueError):
+        return float("nan")
+
+
+def lrtest(
+    unrestricted: Any,
+    restricted: Any,
+    *,
+    df: float | None = None,
+    show_stats: bool = False,
+) -> LRTestResults:
     """Likelihood-ratio test that ``restricted`` is adequate (``[R] lrtest``).
 
     Parameters
@@ -507,22 +607,40 @@ def lrtest(unrestricted: Any, restricted: Any) -> LRTestResults:
         )
 
     statistic = 2.0 * (ll_unrestricted - ll_restricted)
-    df = float(k_unrestricted - k_restricted)
+    base_df = float(k_unrestricted - k_restricted)
     # df > 0 here: equal counts raised above and fewer parameters was swapped.
-    pvalue = float(stats.chi2.sf(statistic, df))
-
+    # df > 0 here: equal counts raised above and fewer parameters was swapped.
+    pvalue = float(stats.chi2.sf(statistic, base_df))
     # Stata's "Assumption: <restricted> nested within <unrestricted>" line names the two
     # models. Stata uses the name given to ``estimates store`` (or "." for the active
     # estimate); westata has no store mechanism, so the estimator name is the closest
     # equivalent and at least identifies which fit each side is.
+    # `df(#)` OVERRIDES THE PRINTED DEGREES OF FREEDOM WITHOUT TOUCHING THE STATISTIC. MEASURED on StataNow 19.5
+    # (`lrtest big, df(5)`): LR chi2 stays 19.71 while the header becomes chi2(5) and the p-value is recomputed
+    # (0.0000 -> 0.0014). It exists for models whose df cannot be read off the coefficient counts.
+    reported_df = float(df) if df is not None else float(base_df)
+    reported_p = (
+        float(stats.chi2.sf(statistic, reported_df))
+        if df is not None
+        else pvalue
+    )
     return LRTestResults(
         statistic=float(statistic),
-        df=df,
-        pvalue=pvalue,
+        df=reported_df,
+        pvalue=reported_p,
         ll_unrestricted=float(ll_unrestricted),
         ll_restricted=float(ll_restricted),
         restricted_name=str(getattr(restricted, "model_name", "") or ""),
         unrestricted_name=str(getattr(unrestricted, "model_name", "") or ""),
+        df_override=None if df is None else float(df),
+        show_stats=bool(show_stats),
+        k_unrestricted=float(_parameter_count(unrestricted)),
+        k_restricted=float(_parameter_count(restricted)),
+        ll_null_unrestricted=float(_null_loglikelihood(unrestricted)),
+        nobs=float(
+            getattr(unrestricted, "nobs", 0)
+            or len(np.asarray(getattr(unrestricted, "resid", []), dtype=float).reshape(-1))
+        ),
     )
 
 

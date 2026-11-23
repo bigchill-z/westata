@@ -1415,12 +1415,22 @@ class StataResults:
 
         return lincom_as_stata(self, expression, level=level, eform=eform)
 
-    def lrtest(self, restricted: Any) -> Any:
-        """Likelihood-ratio test against a nested model (Stata `lrtest`)."""
+    def lrtest(
+        self,
+        restricted: Any,
+        *,
+        df: float | None = None,
+        stats: bool = False,
+    ) -> Any:
+        """Likelihood-ratio test against a nested model (Stata `lrtest`).
+
+        ``df=`` is Stata's ``df(#)``: it overrides the PRINTED degrees of freedom and the p-value without touching
+        the statistic. ``stats=True`` is Stata's ``stats``, which appends an ``estat ic`` table for both models.
+        """
 
         from westata.postestimation.modeltests import lrtest
 
-        return lrtest(self, restricted)
+        return lrtest(self, restricted, df=df, show_stats=stats)
 
     def hausman(
         self,

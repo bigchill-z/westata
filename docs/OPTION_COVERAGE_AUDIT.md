@@ -985,7 +985,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
-| `nose` / `noatlegend` / **`noweights`** / `noesample` / ... | **`margins(..., nose=, noatlegend=, noweights=)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **已实现 `nose`、`noatlegend`、`noweights`**；**`noweights` 揭示默认值本来就是 `noweights`**（本包报行数而非 `e(N)`）；**`noesample` 明确拒绝**；见 §13.220-§13.223 |
+| `nose` / `noatlegend` / **`noweights`** / `noesample` / `chainrule`/`nochainrule`/`estimtolerance()`/`noestimcheck` | 已实现三项 / 其余拒绝 | ✅/⛔ | margins.py | **`nose`、`noatlegend`、`noweights` 已实现**；**`noesample` 与 4 个导数/可估性选项均明确拒绝**（本包无对应机制；参照实现在官方估计器后也懲性）；见 §13.220-§13.224 |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
@@ -16783,3 +16783,84 @@ regress y x [iw=w]   e(N) = 368   （同样是权重和）
    **而报告用的 N 是 `e(N)`**。**同一个概念有两个字段时，要查清每个字段的用途。**
 3. **凭记忆断言"另一个命令是这样"是危险的。** 我把 `iweight` 的行为从一个 ML 命令外推到了 `regress`，
    **一次实测就否定了它**。**判据：写测试前跑一次被测命令，而不是引用相似命令的行为。**
+
+### 13.224 `margins ..., chainrule / nochainrule / estimtolerance() / noestimcheck`：**明确拒绝**，本包没有对应机制
+
+§9.1 把 4 个选项记在缺失列表里。核实后：**它们既不是显示选项，也无法在本包实现**——
+它们选择的是本包**不存在的一种机制**。
+
+#### 13.224.1 帮助文件定义
+
+`margins.sthlp:557-568`（`chainrule`/`nochainrule`）：
+
+> "...specify whether `margins` uses the chain rule when numerically computing derivatives.
+> **You need not specify these options when using `margins` after any official Stata estimator;
+> `margins` will choose the appropriate method automatically.**"
+>
+> "Specify `nochainrule` after estimation by a **community-contributed** command."
+
+`margins.sthlp:522-541`（`estimtolerance`/`noestimcheck`）：估计性检查的容差与开关。
+
+#### 13.224.2 实测：在官方估计器后它本来就不改变任何东西
+
+```
+logit yb x1
+margins, dydx(x1)                AME .2003911  se .0287913
+margins, dydx(x1) nochainrule     AME .2003911  se .0287913   <- 完全相同
+```
+
+**即使参照实现，在调用方会遇到的场景里这两个选项也是惰性的。**
+
+#### 13.224.3 本包为什么没有对应机制
+
+本包的 delta 法梯度是**解析的**（logit/probit/poisson 等闭式）或**对整统计量做 Richardson 外推的中心差分**。
+**不存在"两段求导"可供链式法则选择**，也**不做估计性检查**。
+
+#### 13.224.4 处置：拒绝而非忽略
+
+```python
+for _name, _given in (("chainrule", chainrule), ("nochainrule", nochainrule),
+                      ("estimtolerance", estimtolerance), ("noestimcheck", noestimcheck)):
+    if _given is not None and _given is not False:
+        raise UnsupportedError(f"margins: {_name} does not apply here. ...")
+```
+
+**静默接受是最坏的结果**：一个为了"稳妥"而写 `nochainrule` 的调用方，
+**得不到任何"这个请求没有效果"的信号**。
+
+`None` 与 `False` 视为"未请求"——**否则转发可选关键字的调用方会被误拒**。
+
+#### 13.224.5 一个我自己的比较错误
+
+我一度以为本包 AME 与 Stata 相差 5 倍（`.2004` 对 `.9843`）。**实际是我拿 `cap.b` 的第一项（系数）
+去比边际效应**。
+
+实测确认：
+
+| | 值 |
+|---|---|
+| 系数 `b(x1)` | .9842603 |
+| **边际效应 `dy/dx`** | **.2003911** |
+| **本包** | **.2003911** ✅ |
+
+**把系数当边际效应比较，会得出"实现错了"的错误结论。**
+
+#### 13.224.6 测试
+
+`tests/test_margins_chainrule_refused.py`（**10 项**）：
+四个选项分别被拒（参数化，4 项）、
+**消息点出缺失的机制**、**`estimtolerance` 的消息提到估计性**、
+**默认路径与 Stata 一致**（`.2003911 / .0287913`）、
+**`None` 视为未请求**、**`False` 视为未请求**、
+**与可用标志（`nose`/`noatlegend`）组合正常**。
+
+回归：`margins` 系 → **263 passed**；`check_naming.py` → 0 finding。
+
+#### 13.224.7 三条教训
+
+1. **"接受但忽略"比"拒绝"更危险，当理由不透明时。** 调用方写 `nochainrule` 是**为了安全**，
+   而它什么也不做——**恰恰在最需要它起作用时失效**。
+2. **`None` 与 `False` 必须视为"未请求"。** 否则转发 `**kwargs` 的调用方会被误拒。
+   **新增必拒参数时要同时定义"什么算请求"。**
+3. **系数与边际效应是两个量。** 我用 `cap.b[0]`（系数 .9843）比 AME（.2004），
+   得出"差 5 倍"的错误结论。**判据：比较前先确认两边都是同一个量。**

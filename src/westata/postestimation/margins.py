@@ -925,6 +925,10 @@ def margins(
     noesample: bool = False,
     noatlegend: bool = False,
     noweights: bool = False,
+    chainrule: bool | None = None,
+    nochainrule: bool | None = None,
+    estimtolerance: float | None = None,
+    noestimcheck: bool | None = None,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
 
@@ -970,6 +974,31 @@ def margins(
     # N changes. Reproducing it needs the estimate to retain the rows it dropped, and this package stores only
     # the estimation sample (`model_data` holds 180 rows, not 200). Accepting the flag and reporting 180 would
     # be the worst outcome -- a number that looks like the right table.
+    # THE DERIVATIVE-METHOD AND ESTIMABILITY OPTIONS DO NOT APPLY HERE, and are refused rather than ignored.
+    # `margins.sthlp:557-568` describes `chainrule`/`nochainrule` as choosing whether numerical derivatives use the
+    # chain rule, and says they are unnecessary "after any official Stata estimator; margins will choose the
+    # appropriate method automatically". This package's gradient is either analytic or a Richardson-extrapolated
+    # central difference of the whole statistic, so there is no two-stage derivative for a chain rule to join.
+    #
+    # `estimtolerance(#)`/`noestimcheck` (sthlp:522-541) set the tolerance for ESTIMABILITY checks -- whether a
+    # requested linear combination is estimable given the model's constraints. This package performs no such check.
+    #
+    # Accepting either would be a silent no-op: a caller who writes `nochainrule` to be safe with a
+    # community-contributed estimator would get no indication that the request had no effect.
+    for _name, _given in (
+        ("chainrule", chainrule),
+        ("nochainrule", nochainrule),
+        ("estimtolerance", estimtolerance),
+        ("noestimcheck", noestimcheck),
+    ):
+        if _given is not None and _given is not False:
+            raise UnsupportedError(
+                f"margins: {_name} does not apply here. Stata needs it only for community-contributed "
+                "estimators; this package computes the delta-method gradient analytically (or by "
+                "Richardson-extrapolated differencing of the whole statistic), so there is no chain rule "
+                "to select and no estimability check to tolerance."
+            )
+
     if noesample:
         raise UnsupportedError(
             "margins: noesample is not available. It reports margins over the WHOLE dataset while keeping "

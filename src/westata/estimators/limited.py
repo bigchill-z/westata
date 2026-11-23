@@ -1020,6 +1020,12 @@ class _MLLimitedBase(_DiscreteBase):
                 )
             return self._fit_pweight(maxiter, tol)
 
+        # STATA'S SPELLING FOR THE DEFAULT of a likelihood command. MEASURED on StataNow 19.5 (300 rows):
+        # `truncreg y x, ll(0) vce(oim)` gives se 0.0730745 / 0.09612941, identical to the bare command, while
+        # `vce(ols)` is r(198) "vcetype ols not allowed" -- so `oim` is the right word for this family.
+        # `hessian` is the observed information, which is what `nonrobust` computes here.
+        if requested.lower() == "oim":
+            requested = "nonrobust"
         if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster", "opg"):
             raise ValueError(
                 f"{self._stata_command}: cov_type must be 'nonrobust', 'robust', 'cluster' or "

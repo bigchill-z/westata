@@ -115,13 +115,24 @@ def test_the_canonical_cov_map_resolves_oim() -> None:
     assert "oim" not in discrete._SUPPORTED_COV  # it is an ALIAS, not a canonical value
 
 
-def test_tobit_is_unaffected_and_still_refuses_ols() -> None:
-    """SCOPE GUARD. Tobit validates its own cov_type in limited.py, so the ML alias cannot reach it."""
+def test_tobit_also_accepts_oim() -> None:
+    """UPDATED BY ROUND 167. This test used to assert that tobit REFUSED `oim`, on the reasoning that it
+    validates its own cov_type in `limited.py` and so the discrete-table alias could not reach it.
+
+    That reasoning was about the MECHANISM and it was right -- but the conclusion was wrong: Stata's `tobit`
+    accepts `vce(oim)` too (measured: identical b and bse to the bare command), so tobit refusing it was a second
+    defect rather than a correct scope boundary. Round 167 added the alias in `tobit.py`.
+
+    What tobit still refuses is `vce(ols)`, which Stata also refuses -- asserted below.
+    """
 
     frame = _binary_frame()
     frame["y"] = np.abs(frame["y"])
+    result = ws.Tobit.from_formula("y ~ x1 + x2", frame).fit(cov_type="oim")
+    assert np.all(np.isfinite(np.asarray(result.params, dtype=float)))
+
     with pytest.raises(ValueError, match="tobit"):
-        ws.Tobit.from_formula("y ~ x1 + x2", frame).fit(cov_type="oim")
+        ws.Tobit.from_formula("y ~ x1 + x2", frame).fit(cov_type="ols")
 
 
 def test_an_unknown_spelling_is_still_refused() -> None:

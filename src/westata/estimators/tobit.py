@@ -879,6 +879,15 @@ class Tobit:
         """Maximise the censored likelihood and return a Stata-style result."""
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+        # STATA'S SPELLING FOR THE DEFAULT: `tobit y x, vce(oim)` and the bare `tobit y x` return identical b
+        # and bse. MEASURED on StataNow 19.5 (300 rows): both give se 0.04462819 / 0.04567086. `oim` is the
+        # observed-information matrix, which is what `nonrobust` computes here, so this is an alias.
+        #
+        # `vce(ols)` IS STILL REFUSED, and Stata refuses it too -- r(198) "vcetype ols not allowed". tobit is a
+        # likelihood command, so its default VCE is named `oim`, not the least-squares `ols`. Both directions are
+        # pinned in tests/test_tobit_vce_oim.py.
+        if requested.lower() == "oim":
+            requested = "nonrobust"
         if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster"):
             raise ValueError(
                 "tobit: cov_type must be 'nonrobust', 'robust' or 'cluster'; got "

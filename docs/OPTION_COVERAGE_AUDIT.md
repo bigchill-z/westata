@@ -297,7 +297,7 @@
 | `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | tobit.py:105-106,144-145 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
-| `vce(robust/cluster)` | `cov_type="robust"`/`"cluster"` | ✅ | tobit.py `_weighted_vce` | `opg`/`bootstrap`/`jackknife` 仍拒绝 |
+| `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"`/`"robust"`/`"cluster"` | ✅ | tobit.py `fit` | **`oim` 别名已补**（与默认位全等，se 0.04462819/0.04567086）；**`vce(ols)` 仍拒绝**（Stata 同）；`e(vce)="oim"` 而 `cov_type="nonrobust"`；见 §13.184 |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | tobit.py `_apply_tobit_eform` | **两者均已实现**：eform `x` 1.42530046、`_cons` 3.95524395，`var(e.y)` **不变换**；见 §13.166 |
 | 显示类 | 无 | ⛔ | | 纯排版 |
 | `maximize` | `maxiter`/`tol`/`strict`/`start_params` | ⚠️ | | start_params≈from() |
@@ -309,6 +309,7 @@
 |---|---|---|---|---|
 | `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | limited.py:705-706,766-767 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
+| `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"` | ✅ | limited.py `_MLLimitedBase.fit` | **`oim` 别名已补**（se 0.0730745/0.09612941）；**`vce(ols)` 仍拒绝**；见 §13.184 |
 | `lrmodel` | 无 | ❌ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
@@ -13940,3 +13941,86 @@ Stata 侧同样全部接受（`poisson y x1, vce(oim)` 与 `nbreg y x1, vce(oim)
    混在一起会让 `oim` 出现在错误消息的"支持列表"里，暗示它是一个独立的估计器。
 3. **同一类容差错误已出现三次，应当固化成写测试时的默认动作。**
    `rtol` 的起点应是 `1e-6`，只有在**参照取到更高精度**时才收紧。
+
+### 13.184 `vce(oim)` 在删失/截断族：`tobit` 与 `truncreg`，**两个文件两处校验**
+
+承接 §13.183（离散 ML 族的 `vce(oim)`）。本轮系统扫描**所有**估计器对 Stata 默认拼写的接受情况，
+发现删失/截断族同样缺失。
+
+#### 13.184.1 扫描结果（10 个估计器）
+
+| 估计器 | 默认拼写 | 修复前 |
+|---|---|---|
+| `Regress` | `ols` | ✅（§13.182 已修）|
+| `Logit`/`Probit`/`Poisson`/`NegativeBinomial`/`OrderedLogit` | `oim` | ✅（§13.183 已修）|
+| **`Tobit`** | **`oim`** | **❌ 拒绝** |
+| **`TruncatedRegress`** | **`oim`** | **❌ 拒绝** |
+
+#### 13.184.2 实测（StataNow 19.5，300 行）
+
+| 命令 | 结果 |
+|---|---|
+| `tobit y x` | se 0.04462819 0.04567086 |
+| **`tobit y x, vce(oim)`** | **完全相同** |
+| `tobit y x, vce(ols)` | **r(198) vcetype ols not allowed** |
+| **`truncreg y x, ll(0) vce(oim)`** | **与裸命令相同**（0.0730745 / 0.09612941）|
+| `truncreg y x, ll(0) vce(ols)` | **r(198)** |
+
+#### 13.184.3 修复需要改**两个文件**
+
+`Tobit` 是**独立类**，在校验 `tobit.py`；`TruncatedRegress`/`IntervalRegress` 继承
+`_MLLimitedBase`，校验在 `limited.py`。**同一缺陷，两处代码。**
+
+我第一次只改了 `limited.py`，`tobit` 仍然报错——`TypeError` 追踪才指出 `tobit.py:883`。
+
+#### 13.184.4 回显：`e(vce)` 说 `oim`，`cov_type` 说 `nonrobust`
+
+| 字段 | 值 |
+|---|---|
+| `result.e["vce"]` | **`oim`**（Stata 存的就是这个）|
+| `result.cov_type` | **`nonrobust`**（规范值）|
+
+**两者都断言**——这是 §13.183 那条"能接受 ≠ 是规范值"的延续。
+
+#### 13.184.5 上一轮的一条测试被本轮推翻（并已更新）
+
+`test_tobit_is_unaffected_and_still_refuses_ols` 断言 `tobit` **拒绝** `oim`，
+理由是"`tobit` 走自己的校验，离散表的别名到不了它"。
+
+**机制判断是对的，结论是错的**：Stata 的 `tobit` 接受 `vce(oim)`，
+所以那不是正确的作用域边界，而是**第二个缺陷**。
+
+已改写为 `test_tobit_also_accepts_oim`，并保留 `vce(ols)` 仍被拒绝的断言。
+
+#### 13.184.6 测试中踩的两个坑（都是"按名字取参数行"）
+
+对比 Stata 的标准误时，删失模型**多一个尺度参数行**，初版处理方式是"排序后取前 2 个"：
+
+```
+得到 [0.0322, 0.0446]，正确应为 [0.0446, 0.0457]
+```
+
+**排序后截断把尺度行的标准误当成了系数的。** 改为**按名选取**，又犯了两个错：
+
+1. 尺度行的名字**不是** `/sigma`，`tobit` 用 **`var(e.y)`**；
+2. 我一度把 `Intercept` 也排除了，而 Stata 的参照值**包含常数项**。
+
+最终按"排除 `/`-前缀与 `var(`-前缀"筛选。
+
+#### 13.184.7 测试
+
+`tests/test_tobit_vce_oim.py`（**10 项**）：`tobit` 接受 `oim` 且与 Stata 一致、
+`oim` ≡ 默认（位全等）、**`tobit` 仍拒 `ols`**、`truncreg` 接受 `oim` 且与 Stata 一致、
+`truncreg` ≡ 默认、`truncreg` 仍拒 `ols`、
+**`e(vce)="oim"` 而 `cov_type="nonrobust"`**、**两族校验在不同文件**、其余合法值仍可用。
+
+回归：`tobit`/`truncreg`/`limited`/ML/vce 系 → **150 + 100 passed**；`check_naming.py` → 0 finding。
+
+#### 13.184.8 三条教训
+
+1. **同一缺陷可能在多个文件重复实现。** `limited` 族的校验分散在 `tobit.py` 与 `limited.py`。
+   **改一处不够，要按"谁定义了校验"逐个确认。**
+2. **"排序后截断"会静默选错行。** 尺度参数的标准误可能小于系数，
+   排序后取前 N 个就把它当成了系数。**必须按名字选。**
+3. **上一轮的测试可能被本轮推翻——这是正常的。** 关键是**更新它并说明为什么变**，
+   而不是删掉或让它继续失败。

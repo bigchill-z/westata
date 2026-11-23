@@ -8193,3 +8193,85 @@ assert "oim" not in discrete._SUPPORTED_COV      # it is an ALIAS, not a canonic
 **默认动作是 `rtol=1e-6`**，只有在**参照精度确实更高**时才收紧，并**在注释里写明依据**。
 
 判据：写数值断言时**先看参照的小数位**，不要先写容差再看是否通过。
+
+## 421. 同一缺陷可能在多个文件重复实现
+
+**现象**：`vce(oim)` 别名在删失/截断族缺失，但修复要改**两个文件**：
+
+| 类 | 校验位置 | 关系 |
+|---|---|---|
+| `Tobit` | `tobit.py:881` | **独立类**，自己校验 |
+| `TruncatedRegress` / `IntervalRegress` | `limited.py:1023` | 继承 `_MLLimitedBase` |
+
+**我第一次只改了 `limited.py`**，`tobit` 仍然报 `ValueError`。靠 `traceback` 才定位到 `tobit.py:883`。
+
+**教训**：改「某族估计器的校验逻辑」时，**不能假设校验只有一处**。
+
+判据：`grep` 该错误消息的**特征片段**（本例 `cov_type must be`），
+再对每个命中**向上找最近的 `class`**，列出「哪个类在哪校验」：
+
+```python
+for k, l in enumerate(lines):
+    if "cov_type must be" in l:
+        c = next((m for m in range(k, 0, -1) if lines[m].startswith("class ")), None)
+        print(f"{k+1}: {lines[c].strip()[:40]}")
+```
+
+这与第 408 条（同名概念可能挂在不同类上）配对：那条讲**找错类**，本条讲**漏掉类**。
+
+---
+
+## 422. 「排序后截断」会静默选错行
+
+**现象**：对比 `tobit` 的标准误时，本包返回 **3** 个值而 Stata 打印 **2** 个（删失模型多一个尺度参数）。
+
+初版处理：**排序后取前 2 个**。
+
+```
+得到  [0.0322, 0.0446]      正确应为  [0.0446, 0.0457]
+```
+
+**尺度参数的标准误 0.0322 比系数都小**，排序后截断把它当成了系数之一。**没有报错，只是数值不对。**
+
+**教训**：**任何「取前 N 个」都要先确认前 N 个就是目标**。
+有额外参数行时，**必须按名字选，不能按位置或大小**。
+
+而按名字选本身还有两个坑（本轮都踩了）：
+
+1. **尺度行的名字不统一**：`tobit` 用 `var(e.y)`，截断/区间模型用 `/sigma`；
+2. **参照值可能包含常数项**：我曾把 `Intercept` 排除，而 Stata 的参照包含它。
+
+最终写法是**排除法**（排除 `/` 前缀与 `var(` 前缀），而不是枚举法。**枚举会漏，排除不会。**
+
+判据：对比多参数模型的子集时，**用「排除非目标行」而不是「选取目标行」**。
+
+---
+
+## 423. 上一轮的测试可能被本轮推翻——关键是更新它并说明原因
+
+**现象**：第 166 轮我写了：
+
+```python
+def test_tobit_is_unaffected_and_still_refuses_ols():
+    """SCOPE GUARD. Tobit validates its own cov_type in limited.py, so the ML alias cannot reach it."""
+    with pytest.raises(ValueError, match="tobit"):
+        ws.Tobit.from_formula(...).fit(cov_type="oim")
+```
+
+本轮加 `tobit.py` 的别名后，**这条测试失败了**。
+
+**它的机制判断是对的**（`tobit` 确实走自己的校验），**结论是错的**——
+那不是一个正确的作用域边界，而是第二个缺陷。
+
+**处置**：改写为 `test_tobit_also_accepts_oim`，在 docstring 里写明：
+旧断言、旧理由、新事实（Stata 也接受 `oim`）、新结论，并保留「`tobit` 仍拒绝 `ols`」的断言。
+
+**教训**：**测试被推翻是正常的知识增长，不是失败。**
+
+| 错误处置 | 评价 |
+|---|---|
+| 删掉那条测试 | **差**——丢失了「曾经这样以为」的信息 |
+| 放宽断言让它通过 | **更差**——掩盖了行为变化 |
+| **改写并说明为什么变** | **正确**——后来者能看懂推理的修正过程 |
+
+判据：改写被推翻的测试时，docstring 要包含**旧断言、旧理由、新事实、新结论**四件事。

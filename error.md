@@ -7300,3 +7300,87 @@ constraint 1 [_ce1]x = -2     ->  接受
 
 判据：写完一个条件分支的测试后问"**这段代码在真实数据上被执行到了吗？**"
 没有 → 用构造输入，并在文档里说明。
+
+## 387. 「帮助文件提到了」不等于「这条命令支持」
+
+**现象**：`qreg.sthlp` **确实**提到了 `denmethod` 和 `bwidth`：
+
+```
+316 {it:denmethod} specifies the method to use for the nonparametric density
+317 estimator.  Available methods are {cmd:fitted}, {cmd:residual}, or {cmd:kernel}...
+334 {it:bwidth} specifies the bandwidth method to use by the nonparametric
+```
+
+按 grep 结果，它们是 `qreg` 的选项。**但实测全部被拒**：
+
+```
+qreg y x, denmethod(fitted)     -> r(198) option denmethod(fitted) is not allowed
+qreg y x, vce(robust, denmethod(fitted)) -> r(198) invalid vce() specification
+```
+
+原因：那段文字描述的是 **`vceopts`**，而 `vceopts` 在 `qreg` 里**只接受 robust 和 iid**
+（`qreg.sthlp:307-310`）。`denmethod`/`bwidth` 实际属于 `sqreg`/`bsqreg`。
+
+**教训**：帮助文件的**章节归属**比关键词命中更重要。
+`denmethod` 出现在 `qreg.sthlp` 的 `vceopts` 小节里，但**不等于 `qreg` 接受它**。
+
+判据：**实测一次调用**。成本一次，收益是避免实现一个参照实现在此命令下拒绝的接口。
+
+这与第 371 条（批量核对先测参照是否接受）是同一条规则，
+但这次是**在一个"帮助文件里确实有"的选项上被触发**——
+比"帮助文件里没有"更容易误判。
+
+---
+
+## 388. 死参数应当删除，而不是留着
+
+**现象**：`qreg` 的 `fit(reps=0)`：
+
+```python
+def fit(self, ..., *, reps: int = 0, maxiter: int = 2000, strict: bool = False):
+```
+
+模块内 `grep reps` **只在签名中出现一次**。函数体从不引用。
+
+后果：`fit(reps=500)` 返回**解析估计**——无重抽样、无警告、结果看起来正常。
+
+**处置：删除。** 删除后 `fit(reps=500)` 抛 `TypeError`，这是**改进**。
+
+**教训**：一个"接受了但无法影响结果"的参数，比没有这个参数更糟：
+- 没有 → 调用方查文档，发现不存在；
+- 有但无效 → 调用方**以为自己在做重抽样**。
+
+判据：`grep` 参数名，若出现次数 ≤ 1（只有签名），就是死参数。
+
+这类处置已出现四次：`estat classification, all`（92）、`estat weakrobust` 的 `level`、
+`tobit` 的 `eform` 尺度行（149）、本轮的 `reps`。
+**共同点：删除/修正都比保留一个"看起来在工作"的接口好。**
+
+---
+
+## 389. 不可验证的选项不要实现
+
+**现象**：`qreg` 的 `wlsiter(#)` 是**真实选项**，但：
+
+```
+qreg y x, wlsiter(1)  ->  b 0.61062151, 0.94697934
+qreg y x, wlsiter(3)  ->  b 0.61062151, 0.94697934
+```
+
+**完全相同**。它控制起始 WLS 迭代次数，只在拟合困难时才有差异。
+
+**处置：记录而不同实现。**
+
+**理由**：实现一个"接受参数但无从验证"的接口，
+**与 `reps` 是同一类问题**——它会成为下一个死参数。
+
+**教训**：判断"要不要实现一个选项"时，除了"参照支持吗"，还要问
+**"实现之后我能验证它吗"**。
+
+| 情形 | 处置 |
+|---|---|
+| 参照支持 + 可构造出效果 | 实现 |
+| 参照支持 + 现有 fixture 无效果 | **先找临界 fixture；找不到则记录** |
+| 参照支持 + 数学上无效果 | 不实现，说明原因 |
+
+判据：如果写不出"两个取值给出不同结果"的测试，就先不要写这个参数。

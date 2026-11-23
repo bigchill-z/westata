@@ -387,10 +387,10 @@
 |---|---|---|---|---|
 | `quantile(#)` | `quantile=` | ✅ | quantile.py:320,349 | |
 | `vce(iid)`（默认）/`vce(robust)` | `cov_type="iid"/"robust"`→QREG_ROBUST | ✅ | quantile.py:373,381-382,470 | |
-| `vce` 的 `denmethod(fitted/residual/kernel)` | 无（硬编码 fitted） | ❌ | quantile.py:451 | |
-| `vce` 的 `bwidth(hsheather/bofinger/chamberlain)` | 无（硬编码 Hall-Sheather） | ❌ | quantile.py:450,509 | 函数存在于 298,305 但未暴露 |
-| `wlsiter(#)` | 无 | ❌ | | |
-| `reps`（fit 中） | 收下但从不引用（死参数） | ❌ | quantile.py:377 | 见 §9 |
+| `denmethod(fitted/residual/kernel)` | 不适用 | ⛔ | §13.172 | **不是 `qreg` 的选项**：StataNow 19.5 对 `denmethod(fitted)` 报 r(198) `not allowed`，`vce(robust, denmethod(...))` 也报 `invalid vce() specification`；属 `sqreg`/`bsqreg` |
+| `bwidth(hsheather/bofinger/chamberlain)` | 不适用 | ⛔ | §13.172 | **不是 `qreg` 的选项**：`bwidth(bofinger)` 报 r(198)，`vce(robust, bwidth(...))` 也被拒；属 `sqreg`/`bsqreg` |
+| `wlsiter(#)` | 无 | ❌ | §13.172 | **真选项**，但本 fixture 上 `wlsiter(1)` 与 `(3)` 给出相同 `b`（仅影响起始 WLS 迭代），无可观测效果时无法验证 |
+| `reps`（fit 中） | **已删除** | ✅ | quantile.py `fit` | **死参数已移除**：`grep reps` 只在签名中出现，从未被引用；现在传入会得 `TypeError`（见 §13.172）|
 | `level`/显示/优化 | `maxiter`/`strict` ⚠️ | | | |
 | 权重 | — | ⛔ | | **Stata 自身拒绝**：`teffects` 全族 `[aw=]`/`[fw=]`/`[iw=]`/`[pw=]` 均 r(101)/r(198) |
 
@@ -12937,3 +12937,72 @@ Stata 的约束语法是 **`[_ce1]x`**（下划线开头）。我先用 `[ce1]x`
    **应当记 `⛔` 并引用原文**，而不是记成自己的缺口。
 3. **规则与端到端要分开测。** 自然数据可能**永远触发不到**某个分支（本例 40 个种子都没有）。
    此时**用构造输入测规则**，并**在文档里说明端到端没有覆盖它**。
+
+
+### 13.172 `qreg` 的四个"缺口"：两个不属于本命令，一个是真选项无效果，一个已删除
+
+§5.16 记四项 `❌`。先测参照实现后，它们分成**三类**。
+
+#### 13.172.1 `denmethod`/`bwidth` **不是 `qreg` 的选项**
+
+`qreg.sthlp:313-337` 把它们放在 `vceopts` 里，但 StataNow 19.5 **对所有写法都拒绝**：
+
+| 命令 | 结果 |
+|---|---|
+| `qreg y x, denmethod(fitted)` | **r(198) option denmethod(fitted) is not allowed** |
+| `qreg y x, bwidth(bofinger)` | **r(198) option bwidth(bofinger) is not allowed** |
+| `qreg y x, vce(robust, denmethod(fitted))` | **r(198) invalid vce() specification; suboption denmethod** |
+| `qreg y x, vce(robust, bwidth(bofinger))` | **r(198) invalid vce() specification; suboption bwidth** |
+
+它们属于**重抽样分位回归命令**（`sqreg`/`bsqreg`），不是 `qreg`。
+审计表那两行描述的是**参照实现在这里也不提供**的选项 → 应记 `⛔`。
+
+**如果按字面去"实现"它们，会做出一个 Stata 在 `qreg` 下根本不接受的接口。**
+
+#### 13.172.2 `reps` 是死参数，**已删除**
+
+`quantile.py` 里 `grep reps` **只在 `fit` 签名中出现一次**，函数体从未引用。所以
+`fit(reps=500)` 会得到一个解析估计、无重抽样、**无任何警告**。
+
+**处置：删除。** 依据与第 92 轮（`estat classification, all` 无效则移除）、
+`estat weakrobust` 的 `level` 相同——**无法影响任何结果的参数不应存在**。
+
+删除后：
+- `"reps" in inspect.signature(...)` → `False`；
+- `fit(reps=500)` → `TypeError`（而不是静默分析拟合）；
+- 模块内除说明性注释外无 `reps` 残留（测试会检查）。
+
+**回归 130 项通过**，删除未破坏任何既有测试——这本身也印证了它从未被真正使用。
+
+#### 13.172.3 `wlsiter` 是真选项，但在现有 fixture 上无效果
+
+`qreg y x, wlsiter(1)` 与 `wlsiter(3)` 给出**相同的 `b`**（0.61062151, 0.94697934）。
+
+它控制**起始加权最小二乘的迭代次数**，只在拟合困难时才显现差异。
+**没有可观测效果的选项无法验证**，因此记录而不同实现——写一个"接受参数但无从验证"的实现，
+正是本次要消除的那类问题。
+
+#### 13.172.4 `vce(robust)` 早已正确
+
+| `cov_type` | 本包 `se`（`x`, `_cons`）| Stata |
+|---|---|---|
+| `iid` | 0.05418721, 0.0557222 | 同 |
+| **`robust`** | **0.04046541, 0.0573217** | **同** |
+
+#### 13.172.5 测试
+
+`tests/test_qreg_options_audit.py`（**9 项**）：`iid` 与 Stata、**`robust` 与 Stata**、
+两者不同、**`fit` 不再接受 `reps`**（且传入得 `TypeError`）、
+**模块内无残留 `reps` 引用**（防止未来重新加回却不接线）、
+`denmethod`/`bwidth` 不被接受、`vce` 拒绝非法值、估计值不随 vce 变化。
+
+回归：`quantile`/`qreg` 系 6 个文件 → **139 passed**；`check_naming.py` → 0 finding。
+
+#### 13.172.6 三条教训
+
+1. **"帮助文件提到了"不等于"这条命令支持"。** `denmethod` 在 `qreg.sthlp` 里出现，
+   但只在说明**别的命令**的段落中。**必须实测一次调用。**
+2. **死参数应当删除，而不是留着。** `reps` 存在了很久，谁传它都拿到一个错误的结果且无警告。
+   **删除后传入会报错，这是改进。**
+3. **不可验证的选项不要实现。** `wlsiter` 在现有数据上无效果，写一个"接受参数"的实现
+   只会增加一个无法测试的接口——**与 `reps` 同类。**

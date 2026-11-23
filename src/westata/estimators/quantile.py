@@ -529,7 +529,10 @@ class QuantileRegress:
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: Any = None,
         *,
-        reps: int = 0,
+        # NO `reps` PARAMETER. It was accepted and never read -- `grep reps` in this module found the
+        # signature and nothing else -- so every caller who passed it got no resampling and no warning.
+        # Deleting it is the honest move: `qreg` itself is the analytic estimator, and the resampling
+        # variants are `bsqreg`/`sqreg`, which are separate commands.
         maxiter: int = 2000,
         strict: bool = False,
     ) -> StataResults:

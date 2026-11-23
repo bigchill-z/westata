@@ -67,6 +67,7 @@ class IcResults:
         "aicc",
         "caic",
         "model",
+        "mode",
     )
 
     def __init__(
@@ -81,6 +82,7 @@ class IcResults:
         aicc: float,
         caic: float,
         model: str = "",
+        mode: str = "default",
     ) -> None:
         self.n = float(n)
         self.ll_null = float(ll_null)
@@ -93,6 +95,9 @@ class IcResults:
         #: The command name Stata prints in the ``Model`` column.  Empty when the
         #: result was built without one; the table then shows ``.`` as before.
         self.model = str(model or "")
+        #: Which ``estat ic`` table to print: ``"default"`` (AIC/BIC), ``"aiccorrected"`` (AICc/BIC),
+        #: ``"aicconsistent"`` (CAIC/BIC) or ``"all"`` (the four-column summary with a legend).
+        self.mode = str(mode or "default")
 
     def __repr__(self) -> str:
         return (
@@ -198,6 +203,78 @@ class IcResults:
         # the LIVE OUTPUT HAS BOTH the blank lines and the three rules.
         # Every content line is 77 wide, INCLUDING the rules (measured in round 191; the earlier
         # "no rules" version and my first attempt at 70 both got this wrong).
+        if self.mode in ("aiccorrected", "aicconsistent"):
+            # THESE TWO PRINT A DIFFERENT TABLE, not the same one with a swapped column. MEASURED on StataNow 19.5
+            # (`regress y x1 x2`, n = 200):
+            #
+            #   estat ic, aiccorrected
+            #   Corrected Akaike's information criterion and Bayesian information criterion
+            #   ---
+            #        Model |          N   ll(null)  ll(model)      df       AICc        BIC
+            #            . |        200   -297.998  -269.3832       3   544.8889   554.6614
+            #   Note: AICc and BIC use N = number of observations. See [R] IC note.
+            #
+            # The criterion columns are NARROWER (the label moved to the title) and the note names whichever
+            # criterion is shown.
+            criterion = "AICc" if self.mode == "aiccorrected" else "CAIC"
+            value = self.aicc if self.mode == "aiccorrected" else self.caic
+            word = "Corrected" if self.mode == "aiccorrected" else "Consistent"
+            title = (
+                f"{word} Akaike's information criterion and Bayesian information criterion"
+            )
+            header = (
+                f"{'Model':>12} |{'N':>11}{'ll(null)':>11}{'ll(model)':>11}"
+                f"{'df':>8}{criterion:>11}{'BIC':>11}"
+            )
+            inner = "-" * 63 if self.mode == "aiccorrected" else "-" * 61
+            rule = "-" * 77
+            split = "-" * 13 + "+" + ("-" * len(header) if False else "-" * 63)
+            row = (
+                f"{'.':>12} |{self.n:>11,.0f}"
+                f"{_sig_cell(self.ll_null, 11)}{_sig_cell(self.ll_model, 11)}"
+                f"{self.df:>8.0f}"
+                f"{_sig_cell(value, 11)}{_sig_cell(self.bic, 11)}"
+            )
+            note = (
+                f"Note: {criterion} and BIC use N = number of observations. "
+                "See [R] IC note."
+            )
+            return chr(10).join(["", title, "", rule, header, split, row, rule, note])
+        if self.mode == "all":
+            # `estat ic, all` prints ALL FOUR criteria in one wide table, followed by a legend block.
+            # MEASURED on StataNow 19.5:
+            #
+            #   --------------------------------------------------------------------
+            #          Model |          AIC          BIC          AICc          CAIC
+            #   -------------+------------------------------------------------------
+            #              . |     544.7665     554.6614      544.8889      557.6614
+            #   --------------------------------------------------------------------
+            #   Legend: AIC is Akaike's information criterion.
+            #           BIC is Bayesian information criterion.
+            #           AICc is corrected Akaike's information criterion.
+            #           CAIC is consistent Akaike's information criterion.
+            header = (
+                f"{'Model':>12} |{'AIC':>13}{'BIC':>13}{'AICc':>13}{'CAIC':>13}"
+            )
+            rule = "-" * 68
+            split = "-" * 13 + "+" + "-" * 54
+            row = (
+                f"{'.':>12} |{_sig_cell(self.aic, 13)}{_sig_cell(self.bic, 13)}"
+                f"{_sig_cell(self.aicc, 13)}{_sig_cell(self.caic, 13)}"
+            )
+            legend = [
+                "Legend: AIC is Akaike's information criterion.",
+                "        BIC is Bayesian information criterion.",
+                "        AICc is corrected Akaike's information criterion.",
+                "        CAIC is consistent Akaike's information criterion.",
+            ]
+            pre_note = [
+                "Note: BIC, AICc, and CAIC use N = number of observations.",
+                "      See [R] IC note.",
+            ]
+            return chr(10).join(
+                ["", *pre_note, "", rule, header, split, row, rule, *legend]
+            )
         rule = "-" * 77
         split = "-" * 13 + "+" + "-" * 63
         return chr(10).join(["", title, "", rule, header, split, row, rule, note])
@@ -298,11 +375,38 @@ def _resolve_df(result: Any, df: float | None) -> float:
     return float(np.linalg.matrix_rank(covariance))
 
 
+def _ic_mode(*, aiccorrected: bool, aicconsistent: bool, all: bool) -> str:
+    """Resolve the three display switches to one table mode.
+
+    ``estat_ic.sthlp:76``: "Only one of ``aiccorrected``, ``aicconsistent``, or ``all`` is allowed", so a request for
+    two is a caller error rather than a precedence question.
+    """
+
+    requested = [
+        name
+        for name, given in (
+            ("aiccorrected", aiccorrected),
+            ("aicconsistent", aicconsistent),
+            ("all", all),
+        )
+        if given
+    ]
+    if len(requested) > 1:
+        raise ValueError(
+            "estat ic: only one of aiccorrected, aicconsistent or all is allowed; "
+            f"got {', '.join(requested)}"
+        )
+    return requested[0] if requested else "default"
+
+
 def estat_ic(
     result: Any,
     *,
     n: float | None = None,
     df: float | None = None,
+    aiccorrected: bool = False,
+    aicconsistent: bool = False,
+    all: bool = False,
 ) -> IcResults:
     """Stata's ``estat ic`` for one fitted model.
 
@@ -371,4 +475,5 @@ def estat_ic(
         # container synthesises it from ``model_name`` when the estimator did not
         # record it, so this reads the same value a Stata user would see.
         model=str((getattr(result, "e", {}) or {}).get("cmd") or ""),
+        mode=_ic_mode(aiccorrected=aiccorrected, aicconsistent=aicconsistent, all=all),
     )

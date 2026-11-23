@@ -1026,7 +1026,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 命令 | 已实现 | 缺失 |
 |---|---|---|
 | `estat vif` | `uncentered` ✅（`nosort` 为 Python 扩展） | **完全覆盖** |
-| `estat ic` | `n()`/`df()` ✅ | `aiccorrected`/`aicconsistent`/`all` 显示开关 ⚠️（值已在结果对象中，无选择参数） |
+| `estat ic` | **`estat_ic(..., aiccorrected=, aicconsistent=, all=)`** | ✅ | ic.py `IcResults.mode` | **三个开关均已实现**：各自打印**不同的表**（标题、第七列、注释措辞、`all` 的注释位置与 Legend）；**三者互斥**；见 §13.228 |
 | `estat dwatson` | 无选项命令 ✅（`time`/`delta` 为便利） | **完全覆盖** |
 | `corrgram` | **`estat_corrgram(..., noplot=, yw=)`** | ✅ | serial.py `_yule_walker_partial` | **`noplot`、`yw` 均已实现**：`yw` 用 **Yule-Walker 方程**求 PAC（**.1359 .1371 .1837 .1774 .0003** 与 Stata 逐位一致），**不是**在 rho 上递推；**注**：对标 `corrgram` 命令；见 §13.226 / §13.227 |
 | `estat bgodfrey` | **`estat_bgodfrey(..., small=True)`** | ✅ | bgodfrey.py | **`small` 已实现**：同一统计量按 **`F(p, n-k-p)`** 报告，**p 值改用 F 分布**（0.0133 → **0.0141**），与 Stata 一致；见 §13.225 |
@@ -17080,3 +17080,79 @@ out.append(float(phi[-1]))
    在回归法下**必然不成立**；一条 `rel=1e-12` 的断言就把两个估计量分开了。
 3. **`ac` 列表不含零阶，Toeplitz 对角要自己补。** 少了这一步直接 `IndexError`；
    **矩阵类算法的边界元素（对角、首行）要单独确认来源**。
+
+### 13.228 `estat ic ..., aiccorrected / aicconsistent / all`：**三张不同的表**，不是一个表换列
+
+§9.5 第 1029 行把三个开关记为 `⚠️`（"值已在结果对象中，无选择参数"）。**这个描述低估了它们**——
+**每个开关打印的是另一张表**，不只是换个列。
+
+#### 13.228.1 实测（StataNow 19.5，`regress y x1 x2`，n = 200，df = 3）
+
+**默认**：
+
+```
+Akaike's information criterion and Bayesian information criterion
+       Model |          N   ll(null)  ll(model)      df        AIC        BIC
+           . |        200   -297.998  -269.3832       3   544.7665   554.6614
+Note: BIC uses N = number of observations. See [R] IC note.
+```
+
+**`aiccorrected`**：
+
+```
+Corrected Akaike's information criterion and Bayesian information criterion
+       Model |          N   ll(null)  ll(model)      df       AICc        BIC
+           . |        200   -297.998  -269.3832       3   544.8889   554.6614
+Note: AICc and BIC use N = number of observations. See [R] IC note.
+```
+
+**`aicconsistent`**：标题换成 `Consistent`，第七列换成 `CAIC`，值 `557.6614`。
+
+**`all`**：**四列宽表 + 四行 Legend**，并且**注释在表之前**（其余三种都在表之后）。
+
+#### 13.228.2 除数值之外还必须变的四件事
+
+| 项 | 默认 | `aiccorrected` | `aicconsistent` | `all` |
+|---|---|---|---|---|
+| 标题首词 | `Akaike's` | **`Corrected`** | **`Consistent`** | — |
+| 第七列 | `AIC` | **`AICc`** | **`CAIC`** | 四列并排 |
+| 注释措辞 | `BIC` | **`AICc and BIC`** | **`CAIC and BIC`** | **表前** |
+| Legend | 无 | 无 | 无 | **四行** |
+
+**一个"换列"的实现会把算术做对、把文档做错。**
+
+#### 13.228.3 三者互斥
+
+`estat_ic.sthlp:76`：**"Only one of `aiccorrected`, `aicconsistent`, or `all` is allowed"**。
+同时给两个会抛 `ValueError`，**而不是让某个优先级胜出**。
+
+#### 13.228.4 实现
+
+- `IcResults` 新增 `mode` 字段（并加入 `__slots__`——否则赋值直接 `AttributeError`）；
+- `_ic_mode()` 解析三个布尔开关，**多于一个即报错**；
+- `render()` 分三个分支：`aiccorrected`/`aicconsistent`（六列，第七列按模式换）、
+  `all`（四列宽表 + 注释在前 + Legend）、默认（原有六列）。
+
+#### 13.228.5 测试
+
+`tests/test_estat_ic_modes.py`（**11 项**）：
+**四个准则值在每种模式下都相同**（fixture 守卫）、
+**默认表未被改动**、**`aiccorrected` 打 AICc 且不再出现 AIC**、
+**`aicconsistent` 打 CAIC**、**注释按模式换措辞**、
+**`all` 四列加 Legend**、**`all` 的注释在表之前**、
+**两个开关同时给会被拒**（两种组合）、
+**`mode` 被记录在结果上**、**四种模式文本两两不同**、
+**`to_frame()` 不受影响**。
+
+回归：`ic`/`estat` 系 → **776 passed**（含更早的 1632 项全量 estat 回归）；
+`check_naming.py` → 0 finding。
+
+#### 13.228.6 三条教训
+
+1. **"值已算好，只缺开关"可能低估了工作量。** 三个开关各是一张表，
+   **标题、列名、注释措辞、注释位置都要跟着变**。
+   判据：实现显示开关前，**把每个模式的实际输出都抓下来对比**，而不是假设只有列不同。
+2. **`__slots__` 的类加字段要同时改声明。** `self.mode = ...` 直接 `AttributeError`，
+   **错误信息指向赋值处而非声明处**，容易误判成别的问题。
+3. **互斥选项要显式报错。** Stata 说 "only one is allowed"，
+   **实现成"某个优先"会让调用方在毫不知情下拿到另一张表**。

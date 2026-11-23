@@ -513,7 +513,7 @@
 | `offset()` | `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.78764303 对 Stata 0.78764302，`_cons` 也逐位；`constraints()` 仍缺；见 §13.141 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1539-1543 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:51 | |
-| `tobit`（pooled LR 检验） | 无 | ❌ | help:53 | |
+| `tobit`（pooled LR 检验） | `tobit=True` | ✅ | panel_nonlinear.py `_pooled_tobit_with_covariates` | `chibar2(01)` 65.503174 对 Stata 65.50；**p 为边界检验减半**；见 §13.142 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
 | `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1535 | |
@@ -10818,3 +10818,71 @@ def _linear(beta):
    本类有四处，漏一处就会得到看似正常的错误结果。
 3. **位移不影响截断点。** `ll()` 描述的是观测的截断，`offset()` 描述的是潜在指数的平移，
    两者独立——所以 `e(N)` 不变。测试显式钉住这一点。
+
+
+### 13.142 `xttobit ..., tobit`：与合并 Tobit 的 LR 检验，`chibar2(01)` 需减半
+
+§6.6 记该项为 `❌`。本轮实现。
+
+#### 13.142.1 语义（`xttobit.sthlp:155-156`）
+
+> "`tobit` specifies that a likelihood-ratio test comparing the random-effects model with the
+> pooled (tobit) model be included in the output."
+
+#### 13.142.2 目标值（StataNow 19.5，25 组×6 期，下截断于 −0.5）
+
+| 量 | 值 |
+|---|---|
+| `xttobit` 的 `e(ll)` | −135.85402 |
+| `tobit`（合并）的 `e(ll)` | −168.60560466045337 |
+| 打印行 | `LR test of sigma_u=0: chibar2(01) = 65.50  Prob >= chibar2 = 0.000` |
+
+`2 × (−135.85402 + 168.60560466) = 65.503169` → 与打印的 65.50 一致。
+
+#### 13.142.3 结果
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| RE `ll` | −135.8540175 | −135.85402 |
+| **合并 Tobit `ll`** | **−168.60560466** | **−168.60560466045337** |
+| **统计量** | **65.503174** | **65.50** |
+| p 值 | 2.9e-16 | 0.000 |
+
+#### 13.142.4 最容易踩的坑：比的是哪个 `ll`
+
+本包的 `e(ll_0)` 是 **−220.51739662**，而合并 Tobit 的 `ll` 是 **−168.60560466**——
+两者**不是同一个东西**：前者是"仅截距的 RE 模型"，后者是"含协变量的合并 Tobit"。
+
+若误用 `e(ll_0)`，会得到 `2 × (−135.85402 + 220.51740) = 169.33`，**而 Stata 打印的是 65.50**。
+测试专门断言"用 `ll_0` 得 169.33、与正确值相差 50 以上"，把这个混淆钉死。
+
+#### 13.142.5 `chibar2(01)` 是边界检验
+
+原假设 `sigma_u = 0` 位于 `sigma_u >= 0` 的**边界**，因此是混合卡方，p 值取普通 `chi2(1)` 尾概率的**一半**
+——与第 107 轮 `zinb ..., zip` 同一约定。
+
+本 fixture 上两种约定都打印 `0.000`，所以测试**对照普通尾概率的一半**来断言，而不是对照 Stata 的舍入值。
+
+#### 13.142.6 实现
+
+- 新增 `_pooled_tobit_with_covariates(X, y, lower, upper)`：含协变量的合并 Tobit MLE，
+  用**非截断行的最小二乘**作起点（比全零起点稳定得多）；
+- `PanelTobit.fit` 新增 `tobit=`，结果挂 `tobit_ll`/`tobit_statistic`/`tobit_pvalue`/`tobit_df`，
+  并写入 `e["ll_cp"]`。
+
+#### 13.142.7 测试
+
+`tests/test_xttobit_tobit_test.py`（**7 项**）：RE `ll`、**合并 `ll`**、统计量、
+**统计量不是由 `ll_0` 构造的**（直接对比两个候选）、**p 值是普通尾概率的一半**、
+未请求时无属性、**`tobit` 不改变任何估计**。
+
+回归：`panel_nonlinear`/`xttobit`/`tobit` → **191 passed**；`check_naming.py` → 0 finding。
+
+#### 13.142.8 三条教训
+
+1. **同名概念 `ll_0` 在不同命令里含义不同。** `xttobit` 的 `e(ll_0)` 是仅截距 RE 模型，
+   而 `tobit` 选项要的是**含协变量的合并模型**。**用错会得 169.33 而打印 65.50。**
+2. **边界检验的 p 值减半，但舍入可能掩盖它。** 本 fixture 两种约定都打印 `0.000`；
+   若只对照打印值，减半与否无法区分。**必须对照普通尾概率。**
+3. **起点的选择决定优化是否稳定。** 合并 Tobit 用非截断行的最小二乘作起点，
+   实测能精确复现 Stata 的 `ll`；全零起点在截断比例高时容易收敛到边界。

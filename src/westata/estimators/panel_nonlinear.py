@@ -504,6 +504,61 @@ def _tobit_observation_loglike(
     return terms
 
 
+def _pooled_tobit_with_covariates(
+    X: np.ndarray, y: np.ndarray, lower: float | None, upper: float | None
+) -> float:
+    """Log likelihood of the POOLED tobit WITH the covariates -- what ``xttobit ..., tobit`` tests against.
+
+    ``xttobit.sthlp:155-156``: "``tobit`` specifies that a likelihood-ratio test comparing the
+    random-effects model with the pooled (tobit) model be included in the output."
+
+    NOT the same object as :func:`_pooled_tobit_loglike`, which is intercept-only and exists for the
+    ``e(ll_0)`` of the panel fit. MEASURED on StataNow 19.5 (25 panels x 6 periods, lower=-0.5)::
+
+        xttobit y x, ll(-0.5)          e(ll) -135.85402
+        tobit    y x, ll(-0.5)         e(ll) -168.60560466045337
+        printed by `xttobit ..., tobit`:
+            LR test of sigma_u=0: chibar2(01) = 65.50   Prob >= chibar2 = 0.000
+
+    and ``2 * (-135.85402 + 168.60560466) = 65.503169``, so the statistic is the plain LR difference.
+    """
+
+    mean0 = float(np.mean(y))
+    sigma0 = max(float(np.std(y)), 1e-3)
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float).reshape(-1)
+    k = X.shape[1]
+
+    def negative(theta: np.ndarray) -> float:
+        beta = theta[:k]
+        mu = X @ beta
+        sigma = float(np.exp(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP)))
+        terms = _tobit_observation_loglike(y, mu, sigma, lower, upper)
+        return -float(np.sum(terms))
+
+    start = np.concatenate(
+        [np.zeros(k, dtype=float), [np.log(sigma0)]]
+    )
+    # A least-squares start on the uncensored rows is much better than zeros when the slope matters.
+    uncensored = np.ones(y.size, dtype=bool)
+    if lower is not None:
+        uncensored &= y > float(lower)
+    if upper is not None:
+        uncensored &= y < float(upper)
+    if int(uncensored.sum()) > k:
+        try:
+            beta_start = np.linalg.lstsq(
+                X[uncensored], y[uncensored], rcond=None
+            )[0]
+            start[:k] = beta_start
+        except np.linalg.LinAlgError:  # pragma: no cover - singular design
+            pass
+    result = optimize.minimize(
+        negative, start, method="BFGS", options={"maxiter": 4000}
+    )
+    return -float(result.fun)
+
+
 def _pooled_tobit_loglike(
     X: np.ndarray, y: np.ndarray, lower: float | None, upper: float | None
 ) -> float:
@@ -2330,6 +2385,7 @@ class PanelTobit(_PanelBase):
         intpoints: int = 12,
         maxiter: int = 500,
         strict: bool = False,
+        tobit: bool = False,
     ) -> StataResults:
         if cov_type is not None and str(cov_type).strip().lower() != "nonrobust":
             raise UnsupportedError(
@@ -2407,7 +2463,7 @@ class PanelTobit(_PanelBase):
         jacobian[k + 1] = sigma_e
         reported_cov = reported_cov * np.outer(jacobian, jacobian)
 
-        return self._assemble(
+        final = self._assemble(
             reported,
             names + ["/sigma_u", "/sigma_e"],
             reported_cov,
@@ -2439,6 +2495,26 @@ class PanelTobit(_PanelBase):
             converged=converged,
             iterations=iterations,
         )
+        # `xttobit ..., tobit` COMPARES THE PANEL FIT WITH THE POOLED TOBIT ONE (sthlp:155-156).
+        # MEASURED on StataNow 19.5 (25 panels x 6 periods, lower=-0.5): e(ll) -135.85402 against
+        # the pooled fit's -168.60560466045337, so the printed line is
+        #   LR test of sigma_u=0: chibar2(01) = 65.50   Prob >= chibar2 = 0.000
+        # The null `sigma_u = 0` sits ON THE BOUNDARY of sigma_u >= 0, so this is a mixed
+        # chi-square and the tail is HALVED -- the same convention as `zinb ..., zip`.
+        if tobit:
+            _pooled_ll = _pooled_tobit_with_covariates(X, y, lower, upper)
+            _statistic = 2.0 * (llf - _pooled_ll)
+            final.tobit_ll = float(_pooled_ll)
+            final.tobit_statistic = float(_statistic)
+            final.tobit_pvalue = 0.5 * float(
+                stats.chi2.sf(max(_statistic, 0.0), 1)
+            )
+            final.tobit_df = 1
+            try:
+                final.e["ll_cp"] = float(_pooled_ll)
+            except (AttributeError, TypeError):  # pragma: no cover - always a mapping
+                pass
+        return final
 
 
 # ----------------------------------------------------------------- xtpoisson

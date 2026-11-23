@@ -988,7 +988,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `nose`/`noweights`/`noesample`/`emptycells()`/`estimtolerance()`/`noestimcheck`/`force`/`chainrule`/`nochainrule` | 无 | ❌ | sthlp:113-128 | |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
-| `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | sthlp:135-143 | |
+| `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
 
 ### 9.2 `predict`（`p/predict.sthlp`）
 
@@ -14758,3 +14758,67 @@ except AttributeError:
    **只要没有测试检查"设置了之后有变化"，这类丢弃就不可见。**
 3. **多个缺口的"根因"要写清楚，否则会被分别规划。** `level`/`vce`/区间看起来是三行，
    实际是**一件工作**。审计表应当**显式标注依赖关系**，而不是让每行看起来都可以独立动工。
+
+### 13.195 `margins ..., post`：实测确认，但阻塞在**缺少 estimates 存储**
+
+§9.1 第 991 行把 `post` 记为 `❌`。本轮实测确认它的行为，并查明它不是 `margins()` 上的一个参数。
+
+#### 13.195.1 它做什么（StataNow 19.5，`regress y x` 后）
+
+| 命令 | `e(b)` |
+|---|---|
+| `margins, dydx(x)` | 0.5661581 **1.04741135**（模型的斜率与常数）|
+| **`margins, dydx(x) post`** | 0.5661581（**只有边际效应**）|
+
+**`post` 用边际效应表替换当前估计结果**——之后 `e(b)` 只有一项，原回归不再是"当前估计"。
+这也是 Stata 文档给出 `estimates restore` 的退路、且**默认不加 `post`** 的原因。
+
+#### 13.195.2 为什么不是"加一个参数"
+
+本包的 `MarginsResults`（`postestimation/margins.py`）是**独立结果对象**：
+`estimate`/`std_err`/`pvalue`/`ci_lower`/`ci_upper`/`label`，
+**没有 `params`/`e`，也不参与 `StataResults` 协议**。
+
+而 `post` 的含义就是"让这个成为当前估计"，需要该协议：
+`estimates table`、`estimates restore`，以及**每个读 `e(b)` 的后估命令**都要能在这里找到边际效应表。
+
+实测本包：**有 `render_estimates_table`，但没有 estimates 存储**。所以 `post` 需要：
+
+1. 给 `MarginsResults` 补上 `params`/`cov`/`param_names`/`e` 表面；
+2. **存储机制本身**，让调用方能恢复上一个拟合。
+
+**这是基础设施，不是选项**——与 §13.193（`coeflegend` 改列集合）、§13.189（`archm` 缺模型）同类。
+
+#### 13.195.3 留给未来的规格
+
+| 项 | 值 |
+|---|---|
+| 行为 | `e(b)` 收缩为边际效应 |
+| **必要前提** | **可恢复性** |
+
+**一个不能撤销的 `post` 比没有更糟**：调用方的拟合模型会**静默消失**。
+所以实现顺序应当是**先做存储，再做发布**。
+
+#### 13.195.4 测试
+
+`tests/test_margins_post_gap.py`（**6 项**）：
+`margins` 无 `post`（钉住缺口）、
+**不加 `post` 时模型参数不被改动**（对比）、
+模型参数与 Stata 一致、**边际效应值已与 Stata 的 `post` 输出一致**
+（说明缺的是"发布"不是"计算"）、
+**`MarginsResults` 是独立对象**（无 `params`/`cov_params`）、
+**没有 estimates 存储可发布进去**。
+
+其中第 4、6 条是本轮的关键：
+**数值已经算对了，缺的是发布通道。**
+
+回归：`margins` 系 → **214 passed**；`check_naming.py` → 0 finding。
+
+#### 13.195.5 三条教训
+
+1. **"设置当前估计"类选项需要的是一条通道，不是一个标志。** `post` 要改变**后续所有命令看到什么**，
+   这与"改变本次输出"是不同量级。**先问它要不要影响别的命令。**
+2. **不能撤销的状态变更比没有更危险。** `post` 覆盖当前估计 → 必须有 restore。
+   **实现顺序：先存储，后发布。**
+3. **数值已对不代表功能已对。** 本包算出的边际效应与 Stata `post` 后的 `e(b)` **完全一致**，
+   但缺的是把它**发布出去**。**"算得出"与"可被后续命令使用"是两件事。**

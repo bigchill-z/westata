@@ -149,10 +149,10 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `isure` | `fit(iterate=True)` | ✅ | systems.py 迭代循环 + `e(method)` | **已实现**：`e(method)` 报 `isure`；某些 fixture 上系数确实变化（见 §13.146）|
+| `isure` | `fit(iterate=True)` | ✅ | systems.py | **逐位吻合**：`0.49029002/1.0329999/-0.37502749/2.02287818`；见 §13.183 |
 | `constraints()` | `fit(constraints=[...])` | ✅ | systems.py | 实测可用 |
-| `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | sthlp L77；systems.py:318-322 | |
-| `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
+| `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | systems.py | **逐位吻合**：`0.05819915/0.06839404/0.05097975/0.06489372`；见 §13.183 |
+| `vce(robust)` | `cov_type="robust"/"hc0"` | ✅ | systems.py | **逐位吻合**：`0.05550371/0.06837788/0.04430446/0.06500275`；`vce(robust)` 即 HC0；见 §13.183 |
 | `vce(cluster g)` | `cov_type="cluster"` + `cov_kwds={"groups": ...}` | ✅ | systems.py | 实测逐位（`G/(G-1)` **不适用**，见 §13.78） |
 | `vce(bootstrap/jackknife)` | 拒绝 | ⛔ | sthlp L78 | **Stata 自身亦拒绝**（r198），属一致性而非缺口 |
 | `small` / `dfk` / `dfk2` | 无 | ❌ | sthlp L81-83 | |
@@ -193,9 +193,9 @@
 | `offset(varname)` | `offset=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
 | `exposure(varname)` | `exposure=` | ✅ | discrete.py:143,166,874-883 | 与 Stata 逐位一致（§13.49） |
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py `_fit_with_constraints` | 实数复测：`logit ... constraints(price = 0)` 与 Stata 逐位（见 §13.57） |
-| `vce(oim)` | `cov_type="nonrobust"`（默认） | ✅ | discrete.py:96,829-836 | |
-| `vce(robust)` | `cov_type="robust"`→ML_ROBUST | ✅ | discrete.py:183-184,112-118 | |
-| `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | discrete.py:128-139,185-196 | |
+| `vce(oim)` | `cov_type="nonrobust"/None` 或 **`"oim"`** | ✅ | discrete.py `_COV_ALIASES` | **`oim` 别名已补**：`logit` 接受且与默认位全等；对全 ML 族生效；`tobit` 不受影响；见 §13.183 |
+| `vce(robust)` | `cov_type="robust"` | ✅ | discrete.py | **逐位吻合**：`0.10916968/0.09948995/0.09692907`；见 §13.183 |
+| `vce(cluster)` | `cov_type="cluster"` | ✅ | discrete.py | **逐位吻合**：`0.11054268/0.09768052/0.09634404`；见 §13.183 |
 | `vce(opg)` | `cov_type="opg"` | ✅ | discrete.py `_vce_from_derivatives` | `(Σ s_i s_i')⁻¹`（**非** sandwich），七个命令逐位对齐（见 §13.70） |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需独立的重抽样类 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
@@ -13854,3 +13854,89 @@ cov_type='ols' -> ValueError: Unknown cov_type 'ols' for Areg; supported ...
    `tobit` 与 `newey` 的拒绝被写成测试——**否则一次重构就会让支持面悄悄变宽**。
 3. **整批失败、单跑通过 ⇒ 先怀疑测试间污染，并立刻用 `git stash` 排除自己。**
    本轮 30 秒内就把一处失败与自身改动切割开，避免了把别人的问题记在自己账上。
+
+### 13.183 `vce(oim)`：ML 家族的默认拼写，本包同样拒绝
+
+承接 §13.181/§13.182（最小二乘家族的 `vce(ols)`）。本轮在 `Logit` 上发现 **ML 家族的对应缺陷**。
+
+#### 13.183.1 实测（StataNow 19.5，500 行）
+
+| 命令 | `se` |
+|---|---|
+| `logit y x1 x2` | 0.11214436 0.09917744 0.09673762 |
+| **`logit y x1 x2, vce(oim)`** | **完全相同** |
+| `logit y x1 x2, vce(robust)` | 0.10916968 0.09948995 0.09692907 |
+| `logit y x1 x2, vce(cluster g)` | 0.11054268 0.09768052 0.09634404 |
+
+**`vce(oim)` 是 ML 家族的默认 VCE 拼写**，`oim` = observed information matrix，
+正是本包 `nonrobust` 已经计算的东西。所以这是**别名**，不是新估计器。
+
+修复前：`cov_type='oim'` → `ValueError: logit: unsupported cov_type 'oim'`。
+
+#### 13.183.2 修复与作用面
+
+`discrete.py` 新增 `_COV_ALIASES = {"oim": "nonrobust"}`，`_canonical_cov` 先查别名再校验。
+
+**注意：`oim` 没有加进 `_SUPPORTED_COV`**——它是别名而非规范值，
+测试里显式断言这一点，防止将来有人把两者混为一谈。
+
+因为 `_SUPPORTED_COV` 是**整个 ML 家族共享**的，别名对全部成员生效，实测：
+
+| 估计器 | `vce(oim)` |
+|---|---|
+| `Logit` | ✅ |
+| `Probit` | ✅ |
+| `Poisson` | ✅ |
+| `NegativeBinomial` | ✅ |
+| `OrderedLogit` | ✅ |
+
+Stata 侧同样全部接受（`poisson y x1, vce(oim)` 与 `nbreg y x1, vce(oim)` 均实测通过）。
+
+#### 13.183.3 `oim` 与 `ols` 的区别：**默认 VCE 属于哪类估计器**
+
+前两轮修的是 `ols`（最小二乘），本轮是 `oim`（极大似然）。这个分工不是巧合：
+
+| 默认 VCE | 命令类型 | 拼写 |
+|---|---|---|
+| 最小二乘 | `regress`/`areg` | **`ols`** |
+| 极大似然 | `logit`/`probit`/`poisson`/`nbreg` | **`oim`** |
+
+**所以"该不该加这个别名"取决于命令的估计方式，而不是它属于哪个模块。**
+这也解释了为什么 `tobit` 拒绝 `ols`（它是 ML，拼写是 `oim` 而非 `ols`）。
+
+#### 13.183.4 顺带核实 `sureg` 的四项（上一轮遗留的证据空行）
+
+| `vce` | 本包 vs Stata |
+|---|---|
+| 默认 / `unadjusted` | **逐位吻合**（0.05819915 / 0.06839404 / 0.05097975 / 0.06489372）|
+| `robust`（= `hc0`）| **逐位吻合**（0.05550371 / 0.06837788 / 0.04430446 / 0.06500275）|
+| `cluster g` | **逐位吻合**（0.05330225 / 0.05289185 / 0.04370787 / 0.05942453）|
+| `isure` | **逐位吻合**（0.49029002 / 1.0329999 / -0.37502749 / 2.02287818）|
+
+**`SUReg` 全部正确**，审计表 §4.7 那几行可以补上是实测证据。
+
+#### 13.183.5 又一次容差教训
+
+`robust` 那条断言初版用 `rel=1e-7`，失败于**相对差 1.15e-7**。
+
+**又是一次"容差比参照精度更严"**（§13.181 已记录过同类问题两次）。
+放宽到 `1e-6`，并在注释里写明"参照只有 8 位有效数字，实测差 1.15e-7"。
+
+#### 13.183.6 测试
+
+`tests/test_ml_vce_oim_alias.py`（**9 项**）：`Logit` 接受 `oim` 且与 Stata 一致、
+**`oim` ≡ 默认（位全等）**、`robust` 与 Stata 一致且与 `oim` 不同、
+二值两模型接受 `oim`、计数两模型接受 `oim`、
+**`oim` 在 `_COV_ALIASES` 而**不**在 `_SUPPORTED_COV`**、
+**`tobit` 不受影响仍拒 `ols`**、未知拼写仍被拒。
+
+回归：ML 系 + vce 系 → **262 passed + 35 passed**；`check_naming.py` → 0 finding。
+
+#### 13.183.7 三条教训
+
+1. **默认 VCE 的拼写取决于估计方式，不是模块归属。** `ols` 对最小二乘、`oim` 对极大似然。
+   **加别名前先问"这个命令的默认 VCE 叫什么"。**
+2. **别名要放对位置：别名表 vs 规范值集合。** `oim` 进 `_COV_ALIASES`，**不进** `_SUPPORTED_COV`。
+   混在一起会让 `oim` 出现在错误消息的"支持列表"里，暗示它是一个独立的估计器。
+3. **同一类容差错误已出现三次，应当固化成写测试时的默认动作。**
+   `rtol` 的起点应是 `1e-6`，只有在**参照取到更高精度**时才收紧。

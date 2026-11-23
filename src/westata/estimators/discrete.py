@@ -104,6 +104,17 @@ __all__ = [
 #: ``HC0``/``HC1`` are statsmodels' (kept for API compatibility).
 _SUPPORTED_COV = ("nonrobust", "robust", "HC0", "HC1", "cluster", "opg")
 
+#: Stata's spelling for the default VCE of the ML families, mapped onto this package's canonical name.
+#:
+#: ``logit y x1 x2, vce(oim)`` is ACCEPTED by Stata and returns the same b and bse as the bare command --
+#: MEASURED on StataNow 19.5 (500 rows): both give se 0.11214436 / 0.09917744 / 0.09673762.  ``oim`` is the
+#: observed-information matrix, which is exactly what ``nonrobust`` already computes here, so this is an alias
+#: rather than a new estimator.
+#:
+#: NOT universal: ``tobit y x, vce(ols)`` is r(198), and ``oim`` is the ML spelling while ``ols`` is the
+#: least-squares one.  ``tests/test_ml_vce_oim_alias.py`` pins both directions.
+_COV_ALIASES = {"oim": "nonrobust"}
+
 #: The same set lowercased, for the membership tests that run on a canonicalised request.
 #: Derived rather than written out, so a value added to ``_SUPPORTED_COV`` cannot be accepted by
 #: one family and rejected by another (that is exactly how ``mlogit`` came to refuse ``cluster``
@@ -1820,7 +1831,9 @@ class _DiscreteBase:
         return reported_params, reported_cov, float(-objective(estimate))
 
     def _canonical_cov(self, requested: str) -> str:
-        canonical = requested.lower()
+        canonical = str(requested).lower()
+        # Stata's `vce(oim)` is this family's default VCE -- see `_COV_ALIASES`.
+        canonical = _COV_ALIASES.get(canonical, canonical)
         if canonical not in {value.lower() for value in _SUPPORTED_COV}:
             raise ValueError(
                 f"{self._stata_command}: unsupported cov_type {requested!r}; "

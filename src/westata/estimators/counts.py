@@ -1435,6 +1435,15 @@ class _ZeroInflatedBase(_CountBase):
         weighting, and fitting unweighted while a caller asked for weights would report valid-looking numbers
         for the wrong sample.
 
+        THAT REFUSAL MATCHES STATA, not a gap here. MEASURED on StataNow 19.5::
+
+            zip y x, inflate(z)                  b 0.482109  0.319356  -0.537139  -15.468797
+            zip y x, inflate(z) [fw=w]           r(198) option [ not allowed
+            zinb y x, inflate(z) [fw=w]          r(198) option [ not allowed
+
+        ``zip``/``zinb`` take no weights of any kind, so there is nothing to implement. The message says so
+        rather than implying the package is behind.
+
         ``offset``/``exposure`` implement Stata's ``offset(varname)``/``exposure(varname)``: both
         ``zip`` and ``zinb`` accept them (MEASURED).  They apply to the COUNT equation only; the
         inflation equation is a logit and takes no offset.
@@ -1442,9 +1451,11 @@ class _ZeroInflatedBase(_CountBase):
 
         if freq_weights is not None:
             raise ConsistencyError(
-                f"{cls._stata_command}: frequency weights are not implemented for this model. "
-                "Fitting unweighted and returning it under a weighted call would report numbers for the "
-                "wrong sample."
+                f"{cls._stata_command}: weights are not accepted for this model, and Stata refuses them "
+                "too -- `zip`/`zinb` take no `[fw=]`/`[aw=]`/`[iw=]`/`[pw=]` (StataNow 19.5 raises r(198) "
+                "\"option [ not allowed\"), so this is not a gap in westata. Fitting unweighted and "
+                "returning it under a weighted call would report numbers for the wrong sample, which is why "
+                "this refuses instead of ignoring the request."
             )
 
         model = super().from_formula(formula, data, subset=subset)

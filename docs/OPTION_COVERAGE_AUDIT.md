@@ -12160,3 +12160,93 @@ instead.
    **要按能力查，不是按类查**。
 3. **硬编码常数项会让趋势支持变成重写。** `np.ones(...)` 写死在设计矩阵里，
    加 `trend` 就没有增量路径可走。**参数化之前先看设计矩阵是怎么构造的。**
+
+
+### 13.162 计数族权重：`zip`/`zinb` 的拒绝是**与 Stata 一致**，`ztp`/`tnbreg` 才实现了权重
+
+承接 §13.161 的方法（按能力查，不按类查），本轮扫描了全部 109 条拒绝消息，
+找到一条**同样误导**的：零膨胀模型的权重。
+
+#### 13.162.1 实测：两个族的行为不同
+
+StataNow 19.5，500 行：
+
+| 命令 | 结果 |
+|---|---|
+| `zip y x, inflate(z)` | b 0.482109 0.319356 −0.537139 −15.468797 |
+| **`zip y x, inflate(z) [fw=w]`** | **r(198) `option [ not allowed`** |
+| **`zinb y x, inflate(z) [fw=w]`** | **r(198) `option [ not allowed`** |
+| `ztp y x` | b 0.61573015 0.0412016 |
+| **`ztp y x [fw=w]`** | **b 0.63012625 0.02295846**（接受）|
+| **`tnbreg y x, ll(0) [fw=w]`** | **r(198) `option [ not allowed`** |
+
+**`zip`/`zinb` 不接受任何权重语法**；`ztp` 接受 fweight，`tnbreg` 不接受。
+
+#### 13.162.2 本包的实现与 Stata 完全一致
+
+| 模型 | 权重 | 本包 | Stata |
+|---|---|---|---|
+| `zip`/`zinb` | 任何 | **拒绝** | **r(198) 拒绝** |
+| `ztp` | 无 | 0.61573015 / 0.0412016 | 同 |
+| `ztp` | `fweight` | **0.63012625 / 0.02295846** | 同 |
+| `tnbreg` | `fweight` | **拒绝** | **r(198) 拒绝** |
+
+**四个组合四对吻合。** 本包没有问题——只有消息。
+
+#### 13.162.3 修复：拒绝消息说明这是 Stata 的限制
+
+修复前：
+
+```
+zip: frequency weights are not implemented for this model. Fitting unweighted and
+returning it under a weighted call would report numbers for the wrong sample.
+```
+
+读起来是"本包还没写"。修复后：
+
+```
+zip: weights are not accepted for this model, and Stata refuses them too -- `zip`/`zinb`
+take no `[fw=]`/`[aw=]`/`[iw=]`/`[pw=]` (StataNow 19.5 raises r(198) "option [ not
+allowed"), so this is not a gap in westata. Fitting unweighted and returning it under a
+weighted call would report numbers for the wrong sample, which is why this refuses
+instead of ignoring the request.
+```
+
+并保留原来那句"为什么必须拒绝而不是忽略"——那个理由是对的，只是不该被读成"功能缺失"。
+
+#### 13.162.4 排查方法：先看标志的覆盖面
+
+同类的"fweight 未实现"消息在 `discrete.py:961` 也有一条，但那条受 `_supports_freq_weights` 控制。
+逐类核对：
+
+| 类 | 标志 |
+|---|---|
+| `_DiscreteBase`（基类） | `False` |
+| `Logit`/`Probit`/`Poisson`/`NegativeBinomial`/`NegativeBinomialNB1`/`OrderedLogit`/`OrderedProbit`/`MultinomialLogit` | **全部 `True`** |
+
+**每个具体类都覆盖为 `True`**，所以那条消息对任何实际模型都不会触发——
+它不是缺口，也不会误导（探不到）。
+
+#### 13.162.5 测试
+
+`tests/test_count_family_weights.py`（**8 项**）：
+零膨胀族拒绝权重、**消息把限制归因于 Stata**、**消息不含 "not implemented"**、
+**`ztp` 的 fweight 与 Stata 逐位吻合**、`ztp` 无权重与 Stata 吻合、
+**权重确实改变 `ztp` 的估计**。
+
+回归：`count`/`zip`/`trunc` → **244 passed**；`check_naming.py` → 0 finding。
+
+#### 13.162.6 三条教训
+
+1. **同一句"未实现"在不同模型上含义可能相反。** `zip` 的拒绝是**与 Stata 一致**，
+   `ztp` 的接受是**功能完整**。**看一条拒绝消息不能推断能力，要按模型实测。**
+2. **"为什么必须拒绝"与"为什么不能实现"是两个理由。** 原消息只写了前者，
+   读者会补上后者。**两条都要写，且要分开写。**
+3. **扫描全部拒绝消息是可行且高产的。** 109 条里本轮定位到 1 条误导；
+   按"能力在别处是否存在"筛选，比逐条读代码快。
+
+#### 13.162.7 一个 fixture 教训
+
+第一版测试的 Stata 常量取自**另一个 fixture**（`y` 未取 `maximum(y,1)`），
+导致 `ztp` 的 `x` 报 0.61573 对 Stata 0.50676 不符。
+用**同一份数据**重新取目标值后逐位吻合。已写进 `error.md`。

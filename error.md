@@ -6621,3 +6621,64 @@ lag_block = np.column_stack([...lags...] + [np.ones(target.size)])
 那它就是一个重写任务。**评估前先看设计矩阵是怎么构造的。**
 
 判据：`grep np.ones` / `np.column_stack` 在目标函数里的出现位置。
+
+## 360. 同一句「未实现」在不同模型上含义可能相反
+
+**现象**：两条几乎相同的拒绝消息：
+
+| 位置 | 消息 | 实际 |
+|---|---|---|
+| `discrete.py:961` | `frequency weights are not implemented for this model` | **不会触发**（所有具体类标志均为 True）|
+| `counts.py:1445` | `frequency weights are not implemented for this model` | **触发，但与 Stata 一致** |
+
+而 `ztp`/`tnbreg` 走的是另一条路径，其中 `ztp` **真的实现了权重**并与 Stata 逐位吻合。
+
+**教训**：**看一条拒绝消息不能推断能力。** 同一个短语可能表示：
+- 功能缺失（真缺口）；
+- 与参照实现一致的拒绝（不是缺口）；
+- 死代码（永远不触发）。
+
+判据：按**模型 × 选项**逐一实测，而不是读消息。
+
+---
+
+## 361. 「为什么必须拒绝」与「为什么不能实现」是两个理由
+
+**现象**：修复前的消息：
+
+```
+zip: frequency weights are not implemented for this model. Fitting unweighted and
+returning it under a weighted call would report numbers for the wrong sample.
+```
+
+**前半句**（"not implemented"）是错的——Stata 也不支持。
+**后半句**（"否则会报错样本的数"）是对的，而且**必须保留**——它解释了为什么不能默默忽略。
+
+问题在于：读者看到前半句，会给后半句补上一个不存在的因果
+（"因为实现不了，所以必须拒绝"），而实际原因是 **Stata 本身不接受**。
+
+**教训**：拒绝消息里通常有两件事：
+
+1. **能力从哪来**（是否存在、谁的限制）；
+2. **为什么不能忽略**（忽略会造成什么后果）。
+
+**两条都要写，且要分开写。** 只写第 2 条，读者会自己编一个第 1 条。
+
+---
+
+## 362. 扫描全部拒绝消息是可行且高产的
+
+**现象**：本轮的正则扫描出 **109 条**拒绝消息，按
+"包含 not implemented / not supported / not available" 筛选，
+再用"该能力是否在包内别处存在"判断，定位到 1 条误导。
+
+**成本**：一次扫描；**收益**：发现一个把"与 Stata 一致"说成"功能缺失"的消息。
+
+**教训**：当任务目标是"补齐缺失功能"时，
+**扫描拒绝消息是一个比逐个读选项更快的入口**——
+每条拒绝消息都是一个**关于能力的断言**，而断言可以直接对照实测。
+
+正则建议：
+```
+"([^"]{0,200}(?:not implemented|is not supported|not available)[^"]{0,200})"
+```

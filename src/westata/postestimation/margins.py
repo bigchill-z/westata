@@ -149,6 +149,11 @@ class MarginsResults:
     #: MEASURED on StataNow 19.5: `margins, dydx(x) at(x=0) noatlegend` prints the Conditional heading and the same
     #: estimate/standard error, with no "At: x = 0" line. It suppresses the LEGEND, not the conditioning.
     noatlegend: bool = False
+    #: Confidence level for the printed interval. MEASURED on StataNow 19.5 (`margins, dydx(x) level(90)`):
+    #: the header reads `[90% conf. interval]` and the two bounds move; the estimate, standard error and
+    #: statistic do not. The BOUNDS already responded to `level` before this field existed -- only the HEADER
+    #: was hardcoded to 95%, so the table said 95% while printing a 90% interval.
+    level: float = 0.95
     #: ``nose`` drops the standard errors AND everything derived from them. MEASURED on StataNow 19.5
     #: (``regress y x`` then ``margins, dydx(x) nose``): the "Model VCE: OLS" line disappears and the table
     #: shrinks to a single column::
@@ -354,9 +359,12 @@ class MarginsTable(list):
 
         column = first.column_label or "dy/dx"
         stat = first.stat_label or "z"
+        # THE LABEL FOLLOWS THE LEVEL. It was hardcoded to `[95% conf. interval]`, so `level(90)` printed a 90%
+        # interval underneath a header claiming 95% -- the numbers were right and the label lied about them.
+        percent = f"[{first.level * 100:g}% conf. interval]"
         return (
             f"{'':<13}|{column:>11}   std. err.      {stat}"
-            f"    P>|{stat}|     [95% conf. interval]"
+            f"    P>|{stat}|     {percent}"
         )
 
     @staticmethod
@@ -871,6 +879,7 @@ def _row_from_statistic(
         ci_lower=estimate - critical * std_err,
         ci_upper=estimate + critical * std_err,
         prediction=prediction,
+        level=float(level),
     )
 
 

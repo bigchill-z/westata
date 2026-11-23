@@ -718,11 +718,11 @@
 | vargranger 核心 | `var_granger(fitted)` | ✅ | 对 VECM 正确抛 UnsupportedError |
 vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates()` | postestimation/vargranger.py | **`separator(#)` 已实现**（每 N 行一条规则，默认只在方程之间）；`estimates()` 仍缺；见 §13.191 |
 | varlmar `mlag(#)` | `var_lmar(result, mlag=2)` | ✅ | |
-| varlmar `estimates()/separator()` | 无 | ❌ | |
+| estimates()/separator() `estimates()` / `separator()` | ✅ 内部计算 | ⛔ `separator()` | 见 §13.192 | **`separator()` 在 `varlmar`/`veclmar`/`varwle` 上是空操作**（表内无分组，或已按方程拆盒），实测输出逐字符相同；`estimates()` 仍缺 |
 | veclmar `mlag(#)` | `vec_lmar(result, mlag=2)` | ✅ | |
-| veclmar `estimates()/separator()` | 无 | ❌ | |
+| estimates()/separator() `estimates()` / `separator()` | ✅ 内部计算 | ⛔ `separator()` | 见 §13.192 | **`separator()` 在 `varlmar`/`veclmar`/`varwle` 上是空操作**（表内无分组，或已按方程拆盒），实测输出逐字符相同；`estimates()` 仍缺 |
 | varwle 核心 | `var_wle(result)` | ✅ | |
-| varwle `estimates()/separator()` | 无 | ❌ | |
+| estimates()/separator() `estimates()` / `separator()` | ✅ 内部计算 | ⛔ `separator()` | 见 §13.192 | **`separator()` 在 `varlmar`/`veclmar`/`varwle` 上是空操作**（表内无分组，或已按方程拆盒），实测输出逐字符相同；`estimates()` 仍缺 |
 
 ### 7.13 `wntestq`/`estat_correlogram`/`estat_dwatson`/`estat_bgodfrey`
 
@@ -14547,3 +14547,62 @@ Stata 两种情况用同一条规则。
 2. **展示选项要断言"规则数量"与"规则位置"两件事。** 只数数量会漏掉"规则跑到了表头正下方"。
 3. **规则串要独立断言。** 如果实现顺手改了分隔线宽度，数量断言仍会通过，
    但输出与 Stata 不再逐字符一致。
+
+### 13.192 `varlmar`/`veclmar`/`varwle` 的 `separator()`：Stata 接受但**空操作**
+
+承接 §13.191（`vargranger` 的 `separator()` 已实现）。§7.12 把同样的选项在另外三个命令上也记为 `❌`。
+
+本轮核实：**它在这三个命令上没有任何效果**，所以是 `⛔`，不是缺口。
+
+#### 13.192.1 实测（StataNow 19.5，`var y1 y2, lags(3)`）
+
+| 命令 | 表内规则 |
+|---|---|
+| `varlmar` | **0**（只有表头下与表尾两条边框）|
+| `varlmar, separator(1)` | **完全相同** |
+| `varlmar, separator(2)` | **完全相同**，`r(N)`/`r(df)` 也一致 |
+| `varwle` | 每个方程**独立一个盒子**，盒内无行规则 |
+| `varwle, separator(1)` | **完全相同** |
+
+#### 13.192.2 为什么是空操作
+
+- `varlmar` 的表**只有数据行，没有分组** —— 没有可分隔的对象；
+- `varwle` **已经按方程拆成多个盒子**（`Equation: y1` / `Equation: y2` / `Equation: All`）
+  —— 盒内分隔无处可加。
+
+#### 13.192.3 与 `vargranger` 的对比
+
+| 命令 | 表结构 | `separator()` |
+|---|---|---|
+| **`vargranger`** | 单表、行按方程**分组** | **默认在组间加一条 → 选项有意义** |
+| `varlmar` | 单表、**无分组** | 空操作 |
+| `varwle` | **每方程一盒** | 空操作 |
+
+**这正是 §13.191 实现 `vargranger` 的理由，也是这里不实现的理由。**
+
+#### 13.192.4 不实现的第二个理由
+
+给这三个函数加 `separator=` 会造出**三个"唯一效果是被忽略"的参数**——
+与本审计一直在清除的缺陷同类（第 154 轮的死参数 `reps`、第 164 轮为 `absorb_test` 编造依据）。
+
+#### 13.192.5 测试
+
+`tests/test_separator_inert_on_lm_wle.py`（**9 项**）：
+`varlmar` 无表内规则、`varwle` 按方程拆盒、**每盒恰一条规则**、
+**三个函数都不接受 `separator`**（钉住决定，未来若改会失败并被迫说明理由）、
+**`vargranger` 仍然接受**（对比使决定可读）、`vargranger` 默认规则存在、
+`varlmar` 的统计量正常。
+
+其中"三个函数不接受 `separator`"这条是**决策钉**：
+未来若有人想加，测试会失败，从而**必须解释为什么**，而不是静默加一个无效参数。
+
+回归：`varlmar`/`varwle`/`vargranger` 系 → **47 passed**；`check_naming.py` → 0 finding。
+
+#### 13.192.6 三条教训
+
+1. **同一选项在不同命令上可能"有意义"与"无意义"并存。** 判断依据不是选项名，
+   而是**该命令的表结构有没有可分隔的分组**。
+2. **"参照接受"不等于"该实现"。** 参照接受但无效果时，本包接受它也只是**多一个无效参数**。
+   记 `⛔` 并引用参照行为，比实现它更忠实。
+3. **决策要写成测试。** "不实现"这个决定如果没有测试保护，下一轮可能被重新提出。
+   `test_the_three_functions_do_not_offer_separator` 让这个决定**可被质疑、也可被追溯**。

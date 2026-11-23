@@ -985,7 +985,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
-| `nose` / `noweights`/`noesample`/`emptycells()`/... | **`margins(..., nose=True)`** / 其余⛔ | ✅/⛔ | margins.py `nose` | **`nose` 已实现**：**VCE 行**、**`Delta-method` 横幅**、**五个派生列**三处同时消失，估计值与描述信息保留；见 §13.220 |
+| `nose` / `noesample` / `noweights`/`emptycells()`/... | **`margins(..., nose=True)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **`nose` 已实现**（三处同时消失）；**`noesample` 已明确拒绝**——它**不是显示选项**（改变被平均的样本），且本包不保留被丢弃的行；见 §13.220 / §13.221 |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
@@ -16590,3 +16590,70 @@ dy/dx wrt:  x
    （`Number of obs`、`Expression:`）——**它们不是精度的一部分**。
 3. **同一个结果对象有两条渲染路径时，标志要在两条上都测。** 单行走 `MarginsResults.__str__`，
    多行走 `MarginsTable.render`；**只测一条会给另一条留下漏洞。**
+
+### 13.221 `margins ..., noesample`：**不是显示选项**，且本包无法实现——明确拒绝
+
+承接 §13.220（`nose`）。§9.1 把那 9 个选项记在同一格并标注"纯显示"，
+**但 `noesample` 不属于这一类**。
+
+#### 13.221.1 实测（StataNow 19.5，200 行，每第 10 个 `y` 缺失）
+
+| 命令 | `Number of obs` | `dy/dx` | 标准误 |
+|---|---|---|---|
+| `margins, dydx(x)` | **180**（估计样本）| .5305447 | .0771523 |
+| **`margins, dydx(x) noesample`** | **200**（全部观测）| **.5305447** | **.0771523** |
+
+**估计值与标准误完全相同，只有报告的 N 变化。**
+
+这正是它值得**拒绝而非忽略**的理由：**一张写着 180 的表，是"另一个问题的答案"，而它看起来完全正常。**
+
+#### 13.221.2 定义（`margins.sthlp:479-481`）
+
+> "`noesample` specifies that `margins` **not restrict its computations to the estimation sample** used by the
+> previous estimation command."
+
+#### 13.221.3 为什么本包无法实现
+
+要访问被丢弃的行，**估计器必须保留它们**。而 `Regress` 只存估计样本：
+
+```
+len(df)          = 200
+result.nobs      = 180
+model_data 行数  = 180
+```
+
+**补上这个保留能力要改每一个估计器**，不是一个 `margins` 标志能解决的。
+
+#### 13.221.4 处置：明确拒绝
+
+```python
+if noesample:
+    raise UnsupportedError(
+        "margins: noesample is not available. It reports margins over the WHOLE dataset "
+        "while keeping the estimation sample's coefficients, which needs the dropped rows; "
+        "this package retains only the estimation sample, so the reported N would be wrong "
+        "rather than merely different."
+    )
+```
+
+**接受并报告 180，是最坏的结果**——一个看起来正确的表。
+
+#### 13.221.5 测试
+
+`tests/test_margins_noesample.py`（**8 项**）：
+**fixture 的估计样本确实更小**（200 行数据集、180 行估计样本；否则所有断言会空过）、
+**`noesample` 被拒绝**、**消息说明原因**、
+**默认路径仍报 180**、**默认边际效应与 Stata 一致**（`.5305447`）、
+**`noesample=False` ≡ 省略**、**与 `nose` 组合时仍抛错**（不被掩盖）、
+**`nose` 单独仍可用**。
+
+回归：`margins` 系 → **233 passed**；`check_naming.py` → 0 finding。
+
+#### 13.221.6 三条教训
+
+1. **同一格里的选项未必同类。** 9 个选项被一起标注"纯显示"，**而 `noesample` 改变的是被平均的样本**。
+   **判据：一格多个选项时，逐个确认它改的是"呈现"还是"计算"。**
+2. **"拒绝"要带上"如果接受会错在哪"。** 只说"不支持"会让人以为可绕开；
+   说明"报告的 N 会是错的"才让人明白**这不是可用性问题，而是正确性问题**。
+3. **fixture 必须让被拒的选项真的有区别。** 在完整数据集上 `noesample` **毫无效果**，
+   那样的测试对"是否该拒绝"没有任何信息量。**已单独断言 200 行 / 180 行。**

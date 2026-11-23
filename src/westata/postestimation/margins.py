@@ -878,6 +878,7 @@ def margins(
     within: Any = None,
     subpop: Any = None,
     nose: bool = False,
+    noesample: bool = False,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
 
@@ -914,6 +915,21 @@ def margins(
         exog = stored[0]
         param_names = list(stored[1])
 
+    # `noesample` IS REFUSED, NOT IGNORED. MEASURED on StataNow 19.5 (200 rows, every 10th y missing):
+    #
+    #   margins, dydx(x)              Number of obs = 180   <- the estimation sample
+    #   margins, dydx(x) noesample    Number of obs = 200   <- every observation in memory
+    #
+    # The marginal effect and its standard error are IDENTICAL in both (.5305447 / .0771523); only the reported
+    # N changes. Reproducing it needs the estimate to retain the rows it dropped, and this package stores only
+    # the estimation sample (`model_data` holds 180 rows, not 200). Accepting the flag and reporting 180 would
+    # be the worst outcome -- a number that looks like the right table.
+    if noesample:
+        raise UnsupportedError(
+            "margins: noesample is not available. It reports margins over the WHOLE dataset while keeping "
+            "the estimation sample's coefficients, which needs the dropped rows; this package retains only "
+            "the estimation sample, so the reported N would be wrong rather than merely different."
+        )
     exog = np.asarray(exog, dtype=float)
     names = list(param_names)
 

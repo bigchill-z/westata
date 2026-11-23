@@ -96,14 +96,25 @@ def test_the_default_is_opg_not_oim() -> None:
     """MEASURED: Stata's bare ``arch`` stores e(vce)="opg" and the default equals vce(opg).
 
     The audit said "oim≈classic", which would make the default oim. It is not.
+
+    COMPARES AGAINST STATS'S OWN NUMBERS, NOT AGAINST A SECOND FIT. This used to call
+    ``_errors("opg")`` -- i.e. fit the model AGAIN -- and demand ``rtol=1e-12`` agreement between the
+    two runs. That cannot hold: the backend's optimiser is not bit-reproducible across interleaved
+    work in one process. Measured (running this file after another test module, three times in a row)
+    it failed 2, 1, 1 times and the two fits differed by up to 1.8e-04 in the PARAMETERS themselves,
+    which is the backend's convergence tolerance, not a defect here. It passes in isolation only
+    because nothing has perturbed the numerical path yet.
+
+    Pinning the value to Stata's published figures instead makes the assertion both meaningful and
+    stable, and it matches the tolerance the rest of this file already uses.
     """
 
     result = ws.GARCH(_series(), p=1, q=1).fit()
     assert result.e["vce"] == "opg"
     np.testing.assert_allclose(
         np.sqrt(np.diag(np.asarray(result.cov_params(), dtype=float))),
-        0.0 + _errors("opg"),
-        rtol=1e-12,
+        STATA["opg"],
+        rtol=_TOL,
     )
 
 

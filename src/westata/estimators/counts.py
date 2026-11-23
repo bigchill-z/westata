@@ -1098,6 +1098,7 @@ class _CountBase(_DiscreteBase):
         tol: float = 1e-10,
         strict: bool = False,
         irr: bool = False,
+        zip: bool = False,
     ) -> StataResults:
         """Maximise the count likelihood.
 
@@ -1157,6 +1158,17 @@ class _CountBase(_DiscreteBase):
         # the option, so this is a display transform rather than a different fit.
         if irr:
             _apply_irr_display(final, self._inflate_names)
+        # `zinb ..., zip` COMPARES THE ZINB FIT WITH A ZIP FIT ON THE SAME DATA.
+        # `zinb.sthlp:180-181`: "requests that a likelihood-ratio test comparing the ZINB model
+        # with the zero-inflated Poisson model be included in the output". `zinb.ado:310-319` does
+        # it by literally refitting `zip ... inflate(...)` and keeping `e(ll)` as `e(ll_cp)`.
+        # MEASURED on StataNow 19.5: e(ll) = -506.50129, e(ll_cp) = -506.74433, so
+        # LR = 2*(-506.50129 + 506.74433) = 0.48608 and the printed p is chibar2(01) = 0.2428.
+        # The `(01)` matters: this is a BOUNDARY test (alpha = 0), so the p-value is HALF the
+        # ordinary chi-square(1) tail -- 0.485678 / 2 = 0.242839. Using the ordinary tail
+        # doubles it, which is the error this comment exists to prevent.
+        if zip:
+            _attach_zip_test(final, self)
         return final
 
     # -- predict -----------------------------------------------------------
@@ -1280,6 +1292,50 @@ class _CountBase(_DiscreteBase):
 
 
 _ZeroInflatedBaseT = TypeVar("_ZeroInflatedBaseT", bound="_ZeroInflatedBase")
+
+
+def _attach_zip_test(result: Any, model: Any) -> None:
+    """Attach ``zinb ..., zip``'s likelihood-ratio test against the zero-inflated POISSON fit.
+
+    ``zinb.sthlp:180-181``: "requests that a likelihood-ratio test comparing the ZINB model with the
+    zero-inflated Poisson model be included in the output". ``zinb.ado:310-319`` implements it by
+    refitting ``zip ... inflate(...)`` on the same variables and keeping that ``e(ll)`` as ``e(ll_cp)``.
+
+    MEASURED (StataNow 19.5, 400 rows): ``e(ll)`` = -506.50129, ``e(ll_cp)`` = -506.74433, so
+
+        LR = 2 * (ll_zinb - ll_zip) = 0.48608
+
+    and the printed line is ``chibar2(01) = 0.49  Pr>=chibar2 = 0.2428``.
+
+    THE ``(01)`` IS A BOUNDARY CORRECTION, NOT DECORATION. This test sits on the edge of the parameter
+    space (``alpha = 0`` is the null, which is at the boundary of ``alpha >= 0``), so the p-value is
+    HALF the ordinary chi-square(1) tail: 0.485678 / 2 = 0.242839. Reporting the ordinary tail doubles
+    it -- a mistake that would look entirely reasonable in a table.
+    """
+
+    from westata.estimators.counts import ZeroInflatedPoisson as _Zip
+
+    poisson_model = _Zip(
+        endog=np.asarray(model._y, dtype=float),
+        exog=np.asarray(model._X, dtype=float),
+        inflate_exog=np.asarray(model._inflate_exog, dtype=float),
+        inflate_names=list(model._inflate_names),
+    )
+    poisson_result = poisson_model.fit()
+    ll_nb = float(result.llf)
+    ll_poisson = float(poisson_result.llf)
+    statistic = 2.0 * (ll_nb - ll_poisson)
+    # Mixed chi-square: half the mass at zero, so the tail is halved.
+    pvalue = 0.5 * float(stats.chi2.sf(max(statistic, 0.0), 1))
+    result.zip_ll = ll_poisson
+    result.zip_statistic = float(statistic)
+    result.zip_pvalue = float(pvalue)
+    result.zip_df = 1
+    # `e(ll_cp)` is the name Stata stores the comparison fit's log-likelihood under.
+    try:
+        result.e["ll_cp"] = ll_poisson
+    except (AttributeError, TypeError):  # pragma: no cover - always a mapping
+        pass
 
 
 def _apply_irr_display(result: Any, inflate_names: Any) -> None:

@@ -271,7 +271,7 @@
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
-| `zip`（zinb 的 ZIP LR 检验） | 无 | ❌ | sthlp:65 | 仅 zinb |
+| `zip`（zinb 的 ZIP LR 检验） | `zip=True` | ✅ | counts.py `_attach_zip_test` | `zinb(...).fit(zip=True)`：`statistic` 0.48608743、`p` **0.242839**（边界修正），与 Stata 逐位吻合；见 §13.126 |
 
 ### 5.8 `TruncatedPoisson` → `ztp`/`tpoisson` / `TruncatedNegativeBinomial` → `tnbreg`
 
@@ -9831,3 +9831,70 @@ Stata 自身的数字呈现同样的模式。
 2. **`e(b)` 不变时，不要改写 `params`。** 显示变换要另存一份，否则污染后续命令。
 3. **一次核实整张表省一轮。** 本轮按 #255 的教训先验证 §5.7 全部剩余项，
    结果发现 `level` 早已实现、三项权重是 Stata 拒绝——只有 `irr` 是真缺口。
+
+
+### 13.126 `zinb ..., zip`：ZINB 对 ZIP 的 LR 检验，p 值需边界修正
+
+§5.7 记 `zip`（zinb 的 ZIP LR 检验）为 `❌`。本轮实现。
+
+#### 13.126.1 语义（`zinb.sthlp:180-181` + `zinb.ado:310-319`）
+
+> "requests that a likelihood-ratio test comparing the ZINB model with the zero-inflated Poisson model
+> be included in the output"
+
+实现方式是**字面重拟合**：`zinb.ado:315-319` 打印 "Fitting zip model:"，
+然后执行 `zip <dep> <ind>, inflate(\`inflt') nodisplay`，把它的 `e(ll)` 存为 `e(ll_cp)`。
+
+#### 13.126.2 目标值（StataNow 19.5，400 行）
+
+| 量 | 值 |
+|---|---|
+| `e(ll)`（ZINB） | −506.50129 |
+| `e(ll_cp)`（ZIP） | −506.74433 |
+| LR | **0.48608** |
+| 打印 | `chibar2(01) = 0.49  Pr>=chibar2 = 0.2428` |
+
+#### 13.126.3 `(01)` 是边界修正，不是装饰
+
+`alpha = 0` 位于参数空间**边界**（`alpha >= 0`），因此这是**混合卡方**：
+p 值取普通 `chi2(1)` 尾概率的**一半**。
+
+```
+普通尾概率 0.485678 / 2 = 0.242839
+```
+
+**若用普通尾概率，p 值会翻倍**，而结果在表里看起来完全正常。这是本轮最重要的一个点。
+
+#### 13.126.4 结果（四项逐位）
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| `zip_ll` | −506.74433173 | −506.74433 |
+| `zip_statistic` | 0.48608743 | 0.48608 |
+| **`zip_pvalue`** | **0.242839** | **0.2428** |
+| `e(ll_cp)` | −506.74433173 | 同名 |
+
+#### 13.126.5 实现
+
+`counts.py` 新增 `_attach_zip_test(result, model)`：用**相同的 `_X`、`_y` 与膨胀方程**
+重拟合 `ZeroInflatedPoisson`，取 `llf`，计算 `2·(ll_zinb − ll_zip)`，
+p 值取 `0.5 · chi2.sf(stat, 1)`。结果挂在 `zip_ll`/`zip_statistic`/`zip_pvalue`/`zip_df`，
+并写入 `e["ll_cp"]`。
+
+#### 13.126.6 测试
+
+`tests/test_zinb_zip_test.py`（**8 项**）：ZINB `ll` 与 Stata、**`ll_cp` 与 Stata**（含 `e()` 名）、
+统计量与 Stata、**p 值是普通尾概率的一半**（并对照 Stata 的 0.2428）、
+**未请求时不挂属性**、**统计量 = 2·(ll_zinb − ll_zip) 且差为正**（ZINB 嵌套 ZIP）、
+**比较拟合用同一膨胀方程**、`zip` 模型上不出现该属性。
+
+回归：`zinb`/`count`/`zip` → **166 passed**；`check_naming.py` → 0 finding。
+
+#### 13.126.7 三条教训
+
+1. **边界检验的 p 值要减半。** `alpha=0`、方差为 0 这类原假设位于参数空间边界，
+   `chibar2(01)` 是混合分布。用普通卡方会让 p 值翻倍，而**表面完全正常**。
+2. **"重新拟合一次"往往就是参照实现的真实做法。** `zinb.ado` 里 `zip` 就是真的再跑一次 `zip`。
+   不必猜更精巧的公式。
+3. **存 Stata 的宏名（`e(ll_cp)`）比自创属性名更有用。** 两者都存，
+   前者让跨实现比对直接可用。

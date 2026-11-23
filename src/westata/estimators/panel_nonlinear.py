@@ -663,6 +663,49 @@ def _resolve_panel_offset(
     return np.asarray(shift, dtype=float), name
 
 
+def _apply_panel_irr_display(result: "Any") -> None:
+    """Attach Stata's ``irr`` view for the panel count models: ``exp(b)``, and ``/lnalpha`` omitted.
+
+    MEASURED on StataNow 19.5 (``xtnbreg y x, fe irr``, 25 panels x 6 periods)::
+
+        e(b)          x 0.49381887   _cons 4.27854624
+        irr table     x 1.638562     _cons 72.1355        (= exp of each)
+
+    and there is NO ``/lnalpha`` row in that table, even though ``e(b)`` carries it. So the transform is
+    ``exp`` on the regressors with the dispersion parameter DROPPED from the view, not transformed.
+
+    Recorded separately rather than overwriting ``params``: ``e(b)`` is unchanged by ``irr`` (measured),
+    so replacing the parameters would misreport the model to every later command.
+    """
+
+    names = [str(name) for name in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    covariance = np.asarray(result.cov_params(), dtype=float)
+    standard_errors = np.sqrt(np.diag(covariance))
+    transformed = np.array(params, dtype=float, copy=True)
+    transformed_se = np.array(standard_errors, dtype=float, copy=True)
+    rows: list[int] = []
+    for index, name in enumerate(names):
+        # `/lnalpha` (and any other slash-named auxiliary) is not shown in an IRR table.
+        if name.startswith("/"):
+            continue
+        rows.append(index)
+        ratio = float(np.exp(params[index]))
+        transformed[index] = ratio
+        transformed_se[index] = abs(ratio) * float(standard_errors[index])
+    level = float(getattr(result, "_level", 0.95) or 0.95)
+    critical = float(stats.norm.ppf(0.5 + level / 2.0))
+    lower = np.array(params, dtype=float, copy=True)
+    upper = np.array(params, dtype=float, copy=True)
+    for index in rows:
+        lower[index] = float(np.exp(params[index] - critical * standard_errors[index]))
+        upper[index] = float(np.exp(params[index] + critical * standard_errors[index]))
+    result.irr_b = transformed
+    result.irr_se = transformed_se
+    result.irr_ci = (lower, upper)
+    result.irr_rows = rows
+
+
 class _PanelBase:
     """Shared plumbing: sample construction, optimiser, assembly, ``e()``."""
 
@@ -2928,6 +2971,8 @@ class PanelNbRegress(_PanelBase):
         intpoints: int = 12,
         maxiter: int = 500,
         strict: bool = False,
+        irr: bool = False,
+        level: float | None = None,
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
@@ -3086,7 +3131,7 @@ class PanelNbRegress(_PanelBase):
             ),
         }
         extra.update(self._group_size_summary(groups))
-        return self._assemble(
+        final = self._assemble(
             beta,
             names,
             covariance,
@@ -3101,6 +3146,15 @@ class PanelNbRegress(_PanelBase):
             regressor_names=names,
             n_groups=len(groups),
         )
+        # `xtnbreg ..., irr` REPORTS exp(b) FOR THE COUNT EQUATION AND OMITS /lnalpha.
+        # MEASURED on StataNow 19.5 (`xtnbreg y x, fe irr`): the printed table shows IRR
+        # 1.638562 for x (= exp 0.49381887) and 72.1355 for _cons (= exp 4.27854624),
+        # with no /lnalpha row at all; `e(b)` itself is unchanged by the option.
+        if irr:
+            _apply_panel_irr_display(final)
+        if level is not None:
+            final._level = float(level)
+        return final
 
     def _newton(
         self,

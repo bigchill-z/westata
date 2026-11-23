@@ -500,7 +500,8 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.55570150 对 Stata 0.55570108；`offset` 与 `exposure` 一致；`constraints()` 仍缺；见 §13.139 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:65 | |
-| `irr`/`lrmodel`/`nocnsreport`/`collinear` | 无 | ❌ | help:69-72,79 | |
+| `irr` | `irr=` | ✅ | panel_nonlinear.py `_apply_panel_irr_display` | `x` IRR 1.63856175 对 Stata 1.638562；**`/lnalpha` 不进入 IRR 表**；见 §13.140 |
+| `lrmodel`/`nocnsreport`/`collinear` | 无 | ⛔ | | 纯显示 |
 | `intpoints(#)` | `fit(intpoints=12)`（fe 忽略） | ⚠️ | panel_nonlinear.py:1980 | |
 
 ### 6.6 `xttobit` → PanelTobit
@@ -10698,3 +10699,63 @@ def _linear(beta):
    而它可能仍然收敛、给出看似合理的数字。
 3. **同名机制在别的类里存在，不代表本类已接上。** `_panel_offset` 在 `PanelPoisson.fit`
    里有完整消费逻辑，`PanelNbRegress` 完全没有。**复用机制时要核对消费端，不只核对存储端。**
+
+
+### 13.140 `xtnbreg ..., irr`：只变换回归元，`/lnalpha` 不进入 IRR 表
+
+§6.5 记 `irr` 为 `❌`。本轮实现。
+
+#### 13.140.1 语义（`xtnbreg y x, fe irr` 实测，25 组×6 期）
+
+| | `e(b)` | IRR 表 |
+|---|---|---|
+| `x` | 0.49381887 | **1.638562**（= `exp`）|
+| `_cons` | 4.27854624 | **72.1355**（= `exp`）|
+| `/lnalpha` | 有 | **表中不出现** |
+
+**两个要点**：`irr` 对回归元取 `exp`；**离散参数被整体省略**，不是变换后显示。
+`e(b)` 本身不变（实测两次拟合的系数完全相同）。
+
+#### 13.140.2 结果
+
+| 参数 | 本包 IRR | Stata IRR |
+|---|---|---|
+| `x` | **1.63856175** | 1.638562 |
+| `_cons` | 72.14412299 | 72.1355 |
+
+`_cons` 的 1e-4 偏差来自**系数本身**（4.27866583 对 4.27854624，差 3e-5），
+被 `exp` 放大。测试据此对两行给了不同容差，并在文档里写明原因。
+
+#### 13.140.3 实现
+
+- `PanelNbRegress.fit` 新增 `irr=` 与 `level=`；
+- 新增模块级 `_apply_panel_irr_display(result)`：回归元取 `exp(b)`、
+  `|exp(b)|·se`、`exp(b ± z·se)`；**跳过所有 `/` 开头的辅助参数**；
+- 结果存 `irr_b`/`irr_se`/`irr_ci`/`irr_rows`，**`params` 不动**。
+
+#### 13.140.4 与截断模型实现的一个差别
+
+第 117 轮为 `ztp`/`tnbreg` 写的 `_apply_irr_display` 已经能跳过 `/` 开头的参数，
+但它的过滤条件里还带着 `inflate:` 前缀判断（为零膨胀模型服务）。
+本轮的 `_apply_panel_irr_display` 是面板独立实现，条件更简单：
+**跳过 `/` 即辅助参数**。
+
+两处并存是有意的：零膨胀模型需要"只变换计数方程"，面板模型没有那个分块。
+
+#### 13.140.5 测试
+
+`tests/test_xtnbreg_irr.py`（**7 项**）：系数与 Stata、**IRR 与 Stata**、
+**IRR 即 `exp(b)`**、**`params` 不被改写**、IRR 视图与原始系数不同、
+**辅助参数不进 IRR 行**、未请求时无该属性。
+
+回归：`panel_nonlinear`/`xtnbreg`/`xtpoisson` → **172 passed, 1 skipped**；
+`check_naming.py` → 0 finding。
+
+#### 13.140.6 三条教训
+
+1. **`irr` 不是"给所有系数取指数"。** `xtnbreg` 的 IRR 表**省略**离散参数；
+   若一并变换会给出一个 `exp(-0.5)` 之类的"IRR"，看起来正常但没有意义。
+2. **指数会放大系数的小误差。** 系数差 3e-5，IRR 差 1e-4。断言 IRR 时必须意识到这一点，
+   否则会把容差设得过紧并误判为实现错误。
+3. **同名选项在不同模型族里语义可以不同。** 零膨胀的 `irr` 只变换计数方程，
+   面板的 `irr` 变换全部回归元但省略离散参数。**不能把一处实现直接套到另一族。**

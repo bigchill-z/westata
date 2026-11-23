@@ -1048,7 +1048,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat lroc`/auc | AUC ✅ + `all=` ✅ + `beta=` ✅ | **完全覆盖**（绘图项 ⛔）；见 §13.113、§13.114 |
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
-| `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
+| `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️ | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadjust` ❌ | **本轮修正 AR chi2 的分母自由度**（原用 `n-k`，应为 **`n`**，偏低 `n/(n-k)`≈1.01，三组样本验证）；见 §13.229 |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
 | `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | `group` ❌；display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 逐字符一致）；`group` 需权重/聚类上下文，保持拒绝；见 §13.190 |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
@@ -17156,3 +17156,69 @@ Note: AICc and BIC use N = number of observations. See [R] IC note.
    **错误信息指向赋值处而非声明处**，容易误判成别的问题。
 3. **互斥选项要显式报错。** Stata 说 "only one is allowed"，
    **实现成"某个优先"会让调用方在毫不知情下拿到另一张表**。
+
+### 13.229 `estat weakrobust` 的 Anderson–Rubin **chi2 用错了自由度**——修正 1% 的系统偏差
+
+本轮本打算实现 `ci`，核实 AR 统计量时发现**既有实现有偏差**。
+
+#### 13.229.1 实测（StataNow 19.5，300 行，1 个内生、1 个排除工具变量）
+
+| seed | 本包（修正前）| Stata | 比值 |
+|---|---|---|---|
+| 4401 | 30.8167 | **31.13** | 1.010167 |
+| 5501 | 34.6672 | **35.02** | 1.010177 |
+| 6601 | 42.5943 | **43.02** | 1.009994 |
+
+**比值恒为 `n/(n−3) = 300/297 = 1.010101`**——不是随机误差。
+
+#### 13.229.2 根因：两种形式的**分母自由度不同**
+
+Stata 的 `estat weakrobust` 同时打印两个统计量，它们**用不同的分母**：
+
+| 形式 | 分母 | 本例值 |
+|---|---|---|
+| **chi2** | `RSS_unrestricted / n` | **31.128**（Stata 31.13）|
+| **F** | `RSS_unrestricted / (n − k)` | 30.8167 |
+
+而本包写的是 `chi2 = q * f_statistic`——**把 F 的分母借给了 chi2**，于是低了 `n/(n−k)`。
+
+**三组独立样本逐一验证**：
+
+```
+df = n-3 -> 30.8167   df = n -> 31.128    Stata: 31.13
+df = n-3 -> 34.6672   df = n -> 35.0174   Stata: 35.02
+df = n-3 -> 42.5943   df = n -> 43.0245   Stata: 43.02
+```
+
+#### 13.229.3 两条既有测试**为这个错误作保**
+
+`test_the_chi2_form_is_q_times_the_f` 断言 `chi2 == q * F`，
+`test_the_multi_endogenous_statistic_is_the_restricted_f` 断言 `chi2 == q * expected_f`
+——**两条都通过**，因为左右两边来自同一个错公式。
+
+**这是"自参照断言"的第三次出现**（§13.149 记过同类）：**比较两个都由自己计算的量，永远发现不了共同的偏差。**
+
+已按实测改写：断言**比值** `chi2 = q · F · n/(n−k)`，并**额外断言"不等于 `q · F`"**。
+
+#### 13.229.4 修正后
+
+```
+Anderson-Rubin chi2(1) =   31.1280      <- Stata 31.13
+               F(1,297) =   30.8167       <- 保持 n-k 自由度
+```
+
+**两种形式并存、各自用各自的分母**——这正是 Stata 的行为。
+
+#### 13.229.5 `ci` 为何仍不实现
+
+`ci` 要在 AR 统计量之上**反解置信区间**（求解 `AR(β) ≤ 临界值` 的 β 范围）。
+AR 现已正确，但**区间反解尚未验证过与 Stata 一致**，因此本轮只交付统计量的修正。
+
+#### 13.229.6 三条教训
+
+1. **两条测试同时通过，可能因为它们错在同一处。** `chi2 == q*F` 的断言左右同源。
+   **判据：等式两边若都由本包计算，必须再找一个"外部锚点"（此处是 Stata 的数值）来验证。**
+2. **1% 的偏差很容易被"容差"吸收。** 若测试用 `rel=0.02`，这个错误会永久留在代码里。
+   **比值恒等于 `n/(n−k)` 才是它是系统偏差而非数值噪声的证据。**
+3. **同一张表里两个统计量可以有不同分母。** chi2 与 F 并列时，**不要假设它们只差一个常数**——
+   **逐项确认每个统计量的自由度来源。**

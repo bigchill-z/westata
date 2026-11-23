@@ -82,13 +82,30 @@ def test_the_ar_statistic_matches_the_restricted_f(strong_model) -> None:
     assert reported.f_statistic == pytest.approx(expected, rel=1e-10)
 
 
-def test_the_chi2_form_is_q_times_the_f(strong_model) -> None:
-    """Stata reports both forms; they differ by the numerator df."""
+def test_the_chi2_form_is_not_q_times_the_f(strong_model) -> None:
+    """CHANGED BY ROUND 212, and the old assertion was wrong.
 
-    reported = strong_model[1].estat_weak_instrument_robust()
+    It said ``chi2 == q * F`` and passed, because both sides came from the same wrong formula. MEASURED on
+    StataNow 19.5 (300 rows, one endogenous regressor): the chi2 uses ``RSS_unrestricted / n`` while the F printed
+    beside it uses ``RSS_unrestricted / (n - k)``, so the two differ by exactly ``n / (n - k)`` = 300/297 =
+    1.010101. Three independent samples confirmed it, with Stata's chi2 = 31.13 / 35.02 / 43.02 against
+    ``q * F`` = 30.8167 / 34.6672 / 42.5943.
+
+    So the relation to assert is the RATIO, not the equality -- and the ratio also pins the denominator each form
+    uses, which an equality assertion could not distinguish.
+    """
+
+    frame, result = strong_model
+    reported = result.estat_weak_instrument_robust()
+    n = float(getattr(result, "nobs"))
+    k = n - float(reported.df_denom)
 
     assert reported.statistic == pytest.approx(
-        reported.df * reported.f_statistic, rel=1e-12
+        reported.df * reported.f_statistic * (n / (n - k)), rel=1e-9
+    )
+    # And explicitly NOT the plain product, which is what this test used to demand.
+    assert reported.statistic != pytest.approx(
+        reported.df * reported.f_statistic, rel=1e-6
     )
 
 
@@ -336,7 +353,11 @@ def two_endogenous():
 
 
 def test_the_multi_endogenous_statistic_is_the_restricted_f(two_endogenous) -> None:
-    """Two instruments tested, so ``q = 2`` and ``chi2 = 2 * F``."""
+    """Two instruments tested, so ``q = 2``; the chi2 divides by ``n`` where the F divides by ``n - k``.
+
+    CHANGED BY ROUND 212: this test used to assert ``chi2 == q * F``, which held only because both sides shared the
+    wrong denominator. See `test_the_chi2_form_is_not_q_times_the_f` for the measurement.
+    """
 
     frame, result = two_endogenous
     n = len(frame)
@@ -358,7 +379,9 @@ def test_the_multi_endogenous_statistic_is_the_restricted_f(two_endogenous) -> N
 
     reported = result.estat_weak_instrument_robust(ar=True)
     assert reported.f_statistic == pytest.approx(expected_f, rel=1e-10)
-    assert reported.statistic == pytest.approx(q * expected_f, rel=1e-10)
+    assert reported.statistic == pytest.approx(
+        q * expected_f * (n / (n - unrestricted_design.shape[1])), rel=1e-10
+    )
     assert reported.df == q
 
 

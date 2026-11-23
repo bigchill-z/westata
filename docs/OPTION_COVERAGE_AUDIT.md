@@ -264,7 +264,7 @@
 | `inflate()`（必需） | `inflate=` / `inflate_exog` | ✅ | counts.py:784-835 | |
 | `probit`（膨胀方程用 probit） | 无（恒 logit） | ❌ | counts.py:304-306 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `exposure()/offset()/constraints()` | 无 | ❌ | | |
+| `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
@@ -9644,3 +9644,66 @@ dipw = cond(t, -p(1-p)/p^2, 0)       // i==j
    **承诺"读完就停"是关键**——它防止无限投入。
 3. **接受偏差时，要把证据写进测试。** 双向断言 + 候选清单，让 0.17% 这个数字
    既是**已知的**，又是**受监控的**。
+
+
+### 13.123 `zip`/`zinb` 的 `exposure()`/`offset()` 早已实现，缺的只是记录
+
+§5.7 记 `exposure()/offset()/constraints()` 为 `❌`。本轮核实：**前两项早已实现**，
+在 `counts.py:1353-1370`，只是审计表从未记录。
+
+#### 13.123.1 实测（StataNow 19.5，400 行）
+
+`zip y x1 x2, inflate(x1) exposure(expo)`，Stata 打印顺序 `(x1, x2, _cons, inflate:x1, inflate:_cons)`：
+
+| | `x1` | `x2` | `_cons` | `inflate:x1` | `inflate:_cons` |
+|---|---|---|---|---|---|
+| Stata | 0.54412946 | −0.34968761 | 0.21123607 | −0.79905772 | 0.47084733 |
+| 本包 | **同** | **同** | **同** | **同** | **同** |
+
+**五项逐位吻合。**
+
+#### 13.123.2 `offset` 与 `exposure` 的内部一致性
+
+`offset(logexpo)` 与 `exposure(expo)` 的参数**逐位相同**（`rtol=1e-12`）——
+一个把 `log(expo)` 加进线性指数，另一个把均值乘上 `expo`，数学上必然等价。
+
+**这是一条不需要 Stata 值的强检验**：它让两条代码路径互相验证。
+
+#### 13.123.3 `zinb` 的 count 方程吻合，`lnalpha` 在边界
+
+| 参数 | 本包 | Stata | 差 |
+|---|---|---|---|
+| `x1` | 0.54413032 | 0.54409345 | 6.8e-05 |
+| `x2` | −0.34968909 | −0.34968773 | 3.9e-06 |
+| `_cons` | 0.21123206 | 0.21121164 | 9.7e-05 |
+
+`lnalpha` 是 −12.187 对 −14.282（贴边界），且 statsmodels 报告**未收敛**，
+因此 `inflate` 块偏离很远。**这是 `zinb` 的已知退化，与 `exposure` 无关**——
+测试只断言 count 方程，并注明原因。
+
+#### 13.123.4 一个"按位置比对"的教训
+
+第一次写测试时按位置比较，`zip` 明明逐位精确却报 61% 偏差：
+本包 `param_names` 是 `Intercept, x1, x2`（**常数在前**、拼作 `Intercept`），
+Stata 是 `x1, x2, _cons`（**常数在后**、拼作 `_cons`）。
+
+改为**按名字对齐**后立刻通过。同时发现 `inflate` 块的两个系数在 Stata 输出里
+也是**常数在后**，与 count 块相反。
+
+#### 13.123.5 测试
+
+`tests/test_zip_zinb_exposure.py`（**6 项**）：`zip` 与 Stata **按名字逐项**、
+**exposure 确实改变似然**、**`offset` 与 `exposure` 参数逐位相同**、
+`zinb` 的 count 方程、**同时传 `offset` 与 `exposure` 被拒**（Stata 视其为二选一）、
+`inflate` 方程不收 offset。
+
+回归：`count`/`zip`/`offset` → **183 passed**；`check_naming.py` → 0 finding。
+
+#### 13.123.6 三条教训
+
+1. **审计表的 `❌` 可能是"未记录"而不是"未实现"。** 本轮零代码改动就让功能
+   从 `❌` 变成 `✅` 并附上逐位证据。**先验证再实现**，能省掉整轮工作量。
+2. **跨软件比对必须按名字对齐。** 位置比对让精确结果看起来 61% 错。
+   常数名（`Intercept` vs `_cons`）与位置都可能不同。
+3. **同一语义的两条路径（`offset(log(e))` 与 `exposure(e)`）互为验证。**
+   不需要外部基准就能发现单边 bug。

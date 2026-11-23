@@ -692,7 +692,7 @@
 | `maxlag(#)` | `maxlag=4` | ✅ | varsoc.py:332 | |
 | `exog()` | `exog` | ✅ | varsoc.py:335 | |
 | `noconstant` | `constant=False` | ✅ | varsoc.py:336 | |
-| `constraints()/lutstats/level()/separator()` | 无 | ❌/⛔ | | separator 纯显示 |
+| `level()` | `select_order(level=)` | ✅ | tseries.py `select_order` | **已实现**，与 **LR/df/p 三列**同时加入（LR 123.5005/7.5780/4.5614/0.9010 对 Stata 123.5/7.578/4.5614/.90104）；`constraints()` 为 **⛔**（Stata 明确拒绝约束滞后，`varsoc.sthlp:146-152`）；`lutstats`/`separator()` 仍缺；见 §13.171 |
 | 后估计 `estimates()` | 无 | ❌ | | 仅前估计版 |
 
 ### 7.10 `var_stable`/`vec_stable` → `varstable`/`vecstable`
@@ -12853,3 +12853,87 @@ Stata 的约束语法是 **`[_ce1]x`**（下划线开头）。我先用 `[ce1]x`
    **报错信息会把你引向错误的排查方向**（以为方程没定义，实际是拼写）。
 3. **两个互相影响的选项要一起实现。** `bconstraints` 与 `aconstraints` 通过
    "默认归一化规则"耦合。**单独做一半会产生自洽但不一致的结果。**
+
+
+### 13.171 `varsoc level()`：`level` 只有在 LR 列存在时才有意义，所以两件事一起做
+
+§7.9 记 `constraints()/lutstats/level()/separator()` 为 `❌`/`⛔`。本轮核实后分成两类。
+
+#### 13.171.1 `constraints()` 是 `⛔`，不是缺口
+
+`varsoc.sthlp:146-152`：
+
+> "`constraints(constraints)` specifies a list of constraints on the **exogenous variables** to be applied.
+> **Do not specify constraints on the lags of the endogenous variables** because specifying one would mean that
+> at least one of the VAR models considered by `varsoc` will not contain the lag specified in the constraint.
+> Use `var` directly to obtain selection-order criteria with constraints on lags..."
+
+`varsoc` **明确拒绝对滞后施加约束**。本包也不支持。**属一致性，应记 `⛔`。**
+
+#### 13.171.2 `level()` 的作用依赖 LR 列
+
+`varsoc.sthlp:166-169`：
+
+> "`level(#)` specifies the confidence level ... that is used to identify the **first likelihood-ratio test that
+> rejects** the null hypothesis that the additional parameters from adding a lag are jointly zero."
+
+**它只决定哪一行 LR 被标记**，不改任何判据。而本包的 `select_order` **根本没有 LR 列**——
+所以 `level` 此前无从生效。
+
+#### 13.171.3 实测（StataNow 19.5，300 点双变量 VAR，`maxlag(4)`）
+
+| Lag | `LL` | `LR` | `df` | `p` |
+|---|---|---|---|---|
+| 0 | −918.039 | | | |
+| 1 | −856.289 | **123.5** | 4 | 0.000 |
+| 2 | −852.5 | **7.578** | 4 | 0.108 |
+| 3 | −850.219 | **4.5614** | 4 | 0.335 |
+| 4 | −849.768 | **.90104** | 4 | 0.924 |
+
+公式 `LR = 2·(LL_lag − LL_{lag−1})`、`df = neqs² = 4`。本包：
+
+| Lag | 本包 `LR` | Stata |
+|---|---|---|
+| 1 | **123.500453** | 123.5 |
+| 2 | **7.577968** | 7.578 |
+| 3 | **4.561366** | 4.5614 |
+| 4 | **0.901040** | .90104 |
+
+**四项逐位吻合**，`df` 恒为 4。
+
+#### 13.171.4 实现
+
+- `select_order` 新增 `LR`/`df`/`p` 三列（从已有的 `LL` 列派生）；
+- `select_order` 新增 `level=`（小数或百分数均可），结果在 `table.attrs` 里记录
+  `level`、`lr_rejected_at`（行号）、`lr_rejected_lag`（滞后阶数）。
+
+#### 13.171.5 一个必须说明的测试局限
+
+**没有找到让 `level` 改变结论的自然数据。** 试了 40 个种子，LR 的 p 值都不落在 90% 与 95% 之间，
+所以三个 level 在真实数据上给出**相同的标记**（lag 1）——这与 Stata 的输出一致。
+
+因此：
+- `level` 的**标记规则**用**构造的 p 值序列**测试（0.20 / 0.08 / 0.03 →
+  95% 首拒在行 3、90% 在行 2、99% 无）；
+- 端到端测试只断言"`level` 被接受并记录"，**不假装展示了区分力**。
+
+这一区分写进了测试文件的文档字符串，避免后来者误以为端到端测试覆盖了规则。
+
+#### 13.171.6 测试
+
+`tests/test_varsoc_level_lr.py`（**10 项**）：LR 与 Stata、**df = neqs²**、
+**LR = 2ΔLL**（用表内 `LL` 列独立验证）、**p 是卡方尾概率**、
+`level` 被接受并记录、百分数与小数等价、非法 level 被拒、
+**判据不随 level 变化**、**标记规则（构造序列）**、**真实数据上的标记与规则一致**。
+
+回归：`varsoc` 系 9 个文件 → **59 passed**（新增列未破坏既有断言）；
+`check_naming.py` → 0 finding。
+
+#### 13.171.7 三条教训
+
+1. **一个选项的作用可能依赖另一列的存在。** `level` 光有参数没用——它标记的是 LR 列。
+   **实现"选择某行"的选项前，先确认那一行存在。**
+2. **"拒绝对 X 施加约束"也是参照实现的行为。** `varsoc` 明说不要约束滞后。
+   **应当记 `⛔` 并引用原文**，而不是记成自己的缺口。
+3. **规则与端到端要分开测。** 自然数据可能**永远触发不到**某个分支（本例 40 个种子都没有）。
+   此时**用构造输入测规则**，并**在文档里说明端到端没有覆盖它**。

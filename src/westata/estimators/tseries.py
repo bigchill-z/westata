@@ -930,7 +930,9 @@ class VAR:
             return self._data
         return pd.DataFrame(np.asarray(self._data), columns=list(self._names))
 
-    def select_order(self, maxlags: int = 4) -> pd.DataFrame:
+    def select_order(
+        self, maxlags: int = 4, level: float = 0.95
+    ) -> pd.DataFrame:
         """Report AIC/BIC/HQIC/FPE for each candidate lag order, as Stata's ``varsoc``.
 
         EVERY ORDER IS EVALUATED ON ONE FIXED WINDOW -- the one starting at ``maxlags`` -- not on
@@ -1021,6 +1023,48 @@ class VAR:
                 }
             )
         table = pd.DataFrame(rows, index=pd.Index(range(maxlags + 1), name="lag"))
+        # LR / df / p: Stata's `varsoc` prints these alongside the criteria, and `level(#)` exists ONLY to
+        # choose which of them is starred. MEASURED on StataNow 19.5: with `maxlag(4)` on a bivariate VAR the
+        # LR column is 123.5, 7.578, 4.5614, .90104 against 2*(LL_lag - LL_{lag-1}) computed from the very
+        # likelihoods this method already produces, and df is neqs**2 = 4 throughout.
+        from scipy import stats as _stats
+
+        likelihood = table["LL"].to_numpy(dtype=float)
+        lr_values = np.full(likelihood.size, np.nan, dtype=float)
+        p_values = np.full(likelihood.size, np.nan, dtype=float)
+        degrees = int(equations) ** 2
+        for row_index in range(1, likelihood.size):
+            statistic = 2.0 * (likelihood[row_index] - likelihood[row_index - 1])
+            lr_values[row_index] = statistic
+            p_values[row_index] = (
+                float(_stats.chi2.sf(statistic, degrees)) if statistic > 0.0 else float("nan")
+            )
+        table["LR"] = lr_values
+        table["df"] = np.where(np.isnan(lr_values), np.nan, float(degrees))
+        table["p"] = p_values
+        # `varsoc level(#)` chooses the confidence level "used to identify the FIRST likelihood-ratio test that
+        # rejects the null that the additional parameters from adding a lag are jointly zero"
+        # (`varsoc.sthlp:166-169`). It changes the STARRING only -- never the criteria, never the statistics.
+        _level_value = float(level)
+        if _level_value > 1.0:
+            _level_value = _level_value / 100.0
+        if not 0.0 < _level_value < 1.0:
+            raise ValueError(
+                f"varsoc: level must be a fraction in (0, 1) or a percentage in (1, 100); got {level!r}"
+            )
+        first_rejection = next(
+            (
+                row_index
+                for row_index in range(1, p_values.size)
+                if np.isfinite(p_values[row_index]) and p_values[row_index] < 1.0 - _level_value
+            ),
+            None,
+        )
+        table.attrs["level"] = _level_value
+        table.attrs["lr_rejected_at"] = first_rejection
+        table.attrs["lr_rejected_lag"] = (
+            None if first_rejection is None else int(table.index[first_rejection])
+        )
         return table
 
     def fit(

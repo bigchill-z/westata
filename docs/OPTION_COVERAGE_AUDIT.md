@@ -428,7 +428,7 @@
 | `vce(conventional)` | `cov_type=None/"nonrobust"` | ✅ | panel.py:84-87,1027 | |
 | `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
-| `vce(hc2)`（FE） | 拒绝（理由待更正） | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 支持**（.06855271 对 cluster 的 .06832066）；见 options.md 之十九 |
+| `vce(hc2)`（FE） | 拒绝 | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 的实为「按 panelvar 聚类的 HC2」**（`xtreg.sthlp:596-597`）；公式待定，见 §13.131 与 options.md 之三十二 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:103-105,152,179,209 | |
 | `vce(oim)`（MLE） | `cov_type=None`（默认等价） | ⚠️ | help:209；panel.py:2571 | 未显式命名 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
@@ -10157,3 +10157,63 @@ pyfixest 的 sandwich 带 `N/(N-K)` 因子，`dfabsorb` 提高分母后标准误
    只改一处会发布内部不一致的结果，而它看起来毫无异常。
 3. **"选项无效"的情形要专门测试。** `dfabsorb` 在单 absorb、独立 absorbs 时都是 no-op。
    实现若"无条件加自由度"，这些用例会立刻失败。
+
+
+### 13.131 `xtreg, fe` 的 `vce(hc2)`：关键发现——它是聚类 HC2，不是普通 HC2
+
+§6.1 记该项为 `⚠️`（拒绝，理由待更正）。本轮找到了被忽略的关键事实。
+
+#### 13.131.1 `xtreg.sthlp:596-597` 的等价声明
+
+> "Specifying `vce(hc2[, dfadjust])` is equivalent to specifying `vce(hc2 panelvar[, dfadjust])`"
+
+**`xtreg, fe` 的 `vce(hc2)` 实质是按 panelvar 聚类的 HC2。**
+
+这解释了前几轮反复失败的原因：我一直用"within 变换后的普通杠杆"构造普通 HC2
+（`x_it·u_it/√(1-h_it)` 逐观测平方和），而 Stata 是**先按面板求和再平方**。
+两者相差约 14%。
+
+#### 13.131.2 目标值（StataNow 19.5，40 组×6 期）
+
+| 命令 | `se` |
+|---|---|
+| `xtreg y x, fe`（默认） | 0.0373998851 |
+| `xtreg y x, fe vce(robust)` | 0.0354026455 |
+| **`xtreg y x, fe vce(hc2)`** | **0.0354572145** |
+
+三者互不相同，所以 `hc2` 既不能等同默认、也不能等同 robust。
+
+#### 13.131.3 聚类 HC2 已经很接近，但小样本因子未定
+
+按聚类 HC2 计算（`x_it·u_it/√(1-h_it)` 在组内求和）：
+
+```
+base = 0.035077296     目标 0.0354572145     需要因子 1.0108308945
+```
+
+| 候选因子 | 值 | 结果 |
+|---|---|---|
+| `sqrt(G/(G-1))` | 1.0127393671 | 0.0355241586 |
+| `G/(G-1)` | 1.0256410256 | 0.0359767139 |
+| `sqrt((G-1)/(G-2))` | 1.0130724503 | 0.0355368… |
+| `sqrt((N-1)/(N-nE-K))` | 1.0959037481 | 0.0384413402 |
+
+**无一匹配**（`sqrt(G/(G-1))` 最接近，差 0.19%）。
+说明要么杠杆定义不同，要么小样本因子是别的形式。
+
+#### 13.131.4 本轮无代码变更
+
+`hc2` 仍拒绝，但拒绝理由**已可更新为准确说法**（此前写的是"后端无 HC2"，
+那只说了一半——真正的原因是 Stata 用聚类 HC2，需要它的杠杆与小样本因子）。
+
+`options.md` 之三十二记录了三个候选，其中 **B（用 `dfadjust` 分离两个因子）**
+是最直接的下一步：对比带/不带 `dfadjust` 的结果，可以把"杠杆定义"与"小样本因子"分开确定。
+
+#### 13.131.5 三条教训
+
+1. **帮助文档里的等价声明价值极高。** 一句话（`vce(hc2)` ≡ `vce(hc2 panelvar)`）
+   就解释了前几轮 14% 的全部来源。**先搜索等价/别名说明，再动手推导。**
+2. **"接近但差一点"要区分是杠杆还是因子。** 本轮 base 已到 1.07% 以内，
+   剩下的是因子问题；此时不该继续改杠杆。
+3. **拒绝理由要写准。** "后端无 HC2"是事实但不是原因；真正原因是
+   Stata 的语义不同。**理由写错会让后来者重复同样的弯路。**

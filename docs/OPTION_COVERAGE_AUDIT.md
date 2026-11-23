@@ -1029,7 +1029,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat ic` | `n()`/`df()` ✅ | `aiccorrected`/`aicconsistent`/`all` 显示开关 ⚠️（值已在结果对象中，无选择参数） |
 | `estat dwatson` | 无选项命令 ✅（`time`/`delta` 为便利） | **完全覆盖** |
 | `corrgram` | `lags()` ✅ | `noplot`/`yw` ❌ |
-| `estat bgodfrey` | `lags()`/`nomiss0` ✅ | `small` ❌ |
+| `estat bgodfrey` | **`estat_bgodfrey(..., small=True)`** | ✅ | bgodfrey.py | **`small` 已实现**：同一统计量按 **`F(p, n-k-p)`** 报告，**p 值改用 F 分布**（0.0133 → **0.0141**），与 Stata 一致；见 §13.225 |
 
 ### 9.6 `estat overid`/`endogenous`/`hettest`/`imtest`/`szroeter`/`ovtest`/`firststage`/`gof`/`classification`/`esize`/`auc`/`moran`/`mundlak`/`weakrobust`/`vce`/`summarize`
 
@@ -16864,3 +16864,73 @@ for _name, _given in (("chainrule", chainrule), ("nochainrule", nochainrule),
    **新增必拒参数时要同时定义"什么算请求"。**
 3. **系数与边际效应是两个量。** 我用 `cap.b[0]`（系数 .9843）比 AME（.2004），
    得出"差 5 倍"的错误结论。**判据：比较前先确认两边都是同一个量。**
+
+### 13.225 `estat bgodfrey ..., small`：把同一个统计量按 **F** 报告，**p 值必须换分布**
+
+§9.5 第 1032 行记 `small` 为 `❌`。本轮实现——**p 值那一半才是关键**。
+
+#### 13.225.1 实测（StataNow 19.5，200 行序列，`k = 2`）
+
+```
+lags(p)  |          chi2               df                 Prob > chi2
+   1     |          6.133               1                   0.0133
+
+lags(p)  |             F               df                    Prob > F
+   1     |          6.133           (  1,  197 )              0.0141
+```
+
+**统计量是同一个数（6.133）**，变的是**参照的分布**：
+
+| 分布 | p |
+|---|---|
+| `chi2(1)` | **0.0133** |
+| **`F(1, 197)`** | **0.0141** ← Stata 的 `small` 输出 |
+
+**一个"换了标签和自由度但仍在算 `chi2.sf`"的实现，会在一个正确的 F 旁边印一个属于另一个分布的概率**——
+**两个数都合理，所以看不出问题。**
+
+#### 13.225.2 分母自由度是 `n − k − p`
+
+辅助回归把残差对**原回归元 + p 个滞后残差**回归，所以残差自由度是 `200 − 2 − 1 = 197`。
+实测与 Stata 打印的 `(  1,  197 )` 一致。
+
+**两个错误的写法都会给出"看起来正常"的自由度**：
+
+| 写法 | 值 |
+|---|---|
+| `n − p` | 199 |
+| `n − 2p` | 198 |
+| **`n − k − p`** | **197** ✅ |
+
+#### 13.225.3 实现
+
+- `estat_bgodfrey(..., small=False)`；
+- `BgTestResults` 新增 `small: bool` 与 `n_params: int`（原模型的回归元个数）；
+- p 值：`small` 时用 `stats.f.sf(statistic, p, n − k − p)`，否则 `stats.chi2.sf(statistic, p)`；
+- 渲染：表头 `F` / `df` / `Prob > F`，自由度写成 `(  p,  n-k-p )`。
+
+#### 13.225.4 测试
+
+`tests/test_estat_bgodfrey_small.py`（**11 项**）：接受 `small`、
+**统计量不变**、**默认与 Stata 一致**、
+**`small` 的 p 值是 F 概率且与 Stata 一致**、
+**且明确不等于 chi2 尾概率**（半成品实现会留下这个）、
+**p 值与独立 F 计算一致**（不依赖抄录）、
+**分母自由度是 `n−k−p`**、
+**表头切到 `Prob > F`**、**默认仍是 `Prob > chi2`**、
+**自由度带括号成对显示**、**H0 行不变**、
+**多阶滞后每一行各自按 F 计算**。
+
+回归：`bgodfrey`/`estat` 系 → **963 passed**；`check_naming.py` → 0 finding。
+
+#### 13.225.5 三条教训
+
+1. **换统计量的分布时，p 值必须一起换。** 标签、自由度、概率是**三件事**，
+   **改前两件而忘第三件，会得到一个"正确数值 + 错误概率"的表**。
+   判据：把"这个统计量服从什么分布"当作选项的一部分来断言。
+2. **分母自由度的常见错误形式都"看起来正常"。** 199、198、197 都像自由度。
+   **必须从辅助回归的结构推出公式**（原回归元 + p 个滞后残差 → `n−k−p`），
+   而不是从 `n` 和 `p` 猜。
+3. **"两个分布给出接近但不相同的 p"是一个天然的检测点。** 0.0133 与 0.0141 相差不大，
+   但**断言"不等于 chi2 尾概率"能直接抓出没换分布的实现**——这比断言"等于 0.0141"更锋利，
+   因为它不依赖抄录精度。

@@ -78,6 +78,10 @@ class BgTestResults:
     #: table is what a contiguous series would give, which is the only case that was
     #: reachable before ``time=`` existed.
     n_gaps: int = 0
+    #: ``small``: report the test as an F with "( p, n-k-p )" degrees of freedom instead of a chi2 with one df.
+    small: bool = False
+    #: Regressors in the ORIGINAL model (including the constant). Needed for the F test's denominator df.
+    n_params: int = 0
 
     def to_frame(self) -> Any:
         import pandas as pd
@@ -125,6 +129,38 @@ class BgTestResults:
         lines: list[str] = []
         if self.n_gaps:
             lines.append(f"Number of gaps in sample = {self.n_gaps}")
+        # `small` REPLACES THE CHI2 COLUMN WITH AN F, and only the LABELS and the df formatting change -- the
+        # statistic's value is identical. MEASURED on StataNow 19.5 (`regress y x` then `estat bgodfrey`):
+        #
+        #   lags(p)  |  chi2   df   Prob > chi2        lags(p) |  F     df          Prob > F
+        #      1     |  6.133  1     0.0133               1   |  6.133 ( 1, 197 )   0.0141
+        #
+        # The F numerator df is the lag order and the denominator is the AUXILIARY regression's residual df
+        # (n - k - p), which is why it is not simply N - p.
+        if self.small:
+            lines.extend(
+                [
+                    "",
+                    "Breusch\u2013Godfrey LM test for autocorrelation",
+                    "-" * 75,
+                    f"{'lags(p)':>11}  |{'F':>14}{'df':>17}{'Prob > F':>28}",
+                    "-" * 13 + "+" + "-" * 61,
+                ]
+            )
+            for row in self.rows:
+                # n - k - p: the AUXILIARY regression regresses the residuals on the original regressors plus p
+                # lagged residuals, so its residual df is n - k - p. MEASURED on StataNow 19.5 with n=200, k=2,
+                # p=1: Stata prints "(  1,  197 )", i.e. 200 - 2 - 1. Using n - p would give 199 and n - 2p would
+                # give 198 -- both wrong, and both look like ordinary degrees of freedom.
+                denominator = max(self.nobs - self.n_params - row.df, 1)
+                lines.append(
+                    f"{row.lags:>8}     |{row.chi2:>15.3f}"
+                    f"{'(  ' + str(row.df) + ',  ' + str(denominator) + ' )':>21}"
+                    f"{row.pvalue:>28.4f}"
+                )
+            lines.append("-" * 75)
+            lines.append(f"{'H0: no serial correlation':>49}")
+            return chr(10).join(lines)
         lines.extend(
             [
                 "",
@@ -185,6 +221,7 @@ def estat_bgodfrey(
     nomiss0: bool = False,
     time: str | Sequence[Any] | None = None,
     delta: float = 1.0,
+    small: bool = False,
 ) -> BgTestResults:
     """Breusch-Godfrey LM test, as ``estat bgodfrey, lags(...)``.
 
@@ -303,9 +340,22 @@ def estat_bgodfrey(
                 lags=order,
                 chi2=statistic,
                 df=order,
-                pvalue=float(stats.chi2.sf(statistic, order)),
+                # THE P-VALUE FOLLOWS THE STATISTIC'S DISTRIBUTION. Under `small` Stata reports an F, so the
+                # probability comes from the F distribution with (p, n-k-p) df -- MEASURED: the same statistic
+                # 6.133 gives p 0.0133 as a chi2 and p 0.0141 as an F(1, 197), and Stata's `small` output shows
+                # 0.0141. Reusing the chi2 tail here would print the WRONG probability beside a correct F.
+                pvalue=float(
+                    stats.f.sf(statistic, order, max(nobs - int(np.asarray(exog).shape[1]) - order, 1))
+                    if small
+                    else stats.chi2.sf(statistic, order)
+                ),
             )
         )
     return BgTestResults(
-        rows=tuple(rows), nobs=nobs, n_gaps=0 if axis is None else axis.n_gaps
+        rows=tuple(rows),
+        nobs=nobs,
+        n_gaps=0 if axis is None else axis.n_gaps,
+        small=small,
+        # The original design's column count, i.e. Stata's k for the F test's denominator df.
+        n_params=int(np.asarray(exog).shape[1]) if exog is not None else 0,
     )

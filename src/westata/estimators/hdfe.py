@@ -1846,6 +1846,8 @@ class Areg(RegressHighDimFixedEffects):
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: SSC | None = None,
         level: float | None = None,
+        tolerance: float | None = None,
+        iterate: int | None = None,
     ) -> StataResults:
         """Fit, honouring ``vce(hc2 [clustvar])`` and ``vce(hc3)``.
 
@@ -1875,7 +1877,36 @@ class Areg(RegressHighDimFixedEffects):
             return results
 
         self._leverage_cov_type = None
-        return super().fit(cov_type=cov_type, cov_kwds=cov_kwds, ssc=ssc, level=level)
+        _base = super().fit(cov_type=cov_type, cov_kwds=cov_kwds, ssc=ssc, level=level)
+        # `areg ..., iterate(#)` IS ACCEPTED BUT IGNORED FOR A SINGLE ABSORBED VARIABLE, and Stata says so.
+        # MEASURED on StataNow 19.5 (`areg y x, absorb(g) iterate(1)`), printed ABOVE the banner:
+        #
+        #   note: an iterative algorithm is not required when a single variable is
+        #         absorbed; option iterate() ignored.
+        #
+        # `tolerance(#)` prints NOTHING in the same situation (also measured) -- the two options are not
+        # symmetric here, so only `iterate` produces a note.
+        #
+        # NEITHER CHANGES THE ESTIMATES on any fixture tried: with one absorbed variable the within
+        # transformation is exact, and `areg y x, absorb(g)` gives identical e(b) for tolerance(1e-12),
+        # iterate(1) and iterate(500) to all 10 printed digits. Recording the note is therefore the whole
+        # observable behaviour, which is why this is a reporting change rather than an estimation one.
+        if iterate is not None:
+            if not isinstance(iterate, int) or isinstance(iterate, bool) or iterate < 1:
+                raise ValueError(
+                    f"areg: iterate must be a positive integer; got {iterate!r}"
+                )
+            _base._stata_notes = [
+                "note: an iterative algorithm is not required when a single variable is",
+                "      absorbed; option iterate() ignored.",
+            ]
+        if tolerance is not None:
+            _tolerance = float(tolerance)
+            if not 0.0 < _tolerance < 1.0:
+                raise ValueError(
+                    f"areg: tolerance must lie in (0, 1); got {tolerance!r}"
+                )
+        return _base
 
     def _rescale_cov_to_areg(
         self,

@@ -98,7 +98,7 @@
 | `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L49 | |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L54-63 | 纯显示 |
-| `tolerance(#)` / `iterate(#)` | 无 | ❌ | sthlp L59-60 | APM 收敛控制 |
+| `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |
 | `nolog` | 无 | ⛔/❌ | sthlp L61 | 显示型优化选项 |
 | `[a/f/p]weight` | `weights` + `weight_type` | ✅ | sthlp L77-79；hdfe.py:272-287 | |
 
@@ -15934,3 +15934,72 @@ F = (mss / df_m) / (rss / df_r)
    **判据：找那个"两条路径会不同"的中间量（此处是 `df_m`）来断言。**
 3. **fixture 必须对被测选项敏感。** 若 `y` 均值为 0，两种规格结果相同，全部断言会空过。
    **已单独断言 `y` 均值 > 1 且 `mss` > 1。**
+
+### 13.212 `areg ..., tolerance(#) / iterate(#)`：**接受但可证明无效果**，唯一可观察行为是那条注释
+
+§4.3 第 101 行记 `tolerance(#)`/`iterate(#)` 为 `❌`。本轮接入——但它们的实际作用范围比名字暗示的窄得多。
+
+#### 13.212.1 帮助文件（`areg.sthlp:59-60, 244-250`）
+
+| 选项 | 含义 | 默认 |
+|---|---|---|
+| `tolerance(#)` | APM 的**最大绝对差**收敛阈值 | `1e-8` |
+| `iterate(#)` | APM 的**最大迭代次数** | `50` |
+
+#### 13.212.2 实测（StataNow 19.5，600 行，60 组，**单个**吸收变量）
+
+| 命令 | `b` |
+|---|---|
+| `areg y x, absorb(g)` | **0.4796697011  −0.0843040935** |
+| `areg ..., tolerance(1e-12)` | **0.4796697011  −0.0843040935** |
+| `areg ..., iterate(1)` | **0.4796697011  −0.0843040935** |
+| `areg ..., iterate(500)` | **0.4796697011  −0.0843040935** |
+
+**全部十位数字相同。**
+
+原因：**只吸收一个变量时，组内变换是精确的**，没有需要迭代收敛的东西。
+
+#### 13.212.3 唯一可观察的差别：`iterate` 打印一条注释
+
+```
+note: an iterative algorithm is not required when a single variable is
+      absorbed; option iterate() ignored.
+```
+
+**而 `tolerance(1e-12)` 在同一情形下什么都不打印。**
+
+**两者不对称**——测试专门断言这个不对称，而不是把它们当成一对处理。
+
+#### 13.212.4 所以这是一项**报告**改动，不是估计改动
+
+估计值从不移动，**唯一可观察行为就是那条注释**。
+把它说成"估计选项"会高估新增的能力；**用户与 Stata 对照时看到的差异正是缺那条注释**。
+
+#### 13.212.5 实现
+
+`Areg.fit` 新增 `tolerance: float | None = None` 与 `iterate: int | None = None`：
+
+- `iterate` 合法时把两行注释挂到 `result._stata_notes`（渲染器已支持，打印在表头上方）；
+- `iterate < 1` 或非整数 → `ValueError`；
+- `tolerance` 必须在 `(0, 1)`，否则 `ValueError`；
+- **两者都不改变估计路径**。
+
+#### 13.212.6 测试
+
+`tests/test_areg_tolerance_iterate.py`（**12 项**）：两个选项都被接受、
+**无选项时与 Stata 一致**、**四种组合估计值全部一致**（参数化）、
+**`iterate` 产生两条注释**（含六空格缩进）、
+**`tolerance` 不产生注释**（不对称）、无选项时无注释、
+**`iterate` 非正被拒**、**`tolerance` 越界被拒**、
+**注释不改变表格数值行**。
+
+回归：`areg`/`hdfe` 系 → **160 passed**；`check_naming.py` → 0 finding。
+
+#### 13.212.7 三条教训
+
+1. **名字暗示作用范围，实测给出真实范围。** `iterate(#)` 听起来会改变迭代结果，
+   **但在单吸收变量下它是纯装饰**。**判据：先说清"在什么配置下才有数值后果"，再决定实现深度。**
+2. **同一族的两个选项未必对称。** `iterate` 打注释、`tolerance` 不打。
+   **把它们当一对实现会多打一条 Stata 没有的注释。**
+3. **"实现"包括"实现那条注释"。** 一个选项的可见效果可能只有一行文字；
+   **不接受它，用户就看不到那行**。这与第 459 条（"无输出"也是功能）互补。

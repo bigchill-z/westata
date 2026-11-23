@@ -420,7 +420,7 @@ class RDRobust:
             covs=covs,
         )
 
-    def fit(self) -> RdRobustResults:
+    def fit(self, level: float | None = None) -> RdRobustResults:
         """Estimate.  No ``cov_type`` -- see the class docstring."""
 
         return _rdrobust_impl(
@@ -433,6 +433,7 @@ class RDRobust:
             bias_order=self.bias_order,
             kernel=self.kernel,
             covs=self.covs,
+            level=level,
         )
 
 

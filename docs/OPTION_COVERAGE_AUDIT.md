@@ -244,7 +244,7 @@
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
-| `fweight` | 实际被拒 | ❌ | discrete.py:454 | 支持标志为 False，Stata 支持 |
+| `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
 
 ### 5.6 `MultinomialLogit` → `mlogit`
 
@@ -11632,3 +11632,62 @@ Note: Estimates are transformed only in the first equation to odds ratios.
    **不要假设一个变换作用于整表。**
 3. **`or` 会把 level 拉回 95%。** 选项之间的隐含默认值优先于显式 `level()`。
    这类"选项覆盖选项"的关系只能靠实测发现。
+
+
+### 13.154 `ologit` 的四种权重全部已实现且逐位吻合
+
+§5.5 记 `fweight` 为"实际被拒 / 支持标志为 False / Stata 支持"。**这是三重错误**：既没被拒，
+标志也不是 False，而且四种权重全都对。
+
+#### 13.154.1 实测（StataNow 19.5，300 行，权重 1..3 均匀）
+
+| 命令 | `b` |
+|---|---|
+| `ologit y x` | 0.93787544 −0.95220464 0.67570530 |
+| **`[fw=w]`** | **0.89107872 −0.95455843 0.61730979** |
+| **`[aw=w]`** | **同 fw** |
+| **`[iw=w]`** | **同 fw** |
+| **`[pw=w]`** | **同 fw** |
+
+本包**四种全部逐位吻合**（`aweight` 有 1e-8 舍入）。
+
+#### 13.154.2 标准误与 `e(N)` 也吻合
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| `se` | [0.09190927, 0.09550231, 0.09085682] | 同 |
+| `e(N)`（fw） | **604** | **604**（权重之和，非行数）|
+
+#### 13.154.3 唯一的"被拒"其实是参数类型校验
+
+`freq_weights=<Series>` 会抛
+
+```
+ConsistencyError: freq_weights must be the NAME of a column, not a Series
+```
+
+**这是全包的权重约定**（与 `xtpoisson`、`logit` 等一致），不是有序模型的限制。
+审计表把这条**类型校验**误读成了"功能不支持"。
+
+#### 13.154.4 实现状态
+
+**无需改动代码**——功能早已完整。本轮只做两件事：
+1. 用 10 项测试把四种权重、SE、`e(N)` 与类型校验全部固化；
+2. 把审计表从 `❌` 改为 `✅` 并写明数值。
+
+#### 13.154.5 测试
+
+`tests/test_ologit_weights.py`（**10 项**）：无权重与 Stata、**fweight 与 Stata**、
+**权重确实改变估计**、**`e(N)` 等于权重和**、三种 `freq_weights` 一致、`pweight` 与 Stata、
+**fweight 下 SE 与 Stata**、**传 Series 被清晰拒绝**。
+
+回归：`ordered`/`ologit`/`weight`/`discrete` → **888 passed**；`check_naming.py` → 0 finding。
+
+#### 13.154.6 三条教训
+
+1. **"被拒"要区分是拒绝功能还是拒绝调用形式。** `freq_weights` 拒绝的是 **Series**，
+   不是 fweight。审计表把参数类型校验记成了功能缺失——**这一条让一个完整功能被标了 `❌` 数轮。**
+2. **`e(N)` 是权重类型的判别器。** 四种权重在整数权重下给出**相同系数**，
+   但 `e(N)` 不同（fw = 604，其余 = 300）。**将来核对权重时，用 `e(N)` 比用系数更敏感。**
+3. **整数权重会让四种权重退化到同一个最优。** 想区分它们必须用**非整数权重**
+   或看 `e(N)`/`se`，否则"四种都对"这个结论本身是弱的。

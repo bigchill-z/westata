@@ -1039,7 +1039,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat endogenous` | `lags()` ✅、内部 regF/score 检验 ✅ | `forcenonrobust`/`forceweights`/部分内生变量 varlist ❌/⛔；GMM C 统计量 ⛔（阻塞证据） |
 | `estat hettest` | `rhs`/`[varlist]`/`normal`/`iid`/`fstat`/`mtest` ✅ | **完全覆盖** |
 | `estat imtest` | `white` ✅ | `preserve` ⛔（Python 无数据栈语义） |
-| `estat szroeter` | `[varlist]`/`rhs`/`mtest` ✅ | **完全覆盖** |
+| `estat szroeter` | `[varlist]`/`rhs` ✅；**`mtest` 已修正** | **完全覆盖** | **`mtest` 接受的是校正名而非布尔**（原 `mtest=True` 招 `AttributeError`）；**校正后的 p 值带 `*`**（`noadjust` 不带）；见 §13.247 |
 | `estat ovtest` | `rhs` ✅ | **完全覆盖** |
 | `estat firststage` | `all`/`forcenonrobust` ✅ | **完全覆盖** |
 | `estat gof` | Poisson 无选项 ✅、logit `group()` ✅ | nbreg ⛔（Stata 本身无此命令） |

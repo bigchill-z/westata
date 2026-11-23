@@ -9505,3 +9505,76 @@ gmm _teffects_gmm_aipw if `touse' `wts',
    Stata 的 `noconstant` 说明窄的对。
 3. **反复变差时要怀疑自己的"完整性直觉"。** 本包的注释早已写过
    "left on the narrower parametrisation"，那是**实测结论**而不是偷懒。
+
+
+### 13.121 `omodel` 标准误：导数被拆成四个独立程序，我上一轮的假设错了
+
+§13.120 把 `PODerivatives` 定为唯一入口。本轮读它，发现假设不成立。
+
+#### 13.121.1 完整程序清单（`_teffects_gmm_aipw.ado`，1501 行）
+
+| 行 | 程序 | 作用 |
+|---|---|---|
+| 2 | `_teffects_gmm_aipw` | 主程序、参数布局 |
+| 338 | `PSMoments` | 倾向得分矩 |
+| 377 | `CMeans` | 条件均值水平 |
+| 444 | `POMoments` | PO 均值矩（ATE） |
+| 514 | `POMoments_atet` | PO 均值矩（ATET） |
+| 610 | `CMomentj` | 条件均值矩 |
+| 641 | `CMomentjNLS` | NLS 变体 |
+| 677 | `PODerivatives` | **仅** PO 部分的导数 |
+| 831 | `PODerivatives_atet` | ATET 变体 |
+| **998** | **`CMDerivatives`** | **条件均值的导数（独立程序）** |
+| 1194 | `PSDerivatives` | 倾向得分的导数 |
+
+**`PODerivatives` 只覆盖 PO 那 1 个矩条件**；条件均值与倾向得分各有独立程序。
+我上一轮把它当成"全部导数"是错的。
+
+#### 13.121.2 已确认的导数公式（`PODerivatives:749-815`）
+
+```
+dcm = cond(t, 1 - ipw, 1)
+if ologit:            dcm = dcm * mu(1-mu)
+if probit:            dcm = dcm * normalden(xb)
+CM 导数 = x_k * dcm
+
+PS 导数（i==j，logit）:
+  dipw = cond(t, -p(1-p)/p^2, 0)
+  导数  = x_k * dipw * (y - mu_j)
+```
+
+`dcm = t·(1−1/p)` 与（t=0 时）`1`，与本包的 `(1 − t/p)` **等价**：
+t=1 → `1−1/p`；t=0 → `1`。所以 CM 部分本包写法正确。
+
+#### 13.121.3 参数宽、工具变量窄
+
+`PS 导数` 作用在 **`k_ps` 列（含截距）** 上，而 `instruments(teqs: fvotrevar, noconstant)`
+用的是**不含截距**的工具变量。
+
+**这是 Stata 的真实结构：参数含截距、矩条件的工具变量不含。** 两者并不矛盾。
+
+#### 13.121.4 第 102 轮实测
+
+用"宽参数 + 按 `PODerivatives` 逐字实现的梯度"：
+
+| 组合 | `se` | 差距 |
+|---|---|---|
+| **当前实现** | **0.0253011975** | **−0.17%** |
+| 宽 + Stata `PODerivatives` 公式 | 0.0249592171 | −1.52% |
+
+仍不如当前实现。
+
+#### 13.121.5 本轮无代码变更，交付源码清单
+
+`src/` 与测试保持第 99 轮状态（183 项复核通过）。交付物是**完整的程序地图**：
+11 个程序、各自行号与职责。这把"1501 行"变成了"两个未读程序（`CMDerivatives`
+第 998–1194 行、`PSDerivatives` 第 1194 行起）"。
+
+#### 13.121.6 三条教训
+
+1. **名字相近的程序不等于同类。** `PODerivatives` 只含 PO，条件均值在 `CMDerivatives`。
+   只看名字会漏。
+2. **先列程序清单，再逐个读。** 一次 `program define` grep 就得到 11 个程序的地图，
+   比按名字猜入口可靠得多。
+3. **"参数宽、工具变量窄"并不矛盾。** 参数是估计的目标，工具变量是矩条件的构造，
+   两者可以不同宽度——本包此前把两者绑定，是理解偏差的来源。

@@ -4552,3 +4552,35 @@ gmm _teffects_gmm_aipw ..., onestep hasderivatives nparameters(`kpar')
 本例中直觉错在：以为"点估计与方差必须同宽"；实际 Stata 的矩条件本就不含截距。
 代码里那条"left on the narrower parametrisation"的注释是**实测结论**，
 我把它误读成了未完成的妥协。
+
+## 249. 名字相近的程序不等于同类
+
+**现象**：`_teffects_gmm_aipw.ado` 里有 `PODerivatives`。我据此认为"导数都在这里"，
+读完后却发现条件均值的导数在**独立的 `CMDerivatives`**（第 998 行），
+而它后面还有 `PSDerivatives`（第 1194 行）。
+
+**教训**：一个外来模块若把功能拆成多个 `program define`，
+**先列清单再读**：
+
+```
+grep "^program define" file.ado
+```
+
+一次就得到 11 个程序及其行号，比按名字猜入口可靠。名字前缀相同（`PO`/`CM`/`PS`）
+恰恰说明它们是并列的三块，而不是包含关系。
+
+---
+
+## 250. 「参数宽、工具变量窄」并不矛盾
+
+**现象**：`teffects` 的 `instruments(deqs: fvodrevar, noconstant)` 不含截距，
+但 `PODerivatives` 的 PS 导数作用在 `k_ps` 列（**含**截距）上。
+
+我一度认为这是矛盾，想了很久。
+
+**真相**：**参数向量**与**工具变量**是两个不同的东西。参数是估计目标（含截距），
+工具变量是构造矩条件时乘上去的变量（可 `noconstant`）。
+GMM 里 `g = Z'u`，`Z` 与 `θ` 的宽度本来就可以不同。
+
+**教训**：GMM/IV 类实现里，"参数个数"与"矩条件个数"不必相等。
+看到两者宽度不同时，先确认它们是不是同一层的东西，再判定是不是错误。

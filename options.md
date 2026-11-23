@@ -3669,10 +3669,45 @@ gmm _teffects_gmm_aipw if `touse' `wts',
 **这解释了为什么本包的窄参数化反而更接近**：结果模型矩条件不含截距是正确的。
 真正的差异在别处 —— 可能是 `hasderivatives` 提供的解析导数与本包手写的 `grad` 不同。
 
-**B. 读 `PODerivatives`（`_teffects_gmm_aipw.ado:677+`）**
-这是 `hasderivatives` 的实现，给出矩条件对参数的**解析导数**。
-本包的 `grad1/grad0` 是解析手写的，若与它有出入就是根因。
-**这是最具体的下一轮入口。**
+**B. （第 102 轮已读）导数被拆成四个独立程序，不是一个**
+
+`_teffects_gmm_aipw.ado`（1501 行）的**完整程序清单**：
+
+| 行 | 程序 | 作用 |
+|---|---|---|
+| 2 | `_teffects_gmm_aipw` | 主程序、参数布局 |
+| 338 | `PSMoments` | 倾向得分矩 |
+| 377 | `CMeans` | 条件均值水平 |
+| 444 | `POMoments` | PO 均值矩（ATE） |
+| 514 | `POMoments_atet` | PO 均值矩（ATET） |
+| 610 | `CMomentj` | 条件均值矩 |
+| 641 | `CMomentjNLS` | NLS 变体 |
+| 677 | `PODerivatives` | **仅** PO 部分的导数 |
+| 831 | `PODerivatives_atet` | ATET 变体 |
+| **998** | **`CMDerivatives`** | **条件均值的导数（独立！）** |
+| 1194 | `PSDerivatives` | 倾向得分的导数 |
+
+**关键**：我上一轮以为 `PODerivatives` 涵盖所有导数，错了。
+条件均值的导数在**独立的 `CMDerivatives`**（第 998 行），偏移 `jcm = klev*(1+kpar)`。
+
+**已从源码确认的导数公式**（`PODerivatives`）：
+
+```
+dcm = cond(t, 1 - ipw, 1)
+if ologit:  dcm = dcm * mu(1-mu)
+CM 导数 = x_k * dcm
+
+PS 导数（i==j）:  dipw = -p(1-p)/p^2   （logit）
+  导数 = x_k * dipw * (y - mu_j)
+```
+
+值得注意的是 **PS 导数作用在 `k_ps` 列（含截距）上**，
+而 `instruments` 用了 `noconstant` —— **参数宽、工具变量窄**，这是 Stata 的真实结构。
+
+**第 102 轮实测**（宽参数 + Stata 的 PODerivatives 公式）：0.0249592171（−1.52%），仍不如当前的 −0.17%。
+
+**下一轮入口**：读 `CMDerivatives`（第 998–1194 行）与 `PSDerivatives`（1194 行起），
+这两段尚未读过，是最后未覆盖的部分。
 
 **B. 放弃精确复现，把差距钉在测试里并标注为已知偏差**
 `omodel` 的点估计已精确（三种结果模型全部逐位），`se` 差 0.17%/0.28%。

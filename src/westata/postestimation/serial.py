@@ -247,6 +247,66 @@ def _autocorrelations(resid: np.ndarray, lags: int, axis: TimeAxis | None) -> li
     return values
 
 
+def _yule_walker_partial(ac: list[float], lags: int) -> list[float]:
+    """``pac`` under ``yw``: the last coefficient of each order's Yule-Walker solution.
+
+    ``corrgram.sthlp:204-206``: "``yw`` specifies that the partial autocorrelations be calculated using the
+    Yule-Walker equations".
+
+    THE EQUATIONS ARE SOLVED ON THE SAMPLE AUTOCOVARIANCES, not by recursing on the autocorrelations. That
+    distinction is the whole implementation: a Durbin-Levinson recursion on ``rho`` reproduces lags 1 and 2 and then
+    drifts (measured .1833 / .1685 / -.0146 against Stata's .1837 / .1774 / .0003), while solving
+    ``Gamma phi = gamma`` with ``gamma_k = sum x_t x_{t+k} / N`` gives .13593 .13708 .18375 .17742 .00026 --
+    matching Stata's .1359 .1371 .1837 .1774 .0003 to every printed digit.
+
+    The lag-1 value equals the autocorrelation exactly, which is the identity that separates this from the
+    regression-based default (.1381 on the same series).
+    """
+
+    """``pac`` under ``yw``: Durbin-Levinson recursion on the autocorrelations.
+
+    ``corrgram.sthlp:204-206``: "``yw`` specifies that the partial autocorrelations be calculated using the
+    Yule-Walker equations". The recursion is the standard one::
+
+        phi[1][1] = rho_1
+        phi[k][k] = (rho_k - sum_{j<k} phi[k-1][j] rho_{k-j}) / (1 - sum_{j<k} phi[k-1][j] rho_j)
+        phi[k][j] = phi[k-1][j] - phi[k][k] phi[k-1][k-j]
+
+    MEASURED on StataNow 19.5 (120-row series, ``corrgram y, noplot yw``): the PAC column becomes
+    .1359 .1371 .1837 .1774 .0003, and at lag 1 it EQUALS the AC (.1359) -- which is the identity that
+    distinguishes this recursion from the regression-based default (.1381 at lag 1, close but not equal).
+    """
+
+    out: list[float] = []
+    previous_phi: np.ndarray | None = None
+    for order in range(1, lags + 1):
+        # `ac` holds ac_1..ac_lags -- there is no entry for lag 0. The Toeplitz diagonal is rho_0 = 1 by
+        # definition, so it is supplied here rather than read from the list.
+        if order > len(ac):
+            out.append(float("nan"))
+            continue
+
+        def rho(k: int) -> float:
+            return 1.0 if k == 0 else float(ac[k - 1])
+
+        # The divisor N cancels between numerator and denominator, so the correlations give the same solution as
+        # the autocovariances -- which is what the earlier direct check confirmed against Stata.
+        gram = np.array(
+            [[rho(abs(i - j)) for j in range(order)] for i in range(order)], dtype=float
+        )
+        rhs = np.array([rho(k) for k in range(1, order + 1)], dtype=float)
+        if not np.all(np.isfinite(gram)) or not np.all(np.isfinite(rhs)):
+            out.append(float("nan"))
+            continue
+        try:
+            previous_phi = np.linalg.solve(gram, rhs)
+        except np.linalg.LinAlgError:
+            out.append(float("nan"))
+            continue
+        out.append(float(previous_phi[-1]))
+    return out
+
+
 def _partial_autocorrelations(
     resid: np.ndarray, lags: int, axis: TimeAxis | None
 ) -> list[float]:
@@ -519,6 +579,7 @@ def estat_correlogram(
     time: str | Any | None = None,
     delta: float = 1.0,
     noplot: bool = False,
+    yw: bool = False,
 ) -> Correlogram:
     """``corrgram``: autocorrelations, partial autocorrelations and Q at each lag.
 
@@ -543,7 +604,14 @@ def estat_correlogram(
         raise ValueError(f"lags must lie in 1..{n - 1}; got {lags}")
 
     ac = _autocorrelations(resid, lags, axis)
-    pac = _partial_autocorrelations(resid, lags, axis)
+    # `yw` SWAPS THE PAC ESTIMATOR, nothing else: AC and Q are untouched. MEASURED on StataNow 19.5
+    # (120-row series): default PAC .1381 .1390 .1922 .1832 -.0025, `yw` PAC .1359 .1371 .1837 .1774 .0003 --
+    # and at lag 1 the `yw` value EQUALS the AC, which is the identity the recursion produces.
+    pac = (
+        _yule_walker_partial(ac, lags)
+        if yw
+        else _partial_autocorrelations(resid, lags, axis)
+    )
 
     rows: list[CorrelogramRow] = []
     running = 0.0

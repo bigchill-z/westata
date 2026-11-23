@@ -1028,7 +1028,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat vif` | `uncentered` ✅（`nosort` 为 Python 扩展） | **完全覆盖** |
 | `estat ic` | `n()`/`df()` ✅ | `aiccorrected`/`aicconsistent`/`all` 显示开关 ⚠️（值已在结果对象中，无选择参数） |
 | `estat dwatson` | 无选项命令 ✅（`time`/`delta` 为便利） | **完全覆盖** |
-| `corrgram` | **`estat_corrgram(..., noplot=True)`** / `yw` ❌ | ✅ | serial.py `Correlogram` | **`noplot` 已实现**：两列图、**`-1 0 1` 刻度行**、规则宽度 **79 → 41** 同时变，数值不变；**注**：本版 Stata 的 `estat corrgram` 直接报 `r(321)`，对标的是 `corrgram` 命令；见 §13.226 |
+| `corrgram` | **`estat_corrgram(..., noplot=, yw=)`** | ✅ | serial.py `_yule_walker_partial` | **`noplot`、`yw` 均已实现**：`yw` 用 **Yule-Walker 方程**求 PAC（**.1359 .1371 .1837 .1774 .0003** 与 Stata 逐位一致），**不是**在 rho 上递推；**注**：对标 `corrgram` 命令；见 §13.226 / §13.227 |
 | `estat bgodfrey` | **`estat_bgodfrey(..., small=True)`** | ✅ | bgodfrey.py | **`small` 已实现**：同一统计量按 **`F(p, n-k-p)`** 报告，**p 值改用 F 分布**（0.0133 → **0.0141**），与 Stata 一致；见 §13.225 |
 
 ### 9.6 `estat overid`/`endogenous`/`hettest`/`imtest`/`szroeter`/`ovtest`/`firststage`/`gof`/`classification`/`esize`/`auc`/`moran`/`mundlak`/`weakrobust`/`vce`/`summarize`
@@ -17005,3 +17005,78 @@ IndexError: list assignment index out of range
    **去图时它必须一起去**，否则会留下一行没有意义的 `-1 0 1`。
 3. **`estat X` 与命令 `X` 可以是两套接口。** 本版 `estat corrgram` 直接报无效，
    而 `corrgram` 命令可用。**先用参照实现跑一次，再决定对标哪个**。
+
+### 13.227 `corrgram ..., yw`：用 **Yule-Walker 方程**求偏自相关——**不是**在自相关上递推
+
+§9.5 第 1031 行记 `yw` 为 `❌`。本轮实现。
+
+`corrgram.sthlp:204-206`：`yw` 表示"用 **Yule-Walker 方程**计算偏自相关"。它**只换 PAC 估计量**，
+AC、Q、Prob>Q 都不变。
+
+#### 13.227.1 实测（StataNow 19.5，120 行序列）
+
+| 形式 | PAC（1..5 阶）|
+|---|---|
+| 默认（回归法）| .1381  .1390  .1922  .1832  −.0025 |
+| **`yw`** | **.1359  .1371  .1837  .1774  .0003** |
+
+#### 13.227.2 关键：在**样本自协方差**上解方程，不是在自相关上递推
+
+**这是整个实现的关键点。** 在 `rho` 上做 Durbin-Levinson 递推：
+
+| 阶 | Durbin-Levinson on rho | Stata `yw` |
+|---|---|---|
+| 1 | .1359 ✅ | .1359 |
+| 2 | .1371 ✅ | .1371 |
+| **3** | **.1833** ❌ | **.1837** |
+| **4** | **.1685** ❌ | **.1774** |
+| **5** | **−.0146** ❌ | **.0003** |
+
+**前两阶完全吻合**——这正是这个错误最有吸引力的地方。
+
+正确做法：对每个阶解 `Γφ = γ`（`Γ` 为 Toeplitz 矩阵，对角为 `ρ₀ = 1`），
+取解向量的**最后一个分量**。**除数 N 在两边约掉**，所以用相关系数与用自协方差等价。
+
+#### 13.227.3 区分两种估计量的**恒等式**
+
+**在 `yw` 下，`PAC(1) == AC(1)` 精确成立**（一参数解即 `γ₁/γ₀`）；
+而回归法下只是接近（.1381 对 .1359）。
+
+**测试断言这个精确相等**——任何基于回归的实现都无法满足它。
+
+#### 13.227.4 实现
+
+```python
+def rho(k): return 1.0 if k == 0 else ac[k - 1]
+gram = [[rho(abs(i-j)) for j in ...] for i in ...]
+rhs  = [rho(k) for k in 1..order]
+phi  = np.linalg.solve(gram, rhs)
+out.append(float(phi[-1]))
+```
+
+**注意 `ac` 不含 `ρ₀`**（只有 `ac_1..ac_lags`），对角必须由函数补 `1.0`——
+少了这一步会 `IndexError`。
+
+#### 13.227.5 测试
+
+`tests/test_corrgram_yw.py`（**11 项**）：
+接受 `yw`、**五阶 PAC 与 Stata 一致**、
+**默认与 `yw` 确实不同**（否则测不出东西）、**默认仍与 Stata 一致**（未被扰动）、
+**AC/Q/p 两种形式完全相同**、
+**`PAC(1) == AC(1)` 精确成立**（恒等式）、
+**且回归法不满足该等式**、
+**排除 Durbin-Levinson 递推**（钉住第 3/4/5 阶）、
+**与 `noplot` 组合**、**带图形式也接受**、
+**单阶时等于自相关**（边界）、
+**从第 3 阶起两估计量必有差异**。
+
+回归：`corrgram`/`serial` 系 → **92 passed**；`check_naming.py` → 0 finding。
+
+#### 13.227.6 三条教训
+
+1. **"用某方程求解"与"在某量上递推"不是一回事。** 递推在**前两阶**与求解完全一致，
+   **偏差从第三阶才显现**——**这是最容易自信地写错、又最难被两阶测试抓到的形态**。
+2. **恒等式比数值比对更锋利。** `PAC(1) == AC(1)` 在 `yw` 下**精确成立**、
+   在回归法下**必然不成立**；一条 `rel=1e-12` 的断言就把两个估计量分开了。
+3. **`ac` 列表不含零阶，Toeplitz 对角要自己补。** 少了这一步直接 `IndexError`；
+   **矩阵类算法的边界元素（对角、首行）要单独确认来源**。

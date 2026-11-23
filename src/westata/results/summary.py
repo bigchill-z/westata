@@ -4237,12 +4237,22 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
     # ``logit ..., or`` renames the coefficient column. Measured: "Odds ratio" ends at
     # column 25 where "Coefficient" ends at 26, both inside a 78-character row.
     _odds_ratio = bool(getattr(result, "_odds_ratio", False))
+    # `eivreg ..., eform` uses a DIFFERENT label for the same transform. MEASURED on StataNow 19.5:
+    # `eivreg y x, r(x 0.9) eform` prints "exp(b)", where `logit ..., or` prints "Odds ratio" -- the
+    # arithmetic is identical (exp of the estimate, its SE and both endpoints; t/z and p unchanged) but the
+    # word differs, and Stata never uses "Odds ratio" outside the odds-ratio models.
+    _eform_label = bool(getattr(result, "_eform_label", False))
     # "Odds ratio" is one character shorter than "Coefficient" but the column boundary is
     # fixed, so it is padded to the same width -- otherwise the whole row loses a space.
-    _coef_header = f"{'Odds ratio':<{coef_w}}" if _odds_ratio else "Coefficient"
+    if _odds_ratio:
+        _coef_header = f"{'Odds ratio':<{coef_w}}"
+    elif _eform_label:
+        _coef_header = f"{'exp(b)':<{coef_w}}"
+    else:
+        _coef_header = "Coefficient"
     header = (
         f"{response_label:>{name_width}} | "
-        f"{_coef_header:>{coef_w if _odds_ratio else coef_w - 1}}"
+        f"{_coef_header:>{coef_w if (_odds_ratio or _eform_label) else coef_w - 1}}"
         f"{se_header:>{se_w}}"
         f"{stat_label:>{stat_w - 2}}"
         f"{p_label:>{p_w + 1}}"
@@ -4948,7 +4958,7 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                         f"{_stata_coef(deviation + half_width, ci_hi_w)}"
                     )
                     continue
-            if _odds_ratio:
+            if _odds_ratio or _eform_label:
                 # ``logit ..., or`` reports EXPONENTIATED coefficients. Stata re-labels the
                 # column "Odds ratio" and exponentiates the ESTIMATE, its standard error and
                 # both interval endpoints; z and P>|z| are unchanged because they come from

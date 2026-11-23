@@ -1591,6 +1591,8 @@ class ErrorsInVariablesRegress:
         cov_type: str | None = "nonrobust",
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: Any = None,
+        *,
+        eform: bool = False,
     ) -> StataResults:
         resolved = _resolve_cov_type(cov_type, "eivreg", cov_kwds=cov_kwds, ssc=ssc)
 
@@ -1702,7 +1704,7 @@ class ErrorsInVariablesRegress:
             "wexp": self._weight_expression or "",
         }
 
-        return _SystemResults(
+        _results = _SystemResults(
             params=beta,
             param_names=list(self._param_names),
             cov=covariance,
@@ -1720,6 +1722,12 @@ class ErrorsInVariablesRegress:
             design_matrix=(X, list(self._param_names)),
             model_data=self._model_data,
         )
+        # `eivreg ..., eform` prints exp(b) under an "exp(b)" header -- NOT "Odds ratio", which Stata reserves
+        # for the odds models. MEASURED on StataNow 19.5 (`eivreg y x, r(x 0.9) eform`): x = 1.844341 (.1458316)
+        # with t = 7.74, i.e. the same transform as `or` but a different label.
+        if eform:
+            _results._eform_label = True
+        return _results
 
 
 # ---------------------------------------------------------------------- manova

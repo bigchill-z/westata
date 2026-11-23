@@ -7162,3 +7162,72 @@ def test_the_other_equation_is_untouched():
 
 判据：为测试采集参照值时，**在一次运行里把所有值写完**，
 不要分多次运行拼凑。
+
+## 381. 「约束一个系数」可能牵动整个参数化
+
+**现象**：`vec ..., bconstraints()` 约束 `[_ce1]x = -2`。
+
+直觉做法是把 `x` 改成 −2，其余不动。实测 Stata：
+
+| beta | 无约束 | 有约束 |
+|---|---|---|
+| `y` | **1** | **27.83609** |
+| `x` | 7.63764 | **−2** |
+| `_cons` | −32.54348 | **−264.9682** |
+
+**`y` 从 1 变成 27.8**——因为 beta 的归一化是**围绕约束重新求出的**。
+
+**教训**：约束类选项要问一句：**"被约束的参数是否参与某个归一化/标准化？"**
+如果参与，约束会牵动整个参数化，而不是一个数。
+
+判据：先测"除被约束项之外，其他参数动了没有"。
+**动了 → 不是替换；没动 → 可能是替换。**
+
+本例的朴素替换会给出 `y=1`、`_cons=-32.54`，与 Stata 差两个数量级，
+但因为内部自洽（`y` 仍是 1，看起来像"标准归一化"），**很难靠肉眼发现**。
+
+---
+
+## 382. 名字里的下划线可能是陷阱
+
+**现象**：写 `vec` 的约束：
+
+```
+constraint 1 [ce1]x = -2      ->  r(303) equation [ce1] not found
+constraint 1 [_ce1]x = -2     ->  接受
+```
+
+**方程名是 `_ce1`，带前导下划线。**
+
+**教训**：`r(303) equation [X] not found` 这个错误会把排查方向引到
+"方程是不是没定义/rank 不对"，而实际原因只是**拼写少了一个下划线**。
+
+判据：遇到"某某不存在"的错误时，**先打印参照实现自己用的名字**
+（本包是 `vec ...` 的输出里 `Cointegrating equations` 那一段的 `Equation` 列），
+而不是按直觉拼。
+
+同类风险：`_ce1`/`_ce2`、`_cons`/`cons`、`/sigma`/`sigma`。
+第 334 条（辅助参数名带前缀）讲过 `/`，本条是 `_`。
+
+---
+
+## 383. 两个互相影响的选项要一起实现
+
+**现象**：`vec` 的两个约束选项：
+
+`vec.sthlp:154-160`：
+
+> "When no constraints are placed on the adjustment parameters -- that is, when the `aconstraints()` option
+> is not specified -- the default is to place the constraints defined by **Johansen's normalization** on the
+> parameters of the cointegrating equations. When constraints are placed on the adjustment parameters, the
+> default is not to place constraints on the parameters in the cointegrating equations."
+
+**即：约束 alpha 会改变 beta 的默认归一化规则。**
+
+**教训**：当 A 选项改变 B 的**默认行为**时，两者必须一起实现。
+单独做 A 或 B 都会产生"在一种配置下正确、另一种配置下错误"的实现。
+
+判据：实现选项 X 前，`grep` 帮助文件里 X 名字出现的**所有**位置——
+若它出现在别的选项的说明里，说明两者耦合。
+
+这与第 330 条（同名选项在两个位置）不同：那条是**同名**，本条是**两个不同名的选项通过默认值耦合**。

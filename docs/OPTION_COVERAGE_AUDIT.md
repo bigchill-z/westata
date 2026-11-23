@@ -650,7 +650,7 @@
 | `trend(trend)` | `deterministic="trend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `colo`（§13.49） |
 | `trend(rtrend)` | `deterministic="rtrend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `coli`（§13.49） |
 | `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
-| `bconstraints()/aconstraints()/indicators()/noreduce` | 无 | ❌ | | |
+| `bconstraints()`/`aconstraints()` | 无 | ❌ | 见 §13.170 | **真缺口**：需**受限 Johansen ML 重解**（非替换）；实测 `x` 钉 -2 后 `y` 从 1 → **27.83609**、`_cons` → -264.9682；方程名为 **`_ce1`**（r(303) 验证）|
 | `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | 无 | ❌/⛔ | | 报告/显示 |
 | maximize_options | 无 | ❌ | | |
 
@@ -12775,3 +12775,81 @@ y2 方程 `rtol=1e-12` 不变。**全部吻合。**
    **插入点应选在 `class` 关键字之前、装饰器之前。**
 3. **"另一方程不变"是排除错误实现的强断言。** 系统级堆叠拟合会耦合方程，
    而 Stata 不会。**这条断言既验证结果，也排除了整类错误实现。**
+
+
+### 13.170 `vec ..., bconstraints()`：真缺口，是受限 Johansen ML 重解，**不是**替换一个数
+
+§7.4 记 `bconstraints()/aconstraints()` 为 `❌`。本轮核实为真缺口，并把关键事实钉住。
+
+#### 13.170.1 Stata 的语义（`vec.sthlp:153-165`）
+
+- `bconstraints(constraints_bc)`：约束**协整方程**的参数；
+- `aconstraints(constraints_ac)`：约束**调整参数**（alpha）。
+
+两者**互相影响**：`sthlp:154-160` 说明"未约束 alpha 时，默认施加 Johansen 归一化到 beta；
+一旦约束了 alpha，默认就不再约束 beta"。
+
+#### 13.170.2 实测（StataNow 19.5，500 点协整对）
+
+```
+vec y x, rank(1) lags(2)
+```
+
+| beta | 无约束 | `constraint 1 [_ce1]x = -2` 后 |
+|---|---|---|
+| `y` | **1**（归一化） | **27.83609** |
+| `x` | 7.63764 | **−2**（精确，无标准误）|
+| `_cons` | −32.54348 | **−264.9682** |
+
+#### 13.170.3 这两个事实决定了实现方式
+
+1. 被约束的系数**精确等于 −2**、**无标准误**——符合"钉住"的预期；
+2. **`y` 不再等于 1**。归一化是**围绕约束重新求出的**，所以 `beta_y` 从 1 变成 27.83609，
+   `_cons` 同步变化。
+
+**所以这是「受限 Johansen ML 重解」，不是「把某个数改掉」。**
+一个只覆盖 `x` 的实现会让 `y` 停在 1，报出一个**自洽但不是 Stata 估计**的协整向量——
+这种错误无法只靠看系数发现。
+
+数学上需要：把 beta 写成 `beta = H phi`（`H` 是约束的零空间），在受限空间里做降秩回归，
+然后**重新归一化**。零空间构造 `westata.estimators._constraints` 已经提供，
+但外围的降秩求解与归一化是 Johansen 特有的。
+
+#### 13.170.4 为什么本轮不改生产代码
+
+`VECM.fit` **直接调用 `statsmodels.tsa.vector_ar.vecm.VECM`**，该库**没有受限 beta 的路径**，
+所以受限拟合必须替换这次调用而不是传参。
+
+而本轮的测量是**承重的部分**：没有它，"约束 beta"看起来就是改一个数，
+按那个理解写出的实现会在系数层面自洽但错误。
+
+#### 13.170.5 `aconstraints()` 未动
+
+`sthlp:163-165` 说明默认不约束 alpha；而 `sthlp:154-160` 说明约束 alpha 会**改变 beta 的归一化规则**。
+**两者必须一起实现**，单独做一个会得到不一致的结果。
+
+#### 13.170.6 一个命名细节
+
+Stata 的约束语法是 **`[_ce1]x`**（下划线开头）。我先用 `[ce1]x` 试，得到
+`r(303) equation [ce1] not found`。**方程名带前导下划线**，猜错会让调用方收到
+"方程不存在"这种误导性的错误。
+
+#### 13.170.7 测试
+
+`tests/test_vec_constraints_gap.py`（**4 项**）：
+`fit` 目前不接受两个约束选项（钉住缺口，实现时失败）、协整方程命名、
+无约束拟合在该 fixture 上可运行、
+**"朴素替换"无法复现 Stata**（`y` 与 `_cons` 都差 1e-3 以上）——
+最后一条正是"为什么不能便宜地实现"的证据。
+
+回归：`vecm_coefficient_table`/`vecm_beta_table`/`vecm_alpha_blocks`/本文件 → **17 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.170.8 三条教训
+
+1. **"约束一个系数"可能牵动整个参数化。** beta 的归一化会围绕约束重算，
+   `y` 从 1 变 27.8。**看到约束类选项，先测"其他参数动了没有"。**
+2. **名字里的下划线可能是陷阱。** `[_ce1]` 对 `[ce1]` 报"方程不存在"。
+   **报错信息会把你引向错误的排查方向**（以为方程没定义，实际是拼写）。
+3. **两个互相影响的选项要一起实现。** `bconstraints` 与 `aconstraints` 通过
+   "默认归一化规则"耦合。**单独做一半会产生自洽但不一致的结果。**

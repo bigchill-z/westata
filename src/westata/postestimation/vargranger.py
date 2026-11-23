@@ -51,6 +51,13 @@ class VarGrangerResults(ResultSerialisation):
 
     rows: list[_Row]
     equations: tuple[str, ...]
+    #: Stata's ``separator(#)``: draw a rule every ``#`` rows. ``None`` keeps the default,
+    #: which is a rule only between EQUATION groups.
+    #:
+    #: MEASURED on StataNow 19.5 (``var y1 y2, lags(2)`` then ``vargranger``): with no option the
+    #: four rows are split into two blocks of two, one per equation. With ``separator(1)`` a rule
+    #: appears between EVERY pair of rows, so each row stands alone.
+    separator: int | None = None
 
     def __str__(self) -> str:
         """Stata's boxed table, to the character."""
@@ -109,9 +116,17 @@ class VarGrangerResults(ResultSerialisation):
             "  |" + "-" * 38 + "+" + "-" * 27 + "|",
         ]
         previous: str | None = None
+        _separator = getattr(self, "separator", None)
+        _rows_since_rule = 0
         for row in self.rows:
-            if previous is not None and row.equation != previous:
-                lines.append("  |" + "-" * 38 + "+" + "-" * 27 + "|")
+            if previous is not None:
+                if _separator is not None:
+                    # Every `#` rows, counting from the first data row.
+                    if _rows_since_rule >= int(_separator):
+                        lines.append("  |" + "-" * 38 + "+" + "-" * 27 + "|")
+                        _rows_since_rule = 0
+                elif row.equation != previous:
+                    lines.append("  |" + "-" * 38 + "+" + "-" * 27 + "|")
             lines.append(
                 _place(
                     row.equation,
@@ -122,6 +137,7 @@ class VarGrangerResults(ResultSerialisation):
                 )
             )
             previous = row.equation
+            _rows_since_rule += 1
         lines.append("  +" + "-" * 66 + "+")
         return chr(10).join(lines)
 
@@ -146,7 +162,7 @@ def _stata_chi2(value: float) -> str:
     return text
 
 
-def var_granger(fitted: Any) -> VarGrangerResults:
+def var_granger(fitted: Any, *, separator: int | None = None) -> VarGrangerResults:
     """Build the ``vargranger`` table for a fitted ``VARResults``.
 
     Stata's ``vargranger`` refuses anything but a var/svar/ivsvar/xtvar estimate::
@@ -155,6 +171,10 @@ def var_granger(fitted: Any) -> VarGrangerResults:
 
     A VECM is not among them. Passing one must say so rather than surface an AttributeError from
     the missing ``granger_causality``, which names neither the test nor the reason.
+
+    ``separator=`` reproduces Stata's ``vargranger, separator(#)``: a rule every ``#`` rows instead
+    of only between equation blocks. MEASURED on StataNow 19.5 (``var y1 y2, lags(2)``): the default
+    puts one rule between the two equations' rows, and ``separator(1)`` puts one between every pair.
     """
 
     if not hasattr(fitted, "granger_causality"):
@@ -203,4 +223,4 @@ def var_granger(fitted: Any) -> VarGrangerResults:
                     pvalue=last.pvalue,
                 )
             )
-    return VarGrangerResults(rows=rows, equations=tuple(names))
+    return VarGrangerResults(rows=rows, equations=tuple(names), separator=separator)

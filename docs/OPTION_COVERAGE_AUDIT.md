@@ -716,7 +716,7 @@
 | Stata 命令·选项 | westata | 状态 | 备注 |
 |---|---|---|---|
 | vargranger 核心 | `var_granger(fitted)` | ✅ | 对 VECM 正确抛 UnsupportedError |
-| vargranger `estimates()/separator()` | 无 | ❌ | |
+vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates()` | postestimation/vargranger.py | **`separator(#)` 已实现**（每 N 行一条规则，默认只在方程之间）；`estimates()` 仍缺；见 §13.191 |
 | varlmar `mlag(#)` | `var_lmar(result, mlag=2)` | ✅ | |
 | varlmar `estimates()/separator()` | 无 | ❌ | |
 | veclmar `mlag(#)` | `vec_lmar(result, mlag=2)` | ✅ | |
@@ -14491,3 +14491,59 @@ h_t = omega + alpha·e²_{t−1} + beta·h_{t−1}
    所以本轮专门写了"无选项时表格必须是平的"这条断言。
 3. **参照实现拒绝某个选项，本包也应拒绝。** `group` 需要额外上下文（权重/聚类），
    本函数没有 → 拒绝并说明，而不是给出一个看起来合理的错误分组。
+
+### 13.191 `vargranger, separator(#)`：每 N 行画一条规则，默认只在方程之间
+
+§7.12 第 719 行记 `vargranger` 的 `separator()` 为 `❌`。本轮实现。
+
+#### 13.191.1 实测（StataNow 19.5，`var y1 y2, lags(2)` 后）
+
+| 命令 | 规则数（表内）|
+|---|---|
+| `vargranger` | **1**（两个方程块之间）|
+| **`vargranger, separator(1)`** | **3**（每两行之间）|
+
+规则本身**不变**：`"  |" + 38 破折号 + "+" + 27 破折号 + "|"`——
+Stata 两种情况用同一条规则。
+
+#### 13.191.2 实现
+
+`VarGrangerResults` 新增 `separator: int | None = None` 字段；
+`__str__` 在渲染循环中：
+
+- `separator is None` → 保留原逻辑（**组变化时**加规则）；
+- `separator = n` → **每 n 行**加一次。
+
+`var_granger(fitted, *, separator=None)` 透传。
+
+#### 13.191.3 本包输出
+
+**与 Stata 一致**：默认两行一组、`separator(1)` 每行独立。
+
+#### 13.191.4 三条易错点，都写成了测试
+
+| 风险 | 断言 |
+|---|---|
+| 规则出现在**第一行之前** | **`header_rule + 1` 不是规则行**（避免连续两条）|
+| 规则尺寸被改动 | 两种模式下**同一条规则串**都在 |
+| 统计量被改 | 两种渲染的**数据行完全相同** |
+
+另加一条：`separator(99)` 在 4 行表上**不画任何表内规则**（只剩表头下那一条），
+**不能静默退回默认行为**——默认是"方程之间一条"，与"太大以致不画"是**不同结果**。
+
+#### 13.191.5 测试
+
+`tests/test_vargranger_separator.py`（**9 项**）：接受 `separator`、
+**默认 2 条规则**（表头下 + 方程间）、**`separator(1)` 4 条**、**`separator(2)` 2 条**、
+**首行前无规则**、规则串不变、统计量不变、`separator` 记录在结果上、
+**`separator(99)` 只剩表头下 1 条**。
+
+回归：`vargranger` 系 → **19 passed**；`check_naming.py` → 0 finding。
+
+#### 13.191.6 三条教训
+
+1. **`separator(n)` 的"关闭"不是 `None`。** `separator(99)` 与默认**结果不同**：
+   前者不画表内规则，后者在方程之间画一条。**不要把"值很大"当成"未指定"**。
+2. **展示选项要断言"规则数量"与"规则位置"两件事。** 只数数量会漏掉"规则跑到了表头正下方"。
+3. **规则串要独立断言。** 如果实现顺手改了分隔线宽度，数量断言仍会通过，
+   但输出与 Stata 不再逐字符一致。

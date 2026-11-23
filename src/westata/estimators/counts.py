@@ -72,6 +72,7 @@ from typing import Any, Mapping, TypeVar
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.stats import norm
 from scipy.special import gammaln
 
 from statsmodels.base.model import (
@@ -1096,6 +1097,7 @@ class _CountBase(_DiscreteBase):
         maxiter: int = 500,
         tol: float = 1e-10,
         strict: bool = False,
+        irr: bool = False,
     ) -> StataResults:
         """Maximise the count likelihood.
 
@@ -1147,6 +1149,14 @@ class _CountBase(_DiscreteBase):
             )
         self._last_params = np.asarray(result.params, dtype=float)
         self._attach_predict_dispatch(final)
+        # Stata's `irr` REPORTS INCIDENCE-RATE RATIOS FOR THE FIRST EQUATION ONLY.
+        # `zip.sthlp` is explicit: "Estimates are transformed only in the first equation to
+        # incidence-rate ratios." MEASURED on StataNow 19.5 (`zip y x1 x2, inflate(x1) irr`):
+        # the printed table shows exp(b) and exp()'d limits for the count block while the
+        # INFLATE block keeps raw coefficients (0.0929906, not 1.0974). `e(b)` is unchanged by
+        # the option, so this is a display transform rather than a different fit.
+        if irr:
+            _apply_irr_display(final, self._inflate_names)
         return final
 
     # -- predict -----------------------------------------------------------
@@ -1270,6 +1280,52 @@ class _CountBase(_DiscreteBase):
 
 
 _ZeroInflatedBaseT = TypeVar("_ZeroInflatedBaseT", bound="_ZeroInflatedBase")
+
+
+def _apply_irr_display(result: Any, inflate_names: Any) -> None:
+    """Attach Stata's ``irr`` view: ``exp()`` on the COUNT equation only.
+
+    ``zip.sthlp`` / ``zinb.sthlp``: "Estimates are transformed only in the first equation to
+    incidence-rate ratios." MEASURED (StataNow 19.5, ``zip y x1 x2, inflate(x1) irr``): the count block
+    prints ``exp(b)`` with delta-method standard errors ``|exp(b)| * se`` and limits
+    ``exp(b +/- z*se)``; the inflation block prints RAW coefficients.
+
+    Two separate facts are recorded rather than one mutated result:
+
+    ``irr_b``/``irr_se``/``irr_ci`` hold the transformed view for the count rows, and the original
+    ``params``/``cov_params`` stay untouched -- because ``e(b)`` itself is unchanged by ``irr``
+    (measured), so overwriting ``params`` would misreport the model to every later command.
+    """
+
+    names = [str(name) for name in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    covariance = np.asarray(result.cov_params(), dtype=float)
+    standard_errors = np.sqrt(np.diag(covariance))
+    count_rows = [
+        index
+        for index, name in enumerate(names)
+        if not any(name.startswith(f"inflate:{suffix}") for suffix in ("",))
+        and not name.startswith("inflate:")
+        and not name.startswith("/")
+    ]
+    transformed = np.array(params, dtype=float, copy=True)
+    transformed_se = np.array(standard_errors, dtype=float, copy=True)
+    for index in count_rows:
+        ratio = float(np.exp(params[index]))
+        transformed[index] = ratio
+        transformed_se[index] = abs(ratio) * float(standard_errors[index])
+    # Intervals use the delta method on the log scale, which is what Stata prints.
+    level = float(getattr(result, "_level", 0.95) or 0.95)
+    critical = float(norm.ppf(0.5 + level / 2.0))
+    lower = np.array(params, dtype=float, copy=True)
+    upper = np.array(params, dtype=float, copy=True)
+    for index in count_rows:
+        lower[index] = float(np.exp(params[index] - critical * standard_errors[index]))
+        upper[index] = float(np.exp(params[index] + critical * standard_errors[index]))
+    result.irr_b = transformed
+    result.irr_se = transformed_se
+    result.irr_ci = (lower, upper)
+    result.irr_rows = count_rows
 
 
 class _ZeroInflatedBase(_CountBase):

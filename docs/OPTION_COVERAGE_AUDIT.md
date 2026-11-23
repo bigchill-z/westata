@@ -267,10 +267,10 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
-| `level(#)` / `irr` | 无 | ❌/⛔ | | |
+| `vce(bootstrap/jackknife)` | 无 | ❌ | | Stata 接受（rc=0），但需重抽样；未实现 |
+| `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
-| `fweight/iweight/pweight` | `freq_weights` 被显式拒绝 | ❌ | counts.py:806-811 | |
+| `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
 | `zip`（zinb 的 ZIP LR 检验） | 无 | ❌ | sthlp:65 | 仅 zinb |
 
 ### 5.8 `TruncatedPoisson` → `ztp`/`tpoisson` / `TruncatedNegativeBinomial` → `tnbreg`
@@ -9762,3 +9762,72 @@ Stata 自身的数字呈现同样的模式。
    比逐个系数比对更可靠，也更省事。
 3. **"只影响某一块"的选项要断言另一块不动。** 这比只断言"被影响的那块变了"更能
    证明作用域正确。
+
+
+### 13.125 `zip`/`zinb` 的 `irr`：只变换计数方程，膨胀方程保持原值
+
+§5.7 记 `level(#)` / `irr` 为 `❌/⛔`。本轮核实：**`level` 早已实现**，`irr` 本轮实现。
+
+#### 13.125.1 `level` 早已实现（差 0）
+
+`fit(level=0.90)` 可用，且区间与手工 `b ± z·se` **逐位相同**：
+
+| level | 本包区间 | 手工计算 | Stata（95%） |
+|---|---|---|---|
+| 90% | (0.37989985, 0.56414451) | 同 | — |
+| 95% | (0.36225165, 0.58179271) | 同 | (0.36225157, 0.58179262) |
+
+`_b[x1]` = 0.47202218 / `_se[x1]` = 0.0560064，与 Stata 的 0.4720221 / 0.0560064 吻合。
+
+#### 13.125.2 `irr` 的语义（`zip.sthlp` + 实测）
+
+> "Estimates are transformed only in the first equation to incidence-rate ratios."
+
+实测打印表：
+
+| | IRR | `se` |
+|---|---|---|
+| `x1` | 1.603233 | .0897913 |
+| `x2` | .7428319 | .0465992 |
+| `_cons` | 1.346611 | .1059513 |
+| **`inflate:x1`** | **.0929906（原值）** | .153917 |
+| **`inflate:_cons`** | **−.5261217（原值）** | .1833495 |
+
+**两个事实**：
+
+1. **`e(b)` 不变** —— `irr` 只改打印。所以本包把变换结果放在 `irr_b`/`irr_se`/`irr_ci`，
+   **不改 `params`**；改 `params` 会让后续所有命令报错值。
+2. **变换只限计数块** —— 膨胀块保持原系数。
+
+#### 13.125.3 实现
+
+`counts.py` 新增 `_apply_irr_display(result, inflate_names)`：
+对计数行取 `exp(b)`、`|exp(b)|·se`、`exp(b ± z·se)`（**对数尺度**区间，
+不是 `exp(b) ± z·exp(se)`）；膨胀行原样保留。
+
+#### 13.125.4 结果（逐位）
+
+| 参数 | 本包 `irr_b` | Stata |
+|---|---|---|
+| `x1` | 1.60323294 | 1.603233 |
+| `x1` `se` | 0.08979131 | .0897913 |
+| `x2` | 0.74283189 | .7428319 |
+| `_cons` | 1.34661073 | 1.346611 |
+| `inflate:x1` | **0.09299105** | **.0929906** |
+| `inflate:_cons` | **−0.52612241** | **−.5261217** |
+
+#### 13.125.5 测试
+
+`tests/test_zip_irr.py`（**7 项**）：计数方程 `exp(b)` 与 Stata、
+**delta 法 `se`**、**膨胀块保持原值**（关键断言——全部取 exp 也会"看起来合理"）、
+**`params` 不变**、`irr` 确实改变显示、**区间用对数尺度**、`zinb` 同样遵守。
+
+回归：`zip`/`count`/`level` → **216 passed**；`check_naming.py` → 0 finding。
+
+#### 13.125.6 三条教训
+
+1. **"只影响某一块"的选项，必须断言另一块不变。** 这是唯一能证明作用域正确的断言；
+   只测被影响的那块，全量变换也能通过。
+2. **`e(b)` 不变时，不要改写 `params`。** 显示变换要另存一份，否则污染后续命令。
+3. **一次核实整张表省一轮。** 本轮按 #255 的教训先验证 §5.7 全部剩余项，
+   结果发现 `level` 早已实现、三项权重是 Stata 拒绝——只有 `irr` 是真缺口。

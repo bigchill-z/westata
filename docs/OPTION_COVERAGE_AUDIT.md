@@ -825,9 +825,9 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `noconstant` | `add_constant=False` | ✅ | teffects_ra.py:149,255 | |
 | `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |
-| `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
+| `vce(robust/cluster)` | 无 | ❌ | 见 §13.194 | **此前误标为 `✅`**：`fit` 根本没有 `vce` 参数；与 `level`/区间同源，阻塞于 **SE 未实现** |
 | `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
-| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ❌ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
 | 权重 f/i/pweight | 无 | ❌ | | |
 
 ### 8.5 `teffects ipw`/`teffects aipw` → IPW/AIPW
@@ -14682,3 +14682,79 @@ regress y x, nocnsreport   ->  r(198) option nocnsreport not allowed
    `equation` 只插入标题；`coeflegend` **替换整个统计量区**。
 3. **一行里的多个选项可能性质不同。** `coeflegend`（`❌` 真缺口）与 `nocnsreport`（`⛔` 参照拒绝）
    挤在同一表行——**合并记录会让分类出错**。
+
+### 13.194 `teffects ra` 的 `level()`：被**缺失的标准误**阻塞，不是缺一个选项
+
+§8.4 把 `level()` 记为 `❌`，同时把 `vce(robust/cluster)` 记为 `✅`。本轮实测发现**两者都要修正**，
+而修正本身是这一轮的实质内容。
+
+#### 13.194.1 实测
+
+```python
+ws.TreatmentEffectsRa.fit      # 签名有 level（由装饰器注入）
+ws.TreatmentEffectsRa.fit(vce="robust")   # TypeError：vce 根本不存在
+```
+
+| 项 | 本包 |
+|---|---|
+| `ate` | **2.0627158679276203**（有限，估计器本身可用）|
+| `se` | **nan** |
+| `ci_lower` / `ci_upper` | **nan** |
+| `fit(level=0.95)` | **接受**（装饰器注入）但**无效果** |
+
+#### 13.194.2 两个修正
+
+**① `vce` 的 `✅` 是误标。** `fit` 没有 `vce` 参数，`_teffects_ra_impl` 也不接收。
+`vce(robust/cluster)` 属于**未实现**，与 `level`、置信区间同源。
+
+**② `level` 的 `❌` 是对的，但它的性质不是"缺选项"。** `level` **已经被接受**
+（`_level.py` 的 `add_level_option` 注入），却**无可缩放的对象**——
+`se` 是 `nan`，任何置信水平都乘不出区间。
+
+#### 13.194.3 三者是**一个**阻塞点，不是三个任务
+
+`level`、`vce`、置信区间都依赖**同一个影响函数方差**。而 `options.md:937` 已记录：
+
+> `teffects` AI-robust 方差 | 未实现 | 六种影响函数形式试过，均差 2.9–3.4%
+
+**所以这不是可以分别规划的三行，而是一件工作：要么一起落地，要么都不落地。**
+
+#### 13.194.4 顺带发现一个静默失败
+
+`_level.py` 的装饰器：
+
+```python
+try:
+    result._level = fraction
+except AttributeError:
+    pass
+```
+
+而 `TreatmentEffectsRaResults` **没有 `_level`**（实测）。于是**选项被接受并丢弃**，
+异常被静默吞掉。
+
+这在当前**无害**（没有区间可缩放），但**一旦 SE 实现，就会变成真缺陷**：
+`level` 会被接受、`conf_int()` 却不读它。
+
+#### 13.194.5 测试
+
+`tests/test_teffects_ra_level_blocked.py`（**7 项**）：
+**`level` 经装饰器被接受**、**`vce` 被拒**（修正审计表）、
+`ate` 有限、**`se`/区间为 nan**、**任何乘数都无法把 nan 变成区间**、
+`level` 不改变结果（因为没有区间）、**三者共享根因**。
+
+**我第一版断言 `level` 会抛 `TypeError`，这是错的**——我读了 `fit` 的**源码**
+（`def fit(self)`），没注意它被装饰器包装。`inspect.getsourcefile(fit)` 指向 `_level.py`，这才暴露问题。
+
+回归：`teffects` 系 → 全部通过；`check_naming.py` → 0 finding。
+
+#### 13.194.6 三条教训
+
+1. **读 `inspect.signature`，不要读源码来推断签名。** 装饰器可以在不修改源码的情况下加参数；
+   反过来，源码里的 `def fit(self)` 也可能在运行时是 `fit(self, level)`。
+   **`inspect.getsourcefile(fit)` 能告诉你包装来自哪个文件。**
+2. **一个选项被"接受"不等于"生效"。** `level` 进了签名、被 `pop` 出来，然后
+   `try: result._level = ... except: pass` **静默丢弃**。
+   **只要没有测试检查"设置了之后有变化"，这类丢弃就不可见。**
+3. **多个缺口的"根因"要写清楚，否则会被分别规划。** `level`/`vce`/区间看起来是三行，
+   实际是**一件工作**。审计表应当**显式标注依赖关系**，而不是让每行看起来都可以独立动工。

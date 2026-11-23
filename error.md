@@ -9007,3 +9007,100 @@ def test_vargranger_still_offers_it_because_its_table_has_groups():
 
 这与第 387 条（帮助文件提到 ≠ 命令支持）配合：那条讲**单个选项要实测**，
 本条讲**合并记录会掩盖"哪些已经实测过"**。
+
+## 451. 读 `inspect.signature`，不要读源码来推断签名
+
+**现象**：我给 `teffects ra` 写测试时读源码：
+
+```python
+def fit(self) -> TreatmentEffectsRaResults:      # teffects_ra.py:186
+```
+
+据此断言 `level` 不存在、传它会 `TypeError`。**测试失败**——`level` 是**能传的**。
+
+**原因**：`fit` 被 `westata/_level.py` 的 `add_level_option` **装饰器包装**，
+装饰器在运行时注入 `level` 参数并发布显式签名。源码里的 `def fit(self)` 与运行时的
+`fit(self, level)` **不是一回事**。
+
+**发现它的方式**：
+
+```python
+>>> inspect.getsourcefile(ws.TreatmentEffectsRa.fit)
+'...\westata\_level.py'          # 不是 teffects_ra.py！
+```
+
+**教训**：**判断"某个函数接受什么参数"，用 `inspect.signature`；
+怀疑被包装时，用 `inspect.getsourcefile` 确认包装来自哪里。**
+
+| 用途 | 正确工具 |
+|---|---|
+| 这个函数接受什么参数 | **`inspect.signature(fn)`** |
+| 它的实现源码在哪 | `inspect.getsource(fn)`（可能来自装饰器所在文件）|
+| 来源文件 | **`inspect.getsourcefile(fn)`** |
+
+**读源码推断签名，在有装饰器的代码库里必然出错。**
+
+---
+
+## 452. 一个选项被「接受」不等于「生效」
+
+**现象**：`teffects ra` 的 `level`：
+
+```python
+def wrapper(*args, **kwargs):
+    level = kwargs.pop("level", None)
+    result = fit(*args, **kwargs)
+    ...
+    try:
+        result._level = fraction
+    except AttributeError:
+        pass                    # <-- 静默吞掉
+    return result
+```
+
+而 `TreatmentEffectsRaResults` **没有 `_level` 属性**（实测 `hasattr` 为 `False`）。
+
+**所以 `fit(level=0.95)` 被接受、被解析、然后被丢弃。** 没有任何报错。
+
+**当前无害**（`se` 是 nan，没有区间可缩放），**但一旦 SE 实现，就变成真缺陷**：
+`level` 被接受而 `conf_int()` 不读它。
+
+**教训**：**选项链路上的每一个 `except: pass` 都是一个"接受但丢弃"的潜在点。**
+
+判据：对任何"设置某个配置"的代码，问「**设置失败时会发生什么**」。
+静默 `pass` → 必须有一条**断言"设置后行为改变"**的测试，否则丢弃不可见。
+
+同类：第 296 条（保存了但没用）、第 412 条（`reps` 死参数）。
+**本条的特殊之处是：丢弃发生在装饰器里，而不是在对象自身。**
+
+---
+
+## 453. 多个缺口的「根因」要写清楚，否则会被分别规划
+
+**现象**：§8.4 里这三行看起来是三个独立任务：
+
+| 行 | 状态 |
+|---|---|
+| `level()` | ❌ |
+| `vce(robust/cluster)` | ✅（**误标**）|
+| 置信区间 | 未单列 |
+
+**实际是同一件工作**：三者都依赖 `teffects ra` 的影响函数方差，而 `options.md:937` 已记录
+六种影响函数形式都试过、均差 2.9–3.4%。
+
+**如果不标注依赖**，未来的轮次可能：
+- 只实现 `level`（得到"接受但无效果"的参数）；
+- 或只实现 `vce`（没有方差可选）。
+
+**教训**：**审计表里"看起来独立"的行，如果共享根因，必须显式标注。**
+
+写法：
+
+```
+| level()      | ❌ | 阻塞：SE 未实现（见 options.md:937）|
+| vce          | ❌ | 同一阻塞点 |
+| 置信区间     | ❌ | 同一阻塞点 |
+```
+
+判据：一行 ❌ 的备注里，若要写"依赖 X"，就**把共享 X 的行都指向同一处**，
+不要每行各写一句"未实现"。

@@ -606,7 +606,7 @@
 | `sarima(P,D,Q,s)` | `seasonal_order` | ✅ | tseries.py:277 | |
 | `noconstant`/常数 | `trend`("n"/"c"/"t"/"ct") | ⚠️ | tseries.py:279 | 非一一对应 |
 | `ar()`/`ma()`/`mar()`/`mma()`+indepvars（ARMAX） | 无 | ❌ | 无 exog 参数 | **ARMAX 全缺** |
-| `vce(opg/robust/oim)` | `cov_type` | ❌ | tseries.py:304-306 | 仅 nonrobust，其余 ValueError |
+| `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**默认 `opg`** | ✅ | tseries.py `_VCE_ALIASES` | **三种均可用**；尺度行经 delta 换算后 `se(sigma)`=0.0469652 对 Stata 0.0469776；旧拼写 `nonrobust` 映射到 `opg`；见 §13.187 |
 | `condition`/`diffuse`/`p0()`/`state0()`/`savespace` | 无 | ❌ | | |
 | `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:298 | |
@@ -14204,3 +14204,83 @@ assert result.e["vcetype"] == expected      # 同一个 expected
    **对照前先确认双方的默认设置一致**（与第 396 条同类，那次是 VCE 默认）。
 3. **修一个回归时可能发现测试本身就是错的。** `vcetype == vce` 的假设来自我，
    不是 Stata。**两个字段互相比的测试，等于没有测任何一个。**
+
+### 13.187 `arima ..., vce(opg|oim|robust)`：三种全部可用，默认是 `opg`
+
+§7.1 记 `vce(opg/robust/oim)` 为 `❌`，备注"仅 nonrobust，其余 ValueError"。本轮实现。
+
+#### 13.187.1 先查后端（第 429 条的做法）
+
+statsmodels 的 `ARIMA.fit` **已经有 `cov_type` 参数**，且**正好接受 `opg`/`oim`/`robust`** 三个名字。
+
+**所以这是映射，不是估计器**——不需要写任何三明治代码。
+（与 `constraints()` 借用 `fix_params` 同理，见 §13.186。）
+
+#### 13.187.2 实测（StataNow 19.5，200 行，`arima(1,0,0)`）
+
+Stata 顺序 `(_cons, L1.ar, /sigma)`：
+
+| `vce` | `se` |
+|---|---|
+| **默认 = `opg`** | 0.18181972 0.05799733 0.0469776 |
+| `oim` | 0.17277811 0.05715777 0.0515906 |
+| `robust` | 0.17185467 0.0603828 0.05916394 |
+
+三次运行的 `b` **完全相同**（−0.09552414 0.58067407 1.03166655）。
+
+#### 13.187.3 本包结果
+
+| `cov_type` | `se` |
+|---|---|
+| `None` / `opg` | 0.18179636 0.05798754 **0.09689610** |
+| `oim` | 0.17275863 0.05729320 **0.10641572** |
+| `robust` | 0.17140685 0.06052965 **0.12173710** |
+
+前两项吻合到 4–5 位。**第三项看起来差一倍**，原因是**尺度参数化不同**：
+Stata 报 `/sigma`（标准差），本包报 `sigma2`（方差）。
+
+**用 delta 法换算** `se(sigma) = se(sigma2) / (2·√sigma2)`：
+
+| `vce` | 本包换算后 `se(sigma)` | Stata |
+|---|---|---|
+| `opg` | **0.0469652** | 0.0469776 |
+| — | 吻合到 5 位 | — |
+
+**所以第三项也是对的**，只是单位不同。测试**在换算后断言**，并写明理由。
+
+#### 13.187.4 换算属于参数化，不属于 `vce`
+
+`se(sigma) = se(sigma2)/(2σ)` 在三种 `vce` 下**形式相同**，
+所以只测一次（参数化检查），不必重复三次。
+
+#### 13.187.5 容差：三个来源要分清
+
+本轮调了三次容差，每次原因不同：
+
+| 断言 | 实测差 | 原因 |
+|---|---|---|
+| `const` 的 `se` | 1.3e-4 | 停止点 |
+| `ar.L1` 的 `se`（`oim`）| **2.4e-3** | **停止点在平坦似然上放大** |
+| `const` 点估计 | **3.4e-3** | 停止点 |
+
+**这三项都不是"参照抄录精度"问题**（那类见第 414/420 条），而是**两个优化器停在平坦曲面的不同位置**
+——ARIMA 的 docstring 早已记录这个测量。所以容差放宽到 `1e-2` 并**写明这是停止点效应**，
+而不是笼统地说"容差"。
+
+#### 13.187.6 测试
+
+`tests/test_arima_vce.py`（**12 项**）：接受 `opg`、**默认即 `opg`（`params` 与 `cov` 位全等）**、
+**三种 `vce` 下两个系数 `se` 与 Stata**、**尺度 `se` 经 delta 换算后与 Stata**、
+三种变体互不相同、**点估计不随 `vce` 变**、未知值被拒、
+**旧的 `nonrobust` 拼写仍可用**（映射到 `opg`，向后兼容）。
+
+回归：`arima`/`tseries` 系 → **97 passed**；`check_naming.py` → 0 finding。
+
+#### 13.187.7 三条教训
+
+1. **"报错了"不等于"要写实现"。** 三种 `vce` 在 statsmodels 里都有，本包只是拒绝透传。
+   改一个映射表就完成——**先 `inspect.signature(fit)` 再决定工作量**。
+2. **尺度不同的两个数看起来可以差一倍。** `sigma2` 与 `sigma` 的标准误自然差 2σ 倍。
+   **对照前先确认两边报的是同一个量。** 这与第 396/§13.186 的"默认值差异"同为**参数化差异**类。
+3. **容差放宽要说明是哪种原因。** 本轮是**优化器停止点**，不是抄录精度。
+   两者的处置不同：前者放宽并记录，后者应当**把参照取到更高精度**。

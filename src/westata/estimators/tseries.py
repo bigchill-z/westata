@@ -369,10 +369,25 @@ class ARIMA:
     ) -> StataResults:
         from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
 
-        requested = "nonrobust" if cov_type is None else str(cov_type).strip()
-        if requested.lower() != "nonrobust":
+        # `arima ..., vce(opg|oim|robust)` -- and `opg` is Stata's DEFAULT. MEASURED on StataNow 19.5
+        # (200 rows, arima(1,0,0)): the default and `vce(opg)` return the same b and bse
+        # (0.18181972 / 0.05799733 / 0.0469776), while `vce(oim)` gives 0.17277811 / 0.05715777 / 0.0515906
+        # and `vce(robust)` gives 0.17185467 / 0.0603828 / 0.05916394.
+        #
+        # statsmodels' ARIMA.fit accepts exactly these three names, so this is a mapping rather than an
+        # estimator: no sandwich code is written here (cf. the `fix_params` route for constraints()).
+        _VCE_ALIASES = {
+            "nonrobust": "opg",
+            "opg": "opg",
+            "oim": "oim",
+            "robust": "robust",
+        }
+        requested = "opg" if cov_type is None else str(cov_type).strip().lower()
+        backend_cov_type = _VCE_ALIASES.get(requested)
+        if backend_cov_type is None:
             raise ValueError(
-                f"arima: only cov_type='nonrobust' is implemented; got {cov_type!r}"
+                "arima: cov_type must be 'opg' (Stata's default vce()), 'oim' or 'robust'; "
+                f"got {cov_type!r}"
             )
 
         model = _SMARIMA(
@@ -393,9 +408,13 @@ class ARIMA:
             fixed = _arima_fixed_parameters(constraints, model)
         if fixed:
             with model.fix_params(fixed):
-                result = model.fit(method_kwargs={"maxiter": maxiter})
+                result = model.fit(
+                    cov_type=backend_cov_type, method_kwargs={"maxiter": maxiter}
+                )
         else:
-            result = model.fit(method_kwargs={"maxiter": maxiter})
+            result = model.fit(
+                cov_type=backend_cov_type, method_kwargs={"maxiter": maxiter}
+            )
 
         # ``enforce_stationarity``/``enforce_invertibility`` must stay at their
         # defaults: forcing them off changes the optimiser's parameterisation and

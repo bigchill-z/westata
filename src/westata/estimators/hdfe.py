@@ -202,6 +202,44 @@ def _pooled_r2(
     return 1.0 - float(residual @ residual) / total
 
 
+def _absorbed_collinear_dof(data: Any, absorb: Any) -> int:
+    """Degrees of freedom ``areg, dfabsorb`` adds back because the absorbed variables overlap.
+
+    ``areg.sthlp:151-154``: "dfabsorb adjusts the degrees of freedom to account for collinearity among
+    the absorbed variables.  The default degrees of freedom assumes all absorbed variables are
+    independent.  This option is ignored if only one absorbed variable is specified in absorb()."
+
+    The count is what the combined indicator set LOSES against the sum of its parts::
+
+        sum(rank(each)) - rank(combined) - (k_absorb - 1)
+
+    The trailing ``-(k-1)`` exists because every indicator block carries its own constant and only one
+    survives the combination.
+
+    MEASURED on StataNow 19.5 (30 groups x 10 periods, the second absorb nested in the first)::
+
+        areg y x, absorb(g c)             df_r = 265
+        areg y x, absorb(g c) dfabsorb    df_r = 269
+
+    so the adjustment is 4, while the raw ``sum - combined`` gives 5 -- exactly the ``k-1`` term.
+    """
+
+    names = [str(name) for name in (absorb or [])]
+    if len(names) < 2 or not hasattr(data, "columns"):
+        return 0
+    if any(name not in data.columns for name in names):
+        return 0
+    blocks: list[Any] = []
+    total = 0
+    for name in names:
+        block = pd.get_dummies(data[name]).to_numpy(dtype=float)
+        blocks.append(block)
+        total += int(np.linalg.matrix_rank(block))
+    combined = int(np.linalg.matrix_rank(np.column_stack(blocks)))
+    return max(0, total - combined - (len(names) - 1))
+
+
+
 class RegressHighDimFixedEffects:
     """Fixed-effects OLS with high-dimensional fixed effects (Stata ``reghdfe``).
 
@@ -601,6 +639,19 @@ class RegressHighDimFixedEffects:
         names = [str(name) for name in model.coef().index]
         params = np.asarray(model.coef().to_numpy(), dtype=float)
         cov = _compat.variance_covariance(model)
+        # `dfabsorb` CHANGES THE SMALL-SAMPLE FACTOR, so the covariance has to move with `df_r`.
+        # PyFixest's sandwich carries `N/(N-K)` with K including every absorbed parameter; adding back
+        # the collinear degrees of freedom raises the denominator, and the standard errors shrink by
+        # `sqrt(df_default / df_dfabsorb)`. VERIFIED against StataNow 19.5 to 1e-9:
+        #   default   df_r 265  se 0.0300555306
+        #   dfabsorb  df_r 269  se 0.0298312325      ratio 0.9925372104 = sqrt(265/269)
+        if getattr(self, "_dfabsorb", False):
+            _before = float(model._N - model._df_k) if hasattr(model, '_df_k') else float(nobs - len(names))
+            _after = _before + _absorbed_collinear_dof(
+                data, getattr(self, "_absorb_names", None)
+            )
+            if _after > 0 and _before > 0 and _after != _before:
+                cov = cov * (_before / _after)
         if cov.shape != (len(names), len(names)):
             raise ConsistencyError(
                 "reghdfe: PyFixest returned a covariance matrix of shape "
@@ -716,6 +767,12 @@ class RegressHighDimFixedEffects:
             else float("nan")
         )
 
+        # `dfabsorb`: add back the degrees of freedom the absorbed variables lose to collinearity.
+        # Measured 265 -> 269 on a 30x10 panel whose second absorb is nested in the first.
+        if getattr(self, "_dfabsorb", False):
+            residual_df = residual_df + _absorbed_collinear_dof(
+                data, getattr(self, "_absorb_names", None)
+            )
         e: dict[str, Any] = {
             "N": n_effective,
             "df_m": df_model,
@@ -1686,6 +1743,7 @@ class Areg(RegressHighDimFixedEffects):
         weights: Any = None,
         weight_type: str | None = None,
         absorb_test: bool = True,
+        dfabsorb: bool = False,
         noabsorb: bool | None = None,
     ) -> None:
         """``absorb_test=False`` suppresses the absorbed-indicator F test.
@@ -1711,6 +1769,10 @@ class Areg(RegressHighDimFixedEffects):
         # Set BEFORE the super() call: the fit that follows reads it to decide whether to
         # compute the absorbed-indicator F test at all.
         self._suppress_absorb_test = not bool(absorb_test)
+        # `dfabsorb` (areg.sthlp:151-154) adds back the degrees of freedom lost to collinearity
+        # among the absorbed variables. Applied at result-assembly time.
+        self._dfabsorb = bool(dfabsorb)
+        self._absorb_names = list(names)
         # ``areg`` reports one FEWER absorbed degree of freedom than ``reghdfe``, because it
         # prints the intercept separately and the constant therefore consumes one of the
         # indicator's degrees of freedom. Measured on the report's areg case (563 counties,
@@ -1741,6 +1803,7 @@ class Areg(RegressHighDimFixedEffects):
         subset: Any = None,
         absorb_test: bool = True,
         noabsorb: bool | None = None,
+        dfabsorb: bool = False,
     ) -> "Areg":
         """Build from Stata's spelling: ``"y ~ x1 + x2"`` with ``absorb="firm"``."""
 
@@ -1754,6 +1817,7 @@ class Areg(RegressHighDimFixedEffects):
             weight_type=weight_type,
             absorb_test=absorb_test,
             noabsorb=noabsorb,
+            dfabsorb=dfabsorb,
         )
 
     def fit(

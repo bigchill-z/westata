@@ -91,7 +91,7 @@
 |---|---|---|---|---|
 | `absorb(varlist)`（必需） | `absorb=` | ✅ | sthlp L36；hdfe.py:1680-1710 | |
 | `absorb(, method)` 子选项 `halperin/cimmino` | 无 | ❌ | sthlp L185-195 | |
-| `dfabsorb` | 无 | ❌ | sthlp L44,201 | |
+| `dfabsorb` | `dfabsorb=` | ✅ | hdfe.py `_absorbed_collinear_dof` | `df_r` 265→269、`se` 0.0300555306→0.0298312325，与 Stata 逐位；见 §13.130 |
 | `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
 | `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅ | sthlp L48-50；hdfe.py:85,1675-1794 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L49 | |
@@ -10090,3 +10090,70 @@ Stata 默认拒绝非 0/1 处理（r198），加 `continuous` 后接受：
    都不改变结果；只测一种可能得出"它只是没实现"的错误结论。
 3. **拒绝错误信息的原文要读。** `only valid with triple-differences model` 一句就定性了
    `nointeract`；若只看"这个选项不可用"会去实现一个 Stata 都不允许的功能。
+
+
+### 13.130 `areg ..., dfabsorb`：共线性自由度，两项都随它变化
+
+§4.3 记 `dfabsorb` 为 `❌`。本轮实现。
+
+#### 13.130.1 语义（`areg.sthlp:151-154`）
+
+> "dfabsorb adjusts the degrees of freedom to account for collinearity among the absorbed variables.
+> The default degrees of freedom assumes all absorbed variables are independent. This option is
+> ignored if only one absorbed variable is specified in absorb()."
+
+#### 13.130.2 目标值（StataNow 19.5，30 组×10 期，第二个 absorb 嵌套于第一个）
+
+| 命令 | `df_r` | `se` |
+|---|---|---|
+| `areg y x, absorb(g c)` | 265 | 0.0300555306 |
+| `areg y x, absorb(g c) dfabsorb` | **269** | **0.0298312325** |
+
+本包实现后**两项逐位吻合**。
+
+#### 13.130.3 两个都要算对
+
+**① 自由度差是 4，不是 5**
+
+`sum(rank(each)) - rank(combined)` 算出来是 5，但实际增加 4。差 1 来自
+**每个指示变量块各带一个常数，合并后只剩一个**：
+
+```
+sum(rank) - rank(combined) - (k_absorb - 1) = 35 - 30 - 1 = 4
+```
+
+**② 标准误必须跟着动**
+
+pyfixest 的 sandwich 带 `N/(N-K)` 因子，`dfabsorb` 提高分母后标准误按
+`sqrt(df_default / df_dfabsorb)` 收缩。实测 Stata 的比值 **0.9925372104**，
+`sqrt(265/269)` = **0.9925372091**，吻合到 1e-9。
+
+**只改 `df_r` 而不改协方差，会发布一个内部不一致的结果**——而且表面完全正常。
+
+#### 13.130.4 实现
+
+- `hdfe.py` 新增模块级 `_absorbed_collinear_dof(data, absorb)`；
+- `Areg.__init__` / `from_formula` 增加 `dfabsorb=`；
+- `_build_results` 中同时调整 `df_r` 与 `cov`。
+
+#### 13.130.5 一个应当为零的情形
+
+`absorb(g t)`（两个独立变量）时共线性为 0，`dfabsorb` 是 no-op ——
+实测 Stata 也如此。这一条有专门测试，防止实现"无条件加自由度"。
+
+#### 13.130.6 测试
+
+`tests/test_areg_dfabsorb.py`（**6 项**）：默认与 Stata、**`dfabsorb` 与 Stata**、
+**确实改变自由度**、**协方差随自由度缩放**（`sqrt` 比例，`rel=1e-10`）、
+**单个 absorb 时被忽略**（`areg.sthlp:153-154`）、**独立 absorbs 时为零**。
+
+回归：`areg`/`hdfe`/`reghdfe`/`absorb` → **141 passed**；`check_naming.py` → 0 finding。
+
+#### 13.130.7 三条教训
+
+1. **自由度差常常差一个常数。** `sum(rank) - rank(combined)` 是 5，实际 4；
+   原因是每个指示块各含一个常数。**算完要减去 `k-1`。**
+2. **改了自由度就必须改协方差。** 两者由同一个 `N/(N-K)` 因子联系；
+   只改一处会发布内部不一致的结果，而它看起来毫无异常。
+3. **"选项无效"的情形要专门测试。** `dfabsorb` 在单 absorb、独立 absorbs 时都是 no-op。
+   实现若"无条件加自由度"，这些用例会立刻失败。

@@ -331,7 +331,7 @@
 | `mle`（默认）/`twostep` | `method="ml"`/`"twostep"`（**默认 twostep**） | ✅/⚠️ | limited.py:1883-1890 | 默认值与 Stata 不同（见 §9） |
 | `noconstant`（主/选择方程） | 公式 `- 1` | ✅ | | |
 | `offset()` / `select(, offset())` | `offset=` / `selection_offset=` | ✅ | limited.py `_heckman_ml_loglike` | **已实现，且是两个独立偏移**：`y:x` 0.64913849、`select:z` 1.33563386，与 Stata 差 2e-8；`constraints()` 仍缺；见 §13.151 |
-| `vce(全部非默认)` | 无 | ❌ | limited.py:1680-1682,1888-1890 | `API_CONVENTIONS.md:427` 真缺失 |
+| `vce(robust/cluster)` | `cov_type=` / `cov_kwds=` | ✅ | limited.py `_fit_ml` | **三种全部逐位吻合**（`default`/`robust`/`cluster`）；`robust` 与默认差 5-10%，确实是不同的三明治；见 §13.152 |
 | `first` / `lrmodel` | 无 | ❌ | | |
 | `nshazard()/mills()` | `predict(kind=...)` 可算量，不能生成变量 | ⚠️ | limited.py:1807-1809 | |
 | `rhosigma/rhotrunc/rholimited/rhoforce` | 无 | ❌ | | two-step 语法 |
@@ -11504,3 +11504,59 @@ heckman ..., select(s = z, offset(varname_s)) -> e(offset2)  offset for selectio
    但这不影响"两个位移独立"这个结构事实。**结构断言比绝对数值更能反映接线是否正确。**
 3. **失败回退的边界要清楚。** 本轮多次因行号偏移把代码改乱（重复行、未闭合括号），
    每次都是靠 `import` 立刻失败发现。**小步改 + 立刻 import，比一次改完再测更快定位。**
+
+
+### 13.152 `heckman ..., vce(robust/cluster)`：三种全部逐位吻合，`❌` 是错的
+
+§5.12 记 "`vce`（全部非默认）" 为 `❌`，并引用 `API_CONVENTIONS.md:427` 称其为**真缺失**。
+本轮核实：**`robust` 与 `cluster` 都已实现且精确。**
+
+#### 13.152.1 目标值（StataNow 19.5，300 行）
+
+| `vce` | Stata 标准误（`[b_x, b_cons, g_z, g_cons, athrho, lnsigma]`）|
+|---|---|
+| 默认 | 0.07678594 0.09213286 0.16219565 0.10511882 0.15193009 0.05285783 |
+| **`robust`** | **0.08163033 0.08255199 0.16570397 0.10108615 0.15989068 0.05922169** |
+| **`cluster g`** | **0.06677826 0.08892890 0.19977333 0.11276820 0.18971171 0.05924604** |
+
+#### 13.152.2 本包
+
+按名字对照（见 §13.152.3 的顺序差异），**三种全部吻合到 8 位以内**。
+
+#### 13.152.3 一个差点造成误判的顺序差异
+
+本包参数顺序：`['y:Intercept', 'y:x', 'select:Intercept', 'select:z', '/athrho', '/lnsigma']`
+Stata 打印顺序：`[b_x, b_cons, g_z, g_cons, athrho, lnsigma]`
+
+**两者不同。** 我第一次把本包的 `se` 与 Stata 的 `se` 按位置并排输出，看上去完全不同
+（0.09213286 对 0.07678594），差点判定为不吻合。按名字对照后全部一致。
+
+且本包的辅助参数名带斜杠：`/athrho`、`/lnsigma`——测试初稿用了 `athrho` 导致 `KeyError`。
+
+#### 13.152.4 `robust` 确实是不同的三明治
+
+`robust` 与默认相差 5–10%（例如 `y:x` 0.07678594 → 0.08163033），
+不是"默认换了个名字"。测试显式断言两者**必须不同**。
+
+聚类则与两者都不同（`select:z` 0.19977333）。
+
+#### 13.152.5 点估计在所有 VCE 下完全相同
+
+`vce()` 只改协方差。测试断言三种 VCE 的系数 `rtol=1e-12` 全等——
+若某天 VCE 影响了估计值，说明三明治是在**另一个最优点**上计算的。
+
+#### 13.152.6 测试
+
+`tests/test_heckman_vce.py`（**6 项**）：三种 VCE 各自与 Stata（**按名字**）、
+**`robust` 不等于默认**、**`cluster` 与前两者都不同**、**点估计完全相同**。
+
+回归：`heckman`/`limited` → **170 passed**；`check_naming.py` → 0 finding。
+
+#### 13.152.7 三条教训
+
+1. **按位置比较参数向量会制造假阴性。** 本包与 Stata 的方程顺序不同，并排看数字"完全不同"，
+   按名字看则"完全相同"。**这是第 254 条的重申，但这次差点让我把已实现的功能记成缺口。**
+2. **辅助参数名带前缀。** 本包 `/athrho`、`/lnsigma` 有斜杠。测试若用裸名会 `KeyError`。
+   判据：写断言前先打印 `param_names`。
+3. **"`API_CONVENTIONS.md:427` 说它是缺口"也要复核。** 这是第 308/318 条的第四处载体：
+   **设计文档里的结论同样是历史快照，不是当前事实。**

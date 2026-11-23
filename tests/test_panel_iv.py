@@ -846,11 +846,19 @@ def test_xtunitroot_rejects_unknown_test() -> None:
 
 
 @pytest.mark.parametrize("option", ["trend", "noconstant", "demean"])
-def test_xtunitroot_rejects_unimplemented_options(option: str) -> None:
-    with pytest.raises(UnsupportedError):
-        PanelUnitroot.from_formula(
-            "y ~ 1", dynamic_panel(), entity="firm", time="year", **{option: True}
-        )
+def test_xtunitroot_ACCEPTS_the_model_variants(option: str) -> None:
+    """UPDATED BY ROUND 189. This test used to assert that these three were REFUSED.
+
+    The refusal was accurate at the time -- `PanelUnitroot._llc` hard-coded a constant-term model and `__init__`
+    dropped the three flags that `from_formula` forwarded. But `levin_lin_chu()` has implemented all three all
+    along, and the two code paths were measured to agree to 1e-9 on the shared default, so refusing was a wiring
+    gap rather than a missing capability. The class now honours all three and the tests assert the POSITIVE case.
+    """
+
+    result = PanelUnitroot.from_formula(
+        "y ~ 1", dynamic_panel(), entity="firm", time="year", test="llc", **{option: True}
+    ).fit()
+    assert np.isfinite(float(result.statistic))
 
 
 def test_xtunitroot_rejects_a_short_series() -> None:

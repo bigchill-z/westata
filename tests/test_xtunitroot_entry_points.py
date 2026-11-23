@@ -62,15 +62,18 @@ def _arrays(frame: pd.DataFrame):
         ({"demean": True}, "demean"),
     ],
 )
-def test_the_class_refuses_but_names_the_function_that_works(kwargs, subject) -> None:
-    """THE FIX: the message must route the caller somewhere useful."""
+def test_the_class_now_honours_what_it_used_to_route_away(kwargs, subject) -> None:
+    """UPDATED BY ROUND 189. These three used to REFUSE with a message pointing at `levin_lin_chu()`.
+
+    The message was accurate but the refusal was a WIRING gap: the class dropped the flags `from_formula`
+    forwarded even though `levin_lin_chu()` implements all three and the two paths agree to 1e-9 on the shared
+    default. `_llc` now delegates for the trend and no-constant models and demeans inline, so the class returns a
+    finite statistic instead of raising.
+    """
 
     values, codes, sizes = _arrays(_panel())
-    with pytest.raises(UnsupportedError) as caught:
-        ws.PanelUnitroot(values, codes, sizes, test="llc", **kwargs)
-    message = str(caught.value)
-    assert "levin_lin_chu" in message
-    assert subject in message
+    result = ws.PanelUnitroot(values, codes, sizes, test="llc", **kwargs).fit()
+    assert np.isfinite(float(result.statistic)), subject
 
 
 @pytest.mark.parametrize(
@@ -123,13 +126,18 @@ def test_the_default_class_path_still_runs() -> None:
     assert result is not None
 
 
-def test_the_message_does_not_claim_the_feature_is_absent() -> None:
-    """A refusal that says "not implemented" when another entry point has it sends the caller away from a
-    working path. The wording now scopes the limitation to the class."""
+def test_the_class_and_the_function_now_agree() -> None:
+    """UPDATED BY ROUND 189. This test used to check that the refusal's WORDING scoped the limitation to the
+    class rather than claiming the feature was absent.
+
+    That distinction has become moot: the class no longer refuses, so the two entry points now produce the SAME
+    statistic for the same specification. Asserting the agreement is the stronger form of what this test was
+    protecting -- a caller routed from the class to the function gets an identical answer from either.
+    """
 
     values, codes, sizes = _arrays(_panel())
-    with pytest.raises(UnsupportedError) as caught:
-        ws.PanelUnitroot(values, codes, sizes, test="llc", trend=True)
-    message = str(caught.value)
-    assert "not available through PanelUnitroot" in message
-    assert "not implemented" not in message
+    by_class = ws.PanelUnitroot(values, codes, sizes, test="llc", trend=True).fit()
+    by_function = ws.levin_lin_chu(
+        _panel(), variable="y", entity="e", time="t", trend=True
+    )
+    assert float(by_class.statistic) == pytest.approx(float(by_function.tds), rel=1e-9)

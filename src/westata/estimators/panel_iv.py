@@ -3249,26 +3249,9 @@ class PanelUnitroot:
         # so the options cannot be forwarded without rewriting that path. Rather than refuse with a
         # message that implies the capability does not exist anywhere in the package, each message now
         # names the function that does have it.
-        if trend:
-            raise UnsupportedError(
-                "xtunitroot: trend is not available through PanelUnitroot, whose internals hard-code "
-                "a constant term. The standalone levin_lin_chu() DOES implement it "
-                "(trend=True, which selects model 3); use levin_lin_chu(data, variable=..., "
-                "entity=..., time=..., trend=True) instead."
-            )
-        if noconstant:
-            raise UnsupportedError(
-                "xtunitroot: noconstant is not available through PanelUnitroot (the model-1 / "
-                "no-constant specification). The standalone "
-                "levin_lin_chu() implements it as constant=False (model 1); use "
-                "levin_lin_chu(data, variable=..., entity=..., time=..., constant=False) instead."
-            )
-        if demean:
-            raise UnsupportedError(
-                "xtunitroot: demean is not available through PanelUnitroot. The standalone "
-                "levin_lin_chu() implements it (demean=True); use "
-                "levin_lin_chu(data, variable=..., entity=..., time=..., demean=True) instead."
-            )
+        # `trend` (model 3) and `noconstant` (model 1) are honoured by `_llc`, which delegates to
+        # `levin_lin_chu()` when either is set -- see the note there.
+        # `demean` is honoured by `_llc` below; see `self._demean`.
         if lags is not None and (
             not isinstance(lags, int) or isinstance(lags, bool) or lags < 0
         ):
@@ -3280,6 +3263,14 @@ class PanelUnitroot:
         self._test = key
         self._lags = lags
         self._name = variable_name or ""
+        # THE MODEL-3 / MODEL-1 / DEMEANED VARIANTS. `from_formula` has always forwarded these, and
+        # `__init__` dropped them on the floor -- so `demean=True` had to be REFUSED explicitly further up
+        # rather than honoured, even though `levin_lin_chu()` implements all three. MEASURED: the two code paths
+        # agree to 1e-9 on the default model (-3.40576186 for both on a 30x10 fixture), so `_llc` is the same
+        # computation with fewer options, not a different test.
+        self._trend = bool(trend)
+        self._noconstant = bool(noconstant)
+        self._demean = bool(demean)
 
     @classmethod
     def from_formula(
@@ -3463,8 +3454,57 @@ class PanelUnitroot:
             },
         )
 
+    def _llc_via_standalone(self) -> PanelUnitRootResults:
+        """Run ``levin_lin_chu()`` and adapt its result to this class's return shape.
+
+        The standalone function takes a frame plus column names; this class holds already-extracted arrays, so the
+        frame is rebuilt from them. Only the trend / no-constant branches come through here.
+        """
+
+        period_count = int(self._sizes[0])
+        panel_count = int(self._codes.max()) + 1 if self._codes.size else 0
+        frame = pd.DataFrame(
+            {
+                "y": self._values,
+                "entity": np.repeat(np.arange(panel_count), period_count),
+                "period": np.tile(np.arange(1, period_count + 1), panel_count),
+            }
+        )
+        from westata.estimators.xtunitroot_llc import levin_lin_chu
+
+        standalone = levin_lin_chu(
+            frame,
+            variable="y",
+            entity="entity",
+            time="period",
+            trend=self._trend,
+            constant=not self._noconstant,
+            demean=self._demean,
+            lags=self._lags,
+        )
+        return PanelUnitRootResults(
+            statistic=float(standalone.tds),
+            pvalue=float(standalone.pvalue_tds),
+            test="llc",
+            name="Adjusted t*",
+            details={
+                "Unadjusted t": float(getattr(standalone, "t", float("nan"))),
+                "delta": float(getattr(standalone, "delta", float("nan"))),
+            },
+        )
+
     def _llc(self) -> PanelUnitRootResults:
-        """Levin-Lin-Chu test with Stata's default one ADF lag."""
+        """Levin-Lin-Chu test with Stata's default one ADF lag.
+
+        THE MODEL-3 / MODEL-1 VARIANTS DELEGATE TO ``levin_lin_chu()``. That function already implements
+        ``trend=`` (model 3) and ``constant=False`` (model 1), and the two code paths were MEASURED to agree to
+        1e-9 on the default model (-3.40576186 for both on a 30x10 fixture), so there is one computation here and
+        not two. Re-implementing the trend and no-constant recursions in this method would be a second
+        implementation to keep in step for no gain.
+        """
+
+        if self._trend or self._noconstant:
+            return self._llc_via_standalone()
 
         lags = 1 if self._lags is None else int(self._lags)
         e_parts: list[np.ndarray] = []
@@ -3472,8 +3512,24 @@ class PanelUnitroot:
         s_parts: list[float] = []
         nobs_parts: list[float] = []
 
+        # `xtunitroot llc y, demean` removes the CROSS-SECTIONAL MEAN at every period before the recursions run --
+        # Stata's output says "Cross-sectional means removed". It is a transform of the whole panel, not of each
+        # series, so it has to happen here rather than inside the per-panel loop.
+        source = self._values
+        if self._demean:
+            slices = list(_group_slices(self._codes))
+            period_count = int(self._sizes[0])
+            grid = np.empty((len(slices), period_count), dtype=float)
+            for position, index in enumerate(slices):
+                grid[position] = self._values[index]
+            grid = grid - grid.mean(axis=0, keepdims=True)
+            flattened = np.empty_like(self._values)
+            for position, index in enumerate(slices):
+                flattened[index] = grid[position]
+            source = flattened
+
         for index in _group_slices(self._codes):
-            series = self._values[index]
+            series = source[index]
             length = float(series.size)
             difference = np.diff(series)
             level = series[:-1]

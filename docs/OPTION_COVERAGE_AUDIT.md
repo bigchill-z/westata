@@ -585,7 +585,7 @@
 |---|---|---|---|---|
 | `trend` | `PanelUnitroot` 拒绝；**`levin_lin_chu(trend=True)` ✅** | ⚠️ | panel_iv.py `_llc` 硬编码常数 | **拒绝消息现已指向可用函数**；四种设定 tds -6.915940/-6.181466/-7.468064/-15.821726 互不相同；见 §13.161 |
 | `demean` | `PanelUnitroot` 拒绝；**`levin_lin_chu(demean=True)` ✅** | ⚠️ | 同上 | 同上；另 `noconstant` 走 `levin_lin_chu(constant=False)`；见 §13.161 |
-| `demean` | `demean=` | ✅ | panel_iv.py `levin_lin_chu` | **两种模式都与 Stata 逐位吻合**：默认 `tds=-3.405762`（Stata -3.4058）、`demean=True` `tds=-5.205047`（Stata -5.2050）；此前的 `❌/✅` 混合标记已消除；见 §13.199 |
+| `trend`/**`noconstant`**/**`demean`** | 均已接入（`trend=`/`noconstant=`/`demean=`） | ✅ | panel_iv.py `_llc` | **三者现均可用**：默认 -3.40576186 / demean -5.20504663 / trend -4.93404378 / noconstant -5.93160162，**与 `levin_lin_chu()` 逐位一致**；见 §13.199 / §13.206 |
 | `lags(#)`（整数） | `lags=` | ✅ | xtunitroot_llc.py:189,225 | |
 | `lags(aic/bic/hqic #)` | 无（有意排除） | ⛔ | panel_iv.py:2115-2117 | |
 | `kernel(bartlett/parzen/quadraticspectral, ...)` | 无（固定 Bartlett） | ⛔/❌ | xtunitroot.sthlp:87,91-94；xtunitroot_llc.py:22-23 | 核与带宽规则不可切 |
@@ -15512,3 +15512,76 @@ Stata 在 `Endogenous:` 后是**一个**空格、`Exogenous:` 后是**两个**�
    **读注释时要验证注释的前提是否仍然成立。**
 3. **部分修复要显式保留回退路径。** 工具变量名无法从 `param_names` 得到，所以**保留占位并测试它**，
    而不是为了让输出好看而编造名字。
+
+### 13.206 `xtunitroot llc` 的 `trend`/`noconstant`/`demean`：**三个都被拒绝，但能力一直存在**
+
+§6.11 第 588 行只把 `demean` 记为 `❌/✅`。本轮核实发现 **`trend`、`noconstant` 同样被拒绝**，
+而 `levin_lin_chu()` **三个都实现了**。
+
+#### 13.206.1 根因：`__init__` 把三个标志**丢在地上**
+
+`from_formula` 一直转发 `trend`/`noconstant`/`demean`：
+
+```python
+return cls(..., trend=trend, noconstant=noconstant, demean=demean, ...)
+```
+
+而 `__init__` 只保存了 `test`、`lags`、`name`——**三个参数被静默丢弃**。
+`_llc` 随后硬编码常数模型，于是三者在更早处被显式拒绝。
+
+**拒绝消息本身是准确的**（指明"用 `levin_lin_chu()`"），**但那是接线缺口，不是能力缺口**：
+两条代码路径在**默认模型上逐位一致**（−3.40576186），说明 `_llc` 只是同一个计算的精简版。
+
+#### 13.206.2 四种规格，两条路径逐位一致
+
+| 规格 | `XtUnitroot` | `levin_lin_chu` |
+|---|---|---|
+| 默认 | **−3.40576186** | −3.40576186 |
+| `demean` | **−5.20504663** | −5.20504663 |
+| `trend` | **−4.93404378** | −4.93404378 |
+| `noconstant` | **−5.93160162** | −5.93160162 |
+
+`demean` 与 Stata 的 −3.4058 / −5.2050 亦吻合（§13.199 已测）。
+
+#### 13.206.3 实现方式：按"是否需要新算法"分工
+
+| 规格 | 实现 |
+|---|---|
+| `demean` | **内联**：整面板按期间减去截面均值（不需新估计代码）|
+| `trend`/`noconstant` | **委托** `levin_lin_chu()`（经 `_llc_via_standalone`）|
+
+**理由**：`trend`（模型 3）与 `noconstant`（模型 1）各自是**不同的递推**，
+在这里重推等于**维护第二份实现**，而第一份已经验证过。
+
+#### 13.206.4 六条测试过时，已全部改写
+
+本轮改动让 **6 条测试失败**——它们都断言这三个参数被拒绝：
+
+| 文件 | 原断言 | 改为 |
+|---|---|---|
+| `test_panel_iv.py` | `rejects_unimplemented_options` | **`ACCEPTS_the_model_variants`** |
+| `test_xtunitroot_entry_points.py` ×2 | 拒绝且消息指向 `levin_lin_chu` | **类与函数给出同一统计量** |
+
+第 423 条：**测试被推翻是正常的知识增长**，docstring 里写明旧断言、旧理由、新事实、新结论。
+
+**其中一条改写得更有价值**：原测试只检查拒绝消息的**措辞**（"不是全局未实现，只是本类不可用"）。
+现在类不再拒绝，于是改为**断言两个入口给出同一数值**——这是那份措辞所保护的意图的**更强形式**。
+
+#### 13.206.5 测试
+
+`tests/test_xtunitroot_llc_model_variants.py`（**14 项**）：
+四种规格都给有限统计量、`default`/`demean` 与 Stata 一致、
+**四种规格类与函数逐位一致**（`rel=1e-9`，承重断言）、
+**四种互不相同**（防两个标志塌到同一模型）、**标志被记录在模型上**、
+**`demean` 与 `trend` 可组合**、**默认路径未被改动**。
+
+回归：`unitroot`/`levin`/`panel_iv` 系 → **134 passed**；`check_naming.py` → 0 finding。
+
+#### 13.206.6 三条教训
+
+1. **"参数被转发但没被保存"是一种隐蔽的丢弃。** `from_formula` 明明传了，
+   `__init__` 明明收到了，却存了 0 个。**判据：构造函数收到参数后，`grep "self\._<name> ="` 确认它被存下。**
+2. **拒绝消息准确 ≠ 没有缺口。** 消息说"用另一个函数"，那个函数确实能用——
+   但**类本身不该拒绝**。准确的消息会让人以为已经妥善处理了。
+3. **重写会破坏的测试数，是"能力原本是否可用"的旁证。** 6 条测试断言拒绝，
+   说明这个拒绝被**当作规格**固定了下来——而这正是它变成长期缺口的原因。

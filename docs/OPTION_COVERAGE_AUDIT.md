@@ -619,7 +619,7 @@
 | `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
 | `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` + 失败信号 | **`gaussian` 已作为别名；`ged` 仍拒绝**；**已加失败信号**（`llf` 非有限抛 `ConvergenceError`、方差参数落零边界警告）；参数收敛仍待处理；见 §13.159/§13.160 |
-| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant） | ❌ | tseries.py:4335 | 均值方程能力不足 |
+| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant/Zero） | ❌ | 见 §13.189 | **真缺口，本轮未实现**：模型已确证（手写递推 ll=-686.4726 对 Stata -686.4694），但 `arch` 包**无 ARCH-in-mean**，需自写似然+梯度+协方差 |
 | `noconstant`/其余（`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace`） | **`noconstant=`** | ✅/❌ | tseries.py `GARCH.__init__` | **`noconstant` 已实现**（映射到 `mean="Zero"`，4→3 个参数）；**注意三种参数顺序**（Stata `e(b)` 为 `(alpha,beta,omega)`，本包带常数为 `(mu,alpha,beta,omega)`）；见 §13.188 |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
@@ -14350,3 +14350,81 @@ Stata 报 `/sigma`（标准差），本包报 `sigma2`（方差）。
    而 29 点的似然差配 1–2% 的参数差，更像**同一个函数在不同点求值**。
 3. **记错顺序比不记更糟。** 我以为本包是 `(omega, alpha, beta)`，实际是 `(mu, alpha, beta, omega)`。
    **不要凭记忆写顺序，打印 `param_names`。**
+
+### 13.189 `arch ..., archm`：模型已完整确证，但后端无法表达——**本轮不实现**
+
+§7.2 第 622 行记 `archm` 为 `❌`。本轮把它从"未知"变成"已确证的规格 + 一个明确的后端障碍"。
+
+#### 13.189.1 模型定义
+
+`arch.sthlp:460-469`：
+
+> "`archm` specifies that the **contemporaneous expected conditional variance** be included in the mean equation."
+
+即：
+
+```
+y_t = mu + delta·h_t + e_t
+h_t = omega + alpha·e²_{t−1} + beta·h_{t−1}
+```
+
+#### 13.189.2 实测（StataNow 19.5，400 行）
+
+| 命令 | 参数 |
+|---|---|
+| `arch y, arch(1) garch(1)` | **4 个**：0.92456419 0.11490401 0.70891818 0.32971438 |
+| **`..., archm`** | **5 个**：0.67929867 **0.13708227** 0.11602075 0.7017008 0.34095561 |
+
+`delta` = 0.1370823，打印在 `ARCHM` 块的 `sigma2` 行下；`e(ll) = −686.4694`。
+
+#### 13.189.3 **规格已被验证**，不是猜的
+
+用 Stata 自己的估计值手写递推，起始方差取 `var(y) = 1.894426`：
+
+| | `ll` |
+|---|---|
+| 手写递推 | **−686.4726** |
+| Stata | **−686.4694** |
+
+差 **0.003**——与本类已记录的普通模型 presample 处理差异**同量级**。
+**所以下面的规格是对的，未来实现有可检验的目标。**
+
+#### 13.189.4 为什么本轮不实现
+
+`arch` **包不支持 ARCH-in-mean**：其 `mean=` 接受
+`Constant`/`Zero`/`AR`/`ARX`/`HAR`/`HARX`/`LS`，**没有任何选项把 `h_t` 放到均值方程右端**。
+
+而本包 `GARCH.fit` 把**整个似然与导数**都委托给该库。加 `archm` 意味着要在这里自己写：
+
+1. 似然函数；
+2. 解析梯度；
+3. OPG 协方差。
+
+**三块，且每一块都必须与非 `archm` 路径在 `delta=0` 时一致。** 这是独立的工作量，不是一个开关。
+
+#### 13.189.5 配套选项应一起落地
+
+`archmlags()`（`h` 的滞后阶）与 `archmexp()`（对 `h` 施加变换，例如条件标准差）
+是同一选项的扩展；**`archm` 就是 `archmlags(0)` 的情形**，所以三者应一起实现。
+
+#### 13.189.6 测试
+
+`tests/test_garch_archm_gap.py`（**6 项**）：
+**`GARCH` 尚无 `archm`**（钉住缺口，实现时失败）、
+**手写递推复现 Stata 似然**（规格确认）、
+**`delta=0` 时退化为普通递推（位全等）**（未来实现必须保持的性质）、
+**恰好多一个参数**、**估计值与普通拟合显著不同**（选项非装饰）、普通拟合仍可运行。
+
+其中第三条是关键：**一个 ARCH-in-mean 路径若在 `delta=0` 时不退化为既有路径，
+那它就是第二个模型，而不是扩展。**
+
+回归：`garch` 系 → **27 passed**；`check_naming.py` → 0 finding。
+
+#### 13.189.7 三条教训
+
+1. **"后端不支持"要区分"缺一个参数"与"缺一个模型"。** 前几轮（`vce`/`constraints`）
+   都是映射问题；本轮是**模型问题**——**同一个"未实现"，成本差一个数量级。**
+2. **规格可以先验证，再决定实现。** 手写 30 行递推复现了 Stata 的似然（差 0.003），
+   于是"这个选项能不能做"从猜测变成"要写三块代码"。**这与第 151 轮 `var constraints` 的做法相同。**
+3. **`delta=0` 的退化性质应写成测试。** 它是"扩展"与"第二个模型"的分界线，
+   而且**不依赖具体实现**——任何未来的实现都必须满足它。

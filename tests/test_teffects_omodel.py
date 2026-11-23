@@ -97,6 +97,24 @@ def test_the_binary_outcome_standard_errors_are_close_but_not_exact(
     """0.17% (logit) and 0.28% (probit) high; the moment Jacobian is the outstanding term.
 
     Both halves are asserted so the gap cannot silently widen OR be mistaken for exactness.
+
+    WHY THE GAP IS ACCEPTED AS IT IS. Eight candidate corrections were built and measured against
+    Stata's own value (0.0253434151) over four rounds. The current implementation is the closest of
+    all of them, and every arrangement that reads as "more complete" is worse:
+
+        current: narrow moments, outcome gradients dropped   0.0253011975   -0.17%
+        wide, Jacobian = -x'x                                0.0248849613   -1.81%
+        wide, Jacobian = -E[x mu(1-mu) x']                   0.0250234276   -1.26%
+        mixed (design for propensity, x for outcome)         0.0248779511   -1.84%
+        wide + PODerivatives transcribed literally           0.0249592171   -1.52%
+        wide + CMDerivatives dcm = -t mu(1-mu)               0.0233809318   -7.74%
+        wide + dcm = +t mu(1-mu)                             0.0263637456   +4.03%
+        row-wise EIF composition                             0.2265086896   +793.76%
+
+    Stata estimates this by a one-step GMM (`_teffects_ipwra_gmm.ado:188-204`, `onestep
+    hasderivatives`) whose analytic derivative programs the package does not reproduce exactly. The
+    point estimates are unaffected and match to every printed digit; only this standard error carries
+    the residual.
     """
 
     result = _fit(depvar, omodel)

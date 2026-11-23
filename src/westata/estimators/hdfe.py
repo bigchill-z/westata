@@ -96,6 +96,10 @@ _COV_ALIASES = {
     "NONROBUST": "nonrobust",
     "IID": "nonrobust",
     "UNROBUST": "nonrobust",
+    # `ols` IS STATAS SPELLING. `areg ..., vce(ols)` is accepted and is the default; MEASURED on StataNow 19.5
+    # (400 rows, absorb(g)): vce(ols) and the bare command return the SAME b and bse -- 0.05285437 / 0.04849908.
+    # Without this alias a caller typing Stata's own default spelling was refused.
+    "OLS": "nonrobust",
     "HC0": "HC0",
     "HC1": "HC1",
     # ``reghdfe, robust`` and ``areg ..., vce(robust)`` ARE HC1 -- that is what both

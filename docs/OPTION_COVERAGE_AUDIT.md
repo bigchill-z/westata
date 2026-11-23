@@ -94,7 +94,7 @@
 | `absorb(, method)` 子选项 `halperin/cimmino` | 无 | ❌ | sthlp L185-195 | |
 | `dfabsorb` | `dfabsorb=` | ✅ | hdfe.py `_absorbed_collinear_dof` | `df_r` 265→269、`se` 0.0300555306→0.0298312325，与 Stata 逐位；见 §13.130 |
 | `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
-| `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅ | sthlp L48-50；hdfe.py:85,1675-1794 | |
+| `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅/⛔ | hdfe.py `_COV_ALIASES` | **`ols` 别名已补**（实测与默认位全等）；`robust`/`cluster`/`hc2` 与 Stata 逐位（`robust` 常数项差 3.3e-4）；**`hc3` 是本包多出的能力**（`areg` 拒绝）；见 §13.181 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L49 | |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L54-63 | 纯显示 |
@@ -13698,3 +13698,87 @@ cov_type='HC2' -> UnsupportedError: cov_type='HC2' is not available for IV estim
    **错误不是随机散布的，它聚集在"没有被源码读过"的地方。**
 3. **"比 Stata 多"也要显式记录。** 本包的 `HC1` 在 `ivregress` 里不存在。
    若不记录，后人会当成不一致去"修"，方向正好相反。
+
+### 13.181 `areg` 的 `vce()`：`ols` 别名缺失，`hc3` 是**多出的能力**
+
+第 163 轮的结论是"错误集中在没有一手依据的地方"。本轮**反向使用**它：
+审计表里有 **169 行标 ✅ 但证据列是空的**——这些行存在"标了完成却未实测"的风险。
+
+`areg` 的 `vce(ols/robust/cluster/hc2/hc3)` 正是其中一行（§4.3，第 97 行）。
+
+#### 13.181.1 实测（StataNow 19.5，400 行，40 组强效应）
+
+| `vce` | Stata `se` | 结论 |
+|---|---|---|
+| 默认 / **`ols`** | 0.05285437 0.04849908 | 接受 |
+| `robust` | **0.04932315** 0.04848317 | 接受 |
+| `cluster g` | 0.04657704 0.00233133 | 接受 |
+| `hc2` | 0.04941013 0.04847571 | 接受 |
+| **`hc3`** | — | **r(198) vcetype hc3 not allowed** |
+
+**`areg` 接受 ols/robust/cluster/hc2，拒绝 hc3。**
+
+#### 13.181.2 一个真缺陷：`vce(ols)` 被拒绝
+
+修复前：
+
+```
+cov_type='ols' -> ValueError: Unknown cov_type 'ols' for Areg; supported ...
+```
+
+**`vce(ols)` 是 Stata 的默认拼写**，照文档写的调用方被拒。已在 `_COV_ALIASES` 加入 `"OLS": "nonrobust"`。
+
+修复后 `ols`/`nonrobust`/默认三者**位全等**，且与 Stata 逐位吻合。
+
+#### 13.181.3 一个方向相反的发现：`hc3` 是本包**多出的能力**
+
+`areg` 拒绝 `hc3`，但本包**计算它**（`se = 0.05224777 0.05116139`）。
+
+原因在 `Areg.fit` 的特殊路径：它记录请求的类型、先以 HC1 拟合、
+**再在完整虚拟变量设计上重建协方差**（`hdfe.py` 的 `_leverage_cov_type`）。
+所以 HC2/HC3 在 `Areg` 上可用，尽管 `RegressHighDimFixedEffects`（reghdfe）拒绝它们、
+`reghdfe` 本身也不提供。
+
+**这是超出参照实现的能力，不是缺口。** 已显式记录——否则未来的一致性检查会**朝反方向"修复"**
+（与第 163 轮 IV 的 `HC1` 同一个陷阱）。
+
+**我第一版测试断言"hc3 应被拒绝"，失败了**——这条失败本身是有价值的信息。
+
+#### 13.181.4 一处残留差异，记录而不加强断言
+
+`vce(robust)` 下：
+
+| | 斜率 | 常数 |
+|---|---|---|
+| 本包 | **0.04932315** | 0.04849908 |
+| Stata | **0.04932315** | 0.04848317 |
+
+**斜率逐位相同**，常数相对差 **3.3e-4**。斜率对而常数不对，说明差异在常数的**自由度调整**上，
+不是估计器。测试**精确钉住斜率**、常数放宽到 `1e-3`，并写明原因。
+
+#### 13.181.5 两处容差教训
+
+| 断言 | 初版 | 原因 |
+|---|---|---|
+| cluster `se` | `rtol=1e-6`（失败）| 实测相对差 **1.95e-6**，即吻合到 9 位有效数字 |
+| robust 斜率 | `rtol=1e-9`（失败）| Stata 参照只抄到 **8 位有效数字** |
+
+**两处都是"容差比参照精度更严"，而不是数值错。**
+
+#### 13.181.6 测试
+
+`tests/test_areg_vce_surface.py`（**9 项**）：默认与 Stata、
+**`ols` 拼写被接受**、**`ols` ≡ `nonrobust`（位全等）**、`robust`（斜率精确）、
+`hc2`、`cluster`、**`hc3` 是多出能力且与 `hc2` 不同**、
+**各 vce 下估计值不变**、各变体互不相同。
+
+回归：`areg`/`hdfe`/`reghdfe_noabsorb`/本文件 → **148 passed**；`check_naming.py` → 0 finding。
+
+#### 13.181.7 三条教训
+
+1. **"标 ✅ 但无证据"的行应当优先核查。** 169 行里有真缺陷（`ols` 别名）。
+   **证据列空白的完成标记，是审计表里最薄弱的环节。**
+2. **测试断言"应当拒绝"之前，先实测本包是否真的拒绝。** 我断错了 `hc3`，
+   而失败暴露了 `Areg` 有一条独有路径——**一次错误的断言换来了一个正确的事实**。
+3. **容差不能比参照的抄录精度更严。** 参照只给 8 位有效数字时，`rtol=1e-9` 测的是抄录而非计算。
+   **写容差前先数一下参照有几位。**

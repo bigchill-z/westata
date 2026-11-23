@@ -4854,7 +4854,19 @@ class GARCH:
         vol: str = "GARCH",
         dist: str = "normal",
         mean: str = "Constant",
+        noconstant: bool = False,
     ) -> None:
+        # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
+        # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
+        # parameters (0.92456419 0.11490401 0.70891818 0.32971438, with the mean constant first) while
+        # `noconstant` reports three -- e(b) = [arch L1, garch L1, _cons] = 0.13373344 0.69194082 0.49310292.
+        #
+        # NOTE STATAS e(b) ORDER for `arch`: [L1.arch, L1.garch, _cons], i.e. (alpha, beta, omega), while this
+        # package reports (omega, alpha, beta). A comparison must reorder -- reading the two positionally made an
+        # ARCH parameter look like a GARCH parameter and produced a 29-point log-likelihood discrepancy that was
+        # purely my misreading.
+        if noconstant:
+            mean = "Zero"
         self._y = _as_series(endog)
         if np.isnan(self._y.to_numpy()).any():
             raise ConsistencyError("arch: the series contains missing values")

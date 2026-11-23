@@ -620,7 +620,7 @@
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
 | `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` + 失败信号 | **`gaussian` 已作为别名；`ged` 仍拒绝**；**已加失败信号**（`llf` 非有限抛 `ConvergenceError`、方差参数落零边界警告）；参数收敛仍待处理；见 §13.159/§13.160 |
 | `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant） | ❌ | tseries.py:4335 | 均值方程能力不足 |
-| `noconstant`/`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace` | 无 | ❌ | | |
+| `noconstant`/其余（`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace`） | **`noconstant=`** | ✅/❌ | tseries.py `GARCH.__init__` | **`noconstant` 已实现**（映射到 `mean="Zero"`，4→3 个参数）；**注意三种参数顺序**（Stata `e(b)` 为 `(alpha,beta,omega)`，本包带常数为 `(mu,alpha,beta,omega)`）；见 §13.188 |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
 | `arma0()`/`condobs()` | 无 | ❌ | | |
@@ -14284,3 +14284,69 @@ Stata 报 `/sigma`（标准差），本包报 `sigma2`（方差）。
    **对照前先确认两边报的是同一个量。** 这与第 396/§13.186 的"默认值差异"同为**参数化差异**类。
 3. **容差放宽要说明是哪种原因。** 本轮是**优化器停止点**，不是抄录精度。
    两者的处置不同：前者放宽并记录，后者应当**把参照取到更高精度**。
+
+### 13.188 `arch ..., noconstant`：抑制均值方程常数，并记录一个让我误判的**参数顺序**
+
+§7.2 第 623 行记 `noconstant` 为 `❌`。本轮实现。
+
+#### 13.188.1 实测（StataNow 19.5，400 行）
+
+| 命令 | 参数 |
+|---|---|
+| `arch y, arch(1) garch(1)` | **4 个**：0.92456419 0.11490401 0.70891818 0.32971438 |
+| **`..., noconstant`** | **3 个**：0.13373344 0.69194082 0.49310292 |
+
+选项**恰好去掉一个参数**（均值常数），并重新最大化其余部分。
+
+#### 13.188.2 实现
+
+`GARCH.__init__` 新增 `noconstant: bool = False`，内部映射到已有的 `mean="Zero"`。
+两者**位全等**，已写成测试。
+
+#### 13.188.3 一个让我误判的**参数顺序**（本轮最大的坑）
+
+我按位置比较 Stata 与本包的参数，得到"在 Stata 参数处的似然 = **−795.89**，
+而后端最优 = **−766.94**，差 29"。据此判断**两者优化的目标函数不同**。
+
+**这个结论完全错误。** 真实原因是有**三个不同的顺序**：
+
+| 来源 | 顺序 |
+|---|---|
+| Stata `arch` 的 `e(b)` | `[L1.arch, L1.garch, _cons]` = **(alpha, beta, omega)** |
+| 本包（带常数）| `['mu', 'alpha[1]', 'beta[1]', 'omega']` = **(mu, alpha, beta, omega)** |
+| 本包（无常数）| `['alpha[1]', 'beta[1]', 'omega']` |
+
+按 `(alpha, beta, omega)` 重新解释后，似然 = **−766.9413**，与后端最优 **−766.9398** 相差 **0.002**。
+
+**29 点的差距是我读错了顺序。**
+
+我甚至一度把本包的顺序记成 `(omega, alpha, beta)`——**也是错的**，
+直到打印 `param_names` 才确认。
+
+#### 13.188.4 数值差异：记录而非强断言
+
+`noconstant` 下本包与 Stata 差 **1–2%**，比带常数时的 1.8e-4 **更大**。
+但这**不是 `noconstant` 引入的**——是类文档字符串已记录的**后端差异**
+（`arch` 包优化的目标项与收敛点不同）。
+
+所以测试钉**结构**（3 个参数、无常数行、`noconstant` ≡ `mean="Zero"`、比默认少一个参数）
+和**顺序映射**，数值差异作为记录性断言（相对差 < 5%）。
+
+#### 13.188.5 测试
+
+`tests/test_garch_noconstant.py`（**9 项**）：接受 `noconstant`、
+**恰好少一个参数**、**与 `mean="Zero"` 位全等**、**确实改变拟合**、
+**按参数名识别角色**（钉住顺序陷阱）、记录性数值断言、
+**常数是"消失"而非"变成 0"**、`noconstant=False` 不影响默认。
+
+回归：`garch`/`arch` 系 → **46 passed**；`check_naming.py` → 0 finding。
+
+#### 13.188.6 三条教训
+
+1. **同一个模型可能有三个不同的参数顺序。** Stata 的 `e(b)`、本包的带常数、本包的无常数
+   **三者都不同**。**任何跨实现的向量比较都必须先转成 `{name: value}`**（第 405 条已记录，
+   本轮再次踩中，且这次代价是**一个错误的技术结论**）。
+2. **"似然差 29 点"这种量级，先怀疑自己的输入。** 若目标函数真的不同，参数会**系统性偏离**；
+   而 29 点的似然差配 1–2% 的参数差，更像**同一个函数在不同点求值**。
+3. **记错顺序比不记更糟。** 我以为本包是 `(omega, alpha, beta)`，实际是 `(mu, alpha, beta, omega)`。
+   **不要凭记忆写顺序，打印 `param_names`。**

@@ -1506,8 +1506,25 @@ class _DiscreteBase:
         # rebuilt from the transformed centre. `e(b)` itself is unchanged by the option.
         #
         # The renderer already implements that transform behind `result._odds_ratio`; this flag is all it needs.
+        # THE HEADER WORD DEPENDS ON THE MODEL, not just on the transform. MEASURED on StataNow 19.5:
+        #
+        #   logit y x, or      "Odds ratio"   + "Note: _cons estimates baseline odds."
+        #   poisson y x, irr   "IRR"          + "Note: _cons estimates baseline incidence rate."
+        #   mlogit y x, rr     "RRR"          + "Note: _cons estimates baseline relative risk for each outcome."
+        #
+        # All three exponentiate the estimate, its standard error and both endpoints and leave z/p alone, so the
+        # numbers cannot tell them apart -- only the word and the note can.
         if eform:
-            results._odds_ratio = True
+            if str(self._stata_command).startswith("poisson"):
+                results._eform_label = "IRR"
+                results._eform_note = "Note: _cons estimates baseline incidence rate."
+            elif str(self._stata_command).startswith(("mlogit", "mprobit")):
+                results._eform_label = "RRR"
+                results._eform_note = (
+                    "Note: _cons estimates baseline relative risk for each outcome."
+                )
+            else:
+                results._odds_ratio = True
         if response:
             results.response_name = str(response)
         # The pre-`subset` frame, so `estat classification, all` can score rows outside the

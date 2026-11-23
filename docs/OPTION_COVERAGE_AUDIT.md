@@ -218,7 +218,7 @@
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
-| `level(#)` / `irr` | 无 | ❌/⛔ | | |
+| `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
 
@@ -16141,3 +16141,76 @@ note: an iterative algorithm is not required when a single variable is
    正确目标是：**形状、量级、以及"固定种子可复现"**。
 3. **替换协方差时必须同时替换标签。** 否则结果在数值上是 bootstrap、在元数据上是 OLS。
    **判据：任何"算完再替换某个量"的实现，都要检查有没有第二处保存该量。**
+
+### 13.215 `poisson ..., irr`：**数值早已正确，错的是那个词**
+
+§5.3 第 221 行记 `irr` 为 `❌`。核实发现第 190 轮给 `_DiscreteBase.fit` 加的 `eform` 已经让**数值完全正确**，
+但**表头与注释却是 logit 的**。
+
+#### 13.215.1 实测（StataNow 19.5）
+
+```
+poisson yn x, irr
+      yn |        IRR   Std. err.      z    P>|z|     [95% conf. interval]
+       x |   1.431841   .0767774     6.69   0.000     1.288998    1.590514
+   _cons |   1.310677   .0744696     4.76   0.000     1.172553    1.465072
+Note: _cons estimates baseline incidence rate.
+```
+
+**修复前本包的同一个拟合**：
+
+```
+      yn | Odds ratio   Std. err. ...      x 1.431841  .0767774  6.69   _cons 1.310677  .0744696  4.76
+（注释为 "baseline odds"）
+```
+
+**三个数字全对，表头与注释全错。**
+
+#### 13.215.2 三个模型的对照
+
+| 命令 | 表头 | 注释 |
+|---|---|---|
+| `logit yb x, or` | **`Odds ratio`** | `baseline odds` |
+| **`poisson yn x, irr`** | **`IRR`** | **`baseline incidence rate`** |
+| **`mlogit yo x, rr`** | **`RRR`** | **`baseline relative risk for each outcome`** |
+| `eivreg y x, eform` | **`exp(b)`** | （无）|
+
+**四者的算术完全相同**（指数化估计值、标准误、两个端点；`z`/`p` 不变）。
+**算术无法区分它们，只有那个词能。**
+
+#### 13.215.3 为什么这不只是排版
+
+一个**计数模型**上写 "Odds ratio"，会诱导出错误的句子：
+
+> "x 每增加一单位，odds 变为 1.43 倍"
+
+**而这不是 Poisson 系数的含义。** 数字对，**它诱导的解释错**。
+
+#### 13.215.4 实现：标签从布尔值改为**字符串**
+
+- `_eform_label` 由 `bool` 改为**字符串**（表头文本）；`True` 仍表示旧的 `exp(b)`；
+- 新增 `_eform_note`（结尾注释文本），由估计器提供；
+- `_DiscreteBase.fit` 按 `_stata_command` 选择：
+  - `poisson*` → `"IRR"` + `baseline incidence rate`
+  - `mlogit*`/`mprobit*` → `"RRR"` + `baseline relative risk for each outcome`
+  - 其他 → `_odds_ratio = True`（沿用 `Odds ratio` + `baseline odds`）
+
+#### 13.215.5 测试
+
+`tests/test_poisson_irr_label.py`（**7 项**）：
+**表头是 `IRR` 而非 `Odds ratio`**、
+**注释是 `incidence rate` 而非 `odds`**、
+**数值三列仍与 Stata 一致**（第 190 轮的正确性不被破坏）、
+**`logit` 保留自己的标签与注释**（防"一刀切改名"）、
+**`_eform_label` 是字符串**、不传时表头仍是 `Coefficient`、估计值不变。
+
+回归：`discrete`/`eform` 系 → **148 passed**；`check_naming.py` → 0 finding。
+
+#### 13.215.6 三条教训
+
+1. **"数值正确"不等于"选项实现正确"。** 第 190 轮我验证了 `x` 1.431841 与 `z` 4.91 就宣布完成，
+   **而表头写的是另一个模型的词**。**判据：变换类选项要同时断言数值与标签。**
+2. **共用变换时，标签必须能按模型定制。** 布尔标志只能表达"变换/不变换"，
+   **表达不了"用哪个词"**——所以改成字符串。
+3. **错误的标签会诱导错误的解释。** 这是比"少一个选项"更隐蔽的损害：
+   **用户不会怀疑一个看起来正常的表头，会把解释写错。**

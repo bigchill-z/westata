@@ -4241,10 +4241,22 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
     # `eivreg y x, r(x 0.9) eform` prints "exp(b)", where `logit ..., or` prints "Odds ratio" -- the
     # arithmetic is identical (exp of the estimate, its SE and both endpoints; t/z and p unchanged) but the
     # word differs, and Stata never uses "Odds ratio" outside the odds-ratio models.
-    _eform_label = bool(getattr(result, "_eform_label", False))
+    _eform_label = getattr(result, "_eform_label", False)
     # "Odds ratio" is one character shorter than "Coefficient" but the column boundary is
     # fixed, so it is padded to the same width -- otherwise the whole row loses a space.
-    if _odds_ratio:
+    # THE TRANSFORM IS SHARED, THE LABEL IS NOT. MEASURED on StataNow 19.5:
+    #
+    #   logit y x, or        "Odds ratio"
+    #   poisson y x, irr     "IRR"     and closes with "Note: _cons estimates baseline incidence rate."
+    #   mlogit y x, rr       "RRR"     and closes with "Note: _cons estimates baseline relative risk for each outcome."
+    #   eivreg y x, eform    "exp(b)"
+    #
+    # All four exponentiate the estimate, its standard error and both endpoints and leave z and p alone, so the
+    # arithmetic cannot distinguish them -- only the word can. `_eform_label` may therefore be a STRING naming the
+    # header (the caller knows which model it fitted) or the old `True` for "exp(b)".
+    if isinstance(_eform_label, str) and _eform_label:
+        _coef_header = f"{_eform_label:<{coef_w}}"
+    elif _odds_ratio:
         _coef_header = f"{'Odds ratio':<{coef_w}}"
     elif _eform_label:
         _coef_header = f"{'exp(b)':<{coef_w}}"
@@ -5710,6 +5722,11 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                 lines.append(_sigma_line)
 
     # ``ologit ..., or`` closes with a note about the cut points, which were NOT transformed.
+    # The closing note for `irr`/`rr`/`or` differs by model -- incidence rate for a count model, relative risk
+    # for the multinomial one, odds for a binary one. The estimator knows which, so it supplies the text.
+    _eform_note = getattr(result, "_eform_note", None)
+    if _eform_note:
+        lines.append(str(_eform_note))
     _ordered_note = getattr(result, "_ordered_or_note", None)
     if _ordered_note:
         lines.append(str(_ordered_note))

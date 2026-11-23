@@ -59,6 +59,12 @@ class SuestResults:
     n_observations: int
     #: Residual degrees of freedom carried from the components, used by :meth:`test`.
     _df_resid: float = 1.0
+    #: Confidence level for the printed interval, Stata's ``level(#)``. MEASURED on StataNow 19.5
+    #: (``suest m1 m2, level(90)``): only the interval columns move -- the header reads
+    #: ``[90% conf. interval]`` and the two bounds change, while coefficients, standard errors, z and p do not.
+    level: float = 0.95
+    #: The per-model labels, for the "Simultaneous results for a, b" headline and the equation groups.
+    model_names: tuple[str, ...] = ()
 
     def __len__(self) -> int:
         return int(self.params.size)
@@ -111,12 +117,69 @@ class SuestResults:
         )
 
     def __str__(self) -> str:
-        return (
-            "\nSimultaneous covariance matrix\n"
-            f"  {self.models} models, {len(self)} parameters, "
-            f"{self.n_observations} observations\n"
-            f"  parameters: {', '.join(self.param_names)}"
-        )
+        """Stata's coefficient table, captured from ``suest m1 m2`` in round 221::
+
+            Simultaneous results for m1, m2                            Number of obs = 300
+
+            ------------------------------------------------------------------------------
+                         |               Robust
+                         | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+            -------------+----------------------------------------------------------------
+            m1_mean      |
+                      x1 |   .5961799   .0607469     9.81   0.000     .4771183    .7152416
+                   _cons |   .9547263    .057704    16.55   0.000     .8416285    1.067824
+
+        THE PARAMETERS ARE GROUPED BY EQUATION. Stata stacks a ``mean`` and a ``lnvar`` equation per model and prints
+        the equation name on its own line before its coefficients. This package's components carry no log-variance
+        parameter, so each model contributes one group -- but the grouping is rendered anyway, because the group
+        header is part of the output and a reader needs to know which equation a coefficient belongs to.
+        """
+
+        from scipy import stats as _stats
+
+        standard_errors = np.sqrt(np.diag(np.asarray(self.covariance, dtype=float)))
+        critical = float(_stats.norm.ppf(0.5 + self.level / 2.0))
+        percent = f"[{self.level * 100:g}% conf. interval]"
+
+        rule = "-" * 78
+        split = "-" * 13 + "+" + "-" * 64
+        headline = f"Simultaneous results for {', '.join(self.model_names)}"
+        lines = [
+            "",
+            f"{headline:<58}Number of obs = {self.n_observations}",
+            "",
+            rule,
+            f"{'':>13}|{'Robust':>20}",
+            f"{'':>13}|{'Coefficient':>12}{'std. err.':>12}{'z':>7}{'P>|z|':>8}{percent:>21}",
+            split,
+        ]
+
+        order: list[str] = []
+        grouped: dict[str, list[int]] = {}
+        for position, name in enumerate(self.param_names):
+            group = name.split(":", 1)[0] if ":" in name else ""
+            if group not in grouped:
+                grouped[group] = []
+                order.append(group)
+            grouped[group].append(position)
+
+        for group in order:
+            lines.append(f"{group + '_mean':<13}|")
+            for position in grouped[group]:
+                label = self.param_names[position].split(":", 1)[-1]
+                estimate = float(self.params[position])
+                error = float(standard_errors[position])
+                statistic = estimate / error if error > 0.0 else float("nan")
+                pvalue = float(2.0 * _stats.norm.sf(abs(statistic)))
+                lower = estimate - critical * error
+                upper = estimate + critical * error
+                lines.append(
+                    f"{label:>13}|{estimate:>12.7f}{error:>12.7f}"
+                    f"{statistic:>7.2f}{pvalue:>8.3f}{lower:>12.7f}{upper:>12.7f}"
+                )
+            lines.append(split)
+
+        return chr(10).join(lines)
 
     def to_dict(self) -> dict[str, float]:
         """The stacked coefficients under their model-prefixed names."""
@@ -195,8 +258,13 @@ def suest(
     *,
     names: Sequence[str] | None = None,
     cluster: Any = None,
+    level: float = 0.95,
+    eform: bool = False,
 ) -> SuestResults:
     """Stata's ``suest`` -- stack several fits into one simultaneous covariance.
+
+    ``eform`` IS REFUSED, because Stata refuses it: MEASURED on StataNow 19.5, ``suest m1 m2, eform`` fails with
+    ``option eform not allowed`` (r(198)). Accepting it silently would be a difference the reference does not have.
 
     Parameters
     ----------
@@ -228,6 +296,15 @@ def suest(
     which is exactly why the advice exists.
     """
 
+    if eform:
+        # STATA REFUSES THIS, so accepting it would be an invented difference. MEASURED on StataNow 19.5:
+        # `suest m1 m2, eform` fails with `option eform not allowed` (r(198)). The reason is visible in the
+        # output itself -- a suest result carries a `mean` equation and a `lnvar` equation per model, and
+        # exponentiating a log-variance is not the same transform as exponentiating a mean coefficient.
+        raise ValueError(
+            'suest: option eform not allowed (Stata: r(198)). A suest result stacks both the mean and the'
+            ' log-variance equations of every model, and one exponential cannot apply to both.'
+        )
     if len(models) < 2:
         raise ValueError(
             "suest combines two or more estimation results; got "
@@ -310,4 +387,6 @@ def suest(
         models=len(models),
         n_observations=count,
         _df_resid=residual_df,
+        level=float(level),
+        model_names=tuple(labels),
     )

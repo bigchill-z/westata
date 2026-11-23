@@ -614,7 +614,7 @@
 | `arch(p)`/`garch(q)` | `p`/`q` | ✅ | tseries.py:4330-31 | |
 | `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
-| `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` | **`gaussian` 已作为 `normal` 别名接受**（Stata 两者逐位相同）；`t` 已精确；`ged` 仍拒绝（不同似然）；**但参数收敛与 Stata 不同**（`alpha[1]` 落在 0 边界）；见 §13.159 |
+| `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` + 失败信号 | **`gaussian` 已作为别名；`ged` 仍拒绝**；**已加失败信号**（`llf` 非有限抛 `ConvergenceError`、方差参数落零边界警告）；参数收敛仍待处理；见 §13.159/§13.160 |
 | `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant） | ❌ | tseries.py:4335 | 均值方程能力不足 |
 | `noconstant`/`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace` | 无 | ❌ | | |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
@@ -12021,3 +12021,69 @@ if block or diag:
 2. **错误信息应列出别名。** 改成 `'normal' (alias 'gaussian')` 之后，写错的人能立刻学到正确写法。
 3. **别名的测试不能顺带断言估计量。** 否则一个独立的收敛问题会让别名测试失败，
    或者反过来——别名修好了却因为参数不符而看起来没修好。**测试要有明确的断言边界，并写进文档。**
+
+
+### 13.160 `arch`/`GARCH`：失败的拟合不再伪装成结果
+
+承接 §13.159 记录的收敛问题。本轮采取**方案 C（防护）**：不猜公式，只让失败可见。
+
+#### 13.160.1 两道防护
+
+1. **`llf` 非有限 → 抛 `ConvergenceError`。**
+   此前 `llf = nan` 会带着 NaN 参数与 NaN 协方差一起返回，
+   对任何"只检查有没有抛异常"的调用方来说，看起来都是成功。
+2. **方差参数落在精确零边界 → `RuntimeWarning`（不抛错）。**
+   实测 800 点数据上 `alpha[1] = 0.0`，而 Stata 给 0.265。
+
+   为什么**警告而非拒绝**：`alpha = 0` 在某些数据上是**合法结果**（Stata 自己也会给）。
+   要点是——**调用方看到 `alpha[1] = 0.0` 时，无法区分"数据如此"与"优化器停在这"**，
+   而这两种情况的应对完全不同。
+
+#### 13.160.2 一个必须先修掉的自身 bug
+
+第一次验证时抛 `UnboundLocalError: local variable 'warnings' referenced before assignment`。
+
+原因：`fit` 函数**内部**原本有一句 `import warnings`（第 4685 行），
+使 `warnings` 成为**局部名**；模块级新增 `import warnings` 后，
+函数内那两句早于赋值位置的 `warnings.warn(...)` 就失效了。
+
+删掉函数内的 `import`，改用模块级导入。
+
+#### 13.160.3 一个由我造成的假象
+
+我最初构造的"标准 GARCH(1,1)"序列是错的：
+
+```python
+h[0] = 1.0
+for t in range(1, n):
+    e[t] = rng.normal()*np.sqrt(h[t])       # h[t] 还没算！
+    h[t] = 0.05 + 0.1*e[t-1]**2 + 0.85*h[t-1]
+```
+
+`h[t]` 在 `t=0` 之外从未初始化（`np.empty`），于是出现负值 → `sqrt` 产生 NaN →
+本包正确报 "the series contains missing values"。
+
+**修好生成顺序后**，本包在标准 GARCH(1,1) 上回收 `alpha+beta = 0.98`（真值 0.98）、
+`llf` 有限——**估计器本身在那个数据上是对的**。
+
+#### 13.160.4 测试
+
+`tests/test_arch_failure_signalling.py`（**6 项**）：
+**边界参数触发警告**、**警告里点名 `alpha[1]`**、
+**健康拟合不触发该警告**（并回收 `alpha+beta ≈ 0.98`）、
+缺失值在拟合前被拒、`strict=True` 契约不变、**良好数据仍返回可用数字**。
+
+我**删掉了一条自证式测试**：原本写了一条"手动 `raise ConvergenceError` 再捕获"的用例，
+它只能证明异常类存在，不能证明防护路径可达——按第 123 条（断言假事实的测试比没有更糟）删除。
+
+回归：`arch`/`garch` → **29 passed**；`check_naming.py` → 0 finding。
+
+#### 13.160.5 三条教训
+
+1. **函数内的 `import X` 会让 `X` 变成局部名。** 与其他位置的 `X.foo()` 冲突时报
+   `UnboundLocalError`，而错误指向**使用处**，不是 `import` 处。
+   判据：新增模块级导入后若出现 `UnboundLocalError`，`grep` 该名在同函数内是否被 `import` 过。
+2. **自己造的 fixture 出错时，会看起来像被测代码出错。** 我的 GARCH 生成顺序写错，
+   导致本包报"序列含缺失值"——那是**正确**行为。**先检查 fixture，再怀疑实现。**
+3. **自证式测试要删。** "手动抛一个异常再捕获它"不验证任何实现路径。
+   若真实路径不可达，正确答案是**没有这条测试**，而不是造一个假的。

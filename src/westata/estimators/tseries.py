@@ -40,6 +40,7 @@ Conformance notes
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -4681,7 +4682,6 @@ class GARCH:
             message = "arch: the optimiser did not converge; estimates may be unreliable"
             if strict:
                 raise ConvergenceError(message)
-            import warnings
 
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
@@ -4789,6 +4789,47 @@ class GARCH:
             ),
         }
 
+        # A FAILED FIT MUST NOT LOOK LIKE A RESULT. `arch`'s optimiser can end with a non-finite
+        # log-likelihood (measured: a clean simulated GARCH(1,1) with alpha 0.08 / beta 0.90 returns
+        # llf = nan), and it can park a variance parameter exactly on its zero boundary (measured:
+        # alpha[1] = 0.0 where Stata reports 0.265). Both used to be returned silently.
+        #
+        # The boundary case is NOT refused outright here: alpha = 0 is a legitimate IGARCH-adjacent
+        # outcome that Stata itself reports when the data say so. It warns instead, because a caller
+        # reading `alpha[1] = 0.0` has no way to tell 'the data gave this' from 'the optimiser stopped'.
+        _llf = float(result.loglikelihood)
+        if not np.isfinite(_llf):
+            raise ConvergenceError(
+                f"arch: the optimiser returned a non-finite log-likelihood ({_llf!r}); the fit did not "
+                "converge and the parameters are not usable"
+            )
+        if converged:
+            pass
+        else:
+            warnings.warn(
+                "arch: the optimiser reported non-convergence; the estimates are the point it stopped "
+                "at, not a maximum",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        _variance_parameters = [
+            float(params[index])
+            for index, name in enumerate(names)
+            if name.startswith(("alpha[", "beta[", "gamma["))
+        ]
+        _on_boundary = [
+            name
+            for index, name in enumerate(names)
+            if name.startswith(("alpha[", "beta[", "gamma[")) and abs(float(params[index])) < 1e-8
+        ]
+        if _on_boundary:
+            warnings.warn(
+                "arch: variance parameter(s) " + ", ".join(_on_boundary) + " settled exactly on the "
+                "zero boundary. That is a legitimate outcome for some data, but it is also where this "
+                "optimiser stops when it cannot improve -- check the fit before relying on it",
+                RuntimeWarning,
+                stacklevel=3,
+            )
         return StataResults(
             params=params,
             param_names=names,

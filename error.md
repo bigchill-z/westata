@@ -6507,3 +6507,52 @@ def test_gaussian_equals_normal_exactly():
 **教训**：**测试要有明确的断言边界，并在文档里说出来。**
 一个测试同时覆盖两个独立问题，会让两个问题都变得难以诊断——
 修好一个仍失败，就无法判断是哪个没修好。
+
+## 355. 函数内的 `import X` 会让 `X` 变成局部名
+
+**现象**：给 `GARCH.fit` 加防护时抛：
+
+```
+UnboundLocalError: local variable 'warnings' referenced before assignment
+```
+
+我已经在**模块级**加了 `import warnings`，但还是报这个错。
+
+原因：`fit` 函数**内部**原本有一句 `import warnings`（在一条更靠下的 `if not converged:` 分支里）。
+Python 把 `warnings` 整体视为**该函数的局部变量**，于是我在它**之前**写的
+`warnings.warn(...)` 引用了一个尚未赋值的局部名。
+
+**教训**：错误指向**使用处**，而根因在**另一处的 `import`**。
+
+判据：新加模块级导入后出现 `UnboundLocalError` →
+`grep` 该名字在本函数内是否被 `import` 过；有则删除函数内那句。
+
+这与第 302 条（同一行在多类里重复）同类：**同名符号的作用域比看起来大**。
+
+---
+
+## 356. 自己造的 fixture 出错时，会看起来像被测代码出错
+
+**现象**：为测试 GARCH 防护，我构造了一个"标准 GARCH(1,1)"序列：
+
+```python
+h = np.empty(n); e = np.zeros(n); h[0] = 1.0
+for t in range(1, n):
+    e[t] = rng.normal()*np.sqrt(h[t])        # h[t] 还没算
+    h[t] = 0.05 + 0.1*e[t-1]**2 + 0.85*h[t-1]
+```
+
+`h[t]`（t≥1）从未初始化，取到 `np.empty` 的任意值，出现负数 → `sqrt` 产生 NaN。
+
+本包随即报 `ConsistencyError: the series contains missing values` —— **那是正确的拒绝**。
+但我一开始把它读成了"本包 GARCH 在这些数据上不收敛"。
+
+**修好生成顺序后**，本包回收 `alpha+beta = 0.98`（真值 0.98）、`llf` 有限。
+
+**教训**：**被测代码报"输入有问题"时，先检查输入。**
+
+判据：错误信息里出现 "missing"、"nan"、"contains"、"shape" 这类**关于输入**的词时，
+先验证 fixture 生成逻辑，再怀疑实现。
+
+这与第 316 条（两种模式同步偏离 = fixture 错）是同一族，但更直接：
+**错误信息本身就在告诉你问题在输入侧。**

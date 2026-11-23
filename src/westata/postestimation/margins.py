@@ -924,6 +924,7 @@ def margins(
     exog: np.ndarray | None = None,
     param_names: Sequence[str] | None = None,
     level: float = 0.95,
+    df: float | None = None,
     predict_kind: str | None = None,
     factor_vars: Sequence[str] | None = None,
     outcome: int | None = None,
@@ -1257,6 +1258,7 @@ def margins(
             factor_set=factor_set,
             over=over,
             level=level,
+            df=df,
             predict_kind=elastic_kind,
             outcome=outcome,
             elasticity_form=form,
@@ -1356,6 +1358,7 @@ def margins(
         factor_set=factor_set,
         over=over,
         level=level,
+        df=df,
         predict_kind=kind,
         outcome=outcome,
         within=within,
@@ -1646,12 +1649,13 @@ def _marginal_effects(
     over: Any,
     level: float,
     predict_kind: str,
+    df: float | None = None,
     outcome: int | None = None,
     elasticity_form: str | None = None,
     within: Any = None,
 ) -> list[MarginsResults]:
     dist = "z" if getattr(result, "dist", "t") == "z" else "t"
-    df_resid = float(result.df_resid)
+    df_resid = float(result.df_resid) if df is None else float(df)
     cov = result.cov_params()
 
     groups = _within_groups(within, over, result, exog.shape[0])

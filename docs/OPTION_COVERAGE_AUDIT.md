@@ -497,7 +497,7 @@
 | `re` | 无 | ❌ | help:57 | **RE 子模型缺失** |
 | `pa` 子模型全套 | 无 | ❌ | help:84-116 | **PA 子模型缺失** |
 | `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
-| `exposure()/offset()/constraints()` | 无 | ❌ | help:59-61 | |
+| `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.55570150 对 Stata 0.55570108；`offset` 与 `exposure` 一致；`constraints()` 仍缺；见 §13.139 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:65 | |
 | `irr`/`lrmodel`/`nocnsreport`/`collinear` | 无 | ❌ | help:69-72,79 | |
@@ -10624,3 +10624,77 @@ ws.PanelRegressMLE(...).fit(cov_type="oim")
    **验证方差分量必须用非平衡面板**。
 3. **"隐含自由度不是整数"是强信号。** 整数 df 提示"同一公式换 df"，
    非整数提示"另一个估计量"。用反解出的 df 判断比猜公式快。
+
+
+### 13.139 `xtnbreg ..., exposure()`/`offset()`：接进 `from_formula` 还不够，必须进似然
+
+§6.5 记该项为 `❌`。本轮实现，过程中出现了本轮最有价值的一次失败。
+
+#### 13.139.1 目标值（StataNow 19.5，25 组×6 期，时变暴露 0.5–2.0）
+
+| 命令 | `x` | `lnalpha` |
+|---|---|---|
+| `xtnbreg y x, fe` | 0.47176035 | 1.58823138 |
+| **`xtnbreg y x, fe exposure(expo)`** | **0.55570108** | **3.61864849** |
+| `xtnbreg y x, fe offset(logexpo)` | 0.55570108 | 3.61864849 |
+
+`exposure` 与 `offset` 互相一致（同一位移的两种写法），但与基线差异很大。
+
+#### 13.139.2 第一次尝试：参数被接受，结果完全没变
+
+我把 `exposure`/`offset` 接到 `PanelNbRegress.from_formula`，设置 `built._panel_offset`，
+然后测三种用法：
+
+| 用法 | 得到的 `x` |
+|---|---|
+| base | 0.47176035 |
+| exposure | **0.47176035** |
+| offset | **0.47176035** |
+
+**三者完全相同**——参数被保存了，但 `fit` 从未读取它。`_panel_offset` 只在
+`PanelPoisson.fit` 里被消费（第 2587、2681 行），`PanelNbRegress.fit` 没有对应代码。
+
+#### 13.139.3 修法：一个 `_linear` 覆盖全部线性预测
+
+`PanelNbRegress.fit` 内部有 `loglikelihood`、`gradient`、`hessian` 三个闭包，
+**各自**写了一遍 `eta = np.clip(X @ beta, ...)`。三处都必须加位移：
+
+```python
+_shift = getattr(self, "_panel_offset", None)
+
+def _linear(beta):
+    eta = X @ beta
+    if _shift is not None:
+        eta = eta + np.asarray(_shift, dtype=float).reshape(-1)
+    return np.clip(eta, -_ETA_CLIP, _ETA_CLIP)
+```
+
+**只改似然而漏掉梯度/Hessian 会产生一个"似然含位移、导数不含"的不一致系统**，
+优化器会在错误的曲面上移动。
+
+#### 13.139.4 结果
+
+| 用法 | 本包 `x` | Stata |
+|---|---|---|
+| base | 0.47176035 | 0.47176035 |
+| **exposure** | **0.55570150** | **0.55570108**（差 4e-7）|
+| offset | 0.55570150 | 同（与 exposure 一致）|
+
+#### 13.139.5 测试
+
+`tests/test_xtnbreg_exposure.py`（**7 项**）：基线、**exposure 与 Stata**、
+**exposure 确实改变结果**（直接锁住第一次的失败）、
+**`offset` 与 `exposure` 逐位相同**、**位移确实挂在模型上**、
+同时传两者被拒、非正暴露被拒。
+
+回归：`panel_nonlinear`/`xtnbreg`/`xtpoisson` → **165 passed, 1 skipped**；
+`check_naming.py` → 0 finding。
+
+#### 13.139.6 三条教训
+
+1. **"参数被保存"不等于"参数被使用"。** 第一次尝试里 `_panel_offset` 设置正确，
+   但没有任何代码读它，三种用法给出同一个数。**必须用"应当不同"的断言验证接线。**
+2. **似然、梯度、Hessian 三处必须同步。** 只改一处会得到一个内部不一致的优化问题，
+   而它可能仍然收敛、给出看似合理的数字。
+3. **同名机制在别的类里存在，不代表本类已接上。** `_panel_offset` 在 `PanelPoisson.fit`
+   里有完整消费逻辑，`PanelNbRegress` 完全没有。**复用机制时要核对消费端，不只核对存储端。**

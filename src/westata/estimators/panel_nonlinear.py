@@ -619,6 +619,7 @@ def _resolve_panel_offset(
     data: "pd.DataFrame",
     model_data: Any,
     expected: int,
+    command: str = "xtpoisson",
 ) -> "tuple[np.ndarray | None, str]":
     """``exposure()``/``offset()`` as a vector of SHIFTS plus Stata's ``e(offset)`` string.
 
@@ -629,7 +630,7 @@ def _resolve_panel_offset(
 
     if exposure is not None and offset is not None:
         raise ConsistencyError(
-            "xtpoisson: exposure() and offset() are alternatives in Stata and cannot be given "
+            "{command}: exposure() and offset() are alternatives in Stata and cannot be given "
             "together"
         )
     if exposure is None and offset is None:
@@ -641,7 +642,7 @@ def _resolve_panel_offset(
     if isinstance(source, str):
         if source not in data.columns:
             raise ConsistencyError(
-                f"xtpoisson: {label} names {source!r}, which is not in the data"
+                f"{command}: {label} names {source!r}, which is not in the data"
             )
         raw = data[source].to_numpy(dtype=float)
         name = f"ln({source})" if take_log else source
@@ -650,14 +651,14 @@ def _resolve_panel_offset(
         name = ""
     if raw.size != expected:
         raise ConsistencyError(
-            f"xtpoisson: {label} has {raw.size} entries but the model has {expected} observations"
+            f"{command}: {label} has {raw.size} entries but the model has {expected} observations"
         )
     if not np.all(np.isfinite(raw)):
-        raise ConsistencyError(f"xtpoisson: {label} contains missing or non-finite values")
+        raise ConsistencyError(f"{command}: {label} contains missing or non-finite values")
     shift = np.log(raw) if take_log else raw
     if not np.all(np.isfinite(shift)):
         raise ConsistencyError(
-            f"xtpoisson: {label} must be strictly positive (its log enters the predictor)"
+            f"{command}: {label} must be strictly positive (its log enters the predictor)"
         )
     return np.asarray(shift, dtype=float), name
 
@@ -2469,7 +2470,7 @@ class PanelPoisson(_PanelBase):
         #   xtpoisson cnt x, re                 b = 0.52667666, 0.49000549, -3.61792599
         #   xtpoisson cnt x, re exposure(expo)  b = 0.53749628, 0.26188563, -6.13070223
         built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
-            exposure, offset, data, model_data, built._y.size
+            exposure, offset, data, model_data, built._y.size, command="xtpoisson"
         )
         built._distribution = _distribution
         return built
@@ -2888,6 +2889,8 @@ class PanelNbRegress(_PanelBase):
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        exposure: Any = None,
+        offset: Any = None,
     ) -> "PanelNbRegress":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -2911,6 +2914,9 @@ class PanelNbRegress(_PanelBase):
         built._entity_name = str(entity)
         built._time_name = "" if time is None else str(time)
         built._depvar_name = formula.split("~", 1)[0].strip()
+        built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
+            exposure, offset, data, model_data, built._y.size, command="xtnbreg"
+        )
         return built
 
     def fit(
@@ -2945,8 +2951,19 @@ class PanelNbRegress(_PanelBase):
         dropped_obs = int(y.size - sum(group.size for group in groups))
         group_weight = self._weights_for_groups(groups)
 
+        # `exposure()`/`offset()` shift the linear index. Applied to EVERY linear predictor below --
+        # the likelihood, the gradient and the start values -- through this one helper, because a
+        # shift present in some of them and missing from others silently returns the unshifted fit.
+        _shift = getattr(self, "_panel_offset", None)
+
+        def _linear(beta: np.ndarray) -> np.ndarray:
+            eta = X @ beta
+            if _shift is not None:
+                eta = eta + np.asarray(_shift, dtype=float).reshape(-1)
+            return np.clip(eta, -_ETA_CLIP, _ETA_CLIP)
+
         def loglikelihood(beta: np.ndarray) -> float:
-            eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
+            eta = _linear(beta)
             lam_all = np.exp(eta)
             total = 0.0
             for index, group in enumerate(groups):
@@ -2985,7 +3002,7 @@ class PanelNbRegress(_PanelBase):
             return out
 
         def gradient(beta: np.ndarray) -> np.ndarray:
-            eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
+            eta = _linear(beta)
             lam_all = np.exp(eta)
             out = np.zeros(beta.size)
             for index, group in enumerate(groups):
@@ -3005,7 +3022,7 @@ class PanelNbRegress(_PanelBase):
             return out
 
         def hessian(beta: np.ndarray) -> np.ndarray:
-            eta = np.clip(X @ beta, -_ETA_CLIP, _ETA_CLIP)
+            eta = _linear(beta)
             lam_all = np.exp(eta)
             out = np.zeros((beta.size, beta.size))
             for index, group in enumerate(groups):

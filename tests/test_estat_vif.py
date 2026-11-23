@@ -39,7 +39,12 @@ def _hand_vif(matrix: np.ndarray, target: int, *, uncentered: bool) -> float:
     keep = [j for j in range(others.shape[1]) if np.ptp(others[:, j]) > 0.0]
     others = others[:, keep] if keep else np.empty((y.size, 0))
 
-    if uncentered:
+    # CHANGED BY ROUND 229. `uncentered` changes the TOTAL SUM OF SQUARES, not the design: the auxiliary regression
+    # keeps its constant, and only the denominator switches to the raw sum of squares. MEASURED on StataNow 19.5
+    # (`estat vif, uncentered`, two correlated regressors): 1/VIF .105422 and .105407 -- two DIFFERENT values, which
+    # the old "drop the constant" version could not produce (it forced both to 9.48507788).
+    if uncentered and np.ptp(y) == 0.0:
+        # The constant is its own target here; a duplicate constant would make the auxiliary fit singular.
         design = others if others.size else np.empty((y.size, 0))
         total = float(y @ y)
     else:
@@ -48,8 +53,11 @@ def _hand_vif(matrix: np.ndarray, target: int, *, uncentered: bool) -> float:
             if others.size
             else np.ones((y.size, 1))
         )
-        centred = y - y.mean()
-        total = float(centred @ centred)
+        if uncentered:
+            total = float(y @ y)
+        else:
+            centred = y - y.mean()
+            total = float(centred @ centred)
 
     beta, *_ = np.linalg.lstsq(design, y, rcond=None)
     resid = y - design @ beta

@@ -186,6 +186,12 @@ def _require_linear(result: Any) -> None:
         )
 
 
+def _is_constant_vector(values: np.ndarray) -> bool:
+    """Whether a column carries one value throughout, i.e. it is the constant."""
+
+    return values.size > 0 and float(np.ptp(values)) == 0.0
+
+
 def _auxiliary_r2(matrix: np.ndarray, target: int, *, uncentered: bool) -> float:
     """R-squared from regressing column ``target`` on the remaining columns.
 
@@ -206,10 +212,23 @@ def _auxiliary_r2(matrix: np.ndarray, target: int, *, uncentered: bool) -> float
         keep = [j for j in range(others.shape[1]) if np.ptp(others[:, j]) > 0.0]
         others = others[:, keep] if keep else np.empty((y.size, 0))
 
-    if uncentered:
+    # `uncentered` CHANGES THE TOTAL SUM OF SQUARES, NOT THE DESIGN. MEASURED on StataNow 19.5
+    # (`estat vif, uncentered` on two correlated regressors): x1 -> 1/VIF .105422 and x2 -> .105407, i.e.
+    # VIFs 9.48565 and 9.48702 -- DIFFERENT from each other. Hand-computing with a constant in the auxiliary
+    # regression and the UNCENTERED total reproduces both, while dropping the constant (which this did) forced
+    # the two regressors to share one R-squared and printed 9.48507788 for both.
+    if _is_constant_vector(y):
+        # The CONSTANT is its own target under `uncentered`: regressing a column of ones on the regressors plus
+        # another constant is exactly singular. MEASURED on StataNow 19.5: `_cons` reports VIF 1.00 / 1/VIF .999482,
+        # i.e. the constant is left essentially unexplained by the slopes -- which is what a design WITHOUT the
+        # duplicate constant gives.
         design = others if others.size else np.empty((y.size, 0))
     else:
-        design = np.column_stack([np.ones_like(y), others]) if others.size else np.ones((y.size, 1))
+        design = (
+            np.column_stack([np.ones_like(y), others])
+            if others.size
+            else np.ones((y.size, 1))
+        )
 
     if design.shape[1] == 0:  # pragma: no cover - guarded by the caller
         return float("nan")

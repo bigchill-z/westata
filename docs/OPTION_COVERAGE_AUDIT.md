@@ -770,7 +770,7 @@
 | `ovar`/`omvarlist`/`tvar` | `outcome`/`covariates`/`treatment` | ✅ | did.py:469-492,593-650 | 位置参数等价 |
 | `group()`/`time()` | `group=`/`time=` | ✅ | did.py:475-476,727-736 | 必填 |
 | `tvar, continuous` | 无 | ❌ | 仅二元处理 | |
-| `nointeract`/`nogteffects` | 无 | ❌ | 组/时间效应始终纳入 | |
+| `nointeract`/`nogteffects` | `no_gteffects=` | ⚠️ | did.py `formula` | **`nogteffects` 已实现**：b 3.0849142292、se 0.1246352585 逐位；`nointeract` 仍缺；见 §13.128 |
 | `aggregate(standard\|dlang)` | 无 | ❌ | | |
 | `wildbootstrap(...)` | 无 | ❌ | | |
 | `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
@@ -9964,3 +9964,57 @@ p 值取 `0.5 · chi2.sf(stat, 1)`。结果挂在 `zip_ll`/`zip_statistic`/`zip_
    就缩小到了包装层，不必读整个 `did.py`。
 3. **验证后再决定是否保留，比"先提交再说"省事。** 本轮回退只花一条命令，
    若已提交则要额外一轮来清理。
+
+
+### 13.128 `didregress ..., nogteffects`：实现完成，并更正 §13.127 的错误结论
+
+§13.127 记录"`_RepeatedCrossSectionFEOLS` 在无固定效应时算错（2.557 对 3.085）"，
+并据此回退。**那个结论是错的**——本轮更正并实现。
+
+#### 13.128.1 错误所在：读错了系数位置
+
+无固定效应的公式 `y ~ d` **会带上截距**，所以：
+
+| 公式 | `param_names` |
+|---|---|
+| `y ~ d` | `['Intercept', 'd']` |
+| `y ~ d \| g + t` | `['d']` |
+
+我取 `params[0]`，在第一种情况下拿到的是**截距**（2.557），而不是处理系数。
+
+**按名字取 `d` 就是 3.0849142292**，与 Stata 完全一致——`_RepeatedCrossSectionFEOLS`
+**从来没有缺陷**。
+
+#### 13.128.2 实现与结果
+
+`DIDRegress(..., no_gteffects=True)` 使 `formula` 去掉 `| g + t`：
+
+| 用法 | `b` | `se` |
+|---|---|---|
+| 默认（本包 = Stata） | 1.8881085490 | 0.1520378807 |
+| **`nogteffects`（本包 = Stata）** | **3.0849142292** | **0.1246352585** |
+
+**两项逐位吻合。**
+
+#### 13.128.3 `nogteffects` 等价于普通 OLS
+
+测试独立用 `np.linalg.lstsq` 计算 `y ~ d` 的 OLS 系数，与 `no_gteffects=True` 的结果
+比较（`rel=1e-10`）。这样即使 DID 机制内部有共同错误也躲不掉。
+
+#### 13.128.4 测试
+
+`tests/test_didregress_nogteffects.py`（**6 项**）：默认与 Stata、**`nogteffects` 与 Stata**、
+**去掉效应确实改变系数**、**无效应形式多出截距**（专门锁住我踩过的坑）、
+**等价于独立计算的 OLS**、`formula` 如实反映估计的模型。
+
+回归：`did` 族 → **126 passed**；`check_naming.py` → 0 finding。
+
+#### 13.128.5 三条教训
+
+1. **无固定效应的公式会多一个截距，`params[0]` 的含义随之改变。**
+   这是本轮错误的直接原因；上一轮据此误判了一个不存在的缺陷。
+2. **"包装层算错"的结论要按名字验证后再下。** 我用了位置索引，
+   于是把截距当成处理系数，进而错误地认定底层有 bug。
+3. **上一轮的回退仍然是对的处置**——在结论未确认前不留下可疑代码。
+   本轮只需补回 `formula` 的改动，其余逻辑（`within_design`、`_require_identification`）
+   在带截距时自然通过，一处都不用改。

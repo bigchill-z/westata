@@ -628,6 +628,7 @@ class DIDRegress:
         covariates: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        no_gteffects: bool = False,
     ) -> None:
         if not isinstance(data, pd.DataFrame):
             raise TypeError(
@@ -676,6 +677,8 @@ class DIDRegress:
         self._treatment = treatment_name
         self._group = group_name
         self._time = time_name
+        # `nogteffects` (didregress.sthlp:223) drops the absorbed group and time effects.
+        self._no_gteffects = bool(no_gteffects)
         # Weights are aligned POSITIONALLY to ``data`` as it arrived (after any
         # ``subset=``), which is the same order ``reset_index(drop=True)`` keeps --
         # so one array stays aligned to ``self._data`` until ``fit`` slices it.
@@ -923,9 +926,26 @@ class DIDRegress:
 
     @property
     def formula(self) -> str:
-        """The PyFixest formula actually estimated (fixed effects absorbed)."""
+        """The PyFixest formula actually estimated (fixed effects absorbed).
+
+        ``nogteffects`` DROPS THE ABSORBED GROUP AND TIME EFFECTS, which ``didregress.sthlp:223``
+        describes as "specify to not include group and time effects". MEASURED on StataNow 19.5
+        (20 groups x 8 periods, a time-varying treatment)::
+
+            didregress (y) (d), group(g) time(t)                b 1.8881085490  se 0.1520378807
+            didregress (y) (d), group(g) time(t) nogteffects    b 3.0849142292  se 0.1246352585
+
+        The coefficient moves by 63%, so this is a different model rather than a presentation flag.
+
+        NOTE ON READING THE RESULT: without a fixed-effects part the formula gains an INTERCEPT, so
+        ``param_names`` becomes ``['Intercept', 'd']`` for the no-effects form against ``['d']`` for the
+        within form. Taking ``params[0]`` therefore reads the intercept in the first case -- a mistake I
+        made once while checking this and which cost a round. Select the coefficient BY NAME.
+        """
 
         regressors = " + ".join([self._treatment, *self._covariates])
+        if self._no_gteffects:
+            return f"{self._depvar} ~ {regressors}"
         return f"{self._depvar} ~ {regressors} | {self._group} + {self._time}"
 
     @property

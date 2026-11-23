@@ -68,6 +68,9 @@ class LincomResults:
     df: float | None
     expression: str
     eform: bool = False
+    #: The header word for an exponentiated view: "Odds ratio" by default, or the label a variant asks for
+    #: (`or`/`hr`/`shr`/`irr`/`rr`). Empty for the ordinary coefficient table.
+    eform_label: str = ""
     label: str = ""
     #: Dependent-variable name for the leftmost column of Stata's table
     #: ("consumption | Coefficient ..."). Empty when the caller did not supply one.
@@ -126,7 +129,22 @@ class LincomResults:
         # edge and shifted the pipe to 12. ``_place``'s argument is the index one past the
         # last character, hence the "+1" between the table above and the calls below.
         header_pieces = [f"{response:>12} |"]
-        _place(header_pieces, "Coefficient", 26)
+        # `or` RENAMES THE COLUMN AND LEFT-ALIGNS IT. MEASURED on StataNow 19.5 (`logit ybin x` then `lincom x, or`):
+        #
+        #   '        ybin | Odds ratio   Std. err.      z    P>|z|     [95% conf. interval]'
+        #                    ^ Odds ratio STARTS at column 15
+        #
+        # "Coefficient" is one character longer and ENDS at 26; "Odds ratio" is not right-aligned into the same
+        # end, it starts where the longer word started. Right-aligning it (which `_place` does) shifted the label
+        # one column and pulled "Std. err." with it.
+        _coefficient_word = getattr(self, "eform_label", "") or (
+            "Odds ratio" if self.eform else "Coefficient"
+        )
+        if self.eform or getattr(self, "eform_label", ""):
+            used = sum(len(piece) for piece in header_pieces)
+            header_pieces.append(" " * max(15 - used, 0) + _coefficient_word)
+        else:
+            _place(header_pieces, _coefficient_word, 26)
         _place(header_pieces, "Std. err.", 37)
         _place(header_pieces, statistic_label, 44)
         _place(header_pieces, "P>|" + statistic_label + "|", 53)

@@ -485,6 +485,11 @@ def lincom_as_stata(
     upper = linear + critical * std_err
     if eform:
         estimate = float(np.exp(linear))
+        # THE STANDARD ERROR IS EXPONENTIATED TOO, by the delta method: se(exp(b)) = exp(b) * se(b).
+        # MEASURED on StataNow 19.5 (`logit ybin x` then `lincom x, or`): 1.861878 with se .2597001, while the
+        # untransformed se was .1394829 and .1394829 * 1.861878 = .2597001. Leaving se alone -- which this did --
+        # prints a ratio of 7.16 instead of z = 4.46, because z is computed from the UNtransformed pair.
+        std_err = float(estimate * std_err)
         lower = float(np.exp(lower))
         upper = float(np.exp(upper))
 
@@ -503,6 +508,10 @@ def lincom_as_stata(
         expression=constraint,
         eform=eform,
         label="(1)",
+        # THE RESPONSE NAME MUST BE CARRIED ACROSS THE REBUILD. `unshifted` has it, but this branch constructs a
+        # NEW LincomResults and dropped it -- so `lincom x, or` printed an empty left column where Stata prints the
+        # dependent variable, shifting "Odds ratio" one column right (16 instead of 15).
+        response_name=str(getattr(unshifted, "response_name", "") or ""),
     )
 
 

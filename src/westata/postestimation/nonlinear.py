@@ -682,6 +682,11 @@ def nlcom(
     upper = estimate + critical * std_err
     if eform:
         estimate = math.exp(estimate)
+        # THE STANDARD ERROR FOLLOWS THE TRANSFORM BY THE DELTA METHOD, and `nlcom` needs that even more than
+        # `lincom` did: the gradient is already a first-order approximation, so leaving `std_err` raw would pair an
+        # exponentiated estimate with a linear-scale error. MEASURED on StataNow 19.5 (`logit ybin x` then
+        # `nlcom _b[x], eform`): 1.861878 with se .2597001, i.e. .1394829 * 1.861878.
+        std_err = float(estimate * std_err)
         lower = math.exp(lower)
         upper = math.exp(upper)
 
@@ -696,7 +701,18 @@ def nlcom(
         df=None if is_z else df_resid,
         expression=function.text,
         eform=eform,
+        # `nlcom` WRITES "exp(b)", NOT "Odds ratio". MEASURED on StataNow 19.5: `lincom x, or` heads the column
+        # "Odds ratio" while `nlcom _b[x], eform` heads it "exp(b)" -- the same transform under two different
+        # words, because the nonlinear command never claims its quantity is an odds ratio.
+        eform_label="exp(b)" if eform else "",
         label="_nl_1",
+        # STATA HEADS THE `nlcom` TABLE WITH THE DEPENDENT VARIABLE TOO. Without it the left column was empty and
+        # every heading sat one column right of Stata's (`Coefficient` at 15 instead of 14).
+        response_name=str(
+            getattr(result, "response_name", None)
+            or (getattr(result, "e", None) or {}).get("depvar")
+            or ""
+        ),
     )
 
 

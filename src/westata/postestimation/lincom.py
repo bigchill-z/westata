@@ -140,7 +140,16 @@ class LincomResults:
         _coefficient_word = getattr(self, "eform_label", "") or (
             "Odds ratio" if self.eform else "Coefficient"
         )
-        if self.eform or getattr(self, "eform_label", ""):
+        # THE TWO EXPONENTIATED FORMS ALIGN DIFFERENTLY. MEASURED on StataNow 19.5:
+        #
+        #   lincom x, or        '        ybin | Odds ratio   Std. err. ...'   Odds ratio LEFT at 15
+        #   nlcom _b[x], eform  '        ybin |     exp(b)   Std. err. ...'   exp(b)     RIGHT, ends at 23
+        #
+        # "Odds ratio" starts where "Coefficient" started; "exp(b)" is short and is right-aligned so that it ends
+        # one column before "Std. err." begins. Treating them alike misaligns one of the two tables.
+        if getattr(self, "eform_label", "") == "exp(b)":
+            _place(header_pieces, _coefficient_word, 25)
+        elif self.eform or getattr(self, "eform_label", ""):
             used = sum(len(piece) for piece in header_pieces)
             header_pieces.append(" " * max(15 - used, 0) + _coefficient_word)
         else:

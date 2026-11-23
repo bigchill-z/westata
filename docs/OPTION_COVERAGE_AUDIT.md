@@ -60,7 +60,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `noconstant` | 公式 `y ~ x - 1` | ⚠️ | sthlp L55；linear.py:281-289 | 无同名参数，但可表达 |
-| `hascons` / `tsscons` | 无 | ❌ | sthlp L56-57 | 编程/罕用选项 |
+| `hascons` / `tsscons` | **`fit(tsscons=True)`** / `hascons` ⛔ | ✅/⛔ | linear.py | **`tsscons` 已实现**：`noconstant` 下 `mss=0`、**`df_m=0`**、`r2` 缺失、`F=0`，与 Stata 逐位一致；**`hascons` 在 Stata 中也几乎无效果**（帮助文件自述）；见 §13.211 |
 | `vce(ols)` | `cov_type="nonrobust"/None` 或 **`"ols"`** | ✅ | vce/dispatch.py `_ALIASES` | **`ols` 别名已补**：`regress` 接受且与默认位全等；**`tobit`/`newey` 不接受**，已写成测试防止扩展跨界；见 §13.182 |
 | `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
@@ -15857,3 +15857,80 @@ n / mean(n − k_i)  =  300 / 297.6667  =  1.00783875  (k_eff = 2.3332)
 3. **改写"拒绝"类测试要保留旧理由。** 原测试断言 `dfk2` 被拒绝，理由写得清楚（隐含 k 非整数）。
    现在改写为断言**实现正确**，并在 docstring 里**保留旧理由与破解它的那段原文**——
    否则下一个人会以为当初拒绝是草率决定。
+
+### 13.211 `regress ..., noconstant tsscons`：强制中心化 TSS，**`df_m` 归零**、`r2` 变缺失
+
+§4.1 第 63 行记 `hascons`/`tsscons` 为 `❌`（"编程/罕用选项"）。本轮实现 `tsscons`；
+`hascons` 仍记录为未实现（它是另一回事，见 §13.211.7）。
+
+#### 13.211.1 帮助文件原文（`regress.sthlp:174-178`）
+
+> "`tsscons` forces the total sum of squares to be computed as though the model has a constant, that is, as
+> deviations from the mean of the dependent variable. **This is a rarely used option that has an effect only when
+> specified with `noconstant`.** It affects the total sum of squares and all results derived from the total sum of
+> squares."
+
+#### 13.211.2 实测（StataNow 19.5，200 行，`y` 均值 ≈5 以便看出中心化效果）
+
+| 量 | `noconstant` | **`noconstant tsscons`** |
+|---|---|---|
+| `rss` | 5230.7726 | **5230.7726**（不变）|
+| `mss` | 76.719669 | **0** |
+| `r2` | .01445498 | **`.`（缺失）** |
+| **`df_m`** | 1 | **0** |
+| `F` | 2.9187302 | **0** |
+| 系数 / 标准误 | — | **完全不变** |
+
+**本包全部吻合。**
+
+#### 13.211.3 `df_m` 才是承重断言
+
+为什么"`mss = 0`"不足以证明实现正确：
+
+```
+F = (mss / df_m) / (rss / df_r)
+```
+
+**若只把 `mss` 设为 0 而 `df_m` 仍为 1**，`F = (0/1)/(rss/df_r) = 0`——**结果一样**。
+
+所以 `F = 0` **不能**区分"完整实现"与"只改了一半"。**`df_m` 从 1 变 0 才是那个证据。**
+
+#### 13.211.4 我自己的错误：漏了 `not has_intercept`
+
+第一版只写 `if tsscons:`，于是 `regress y x, tsscons`（**有常数项**）的 `mss` 被错误归零。
+
+帮助文件明写"**只在 `noconstant` 下生效**"。**测试 `test_the_option_has_no_effect_when_a_constant_is_present`
+当场抓住了它。**
+
+#### 13.211.5 实现
+
+- `Regress.fit` 新增 `tsscons: bool = False`；
+- `if tsscons and not has_intercept:` → 用离差 TSS、`mss = 0`、`r2 = nan`、`df_m = 0`。
+
+#### 13.211.6 测试
+
+`tests/test_regress_tsscons.py`（**9 项**）：接受 `tsscons`、
+**无选项时与 Stata 一致**、**有选项时五个量一致**、**`r2` 变缺失**、
+**`df_m` 归零**（承重）、**系数与协方差不变**、**`rss` 不变**、
+**有常数项时无效果**（抓出我的 bug）、
+**fixture 对中心化敏感**（`y` 均值 >1，否则全部断言会空过）。
+
+回归：`regress`/`linear` 系 → **316 passed**；`check_naming.py` → 0 finding。
+
+#### 13.211.7 `hascons` 为何仍不实现
+
+`hascons` 表示"用户已在自变量中提供了常数或等价物"。帮助文件自己说
+（`:169-171`）：**"The best procedure is to view `hascons` as a reporting option -- estimate with and without
+`hascons` and verify that the coefficients and standard errors ... are unchanged."**
+
+即它**几乎不改变结果**，主要用于指示"常数由用户提供"。与 `tsscons`（有明确的数值后果）性质不同。
+**已记录为"参照实现中也近乎无效果"，而不是"本包缺功能"。**
+
+#### 13.211.8 三条教训
+
+1. **"只在 X 情况下生效"必须写成条件。** 我漏了 `not has_intercept`，直接破坏了有常数项的普通拟合。
+   **帮助文件里的 "only when" 是硬约束，不是修饰语。**
+2. **同一个可见结果（`F=0`）可能由两种不同状态产生。** `mss=0, df_m=1` 与 `mss=0, df_m=0` 都给 `F=0`。
+   **判据：找那个"两条路径会不同"的中间量（此处是 `df_m`）来断言。**
+3. **fixture 必须对被测选项敏感。** 若 `y` 均值为 0，两种规格结果相同，全部断言会空过。
+   **已单独断言 `y` 均值 > 1 且 `mss` > 1。**

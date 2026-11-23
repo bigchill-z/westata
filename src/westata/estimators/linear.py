@@ -424,6 +424,7 @@ class Regress:
         ssc: SSC | None = None,
         level: float | None = None,
         beta_requested: bool = False,
+        tsscons: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -629,8 +630,30 @@ class Regress:
             # ``regress mpg weight foreign, noconstant``: r2 = 0.8576921885397891,
             # mss = 30883.780324940726 (= 36008 - 5124.219675059).
             tss = float((w * y**2).sum())
-        mss = tss - rss
-        r2 = 1.0 - rss / tss if tss > 0 else float("nan")
+        # ``tsscons`` FORCES THE CENTRED (deviation) TOTAL SUM OF SQUARES even though the model has no constant.
+        # sureg's cousin aside, this is `regress.sthlp:174-178`: "it affects the total sum of squares and all
+        # results derived from the total sum of squares", and it "has an effect only when specified with
+        # noconstant".
+        #
+        # MEASURED on StataNow 19.5 (200 rows, y with mean ~5 so the centring is visible):
+        #
+        #   regress y x, noconstant            rss 5230.7726  mss 76.719669  r2 .01445498  df_m 1  F 2.9187302
+        #   regress y x, noconstant tsscons    rss 5230.7726  mss 0          r2 .           df_m 0  F 0
+        #
+        # WITH NO CONSTANT the model explains nothing about the mean, so the centred explained sum of squares is
+        # exactly zero -- which is what makes r2 missing and df_m zero rather than merely small. The coefficients
+        # and standard errors are untouched (both rows above share them).
+        if tsscons and not has_intercept:
+            # ONLY WITH `noconstant`. sureg aside, regress.sthlp:176-177 says it "has an effect only when specified
+            # with noconstant" -- and with a constant the TSS is already centred, so forcing it changes nothing.
+            # My first version omitted the `not has_intercept` guard and zeroed mss on an ordinary model, which
+            # turned `regress y x, tsscons` into a broken fit.
+            tss = float((w * (y - ybar) ** 2).sum())
+            mss = 0.0
+            r2 = float("nan")
+        else:
+            mss = tss - rss
+            r2 = 1.0 - rss / tss if tss > 0 else float("nan")
         # Stata's e(r2_a) = 1 - (1 - r2) * (N - c) / (N - K), where c = 1 when the
         # model has a constant and c = 0 with ``noconstant`` (verified on
         # auto.dta: 0.6532015851691599 and, for ``regress mpg weight foreign,
@@ -661,6 +684,11 @@ class Regress:
         # The model degrees of freedom count what was ESTIMATED: Stata reports e(df_m) = 2 for
         # ``regress y a b combo`` with one omitted column, not 3.
         df_model = _estimated - 1 if has_intercept else _estimated
+        if tsscons and not has_intercept:
+            # WITH THE CENTRED TSS the model explains no variation about the mean, so Stata reports e(df_m) = 0 -- which is
+            # what makes the overall F 0 rather than the familiar (mss/df_m)/(rss/df_r). MEASURED on StataNow 19.5:
+            # `regress y x, noconstant tsscons` stores df_m 0 with F 0, where the same fit without tsscons stores df_m 1.
+            df_model = 0
         # Stata's e(F) is a Wald test of ALL non-constant coefficients using the
         # covariance matrix actually reported, divided by its degrees of freedom
         # ([R] regress, "Methods and formulas"; verified against StataNow 19.5

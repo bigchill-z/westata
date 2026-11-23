@@ -145,6 +145,21 @@ class MarginsResults:
     #: ``atmeans`` fixes the covariates at their sample means; Stata prints the values it
     #: used under an "At:" block. Carried here so the renderer can show them.
     at_means: tuple[tuple[str, float], ...] = ()
+    #: ``nose`` drops the standard errors AND everything derived from them. MEASURED on StataNow 19.5
+    #: (``regress y x`` then ``margins, dydx(x) nose``): the "Model VCE: OLS" line disappears and the table
+    #: shrinks to a single column::
+    #:
+    #:     Average marginal effects                     Number of obs = 200
+    #:
+    #:     Expression: Linear prediction, predict()
+    #:     dy/dx wrt:  x
+    #:
+    #:     --------------------------------------------------------------
+    #:                  |      dy/dx
+    #:     -------------+-----------------------------------------------
+    #:                x |   .5509098
+    #:     --------------------------------------------------------------
+    nose: bool = False
 
     def __str__(self) -> str:
         """Reproduce Stata's margins table for a single row.
@@ -263,11 +278,14 @@ class MarginsTable(list):
             # at column 60 and logit at 59, both ending at 78.
             tail = f"Number of obs = {first.nobs:.0f}"
             lines.append(f"{first.title:<{78 - len(tail)}}{tail}")
-        if first.vce_label:
-            lines.append(f"Model VCE: {first.vce_label}")
-        else:
-            # OLS results carry no vce_label, but Stata still names the VCE on this line.
-            lines.append("Model VCE: OLS")
+        # `nose` removes EVERYTHING derived from the standard errors, and that starts here: Stata omits the
+        # "Model VCE:" line entirely, because the VCE is what the errors describe.
+        if not first.nose:
+            if first.vce_label:
+                lines.append(f"Model VCE: {first.vce_label}")
+            else:
+                # OLS results carry no vce_label, but Stata still names the VCE on this line.
+                lines.append("Model VCE: OLS")
         lines.append("")
         if first.expression:
             lines.append(f"Expression: {first.expression}")
@@ -290,6 +308,21 @@ class MarginsTable(list):
             prefix = "At: " if position == 0 else "    "
             rendered_value = _stata_number(value, 9).strip()
             lines.append(f"{prefix}{str(name):<10}= {rendered_value} (mean)")
+        if first.nose:
+            # NO "Delta-method" BANNER AND A SINGLE COLUMN. MEASURED: the header row is "|      dy/dx" and the
+            # rule above it is the full width, with no second-level column group.
+            lines.extend(
+                [
+                    "",
+                    rule,
+                    f"{'':<13}|{(first.column_label or 'dy/dx'):>11}",
+                    "-" * 13 + "+" + "-" * (_MARGIN_WIDTH - 14),
+                ]
+            )
+            for row in self:
+                lines.append(MarginsTable._row_only_estimate(row))
+            lines.append(rule)
+            return "\n".join(lines)
         lines.extend(
             [
                 # Blank line before the table, from the same capture as the header blanks.
@@ -315,6 +348,20 @@ class MarginsTable(list):
             f"{'':<13}|{column:>11}   std. err.      {stat}"
             f"    P>|{stat}|     [95% conf. interval]"
         )
+
+    @staticmethod
+    def _row_only_estimate(row: MarginsResults) -> str:
+        """One data line under ``nose``: the label and the estimate, nothing else.
+
+        MEASURED on StataNow 19.5 (`margins, dydx(x) nose`): the row is ``           x |   .5509098`` -- the label
+        block and the pipe unchanged, then a single number in the estimate column.
+        """
+
+        label = row.label
+        if label == "margin":
+            label = "_cons"
+        text = f"{label:>12} |"
+        return text + _margin_number(row.estimate, _MARGIN_END_ESTIMATE, len(text))
 
     @staticmethod
     def _row(row: MarginsResults) -> str:
@@ -343,6 +390,7 @@ def _finish_margins(
     column_label: str = "",
     atmeans: bool = False,
     at_values: Mapping[str, Any] | None = None,
+    nose: bool = False,
 ) -> Any:
     """Stamp the table context onto every row and wrap a multi-row result.
 
@@ -405,6 +453,9 @@ def _finish_margins(
         row.column_label = column_label or "Margin"
         row.stat_label = "z" if model in ml_models else "t"
         row.at_means = at_means
+        # `nose` suppresses everything derived from the standard errors, so the flag rides on the rows like the
+        # rest of the table context.
+        row.nose = bool(nose)
     return rows[0] if len(rows) == 1 else MarginsTable(rows)
 
 
@@ -826,6 +877,7 @@ def margins(
     asbalanced: bool = False,
     within: Any = None,
     subpop: Any = None,
+    nose: bool = False,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
 
@@ -1111,7 +1163,7 @@ def margins(
             within=within,
         )
         return _finish_margins(
-            rows, result, variables=requested, column_label=elastic_label
+            rows, result, variables=requested, column_label=elastic_label, nose=nose
         )
 
     # Stata differentiates the response, not the linear index: logit/probit
@@ -1158,7 +1210,7 @@ def margins(
         # without passing it back, so ``at_means`` stayed empty and Stata's "At:" lines never
         # printed. The means themselves were computed correctly all along.
         return _finish_margins(
-            rows, result, atmeans=atmeans, at_values=at if atmeans else None
+            rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose
         )
     requested = [dydx] if isinstance(dydx, str) else list(dydx)
     # ``dydx(s expr)`` -- Stata accepts a SPACE-SEPARATED varlist inside one pair of
@@ -1213,6 +1265,7 @@ def margins(
         column_label="dy/dx",
         atmeans=atmeans,
         at_values=at,
+        nose=nose,
     )
 
 

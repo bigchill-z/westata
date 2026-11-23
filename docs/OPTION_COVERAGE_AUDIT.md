@@ -985,7 +985,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
-| `nose`/`noweights`/`noesample`/`emptycells()`/`estimtolerance()`/`noestimcheck`/`force`/`chainrule`/`nochainrule` | 无 | ❌ | sthlp:113-128 | |
+| `nose` / `noweights`/`noesample`/`emptycells()`/... | **`margins(..., nose=True)`** / 其余⛔ | ✅/⛔ | margins.py `nose` | **`nose` 已实现**：**VCE 行**、**`Delta-method` 横幅**、**五个派生列**三处同时消失，估计值与描述信息保留；见 §13.220 |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
@@ -16509,3 +16509,84 @@ exp(b + z*se)   = .9522961
 
 本包组内参数顺序是 `Intercept, x`，Stata 是 `x, _cons`；组内行序因此不同（**数值一致**）。
 这是**渲染层重排**，涉及所有多方程表，改动风险高于本轮范围，已记录未改。
+
+### 13.220 `margins ..., nose`：删除标准误**以及一切由它派生的东西**
+
+§9.1 第 988 行把 9 个纯显示选项记在一个 `❌` 格里，`nose` 是其中之一。本轮实现。
+
+#### 13.220.1 实测（StataNow 19.5，`regress y x` 后 `margins, dydx(x) nose`）
+
+```
+Average marginal effects                                   Number of obs = 200
+
+Expression: Linear prediction, predict()
+dy/dx wrt:  x
+
+------------------------------------------------------------------------------
+             |      dy/dx
+-------------+----------------------------------------------------------------
+           x |   .5509098
+------------------------------------------------------------------------------
+```
+
+对照**不带** `nose`：
+
+```
+Average marginal effects                                   Number of obs = 200
+Model VCE: OLS                       <-- 消失
+
+Expression: Linear prediction, predict()
+dy/dx wrt:  x
+
+------------------------------------------------------------------------------
+             |            Delta-method      <-- 消失
+             |      dy/dx   std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           x |   .5509098   .0744441     7.40   0.000     .4041047    .6977149
+                                                            ^^^^ 五列消失
+```
+
+#### 13.220.2 三处独立消失，半对很容易发生
+
+| 消失的东西 | 为什么 |
+|---|---|
+| **`Model VCE: OLS` 行** | VCE 正是标准误所描述的对象，没有标准误它无物可言 |
+| **`Delta-method` 横幅** | 它标注的是产生标准误的**方法** |
+| **六列中的五列** | `std. err.`、`t`、`P>|t|`、两个区间端点 |
+
+**只删列不删横幅、或只删横幅不删 VCE 行，都是半对。**
+
+#### 13.220.3 必须保留的东西
+
+`Number of obs`、`Expression:`、`dy/dx wrt:` 以及**估计值本身**——它们描述的是**边际效应**，
+而不是**它的精度**。Stata 四项全留。测试逐个断言。
+
+#### 13.220.4 实现
+
+- `MarginsResults` 新增 `nose: bool` 字段（表级上下文，随行携带）；
+- `margins(..., nose=False)` 与 `_finish_margins(..., nose=)` 逐层传递（三处调用点）；
+- `MarginsTable.render` 在 `nose` 时走**单列分支**：跳过 VCE 行与 `Delta-method` 横幅，
+  表头只写 `dy/dx`，数据行只写一个数值；
+- 新增 `_row_only_estimate`（标签块与竖线不变，只有一个数字）。
+
+#### 13.220.5 测试
+
+`tests/test_margins_nose.py`（**11 项**）：接受 `nose`、
+**VCE 行消失**、**`Delta-method` 横幅消失**、**四个派生列逐个消失**、
+**估计值保留且不变**、**三项描述信息保留**、**表头单列**、
+**数据行只有一个数值**、**两条规则仍是全宽**、
+**估计值位全等**、**单行形式（`MarginsResults`）也能正确渲染**。
+
+最后一条重要：`margins` 单行时返回裸 `MarginsResults`，**它走另一条渲染路径**，
+标志必须在那条路径上也生效。
+
+回归：`margins`/`contrast` 系 → **286 passed**；`check_naming.py` → 0 finding。
+
+#### 13.220.6 三条教训
+
+1. **"关闭标准误"是一组动作，不是一个开关。** 行、横幅、五列——**三处独立**。
+   判据：关闭某类信息时，列出**所有**呈现它的位置，逐个处理。
+2. **要显式列出"哪些东西必须留下"。** 只写"删掉什么"会顺手删掉描述性信息
+   （`Number of obs`、`Expression:`）——**它们不是精度的一部分**。
+3. **同一个结果对象有两条渲染路径时，标志要在两条上都测。** 单行走 `MarginsResults.__str__`，
+   多行走 `MarginsTable.render`；**只测一条会给另一条留下漏洞。**

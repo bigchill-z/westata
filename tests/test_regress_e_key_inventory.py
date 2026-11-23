@@ -54,7 +54,11 @@ STATA_SCALARS = frozenset(
 )
 
 #: Keys this package adds that Stata's ``regress`` does not store.
-EXTRAS = frozenset({"sigma", "aic", "bic"})
+#: `sigma` WAS IN THIS SET AND IS NO LONGER A KEY AT ALL. MEASURED on StataNow 19.5: after
+#: `regress y x`, `display e(sigma)` prints "." -- the macro does not exist -- while `e(rmse)` carries
+#: the scale. The package used to duplicate rmse under the name `sigma`, which made an e()-block diff
+#: against Stata report a phantom macro, so it was removed rather than kept for convenience.
+EXTRAS = frozenset({"aic", "bic"})
 
 
 def _frame(n: int = 250, seed: int = 5000):
@@ -102,14 +106,22 @@ def test_the_extra_keys_are_documented_as_extras(fitted, key: str) -> None:
     assert f"{{cmd:e({key})}}" not in text, key
 
 
-def test_sigma_duplicates_rmse(fitted) -> None:
-    """``sigma`` is this package's alias for the root mean squared error.
+def test_sigma_is_absent_because_regress_does_not_store_it(fitted) -> None:
+    """``e(sigma)`` DOES NOT EXIST after ``regress``, and this package must not invent it.
 
-    Stata names it ``e(rmse)``; the alias exists because other Stata commands (``xtreg``)
-    do store ``e(sigma)``, and callers move between the two families.
+    MEASURED on StataNow 19.5: `display e(sigma)` after `regress y x` prints "." while `e(rmse)` is
+    .96972879. Other commands (``xtreg``) DO store ``e(sigma)``, which is why the alias was tempting --
+    but publishing a macro Stata does not have makes an automated e()-block comparison report a phantom.
+
+    THIS TEST USED TO ASSERT THE ALIAS EXISTED AND EQUALLED ``rmse``. The expectation was updated, not the
+    behaviour: `linear.py` carries the measurement that removed it.
     """
 
-    assert float(fitted.e["sigma"]) == pytest.approx(float(fitted.e["rmse"]), rel=1e-12)
+    assert "sigma" not in fitted.e
+    assert "rmse" in fitted.e
+    # `rmse` must equal sqrt(rss/df_r), which is what Stata's e(rmse) is.
+    expected = float(np.sqrt(float(fitted.e["rss"]) / float(fitted.e["df_r"])))
+    assert float(fitted.e["rmse"]) == pytest.approx(expected, rel=1e-12)
 
 
 def test_the_extra_aic_gap_is_the_omitted_constant(fitted) -> None:

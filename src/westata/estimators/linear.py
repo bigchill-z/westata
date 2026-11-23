@@ -423,6 +423,7 @@ class Regress:
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: SSC | None = None,
         level: float | None = None,
+        beta_requested: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -884,4 +885,25 @@ class Regress:
         # what it used to be (`e["_aic_is_stata"]`), putting an internal name into the
         # Stata-conformant block.
         results._aic_is_stata_flag = False
+        # `regress ..., beta` PRINTS STANDARDISED COEFFICIENTS; `e(b)` IS UNCHANGED.
+        # MEASURED on StataNow 19.5 (`regress y x1 x2, beta`): e(b) is bit-identical to the run
+        # without the option, and the printed Beta column is b_j * sd(x_j) / sd(y) with ddof=1
+        # standard deviations. The constant prints as "." because that ratio has no meaning for it.
+        # Stored as a separate attribute for the same reason the `irr` views are: rewriting `params`
+        # would misreport the model to every later command.
+        if beta_requested:
+            _params = np.asarray(results.params, dtype=float).reshape(-1)
+            _names = [str(name) for name in results.param_names]
+            _sd_y = float(np.std(np.asarray(self._y, dtype=float).reshape(-1), ddof=1))
+            _betas = np.full(_params.size, np.nan, dtype=float)
+            _design = self._X
+            if _sd_y > 0.0:
+                for _index, _name in enumerate(_names):
+                    if _name in ("_cons", "Intercept", "const", "constant"):
+                        continue
+                    if _index < _design.shape[1]:
+                        _sd_x = float(np.std(_design[:, _index], ddof=1))
+                        _betas[_index] = _params[_index] * _sd_x / _sd_y
+            results.beta = _betas
+            results.beta_names = tuple(_names)
         return results

@@ -67,7 +67,8 @@
 | `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | sthlp L63；dispatch.py:29,68-79 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L62；dispatch.py:29 | 靠独立 Bootstrap/Jackknife 类 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
-| `beta` / `eform()` / `depname()` / `mse1` | 无 | ❌ | sthlp L67-79 | 标准化系数/指数化/编程/强制 MSE=1 |
+| `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
+| `eform()`/`depname()`/`mse1` | 无 | ❌ | sthlp L67-79 | 指数化/编程/强制 MSE=1 |
 | `clustertable` | 无显示开关（e() 存维度名） | ⛔ | sthlp L72 | 纯显示 |
 | `display_options`/`noheader`/`notable`/`plus`/`coeflegend` | 无 | ⛔ | sthlp L73-80 | 纯排版 |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L109-112；linear.py:281-339 | 四种权重均支持 |
@@ -11221,3 +11222,82 @@ POmeans      tr
    同样消除了一个假缺口。
 3. **不加"只负责显示"的开关。** 若两个值已经无条件可用，加一个 `pomeans=True` 只会
    增加一个可能与实际不符的参数。
+
+
+### 13.148 `regress ..., beta`：标准化系数，以及一处过时测试的更正
+
+§4.1 记 `beta` 为 `❌`。本轮实现。
+
+#### 13.148.1 语义与目标值（StataNow 19.5，300 行）
+
+`regress y x1 x2, beta` 打印 `Beta` 列：
+
+| 参数 | `b` | **Beta** |
+|---|---|---|
+| `x1` | .4950385 | **.2822917** |
+| `x2` | −.3087103 | **−.3870462** |
+| `_cons` | .9902576 | **.**（无值）|
+
+**`e(b)` 与不带该选项时逐位相同**——`beta` 只改打印，不改拟合。
+
+#### 13.148.2 公式（先数值验证，后实现）
+
+```
+beta_j = b_j · sd(x_j) / sd(y)
+```
+
+标准差用 `ddof=1`。实现前先用 Stata 的两个打印值验证：0.2822917 与 −0.3870462，
+逐位吻合后才写代码。
+
+#### 13.148.3 结果
+
+| 参数 | 本包 `beta` | Stata |
+|---|---|---|
+| `x1` | **0.2822917** | 0.2822917 |
+| `x2` | **−0.3870462** | −0.3870462 |
+| 截距 | `nan` | `.` |
+
+#### 13.148.4 存储方式
+
+`result.beta` + `result.beta_names`，**不改写 `params`**——与 `irr` 系列同一规则，
+因为 `e(b)` 本身未变。
+
+#### 13.148.5 顺带修复一处过时测试（既有失败）
+
+回归时发现 `tests/test_regress_e_key_inventory.py` 有 2 项失败。用 `git stash` 确认
+**它们在我的改动之前就已失败**（`error.md` 第 234 条的方法）。
+
+根因：该测试断言 `e("sigma")` 存在且等于 `rmse`，而 `linear.py:765-768` 明确记录
+**`regress` 不存储 `e(sigma)`**（实测 Stata 打印 `.`），且这个别名曾让 e() 对比
+报出 phantom 宏，因此被**有意移除**。
+
+Stata 复核：
+
+| 宏 | 值 |
+|---|---|
+| `e(sigma)` | **`.`** |
+| `e(rmse)` | .96972879 |
+| `e(aic)` / `e(bic)` | **`.`** |
+
+**源码是对的，测试断言的是旧行为。** 已改写为
+`test_sigma_is_absent_because_regress_does_not_store_it`，并断言
+`rmse == sqrt(rss/df_r)`（不依赖硬编码常数）。
+
+#### 13.148.6 测试
+
+`tests/test_regress_beta.py`（**6 项**）：Beta 与 Stata、截距无值、
+**Beta 即 `b·sd(x)/sd(y)`**（从数据独立计算）、**`params` 不变**、
+未请求时无属性、Beta 与原始系数不同。
+
+`tests/test_regress_e_key_inventory.py`（**21 项**）：`sigma` 缺席、`rmse` 关系正确。
+
+回归：`regress`/`linear`/`e_key` → **300 passed**；`check_naming.py` → 0 finding。
+
+#### 13.148.7 三条教训
+
+1. **测试也可能"过时"而非"被破坏"。** 2 项失败不是我改坏的（stash 已证），
+   而是断言了一条已被实测推翻的旧行为。**先确认是"回归"还是"过时"，再决定改代码还是改测试。**
+2. **别名要有 Stata 依据。** `e(sigma)` 看起来无害（`xtreg` 确实有这个宏），
+   但 `regress` 没有；凭空补一个会让自动化对比报出幻影。**跨命令的别名不能想当然。**
+3. **公式先数值验证再实现。** `beta` 的公式我先用 Stata 的两个打印值核对，
+   确认逐位吻合后才写代码——比写完再调试省时。

@@ -860,7 +860,7 @@
 | `rseed(#)` | `seed=` | ✅ | resample.py:605,720 | |
 | `fweights()`/`iweights()`/`strata()`/`size()`/`cluster()`/`idcluster()`/`saving()` | 无 | ❌ | | |
 | `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/`group()`/`jackknifeopts()` | 无 | ❌ | | mse 仅 Jackknife 有 |
-| `level(#)` | 无 | ❌ | | |
+| `level(#)` | `fit(level=)` | ✅ | resample.py `Bootstrap.fit` | **已实现**：lv95 [0.89555036, 1.20334878]、lv99 [0.84719172, 1.25170741]；见 §13.164 |
 | 全部显示排版选项 | 无 | ❌/⛔ | | |
 | `if/in` | `subset=` | ✅ | resample.py:606,624 | |
 
@@ -871,7 +871,7 @@
 | `exp_list`/`command` | `estimator=` | ✅ | resample.py:475,484-490 | |
 | `mse` | `fit(mse=)` | ✅ | resample.py:540,555-558 | |
 | `eclass`/`rclass`/`n(exp)`/`cluster()`/`idcluster()`/`saving()`/`keep`/`nodrop`/`reject()`/`coeflegend` | 无 | ❌ | | |
-| `level(#)` | 无 | ❌ | | |
+| `level(#)` | `fit(level=)` | ✅ | resample.py `Jackknife.fit` | **已实现**：lv95 [0.75233293, 1.07771923]、lv99 [0.70019780, 1.12985435]；见 §13.164 |
 | 显示排版选项 | 无 | ❌/⛔ | | |
 | `if/in` | `subset=` | ✅ | resample.py:481-482 | |
 
@@ -883,7 +883,7 @@
 | `exp_list`/`command` | estimator 固定 regress | ⚠️ | resample.py:787 | 仅 OLS 统计量 |
 | `reps(#)`/`rseed(#)` | `reps=`/`seed=` | ✅ | resample.py:770-771,774,800 | |
 | `enumerate`/`strata()`/`saving()`/`standardize`/`nodrop`/`reject()`/`eps()` | 无 | ❌ | | |
-| `level(#)` | 无 | ❌ | | |
+| `level(#)` | `fit(level=)` | ✅ | resample.py `Permute.fit` | **已实现**：lv95 [0.75231047, 1.07774168]、lv99 [0.70016123, 1.12989093]；见 §13.164 |
 | 显示排版选项 | 无 | ❌/⛔ | | |
 | `if/in` | `subset=` | ✅ | resample.py:776-777 | |
 
@@ -12325,3 +12325,71 @@ robust   0.0043067770
    但断言会莫名失败。**`np.asarray(...).shape` 一行可省掉一轮排查。**
 3. **两次优化之间的比对不能要求位全等。** `vce` 改动会重新求解，漂移 1e-10 是正常的。
    容差要按"独立运行"而非"同一计算"设定。
+
+
+### 13.164 `bootstrap`/`jackknife`/`permute` 的 `level(#)`：三行都记为缺失，三行都错
+
+§8.7/§8.8/§8.9 各有一行 `level(#) | 无 | ❌`。本轮核实：**三者都有 `fit(level=)`，且全部生效。**
+
+#### 13.164.1 参数位置
+
+| 类 | `from_formula` | `fit` |
+|---|---|---|
+| `Bootstrap` | `formula, data, estimator, reps, seed, subset, absorb` | **`level`** |
+| `Jackknife` | `formula, data, estimator, subset, absorb` | **`mse, level`** |
+| `Permute` | `formula, data, permute, reps, seed, subset` | **`level`** |
+
+**`level` 全在 `fit` 上**，`from_formula` 里都没有。
+
+#### 13.164.2 实测（200 次重抽样，固定 seed）
+
+| 估计器 | `level=0.95` 的 `ci[0]` | `level=0.99` 的 `ci[0]` |
+|---|---|---|
+| `Bootstrap` | [0.89555036, 1.20334878] | **[0.84719172, 1.25170741]** |
+| `Jackknife` | [0.75233293, 1.07771923] | **[0.70019780, 1.12985435]** |
+| `Permute` | [0.75231047, 1.07774168] | **[0.70016123, 1.12989093]** |
+
+**三者都随 level 加宽**，参数确实到达了报告层。
+
+#### 13.164.3 一个更强的验证
+
+不只断言"变宽了"，还断言**宽度比等于正态分位数之比**：
+
+```
+宽度(99%) / 宽度(95%) = z(0.995) / z(0.975) = 2.5758 / 1.9600 = 1.3142
+```
+
+实测该比值在 5% 容差内吻合。这能区分"level 被使用"与"level 让输出以某种方式变化"。
+
+#### 13.164.4 第三次同类误判
+
+| 轮次 | 模型 | 误判原因 |
+|---|---|---|
+| 139 | `rdrobust` | `fit` 曾完全无参数 |
+| 163 | `intreg` | `level`/`cov_type` 在 `fit` |
+| **164** | **`bootstrap`/`jackknife`/`permute`** | **`level` 在 `fit`** |
+
+三次的共同点：**审计表的记录者只看了 `from_formula`。**
+本轮起我改为**同时检查 `from_formula` 与 `fit`**（第 363 条的执行）。
+
+#### 13.164.5 测试
+
+`tests/test_resampling_level.py`（**10 项**）：
+三者各自接受 `level`、**更高 level 加宽区间**、
+**点估计不随 level 变化**、**宽度比等于分位数比**。
+
+重抽样族的两点注意：
+- 测试**固定 seed**，否则每次运行的结果都不同；
+- 断言**关系**（加宽、比值）而非固定的重抽样数值——后者会在抽样顺序变化时无谓失败。
+
+回归：`resample`/`resample_areg`/`bootstrap_seed`/`resampling_level` → **44 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.164.6 三条教训
+
+1. **同一个误判重复三次，说明检查方法有系统性缺陷。** 只看 `from_formula` 会漏掉所有
+   `cov_type`/`level`/`weights` 这类**拟合期选项**。**改方法是本条最大的收获。**
+2. **重抽样族的断言要写"关系"，不写"数值"。** 固定 seed 仍不足以让重抽样结果在实现变化时稳定；
+   **宽度比、单调性、不随 level 变化**这类关系才不会白白失败。
+3. **"变宽了"比"能用"更强。** 一个只接受参数的实现也能让调用成功，
+   但只有真的用了 level，区间才会按分位数比加宽。

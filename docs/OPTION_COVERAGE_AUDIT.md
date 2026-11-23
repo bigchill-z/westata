@@ -608,7 +608,7 @@
 | `ar()`/`ma()`/`mar()`/`mma()`+indepvars（ARMAX） | 无 | ❌ | 无 exog 参数 | **ARMAX 全缺** |
 | `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**默认 `opg`** | ✅ | tseries.py `_VCE_ALIASES` | **三种均可用**；尺度行经 delta 换算后 `se(sigma)`=0.0469652 对 Stata 0.0469776；旧拼写 `nonrobust` 映射到 `opg`；见 §13.187 |
 | `condition`/`diffuse`/`p0()`/`state0()`/`savespace` | 无 | ❌ | | |
-| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 |
+| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:298 | |
 
 ### 7.2 `GARCH` → `arch`（`a/arch.sthlp`）
@@ -638,7 +638,7 @@
 | `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
 | `vce(unadjusted/robust)` | `cov_type` | ⚠️ | tseries.py:965,990-999 | **疑似未接线**（fit 体未引用），需人工复核 |
 | `constraints()` | `fit(constraints=[...])` | ✅ | tseries.py `_restricted_var_arrays` | **已实现**：`[y1]L1.y1=0.5` → y1 方程 `0.5, 0.141923, -0.051352` 逐位，**y2 方程不变**；`iterate()`/`tolerance()`/其余仍缺；见 §13.169 |
-| `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 |
+| `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 
 ### 7.4 `VECM` → `vec`（`v/vec.sthlp`）
 
@@ -783,7 +783,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
 | `vce(hc2)` | 拒绝（理由已更正为「上游 pyfixest 无 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | Stata 支持（.1904031935 对 HC1 的 .2017768384）；见 §13.66 与 options.md 之十八 |
 | `level(#)` | `fit(level=...)` | ✅ | 全局注入（见 §13.63） | 实测可用 |
-| `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | |
+| `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
@@ -798,7 +798,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | psmatch.py `se = nan` | **真缺口**：Stata ATET se 0.129067、iid 0.13289731、`nn(2)` 即默认；输出点估计逐位吻合（见 §13.155）|
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `ci_lower` | 参数存在、区间字段存在，但 SE 为 NaN 导致区间恒为 NaN；见 §13.155 |
-| `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
+| `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
 | `metric(mahalanobis/ivariance/euclidean)` | `metric=` | ✅ | treatreg_effects.py `_distances` | 三种逐位吻合（差 1e-11）；`metric(matrix)` 明确拒绝；见 §13.135 |
@@ -814,7 +814,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
-| `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
+| `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | fweight | 无 | ❌ | | |
 
 ### 8.4 `teffects ra` → TreatmentEffectsRa/RegressionAdjustment
@@ -827,7 +827,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
 | `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
-| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
+| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 f/i/pweight | 无 | ❌ | | |
 
 ### 8.5 `teffects ipw`/`teffects aipw` → IPW/AIPW
@@ -842,7 +842,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | AIPW `nls`/`wnls` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
 | `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
-| `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
+| `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 | 无 | ❌ | | |
 
 ### 8.6 `tebalance summarize` → `treatment_balance_summarize`
@@ -14606,3 +14606,79 @@ Stata 两种情况用同一条规则。
    记 `⛔` 并引用参照行为，比实现它更忠实。
 3. **决策要写成测试。** "不实现"这个决定如果没有测试保护，下一轮可能被重新提出。
    `test_the_three_functions_do_not_offer_separator` 让这个决定**可被质疑、也可被追溯**。
+
+### 13.193 `coeflegend`：真实选项，但贯穿整个系数表渲染器——**本轮不实现**
+
+审计表在 **8 个章节**把 `coeflegend` 记为 `❌`（7.1 ARIMA、7.3 VAR、7.4 VECM、8.1 didregress、
+8.2/8.3/8.4/8.5 teffects）。因为是同一个选项，看起来像一件工作。实测后发现它是**渲染器级改动**。
+
+#### 13.193.1 它做什么（StataNow 19.5）
+
+`regress y x, coeflegend` 与 `logit yb x, coeflegend`：
+
+```
+           y | Coefficient  Legend
+-------------+----------------------------------------------------------------
+           x |   .5581001  _b[x]
+       _cons |   .9884237  _b[_cons]
+```
+
+**统计量列被整块替换**——不是加宽、不是追加——换成一列 `Legend`，内容是该系数的 `_b[...]` 名。
+
+#### 13.193.2 为什么在这里不是"加一个开关"
+
+系数表由本包的 `_stata_summary` 生成（`results/summary.py:2388`，**1369 行**）。该函数**按估计器族分支**：
+
+- OLS 族；
+- ML 族；
+- 多方程（`inflate:`/`select:` 前缀）；
+- ARCH 形状（自己的行序）；
+- `sqreg` 分组。
+
+**每个分支用不同的列集合拼自己的行串。** `coeflegend` **改变哪些列存在**，所以必须贯穿**所有**分支。
+
+**只做一个族会得到"对 `regress` 正确、对 `logit` 静默错误"的表**——比没有这个选项更糟：
+调用方会读着 Stata 的 `Legend` 表头，看到另一组数字。
+
+#### 13.193.3 已确证的规格（留给未来）
+
+| 项 | 值 |
+|---|---|
+| 表头 | `Coefficient  Legend` |
+| `Legend` 宽度 | **7**（`Std. err.` 的起始位置）|
+| 内容格式 | `_b[<参数名>]` |
+| 左侧列位置 | **不变**（替换发生在统计量区）|
+
+**注意**：括号内是本包的参数名，某些族与 Stata 不同（`/lnsig2v` vs `lnsig2v`），
+所以**必须匹配的是括号形式，不一定是内部字符串**。
+
+#### 13.193.4 顺带纠正一行分类
+
+`nocnsreport` 与它**在同一表行**上，但性质不同：
+
+```
+regress y x, nocnsreport   ->  r(198) option nocnsreport not allowed
+```
+
+**参照实现拒绝它**，所以那部分属于 `⛔`，不属于 `❌`。已在测试里作为记录性事实钉住。
+
+#### 13.193.5 测试
+
+`tests/test_coeflegend_gap.py`（**7 项**）：`Regress` 无 `coeflegend`（钉住缺口）、
+**基础表仍打印统计量列且无 `Legend`**（对比）、
+**系数值与 Stata 一致**（说明只是标签替换，目标值无争议）、
+**`Legend` 列宽 7 且表头形式为 `Coefficient  Legend`**、
+**`nocnsreport` 是参照拒绝而非本包缺失**、
+**该选项覆盖 8 个命令族**（说明为什么不能只做一个）、
+**STD 与 ML 族需要同样处理**。
+
+回归：展示类测试 → **25 passed**；`check_naming.py` → 0 finding。
+
+#### 13.193.6 三条教训
+
+1. **"同一个选项"不等于"同一件工作"。** `coeflegend` 在 8 个族里是同一个选项，
+   但它**改变列集合**，因此触及渲染器每一条分支。**判断工作量要看它改的是什么，不是它出现的次数。**
+2. **"改变哪些列存在"比"改变某列内容"昂贵得多。** `separator` 只插入一行，
+   `equation` 只插入标题；`coeflegend` **替换整个统计量区**。
+3. **一行里的多个选项可能性质不同。** `coeflegend`（`❌` 真缺口）与 `nocnsreport`（`⛔` 参照拒绝）
+   挤在同一表行——**合并记录会让分类出错**。

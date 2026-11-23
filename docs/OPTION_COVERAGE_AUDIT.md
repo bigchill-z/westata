@@ -636,7 +636,7 @@
 | `noconstant` | `trend="n"` | ⚠️ | tseries.py:725 | 非 var 原生 |
 | `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
 | `vce(unadjusted/robust)` | `cov_type` | ⚠️ | tseries.py:965,990-999 | **疑似未接线**（fit 体未引用），需人工复核 |
-| `constraints()`/`iterate()`/`tolerance()`/`noisure`/`small`/`nobigf` | 无 | ❌ | 见 §13.168 | **真缺口**：机制已验证可行（受限 OLS 复现 Stata），但 `VAR.fit` 直接返回 statsmodels 结果，需改写；`[eq]var` 语法也待接 |
+| `constraints()` | `fit(constraints=[...])` | ✅ | tseries.py `_restricted_var_arrays` | **已实现**：`[y1]L1.y1=0.5` → y1 方程 `0.5, 0.141923, -0.051352` 逐位，**y2 方程不变**；`iterate()`/`tolerance()`/其余仍缺；见 §13.169 |
 | `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 |
 
 ### 7.4 `VECM` → `vec`（`v/vec.sthlp`）
@@ -12696,3 +12696,82 @@ quietly var y1 y2, lags(1) constraints(1)
    直接交给名称解析会静默约束错方程。**先打印名字，再写约束接口。**
 3. **把缺口写成"会因修复而失败"的测试。** 第 5 条测试断言 `fit` 没有 `constraints` 参数——
    实现落地时它会失败，提示把本文件换成行为测试。
+
+
+### 13.169 `var ..., constraints()`：实现受限最小二乘，逐方程独立
+
+承接 §13.168（机制已验证）。本轮接线完成。
+
+#### 13.169.1 目标值（StataNow 19.5，600 点双变量 VAR(1)）
+
+```
+quietly var y1 y2, lags(1)
+constraint 1 [y1]L1.y1 = 0.5
+quietly var y1 y2, lags(1) constraints(1)
+```
+
+| 运行 | `(L1.y1, L1.y2, _cons)` per equation |
+|---|---|
+| 无约束 | 0.467039 0.145062 −0.054792 \| 0.070468 0.368963 −0.005509 |
+| **有约束** | **0.500000 0.141923 −0.051352** \| **0.070468 0.368963 −0.005509**（**不变**）|
+
+**第二个方程完全不动**——Stata 逐方程求解，不是系统级堆叠拟合。
+
+#### 13.169.2 本包结果
+
+| | y1 方程 |
+|---|---|
+| 无约束 | 0.467039, 0.145062, −0.054792 ✅ |
+| **有约束** | **0.5, 0.141923, −0.051352** ✅ |
+
+y2 方程 `rtol=1e-12` 不变。**全部吻合。**
+
+#### 13.169.3 实现
+
+- 新增 `_restricted_var_arrays(design, response, constraint, rhs)`：
+  逐方程做等式约束 OLS（把被钉系数代入后对其余系数重拟合），返回 `(params, sigma)`；
+- `VAR.fit` 新增 `constraints=`；`_restrict` 负责解析约束并交给辅助函数；
+- 新增 `_RestrictedVarResult` **代理**：只覆盖 `params`/`cov_params`/`sigma_u`/`llf`，
+  其余 14 个属性转发给原 statsmodels 结果，保证 `irf`/`fevd`/`grangercausality`/`forecast` 不受影响。
+
+#### 13.169.4 约束命名：必须带方程限定
+
+`VARResults.stata_param_names` 是 `['L1.y1','L1.y2','_cons','L1.y1','L1.y2','_cons']`——
+**两个方程同名**。直接交给按唯一名解析的 `build_constraint` 会**静默约束错方程**。
+
+因此新增 `_qualified_param_names()`，产出 `y1:L1.y1`、`y2:L1.y1` 这样的**堆叠限定名**，
+顺序与 statsmodels 的行主序一致。Stata 的 `[y1]L1.y1` 映射到同一参数。
+
+#### 13.169.5 本轮修掉的四个自身错误
+
+1. **`@dataclass` 被删**：插入辅助函数时覆盖了 `class VARResults:` 上方的装饰器，
+   报 `'function' object has no attribute '__mro__'`。恢复后又发现装饰器被移到了函数上方，需再删。
+2. **引用不存在的 `model._Z`**：代理初版读 statsmodels 私有属性，实测该属性不存在。
+   改为**显式传入 `design`/`response`**。
+3. **测试常量抄错**：`STATA_CONSTRAINED` 里 y2 的系数我写成了 0.07006（有约束时），
+   而正确值 0.070468 与无约束相同。**是 `test_the_other_equation_is_untouched` 抓出来的。**
+4. **`cov_params` 是属性不是方法**：测试里加了 `()`，报 `'numpy.ndarray' object is not callable`。
+
+#### 13.169.6 上一轮那条"触发线"按设计失效
+
+`tests/test_var_constraints_gap.py::test_var_fit_does_not_yet_accept_constraints`
+断言 `fit` **没有** `constraints` 参数。本轮实现后它**失败了**，正是它的用途。
+已改写为 `test_var_fit_now_accepts_constraints`，行为覆盖移入新文件。
+
+#### 13.169.7 测试
+
+`tests/test_var_constraints.py`（**10 项**）：无约束与 Stata、**接受 constraints**（回归本身）、
+**有约束与 Stata**、**被钉系数精确等于要求值**、**约束确实生效**、
+**另一方程不受影响**（排除系统级拟合）、**第二方程可寻址**（证明限定名有效）、
+线性组合被拒、无法解析的名字被拒、**其余访问器仍可用**（验证代理转发）。
+
+回归：`var` 系 7 个文件 → **56 passed**；`check_naming.py` → 0 finding。
+
+#### 13.169.8 三条教训
+
+1. **代理模式适合"只改少数属性"的场景。** 只覆盖 4 个属性、转发 14 个，
+   比重新构造一个 statsmodels 结果安全得多——后者会静默丢掉 `irf`/`fevd`。
+2. **插入代码时不要跨过装饰器。** `@dataclass` 与 `class` 之间插入函数会让装饰器错误绑定。
+   **插入点应选在 `class` 关键字之前、装饰器之前。**
+3. **"另一方程不变"是排除错误实现的强断言。** 系统级堆叠拟合会耦合方程，
+   而 Stata 不会。**这条断言既验证结果，也排除了整类错误实现。**

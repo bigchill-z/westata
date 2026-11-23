@@ -13,8 +13,9 @@ VAR(1))::
 The first coefficient is pinned to exactly 0.5 and the other two in that equation move accordingly, which is what
 a restricted least-squares refit does.
 
-WHY THIS FILE IS A PROBE RATHER THAN A FEATURE TEST: the mechanism is confirmed but not yet wired into
-``VAR.fit``. The confirmation matters because it rules out the two expensive possibilities -- that Stata's
+STATUS: the mechanism recorded here has since been wired into ``VAR.fit`` (round 151), and the behavioural
+tests live in ``tests/test_var_constraints.py``. This file is kept for the measurement that made the
+implementation a wiring job rather than research. The confirmation matters because it rules out the two expensive possibilities -- that Stata's
 constraint means something other than a restricted fit (e.g. a different likelihood), or that the result could
 not be reproduced without a rewrite.
 
@@ -137,10 +138,14 @@ def test_the_second_equation_is_untouched_by_a_first_equation_constraint() -> No
     np.testing.assert_allclose(second, unrestricted[:, 1], rtol=1e-12)
 
 
-def test_var_fit_does_not_yet_accept_constraints() -> None:
-    """PINNING THE GAP. When `constraints=` is added this fails, which is the cue to replace this file with
-    behavioural tests against Stata's constrained output."""
+def test_var_fit_now_accepts_constraints() -> None:
+    """THE TRIPWIRE FIRED. This test used to assert the opposite -- that `constraints` was absent -- precisely so
+    that implementing the feature would break it and force this file to be revisited. It did.
+
+    The behavioural coverage now lives in `tests/test_var_constraints.py`; what remains here is the mechanism
+    evidence that made the implementation a wiring job rather than research.
+    """
 
     import inspect
 
-    assert "constraints" not in inspect.signature(ws.VAR.fit).parameters
+    assert "constraints" in inspect.signature(ws.VAR.fit).parameters

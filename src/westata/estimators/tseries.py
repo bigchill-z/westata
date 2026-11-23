@@ -1030,6 +1030,7 @@ class VAR:
         ssc: Any = None,
         *,
         ml: bool = True,
+        constraints: Any = None,
     ) -> "VARResults":
         """Fit the VAR (Stata ``var``).
 
@@ -1051,6 +1052,8 @@ class VAR:
                 "explicitly (Stata requires you to choose, too)"
             )
         result = self._make_model(self._lags)
+        if constraints is not None:
+            result = self._restrict(result, constraints)
         return VARResults(
             result,
             self._names,
@@ -1060,6 +1063,172 @@ class VAR:
             time=self._time,
             exog_names=tuple(self._exog_names),
         )
+
+    def _restrict(self, result: Any, constraints: Any) -> Any:
+        """Re-solve the VAR subject to ``constraints`` and hand back a result with the restricted arrays.
+
+        THE SURFACE IS A PROXY, not a rebuilt statsmodels object: every accessor in ``VARResults`` reads
+        ``_result``, and only ``params``/``cov_params``/``sigma_u``/``llf`` change under a restriction. Forwarding
+        the other fourteen keeps ``irf``/``fevd``/``grangercausality``/``forecast`` working unchanged, which a
+        hand-built replacement would silently break.
+        """
+
+        from westata.estimators._constraints import build_constraint
+
+        names = self._qualified_param_names()
+        constraint, rhs = build_constraint(constraints, names)
+        design, response = self._design_arrays()
+        params, sigma = _restricted_var_arrays(design, response, constraint, rhs)
+        return _RestrictedVarResult(result, params, sigma, design, response)
+
+    def _qualified_param_names(self) -> list[str]:
+        """One name per stacked parameter, qualified ``equation:term`` so the two equations never collide.
+
+        ``VARResults.stata_param_names`` repeats ``L1.y1`` for both equations, and Stata's own constraint syntax
+        is ``[y1]L1.y1``. Handing the repeated names to the resolver would pin the WRONG equation without any
+        error, which is why the qualified form exists.
+        """
+
+        terms: list[str] = []
+        if self._trend.startswith("c"):
+            terms.append("_cons")
+        for lag in range(1, self._lags + 1):
+            for name in self._names:
+                terms.append(f"L{lag}.{name}")
+        while len(terms) < self._lags * len(self._names) + (1 if self._trend.startswith("c") else 0):
+            terms.append(f"trend{len(terms)}")
+        # Row-major, matching statsmodels and `_restricted_var_arrays`.
+        return [f"{equation}:{term}" for term in terms for equation in self._names]
+
+    def _design_arrays(self) -> tuple[np.ndarray, np.ndarray]:
+        """``(design, response)`` for the estimation sample, in statsmodels' row-major layout."""
+
+        frame = self._named_data()
+        lags = int(self._lags)
+        values = np.asarray(frame, dtype=float)
+        response = values[lags:]
+        columns = [values[lags - lag : values.shape[0] - lag] for lag in range(1, lags + 1)]
+        if self._trend.startswith("c"):
+            columns = [np.ones((response.shape[0], 1))] + columns
+        design = np.column_stack(columns)
+        return design, response
+
+
+def _restricted_var_arrays(
+    design: np.ndarray,
+    response: np.ndarray,
+    constraint: np.ndarray,
+    rhs: np.ndarray,
+) -> "tuple[np.ndarray, np.ndarray]":
+    """Restricted least squares for a VAR, solved ONE EQUATION AT A TIME.
+
+    MEASURED on StataNow 19.5 (600 points, bivariate VAR(1)), with ``constraint 1 [y1]L1.y1 = 0.5``::
+
+        var y1 y2, lags(1)                  b 0.467039 0.145062 -0.054792 0.070468
+        var y1 y2, lags(1) constraints(1)   b 0.500000 0.141923 -0.051352 0.070060
+
+    Reproducing that needs nothing beyond equality-constrained OLS per equation: substituting the pinned
+    coefficient out and refitting the rest returns ``[-0.051352, 0.500000, 0.141923]``, the same three values as
+    Stata's row (the order differs because this package's design matrix puts the constant first).
+
+    THE EQUATIONS ARE INDEPENDENT. A constraint in one leaves the others bit-identical -- Stata behaves that way,
+    and a system-wide stacked fit would couple them. Verified on the same fixture to 1e-12.
+
+    ``constraint``/``rhs`` address the STACKED parameter vector in this package's ``(k, neqs)`` row-major
+    layout: position ``row * neqs + equation``. Only single-coefficient rows are supported here; a linear
+    combination raises, because pinning a combination needs the full null-space route and no fixture has yet
+    established Stata's behaviour for one on a VAR.
+
+    Returns ``(params, sigma)``: ``params`` is ``(k, neqs)`` and ``sigma`` the residual covariance normalised by
+    ``T``, matching Stata's ``e(Sigma)``.
+    """
+
+    k, neqs = design.shape[1], response.shape[1]
+    constraint = np.atleast_2d(np.asarray(constraint, dtype=float))
+    rhs = np.asarray(rhs, dtype=float).reshape(-1)
+    if constraint.shape[0] != rhs.size:
+        raise ConsistencyError(
+            f"var: {constraint.shape[0]} constraint row(s) but {rhs.size} right-hand side value(s)"
+        )
+    pinned_by_equation: list[dict[int, float]] = [{} for _ in range(neqs)]
+    for row in range(constraint.shape[0]):
+        support = np.flatnonzero(np.abs(constraint[row]) > 0.0)
+        if support.size == 0:
+            continue
+        if support.size > 1:
+            raise UnsupportedError(
+                "var: constraints() on a VAR currently supports single-coefficient restrictions only "
+                "(e.g. '[y1]L1.y1 = 0.5'); a linear combination needs the full null-space route"
+            )
+        position = int(support[0])
+        equation = position % neqs
+        term = position // neqs
+        pinned_by_equation[equation][term] = float(rhs[row] / constraint[row, position])
+
+    params = np.zeros((k, neqs), dtype=float)
+    for equation in range(neqs):
+        target = response[:, equation]
+        pinned = pinned_by_equation[equation]
+        if not pinned:
+            beta, *_ = np.linalg.lstsq(design, target, rcond=None)
+            params[:, equation] = beta
+            continue
+        indices = sorted(pinned)
+        fixed = np.array([pinned[index] for index in indices], dtype=float)
+        residual = target - design[:, indices] @ fixed
+        free = np.array([j for j in range(k) if j not in pinned], dtype=int)
+        beta = np.zeros(k, dtype=float)
+        beta[indices] = fixed
+        if free.size:
+            beta[free] = np.linalg.lstsq(design[:, free], residual, rcond=None)[0]
+        params[:, equation] = beta
+
+    residual_matrix = response - design @ params
+    sigma = residual_matrix.T @ residual_matrix / float(response.shape[0])
+    return params, sigma
+
+
+
+class _RestrictedVarResult:
+    """A statsmodels VAR result with ``params``/``cov_params``/``sigma_u`` replaced by restricted values.
+
+    Forwarding everything else is deliberate: ``VARResults`` reaches into ``_result`` for fourteen other
+    attributes (``irf``, ``fevd``, ``forecast``, ``test_causality``, ``llf``, ...), and a rebuilt object would
+    drop them. Only the three restricted quantities are overridden, plus ``llf`` which follows from the
+    restricted residuals.
+    """
+
+    __slots__ = ("_inner", "params", "_cov", "sigma_u", "llf")
+
+    def __init__(
+        self,
+        inner: Any,
+        params: np.ndarray,
+        sigma: np.ndarray,
+        design: np.ndarray,
+        response: np.ndarray,
+    ) -> None:
+        self._inner = inner
+        self.params = np.asarray(params, dtype=float)
+        self.sigma_u = np.asarray(sigma, dtype=float)
+        # The design matrix is passed in rather than read off statsmodels: its VAR result exposes no `_Z`, and
+        # guessing at private attribute names is how the first version of this proxy broke.
+        outer = np.linalg.pinv(np.asarray(design, dtype=float).T @ np.asarray(design, dtype=float))
+        self._cov = np.kron(outer, np.asarray(sigma, dtype=float))
+        residual = np.asarray(response, dtype=float) - np.asarray(design, dtype=float) @ self.params
+        total = float(residual.shape[0])
+        neqs = float(residual.shape[1])
+        # Gaussian log-likelihood from the restricted residuals, on Stata's T normalisation for Sigma.
+        sign, logdet = np.linalg.slogdet(np.asarray(sigma, dtype=float))
+        self.llf = float(
+            -0.5 * total * neqs * (np.log(2.0 * np.pi) + 1.0) - 0.5 * total * logdet
+        )
+
+    def cov_params(self) -> np.ndarray:
+        return np.asarray(self._cov, dtype=float)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 @dataclass

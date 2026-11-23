@@ -3599,6 +3599,85 @@ Stata **不是**简单地在平衡设计上对导数取平均。当前实现对
 
 所以**点估计正确**（用宽参数化），而**方差建立在窄参数化上**——两者不一致。
 
+### 第 101 轮：读了 Stata 的 GMM 源码，试了四种组合，当前实现仍最接近
+
+**已读到的 Stata 源码**（`_teffects_gmm_aipw.ado`，1501 行，**可读**）：
+
+- 第 472–478 行，PO 均值矩条件：
+  ```
+  resj = cond(t, ipw*(y - muj), 0) + muj - pop[j]
+  if (stat=="ate" & j!=jcntl)  resj = resj - pop[jcntl]
+  ```
+  即 `psi = t(y-m1)/p + m1 - mu1`，与本包 `augmented1 - mean1` **同构**。
+
+- 第 625–628 行，条件均值矩（logit）：
+  ```
+  resj = cond(t, y - muj, 0)          // logit 不带权重
+  // probit 才乘 normalden(xb)/(mu(1-mu))
+  ```
+
+- 参数向量结构（第 22–25 行）：
+  ```
+  at = (pop, cmp, psp)
+  kpar = klev*(1 + k_ov + k_ohv) + k_ps*(klev-1) + k_pshv
+  ```
+
+**四种组合的实测**（目标 0.0253434151）：
+
+| 组合 | `se` | 差距 |
+|---|---|---|
+| **当前（窄矩条件 + 丢弃结果模型梯度）** | **0.0253011975** | **−0.17%** |
+| 宽 + `J = −x'x` | 0.0248849613 | −1.81% |
+| 宽 + `J = −E[x·mu(1−mu)·x']` | 0.0250234276 | −1.26% |
+| 混合（倾向用 D、结果用 X） | 0.0248779511 | −1.84% |
+
+**当前实现是最接近的**，三个"更完整"的变体全都更差。
+
+### 下一轮的判断依据
+
+`error.md` #246 的判据在这里再次适用：**放宽反而更差 = 缺的是结构，不是成分。**
+
+Stata 的做法与本包有**本质差异**：Stata 用 `gmm` 命令做**联合 GMM 估计**，
+权重矩阵由 gmm 自己选择（初始 `W=I`，然后一步/两步更新），
+而本包是**手写的解析影响函数**。这与 GMM 的 `A⁻¹Σg` 虽然形式相同，
+但 **`A` 的定义**（Jacobian vs 增广矩的导数）可能不同。
+
+**下一轮候选**：
+
+**A. （第 101 轮已答）Stata 用 `onestep` 一步 GMM，且 `hasderivatives`**
+
+`_teffects_ipwra_gmm.ado:188-204` 的 `gmm` 调用：
+
+```
+gmm _teffects_gmm_aipw if `touse' `wts',
+    equations(`meqs' `deqs' `dheq' `teqs' `psheq')
+    instruments(`meqs':)                       <- PO 均值：无额外工具变量
+    instruments(`deqs': `fvodrevar', noconstant)   <- 结果模型：**不含截距**
+    instruments(`teqs': `fvotrevar', noconstant)   <- 倾向得分：**不含截距**
+    onestep                                    <- 一步 GMM
+    hasderivatives                             <- 导数由程序提供，非数值差分
+    nparameters(`kpar')
+```
+
+**两个要点**：
+
+1. **`onestep`**：一步 GMM，权重矩阵 `W = I`，影响函数为 `−A⁻¹Σg_i`（`A = ∂ḡ/∂θ`）。
+   这与本包形式相同，所以"权重矩阵选择"不是差异来源。
+2. **结果模型与倾向得分的 instruments 都 `noconstant`**：这两块的矩条件确实**不含截距**，
+   与 `deqs d1` / `teqs t1` 的构造一致。
+
+**这解释了为什么本包的窄参数化反而更接近**：结果模型矩条件不含截距是正确的。
+真正的差异在别处 —— 可能是 `hasderivatives` 提供的解析导数与本包手写的 `grad` 不同。
+
+**B. 读 `PODerivatives`（`_teffects_gmm_aipw.ado:677+`）**
+这是 `hasderivatives` 的实现，给出矩条件对参数的**解析导数**。
+本包的 `grad1/grad0` 是解析手写的，若与它有出入就是根因。
+**这是最具体的下一轮入口。**
+
+**B. 放弃精确复现，把差距钉在测试里并标注为已知偏差**
+`omodel` 的点估计已精确（三种结果模型全部逐位），`se` 差 0.17%/0.28%。
+统计上 0.17% 在多数应用中可以接受。
+
 ### 第 100 轮试过的三种组合（全部不精确）
 
 | 组合 | `se` | 与 Stata 差 |

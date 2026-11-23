@@ -129,7 +129,13 @@ class SzroeterTable:
                 row.pvalue if row.adjusted_pvalue is None else row.adjusted_pvalue
             )
             lines.append(
+                # THE ADJUSTED p-VALUE CARRIES A STAR, AND ONLY THE ADJUSTED ONE. MEASURED on StataNow 19.5:
+                # `estat szroeter, rhs mtest(bonferroni)` prints "0.5462*" while `mtest(noadjust)` prints "0.2731"
+                # with NO star -- so the mark tracks the METHOD, not merely the presence of an adjusted value
+                # (`estat szroeter, rhs mtest(bonferroni)`): "x1 | 1.20 1 0.5462*" -- the star marks a p-value with a
+                # multiple-testing correction applied, so a reader can tell it from the raw one.
                 f"  {row.variable:<14}{row.statistic:>11.4f}{1.0:>6.0f}{p_value:>10.4f}"
+                f"{'*' if self.method != 'noadjust' else ''}"
             )
         lines.append("  " + "-" * (len(header) - 2))
         return "\n".join(lines)
@@ -315,6 +321,17 @@ def estat_szroeter(
         statistic, pvalue = _szroeter_statistic(values, residuals)
         rows.append(SzroeterResults(variable=variable, statistic=statistic, pvalue=pvalue))
 
+    if mtest is not None and not isinstance(mtest, str):
+        # STATA'S `mtest` TAKES A CORRECTION NAME, NOT A SWITCH. MEASURED on StataNow 19.5:
+        # `estat szroeter, rhs mtest(bonferroni)` works and marks the adjusted p-values with a star; a bare
+        # `estat szroeter, rhs mtest` fails with "option mtest incorrectly specified" (r(198)).
+        # Passing `True` used to reach `.lower()` and raise `AttributeError: 'bool' object has no attribute
+        # 'lower'`, which says nothing about the real problem.
+        raise ValueError(
+            "estat szroeter: mtest takes a correction name, not a flag -- one of "
+            "'noadjust', 'bonferroni', 'holm' or 'sidak' (Stata: mtest(bonferroni)). "
+            f"Got {mtest!r}."
+        )
     method = (mtest or "noadjust").lower()
     adjusted = _apply_adjustment([row.pvalue for row in rows], method)
     for row, value in zip(rows, adjusted):

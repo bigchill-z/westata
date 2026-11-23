@@ -18371,3 +18371,77 @@ else:
    **来自去掉常数后 R² 在结构上相等**。**判据：本该不同的量若完全相等，先查是否丢了区分它们的项。**
 3. **修好主路径后，边界情形会立刻暴露。** 常数行在修正后变成 `4.5e15`——
    **它不是新引入的问题，而是原先被错误分支掩盖的奇异情形**。
+
+### 13.247 `estat szroeter, mtest(...)`：值是**校正名**，星号只标已校正的 p 值
+
+§9.5 第 1041 行把 `estat szroeter` 记为"完全覆盖"。核实发现**两处问题**。
+
+#### 13.247.1 实测（StataNow 19.5，300 行，`estat szroeter, rhs mtest(...)`）
+
+```
+mtest(noadjust)      x1 | 1.20  1  0.2731        x2 | 1.71  1  0.1911
+mtest(bonferroni)    x1 | 1.20  1  0.5462*       x2 | 1.71  1  0.3823*
+```
+
+#### 13.247.2 问题一：`mtest=True` 抛**类型错误**
+
+```
+AttributeError: 'bool' object has no attribute 'lower'
+```
+
+**既没提参数名，也没说合法取值。** 而 Stata 中 **`mtest` 接受的是校正名**：
+裸 `estat szroeter, rhs mtest` 在 Stata 中报 `option mtest incorrectly specified` (r(198))——
+**布尔值不是任何东西的简写**。
+
+已改为 `ValueError` 并列出合法取值（`noadjust`/`bonferroni`/`holm`/`sidak`）。
+
+#### 13.247.3 问题二：校正后的 p 值**没有星号**
+
+Stata 用 `*` 标记**经过多重比较校正**的 p 值，本包不标。
+
+**关键细节：星号跟随 `method`，不是"存在校正值就标"。**
+`noadjust` 内部也有 `adjusted_pvalue` 槽位，**在那里标星会声称一个并未执行的校正**。
+
+首版按 `adjusted_pvalue is not None` 判断，导致 `noadjust` 也带星（`0.2731*`）；已改为按 `self.method != "noadjust"`。
+
+#### 13.247.4 修正后
+
+```
+noadjust    x1  1.2012  1  0.2731      x2  1.7088  1  0.1911
+bonferroni  x1  1.2012  1  0.5462*     x2  1.7088  1  0.3823*
+```
+
+**统计量不变**（1.20 / 1.71），只有 p 值移动——这正是多重比较校正的作用。
+
+#### 13.247.5 顺带核实：`estat hettest` 的 `fstat` **已完整实现**
+
+通过 `method="fstat"` 可达，四种形式全部与 Stata 逐位一致：
+
+| 形式 | 统计量 | p |
+|---|---|---|
+| 默认 | `chi2(1) = 1.25` | .2633 |
+| `method="fstat"` | **`F(1, 298) = 1.30`** | **.2549** |
+| `method="iid"` | `chi2(1) = 1.30` | .2534 |
+| `rhs=True` | `chi2(2) = 5.17` | .0755 |
+
+**Stata 的 `iid fstat` 组合本身打印异常**（`F(.2533916, )`），本包的互斥 `method` 枚举是更清晰的设计。
+
+#### 13.247.6 测试
+
+`tests/test_estat_szroeter_mtest.py`（**8 项**）：
+**统计量与 p 值两种方法都与 Stata 一致**、
+**校正后带星号**（本次修复）、**未校正不带星号**（含"内部槽位存在但不标"这一点）、
+**布尔 `mtest` 被拒绝且信息有用**、**错误里列出合法名**、
+**校正不改统计量**、**Bonferroni p 值更大且等于 2 倍**、**表格含两个变量**。
+
+回归：`szroeter`/`hettest`/`estat` 系 → **1003 passed**；`check_naming.py` → 0 finding。
+
+#### 13.247.7 三条教训
+
+1. **`AttributeError: 'bool' object has no attribute 'lower'` 说明"布尔被当字符串用"。**
+   参照实现的选项若接受**枚举名**，传布尔就是无效输入，**应当报出合法取值**。
+   **判据：参数声明为 `str | None`，运行时报 `AttributeError`，就是缺少类型校验。**
+2. **标记"已校正"要看方法，不能看槽位是否存在。** `noadjust` 内部同样有 `adjusted_pvalue`，
+   **按"非空即标"会声称一个没做的校正**。**与 §13.243 的"值对标签错"同源：标记必须与行为同源。**
+3. **核实"完全覆盖"能顺带确认别的项。** 本轮顺手验证了 `estat hettest` 的四种形式全部正确，
+   **这本身是有价值的信息**——它把"未核实"变成"已核实"。

@@ -792,8 +792,8 @@
 | `ate`/`atet` | `NearestNeighbourMatching(estimand=)` | ⚠️ | nnmatch.py:152-164 | 函数形式无 estimand；`atet` 为 `ate` 别名需核对 |
 | `nneighbor(#)` | `nneighbor=` | ✅ | nnmatch.py:91,200-202 | |
 | `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
-| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 近似） | ❌ | nnmatch.py:80；options.md T5 | |
-| `level(#)` | `fit(level=)` | ✅ | treatreg_effects.py `_summarise_from_standard_error` | **修复了「接受但无效」**：90%/95%/99% 区间宽度均逐位；见 §13.134 |
+| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | psmatch.py `se = nan` | **真缺口**：Stata ATET se 0.129067、iid 0.13289731、`nn(2)` 即默认；输出点估计逐位吻合（见 §13.155）|
+| `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `ci_lower` | 参数存在、区间字段存在，但 SE 为 NaN 导致区间恒为 NaN；见 §13.155 |
 | `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
@@ -11691,3 +11691,65 @@ ConsistencyError: freq_weights must be the NAME of a column, not a Series
    但 `e(N)` 不同（fw = 604，其余 = 300）。**将来核对权重时，用 `e(N)` 比用系数更敏感。**
 3. **整数权重会让四种权重退化到同一个最优。** 想区分它们必须用**非整数权重**
    或看 `e(N)`/`se`，否则"四种都对"这个结论本身是弱的。
+
+
+### 13.155 `teffects psmatch`：点估计精确，方差是**一个**缺口阻塞**三个**选项
+
+§8.3 把 `vce(robust)`/`vce(iid)`/`level(#)` 记为三条独立缺口。本轮定位后确认：
+**它们共用同一个根因——Abadie–Imbens 影响函数尚未实现。**
+
+#### 13.155.1 点估计：逐位精确
+
+| 估计量 | 本包 | Stata |
+|---|---|---|
+| ATET | **2.06333383** | 2.06333383 |
+| ATE | **2.01267234** | 2.01267234 |
+
+#### 13.155.2 方差：NaN，而 Stata 有值
+
+| 命令 | Stata `se` |
+|---|---|
+| 默认（`atet`） | **0.129067** |
+| `vce(iid)` | **0.13289731** |
+| `vce(robust, nn(2))` | **0.129067**（与默认相同）|
+
+本包 `se` 硬编码为 `nan`（`psmatch.py:96`）。
+
+**`nn(2)` 与默认一致**，印证 `teffects_psmatch.sthlp:210-211`
+"By default, teffects psmatch uses two matches in estimating the robust standard errors"。
+
+#### 13.155.3 `level(#)` 是"存在但不可用"
+
+`PsmatchResults` 有 `ci_lower`/`ci_upper`，`fit(level=)` 也被接受。但区间由标准误构造，
+**SE 为 NaN → 任何 level 下区间都是 NaN，且不报错**。
+
+所以审计表那行 "`level(#)`：缺失" **既错又对**：
+参数存在（"缺失"是错的），但无法起作用（"缺失"在效果上是对的）。
+**准确描述是"被方差阻塞"。**
+
+#### 13.155.4 为什么不能"先做简单的 iid 版"
+
+模块文档已记录过此前实测：把每处理个体效应除以 `n_t` 得 811.5662，而 robust 是 714.7758，
+比值既不是 `n/n_t` 也不是 `(n-1)/(n_t-1)`——**iid 方差同样带有一阶倾向得分修正**。
+两条路都需要同一个完整影响函数，**没有可先落地的部分实现**。
+
+#### 13.155.5 本轮交付
+
+本轮**没有改动 `psmatch.py`**，而是：
+
+1. 用 8 项测试**钉住当前行为**（含 `se` 为 NaN 的断言——**故意如此**，
+   将来实现影响函数时它会失败并提醒更新文档）；
+2. 把三条缺口合并为一个根因记录。
+
+`tests/test_psmatch_variance_gap.py`（**8 项**）：ATET 与 Stata、**ATE 与 Stata**、
+**SE 为 NaN**（并断言 Stata 的值有限）、**区间为 NaN**、`level` 被接受、
+**点估计不随 level 变化**、**`tmodel` 仍固定 logit**。
+
+#### 13.155.6 三条教训
+
+1. **多条缺口可能共用一个根因。** 审计表按"选项"分行，但 `vce`/`level`/区间三者
+   都依赖方差。**合并后工作量评估完全不同**——不是三个小任务，而是一个大任务。
+2. **"参数存在但不可用"是最难记准的状态。** `level` 既不是 `✅` 也不是 `❌`。
+   正确记法是 `⚠️` 并写明阻塞原因。
+3. **点估计精确、方差缺失时，必须显式断言 NaN。** 否则将来有人看到"能跑"就以为已实现。
+   **把"未完成"写成会因修复而失败的测试**（第 327 条的重申）。

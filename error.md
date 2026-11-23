@@ -6556,3 +6556,68 @@ for t in range(1, n):
 
 这与第 316 条（两种模式同步偏离 = fixture 错）是同一族，但更直接：
 **错误信息本身就在告诉你问题在输入侧。**
+
+## 357. 拒绝消息要限定作用域
+
+**现象**：`xtunitroot` 的 `trend`，`PanelUnitroot` 拒绝时说的是
+
+```
+xtunitroot: trend is not implemented; the deterministic component changes both the
+Dickey-Fuller regression and the tabulated moments
+```
+
+读起来是**整包都没有**这个能力。
+
+**实际上** `levin_lin_chu(data, ..., trend=True)` **完整实现了它**，
+四种确定性设定给出四个不同统计量（−6.9159 / −6.1815 / −7.4681 / −15.8217）。
+
+**教训**："X is not implemented" 与 "X is not available through <entry point>"
+对调用方的影响完全不同：
+
+| 措辞 | 调用方的反应 |
+|---|---|
+| "not implemented" | 放弃，去找别的库 |
+| "not available through Y, use Z" | **换个入口** |
+
+判据：**只要能力在包的别处存在，拒绝消息就必须给出那个入口。**
+这不是措辞美化——它决定调用方能不能完成任务。
+
+---
+
+## 358. 「类不支持」不等于「包不支持」
+
+**现象**：审计表把 `trend` 记成 "`✅`/`❌`，类与函数不一致"，
+这个记录是**准确的**，但很容易被读成"这个功能半成品"。
+
+实测后确认：
+- `PanelUnitroot` **确实不支持**（`_llc` 用 `np.ones(...)` 硬编码常数项，加趋势要重写）；
+- `levin_lin_chu` **完整支持**（含 model 1/2/3 三套调整表）。
+
+**教训**：判断"缺口"时要**按能力查，不是按类查**。
+同一个包可以为同一能力提供两个入口，其中一个受限。
+
+做法：`grep` 能力关键词（这里是 `trend`），看它在**哪些函数签名**里出现过——
+出现过且可用，就不是缺口。
+
+---
+
+## 359. 硬编码常数项会让趋势支持变成重写
+
+**现象**：为什么 `PanelUnitroot` 不能简单地转发 `trend`？
+
+因为它的设计矩阵是：
+
+```python
+lag_block = np.column_stack([...lags...] + [np.ones(target.size)])
+```
+
+**常数项直接写死在列里。** 要加趋势，需要同时改：
+- 设计矩阵构造（加一列 `t`）；
+- 自由度计数；
+- 调整表选择（model 2 → model 3）；
+- 可能的残差方差计算。
+
+**教训**：一个"看起来只是少一个参数"的选项，如果它影响的量**写死在多处**，
+那它就是一个重写任务。**评估前先看设计矩阵是怎么构造的。**
+
+判据：`grep np.ones` / `np.column_stack` 在目标函数里的出现位置。

@@ -579,8 +579,8 @@
 
 | Stata 选项 (llc/ips) | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `trend` | `trend=True`（辅助函数支持，类抛 UnsupportedError） | ✅/❌ | xtunitroot_llc.py:186,220；panel_iv.py:2153-2157 | 类与函数不一致 |
-| `noconstant` | `noconstant=`（类抛错）/ `constant=False`（函数支持） | ⚠️/✅ | xtunitroot_llc.py:187,220 | |
+| `trend` | `PanelUnitroot` 拒绝；**`levin_lin_chu(trend=True)` ✅** | ⚠️ | panel_iv.py `_llc` 硬编码常数 | **拒绝消息现已指向可用函数**；四种设定 tds -6.915940/-6.181466/-7.468064/-15.821726 互不相同；见 §13.161 |
+| `demean` | `PanelUnitroot` 拒绝；**`levin_lin_chu(demean=True)` ✅** | ⚠️ | 同上 | 同上；另 `noconstant` 走 `levin_lin_chu(constant=False)`；见 §13.161 |
 | `demean` | `demean=`（类抛错/函数支持） | ❌/✅ | panel_iv.py:2163-2167 | |
 | `lags(#)`（整数） | `lags=` | ✅ | xtunitroot_llc.py:189,225 | |
 | `lags(aic/bic/hqic #)` | 无（有意排除） | ⛔ | panel_iv.py:2115-2117 | |
@@ -12087,3 +12087,76 @@ for t in range(1, n):
    导致本包报"序列含缺失值"——那是**正确**行为。**先检查 fixture，再怀疑实现。**
 3. **自证式测试要删。** "手动抛一个异常再捕获它"不验证任何实现路径。
    若真实路径不可达，正确答案是**没有这条测试**，而不是造一个假的。
+
+
+### 13.161 `xtunitroot`：能力在独立函数里，拒绝消息却让人以为整包没有
+
+§6.11 记 `trend`/`demean` 为 "`✅`/`❌`，类与函数不一致"。本轮核实：
+**描述是准确的，但它是一处"能力存在、入口不支持、消息误导"的组合**。
+
+#### 13.161.1 独立函数确实实现了三种确定性设定
+
+`levin_lin_chu(data, variable=, entity=, time=, trend=, constant=, demean=)` 在 20×25 面板上：
+
+| 设定 | `tds` |
+|---|---|
+| 默认 | −6.915940 |
+| `trend=True` | **−6.181466** |
+| `constant=False` | **−7.468064** |
+| `trend=True, constant=False` | **−15.821726** |
+
+**四种设定给出四个不同统计量**——确定性分量真的进入了估计器。
+依据：`xtunitroot_llc.py:55-88` 有 **model 1/2/3 三套调整表**（无常数/常数/常数+趋势），
+文档字符串明确写着"`constant` 和 `trend` 选择确定性规格，对应 Stata 的 `noconstant` 与 `trend`"。
+
+#### 13.161.2 类为什么不支持
+
+`PanelUnitroot._llc` 与 `._adf_t` 用 `np.ones(...)` 构造回归元——**常数项硬编码在 Dickey-Fuller 设计里**。
+加趋势不是"传一个参数"，而是**重写那条路径**。
+
+所以**拒绝本身是对的**，错的是消息。
+
+#### 13.161.3 修复：拒绝消息指向可用路径
+
+修复前：
+
+```
+xtunitroot: trend is not implemented; the deterministic component changes both the
+Dickey-Fuller regression and the tabulated moments
+```
+
+这句话暗示**整包都没有**这个能力，而实际上 `levin_lin_chu` 有。
+调用方读到它只会放弃。
+
+修复后：
+
+```
+xtunitroot: trend is not available through PanelUnitroot, whose internals hard-code a
+constant term. The standalone levin_lin_chu() DOES implement it (trend=True, which
+selects model 3); use levin_lin_chu(data, variable=..., entity=..., time=..., trend=True)
+instead.
+```
+
+三条消息（`trend`/`noconstant`/`demean`）都改为**限定作用域 + 给出替代调用**。
+
+#### 13.161.4 测试
+
+`tests/test_xtunitroot_entry_points.py`（**11 项**）：
+类拒绝时**消息含 `levin_lin_chu` 与对应选项名**、
+**独立函数接受四种设定**、**四种设定四个不同统计量**、
+`demean` 可用、类的默认路径仍可运行、
+**消息不再说 "not implemented"**（改为 "not available through PanelUnitroot"）。
+
+其中一条测试最初写错：我把 `{"constant": False}` 传给了**类**，
+而类接受的是 Stata 拼写 `noconstant=`。测试注释里写明了这个区别。
+
+回归：`unitroot`/`xtunitroot` → **53 passed**；`check_naming.py` → 0 finding。
+
+#### 13.161.5 三条教训
+
+1. **拒绝消息要限定作用域。** "X is not implemented" 与 "X is not available through <entry point>"
+   差别巨大：前者让调用方放弃，后者让调用方换个入口。**只要能力在别处存在，就必须说清楚。**
+2. **"类不支持"不等于"包不支持"。** 同一个能力可以只在某个入口实现。判断缺口时
+   **要按能力查，不是按类查**。
+3. **硬编码常数项会让趋势支持变成重写。** `np.ones(...)` 写死在设计矩阵里，
+   加 `trend` 就没有增量路径可走。**参数化之前先看设计矩阵是怎么构造的。**

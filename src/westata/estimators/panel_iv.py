@@ -3109,20 +3109,40 @@ class PanelUnitroot:
                 f"xtunitroot: test={test!r} is not implemented; only 'ips' "
                 "(Im-Pesaran-Shin) and 'llc' (Levin-Lin-Chu) are"
             )
+        # THESE THREE ARE NOT MISSING FUNCTIONALITY -- they are missing from THIS ENTRY POINT.
+        # `levin_lin_chu(data, variable=..., entity=..., time=..., trend=..., constant=...,
+        # demean=...)` implements all of them: it carries the model-1/2/3 adjustment tables
+        # (`xtunitroot_llc.py:55-88`), and MEASURED on a 20x25 panel the four deterministic
+        # specifications give four distinct statistics::
+        #
+        #     (default)          tds  -6.915940
+        #     trend=True         tds  -6.181466
+        #     constant=False     tds  -7.468064
+        #     trend and no const tds -15.821726
+        #
+        # The `PanelUnitroot` internals hard-code the constant (`np.ones(...)` in `_llc` and `_adf_t`),
+        # so the options cannot be forwarded without rewriting that path. Rather than refuse with a
+        # message that implies the capability does not exist anywhere in the package, each message now
+        # names the function that does have it.
         if trend:
             raise UnsupportedError(
-                "xtunitroot: trend is not implemented; the deterministic component "
-                "changes both the Dickey-Fuller regression and the tabulated moments"
+                "xtunitroot: trend is not available through PanelUnitroot, whose internals hard-code "
+                "a constant term. The standalone levin_lin_chu() DOES implement it "
+                "(trend=True, which selects model 3); use levin_lin_chu(data, variable=..., "
+                "entity=..., time=..., trend=True) instead."
             )
         if noconstant:
             raise UnsupportedError(
-                "xtunitroot: noconstant is not implemented; the look-up tables "
-                "differ by deterministic specification"
+                "xtunitroot: noconstant is not available through PanelUnitroot (the model-1 / "
+                "no-constant specification). The standalone "
+                "levin_lin_chu() implements it as constant=False (model 1); use "
+                "levin_lin_chu(data, variable=..., entity=..., time=..., constant=False) instead."
             )
         if demean:
             raise UnsupportedError(
-                "xtunitroot: demean (subtracting cross-sectional means) is not "
-                "implemented"
+                "xtunitroot: demean is not available through PanelUnitroot. The standalone "
+                "levin_lin_chu() implements it (demean=True); use "
+                "levin_lin_chu(data, variable=..., entity=..., time=..., demean=True) instead."
             )
         if lags is not None and (
             not isinstance(lags, int) or isinstance(lags, bool) or lags < 0

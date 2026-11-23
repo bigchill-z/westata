@@ -2225,12 +2225,23 @@ class Frontier:
                     f"frontier: cov_kwds['groups'] has {_groups.size} entries but the model has "
                     f"{np.asarray(self._y).reshape(-1).size} observations"
                 )
-        if self._distribution not in ("halfnormal", "exponential"):
+        # `frontier.sthlp:147-153` spells the three options hnormal / exponential / tnormal, while this
+        # package's canonical names are halfnormal / exponential / truncatednormal. MEASURED on StataNow 19.5
+        # (400 rows): `distribution(hnormal)` and the default `frontier` return the SAME e(b) to every digit, so
+        # accepting the Stata spelling is an alias, not a new model.
+        _distribution_key = {
+            "halfnormal": "halfnormal",
+            "hnormal": "halfnormal",
+            "exponential": "exponential",
+        }.get(str(self._distribution).strip().lower(), str(self._distribution).strip().lower())
+        if _distribution_key not in ("halfnormal", "exponential"):
             raise UnsupportedError(
                 f"frontier: distribution={self._distribution!r} is not implemented; "
-                "supported values are 'halfnormal' and 'exponential'"
+                "supported values are 'halfnormal' (Stata's 'hnormal') and 'exponential'. "
+                "Stata's third option, 'tnormal', is a different model: it adds a location "
+                "parameter for the inefficiency distribution."
             )
-        exponential = self._distribution == "exponential"
+        exponential = _distribution_key == "exponential"
 
         # PWEIGHT: weighted maximum likelihood, with the VCE forced to robust -- Stata's convention
         # for sampling weights, and MEASURED here: `frontier y x, [pw=w] vce(robust)` returns the
@@ -2652,12 +2663,17 @@ def _normalize_distribution(distribution: Any) -> str:
     """Validate the frontier's inefficiency distribution."""
 
     normalized = str(distribution).strip().lower().replace("-", "").replace("_", "")
-    if normalized == "halfnormal":
+    # STATA'S SPELLINGS: `frontier.sthlp:147-153` writes hnormal / exponential / tnormal, while this package's
+    # canonical names are halfnormal / exponential / truncatednormal. MEASURED on StataNow 19.5 (400 rows):
+    # `frontier y x1 x2, distribution(hnormal)` and the default `frontier y x1 x2` return the SAME e(b) to every
+    # digit -- 0.52181577, 0.29908662, 1.05464565, -2.56882151, -1.07624334 -- so this is an alias, not a model.
+    if normalized in ("halfnormal", "hnormal"):
         return "halfnormal"
     if normalized == "exponential":
         return "exponential"
     raise UnsupportedError(
         f"frontier: distribution={distribution!r} is not implemented; supported values "
-        "are 'halfnormal' and 'exponential'. The truncated-normal variants need their own "
-        "likelihood, not a flag."
+        "are 'halfnormal' (Stata's 'hnormal') and 'exponential'. Stata's third option, "
+        "'tnormal', is a different model: it adds a location parameter for the inefficiency "
+        "distribution, so it needs its own likelihood rather than a flag."
     )

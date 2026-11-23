@@ -357,9 +357,9 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `distribution(hnormal)` | `distribution="halfnormal"`（默认） | ✅ | nonlinear.py:1344,1640-1649 | |
+| `distribution(hnormal)` | `distribution="halfnormal"` 或 **`"hnormal"`**（默认） | ✅ | nonlinear.py `_normalize_distribution` | **已接受 Stata 拼写**：两者逐位相同（`rtol=0, atol=0`）；位置参数顺序与 Stata 不同，需按名对照；见 §13.178 |
 | `distribution(exponential)` | `distribution="exponential"` | ✅ | 同上 | |
-| `distribution(tnormal)`+`ufrom/cm` | 无 | ⛔ | nonlinear.py:1432-1435 | 抛 `UnsupportedError` |
+| `distribution(tnormal)`+`ufrom/cm` | 无 | ❌ | nonlinear.py `_normalize_distribution` | **真缺口**：六参数对五（多一个 inefficiency 位置参数），目标值已记录在 §13.178 |
 | `uhet()/vhet()` | 无 | ❌ | | |
 | `cost`（成本前沿） | 无 | ❌ | 见 §13.173 | **真缺口**：`cost=True` 就是残差取反，似然只需一行，但**半正态每一个梯度都要重推**（四次推导均出错）；**指数族已正确**可作为范本 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
@@ -13431,3 +13431,79 @@ b_mserd = x_sd * b_bw_d
    **阈值应当基于"正确计算的量"，而不是为了通过而调低。**
 3. **编译库是硬边界，要记录而不是绕过。** `rdrobust_bw` 与 `_abs_hat_correct` 同类：
    **记录调用处与参数语义，等待源码或换实现路径**，不要凭结果反推公式。
+
+### 13.178 `frontier ..., distribution(hnormal)`：Stata 的拼写，本包原本拒绝
+
+§5.14 记 `distribution()` 时只提到本包的 `halfnormal`/`exponential`。本轮发现
+**Stata 的拼写是 `hnormal`**，而本包拒绝了它。
+
+#### 13.178.1 帮助文件里的三个拼写
+
+`frontier.sthlp:147-153`：
+
+> "`distribution(distname)` specifies the ... distribution ... as half-normal (**`hnormal`**),
+> **`exponential`**, or truncated-normal (**`tnormal`**)."
+
+本包的规范名是 `halfnormal`/`exponential`/`truncatednormal`——**三处有两处拼写不同**。
+
+#### 13.178.2 先验证是别名还是另一个模型
+
+StataNow 19.5，400 行：
+
+| 命令 | `b` |
+|---|---|
+| `frontier y x1 x2`（默认） | 0.52181577 0.29908662 1.05464565 −2.56882151 −1.07624334 |
+| **`..., distribution(hnormal)`** | **逐位相同** |
+| **`..., distribution(tnormal)`** | **0.52120699 0.30097348 0.97667798 −0.87003084 1.8803877 −0.37463146** |
+
+**`hnormal` 完全等价**（别名）；**`tnormal` 是六个参数**（多一个 inefficiency 的位置参数）。
+
+#### 13.178.3 实现
+
+`_normalize_distribution` 接受 `hnormal`（并保留已有的连字符/下划线/大小写归一化），
+错误消息改为**列出 Stata 的拼写**并说明 `tnormal` 为何是另一个模型。
+
+本包结果（按名字重排到 Stata 顺序）：
+
+| 参数 | 本包 | Stata |
+|---|---|---|
+| `x1` | 0.521816 | 0.52181577 |
+| `x2` | 0.299087 | 0.29908662 |
+| `_cons` | 1.054646 | 1.05464565 |
+| `/lnsig2v` | −2.568822 | −2.56882151 |
+| `/lnsig2u` | −1.076243 | −1.07624334 |
+
+**五项逐位吻合**（本包参数顺序是 `[x1, x2, lnsig2v, lnsig2u, Intercept]`——常数在**最后**，
+与 Stata 的第三位不同，因此对照必须按名字）。
+
+#### 13.178.4 `tnormal` 保持拒绝，但理由更清楚
+
+修复前：
+
+```
+frontier: distribution='tnormal' is not implemented; supported values are
+'halfnormal' and 'exponential'. The truncated-normal variants need their own likelihood, not a flag.
+```
+
+修复后额外说明：**它多一个位置参数**（六个系数对五个），并列出 Stata 拼写。
+这让调用方能区分"Stata 有这个而我们没有"与"这不是合法选项"。
+
+#### 13.178.5 测试
+
+`tests/test_frontier_distribution_aliases.py`（**11 项**）：默认与 Stata、
+**`hnormal` 与 Stata**、**别名与规范名位全等（`rtol=0, atol=0`）**、
+四种归一化写法、**`tnormal` 被拒且消息说明是不同模型**、
+消息含 `hnormal`（提示调用方可能想写的拼写）、
+**记录 `tnormal` 的目标值且断言它比半正态多一个系数**、未知分布被拒。
+
+回归：`frontier` 系 6 个文件 → **65 passed**；`check_naming.py` → 0 finding。
+
+#### 13.178.6 三条教训
+
+1. **Stata 的拼写与本包的规范名不一致时，拒绝就是缺陷。** `hnormal`/`tnormal`
+   对 `halfnormal`/`truncatednormal`——**照 Stata 文档写的人会被拒。**
+   判据：帮助文件的选项列表要逐个对照本包的接受集合。
+2. **别名要先验证"输出是否相同"，再决定实现。** 本轮先测了 `hnormal` 与默认的 `e(b)`
+   逐位一致，才写成别名；同时测出 `tnormal` 是六参数，据此保持拒绝。
+3. **参数顺序不同则必须按名字对照。** 本包常数在**最后**，Stata 在第三位。
+   按位置对照会得到"三个参数完全不符"的假象（实测最大差 3.62）。

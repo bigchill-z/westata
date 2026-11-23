@@ -795,7 +795,7 @@
 | `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
-| `metric(mahalanobis/ivariance/euclidean/matrix)` | 无（硬编码 mahalanobis） | ❌ | nnmatch.py:14,222 | |
+| `metric(mahalanobis/ivariance/euclidean)` | `metric=` | ✅ | treatreg_effects.py `_distances` | 三种逐位吻合（差 1e-11）；`metric(matrix)` 明确拒绝；见 §13.135 |
 | fweight | 无 | ❌ | | |
 
 ### 8.3 `teffects psmatch` → TreatmentEffectsPsmatch
@@ -10382,3 +10382,65 @@ vce(hc2, dfadjust)    se = 0.0354572145     <- 完全相同
 3. **同名类可能有两套实现。** `treatreg_effects.NearestNeighbourMatching` 与
    `nnmatch.TreatmentEfficesNnmatch` 是两个类，用户走的是前者；
    改错一处不会有任何报错。**先确认 `is` 同一对象再动手。**
+
+
+### 13.135 `teffects nnmatch ..., metric()`：三种度量全部逐位吻合
+
+§8.2 记 `metric(...)` 为 `❌`（硬编码 mahalanobis）。本轮实现。
+
+#### 13.135.1 语义（`teffects_nnmatch.sthlp:106-109`）
+
+| 度量 | 缩放矩阵 |
+|---|---|
+| `mahalanobis`（默认） | 样本协方差逆矩阵 |
+| `ivariance` | 对角样本协方差逆矩阵 |
+| `euclidean` | 单位矩阵 |
+| `matrix matname` | 用户提供 |
+
+#### 13.135.2 目标值（StataNow 19.5，300 行，协变量刻意相关）
+
+| 度量 | ATE | `se` |
+|---|---|---|
+| `mahalanobis` | 2.0044479933 | 0.1353701463 |
+| **`euclidean`** | **2.0251120997** | 0.1357182281 |
+| **`ivariance`** | **2.0092929605** | 0.1408072608 |
+
+三者互不相同，说明度量不是细节。
+
+#### 13.135.3 结果
+
+| 度量 | 本包 | Stata | 差 |
+|---|---|---|---|
+| `mahalanobis` | 2.0044479933 | 同 | 4.0e-11 |
+| `euclidean` | 2.0251120997 | 同 | 1.7e-11 |
+| `ivariance` | 2.0092929605 | 同 | 3.1e-11 |
+
+**三种全部逐位吻合。**
+
+#### 13.135.4 `metric(matrix matname)` 明确拒绝
+
+Stata 接受用户提供的缩放矩阵；本包的接口是数组，没有对应写法。
+抛 `UnsupportedError` 并说明，而不是静默回退到默认。
+
+#### 13.135.5 一个 fixture 设计要点
+
+测试用的两个协变量**刻意相关且方差不等**（`x2 = 2·n + 0.5·x1`）。
+若用独立标准正态，样本协方差近似单位矩阵的倍数，`euclidean` 与 `mahalanobis`
+会选中几乎相同的邻居——那样即使 `metric` 被忽略，测试也会通过。
+
+#### 13.135.6 测试
+
+`tests/test_nnmatch_metric.py`（**7 项**）：三种度量各自与 Stata、
+**三者结果互不相同**（防丢弃）、**默认是 mahalanobis**、
+**`euclidean` 对缩放敏感而 `mahalanobis` 尺度不变**、
+未知度量被拒。
+
+回归：`teffects`/`nnmatch` → **203 passed**；`check_naming.py` → 0 finding。
+
+#### 13.135.7 三条教训
+
+1. **fixture 必须让选项"有事可做"。** 独立标准正态会掩盖 `metric` 的效果；
+   刻意相关才能区分三者。**测一个选项前先问：这组数据能否让它产生差异？**
+2. **尺度不变性是区分度量的好判据。** `mahalanobis` 对协变量线性缩放不变，
+   `euclidean` 不是——这一条不依赖 Stata 值就能区分两者。
+3. **用户提供矩阵的选项要明确拒绝。** 静默回退到默认会让调用方以为用了自己的矩阵。

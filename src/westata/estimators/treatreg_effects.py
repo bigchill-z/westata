@@ -1745,6 +1745,7 @@ class NearestNeighbourMatching:
         *,
         nneighbor: int = 1,
         estimand: str = "ate",
+        metric: str = "mahalanobis",
     ) -> None:
         self._y = _as_vector(y, "outcome", self._command)
         self._treated = _as_vector(treated, "treatment", self._command)
@@ -1762,6 +1763,9 @@ class NearestNeighbourMatching:
             )
         self._nneighbor = count
         self._estimand = _valid_estimand(estimand)
+        # Validated in `_distances`, where the scaling matrix is actually built; kept verbatim here so
+        # the error message can echo what the caller wrote.
+        self._metric = str(metric).strip().lower()
 
     @classmethod
     def from_variables(
@@ -1773,6 +1777,7 @@ class NearestNeighbourMatching:
         covariates: Sequence[str] | None = None,
         nneighbor: int = 1,
         estimand: str = "ate",
+        metric: str = "mahalanobis",
         subset: Any = None,
     ) -> "NearestNeighbourMatching":
         y, treated, x = _prepare(
@@ -1783,7 +1788,9 @@ class NearestNeighbourMatching:
             subset=subset,
             command=cls._command,
         )
-        return cls(y, treated, x, nneighbor=nneighbor, estimand=estimand)
+        return cls(
+            y, treated, x, nneighbor=nneighbor, estimand=estimand, metric=metric
+        )
 
     @classmethod
     def from_formula(  # noqa: D401 - deprecation shim, see from_variables
@@ -1824,15 +1831,48 @@ class NearestNeighbourMatching:
         return self._x[:, varying]
 
     def _distances(self) -> np.ndarray:
+        """Pairwise Mahalanobis-type distances under the selected ``metric``.
+
+        ``teffects_nnmatch.sthlp:106-109`` lists four scaling matrices::
+
+            mahalanobis   inverse sample covariate covariance; the default
+            ivariance     inverse DIAGONAL sample covariate covariance
+            euclidean     identity
+            matrix matname  user-supplied
+
+        MEASURED on StataNow 19.5 (300 rows, correlated covariates) -- the three differ materially,
+        so the metric is not a detail::
+
+            mahalanobis  ATE 2.0044479933   se 0.1353701463
+            euclidean    ATE 2.0251120997   se 0.1357182281
+            ivariance    ATE 2.0092929605   se 0.1408072608
+        """
+
         design = self._metric_covariates()
-        covariance = np.atleast_2d(np.cov(design, rowvar=False, ddof=1))
-        try:
-            inverse = np.linalg.inv(covariance)
-        except np.linalg.LinAlgError:
-            # A redundant covariate leaves the covariance singular; matching is
-            # still defined on the non-redundant span, so use the pseudo-inverse
-            # rather than refusing an otherwise sensible specification.
-            inverse = np.linalg.pinv(covariance)
+        key = str(self._metric).strip().lower()
+        if key in ("euclidean", "identity"):
+            inverse = np.eye(design.shape[1])
+        elif key in ("ivariance", "diagonal"):
+            variance = np.atleast_1d(np.var(design, axis=0, ddof=1))
+            # A zero-variance covariate contributes nothing to the distance; pin it to 1 rather than
+            # dividing by zero, which would turn every pair into an infinite distance.
+            inverse = np.diag(1.0 / np.where(variance > 0.0, variance, 1.0))
+        elif key in ("mahalanobis", ""):
+            covariance = np.atleast_2d(np.cov(design, rowvar=False, ddof=1))
+            try:
+                inverse = np.linalg.inv(covariance)
+            except np.linalg.LinAlgError:
+                # A redundant covariate leaves the covariance singular; matching is
+                # still defined on the non-redundant span, so use the pseudo-inverse
+                # rather than refusing an otherwise sensible specification.
+                inverse = np.linalg.pinv(covariance)
+        else:
+            raise UnsupportedError(
+                f"{self._command}: metric {self._metric!r} is not implemented; supported are "
+                "'mahalanobis' (the default), 'ivariance' and 'euclidean'. Stata's "
+                "'metric(matrix matname)' takes a user-supplied scaling matrix, which has no "
+                "array spelling here."
+            )
         delta = design[:, None, :] - design[None, :, :]
         return np.einsum("ijk,kl,ijl->ij", delta, inverse, delta)
 

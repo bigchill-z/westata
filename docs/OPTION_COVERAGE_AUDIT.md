@@ -937,7 +937,7 @@
 | `p(#)`/`q(#)` | `order=`/`bias_order=` | ✅ | rdrobust.py:340-341 | |
 | `h(# #)`/`b(# #)` | `bandwidth=`/`bias_bandwidth=` | ✅ | rdrobust.py:338-339 | 单侧/双侧未区分 |
 | `covs()` | `covs=`/`covariates=` | ✅ | rdrobust.py:342,148-241 | |
-| `kernel(triangular\|epanechnikov\|uniform)` | `kernel=` | ⚠️ | rdrobust.py:469-472,543 | 校验放行 uniform 但结果硬编码 Triangular（见 §9） |
+| `kernel(triangular\|epanechnikov\|uniform)` | `kernel=` | ✅ | rdrobust.py `_kernel_weights` | **已修复**：原本 `uniform` 被接受但**沿用 triangular**；现 `uniform` 逐位吻合（-0.0933689571）；见 §13.156 |
 | `fuzzy()`/`deriv()`/`scalepar()` | 无 | ❌ | | 仅 sharp RD |
 | `rho()`/`bwselect()`/`scaleregul()`/`masspoints()`/`bwcheck()`/`bwrestrict()`/`stdvars()`/`precision()` | 无 | ❌ | | 带宽选择拒绝（`options.md` T1） |
 | `covs_drop()`/`weights()` | 无 | ❌ | | |
@@ -11753,3 +11753,79 @@ ConsistencyError: freq_weights must be the NAME of a column, not a Series
    正确记法是 `⚠️` 并写明阻塞原因。
 3. **点估计精确、方差缺失时，必须显式断言 NaN。** 否则将来有人看到"能跑"就以为已实现。
    **把"未完成"写成会因修复而失败的测试**（第 327 条的重申）。
+
+
+### 13.156 `rdrobust ..., kernel(uniform)`：被接受、无报错、结果与标签全都错
+
+§8.13 记 `kernel` 为 `⚠️`（"校验放行 uniform 但结果硬编码 Triangular"）。本轮修复。
+
+#### 13.156.1 缺陷的完整形态
+
+修复前：
+
+```python
+if str(kernel).lower() not in {"triangular", "uniform"}:
+    raise UnsupportedError("rdrobust: only the triangular kernel is implemented")
+```
+
+校验**放行** `uniform`，而错误信息却写着"只实现了 triangular"；实际计算调用
+`_triangular(...)`，`e(kernel)` 也硬编码为 `"Triangular"`。
+
+于是：
+
+| 输入 | `tau` | `e(kernel)` |
+|---|---|---|
+| `kernel="triangular"` | −0.0571924028 | Triangular |
+| `kernel="uniform"` | **−0.0571924028**（同） | **Triangular**（与请求矛盾）|
+
+**无报错、无警告、数字错误、标签还和请求相反。** 这是"接受但无效"各种形态里最糟的一种。
+
+#### 13.156.2 目标值（StataNow 19.5，600 行，`h(0.6 0.6)`）
+
+| kernel | Stata `tau` |
+|---|---|
+| triangular | −0.0571924028 |
+| **uniform** | **−0.0933689571** |
+
+**相差 63%**——不是细节。triangular 在带宽边界处归零，uniform 不归零，
+两者对局部样本的加权方式根本不同。
+
+#### 13.156.3 结果
+
+| kernel | 本包 `tau` | Stata | 标签 |
+|---|---|---|---|
+| triangular | −0.0571924028 | 同 | Triangular |
+| **uniform** | **−0.0933689571** | **同** | **Uniform** |
+
+#### 13.156.4 实现
+
+新增模块级 `_kernel_weights(distance, bandwidth, kernel)` 作为**唯一分派点**：
+
+- `triangular` → `max(0, 1 - |d/h|)`；
+- `uniform` → `|d| <= h` 的指示（Stata 的 1/2 常数在加权最小二乘里约掉）；
+- 其他 → `UnsupportedError`，并列出支持集合。
+
+局部多项式拟合、协变量调整拟合、方差计算**三处都改为调用它**，
+并把 `kernel` 参数一路传下去；`e(kernel)` 按请求取值。
+
+**一处改、三处生效**——与第 329 条（位移下沉到唯一的线性预测源）同一手法。
+
+#### 13.156.5 测试
+
+`tests/test_rdrobust_kernel.py`（**8 项**）：两种核各自与 Stata、
+**两者必须不同**（回归本身）、**`e(kernel)` 与请求一致**、
+**直接测分派器**（防止调用点被改回 triangular 而包装层断言仍通过）、
+**uniform 在边界不归零**、未知核被拒。
+
+回归：`rdrobust`/`rd_*` → **53 passed, 13 skipped**（skipped 是缺少 `.dta`）；
+`check_naming.py` → 0 finding。
+
+#### 13.156.6 三条教训
+
+1. **错误信息与校验逻辑矛盾时，校验是错的。** 写着"只实现了 triangular"却放行 `uniform`，
+   这个矛盾本身就是缺陷信号——**报错文案是对实现的声明，两者必须一致。**
+2. **"被接受 + 无报错 + 标签正确" 才勉强算接上；这里连标签都错。**
+   若只断言"调用不报错"，这个缺陷会一直存在。
+3. **测试要能测到分派器本身，而不只是包装层。** 若只断言 `rd_robust(kernel="uniform")`
+   的结果，将来有人把三处调用点改回 `_triangular` 而保留 `e(kernel)` 的逻辑，包装层仍可能通过。
+   **直接对 `_kernel_weights` 断言权重向量**才可靠。

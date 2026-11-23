@@ -145,12 +145,44 @@ def _triangular(distance: np.ndarray, bandwidth: float) -> np.ndarray:
     return np.maximum(0.0, 1.0 - np.abs(distance / bandwidth))
 
 
+def _kernel_weights(
+    distance: np.ndarray, bandwidth: float, kernel: str
+) -> np.ndarray:
+    """Kernel weights for ``rdrobust ..., kernel()``.
+
+    MEASURED on StataNow 19.5 (600 rows, ``h(0.6 0.6)``, sharp RD)::
+
+        kernel(triangular)  tau -0.0571924028
+        kernel(uniform)     tau -0.0933689571
+
+    THE DEFECT THIS REPLACES: the validator accepted ``uniform`` and the estimator then used the
+    triangular weights anyway, so both spellings returned -0.0571924028 while ``e(kernel)`` reported
+    "Triangular" either way. An option that is accepted, changes nothing, and reports a different name than
+    the caller asked for is the worst combination -- it looks wired because no error is raised.
+
+    The difference is not cosmetic: uniform gives every observation inside the bandwidth EQUAL weight and
+    does NOT taper to zero at the edge, which is why it moves tau by 63%.
+    """
+
+    key = str(kernel).strip().lower()
+    if key == "triangular":
+        return _triangular(distance, bandwidth)
+    if key == "uniform":
+        # Stata's uniform kernel is 1/2 on |d| <= h (a constant, so the 1/2 is immaterial for a
+        # weighted least squares that divides by the weights) and 0 outside.
+        return (np.abs(distance) <= bandwidth).astype(float)
+    raise UnsupportedError(
+        f"rdrobust: kernel={kernel!r} is not implemented; supported are 'triangular' and 'uniform'"
+    )
+
+
 def _covariate_adjusted(
     response: np.ndarray,
     distance: np.ndarray,
     covariates: Any,
     bandwidth: float,
     order: int,
+    kernel: str = "triangular",
 ) -> tuple[float, int, int, np.ndarray]:
     """Covariate-adjusted RD, transcribed from ``rdrobust.ado:761-841``.
 
@@ -199,7 +231,7 @@ def _covariate_adjusted(
         # `inside` true everywhere, so both "sides" contained all 683 observations and the
         # estimate collapsed to 0.
         signed = sign * distance[mask]
-        weight = _triangular(signed, bandwidth)
+        weight = _kernel_weights(signed, bandwidth, kernel)
         inside = weight > 0.0
         basis = np.column_stack(
             [signed[inside] ** power for power in range(order + 1)]
@@ -246,10 +278,11 @@ def _local_polynomial(
     response: np.ndarray,
     bandwidth: float,
     order: int,
+    kernel: str = "triangular",
 ) -> tuple[float, int]:
     """Weighted local polynomial fit; return the intercept and the observations used."""
 
-    weights = _triangular(distance, bandwidth)
+    weights = _kernel_weights(distance, bandwidth, kernel)
     inside = weights > 0.0
     if int(inside.sum()) <= order:
         raise ConsistencyError(
@@ -276,6 +309,7 @@ def _side_variance(
     bandwidth: float,
     order: int,
     mode: str = "hc0",
+    kernel: str = "triangular",
 ) -> float:
     """HC0 variance of the one-sided intercept, in Stata's normalisation.
 
@@ -292,7 +326,7 @@ def _side_variance(
     0.1075019935 for the default triangular kernel with a linear fit.
     """
 
-    weights = _triangular(distance, bandwidth)
+    weights = _kernel_weights(distance, bandwidth, kernel)
     inside = weights > 0.0
     if int(inside.sum()) <= order:
         return float("nan")
@@ -493,15 +527,15 @@ def _rdrobust_impl(
 
     if covs is None:
         mu_right, used_right = _local_polynomial(
-            distance[right], y[right], bandwidth, order
+            distance[right], y[right], bandwidth, order, kernel
         )
         mu_left, used_left = _local_polynomial(
-            -distance[left], y[left], bandwidth, order
+            -distance[left], y[left], bandwidth, order, kernel
         )
         covariate_coefficients: Any = None
     else:
         tau_covs, used_left, used_right, covariate_coefficients = _covariate_adjusted(
-            y, distance, covs, bandwidth, order
+            y, distance, covs, bandwidth, order, kernel
         )
         mu_right = tau_covs
         mu_left = 0.0
@@ -509,8 +543,12 @@ def _rdrobust_impl(
     # A variance is only computable when a bandwidth was given; automatic selection still refuses.
     variance = float("nan")
     if covs is None:
-        left_variance = _side_variance(-distance[left], y[left], bandwidth, order)
-        right_variance = _side_variance(distance[right], y[right], bandwidth, order)
+        left_variance = _side_variance(
+            -distance[left], y[left], bandwidth, order, kernel=kernel
+        )
+        right_variance = _side_variance(
+            distance[right], y[right], bandwidth, order, kernel=kernel
+        )
         variance = left_variance + right_variance
 
     standard_error = (
@@ -561,6 +599,6 @@ def _rdrobust_impl(
         nobs_effective_right=int(used_right),
         order=int(order),
         bias_order=int(bias_order),
-        kernel="Triangular",
+        kernel="Triangular" if str(kernel).strip().lower() == "triangular" else "Uniform",
         coef_covs=covariate_coefficients,
     )

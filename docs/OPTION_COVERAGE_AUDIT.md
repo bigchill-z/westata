@@ -1050,7 +1050,7 @@
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
 | `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
-| `estat summarize` | `noweights`/`noheader`/`labels` ✅ | `equation`/`group` ❌；display ⛔ |
+| `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | `group` ❌；display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 逐字符一致）；`group` 需权重/聚类上下文，保持拒绝；见 §13.190 |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
 
 ### 9.7 `contrast`/`pwcompare`
@@ -14428,3 +14428,66 @@ h_t = omega + alpha·e²_{t−1} + beta·h_{t−1}
    于是"这个选项能不能做"从猜测变成"要写三块代码"。**这与第 151 轮 `var constraints` 的做法相同。**
 3. **`delta=0` 的退化性质应写成测试。** 它是"扩展"与"第二个模型"的分界线，
    而且**不依赖具体实现**——任何未来的实现都必须满足它。
+
+### 13.190 `estat summarize, equation`：按方程分组，输出与 Stata 逐字符一致
+
+§9.6 第 1053 行记 `equation`/`group` 为 `❌`。本轮实现 `equation`。
+
+#### 13.190.1 实测（StataNow 19.5，`regress y1 x1 x2` 后）
+
+```
+  Estimation sample regress                Number of obs =        300
+
+  -------------------------------------------------------------------
+      Variable |         Mean      Std. dev.         Min          Max
+  -------------+-----------------------------------------------------
+  depvar       |
+            y1 |     .9978571      1.067807    -1.662401     4.314024
+  -------------+-----------------------------------------------------
+  _            |
+            x1 |       .01776      .9445452    -2.663783     2.838738
+            x2 |     .0110642      1.018302    -2.314313     3.063236
+  -------------------------------------------------------------------
+```
+
+**两个标题**：`depvar`（因变量）、`_`（回归量）；组间用**与列标题下相同的** `13+53` 破折号规则。
+
+#### 13.190.2 本包输出
+
+**与上面逐字符一致**（已用测试钉住：标题、行序、分隔线数量）。
+
+#### 13.190.3 实现
+
+- `SummarizeResults.__init__` 新增 `equation_groups` 槽；
+- `__str__` 在渲染循环中检测**组变化**，插入标题行（`{group:>14} |`）与分隔线；
+- `estat_summarize` 新增 `equation: bool = False`，从 `result` 的
+  `endog_names`/`depvar`/`response_name` 识别因变量，其余归入 `_`。
+
+分组是**纯展示**：所有统计量与平坦表**完全相同**（有测试断言）。
+
+#### 13.190.4 `group` 保持未实现，这是正确的
+
+`estat summarize, group` 在 Stata 中报 **`r(198) option group incorrectly specified`**
+——它需要权重或聚类上下文。本函数不接收这些，**拒绝比编造分组更正确**。
+
+#### 13.190.5 测试
+
+`tests/test_estat_summarize_equation.py`（**9 项**）：接受 `equation`、
+**两个标题的结构与对齐**（不靠固定缩进，而是断言去掉空白后为 `["depvar", "_"]`
+且两行的 `|` 在同一列）、
+**标题在各自行之前**（位置断言）、
+**分隔线恰好两条**（列标题下 + 组间）、
+**无选项时表格是平的**（防"接受但忽略"）、
+**统计量不因分组改变**、行序跟随表格、
+**`labels` 与 `equation` 可组合**、`repr` 未受影响。
+
+回归：`summarize` 系 → **199 passed**；`check_naming.py` → 0 finding。
+
+#### 13.190.6 三条教训
+
+1. **表格类选项的断言应看"结构"，不看"缩进"。** 标题右对齐到 14 宽，具体空格数依赖对齐方式；
+   断言"去掉空白后是 `["depvar","_"]`"+"两行 `|` 同列"更稳定。
+2. **"接受但忽略"是这类选项的典型失败形态。** §138 的 `estat gof, group()` 就是先例，
+   所以本轮专门写了"无选项时表格必须是平的"这条断言。
+3. **参照实现拒绝某个选项，本包也应拒绝。** `group` 需要额外上下文（权重/聚类），
+   本函数没有 → 拒绝并说明，而不是给出一个看起来合理的错误分组。

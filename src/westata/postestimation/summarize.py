@@ -289,7 +289,7 @@ class SummarizeResults:
     #: ``command`` is the estimator name for the header line ("Estimation sample regress").
     #: It cannot sit beside ``__slots__`` as a class-level default -- Python rejects that --
     #: so it is initialised in ``__init__``.
-    __slots__ = ("table", "n_obs", "clusters", "noheader", "labels", "command")
+    __slots__ = ("table", "n_obs", "clusters", "noheader", "labels", "command", "equation_groups")
 
     def __init__(
         self,
@@ -298,6 +298,7 @@ class SummarizeResults:
         clusters: Mapping[str, Any] | None = None,
         noheader: bool = False,
         labels: Mapping[str, str] | None = None,
+        equation_groups: Mapping[str, str] | None = None,
     ) -> None:
         self.table = table
         self.n_obs = float(n_obs)
@@ -323,6 +324,14 @@ class SummarizeResults:
                 f"got {type(labels).__name__}"
             )
         self.command = ""
+        #: ``estat_summarize.sthlp:87``: "equation" groups the rows by the equation each
+        #: variable belongs to. MEASURED on StataNow 19.5 (`regress y1 x1 x2` then
+        #: `estat summarize, equation`): the response appears under a `depvar` heading and
+        #: the regressors under `_`, with a `-------------+----------` rule between groups.
+        #: ``None`` keeps the flat table, which is what the option-less command prints.
+        self.equation_groups = (
+            dict(equation_groups) if equation_groups else None
+        )
 
     def __repr__(self) -> str:
         return (
@@ -380,6 +389,11 @@ class SummarizeResults:
         # Measured from Stata's log: 2 spaces + 13 dashes + "+" + 53 dashes = 69
         # characters, the same width as the header and the data rows.
         lines.append("  " + "-" * 13 + "+" + "-" * 53)
+        # ``estat summarize, equation``: a heading per equation, with a rule between
+        # groups. MEASURED from Stata: the heading is right-aligned in 14 like a variable
+        # name, then " |"; the separator is "  " + 13 dashes + "+" + 53 dashes, the SAME
+        # rule the column header uses.
+        _previous_group: str | None = None
         for name, row in self.table.iterrows():
             # Stata prints ``.`` for a missing statistic, never ``nan``.  A
             # non-numeric variable has only ``Obs``; its numeric cells are missing.
@@ -403,6 +417,13 @@ class SummarizeResults:
                 # An unlabelled variable gets an EMPTY cell.  Falling back to the name
                 # would invent metadata the data does not carry.
                 rendered += f"  {self.labels.get(str(name), '')}"
+            if self.equation_groups is not None:
+                group = str(self.equation_groups.get(str(name), ""))
+                if group and group != _previous_group:
+                    if _previous_group is not None:
+                        lines.append("  " + "-" * 13 + "+" + "-" * 53)
+                    lines.append(f"{group:>14} |")
+                    _previous_group = group
             lines.append(rendered)
         if self.clusters:
             lines.extend(
@@ -549,6 +570,7 @@ def estat_summarize(
     noweights: bool = False,
     noheader: bool = False,
     labels: Mapping[str, str] | None = None,
+    equation: bool = False,
 ) -> SummarizeResults:
     """Stata's ``estat summarize``.
 
@@ -704,8 +726,33 @@ def estat_summarize(
         }
 
     n_obs = float(result.nobs) if hasattr(result, "nobs") else float(len(frame))
+    # ``estat summarize, equation``: group the rows by the equation each variable belongs
+    # to. MEASURED on StataNow 19.5 (`regress y1 x1 x2`, then `estat summarize, equation`):
+    # the response sits under "depvar" and every regressor under "_". Those are the two
+    # headings Stata prints for a single-equation model; with no option the table is flat.
+    _equation_groups = None
+    if equation:
+        _response_names = set()
+        for _attribute in ("endog_names", "depvar", "response_name"):
+            _value = getattr(result, _attribute, None)
+            if isinstance(_value, str):
+                _response_names.add(_value)
+            elif _value:
+                _response_names.update(str(item) for item in _value)
+        _response = getattr(result, "depvar", None)
+        if isinstance(_response, str):
+            _response_names.add(_response)
+        _equation_groups = {
+            str(row_name): ("depvar" if str(row_name) in _response_names else "_")
+            for row_name in table.index
+        }
     built = SummarizeResults(
-        table, n_obs, clusters, noheader=noheader, labels=labels
+        table,
+        n_obs,
+        clusters,
+        noheader=noheader,
+        labels=labels,
+        equation_groups=_equation_groups,
     )
     # Stata heads the table with "Estimation sample <command>"; the name comes from the fit
     # the summary was taken over, which the constructor does not otherwise receive.

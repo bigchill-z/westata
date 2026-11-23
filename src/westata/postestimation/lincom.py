@@ -160,7 +160,10 @@ class LincomResults:
         _place(header_pieces, "[95% conf. interval]", 78)
         header = "".join(header_pieces)
 
-        row_pieces = [f"{'(1)':>12} |"]
+        # THE ROW LABEL IS THE CALLER'S, NOT A LITERAL. `lincom` writes "(1)" while `nlcom` writes "_nl_1"
+        # (MEASURED on StataNow 19.5: `lincom x` → "(1)", `nlcom _b[x]` → "_nl_1"). The field was carried into the
+        # dataclass and then ignored here, so both commands printed "(1)".
+        row_pieces = [f"{self.label or '(1)':>12} |"]
         _place(row_pieces, _lincom_g(self.estimate), 25)
         _place(row_pieces, _lincom_g(self.std_err), 36)
         _place(row_pieces, f"{self.statistic:.2f}", 45)

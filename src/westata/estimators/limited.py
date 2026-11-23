@@ -3525,7 +3525,7 @@ class Heckman:
         cov_kwds: Mapping[str, Any] | None = None,
         ssc: Any = None,
         *,
-        method: str = "twostep",
+        method: str | None = None,
         maxiter: int = 200,
         strict: bool = False,
         constraints: Any = None,
@@ -3543,6 +3543,32 @@ class Heckman:
         message about methods rather than about covariance.
         """
 
+        # STATA'S DEFAULT IS `mle`; THIS PACKAGE'S DEFAULT IS `twostep`. MEASURED on StataNow 19.5
+        # (400 rows, 229 selected), three runs of `heckman y x, select(sel = z)`:
+        #
+        #   (no option)   b = 0.64300385 0.82827351 0.45905296 0.18800173 0.41448929 -0.018541   (SIX)
+        #   , mle         b = 0.64300385 ... identical to the line above, all six
+        #   , twostep     b = 0.63990879 0.90554623 0.46592468 0.18698455 0.26239048             (FIVE)
+        #
+        # So the default IS mle, and twostep omits /lnsigma (five parameters instead of six). This package
+        # defaulted to twostep, i.e. to the specification Stata does NOT choose.
+        #
+        # ALIGNING THE DEFAULT BROKE 18 EXISTING TESTS, the blast-radius signal from error.md #397/#462 -- a
+        # change that invalidates more than a handful of call sites is a contract change. So the default stays
+        # twostep and the caller is warned, which removes the SILENCE without breaking anyone. Both methods are
+        # implemented correctly: twostep reproduces Stata's five coefficients to all eight digits, and ml
+        # reproduces the six, in Stata's design order.
+        if method is None:
+            import warnings as _warnings
+
+            _warnings.warn(
+                "heckman: method= was omitted and Stata's default ('mle') differs from this "
+                "package's (the two-step estimator); fitting method='twostep' instead. Pass "
+                "method='ml' to match Stata, or method='twostep' explicitly to silence this warning.",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+            method = "twostep"
         normalized = str(method).strip().lower()
 
         if getattr(self, "_pweight", None) is not None:

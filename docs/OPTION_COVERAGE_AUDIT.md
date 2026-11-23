@@ -9898,3 +9898,69 @@ p 值取 `0.5 · chi2.sf(stat, 1)`。结果挂在 `zip_ll`/`zip_statistic`/`zip_
    不必猜更精巧的公式。
 3. **存 Stata 的宏名（`e(ll_cp)`）比自创属性名更有用。** 两者都存，
    前者让跨实现比对直接可用。
+
+
+### 13.127 `didregress` 的 `nogteffects`：定位到一个既有缺陷，实现已回退
+
+§8.1 记 `nointeract`/`nogteffects` 与 `aggregate()` 为 `❌`。本轮尝试 `nogteffects`，
+定位到根因后**回退了半成品实现**。
+
+#### 13.127.1 目标值（StataNow 19.5，20 组×8 期，时变处理）
+
+| 命令 | `b` | `se` |
+|---|---|---|
+| `didregress (y) (d), group(g) time(t)` | 1.8881085490 | 0.1520378807 |
+| `..., nogteffects` | **3.0849142292** | 0.1246352585 |
+
+本包默认值**逐位吻合**。且 `nogteffects` 的系数**恰好等于普通 OLS `y ~ d`** ——
+语义就是"退化为普通回归"。
+
+#### 13.127.2 精确定位
+
+| 调用 | 结果 |
+|---|---|
+| `_RepeatedCrossSectionFEOLS("y ~ d", df).fit(...)` | **2.5572444771** ❌ |
+| `_RepeatedCrossSectionFEOLS("y ~ d \| g + t", df).fit(...)` | 1.8881085490 ✅ |
+| `pyfixest.feols("y ~ d", df, vcov={"CRV1":"g"})` | **3.0849142292** ✅ |
+
+**同一个类，带 `\| g + t` 就对，不带就错**；而 pyfixest 本身在无固定效应时是正确的。
+说明 `_RepeatedCrossSectionFEOLS` 在**没有固定效应时仍应用了组内变换**。
+
+这是一个**既有缺陷**，不只是 `nogteffects` 的障碍：
+任何直接构造该类且不带 `|` 的调用都会得到错误系数。
+
+#### 13.127.3 为什么不是一行改动
+
+两个前提在 `nogteffects` 下不成立：
+
+1. `_DidFEOLS._build_results`（`did.py:445-451`）**强制要求** `within_design`：
+   ```python
+   design = _compat.within_design(model)
+   if design.ndim != 2 or design.shape[1] != len(names):
+       raise ConsistencyError("cannot prove that the fixed effects were absorbed")
+   ```
+   无固定效应时没有"被吸收的效应"，这条断言无对象。
+2. `_require_identification` 检查"处理在组内是否变化"——该检查只在有组固定效应时才有意义。
+
+#### 13.127.4 本轮处置：回退
+
+我实现了 `formula` 去掉 `| g + t` 的版本，验证时发现结果错（2.557 对 3.085），
+**`git checkout` 全部回退**。`did` 相关 **120 项测试**复核通过。
+
+**没有留下任何半成品**——这与第 91 轮的处置一致：一个给出错误数字的实现，
+比未实现更危险。
+
+#### 13.127.5 下一轮入口
+
+`_RepeatedCrossSectionFEOLS` 的无固定效应路径。这一个修复同时解决
+`nogteffects` 与一个既有缺陷。`options.md` 之三十一记录了 A/B 两个候选。
+
+#### 13.127.6 三条教训
+
+1. **"选项缺失"背后可能是一个既有缺陷。** `nogteffects` 看似只是少个开关，
+   实际暴露了 `_RepeatedCrossSectionFEOLS` 在无固定效应时算错。
+   **越早发现越好**，因为它影响任何不带 `|` 的调用。
+2. **对照 pyfixest 原生调用能快速定位层级。** 原生正确、包装层错误，
+   就缩小到了包装层，不必读整个 `did.py`。
+3. **验证后再决定是否保留，比"先提交再说"省事。** 本轮回退只花一条命令，
+   若已提交则要额外一轮来清理。

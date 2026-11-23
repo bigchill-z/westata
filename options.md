@@ -3633,3 +3633,67 @@ PS 导数（i==j）:  dipw = -p(1-p)/p^2   （logit）
 
 **在你答复前维持现状**：`omodel` 的点估计精确（三种结果模型全部逐位），
 `se` 差 0.17%/0.28%，已在测试中双向钉住。
+
+
+## 【之三十一】2026-11-23 `didregress` 的 `nogteffects` / `nointeract` / `aggregate()`
+
+**状态：待决策。已精确定位到一个既有缺陷。**
+
+### 已确认（StataNow 19.5，20 组×8 期，时变处理）
+
+| 命令 | `b` | `se` |
+|---|---|---|
+| `didregress (y) (d), group(g) time(t)` | 1.8881085490 | 0.1520378807 |
+| `...(…), nogteffects` | **3.0849142292** | 0.1246352585 |
+
+**本包默认值逐位吻合**（1.8881085490 / 0.1520378807）。
+
+### 精确定位：`_RepeatedCrossSectionFEOLS` 在无固定效应时仍做 within 变换
+
+```
+_RepeatedCrossSectionFEOLS("y ~ d", df).fit(...)        -> 2.5572444771  ❌
+_RepeatedCrossSectionFEOLS("y ~ d | g + t", df).fit(...) -> 1.8881085490  ✅
+pyfixest.feols("y ~ d", df, vcov={"CRV1":"g"})           -> 3.0849142292  ✅
+```
+
+**同一个类，加了 `| g + t` 就对，不加就错。** 而 pyfixest 本身在无固定效应时是正确的
+（3.0849142292），说明 `_RepeatedCrossSectionFEOLS`（`did.py:434-485` 的
+`_build_results`，或 `fit` 路径）在无 `|` 时仍应用了组内变换。
+
+`3.0849142292` 恰好等于**普通 OLS `y ~ d`**，这也确认 `nogteffects` 的语义就是
+"去掉组/时间效应，退化为普通回归"。
+
+### 为什么这不是一行改动
+
+`_DidFEOLS._build_results`（`did.py:445-451`）**强制要求** `within_design`：
+
+```python
+design = _compat.within_design(model)
+if design.ndim != 2 or design.shape[1] != len(names):
+    raise ConsistencyError("cannot prove that the fixed effects were absorbed")
+```
+
+`nogteffects` 下没有固定效应被吸收，这条断言的前提不成立。需要：
+1. 定位 2.557 的具体来源（`fit` 还是 `_build_results`）；
+2. 让 `within_design` 检查在 `no_gteffects` 时跳过；
+3. 移除 `_require_identification` 的组内变异检查（它只对固定效应模型有意义）。
+
+### 本轮处置
+
+我实现了 `formula` 去掉 `| g + t` 的版本，验证后**发现结果错**（2.557 对 3.085），
+已 `git checkout` 回退。**未留下任何半成品。**
+
+### 下一轮的候选
+
+**A. 修 `_RepeatedCrossSectionFEOLS` 无固定效应时的路径**（推荐）
+它同时修复一个**既有缺陷**：任何直接构造该类且不带 `|` 的调用都会得到错误系数。
+
+**B. 先只做 `nointeract`**
+`nointeract` 只移除交互项、保留组/时间效应，可能不触及上述问题。
+
+### 需要你拍板
+
+选 **A** / **B**？
+
+**在你答复前维持现状**：`nogteffects`/`nointeract`/`aggregate()` 均未实现，
+默认行为精确。

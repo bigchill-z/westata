@@ -172,8 +172,14 @@ def test_eform_exponentiates_estimate_and_interval(ols):
     assert transformed.estimate == pytest.approx(np.exp(plain.estimate), rel=1e-12)
     assert transformed.ci_lower == pytest.approx(np.exp(plain.ci_lower), rel=1e-12)
     assert transformed.ci_upper == pytest.approx(np.exp(plain.ci_upper), rel=1e-12)
-    # Stata keeps the standard error and statistic on the untransformed scale.
-    assert transformed.std_err == pytest.approx(plain.std_err, rel=1e-12)
+    # CHANGED BY ROUND 215. This asserted that Stata "keeps the standard error on the untransformed scale"; it does
+    # not. MEASURED on StataNow 19.5 (`logit ybin x` then `nlcom _b[x], eform`): 1.861878 with se .2597001, and
+    # .2597001 = .1394829 * 1.861878 -- the delta-method se(exp(b)) = exp(b) * se(b).
+    assert transformed.std_err == pytest.approx(
+        float(np.exp(plain.estimate)) * plain.std_err, rel=1e-12
+    )
+    # The STATISTIC does stay on the untransformed pair, so it is unchanged -- which is why a table shown with an
+    # exponentiated estimate can still print z = 4.46 rather than the ratio over its transformed error.
     assert transformed.statistic == pytest.approx(plain.statistic, rel=1e-12)
     assert transformed.eform is True
 

@@ -603,6 +603,7 @@ def nlcom(
     *,
     level: float = 0.95,
     eform: bool = False,
+    df: float | None = None,
 ) -> LincomResults:
     """Point estimate, standard error and interval for ``g(b)``.
 
@@ -663,9 +664,23 @@ def nlcom(
     # which is est -/+ 1.959964*se; the t(196) interval would be
     # [6.648965, 7.947229]. This is a deliberate difference from lincom, which
     # follows the model's own reference distribution.
-    is_z = True
-    df_resid = float("nan")
-    critical = float(stats.norm.ppf(1.0 - alpha / 2.0))
+    # ``df(#)`` SWITCHES TO t INFERENCE AND SUPPLIES THE DENOMINATOR. MEASURED on StataNow 19.5
+    # (`nlcom _b[x1]+_b[x2]` after a 300-row regression):
+    #
+    #   plain    _nl_1 | .864997 .0849353 10.18  0.000  [.6985268, 1.031467]   header z / P>|z|
+    #   df(1)    _nl_1 | .864997 .0849353 10.18  0.062  [-.2142086, 1.944203]  header t / P>|t|
+    #   df(10)   _nl_1 | .864997 .0849353 10.18  0.000  [.6757493, 1.054245]   header t / P>|t|
+    #
+    # The estimate and standard error never move; the CRITICAL VALUE does, which is why the interval changes with the
+    # df. Without `df()` nlcom keeps z even for a t-based fit -- a deliberate difference from lincom, documented
+    # above.
+    is_z = df is None
+    df_resid = float(df) if df is not None else float("nan")
+    critical = (
+        float(stats.norm.ppf(1.0 - alpha / 2.0))
+        if is_z
+        else float(stats.t.ppf(1.0 - alpha / 2.0, df_resid))
+    )
 
     if std_err > 0:
         statistic = estimate / std_err

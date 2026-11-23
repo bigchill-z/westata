@@ -142,7 +142,7 @@ class VceMatrix:
         ``"covariance"`` or ``"correlation"``.
     """
 
-    __slots__ = ("names", "values", "kind", "model_label", "response_label")
+    __slots__ = ("names", "values", "kind", "model_label", "response_label", "group")
 
     def __init__(
         self,
@@ -151,6 +151,7 @@ class VceMatrix:
         kind: str,
         model_label: str = "",
         response_label: str = "",
+        group: str = "",
     ) -> None:
         #: Estimator name for the title ("Covariance matrix of coefficients of logit
         #: model") and the dependent-variable name heading the column block. Both come
@@ -166,6 +167,20 @@ class VceMatrix:
         self.names = labels
         self.values = pd.DataFrame(matrix, index=labels, columns=labels)
         self.kind = kind
+        #: ``""``, ``"block"`` or ``"diag"`` -- Stata's ``estat vce, block|diag`` print the matrix one
+        #: EQUATION at a time with a caption per panel. MEASURED on StataNow 19.5 after
+        #: ``sureg (y1 x1 x2) (y2 x1 x2)``::
+        #:
+        #:     estat vce, block                    estat vce, diag
+        #:     "Covariances of equation y1"        "covariance matrix of equation y1"
+        #:     "Covariances of equation y2          "covariance matrix of equation y2"
+        #:      (row) by equation y1 (column)"
+        #:     "Covariances of equation y2"
+        #:
+        #: So `block` shows EVERY panel including the cross blocks, while `diag` keeps only the
+        #: same-equation panels. The capitalisation differs too, which is why the two captions are
+        #: separate strings rather than one format with a flag.
+        self.group = str(group)
 
     # -- presentation ---------------------------------------------------
     def __str__(self) -> str:
@@ -184,6 +199,8 @@ class VceMatrix:
     def render(self, *, width: int | None = None) -> str:
         """Render the lower triangle the way Stata prints it."""
 
+        if self.group:
+            return self._render_grouped(width=width)
         labels = self.names
         name_width = max([8, *(len(label) for label in labels)]) + 2
         # Stata sizes each numeric column to fit the widest entry *and* the
@@ -278,6 +295,101 @@ class VceMatrix:
             lines.append((f"{label:>{lead}} |" + cells).ljust(row_width))
         # No trailing blank line: Stata's block ends on the last coefficient row.
         return chr(10).join(lines)
+
+
+    def _render_grouped(self, *, width: int | None = None) -> str:
+        """``estat vce, block`` / ``estat vce, diag``: one panel per equation pair.
+
+        MEASURED on StataNow 19.5 after ``sureg (y1 x1 x2) (y2 x1 x2)``. ``block`` prints three panels --
+        y1, y2-by-y1, y2 -- and ``diag`` prints only the two same-equation ones. Each panel repeats the
+        column header and separator, and the captions differ in case between the two options.
+        """
+
+        labels = self.names
+        equations: list[str] = []
+        for label in labels:
+            name = _equation_of(label)
+            if name not in equations:
+                equations.append(name)
+        # Terms within one equation, in the order they appear.
+        terms: dict[str, list[int]] = {equation: [] for equation in equations}
+        for index, label in enumerate(labels):
+            terms[_equation_of(label)].append(index)
+        # Only strip the equation prefix when there is more than one equation, matching the
+        # single-equation table which prints bare names.
+        multi = len(equations) > 1
+
+        def short(index: int) -> str:
+            label = labels[index]
+            if not multi:
+                return label
+            for separator in (":", "#"):
+                if separator in label:
+                    return label.split(separator, 1)[1]
+            return label
+
+        blocks: list[str] = ["", self._title(), ""]
+        for row_equation in equations:
+            row_terms = terms[row_equation]
+            for column_equation in equations:
+                if self.group == "diag" and column_equation != row_equation:
+                    continue
+                if self.group == "block" and equations.index(column_equation) > equations.index(
+                    row_equation
+                ):
+                    continue
+                if row_equation == column_equation:
+                    caption = (
+                        f"  Covariances of equation {row_equation}"
+                        if self.group == "block" and multi
+                        else f"  covariance matrix of equation {row_equation}"
+                    )
+                else:
+                    caption = (
+                        f"  Covariances of equation {row_equation} (row) by equation "
+                        f"{column_equation} (column)"
+                    )
+                column_terms = terms[column_equation]
+                blocks.append(caption)
+                blocks.append("")
+                name_width = max([8, *(len(short(i)) for i in row_terms)]) + 2
+                cell_width = max(
+                    10,
+                    *(
+                        len(_format_entry(self.values.to_numpy()[r, c], 1)) + 2
+                        for r in row_terms
+                        for c in column_terms
+                        if r >= c
+                    ),
+                )
+                panel_width = max(cell_width, *(len(short(i)) + 2 for i in row_terms))
+                header = " " * name_width + "".join(
+                    f"{short(i):>{panel_width}}" for i in column_terms
+                )
+                blocks.append((f"{'':>{12}} |" + header).ljust(13 + 1 + 12 * len(column_terms) + 1))
+                blocks.append("-" * 13 + "+" + "-" * (12 * len(column_terms) + 1))
+                matrix = self.values.to_numpy()
+                for row in row_terms:
+                    cells = " ".join(
+                        _format_entry(matrix[row, column], 11)
+                        for column in column_terms
+                        if column <= row
+                    )
+                    blocks.append((f"{short(row):>{12}} |" + cells).ljust(
+                        13 + 1 + 12 * len(column_terms) + 1
+                    ))
+                blocks.append("")
+        return chr(10).join(blocks).rstrip(chr(10))
+
+    def _title(self) -> str:
+        model = self.model_label.strip()
+        if self.kind == "covariance":
+            return (
+                f"Covariance matrix of coefficients of {model} model"
+                if model
+                else "Covariance matrix"
+            )
+        return "Correlation matrix of coefficients"
 
 
 def _equation_of(name: str) -> str:
@@ -413,16 +525,16 @@ def estat_vce(
             )
         cov = cov[np.ix_(row_index, column_index)]
         names = truncated_names
-    if block or diag:
-        # `block`/`diag` change GROUPING in the printed table, which the renderer derives from the
-        # names themselves, so no reshuffling is needed here -- but an unknown request must not be
-        # silently ignored.
-        pass
+    # `block`/`diag` group the PRINTED table by equation. This used to be a bare `pass` with a note
+    # claiming the renderer "derives grouping from the names themselves" -- it did not, so both options
+    # were accepted and changed nothing. See `VceMatrix.group`.
+    group_mode = "diag" if diag else ("block" if block else "")
     if not correlation:
         return VceMatrix(
             names,
             cov,
             "covariance",
+        group=group_mode,
         model_label=str(getattr(result, "model_name", "") or ""),
         response_label=str(
             getattr(result, "response_name", None)
@@ -442,6 +554,7 @@ def estat_vce(
         names,
         corr,
         "correlation",
+        group=group_mode,
         model_label=str(getattr(result, "model_name", "") or ""),
         response_label=str(
             getattr(result, "response_name", None)

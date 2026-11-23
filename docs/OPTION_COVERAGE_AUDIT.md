@@ -1045,7 +1045,7 @@
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利） | `reps()`/`rseed()` ❌ |
 | `estat weakrobust` | `ar`/`betanull` ✅；`clr` ⚠️（接受但拒绝执行） | `ci`/`level()`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadaptgrid`/`log`/`iterate()` ❌ |
-| `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ | `block`/`diag`/`format()`/`nolines`/display 仍缺（**纯显示**）；见 §13.115 |
+| `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
 | `estat summarize` | `noweights`/`noheader`/`labels` ✅ | `equation`/`group` ❌；display ⛔ |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
 
@@ -11894,3 +11894,68 @@ def fit(self) -> RdRobustResults:      # 没有任何参数
    **量级差 30 倍，说明不是同一族**。
 3. **外部命令的帮助文件可能不可得。** `rdrobust` 不在 `ado\base`，无法读 `.sthlp`。
    此时**如实记录"无法核对语义"**，比照猜一个公式写上去更负责。
+
+
+### 13.158 `estat vce, block|diag`：原本是显式 `pass`，两个选项都不起作用
+
+§9.6 记 `estat vce` 的 `block`/`diag` "仍缺（纯显示）"。实际情况更糟：**参数存在、有 `if` 分支、
+但分支体是 `pass`**。
+
+#### 13.158.1 缺陷形态
+
+```python
+if block or diag:
+    # `block`/`diag` change GROUPING in the printed table, which the renderer derives from the
+    # names themselves, so no reshuffling is needed here -- but an unknown request must not be
+    # silently ignored.
+    pass
+```
+
+注释声称"渲染器会从名字推导分组，无需重排"。**实测证明它不会**：
+`diag=True` 时 `render()` 与 `to_frame()` 都和默认**完全相同**。
+
+`pass` + 一句解释，是最容易被读成"已处理"的写法。
+
+#### 13.158.2 Stata 的语义（StataNow 19.5，`sureg (y1 x1 x2) (y2 x1 x2)`）
+
+| 命令 | 面板数 | 标题 |
+|---|---|---|
+| 默认 | 1 个 6×6 下三角 | — |
+| **`block`** | **3** | `Covariances of equation y1`<br>`Covariances of equation y2 (row) by equation y1 (column)`<br>`Covariances of equation y2` |
+| **`diag`** | **2** | `covariance matrix of equation y1`<br>`covariance matrix of equation y2` |
+
+**注意大小写不同**：`block` 用 `Covariances`（复数大写），`diag` 用 `covariance matrix`（小写）。
+所以两者的标题是**两套字符串**，不能用一个格式加开关。
+
+`diag` 只保留**同方程**面板，`block` 包含**交叉块**。
+
+#### 13.158.3 实现
+
+- `VceMatrix` 新增 `group` 槽（`""`/`"block"`/`"diag"`）；
+- 新增 `_render_grouped(width=)`：按方程分组，逐面板渲染标题、空行、表头、分隔线、行；
+- `estat_vce` 把 `diag`/`block` 转成 `group` 传入（`diag` 优先，与 Stata
+  "`diag` implies `block`" 一致）。
+
+#### 13.158.4 结果
+
+`block` 三个面板、`diag` 两个面板，**标题措辞、大小写、面板内数值**全部与 Stata 一致。
+
+测试用**解析渲染文本**的方式（而非只比 `to_frame()`）核对面板数值，
+确保渲染器不会打印"看起来合理但与矩阵不符"的数字。
+
+#### 13.158.5 测试
+
+`tests/test_estat_vce_block_diag.py`（**8 项**）：`block` 三面板、`diag` 两面板且无交叉块、
+**`block` 含交叉块**、**两者都与默认不同**（回归本身）、**`diag` 优先于 `block`**、
+**面板数值与完整矩阵一致**（解析文本）、**底层矩阵不因选项改变**、单方程模型不受影响。
+
+回归：`estat_vce`/`vce` → **453 passed**；`check_naming.py` → 0 finding。
+
+#### 13.158.6 三条教训
+
+1. **`pass` 加解释是最容易读成"已处理"的写法。** 一个空分支配上"渲染器会自动处理"的注释，
+   让后续每个读者都跳过它。**空分支必须配一条测试证明它真的不需要做什么。**
+2. **"由别处推导"的假设必须验证。** 注释说"渲染器从名字推导分组"——它不推导。
+   这类假设的验证成本只要一次调用。
+3. **同名选项在两个模式下的输出格式可以不同。** `block` 与 `diag` 的标题**大小写不同**，
+   只能是两套字符串。**不要假设'同一功能的两种模式共用模板'。**

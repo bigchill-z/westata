@@ -6425,3 +6425,42 @@ D:\Program Files\StataNow19\ado\base\r\rdrobust.sthlp   -> 不存在
 **不要把猜测写成结论。** 本轮我能确定的是"SE 是另一个估计量"（有量级证据），
 不能确定的是"具体哪个估计量"（无文档）——这两句话必须分开写，
 否则下一个人会以为已有定论。
+
+## 351. `pass` 加解释是最容易读成「已处理」的写法
+
+**现象**：`estat vce` 的 `block`/`diag`：
+
+```python
+if block or diag:
+    # `block`/`diag` change GROUPING in the printed table, which the renderer derives from the
+    # names themselves, so no reshuffling is needed here -- but an unknown request must not be
+    # silently ignored.
+    pass
+```
+
+**参数存在、`if` 分支存在、有解释性注释，但分支体什么都不做。**
+
+每个读到这里的后续维护者都会跳过它——注释的语气是"已经想清楚了"。
+
+**教训**：**空分支必须配一条测试证明它真的不需要做什么。**
+若写不出这样的测试（本案例就写不出，因为功能确实缺失），那说明分支是假的。
+
+判据：`grep` 代码里的 `pass`，逐个问"这条 `pass` 有测试保护吗"。
+没有 → 要么实现，要么删掉分支并改成显式拒绝。
+
+这与第 296 条（保存了没用）相邻但更隐蔽：
+**保存至少留下了一个可检查的副作用；`pass` 什么都没留下。**
+
+---
+
+## 352. 「由别处推导」的假设必须验证
+
+**现象**：同一条注释声称"渲染器会从名字推导分组（the renderer derives from the names themselves）"。
+
+实测：`diag=True` 时 `render()` 与 `to_frame()` 与默认**完全相同**——渲染器**没有任何**分组逻辑。
+
+**教训**：代码注释里出现"由 X 自动处理"、"Y 会推导"、"不需要额外工作"这类句式时，
+**必须实测一次**。这类句子的成本是一次调用，收益是避免一个假的分支。
+
+与第 308 条（错注释让功能停滞）同一族，但更隐蔽：那条注释说的是"参照不支持"，
+这条说的是"我们已经处理好了"——**后者连"要检查"的动机都不给。**

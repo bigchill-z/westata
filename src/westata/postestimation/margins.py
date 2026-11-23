@@ -144,7 +144,11 @@ class MarginsResults:
     stat_label: str = "z"
     #: ``atmeans`` fixes the covariates at their sample means; Stata prints the values it
     #: used under an "At:" block. Carried here so the renderer can show them.
-    at_means: tuple[tuple[str, float], ...] = ()
+    at_means: tuple[tuple[str, float, bool], ...] = ()
+    #: ``noatlegend`` drops the "At:" lines while keeping the Conditional title and the numbers.
+    #: MEASURED on StataNow 19.5: `margins, dydx(x) at(x=0) noatlegend` prints the Conditional heading and the same
+    #: estimate/standard error, with no "At: x = 0" line. It suppresses the LEGEND, not the conditioning.
+    noatlegend: bool = False
     #: ``nose`` drops the standard errors AND everything derived from them. MEASURED on StataNow 19.5
     #: (``regress y x`` then ``margins, dydx(x) nose``): the "Model VCE: OLS" line disappears and the table
     #: shrinks to a single column::
@@ -304,10 +308,16 @@ class MarginsTable(list):
         # Measured: the name is LEFT-aligned in a 10-wide field (not right-aligned like a
         # coefficient row), the continuation lines are indented four spaces to sit under
         # "At: ", and the suffix is "(mean)".
-        for position, (name, value) in enumerate(first.at_means):
+        for position, (name, value, is_mean) in (
+            () if first.noatlegend else enumerate(first.at_means)
+        ):
             prefix = "At: " if position == 0 else "    "
             rendered_value = _stata_number(value, 9).strip()
-            lines.append(f"{prefix}{str(name):<10}= {rendered_value} (mean)")
+            _suffix = " (mean)" if is_mean else ""
+            # NO PADDING: MEASURED on StataNow 19.5, both forms are `At: NAME = VALUE` with single
+            # spaces -- `At: x = 0`, `At: x = .0170594 (mean)`. A 10-wide name field printed
+            # `At: x         = 0`, which is the layout Stata uses for CONTINUATION lines only.
+            lines.append(f"{prefix}{name} = {rendered_value}{_suffix}")
         if first.nose:
             # NO "Delta-method" BANNER AND A SINGLE COLUMN. MEASURED: the header row is "|      dy/dx" and the
             # rule above it is the full width, with no second-level column group.
@@ -391,6 +401,7 @@ def _finish_margins(
     atmeans: bool = False,
     at_values: Mapping[str, Any] | None = None,
     nose: bool = False,
+    noatlegend: bool = False,
 ) -> Any:
     """Stamp the table context onto every row and wrap a multi-row result.
 
@@ -433,15 +444,30 @@ def _finish_margins(
     # "Conditional marginal effects" because it is the effect AT a point, versus the
     # average over the sample. Measured on ``logit treat age education re74 re75`` then
     # ``margins, dydx(*) atmeans``.
+    # ``at()`` WITHOUT ``atmeans`` IS STILL A CONDITIONAL EFFECT. MEASURED on StataNow 19.5 after `regress y x`:
+    #
+    #   margins, dydx(x)            Average marginal effects            (no At: line)
+    #   margins, dydx(x) atmeans    Conditional marginal effects         At: x = .0170594 (mean)
+    #   margins, dydx(x) at(x=0)    Conditional marginal effects         At: x = 0
+    #
+    # The earlier rule keyed the title on `atmeans` alone, so `at(x=0)` printed "Average marginal effects" and
+    # dropped its own At: line -- both wrong, and the At: line is the only place the fixed value is reported.
+    _has_at_values = bool(at_values)
     if column_label:
         title = (
-            "Conditional marginal effects" if atmeans else "Average marginal effects"
+            "Conditional marginal effects"
+            if (atmeans or _has_at_values)
+            else "Average marginal effects"
         )
     else:
         title = "Predictive margins"
+    # The "(mean)" suffix belongs to `atmeans` only; an explicit `at()` prints the bare value.
     at_means = (
-        tuple((str(name), float(value)) for name, value in (at_values or {}).items())
-        if atmeans
+        tuple(
+            (str(name), float(value), bool(atmeans))
+            for name, value in (at_values or {}).items()
+        )
+        if (atmeans or _has_at_values)
         else ()
     )
     for row in rows:
@@ -456,6 +482,7 @@ def _finish_margins(
         # `nose` suppresses everything derived from the standard errors, so the flag rides on the rows like the
         # rest of the table context.
         row.nose = bool(nose)
+        row.noatlegend = bool(noatlegend)
     return rows[0] if len(rows) == 1 else MarginsTable(rows)
 
 
@@ -879,6 +906,7 @@ def margins(
     subpop: Any = None,
     nose: bool = False,
     noesample: bool = False,
+    noatlegend: bool = False,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
 
@@ -1179,7 +1207,7 @@ def margins(
             within=within,
         )
         return _finish_margins(
-            rows, result, variables=requested, column_label=elastic_label, nose=nose
+            rows, result, variables=requested, column_label=elastic_label, nose=nose, noatlegend=noatlegend
         )
 
     # Stata differentiates the response, not the linear index: logit/probit
@@ -1226,7 +1254,7 @@ def margins(
         # without passing it back, so ``at_means`` stayed empty and Stata's "At:" lines never
         # printed. The means themselves were computed correctly all along.
         return _finish_margins(
-            rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose
+            rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose, noatlegend=noatlegend
         )
     requested = [dydx] if isinstance(dydx, str) else list(dydx)
     # ``dydx(s expr)`` -- Stata accepts a SPACE-SEPARATED varlist inside one pair of
@@ -1282,6 +1310,7 @@ def margins(
         atmeans=atmeans,
         at_values=at,
         nose=nose,
+        noatlegend=noatlegend,
     )
 
 

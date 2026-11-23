@@ -985,7 +985,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
-| `nose` / `noesample` / `noweights`/`emptycells()`/... | **`margins(..., nose=True)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **`nose` 已实现**（三处同时消失）；**`noesample` 已明确拒绝**——它**不是显示选项**（改变被平均的样本），且本包不保留被丢弃的行；见 §13.220 / §13.221 |
+| `nose` / `noatlegend` / `noesample` / `noweights`/... | **`margins(..., nose=True, noatlegend=True)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **`nose`、`noatlegend` 已实现**；实现 `noatlegend` 时修掉 `at()` 路径三个旧缺陷（标题、`At:` 内容、字段宽度）；**`noesample` 明确拒绝**；见 §13.220-§13.222 |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
@@ -16657,3 +16657,65 @@ if noesample:
    说明"报告的 N 会是错的"才让人明白**这不是可用性问题，而是正确性问题**。
 3. **fixture 必须让被拒的选项真的有区别。** 在完整数据集上 `noesample` **毫无效果**，
    那样的测试对"是否该拒绝"没有任何信息量。**已单独断言 200 行 / 180 行。**
+
+### 13.222 `margins ..., at() / noatlegend`：实现 `noatlegend`，并修掉 `at()` 路径的**三个旧缺陷**
+
+§9.1 把 `noatlegend` 记在 9 个缺失选项里。实现它时发现**普通 `at()` 路径**有三个无关缺陷。
+
+#### 13.222.1 实测（StataNow 19.5，`regress y x` 后）
+
+| 命令 | 标题 | `At:` 行 |
+|---|---|---|
+| `margins, dydx(x)` | `Average marginal effects` | 无 |
+| `margins, dydx(x) atmeans` | **`Conditional`** | `At: x = .0170594 (mean)` |
+| **`margins, dydx(x) at(x=0)`** | **`Conditional`** | **`At: x = 0`** |
+| **`margins, dydx(x) at(x=0) noatlegend`** | `Conditional` | **无** |
+
+#### 13.222.2 缺陷一：`at()` 不带 `atmeans` 时标题是 **`Average`**
+
+标题规则只看 `atmeans`，于是"在 x=0 处求值"的结果被称作**平均边际效应**——**这是另一个量**。
+
+#### 13.222.3 缺陷二：同一条路径**把自己的 `At:` 行也丢了**
+
+`at_values` 传进了 `_finish_margins`，但**只在 `atmeans` 时保存**：
+`at_values=at if atmeans else None`。**而 `At:` 行是唯一报告"固定值是多少"的地方。**
+
+#### 13.222.4 缺陷三：两种形式的图例字段宽度都不对
+
+Stata 写 `At: name = value`（**单空格**），续行 `    name = value`。
+本包用了 10 宽字段：`At: age       = 25.37079 (mean)`。
+
+#### 13.222.5 实现
+
+- `MarginsResults.at_means` 改为 `(name, value, is_mean)` 三元组——**`(mean)` 后缀只属于 `atmeans`**；
+- 标题：`atmeans or at_values` → `Conditional`；
+- `At:` 行：`At: name = value` / `    name = value`，无填充；
+- `MarginsResults.noatlegend` + `margins(..., noatlegend=)` + `_finish_margins(..., noatlegend=)`，
+  逐层传递（三处调用点），渲染时跳过图例。
+
+#### 13.222.6 七个既有测试因此更新
+
+7 条测试断言旧的**填充格式**与 `dict(at_means)` 的**二元组解包**。按第 423 条**改写而非删除**：
+新断言来自实测，并在注释里写明"Stata 用单空格，10 宽字段是别处续行的版式"。
+
+#### 13.222.7 测试
+
+`tests/test_margins_at_and_noatlegend.py`（**12 项**）：接受 `noatlegend`、
+**无标志时 `At:` 行存在**、**有标志时消失**、**标题仍为 `Conditional`**（图例 ≠ 条件化）、
+**估计值与标准误不变**、**`at()` 的标题是 `Conditional`**（缺陷一）、
+**`at()` 报告固定值**（缺陷二）、**`atmeans` 保留 `(mean)` 后缀**、**`at()` 打印裸值**（缺陷三）、
+**无 `at` 时仍是 `Average`**、**无 `at` 时 `noatlegend` 惰性**、
+**条件值确实被应用**（`at(x=0)` 与 `atmeans` 在**线性模型**上因斜率恒定而相等——断言精确相等，
+若某条路径忽略了设置就会不等）。
+
+回归：`margins` 系 → **245 passed**；`check_naming.py` → 0 finding。
+
+#### 13.222.8 三条教训
+
+1. **一个开关可以暴露它旁边三个旧缺陷。** `noatlegend` 只是隐藏图例，
+   而实现它让我第一次去看 `At:` 行——**那条路径的标题、内容和格式三处都错**。
+   **判据：实现"显示/隐藏某个块"的选项前，先确认那个块本身是对的。**
+2. **"隐藏图例"不等于"取消条件化"。** 关闭 `At:` 行后标题必须仍是 `Conditional`——
+   **否则同一份数字的语义变了**。测试专门断言这一条。
+3. **既有测试断言的是"当时的输出"，不是"正确输出"。** 7 条测试把 10 宽字段当成规格固定下来。
+   **改写时要在注释里留下实测依据**，否则下一个人会以为旧的才是对的。

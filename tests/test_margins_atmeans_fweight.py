@@ -75,7 +75,7 @@ def test_the_model_reproduces_statas_fit(fitted) -> None:
 
 def test_atmeans_are_the_weighted_means(fitted) -> None:
     margins = fitted.margins(atmeans=True)
-    printed = dict(margins.at_means)
+    printed = {name: value for name, value, _ in margins.at_means}
     for name, expected in STATA_ATMEANS.items():
         assert printed[name] == pytest.approx(expected, abs=5e-7), name
 
@@ -90,6 +90,6 @@ def test_the_at_lines_are_rendered(fitted) -> None:
     """Round 115's second defect: they never printed for a plain atmeans call."""
 
     rendered = str(fitted.margins(atmeans=True))
-    assert "At: child     = .0495229 (mean)" in rendered
-    assert "    female    = .2135393 (mean)" in rendered
-    assert "    class1    = .1476602 (mean)" in rendered
+    assert "At: child = .0495229 (mean)" in rendered
+    assert "    female = .2135393 (mean)" in rendered
+    assert "    class1 = .1476602 (mean)" in rendered

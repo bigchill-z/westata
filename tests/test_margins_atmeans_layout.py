@@ -58,10 +58,13 @@ def test_the_title_becomes_conditional(conditional) -> None:
 def test_the_at_block_lists_the_means(conditional) -> None:
     rendered = str(conditional).splitlines()
     for expected in (
-        "At: age       = 25.37079 (mean)",
+        # MEASURED on StataNow 19.5: the first entry is "At: name = value" and continuations are four spaces
+        # then "name = value" -- the name is NOT padded into a fixed-width field. Ours used a 10-wide field
+        # ("At: age       = ..."), which is the layout Stata reserves for continuation lines of other blocks.
+        "At: age = 25.37079 (mean)",
         "    education = 10.19551 (mean)",
-        "    re74      = 2102.265 (mean)",
-        "    re75      = 1377.138 (mean)",
+        "    re74 = 2102.265 (mean)",
+        "    re75 = 1377.138 (mean)",
     ):
         assert expected in rendered, expected
 

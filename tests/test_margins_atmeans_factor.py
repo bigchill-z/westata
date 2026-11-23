@@ -57,7 +57,7 @@ def test_atmeans_keys_the_factor_columns_by_their_design_names(logit_result) -> 
     """The mechanism: the reported `at_means` must name the INDICATOR columns, not the base factor."""
 
     row = ws.margins(logit_result, dydx="x", atmeans=True)
-    recorded = dict(row.at_means)
+    recorded = {name: value for name, value, _ in row.at_means}
     assert "C(g)[T.2.0]" in recorded
     assert "C(g)[T.3.0]" in recorded
     # The base name must NOT appear -- that was the bug.
@@ -67,14 +67,14 @@ def test_atmeans_keys_the_factor_columns_by_their_design_names(logit_result) -> 
 def test_the_balanced_factor_means_are_one_over_the_level_count(logit_result) -> None:
     """Three equiprobable levels give each indicator a mean of 1/3 (the reference level is 0)."""
 
-    recorded = dict(ws.margins(logit_result, dydx="x", atmeans=True).at_means)
+    recorded = {name: value for name, value, _ in ws.margins(logit_result, dydx="x", atmeans=True).at_means}
     assert float(recorded["C(g)[T.2.0]"]) == pytest.approx(1.0 / 3.0, abs=0.02)
     assert float(recorded["C(g)[T.3.0]"]) == pytest.approx(1.0 / 3.0, abs=0.02)
 
 
 def test_the_continuous_covariate_is_at_its_sample_mean(logit_result) -> None:
     frame = _frame()
-    recorded = dict(ws.margins(logit_result, dydx="x", atmeans=True).at_means)
+    recorded = {name: value for name, value, _ in ws.margins(logit_result, dydx="x", atmeans=True).at_means}
     assert float(recorded["x"]) == pytest.approx(float(frame["x"].mean()), rel=1e-10)
 
 
@@ -97,7 +97,7 @@ def test_atmeans_still_works_without_any_factor() -> None:
     result = ws.Logit.from_formula("y ~ x", frame).fit()
     row = ws.margins(result, dydx="x", atmeans=True)
     assert np.isfinite(float(row.estimate))
-    recorded = dict(row.at_means)
+    recorded = {name: value for name, value, _ in row.at_means}
     assert float(recorded["x"]) == pytest.approx(float(frame["x"].mean()), rel=1e-10)
 
 

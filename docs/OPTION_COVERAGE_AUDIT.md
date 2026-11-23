@@ -791,7 +791,7 @@
 | `nneighbor(#)` | `nneighbor=` | ✅ | nnmatch.py:91,200-202 | |
 | `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 近似） | ❌ | nnmatch.py:80；options.md T5 | |
-| `level(#)` | 无 | ❌ | | |
+| `level(#)` | `fit(level=)` | ✅ | treatreg_effects.py `_summarise_from_standard_error` | **修复了「接受但无效」**：90%/95%/99% 区间宽度均逐位；见 §13.134 |
 | `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
@@ -10327,3 +10327,58 @@ vce(hc2, dfadjust)    se = 0.0354572145     <- 完全相同
    指向"两套定义"而非"一个换算"。
 3. **拒绝一个功能也可以是正确交付。** 本包 `t` 分布精确到 7e-8，`ged` 若强行接上会
    给出与 Stata 不符的 `ll` 而不报错——那比拒绝危险得多。
+
+
+### 13.134 `teffects nnmatch ..., level(#)`：修好一个「接受但无效」的参数
+
+§8.2 记 `level(#)` 为 `❌`。实际它**已被接受**（`fit(level=...)` 存在），
+但**完全不生效**——这比未实现更危险。
+
+#### 13.134.1 缺陷实测
+
+| level | 区间宽度 | 期望（`2·z·se`） |
+|---|---|---|
+| 0.95 | 0.46783853 | 0.46783853 |
+| **0.90** | **0.46783853** | 0.39262247 ❌ |
+
+`level=0.90` 与 95% 的区间**完全相同**。
+
+#### 13.134.2 根因
+
+`_level.py` 的类级包装器把 `_level` 写到**结果对象**上，而区间在**构造结果时**就已算好；
+`_summarise_from_standard_error` 里的临界值写死为 `norm.ppf(0.975)`。
+参数被表层接受、在下游被丢弃。
+
+#### 13.134.3 修法
+
+`_summarise_from_standard_error` 增加 `level: float = 0.95` 参数，
+临界值改为 `norm.ppf(0.5 + level/2)`；`NearestNeighbourMatching.fit` 接受
+`level=` 并透传。
+
+#### 13.134.4 结果
+
+| level | 宽度 | 期望 | 一致 |
+|---|---|---|---|
+| 0.95 | 0.46783853 | 0.46783853 | ✅ |
+| 0.90 | 0.39262247 | 0.39262247 | ✅ |
+| 0.99 | 0.61484405 | 0.61484405 | ✅ |
+
+且 `level` **只影响区间**：`b` 与 `se` 在三个水平下完全不变（与 Stata 一致）。
+
+#### 13.134.5 测试
+
+`tests/test_nnmatch_level.py`（**7 项**）：点估计与 Stata、
+**三个水平的宽度 = `2·z·se`**、**更窄的水平给出更窄区间**（直接锁住原缺陷）、
+**`level` 不动 `b`/`se`**、**默认仍是 95%**。
+
+回归：`teffects`/`nnmatch` → **189 passed**。
+
+#### 13.134.6 三条教训
+
+1. **"接受但无效"的参数比"未实现"更危险。** 它会给出一个**看起来合理**的区间，
+   只有把宽度与 `2·z·se` 对照才会发现。**每个带 `level` 的结果类都该有这条测试。**
+2. **写死常数要能追溯到出处。** `norm.ppf(0.975)` 本身没错（默认 95%），
+   但它让 `level` 无处落地。**默认值可以写死，选项必须能改它。**
+3. **同名类可能有两套实现。** `treatreg_effects.NearestNeighbourMatching` 与
+   `nnmatch.TreatmentEfficesNnmatch` 是两个类，用户走的是前者；
+   改错一处不会有任何报错。**先确认 `is` 同一对象再动手。**

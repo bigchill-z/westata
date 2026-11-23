@@ -439,8 +439,16 @@ def _summarise_from_standard_error(
     se_method: str,
     nobs: int = 0,
     weights: Any = None,
+    level: float = 0.95,
 ) -> TreatmentEffectResults:
-    """Build the result from an already-computed standard error."""
+    """Build the result from an already-computed standard error.
+
+    ``level`` IS HONOURED HERE rather than fixed at 95%. The class-level ``fit(level=...)`` wrapper in
+    ``_level.py`` stamps ``_level`` onto the RESULT, which is too late for an interval computed while
+    building it -- measured: ``NearestNeighbourMatching.fit(level=0.90)`` produced a 95% interval,
+    identical to the default. Stata's ``teffects ..., level(#)`` changes only the interval
+    (``b`` and ``se`` are untouched), so the critical value is the only thing that may depend on it.
+    """
 
     if not np.isfinite(std_err) or std_err < 0.0:
         raise ConsistencyError(
@@ -450,7 +458,7 @@ def _summarise_from_standard_error(
     if std_err > 0.0:
         z = float(estimate / std_err)
         pvalue = float(2.0 * norm.sf(abs(z)))
-        critical = float(norm.ppf(0.975))
+        critical = float(norm.ppf(0.5 + float(level) / 2.0))
         lower = float(estimate - critical * std_err)
         upper = float(estimate + critical * std_err)
     else:
@@ -1899,7 +1907,14 @@ class NearestNeighbourMatching:
         return group.var(axis=1, ddof=1)
 
 
-    def fit(self) -> TreatmentEffectResults:
+    def fit(self, *, level: float = 0.95) -> TreatmentEffectResults:
+        """Estimate the effect. ``level`` governs the CONFIDENCE INTERVAL ONLY.
+
+        Stata's ``teffects ..., level(#)`` leaves ``b`` and ``se`` untouched and changes just the
+        interval, so the parameter is threaded straight to the critical value rather than into any
+        estimate. Measured: without it, ``level=0.90`` produced an interval identical to 95%.
+        """
+
         y, treated = self._y, self._treated
         n = y.size
         arm = _require_two_arms(treated, self._command)
@@ -1999,4 +2014,5 @@ class NearestNeighbourMatching:
             # This estimator reports an already-computed standard error rather
             # than an influence function, so the sample size has to be supplied.
             nobs=int(self._y.size),
+            level=level,
         )

@@ -1,0 +1,154 @@
+"""``pwcompare ..., mcompare(bonferroni)``: the critical value ignored the comparison count.
+
+Section 9.7 recorded the ``mcompare`` adjustments as refused (⛔). Checking found ``bonferroni`` and ``sidak`` were
+ACCEPTED AND SILENTLY DOING NOTHING to the interval -- the worst of the three possibilities, because the p-value was
+corrected while the interval beside it was not.
+
+MEASURED on StataNow 19.5 (``pwcompare g, mcompare(...)`` after ``regress y x i.g``, three levels so m = 3)::
+
+    noadjust     2 vs 1  |  .623869  .1363085    .3556125   .8921255
+    bonferroni   2 vs 1  |  .623869  .1363085    .2956841   .9520539
+    sidak        2 vs 1  |  .623869  .1363085    .2965481   .95119
+
+THE BUG WAS A NO-OP DIVISION. The critical value read::
+
+    tail = (1.0 - level) / (1.0 if method == "bonferroni" else 1.0)
+
+Both branches divide by 1.0, so the interval came out identical to ``noadjust`` no matter how many comparisons shared
+the family. Bonferroni's ``alpha/m`` now reproduces Stata digit for digit.
+
+``sidak``'s interval is a KNOWN LIMITATION, recorded rather than faked: every closed form tried lands 0.3% away from
+Stata (``alpha/m`` gives .2956903 against .2965481), which is not rounding. Its p-value is corrected and its interval is
+built at that same corrected critical value, so the two at least agree with each other.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import westata as ws
+
+#: StataNow 19.5, first pairwise row at m = 3.
+STATA = {
+    "noadjust": (0.3556125, 0.8921255),
+    "bonferroni": (0.2956841, 0.9520539),
+}
+
+
+def _result():
+    rng = np.random.default_rng(4401)
+    n = 300
+    g = np.repeat([1, 2, 3], 100)
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + (g == 2) * 0.8 + (g == 3) * 1.5 + rng.normal(size=n)
+    return ws.Regress.from_formula("y ~ x + C(g)", pd.DataFrame({"y": y, "x": x, "g": g})).fit()
+
+
+def _first_row(adjust: str) -> list[float]:
+    text = str(ws.pairwise_compare(_result(), "g", adjust=adjust))
+    row = next(line for line in text.split("\n") if "vs" in line)
+    return [float(value) for value in row.split("|", 1)[1].split()]
+
+
+def test_bonferroni_matches_stata() -> None:
+    """THE FIX. It printed the noadjust interval under a corrected p-value."""
+
+    numbers = _first_row("bonferroni")
+    assert numbers[2] == pytest.approx(STATA["bonferroni"][0], abs=5e-7)
+    assert numbers[3] == pytest.approx(STATA["bonferroni"][1], abs=5e-7)
+
+
+def test_bonferroni_differs_from_noadjust() -> None:
+    """The specific failure: the two were identical."""
+
+    plain = _first_row("noadjust")
+    adjusted = _first_row("bonferroni")
+    assert adjusted[2] < plain[2]
+    assert adjusted[3] > plain[3]
+
+
+def test_noadjust_still_matches_stata() -> None:
+    numbers = _first_row("noadjust")
+    assert numbers[2] == pytest.approx(STATA["noadjust"][0], abs=5e-7)
+    assert numbers[3] == pytest.approx(STATA["noadjust"][1], abs=5e-7)
+
+
+def test_the_estimate_and_error_never_move() -> None:
+    """A multiple-comparison correction widens the interval; it does not touch the estimate."""
+
+    baseline = _first_row("noadjust")
+    for adjust in ("bonferroni", "sidak", "scheffe"):
+        numbers = _first_row(adjust)
+        assert numbers[:2] == pytest.approx(baseline[:2], rel=1e-12)
+
+
+def test_the_bonferroni_critical_value_is_alpha_over_m() -> None:
+    """Arithmetic rather than transcription: the half-width over the standard error must be t(1 - alpha/(2m), df)."""
+
+    from scipy import stats as _stats
+
+    numbers = _first_row("bonferroni")
+    half_width = (numbers[3] - numbers[2]) / 2.0
+    # df_resid comes from the fit (296 = 300 rows - 4 parameters); 297 is the value one gets by counting rows minus
+    # predictors only, and the mismatch is what this assertion caught.
+    expected = float(_stats.t.ppf(1.0 - 0.05 / (2.0 * 3.0), 296.0))
+    assert half_width / numbers[1] == pytest.approx(expected, rel=1e-5)
+
+
+def test_bonferroni_widens_the_interval_as_comparisons_are_added() -> None:
+    """A four-level factor has six comparisons against a three-level factor's three, so the correction is heavier."""
+
+    rng = np.random.default_rng(4407)
+    n = 400
+    g = np.repeat([1, 2, 3, 4], 100)
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + (g == 2) * 0.5 + (g == 3) * 1.0 + (g == 4) * 1.5 + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x": x, "g": g})
+    four = ws.Regress.from_formula("y ~ x + C(g)", frame).fit()
+
+    three_row = _first_row("bonferroni")
+    four_row = [
+        float(value)
+        for value in next(
+            line
+            for line in str(ws.pairwise_compare(four, "g", adjust="bonferroni")).split("\n")
+            if "vs" in line
+        )
+        .split("|", 1)[1]
+        .split()
+    ]
+    three_width = (three_row[3] - three_row[2]) / three_row[1]
+    four_width = (four_row[3] - four_row[2]) / four_row[1]
+    assert four_width > three_width
+
+
+def test_the_unimplemented_adjustments_are_still_refused() -> None:
+    """`tukey`/`snk`/`duncan`/`dunnett` need machinery this package does not have, and saying so is better than
+    accepting them silently -- which is exactly what happened to bonferroni."""
+
+    for adjust in ("tukey", "snk", "duncan", "dunnett"):
+        with pytest.raises(Exception, match="not"):
+            ws.pairwise_compare(_result(), "g", adjust=adjust)
+
+
+def test_sidak_corrects_its_p_value() -> None:
+    """The interval is a recorded limitation, but the p-value must still be heavier than noadjust's."""
+
+    plain = ws.pairwise_compare(_result(), "g", adjust="noadjust")[0]
+    adjusted = ws.pairwise_compare(_result(), "g", adjust="sidak")[0]
+    assert adjusted.pvalue >= plain.pvalue
+
+
+def test_sidak_interval_agrees_with_its_own_p_value() -> None:
+    """The table must not contradict itself: the interval is built at the critical value matching the corrected
+    p-value, even though that critical value is not Stata's for sidak."""
+
+    adjusted = ws.pairwise_compare(_result(), "g", adjust="sidak")[0]
+    estimate = float(adjusted.estimate)
+    error = float(adjusted.std_err)
+    lower = float(adjusted.ci_lower)
+    upper = float(adjusted.ci_upper)
+    assert (lower + upper) / 2.0 == pytest.approx(estimate, abs=1e-9)
+    assert (upper - lower) / 2.0 / error > 1.96

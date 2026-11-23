@@ -402,6 +402,7 @@ def _finish_margins(
     at_values: Mapping[str, Any] | None = None,
     nose: bool = False,
     noatlegend: bool = False,
+    noweights: bool = False,
 ) -> Any:
     """Stamp the table context onto every row and wrap a multi-row result.
 
@@ -424,7 +425,23 @@ def _finish_margins(
         or ""
     )
     cov_type = str(getattr(result, "cov_type", "") or "").lower()
-    total = getattr(result, "nobs", None)
+    # THE REPORTED N IS e(N), NOT THE ROW COUNT. MEASURED on StataNow 19.5 (`regress y x [fw=w]`, weights summing to
+    # 522 over 200 rows):
+    #
+    #   margins, dydx(x)               Number of obs = 522   <- the fweight-expanded count, i.e. e(N)
+    #   margins, dydx(x) noweights     Number of obs = 200   <- the plain row count
+    #
+    # `result.nobs` is the ROW count, because StataResults validates the residual length against it, so using it
+    # here printed 200 in both cases -- the `noweights` behaviour applied unconditionally.
+    _e_macros = getattr(result, "e", None) or {}
+    total = None
+    if not noweights:
+        try:
+            total = float(_e_macros.get("N"))
+        except (TypeError, ValueError):
+            total = None
+    if total is None:
+        total = getattr(result, "nobs", None)
     if total is None:
         total = len(getattr(result, "resid", []) or [])
 
@@ -907,6 +924,7 @@ def margins(
     nose: bool = False,
     noesample: bool = False,
     noatlegend: bool = False,
+    noweights: bool = False,
 ) -> list[MarginsResults] | MarginsResults:
     """Compute marginal effects or predictive margins.
 
@@ -1207,7 +1225,8 @@ def margins(
             within=within,
         )
         return _finish_margins(
-            rows, result, variables=requested, column_label=elastic_label, nose=nose, noatlegend=noatlegend
+            rows, result, variables=requested, column_label=elastic_label, nose=nose, noatlegend=noatlegend,
+            noweights=noweights,
         )
 
     # Stata differentiates the response, not the linear index: logit/probit
@@ -1254,7 +1273,8 @@ def margins(
         # without passing it back, so ``at_means`` stayed empty and Stata's "At:" lines never
         # printed. The means themselves were computed correctly all along.
         return _finish_margins(
-            rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose, noatlegend=noatlegend
+            rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose, noatlegend=noatlegend,
+            noweights=noweights,
         )
     requested = [dydx] if isinstance(dydx, str) else list(dydx)
     # ``dydx(s expr)`` -- Stata accepts a SPACE-SEPARATED varlist inside one pair of
@@ -1311,6 +1331,7 @@ def margins(
         at_values=at,
         nose=nose,
         noatlegend=noatlegend,
+        noweights=noweights,
     )
 
 

@@ -985,7 +985,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
-| `nose` / `noatlegend` / `noesample` / `noweights`/... | **`margins(..., nose=True, noatlegend=True)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **`nose`、`noatlegend` 已实现**；实现 `noatlegend` 时修掉 `at()` 路径三个旧缺陷（标题、`At:` 内容、字段宽度）；**`noesample` 明确拒绝**；见 §13.220-§13.222 |
+| `nose` / `noatlegend` / **`noweights`** / `noesample` / ... | **`margins(..., nose=, noatlegend=, noweights=)`** / `noesample` ⛔ | ✅/⛔ | margins.py | **已实现 `nose`、`noatlegend`、`noweights`**；**`noweights` 揭示默认值本来就是 `noweights`**（本包报行数而非 `e(N)`）；**`noesample` 明确拒绝**；见 §13.220-§13.223 |
 | `level(#)` | `level` | ✅ | sthlp:132 | |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |
 | `post`/`df()`/`noatlegend`/display/`if`/`in` | 无 | ❌/⛔ | 见 §13.195 | **`post` 是基础设施缺口**：需 estimates 存储才能恢复；边际效应**数值已与 Stata 一致**，缺的是发布通道 |
@@ -16719,3 +16719,67 @@ Stata 写 `At: name = value`（**单空格**），续行 `    name = value`。
    **否则同一份数字的语义变了**。测试专门断言这一条。
 3. **既有测试断言的是"当时的输出"，不是"正确输出"。** 7 条测试把 10 宽字段当成规格固定下来。
    **改写时要在注释里留下实测依据**，否则下一个人会以为旧的才是对的。
+
+### 13.223 `margins ..., noweights`：实现它，并发现**默认行为本来就是 `noweights`**
+
+§9.1 把 `noweights` 记在 9 个缺失选项里。实现它时发现**默认值就是错的**。
+
+#### 13.223.1 实测（StataNow 19.5，200 行，`[fw=w]` 权重和 522）
+
+| 命令 | `Number of obs` |
+|---|---|
+| `margins, dydx(x)` | **522**（`e(N)`，加权展开数）|
+| **`margins, dydx(x) noweights`** | **200**（原始行数）|
+
+**估计值与标准误两者完全相同**（`.5536502 / .0456881`）——**只有报告的 N 改变**。
+
+#### 13.223.2 本包原来的行为等于"永远传了 `noweights`"
+
+`total = result.nobs` —— 而 `result.nobs` 是**行数**（200），因为 `StataResults` 要用它校验残差长度。
+
+于是**两张表都报 200**：默认路径给出了 Stata 的 `noweights` 值，而**没有任何标志**。
+
+**这正是它比崩溃更糟的地方**：表看起来完全正常。
+
+#### 13.223.3 修复
+
+```python
+if not noweights:
+    total = float(_e_macros.get("N"))    # 频率权重下是权重和
+if total is None:
+    total = getattr(result, "nobs", None)   # 回退到行数
+```
+
+`e(N)` 在无权重时等于行数，所以默认路径只对**加权**情形改变。
+
+#### 13.223.4 一个我自己的错误假设
+
+我第一版测试断言"`iweight` 的 `e(N)` 是行数"。**实测否定了这一点**：
+
+```
+regress y x [fw=w]   e(N) = 368   （权重和）
+regress y x [iw=w]   e(N) = 368   （同样是权重和）
+```
+
+**我记忆中的"iweight 存行数"属于某些 ML 命令，不属于 `regress`。**
+测试已按实测改写，并在 docstring 里留了这段。
+
+#### 13.223.5 测试
+
+`tests/test_margins_noweights.py`（**8 项**）：
+**fixture 的权重和确实不同于行数**（否则所有断言会空过）、
+**默认报加权展开数 522**、**`noweights` 报 200**、接受该参数、
+**估计值不变**、**无权重时两种设置等价**（逐字符相同）、
+**`iweight` 也报权重和 368 且 `noweights` 报 150**、
+**与 `nose` 组合**。
+
+回归：`margins` 系 → **253 passed**；`check_naming.py` → 0 finding。
+
+#### 13.223.6 三条教训
+
+1. **"缺少一个选项"可能是"默认值就是那个选项"。** 本包并非缺少 `noweights` 的能力，
+   **而是把它设成了默认**。判据：添加"关闭某行为"的选项前，先确认那个行为**默认是开还是关**。
+2. **`e(N)` 与行数是两个数，不能互相替代。** `StataResults.nobs` 用作残差长度校验（必须是行数），
+   **而报告用的 N 是 `e(N)`**。**同一个概念有两个字段时，要查清每个字段的用途。**
+3. **凭记忆断言"另一个命令是这样"是危险的。** 我把 `iweight` 的行为从一个 ML 命令外推到了 `regress`，
+   **一次实测就否定了它**。**判据：写测试前跑一次被测命令，而不是引用相似命令的行为。**

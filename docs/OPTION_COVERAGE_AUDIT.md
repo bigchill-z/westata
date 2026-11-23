@@ -13593,3 +13593,108 @@ docstring 不再声称 `noabsorbtest` 存在、**记录了 `noabsorb` 的真实�
    但为一个不存在的 Stata 选项辩护，会让读者以为整段说明都不可靠。**如实说"这是我们的扩展"。**
 3. **同名概念可能挂在不同的类上。** `absorb=` 属 `Areg`，`|` 块属 `RegressHighDimFixedEffects`。
    **写测试前先 `inspect.signature` 确认入口**，而不是按名称猜。
+
+### 13.180 否定性 Stata 断言的系统抽查：四条全部正确
+
+§13.179 发现本包注释引用了不存在的 `reghdfe` 选项。本轮把「Stata 没有 X」这类**否定性断言**
+当作一个类别来抽查——它们是**最可能出错**的一类（说"没有"比说"有"更难核实）。
+
+#### 13.180.1 扫描结果
+
+`src/westata/` 里含 "Stata" 且含否定表述（`has no`/`does not have`/`offers only`/`not allowed`）
+的行共 **73 处**。抽验四条最具体的：
+
+#### 13.180.2 四条断言，逐条实测（StataNow 19.5）
+
+**① `linear.py:88`**："Stata has NO `vce(hc1)`"
+
+| 命令 | 结果 |
+|---|---|
+| `regress y x, vce(hc1)` | **r(198) vcetype hc1 not allowed** |
+| `regress y x, vce(robust)` | 接受 |
+| `regress y x, vce(hc2)` | 接受 |
+
+✅ **正确。**
+
+**② `iv.py:297`**："`ivregress` has no leverage-corrected robust VCE"
+
+| 命令 | 结果 |
+|---|---|
+| `ivregress 2sls ..., vce(hc1)` | **r(198) option vce() incorrectly specified** |
+| `... vce(hc2)` / `vce(hc3)` | **r(198)** |
+| `... vce(robust)` / `vce(unadjusted)` / `vce(cluster z)` | 接受 |
+
+✅ **正确。**
+
+**③ `limited.py:2138`**："`etregress` offers only `vce(oim)`, `vce(robust)`, `vce(cluster)`"
+
+| 命令 | 结果 |
+|---|---|
+| `etregress ..., vce(hc2)` | **r(198) vcetype hc2 not allowed** |
+| `... vce(hc3)` | **r(198) vcetype hc3 not allowed** |
+| `... vce(robust)` / `vce(cluster x)` | 接受 |
+
+✅ **正确。**
+
+**④ `iv.py:297` 的"本包拒绝"实现**
+
+```
+cov_type='HC2' -> UnsupportedError: cov_type='HC2' is not available for IV estimators:
+                 Stata's 'ivregress' ...
+```
+
+✅ **正确，且消息说明原因。**
+
+#### 13.180.3 一个方向相反的发现
+
+本包**接受** `HC1`（`ivregress` 拒绝它）。这**不是缺口，而是多出的能力**——
+已在测试里显式记录，防止有人把它当作"与 Stata 不一致"去"修复"。
+
+#### 13.180.4 附带的效果：IV 估计与 Stata 逐位吻合
+
+为了验证 ②④，必须先让 `IV2SLS` 跑通。实测：
+
+| | 本包 `(cons, x, w)` | Stata `(w, x, _cons)` |
+|---|---|---|
+| `b` | 0.97903403, 0.43868362, 0.61440771 | 0.61440771, 0.43868362, 0.97903403 |
+| `robust se` | 0.04975358, 0.05585229, 0.06470027 | 0.06470027, 0.05585229, 0.04975358 |
+| `nonrobust se` | 0.0496545, 0.05732543, 0.06740727 | 0.06740727, 0.05732543, 0.0496545 |
+
+**全部逐位吻合**（逆序）。这本身值得记录：**`ivregress` 的主要 VCE 已经正确**。
+
+#### 13.180.5 构造 `IV2SLS` 时踩的两个坑（我自己的）
+
+1. **`instruments` 只放"排除性"工具变量**，外生回归量由 `_check_rank` 自动拼接。
+   放进去会得到 `rank deficient (rank 4 < 5 columns)`——**看起来像工具变量不够，实际是放多了**。
+2. **`IV2SLS` 用数组构造**（`IV2SLS(y, exog, endog_instr, instruments)`），
+   **没有 `from_formula`**。它覆盖了 linearmodels 的同名类。
+
+#### 13.180.6 结论：错误集中在「外部包的选项表面」
+
+三条否定性断言全部正确，而 §13.179 与 §13.161 发现的两处错误都涉及**外部命令的表面**：
+
+| 轮次 | 涉及 | 性质 |
+|---|---|---|
+| 161 | `frontier`（base，但分布名是假设的）| 拼写 |
+| 179 | `reghdfe`（SSC 安装）| 不存在的选项 |
+| **180** | `regress`/`ivregress`/`etregress`（全部 base）| **全部正确** |
+
+**这不是证明，但给出了下次抽查的方向**：优先核查**外部安装命令**的选项表面。
+
+#### 13.180.7 测试
+
+`tests/test_negative_stata_claims.py`（**10 项**）：`hc1` 映射为 `robust`、
+`robust`/`hc2` 都可用且不同、**IV 估计与 Stata 逐位**、**IV `robust`/`nonrobust` 标准误与 Stata**、
+**IV 拒绝 hc2/hc3**、**IV 提供 HC1 是额外能力**、`etregress` 拒绝 hc2/hc3、
+`etregress` 接受三种合法值、断言存在于源码且伴随实测记录。
+
+回归：IV 系 + 本文件 → **60 passed**；`check_naming.py` → 0 finding。
+
+#### 13.180.8 三条教训
+
+1. **否定性断言应成批抽查，而不是逐条怀疑。** 73 处里抽 4 处，成本一次，
+   收益是**确认了大面积正确**——这比继续逐条核验更有效。
+2. **错误的分布有规律。** 两处错误都在**外部安装命令**上；三条 base 命令的断言全对。
+   **错误不是随机散布的，它聚集在"没有被源码读过"的地方。**
+3. **"比 Stata 多"也要显式记录。** 本包的 `HC1` 在 `ivregress` 里不存在。
+   若不记录，后人会当成不一致去"修"，方向正好相反。

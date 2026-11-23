@@ -6682,3 +6682,77 @@ returning it under a weighted call would report numbers for the wrong sample.
 ```
 "([^"]{0,200}(?:not implemented|is not supported|not available)[^"]{0,200})"
 ```
+
+## 363. 参数在 `fit` 上时，查 `from_formula` 会漏
+
+**现象**：审计表把 `intreg` 的 `level`/`vce(robust)` 记为缺失。
+
+实际：`IntervalRegress.fit(self, cov_type, cov_kwds, ssc, maxiter, tol, strict, constraints, level)`
+—— **两个都在**。而 `from_formula` 只有 `(formula, data, subset, pweight)`，查它什么也看不到。
+
+**这是第三次同类误判**：
+
+| 轮次 | 模型 | 参数位置 |
+|---|---|---|
+| 139 | `rdrobust` | `fit` 曾完全无参数 |
+| 163 | `intreg` | `level`/`cov_type` 在 `fit` |
+| — | 多数估计器 | `cov_type` 在 `fit` |
+
+**教训**：核对"某选项是否支持"要**查完整调用链**：
+`from_formula` → 构造函数 → `fit` → 内部实现。
+
+判据：`inspect.signature` 至少查 `from_formula`/`from_variables` 和 `fit` 两处。
+只查一处会得到假阴性，而假阴性的代价是**去实现一个已经存在的东西**。
+
+---
+
+## 364. `conf_int()` 的形状要确认，不要假设
+
+**现象**：写 `intreg` 的区间测试：
+
+```python
+ci = np.asarray(result.conf_int(), float)
+assert np.all(wide_ci[0] < narrow_ci[0])      # 错
+```
+
+断言失败，报 `array([0.92333886, 1.1847521]) < array([0.95459003, 1.15350093])`。
+原因是 `conf_int()` 的形状是 **`(3, 2)`**（行=参数，列=下界/上界），
+`ci[0]` 取到的是**第一个参数的两列**，不是所有参数的下界。
+
+正确写法：`ci[:, 0]` / `ci[:, 1]`。
+
+**教训**：`(n, 2)` 与 `(2, n)` 在代码里**看起来都合理**，但断言会莫名失败。
+`np.asarray(...).shape` 一行就能省掉一轮排查。
+
+**更一般地**：对任何"二维结果"做断言前，先打印 `shape`。
+本轮 3 个失败测试里有 2 个源于此类形状/顺序假设。
+
+---
+
+## 365. 两次优化之间的比对不能要求位全等
+
+**现象**：断言 `cov_type="robust"` 不改变估计值：
+
+```python
+np.testing.assert_allclose(plain.params, robust.params, rtol=1e-12)   # 失败
+```
+
+实测漂移：
+
+```
+default  0.0043067769
+robust   0.0043067770
+```
+
+**1e-10 的差异**。原因：`cov_type="robust"` 触发**第二次优化**，
+两次独立运行的浮点路径不同。
+
+**教训**：容差要按"是否同一次计算"设定：
+
+| 场景 | 合理容差 |
+|---|---|
+| 同一次计算内的恒等式 | `1e-12` 或 `0` |
+| 两次独立优化 | `1e-8` |
+| 经过非线性变换 | 按放大倍数估（第 300 条）|
+
+**不要用"位全等"去要求两次独立求解**——那不是正确性信号，是噪声。

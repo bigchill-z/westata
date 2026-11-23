@@ -2286,10 +2286,11 @@ class PanelTobit(_PanelBase):
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        offset: Any = None,
     ) -> "PanelTobit":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
-        return cls(
+        built = cls(
             y,
             X,
             groups,
@@ -2301,6 +2302,14 @@ class PanelTobit(_PanelBase):
             weights=weights,
             weight_type=weight_type,
         )
+        # `xttobit ..., offset()` shifts the latent index; it is not cosmetic.
+        # MEASURED on StataNow 19.5 (25 panels x 6 periods, lower=-0.5):
+        #   xttobit y x, ll(-0.5)              b 0.79394855, 1.06964435, 0.56744576, 0.50597865
+        #   xttobit y x, ll(-0.5) offset(off)  b 0.78764302, 1.05514418, 0.54097537, 0.58805847
+        built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
+            None, offset, data, model_data, built._y.size, command="xttobit"
+        )
+        return built
 
     def _censoring(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         y = self._y
@@ -2340,7 +2349,14 @@ class PanelTobit(_PanelBase):
             beta = theta[:k]
             sigma_u = float(np.exp(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP)))
             sigma_e = float(np.exp(np.clip(theta[k + 1], -_ETA_CLIP, _ETA_CLIP)))
-            eta = (X @ beta)[rows][:, :, None]
+            # `offset()` shifts the latent index. Applied at every place this class forms a linear
+            # predictor, because a shift present in some and absent from others returns a fit that looks
+            # fine and is wrong.
+            _linear = X @ beta
+            _shift = getattr(self, "_panel_offset", None)
+            if _shift is not None:
+                _linear = _linear + np.asarray(_shift, dtype=float).reshape(-1)
+            eta = _linear[rows][:, :, None]
 
             def conditional(tau: np.ndarray) -> np.ndarray:
                 latent = eta + np.asarray(tau)[:, None, :]

@@ -4981,6 +4981,13 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             )
             if (_odds_ratio or _eform_label) and not (
             bool(getattr(result, "_ordered_or_note", False)) and _row_is_cut
+        ) and not (
+            # Auxiliary rows are RAW under irr/or even though the coefficients are transformed: Stata prints
+            # nbreg's /lnalpha as -14.44923, not exp() of it. A blanket transform gives 1.1e-06, which still
+            # looks like a number.
+            isinstance(_eform_label, str)
+            and str(name).strip().startswith("/")
+            and str(name).strip().lstrip("/").startswith(("lnalpha", "athrho", "lnsigma"))
             ):
                 # ``logit ..., or`` reports EXPONENTIATED coefficients. Stata re-labels the
                 # column "Odds ratio" and exponentiates the ESTIMATE, its standard error and

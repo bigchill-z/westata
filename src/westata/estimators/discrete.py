@@ -1515,9 +1515,20 @@ class _DiscreteBase:
         # All three exponentiate the estimate, its standard error and both endpoints and leave z/p alone, so the
         # numbers cannot tell them apart -- only the word and the note can.
         if eform:
-            if str(self._stata_command).startswith("poisson"):
+            # `nbreg`/`xtnbreg` ARE COUNT MODELS TOO and Stata labels them `IRR` as well. MEASURED on StataNow 19.5
+            # (`nbreg yn x, irr`): header "IRR", closing notes "Estimates are transformed only in the first
+            # equation to incidence-rate ratios." and "_cons estimates baseline incidence rate." -- note the
+            # HYPHEN in "incidence-rate" there, which differs from the poisson model's unhyphenated wording.
+            _command = str(self._stata_command)
+            if _command.startswith(("poisson", "nbreg", "xtnbreg", "ztp", "ztnb")):
                 results._eform_label = "IRR"
                 results._eform_note = "Note: _cons estimates baseline incidence rate."
+                if _command.startswith(("nbreg", "xtnbreg", "ztnb")):
+                    # The dispersion row is NOT transformed, and Stata says so before the baseline note.
+                    results._eform_note = (
+                        "Note: Estimates are transformed only in the first equation to "
+                        "incidence-rate\n      ratios." + "\n" + results._eform_note
+                    )
             elif str(self._stata_command).startswith(("mlogit", "mprobit")):
                 results._eform_label = "RRR"
                 results._eform_note = (

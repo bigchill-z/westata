@@ -379,6 +379,8 @@ class Correlogram(ResultSerialisation):
     #: ``r(N_gaps)``; ``corrgram`` prints ``(note: time series has N gap(s))`` before the
     #: table when it is non-zero.
     n_gaps: int = 0
+    #: ``noplot`` suppresses the two character plots AND the "-1 0 1" scale row, narrowing the rule from 79 to 41.
+    noplot: bool = False
 
     def to_frame(self) -> pd.DataFrame:
         """The table as a DataFrame, which is the statsmodels-style way to read it."""
@@ -446,7 +448,10 @@ class Correlogram(ResultSerialisation):
         def cell(text: str, end: int, current: int) -> str:
             return " " * max(end - current - len(text), 0) + text
 
-        width = 79
+        # `noplot` DROPS THE TWO CHARACTER PLOTS, and with them the "-1 0 1" scale row and 38 columns.
+        # MEASURED on StataNow 19.5 (`corrgram y, noplot lags(5)`): the rule is 41 characters wide and the numbers
+        # are unchanged -- 1  0.1359  0.1381  2.2731  0.1316 in both forms.
+        width = 41 if self.noplot else 79
         lines: list[str] = []
         if self.n_gaps:
             lines.append(
@@ -455,9 +460,12 @@ class Correlogram(ResultSerialisation):
                 else f"(note: time series has {self.n_gaps} gaps)"
             )
             lines.append("")
+        if not self.noplot:
+            lines.append(
+                " " * 42 + "-1" + " " * 7 + "0" + " " * 7 + "1 -1" + " " * 7 + "0" + " " * 7 + "1"
+            )
         lines.extend(
             [
-                " " * 42 + "-1" + " " * 7 + "0" + " " * 7 + "1 -1" + " " * 7 + "0" + " " * 7 + "1",
                 # Header end columns measured from Stata: LAG starts at 1, AC ends at 13, PAC at 23,
                 # Q at 30, Prob>Q at 41; the two chart labels start at 43 and 62.
                 " "
@@ -469,7 +477,7 @@ class Correlogram(ResultSerialisation):
                 + "Q"
                 + " " * 5
                 + "Prob>Q".rjust(6)
-                + "  [Autocorrelation]  [Partial autocor]",
+                + ("" if self.noplot else "  [Autocorrelation]  [Partial autocor]"),
                 "-" * width,
             ]
         )
@@ -480,6 +488,11 @@ class Correlogram(ResultSerialisation):
             head += cell("." if not np.isfinite(row.pac) else f"{row.pac:.4f}", 24, len(head))
             head += cell(f"{row.q:.5g}", 33, len(head))
             head += cell(f"{row.pvalue:.4f}", 41, len(head))
+            if self.noplot:
+                # No charts, so no canvas to paint on -- and no trailing padding either, since Stata's
+                # noplot rows stop at the probability column.
+                lines.append(head[:width].ljust(width))
+                continue
             canvas = [" "] * width
             paint(canvas, row.ac, centre_ac)
             paint(canvas, row.pac, centre_pac)
@@ -505,6 +518,7 @@ def estat_correlogram(
     lags: int | None = None,
     time: str | Any | None = None,
     delta: float = 1.0,
+    noplot: bool = False,
 ) -> Correlogram:
     """``corrgram``: autocorrelations, partial autocorrelations and Q at each lag.
 
@@ -546,5 +560,7 @@ def estat_correlogram(
             )
         )
     return Correlogram(
-        rows=tuple(rows), n_gaps=0 if axis is None else axis.n_gaps
+        rows=tuple(rows),
+        n_gaps=0 if axis is None else axis.n_gaps,
+        noplot=noplot,
     )

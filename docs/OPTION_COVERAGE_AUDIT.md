@@ -1028,7 +1028,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat vif` | `uncentered` ✅（`nosort` 为 Python 扩展） | **完全覆盖** |
 | `estat ic` | `n()`/`df()` ✅ | `aiccorrected`/`aicconsistent`/`all` 显示开关 ⚠️（值已在结果对象中，无选择参数） |
 | `estat dwatson` | 无选项命令 ✅（`time`/`delta` 为便利） | **完全覆盖** |
-| `corrgram` | `lags()` ✅ | `noplot`/`yw` ❌ |
+| `corrgram` | **`estat_corrgram(..., noplot=True)`** / `yw` ❌ | ✅ | serial.py `Correlogram` | **`noplot` 已实现**：两列图、**`-1 0 1` 刻度行**、规则宽度 **79 → 41** 同时变，数值不变；**注**：本版 Stata 的 `estat corrgram` 直接报 `r(321)`，对标的是 `corrgram` 命令；见 §13.226 |
 | `estat bgodfrey` | **`estat_bgodfrey(..., small=True)`** | ✅ | bgodfrey.py | **`small` 已实现**：同一统计量按 **`F(p, n-k-p)`** 报告，**p 值改用 F 分布**（0.0133 → **0.0141**），与 Stata 一致；见 §13.225 |
 
 ### 9.6 `estat overid`/`endogenous`/`hettest`/`imtest`/`szroeter`/`ovtest`/`firststage`/`gof`/`classification`/`esize`/`auc`/`moran`/`mundlak`/`weakrobust`/`vce`/`summarize`
@@ -16934,3 +16934,74 @@ lags(p)  |             F               df                    Prob > F
 3. **"两个分布给出接近但不相同的 p"是一个天然的检测点。** 0.0133 与 0.0141 相差不大，
    但**断言"不等于 chi2 尾概率"能直接抓出没换分布的实现**——这比断言"等于 0.0141"更锋利，
    因为它不依赖抄录精度。
+
+### 13.226 `corrgram ..., noplot`：去掉两列字符图，**连带**去掉刻度行与 38 列宽度
+
+§9.5 第 1031 行记 `noplot`/`yw` 为 `❌`。本轮实现 `noplot`。
+
+#### 13.226.1 实测（StataNow 19.5，120 行序列，`lags(5)`）
+
+带图（默认）：
+
+```
+ LAG       AC       PAC      Q     Prob>Q  [Autocorrelation]  [Partial autocor]
+-------------------------------------------------------------------------------
+1        0.1359   0.1381   2.2731  0.1316          |-                 |-
+```
+
+**`noplot`**：
+
+```
+ LAG       AC       PAC      Q     Prob>Q
+-----------------------------------------
+1        0.1359   0.1381   2.2731  0.1316
+```
+
+#### 13.226.2 三处同时改变，缺一不可
+
+| 消失的东西 | 原因 |
+|---|---|
+| **`-1  0  1` 刻度行** | 它给图提供刻度，**图没了它就没有可标注的对象** |
+| **两个图列名** | 表头右半部分 |
+| **规则宽度 79 → 41** | 少了 38 个字符 |
+
+**数值一个都不动**（`0.1359 / 0.1381 / 2.2731 / 0.1316` 两式相同）。
+
+#### 13.226.3 实现时撞上的真实错误
+
+我先把 `width` 改成 41 但**仍在画字符图**，于是：
+
+```
+IndexError: list assignment index out of range
+    canvas[centre] = "|"
+```
+
+因为 `canvas = [" "] * width` 而 `paint` 要写第 62 列左右的位置。
+
+**这说明"改宽度"与"不画图"必须同时做**——**只改宽度会让渲染直接崩溃，而不是输出错版**。
+测试里专门留了一条 `test_the_option_does_not_raise_on_the_canvas`。
+
+#### 13.226.4 顺带澄清一个接口误解
+
+`estat corrgram` 在本版 Stata 里对 `regress`/`arima` 后**都报 `r(321) estat corrgram not valid`**；
+`noplot`/`yw` 属于 **`corrgram` 命令本身**（`corrgram.sthlp:200-206`），不是 `estat` 子命令。
+本包把它挂在 `estat_corrgram` 名下，**行为对齐的是 `corrgram` 命令**。
+
+#### 13.226.5 测试
+
+`tests/test_corrgram_noplot.py`（**10 项**）：接受 `noplot`、
+**两列图消失**、**刻度行消失**、**规则宽度 79 → 41**、
+**五阶统计量两式相同且与 Stata 一致**、
+**渲染文本里含同样数字**、**五行都还在**、**默认仍有图**、
+**不因画布越界而抛错**（本轮的 bug）、**`to_frame()` 不受影响**。
+
+回归：`corrgram`/`serial`/`estat` 系 → **1031 passed**；`check_naming.py` → 0 finding。
+
+#### 13.226.6 三条教训
+
+1. **"缩小布局"与"跳过绘制"必须成对。** 只改宽度会让 `canvas[...]` 越界——**崩溃比错版好发现**，
+   但**仍然是一次失败**。判据：改布局宽度前，先找出所有**按这个宽度分配**的结构。
+2. **刻度行属于图，不属于表。** 它看起来像一行数据，其实是图的坐标轴；
+   **去图时它必须一起去**，否则会留下一行没有意义的 `-1 0 1`。
+3. **`estat X` 与命令 `X` 可以是两套接口。** 本版 `estat corrgram` 直接报无效，
+   而 `corrgram` 命令可用。**先用参照实现跑一次，再决定对标哪个**。

@@ -75,6 +75,9 @@ class LincomResults:
     #: Dependent-variable name for the leftmost column of Stata's table
     #: ("consumption | Coefficient ..."). Empty when the caller did not supply one.
     response_name: str = ""
+    #: Confidence level for the printed interval. MEASURED on StataNow 19.5 (`lincom x, level(90)`): the header
+    #: reads `[90% conf. interval]` and the bounds move; the estimate, standard error and statistic do not.
+    level: float = 0.95
 
     def __str__(self) -> str:
         """Reproduce ``lincom`` exactly::
@@ -157,7 +160,9 @@ class LincomResults:
         _place(header_pieces, "Std. err.", 37)
         _place(header_pieces, statistic_label, 44)
         _place(header_pieces, "P>|" + statistic_label + "|", 53)
-        _place(header_pieces, "[95% conf. interval]", 78)
+        # THE LABEL FOLLOWS THE LEVEL. It was a literal, so `lincom x, level(90)` printed a 90% interval under a
+        # "95%" heading -- the same failure round 227 fixed in `margins`, found here by scanning for the literal.
+        _place(header_pieces, f"[{self.level * 100:g}% conf. interval]", 78)
         header = "".join(header_pieces)
 
         # THE ROW LABEL IS THE CALLER'S, NOT A LITERAL. `lincom` writes "(1)" while `nlcom` writes "_nl_1"
@@ -298,4 +303,5 @@ def run_lincom(
         eform=eform,
         label=label,
         response_name=str(response_name or ""),
+        level=float(level),
     )

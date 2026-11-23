@@ -1005,7 +1005,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 主要缺失 |
 |---|---|---|
-| `lincom` | `eform` ✅（**本轮修正**）、`level` ✅；**`or` 表头 ✅** | `hr/shr/irr/rr` 标签变体、`df()`、display ❌ | **`eform` 原有三处缺陷**：标准误未指数化、表头未改、响应名丢失；修正后 **两行与 Stata 逐字符一致**；见 §13.231 |
+| `lincom` | `eform` ✅（**§13.231 修正**）、`level` ✅（**表头已修正**）、**`or` 表头 ✅** | `hr/shr/irr/rr` 标签变体、display ❌ | **`level(90)` 表头曾写死为 `[95%`**，已修正；见 §13.231 / §13.244 |
 | `nlcom` | `level` ✅；**`eform` 已修正**；**行标签 `_nl_1` ✅**；**`df=` ✅** | `iterate()`、`post`、display ❌；多表达式语法 ❌ | **`df(#)` 已实现**：**切换到 t 推断**（`df(1)` 区间 `[-.2142086, 1.944203]`），**统计量不变**；`lrtest`/`testnl`/`nlcom` 三者 `df()` 行为各不相同；见 §13.242 |
 | `test` | `coef` ✅、语法解析较完整 ✅ | `mtest`/`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum`/`df()` ❌ |
 | `testnl` | 多约束表达式 ✅、函数库 ✅；**`df=` ✅** | `mtest`/`iterate()`/`nosvyadjust` ❌ | **`df(#)` 已实现**：**切换到 F 分布**（`chi2(1)=2.62 p=.1054` → `F(1,10)=2.62 p=.1364`），**与 `lrtest, df()` 行为不同**；见 §13.241 |
@@ -18172,3 +18172,74 @@ percent = f"[{first.level * 100:g}% conf. interval]"
    **没有任何数据联系**。**判据：渲染里出现具体数字常量时，问它是否应当跟着某个参数走。**
 3. **标签错比数值错更需要主动找。** 数值错会被任何一次比对抓到；
    **标签错只在"故意用非默认水平"时才暴露**。**判据：默认值之外的每一次测试，都要连表头一起看。**
+
+### 13.244 全库扫描"写死的 `95%`"：`lincom`、`pwcompare` **同样中招**
+
+承接 §13.243（`margins` 的表头写死）。本轮在源码中检索 `"[95% conf. interval]"` 字面量，
+**又找到两处**。
+
+#### 13.244.1 检索结果
+
+| 文件 | 结论 |
+|---|---|
+| `results/summary.py:1557/1561` | **已正确**：`_ci_label(level)` **跟随参数** |
+| `results/summary.py:60` | 注释已记载同类教训："silently mislabelling every number beneath it" |
+| **`postestimation/lincom.py:160`** | **写死** —— 本次修复 |
+| **`postestimation/contrast.py:826`** | **写死**（`PwCompareTable`）—— 本次修复 |
+| 其余（`first_stage_table`/`prais`/`psmatch`/`teffects_ra`/`tseries`） | 这些命令**没有 `level` 选项**，写死即正确 |
+
+#### 13.244.2 两处的实测与修正
+
+**`lincom`**（`level(90)`）：
+
+```
+修正前   (1) | .4821662 .0570185 8.46 0.000  .3880866  .5762457   表头 [95% conf. interval]  ❌
+修正后                                                             表头 [90% conf. interval]  ✅
+```
+
+**`pwcompare`**（`level(90)` / `level(99)`）：
+
+```
+0.90 | .623869 .1363085 .3989576 .8487804   表头 [90% conf. interval]  ✅
+0.99 | .623869 .1363085 .2704838 .9772542   表头 [99% conf. interval]  ✅
+```
+
+**两者的区间值本来就对**——`level` 一直参与 `ci_lower`/`ci_upper` 的计算，
+**只有标签是渲染时的字面量**。
+
+#### 13.244.3 根因是一种**两处无数据联系**的结构
+
+```python
+ci_lower = estimate - critical * std_err   # critical 来自 level ✅
+...
+f"[95% conf. interval]"                    # 渲染时写死 ❌
+```
+
+**一个由 `level` 算出的区间，配一个与 `level` 无关的标签。**
+两者终身可以一错一对。
+
+`results/summary.py` 的做法是对的（`_ci_label` 取 `level`），
+**正因如此，三个没这么做的渲染器是"离群点"，而不是设计选择**。
+
+#### 13.244.4 测试
+
+`tests/test_level_header_consistency.py`（**12 项**）：
+**`lincom` 表头跟随水平**、**其他水平下不出现 `95%`**、
+**`lincom` 端点随水平移动**、**`lincom` 估计值与标准误不动**、
+**`pwcompare` 表头跟随水平**、**不出现 `95%`**、
+**`pwcompare` 端点随水平移动**、**对比值与标准误不动**、
+**两处 `level` 都记录在结果上**、**默认仍是 95%**、
+**`lincom` 区间在各水平下对称**、
+**三个渲染器的标签写法一致**（`margins`/`lincom`/`pwcompare` 都必须是
+`[90% conf. interval]`）。
+
+回归：`lincom`/`contrast`/`margins` 系 → **395 passed**；`check_naming.py` → 0 finding。
+
+#### 13.244.5 三条教训
+
+1. **修一处同类缺陷后，立刻全库检索那个字面量。** `margins` 修完后一次 `grep`
+   就找到另外两处——**这类缺陷几乎从不孤立出现**。
+2. **区分"该跟随参数的"和"本就该写死的"。** `first_stage_table`/`prais`/`psmatch`/`teffects_ra`
+   也有 `[95%`，**但这些命令没有 `level` 选项**，写死是正确的。**判据：先看该命令是否接受 `level`。**
+3. **"两处无数据联系"是根本原因，不是"忘了改"。** 值与标签分别来自两个不相关的表达式，
+   **所以它们可以长期一错一对**。**判据：渲染出的每个数字/文字，都应当能追溯到同一个参数。**

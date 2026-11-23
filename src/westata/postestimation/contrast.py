@@ -784,11 +784,17 @@ class PwCompareTable(list):
         term: str = "",
         margin_label: str = "asbalanced",
         comparison: str = "Unadjusted",
+        level: float = 0.95,
     ) -> None:
         super().__init__(rows)
         self.term = str(term)
         self.margin_label = str(margin_label)
         self.comparison = str(comparison)
+        #: Confidence level for the printed interval. MEASURED on StataNow 19.5 (`pwcompare grp, level(90)`): the
+        #: header reads `[90% conf. interval]` and the two bounds move; contrast, standard error and statistic do not.
+        #: The BOUNDS already came from `level` -- only the header was a literal, so `level(90)` printed a 90%
+        #: interval under a "95%" label (the same failure round 227 fixed in `margins`).
+        self.level = float(level)
 
     def __str__(self) -> str:
         return self.render()
@@ -823,7 +829,8 @@ class PwCompareTable(list):
             [
                 rule,
                 f"{'':<13}|{self.comparison:>43}",
-                f"{'':<13}|   Contrast   Std. err.     [95% conf. interval]",
+                f"{'':<13}|   Contrast   Std. err.     "
+                f"[{self.level * 100:g}% conf. interval]",
                 "-" * 13 + "+" + "-" * (self._WIDTH - 14),
             ]
         )
@@ -888,4 +895,4 @@ def pairwise_compare(
         # correction is applied across all of them at once -- not per comparison.
         df = float(getattr(result, "df_resid", np.inf))
         rows = _adjust_rows(rows, method, level=level, df=df)
-    return PwCompareTable(rows, term=str(term))
+    return PwCompareTable(rows, term=str(term), level=float(level))

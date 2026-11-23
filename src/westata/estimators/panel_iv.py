@@ -590,6 +590,24 @@ def _xtivreg_cluster_meat(
 
 
 # ------------------------------------------------------------------- xtivreg
+class _FirstStageCarrier:
+    """Minimal carrier for :func:`render_first_stage`, which reads only ``iv_structure``.
+
+    The renderer is written against a fitted IV result; the panel model keeps its arrays separately, so this
+    adapter presents them in the shape the renderer expects. Sharing the renderer rather than re-implementing
+    the table here is what stops the two ``first`` blocks from drifting apart.
+    """
+
+    __slots__ = ("iv_structure", "cov_type")
+
+    def __init__(self, structure: dict[str, Any], cov_type: str = "robust") -> None:
+        self.iv_structure = structure
+        # `render_first_stage` reads `result.cov_type` to choose the VCE of each first-stage refit. Stata's
+        # `xtivreg ..., first` prints a G2SLS table -- `Wald chi(2)` and `z`, not `F` and `t` -- which is the
+        # robust/likelihood form, so the carrier declares `robust` rather than the OLS default.
+        self.cov_type = cov_type
+
+
 class PanelIVRegress:
     """Panel instrumental variables (Stata ``xtivreg``), ``fe`` and ``re``.
 
@@ -664,6 +682,53 @@ class PanelIVRegress:
         self._method = normalized
         self._model_data = model_data
 
+    def _first_stage_report(self) -> str:
+        """Stata's ``xtivreg ..., first`` block: the first-stage regression, printed ABOVE the main table.
+
+        MEASURED on StataNow 19.5 (200 rows, 20 panels, ``xtivreg y x (w = z), first``)::
+
+            First-stage G2SLS regression
+                                                     Number of obs    =        200
+                                                     Wald chi(2)      =        194
+                                                     Prob > chi2      =     0.0000
+
+            ------------------------------------------------------------------------------
+                       w | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+            -------------+----------------------------------------------------------------
+                       x |   .4971344   .0551486     9.01   0.000      .389045    .6052237
+                       z |   .5339349   .0525847    10.15   0.000     .4308707     .636999
+                   _cons |   .0395597   .0530506     0.75   0.456    -.0644177     .143537
+            ------------------------------------------------------------------------------
+
+        THE FIRST STAGE IS A LEVELS REGRESSION, not a within one. Measured both ways against those numbers:
+        levels OLS of ``w`` on ``x``, ``z`` and a constant gives 0.0395597 / 0.4971344 / 0.5339349 (exact), while
+        the within transform gives 0.0 / 0.4808922 / 0.5176542 -- which differs and would still look plausible.
+        """
+
+        from westata.estimators.first_stage_table import render_first_stage
+
+        # `_X` holds the exogenous design WITH its constant and does NOT include the excluded instruments,
+        # so the instruments are pulled from the retained frame by name.
+        exog = np.asarray(self._X, dtype=float)
+        frame = self._model_data
+        instruments = np.column_stack(
+            [np.asarray(frame[name], dtype=float) for name in self._instrument_names]
+        )
+        # `render_first_stage` is the SAME renderer `IV2SLS ..., first` uses, so the two commands cannot
+        # drift; it reads an `iv_structure` mapping, assembled here from the panel model's own arrays.
+        stub = _FirstStageCarrier(
+            {
+                "exog": exog,
+                "endog": np.asarray(self._W, dtype=float),
+                "instruments": instruments,
+                "exog_names": list(self._exog_names),
+                "instrument_names": list(self._instrument_names),
+                "endog_names": list(self._endog_names),
+            }
+        )
+        body = render_first_stage(stub)
+        return "First-stage G2SLS regression" + chr(10) + body
+
     # -------------------------------------------------------------- builders
     @classmethod
     def from_formula(
@@ -673,7 +738,7 @@ class PanelIVRegress:
         *,
         entity: str,
         time: str | None = None,
-        method: str = "fe",
+        method: str = "re",
         subset: Any = None,
     ) -> "PanelIVRegress":
         """Build the model from ``"y ~ w + (endog = z)"``.
@@ -804,6 +869,7 @@ class PanelIVRegress:
         *,
         maxiter: int = 100,
         strict: bool = False,
+        first: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -922,7 +988,7 @@ class PanelIVRegress:
             n_clust=n_clust,
         )
 
-        return StataResults(
+        _fitted = StataResults(
             params=params,
             param_names=names,
             cov=cov,
@@ -938,6 +1004,9 @@ class PanelIVRegress:
             design_matrix=(design, names),
             model_data=self._model_data,
         )
+        if first:
+            _fitted.first_stage_report = self._first_stage_report()  # type: ignore[attr-defined]
+        return _fitted
 
     # ------------------------------------------------------ robust covariance
     def _robust_cov(

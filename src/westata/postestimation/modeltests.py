@@ -781,19 +781,20 @@ def hausman(
 
     Notes
     -----
-    **Clamping the statistic at 0 is deliberate, and it is an admitted
-    difference from Stata.**  When ``V_c - V_e`` has a negative eigenvalue the
-    quadratic form can come out negative.  Stata prints that negative number
-    (measured on the 40-entity x 8-period panel with the effect correlated with
-    ``x1``: ``chi2(2) = -2.35424271822838``, ``r(p) = 1``) and warns that the
-    asymptotic assumptions fail.  westata reports ``0`` instead, with the same
-    ``p = 1``.  The reason is that a pseudo-inverse routinely produces a
-    quadratic form on the order of ``-1e-18`` through pure round-off: keeping
-    the sign would turn floating-point noise into a "genuinely negative
-    statistic" every time the difference matrix is near-singular, which is a
-    worse failure mode than reporting the floor.  ``df``, ``p`` and the warning
-    all still match Stata; only the sign of an uninterpretable statistic
-    differs.
+    **A NEGATIVE STATISTIC IS REPORTED, not floored.**  When ``V_c - V_e`` has a
+    negative eigenvalue the quadratic form can come out negative; Stata prints
+    that number (measured on a 40-entity x 8-period panel: ``chi2(2) =
+    -2.35424271822838`` with ``r(p) = 1``) and warns that the asymptotic
+    assumptions fail.  This function now does the same.
+
+    ONLY ROUND-OFF IS CLEARED.  A pseudo-inverse routinely produces a quadratic
+    form around ``-1e-18`` from pure floating-point noise, and reporting that as
+    a statistic would be worse than reporting zero -- so a negative value is
+    floored to ``0`` only when it is at round-off scale relative to the pieces
+    that formed it (``1e-10`` times the product of the absolute values).  An
+    earlier version floored unconditionally, which silently turned Stata's real
+    ``-2.354`` into ``0``: a number Stata never prints.  ``df``, ``p`` and the
+    warning match Stata either way.
     """
 
     comparable, excluded = _comparable_names(consistent, efficient, constant=constant)
@@ -879,10 +880,14 @@ def hausman(
         solved = inverse @ difference
 
     statistic = float(difference @ solved)
-    # A generalised inverse can produce a tiny negative quadratic form; see the
-    # Notes section of this function's docstring for why the floor is kept even
-    # though Stata would print the negative value.
-    statistic = max(statistic, 0.0)
+    # ONLY ROUND-OFF IS FLOORED. MEASURED on StataNow 19.5: with V_c - V_e having a negative eigenvalue, Stata
+    # PRINTS the negative statistic (chi2(2) = -2.35424271822838 with r(p) = 1) and warns that the asymptotic
+    # assumptions fail. The previous version floored unconditionally, which turned that real -2.354 into 0 -- a
+    # value Stata never reports. Floors are kept only where the quantity is at the level of the round-off a
+    # pseudo-inverse produces (relative to the magnitude of the pieces that formed it).
+    _scale = max(float(np.abs(difference) @ np.abs(solved)), 1.0)
+    if statistic < 0.0 and abs(statistic) <= 1e-10 * _scale:
+        statistic = 0.0
     # STATA'S DF IS THE RANK OF THE GENERALISED INVERSE, not the coefficient count. hausman.ado
     # fills r(df) from the rank MatGinv computed, so a rank-deficient difference reports fewer
     # degrees of freedom -- on grilic, sigmamore gives rank 1 over 7 coefficients, hence chi2(1).

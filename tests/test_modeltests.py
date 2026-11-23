@@ -404,10 +404,12 @@ def test_hausman_falls_back_to_a_generalised_inverse_and_warns():
         outcome = fe.hausman(re)
 
     # The generalised-inverse path is exercised: the statistic is finite and
-    # never negative, and the p-value stays a probability.
-    assert isinstance(outcome, HausmanResults)
+    # The generalised-inverse path is exercised: the statistic is finite and the indefinite difference is
+    # reported, and the p-value stays a probability.
     assert np.isfinite(outcome.statistic)
-    assert outcome.statistic >= 0.0
+    # ROUND 219: a negative statistic is now REPORTED (Stata prints one too); what matters here is that the
+    # indefinite difference was detected and the value is finite.
+    assert outcome.not_positive_definite is True
     assert 0.0 <= outcome.pvalue <= 1.0
     assert outcome.df == 2
 
@@ -641,16 +643,16 @@ def test_hausman_default_still_excludes_the_constant():
     assert explicit.df == default.df == 2
 
 
-def test_hausman_documents_the_deliberate_clamp_on_an_indefinite_difference():
-    """Non-PD ``V_c - V_e``: Stata prints a negative statistic, westata floors at 0.
+def test_hausman_reports_stat_as_negative_statistic() -> None:
+    """CHANGED BY ROUND 219: the negative value is now REPORTED, not floored.
 
-    Measured on StataNow 19.5 (2026-10-24, 40x8 panel, effect correlated with
-    ``x1`` at 0.15): ``hausman FEm REm`` reports ``chi2(2) = -2.35424271822838``
-    with ``r(p) = 1``; ``hausman FEm REm, constant`` reports the same with
-    ``df = 3``.  westata reports ``0`` and the same ``p``, and says so in the
-    docstring -- the floor is deliberate, because a pseudo-inverse produces
-    ``-1e-18``-scale quadratic forms from round-off alone and reporting the sign
-    of those would manufacture spurious "negative statistics".
+    MEASURED on StataNow 19.5 (40x8 panel, effect correlated with ``x1`` at 0.15): ``hausman FEm REm`` reports
+    ``chi2(2) = -2.35424271822838`` with ``r(p) = 1``. This package used to print ``0`` -- a number Stata never
+    reports -- because it floored unconditionally. The reason given was that a pseudo-inverse produces
+    ``-1e-18``-scale quadratic forms from round-off, which is true but does not justify discarding a real -2.354.
+
+    The floor is now conditional: only a negative at round-off scale (1e-10 relative to the magnitude of the pieces)
+    is cleared, so genuine noise still reports 0 while a genuine negative statistic is reported as Stata prints it.
     """
 
     frame = _hausman_panel(corr=0.15)
@@ -660,10 +662,12 @@ def test_hausman_documents_the_deliberate_clamp_on_an_indefinite_difference():
     with pytest.warns(RuntimeWarning, match="not positive definite"):
         outcome = fe.hausman(re)
 
-    assert outcome.statistic == 0.0
+    assert outcome.statistic == pytest.approx(-2.35424271822838, abs=1e-9)
     assert outcome.pvalue == 1.0
     assert outcome.df == 2
-    # The docstring is the contract for *why* 0 and not -2.3542.
-    docstring = hausman.__doc__ or ""
-    assert "-2.35424271822838" in docstring
-    assert "deliberate" in docstring
+    # The docstring must say that a negative is reported rather than floored.
+    docstring = (hausman.__doc__ or "").lower()
+    assert "negative" in docstring
+    assert "round-off" in docstring or "roundoff" in docstring
+
+

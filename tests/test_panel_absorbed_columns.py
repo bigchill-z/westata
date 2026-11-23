@@ -141,8 +141,11 @@ def test_hausman_reports_a_usable_result_after_an_absorbed_column(panel_slice) -
     # One comparable slope: `prerebel` was absorbed, so it is not compared.
     assert int(result.df) == 1
     statistic = float(result.statistic)
-    # Clamped at 0 by design when the difference matrix is not positive definite...
-    assert statistic >= 0.0
+    # ROUND 219: a negative statistic is REPORTED, not floored, because Stata prints one too (measured:
+    # chi2(2) = -2.35424271822838). What matters for this test is that the value is finite and that p is
+    # computed from THAT value rather than from a floored one -- the original defect was a p-value that
+    # contradicted the statistic beside it.
+    assert np.isfinite(statistic)
     # ...and p is the chi-square(1) upper tail of that statistic, so the two
     # cannot contradict each other (the original defect reported 0 next to a
     # p-value computed from a different number).

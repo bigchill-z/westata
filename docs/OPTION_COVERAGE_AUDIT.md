@@ -538,7 +538,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `correlation(independent)` | `correlation="independent"` | ✅ | panel_iv.py:1601-1604 | |
-| `correlation(ar1/psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1564-1565,1596-1600 | 有意排除 |
+| `correlation(ar1/psar1)` | `correlation=` | ✅ | panel_iv.py `PanelPcse` | **三种均已实现且逐位吻合**：indep 0.6483151206、ar1 0.6339819363、psar1 0.6382424502；见 §13.145 |
 | `rhotype()` / `np1` | `rhotype=` / `np1=` | ✅ | panel_iv.py `PanelPcse._panel_rho` | 四种 AR(1) 系数算法逐位吻合；`np1` 仅不平衡面板生效；见 §13.95 |
 | `hetonly` / `independent` | `assumption="hetonly"` / `"independent"` | ✅ | panel_iv.py `PanelPcse` | 三种扰动假设，标准误逐位吻合；见 §13.93 |
 | `casewise`/`pairwise` | `selection=` | ✅ | panel_iv.py:1570-1611 | |
@@ -11029,3 +11029,62 @@ def _linear(beta):
 2. **守卫的范围要和语义一致。** 只有"依赖时间的相关结构"需要等间距检查；
    `corr(independent)` 不该触发。写成"所有 `corr` 都查"会误拒合法数据。
 3. **步长比较必须在组内。** 用全局差分会让"晚开始的面板"被误判为不等间距。
+
+
+### 13.145 `xtpcse ..., correlation(ar1/psar1)`：审计表写「有意排除」，实际早已实现且精确
+
+§6.8 记 `correlation(ar1/psar1)` 为 `⛔`（"有意排除"）。本轮核实：**三种结构全部已实现且逐位吻合**。
+
+#### 13.145.1 目标值（StataNow 19.5，20 组×8 期）
+
+| `correlation` | `x` | `_cons` |
+|---|---|---|
+| `independent` | 0.6483151206 | 1.1686210106 |
+| **`ar1`** | **0.6339819363** | **1.1720401006** |
+| **`psar1`** | **0.6382424502** | **1.1843103688** |
+
+本包三项**逐一逐位吻合**，且 `e(corr)` 正确报告所用的结构。
+
+#### 13.145.2 `psar1` 不是 `ar1` 换个标签
+
+- `ar1`：跨面板估计**一个共同**自相关系数（`xtgls.ado` mc1）；
+- `psar1`：**每个面板各自**估计一个（mc2），`Omega` 的块结构不同。
+
+实测印证：`psar1` 的 0.6382 **落在 `independent`(0.6483) 与 `ar1`(0.6340) 之间**，
+而不是贴在 `ar1` 上。测试显式断言这一区间关系。
+
+#### 13.145.3 `rhotype` 与 `correlation(ar1)` 可组合
+
+| `rhotype` | `x` |
+|---|---|
+| `regress`（默认） | 0.6339819363 |
+| `freg` | 0.6336045168 |
+| `tscorr` | 0.6355632250 |
+| `dw` | 0.6317326143 |
+
+**四者互不相同**，且默认与 Stata 精确一致。
+
+#### 13.145.4 审计表的这一行是"过时的排除标记"
+
+`panel_iv.py:2029` 的文档字符串仍写着 "`correlation(ar1/psar1)` - which replaces OLS with
+Prais-Winsten - raises"。而实测两者都能跑、都精确。
+
+这是本阶段第 6 次遇到**审计表与实际不符**，且这次是 `⛔`（比 `❌` 更"确定"的标记）——
+**`⛔` 同样需要复核**，它可能是"曾经排除、后来实现、忘了改标记"。
+
+#### 13.145.5 测试
+
+`tests/test_xtpcse_correlation.py`（**7 项**）：三种各自与 Stata（`x` 与截距）、
+**三者互不相同**、**`psar1` 不等于 `ar1` 且落在两者之间**、
+**`e(corr)` 报告所用结构**、**`rhotype` 四个取值互不相同且默认与 Stata 一致**。
+
+回归：`xtpcse`/`panel_iv`/`xtgls` → **174 passed**；`check_naming.py` → 0 finding。
+
+#### 13.145.6 三条教训
+
+1. **`⛔` 标记也要复核。** 它读起来像"确定不支持"，实际上可能是"曾排除、后实现、未更新"。
+   本轮一行 `correlation="ar1"` 的调用就证伪了它。
+2. **"有意排除"的文档字符串会自我加固。** `panel_iv.py:2029` 的说明让后来者不去尝试。
+   这与第 308 条（错注释让功能停滞）是同一机制，只是载体从代码注释变成审计表。
+3. **截距名与位置都可能不同。** 本包是 `Intercept` 且在前，Stata 是 `_cons` 且在后。
+   测试必须**按名字**取（第 254 条的重申）。

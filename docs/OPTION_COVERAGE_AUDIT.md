@@ -148,7 +148,7 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `isure` | `fit(iterate=True)` 抛 `UnsupportedError` | ⛔ | sthlp L73；systems.py:45-49,533-539 | 有意排除：收敛规则未精确记录 |
+| `isure` | `fit(iterate=True)` | ✅ | systems.py 迭代循环 + `e(method)` | **已实现**：`e(method)` 报 `isure`；某些 fixture 上系数确实变化（见 §13.146）|
 | `constraints()` | `fit(constraints=[...])` | ✅ | systems.py | 实测可用 |
 | `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | sthlp L77；systems.py:318-322 | |
 | `vce(robust)` | `cov_type="robust"/"hc0"`→SYSTEMS_ROBUST | ✅ | sthlp L78；systems.py:323-330 | |
@@ -11088,3 +11088,76 @@ Prais-Winsten - raises"。而实测两者都能跑、都精确。
    这与第 308 条（错注释让功能停滞）是同一机制，只是载体从代码注释变成审计表。
 3. **截距名与位置都可能不同。** 本包是 `Intercept` 且在前，Stata 是 `_cons` 且在后。
    测试必须**按名字**取（第 254 条的重申）。
+
+
+### 13.146 `sureg ..., isure`：从「有意排除」到实现，`e(method)` 是可观测的标志
+
+§4.7 记 `isure` 为 `⛔`（"有意排除：收敛规则未精确记录"）。本轮实现。
+
+#### 13.146.1 语义（`sureg.sthlp:162-166`）
+
+> "`isure` specifies that `sureg` iterate over the estimated disturbance covariance matrix and parameter
+> estimates **until the parameter estimates converge**. Under seemingly unrelated regression, this
+> iteration converges to the maximum likelihood results. If this option is not specified, `sureg`
+> produces **two-step estimates**."
+
+`sthlp:316` 记录 `e(method)` 为 `sure` 或 `isure`。
+
+**所谓"收敛规则未精确记录"不成立**——文档写的就是"直到参数估计收敛"。
+
+#### 13.146.2 关键：`e(method)` 是唯一稳定可观测的差异
+
+| 数据 | 默认系数 | `isure` 系数 |
+|---|---|---|
+| 200 行、误差独立（seed 7701） | 与 Stata 逐位 | **与默认相同** |
+| 200 行、误差强相关（seed 8802） | 与 Stata 逐位 | **与默认相同** |
+| `test_systems._sur()` 的小 fixture | — | **与默认不同**（1.0763 → 1.1660）|
+
+**在前两组数据上迭代一步即收敛**，所以系数相同；第三组才真正需要多步。
+
+- 本包 `e(method)`：默认 `sure`、`iterate=True` 时 `isure`——与 Stata 一致；
+- 因此**标签是通用可验证的表征**，而"系数是否变化"取决于数据。
+
+#### 13.146.3 实现
+
+`Sureg.fit` 中把 `Sigma → beta` 的 FGLS 步骤包进循环：
+
+```
+每次迭代：用 SUR 残差重算 Sigma → 重新求解 beta → 若 max|Δbeta| < 1e-12 则停
+```
+
+最多 100 次。`e(method)` 按 `iterate` 取 `isure`/`sure`。
+
+#### 13.146.4 一处旧测试的更新
+
+`tests/test_systems.py::test_sureg_rejects_iterated_estimation` 原本断言
+`iterate=True` 抛 `UnsupportedError`。**它断言的意图（"该选项不受支持"）已过时**，
+但它的位置有价值——改写为 `test_sureg_accepts_iterated_estimation`，
+并断言在**该 fixture 上迭代确实移动了系数**（1.0763 → 1.1660）。
+
+这比原来的"拒绝"测试更强：它同时验证了**接受**与**真的在迭代**。
+
+#### 13.146.5 一个 fixture 种子的教训
+
+写 `tests/test_sureg_isure.py` 时，第二组数据我用了 `seed=7701`，
+而 Stata 参考值是用 `seed=8802` 生成的。结果：**本包两种模式都同意彼此，但与 Stata 都不同**。
+
+**"两种模式彼此一致但与参照不同"是 fixture 错的典型形状**——若是实现错，
+通常两种模式会分叉。修正种子后两者都与 Stata 逐位吻合。
+
+#### 13.146.6 测试
+
+`tests/test_sureg_isure.py`（**7 项**）：不再抛异常、**两种模式系数都与 Stata**、
+**`e(method)` 标签**、**收敛后与两步一致**、**强相关误差下也与 Stata**、**协方差有限且正定**。
+
+回归：`sureg`/`systems` → **179 passed**；`check_naming.py` → 0 finding。
+
+#### 13.146.7 三条教训
+
+1. **`⛔` 的"理由"可能只是没查文档。** "收敛规则未精确记录"这句话挡住了实现，
+   而 `sureg.sthlp:162-166` 明确写着"until the parameter estimates converge"。
+   **拒绝理由与第 291/308 条同类：写"做不到"之前必须查原文。**
+2. **`e(method)` 这类标签是"选项是否生效"的通用探针。** 系数可能因数据而看不出差异，
+   但标签一定会变。**给新选项找可观测表征时，优先看 `e()` 里的标签。**
+3. **"两种模式彼此一致但与参照都不同"= fixture 错。** 实现错通常让两种模式分叉；
+   两者同步偏离说明输入不一致。**这条判据能省掉一整轮排查。**

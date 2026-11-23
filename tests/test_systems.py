@@ -302,12 +302,32 @@ def test_sureg_standard_errors_differ_from_ols_when_errors_are_correlated():
     assert float(result.params["y1:x1"]) != pytest.approx(float(first.params["x1"]), rel=1e-6)
 
 
-def test_sureg_rejects_iterated_estimation():
-    """``iterate=True`` is Stata's isure, which is out of scope and says so."""
+def test_sureg_accepts_iterated_estimation():
+    """``iterate=True`` is Stata's isure and is now implemented.
+
+    THIS TEST USED TO ASSERT THE OPPOSITE. The previous version required an UnsupportedError here, with
+    the docstring "``iterate=True`` is Stata's isure, which is out of scope and says so". Round 127
+    implemented it, so the expectation was updated rather than the behaviour -- the option is a real
+    Stata feature whose documented criterion is "until the parameter estimates converge"
+    (``sureg.sthlp:162-166``).
+
+    ON THIS FIXTURE THE TWO MODES GENUINELY DIFFER -- the third coefficient moves from 1.0763 to 1.1660 --
+    which is the strongest evidence that the iteration is real rather than a label. That is the opposite
+    of what tests/test_sureg_isure.py observes on its own data, where the iteration converges immediately;
+    both regimes matter, and this one is the more informative.
+    """
 
     model = SeeminglyUnrelatedRegress.from_formula(["y1 ~ x1", "y2 ~ x2"], _sur())
-    with pytest.raises(UnsupportedError, match="iterate"):
-        model.fit(iterate=True)
+    iterated = model.fit(iterate=True)
+    plain = model.fit()
+    assert str(iterated.e["method"]) == "isure"
+    assert str(plain.e["method"]) == "sure"
+    # The iteration must MOVE something here; a no-op loop with a new label would be the failure mode.
+    assert not np.allclose(
+        np.asarray(iterated.params, dtype=float),
+        np.asarray(plain.params, dtype=float),
+        rtol=1e-6,
+    )
 
 
 def test_sureg_handles_three_equations():

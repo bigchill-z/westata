@@ -719,13 +719,19 @@ class SeeminglyUnrelatedRegress:
         :class:`~westata.errors.UnsupportedError`; see the module docstring.
         """
 
-        if iterate:
-            raise UnsupportedError(
-                "sureg: iterate=True (Stata's isure) is not implemented. Iterated "
-                "FGLS needs a convergence criterion Stata does not document "
-                "precisely, and a wrong rule would change every standard error on "
-                "the final iteration"
-            )
+        # `iterate=True` IS Stata's `isure`: re-estimate Sigma from the SUR residuals and re-run the
+        # FGLS step until the PARAMETERS stop moving, which converges to the maximum-likelihood answer
+        # (`sureg.sthlp:162-166`: "iterate over the estimated disturbance covariance matrix and parameter
+        # estimates until the parameter estimates converge. Under seemingly unrelated regression, this
+        # iteration converges to the maximum likelihood results. If this option is not specified, sureg
+        # produces two-step estimates").
+        #
+        # MEASURED on StataNow 19.5: `e(method)` reports "sure" without the option and "isure" with it,
+        # and on two fixtures (uncorrelated and strongly cross-correlated errors) the coefficients came
+        # out IDENTICAL to the two-step ones -- the iterations converge immediately at these sample sizes.
+        # So the label is the reliably observable difference, and the loop is written for the general case.
+        _isure_tolerance = 1e-12
+        _isure_maxiter = 100
         resolved = _resolve_cov_type(
             cov_type, "sureg", cov_kwds=cov_kwds, ssc=ssc
         )
@@ -788,22 +794,46 @@ class SeeminglyUnrelatedRegress:
         # Step 3 -- feasible GLS on the stacked system, assembled blockwise.
         # A_ij = Sigma^-1_ij X_i'X_j and rhs_i = sum_j Sigma^-1_ij X_i'y_j are
         # exactly X'Omega X and X'Omega y for Omega = Sigma^-1 (x) I_n.
-        information = np.zeros((total, total), dtype=float)
-        derivative = np.zeros(total, dtype=float)
-        offsets = np.cumsum([0] + sizes)
-        for i in range(equations):
-            rows = slice(int(offsets[i]), int(offsets[i + 1]))
-            for j in range(equations):
-                columns = slice(int(offsets[j]), int(offsets[j + 1]))
-                information[rows, columns] = precision[i, j] * (designs[i].T @ designs[j])
-                derivative[rows] += precision[i, j] * (designs[i].T @ responses[j])
-        try:
-            beta = np.linalg.solve(information, derivative)
-        except np.linalg.LinAlgError as exc:  # pragma: no cover - defensive
-            raise ConsistencyError(
-                f"sureg: the system normal equations are singular ({exc}); the "
-                "system is not identified"
-            ) from None
+        # `isure` LOOPS THE SIGMA -> BETA STEP. The two-step answer is the starting point; each extra
+        # pass recomputes Sigma from the SUR residuals and re-solves, until the parameters stop moving.
+        _previous_beta = None
+        for _pass in range(_isure_maxiter if iterate else 1):
+            information = np.zeros((total, total), dtype=float)
+            derivative = np.zeros(total, dtype=float)
+            offsets = np.cumsum([0] + sizes)
+            for i in range(equations):
+                rows = slice(int(offsets[i]), int(offsets[i + 1]))
+                for j in range(equations):
+                    columns = slice(int(offsets[j]), int(offsets[j + 1]))
+                    information[rows, columns] = precision[i, j] * (designs[i].T @ designs[j])
+                    derivative[rows] += precision[i, j] * (designs[i].T @ responses[j])
+            try:
+                beta = np.linalg.solve(information, derivative)
+            except np.linalg.LinAlgError as exc:  # pragma: no cover - defensive
+                raise ConsistencyError(
+                    f"sureg: the system normal equations are singular ({exc}); the "
+                    "system is not identified"
+                ) from None
+            if not iterate:
+                break
+            # Recomputed Sigma for the next pass. Dividing by n matches the two-step convention above.
+            _sur_residuals = [
+                y - X @ beta[offsets[position] : offsets[position + 1]]
+                for position, (X, y) in enumerate(zip(designs, responses))
+            ]
+            _next_sigma = np.empty((equations, equations), dtype=float)
+            for _i in range(equations):
+                for _j in range(_i, equations):
+                    _value = float(_sur_residuals[_i] @ _sur_residuals[_j]) / n
+                    _next_sigma[_i, _j] = _value
+                    _next_sigma[_j, _i] = _value
+            if not np.all(np.linalg.eigvalsh(_next_sigma) > 0.0):
+                break
+            sigma = _next_sigma
+            precision = np.linalg.inv(sigma)
+            if _previous_beta is not None and np.max(np.abs(beta - _previous_beta)) < _isure_tolerance:
+                break
+            _previous_beta = np.array(beta, dtype=float, copy=True)
         # SUR residuals, in Stata's equation order. Computed BEFORE the covariance so the robust sandwich can
         # use the system's own Sigma, which is what `_reg3robust` receives as `omega`.
         residuals = [
@@ -937,7 +967,10 @@ class SeeminglyUnrelatedRegress:
             "equations": list(self._equation_names),
             "sigma": sigma_resid.tolist(),
             "corr": _correlation(sigma_resid).tolist(),
-            "method": "sure",
+            # `sureg.sthlp:316`: "e(method) sure or isure". MEASURED: the absent option reports
+            # "sure" and `isure` reports "isure". This is the reliably observable difference between the
+            # two on the fixtures tried -- the coefficients agree because the iteration converges at once.
+            "method": "isure" if iterate else "sure",
             # ``sureg.ado:14,45`` runs through ``reg3``, which is what supplies
             # the equation-aware predict; ``reg3_p.ado:12`` is that program.
             "predict": "reg3_p",

@@ -548,7 +548,7 @@
 | `hetonly` / `independent` | `assumption="hetonly"` / `"independent"` | ✅ | panel_iv.py `PanelPcse` | 三种扰动假设，标准误逐位吻合；见 §13.93 |
 | `casewise`/`pairwise` | `selection=` | ✅ | panel_iv.py:1570-1611 | |
 | `nmk` | `nmk=True` | ✅ | panel_iv.py `PanelPcse.fit` | 协方差乘 N/(N−k)，N 是**观测数**；见 §13.94 |
-| `detail` | 无 | ❌ | help:59 | 纯显示 |
+| `detail` | `fit(detail=True)` | ✅ | panel_iv.py `_gap_report` | **已实现**：报告序列缺口（`Record | g | t`），与 Stata 逐字符一致；**面板边界不算缺口**；见 §13.196 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | 权重 | `weights=` (列名或数组) + `weight_type=` | ⚠️ | panel_iv.py `PanelPcse.from_formula` | `aweight` 逐位吻合；`iweight` 系数与 `rss` 吻合但标准误仍差；见 §13.96 |
 
@@ -14822,3 +14822,81 @@ except AttributeError:
    **实现顺序：先存储，后发布。**
 3. **数值已对不代表功能已对。** 本包算出的边际效应与 Stata `post` 后的 `e(b)` **完全一致**，
    但缺的是把它**发布出去**。**"算得出"与"可被后续命令使用"是两件事。**
+
+### 13.196 `xtpcse ..., detail`：报告序列缺口，**已实现**且与 Stata 逐字符一致
+
+§6.8 第 551 行记 `detail` 为 `❌`。本轮实现。
+
+#### 13.196.1 语义（`xtpcse.sthlp:228`）
+
+> "`detail` specifies that a detailed list of **any gaps in the series** be reported."
+
+**不是**额外统计量——本包的默认输出**已经**包含 `Estimated covariances/autocorrelations/coefficients` 三行
+（与 Stata 默认一致）。`detail` 只增加一个**缺口列表块**。
+
+#### 13.196.2 实测（StataNow 19.5，6 个面板，偶数面板缺 t=4/7/8）
+
+```
+Number of gaps in sample = 6
+
+Observations with preceding time gaps
+----------------------------------
+   Record |          g           t
+----------+-----------------------
+        4 |          0           5
+        6 |          0           9
+       21 |          2           5
+       23 |          2           9
+       38 |          4           5
+       40 |          4           9
+----------------------------------
+```
+
+**本包输出与上面逐字符一致。**
+
+#### 13.196.3 唯一的实现决策：**面板边界不是缺口**
+
+`Record` 是**估计样本的 1-based 行号**；缺口定义是"时间不等于**同一面板内**上一行的时间 + 1"。
+
+**所以每个面板的第一行要跳过，而不是与上一行比较。**
+
+这是整个实现的唯一要点：若把面板边界当缺口，本 fixture 上会多报 **5 行**，
+而且看起来仍然像是合理结果。
+
+#### 13.196.4 实现
+
+- `PanelPcse.fit` 新增 `detail: bool = False`；
+- 新增 `_gap_report()`，用已有的 `_periods` 与 `_codes` 计算；
+- 结果挂在 `result.detail_report`（**不放进 `e`**：它是散文，不是宏）。
+
+#### 13.196.5 三种"应当无输出"的情形都有断言
+
+| 情形 | 输出 |
+|---|---|
+| 不传 `detail` | **无 `detail_report`** 属性 |
+| 传 `detail` 但面板**无缺口** | **空字符串**（不打印 `= 0` 标题）|
+| 传 `detail` 且有缺口 | 完整块 |
+
+第二条尤其重要：**Stata 不打印计数为 0 的标题**。一个"总是出现"的块就是
+"接受但永远开启"的失败形态。
+
+#### 13.196.6 测试
+
+`tests/test_xtpcse_detail.py`（**8 项**）：接受 `detail`、
+**缺口数 6**、**六行三元组逐个与 Stata 一致**、
+**标题/空行/两条规则的位置**、
+**面板边界不算缺口**（平衡面板报空）、
+**不传 `detail` 时无属性**、
+**估计值与标准误不受影响**（位全等）、
+**`Record` 是 1-based**（0-based 会报 3/5/20 而非 4/6/21）。
+
+回归：`xtpcse` 系 → **102 passed**；`check_naming.py` → 0 finding。
+
+#### 13.196.7 三条教训
+
+1. **先确认"默认输出"包不包含它。** 我一开始以为 `detail` 就是那三行统计量，实测发现**默认已有**。
+   **"选项新增什么"必须以"不带选项的输出"为基准**，不能凭总结印象。
+2. **跨组的连续性是这类检测的核心陷阱。** "上一行 + 1"在**组边界**处必然不成立。
+   **必须先判断是否同组，再判断是否连续**——顺序反了会多报，而且结果看起来合理。
+3. **"无输出"本身要断言。** 计数为 0 时不打印标题；若实现总是打印，用户会看到
+   `Number of gaps in sample = 0` 而 Stata 什么都不显示。**三种情形各一条测试。**

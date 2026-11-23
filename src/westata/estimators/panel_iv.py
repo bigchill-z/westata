@@ -2312,6 +2312,7 @@ class PanelPcse:
         *,
         maxiter: int = 100,
         strict: bool = False,
+        detail: bool = False,
     ) -> StataResults:
         """OLS with the panel-corrected VCE.
 
@@ -2578,7 +2579,7 @@ class PanelPcse:
             e["n_sigma"] = float(n_sigma)
             e["missmeth"] = "casewise"
 
-        return StataResults(
+        _fitted = StataResults(
             params=beta,
             param_names=list(self._param_names),
             cov=cov,
@@ -2598,10 +2599,65 @@ class PanelPcse:
             design_matrix=(self._X, list(self._param_names)),
             model_data=self._model_data,
         )
+        # `xtpcse ..., detail` prints the gap block ABOVE the estimation table, so it is attached to the
+        # result rather than injected into `e` (it is prose, not a macro).
+        if detail:
+            _fitted.detail_report = self._gap_report()  # type: ignore[attr-defined]
+        return _fitted
 
     # -------------------------------------------------------------- internals
     def _panel_periods(self) -> np.ndarray | None:
         return self._periods
+
+    def _gap_report(self) -> str:
+        """Stata's ``xtpcse ..., detail`` block: a list of observations whose preceding time period is missing.
+
+        ``xtpcse.sthlp:228``: "``detail`` specifies that a detailed list of any gaps in the series be reported".
+        MEASURED on StataNow 19.5 with deliberately gapped panels::
+
+            Number of gaps in sample = 6
+
+            Observations with preceding time gaps
+            ----------------------------------
+               Record |          g           t
+            ----------+-----------------------
+                    4 |          0           5
+
+        ``Record`` is the 1-BASED ROW of the estimation sample, and a gap is an observation whose time is not
+        ``previous time + 1`` WITHIN its own panel. The panel boundary is not a gap, which is why the first row of
+        each panel is skipped rather than compared with the row above it.
+
+        Returns "" when the panel has no time column or no gaps -- Stata prints nothing in either case.
+        """
+
+        periods = self._periods
+        if periods is None:
+            return ""
+        codes = np.asarray(self._codes)
+        values = np.asarray(periods)
+        gaps: list[tuple[int, int, Any]] = []
+        for row in range(1, values.size):
+            if codes[row] != codes[row - 1]:
+                continue  # a new panel is not a gap
+            previous = values[row - 1]
+            current = values[row]
+            try:
+                contiguous = float(current) == float(previous) + 1.0
+            except (TypeError, ValueError):
+                contiguous = True  # non-numeric period: no gap test is meaningful
+            if not contiguous:
+                gaps.append((row + 1, int(codes[row]), current))
+        if not gaps:
+            return ""
+        out = [f"Number of gaps in sample = {len(gaps)}", ""]
+        out.append("Observations with preceding time gaps")
+        out.append("----------------------------------")
+        out.append("   Record |          g           t")
+        out.append("----------+-----------------------")
+        for record, code, value in gaps:
+            out.append(f"{record:>9} |{code:>11}{value:>12}")
+        out.append("----------------------------------")
+        return chr(10).join(out)
 
     def _period_values(self) -> np.ndarray:
         """The period identifier per row, inferred from row order when needed.

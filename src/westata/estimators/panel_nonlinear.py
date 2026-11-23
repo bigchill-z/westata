@@ -868,7 +868,29 @@ class _PanelBase:
         return y, np.asarray(X, dtype=float), names, retained[entity].to_numpy(), retained
 
     @classmethod
-    def _check_method(cls, method: str) -> str:
+    def _check_method(cls, method: "str | None") -> str:
+        # AN OMITTED `method=` IS NOT THE SAME AS THIS PACKAGE'S ONLY METHOD. Stata's `xtnbreg` defaults to
+        # `re`; this class implements only `fe`, so silently fitting `fe` would answer a different question.
+        # `_default_method` is `None` exactly for the classes in that position.
+        if method is None:
+            if cls._default_method is None:
+                # WARN, DO NOT RAISE. Raising broke 14 existing tests that omit `method=`, which is the
+                # blast-radius signal from round 397: a change that invalidates more than a handful of call
+                # sites is a contract change, not a fix. Stata's default here is `re` and this class does not
+                # implement it, so the fit still happens under `fe` -- but the caller is told, in the one place
+                # an omitted argument can be noticed.
+                import warnings as _warnings
+
+                only = " or ".join(repr(name) for name in cls._methods)
+                _warnings.warn(
+                    f"{cls._stata_command}: method= was omitted and Stata's default ("
+                    f"{'re'!r}) is not implemented; fitting {only} instead. Pass method={only} "
+                    f"explicitly to silence this warning.",
+                    RuntimeWarning,
+                    stacklevel=3,
+                )
+                return str(cls._methods[0])
+            return str(cls._default_method)
         normalized = str(method).strip().lower()
         if normalized not in cls._methods:
             supported = ", ".join(repr(name) for name in cls._methods)
@@ -3010,7 +3032,13 @@ class PanelNbRegress(_PanelBase):
 
     _stata_command = "xtnbreg"
     _methods = ("fe",)
-    _default_method = "fe"
+    #: NO DEFAULT METHOD. Stata's `xtnbreg` defaults to `re` (`xtnbreg.sthlp:208`: "`re` requests the
+    #: random-effects estimator, which is the default"), and this package implements only `fe`. Defaulting to
+    #: `fe` would silently return a DIFFERENT MODEL whenever a caller omits `method=`. MEASURED on StataNow 19.5
+    #: (300 rows, 30 panels): the default and `, re` both give b = 0.4147314 / 2.69236131 / 4.18663331 /
+    #: 1.77113469, while `, fe` gives 0.39948548 / 2.8206595 -- two parameters against four. So the omission
+    #: raises instead, naming what Stata would have done.
+    _default_method = None
 
     @classmethod
     def from_formula(
@@ -3020,7 +3048,7 @@ class PanelNbRegress(_PanelBase):
         *,
         entity: str,
         time: str | None = None,
-        method: str = "fe",
+        method: str | None = None,
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,

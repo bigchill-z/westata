@@ -498,7 +498,7 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `fe` | `method="fe"`（默认且唯一） | ✅ | panel_nonlinear.py:1937-1938 | |
+| `fe` | `method="fe"` | ✅ | panel_nonlinear.py `PanelNbRegress` | **默认值已修**：省略 `method=` 现在**发出 `RuntimeWarning`**（Stata 默认是 `re`，本包未实现），不再静默拟合 `fe`；`_default_method = None`；见 §13.198 |
 | `re` | 无 | ❌ | help:57 | **RE 子模型缺失** |
 | `pa` 子模型全套 | 无 | ❌ | help:84-116 | **PA 子模型缺失** |
 | `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
@@ -14970,3 +14970,65 @@ Stata 的 G2SLS 第一阶段把**面板结构**代入 VCE，而共享渲染器�
    若失败数 >3，就该拆成独立的、需单独决定的事项（第 397 条）。
 3. **复用渲染器优于重写表格。** `first` 块通过适配器走 `render_first_stage`，
    未来 `IV2SLS` 的表格改进会自动同步。**重写会让两张表慢慢分叉。**
+
+### 13.198 `xtnbreg`：**默认 `method` 是 `fe`，而 Stata 是 `re`**——改为警告而非静默
+
+承接 §13.197（`xtivreg` 的同一类缺陷）。本轮在其兄弟估计器上发现同样的问题。
+
+#### 13.198.1 实测（StataNow 19.5，300 行，30 面板）
+
+| 命令 | `b` |
+|---|---|
+| **`xtnbreg y x`** | **0.4147314 2.69236131 4.18663331 1.77113469**（4 参数）|
+| `xtnbreg y x, re` | **完全相同**——`re` 就是默认 |
+| `xtnbreg y x, fe` | 0.39948548 2.8206595（**2 参数**）|
+
+`xtnbreg.sthlp:208` 明写：
+
+> "`re` requests the random-effects estimator, **which is the default**."
+
+#### 13.198.2 本包的问题
+
+`from_formula` 声明 `method: str = "fe"`，而 `_methods = ("fe",)`。
+**省略 `method=` 的调用方会静默得到另一个模型**——参数个数都不同（2 vs 4）。
+
+#### 13.198.3 处置：**警告，不报错**
+
+我第一版把省略变成 `UnsupportedError`，结果**14 项既有测试失败**（它们都省略 `method=`）。
+
+**这正是第 397/462 条的爆炸半径信号**：让超过一小撮调用点失效的改动是**契约变更**，不是修复。
+
+最终行为：
+
+- **省略** → 仍拟合 `fe`（既有调用方不受影响），但发出 `RuntimeWarning`：
+  > `xtnbreg: method= was omitted and Stata's default ('re') is not implemented; fitting 'fe' instead.`
+- **显式 `method="fe"`** → 无警告，与 Stata 逐位一致；
+- **`method="re"`** → `UnsupportedError`（§options.md 26 已记录未实现）。
+
+**要消除的是"静默的错误模型"，不是"让每个调用点失效"。**
+
+#### 13.198.4 实现
+
+- `PanelNbRegress._default_method = None`（标记"本类没有忠实的默认值"）；
+- `from_formula` 的 `method` 默认改为 `None`；
+- `_check_method` 在 `method is None` 且 `_default_method is None` 时**发警告并返回唯一方法**。
+
+#### 13.198.5 测试
+
+`tests/test_xtnbreg_default_method_warning.py`（**9 项**）：
+**省略时警告**、**警告内容含 `re` 与 `fe`**、**显式传 `method` 则不警告**、
+**省略时仍拟合 `fe`（与显式位全等）**、**显式 `fe` 与 Stata 一致**、
+**`re` 被明确拒绝**、**`re` 比 `fe` 多两个参数**（说明区别不是装饰性的）、
+**`_default_method is None` 且 `_methods == ("fe",)`**、**签名默认是 `None`**。
+
+回归：`nbreg`/`panel_nonlinear` 系 → **177 passed**；`check_naming.py` → 0 finding。
+
+#### 13.198.6 三条教训
+
+1. **"默认值不同"会在同一族里重复出现。** `xtivreg`（§13.197）改成 `re` 是安全的（零失败），
+   `xtnbreg` 改成 `re` 不可能（未实现）——**同一类缺陷，两个不同的正确处置**：
+   能对齐就对齐，不能对齐就**警告并说明**。
+2. **警告优于报错，当改动会让大量调用点失效时。** 14 项失败说明这是契约变更。
+   **警告保留了兼容性，同时消除了"静默"。**
+3. **`_default_method = None` 是一个可读的标记。** 它明确表达"本类没有忠实的默认值"，
+   而 `"fe"` 会让人以为默认就是对的。**用 `None` 表达"没有"，而不是拿一个近似值顶上。**

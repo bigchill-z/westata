@@ -433,7 +433,7 @@
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` / `nosigmau` / `nouitest` | 无 | ❌ | help:172-175 | |
-| `sa`（RE/CRE） | 无（后端固定 Swamy–Arora） | ⚠️ | help:100,124；panel.py:2055-2073 | |
+| `sa`（RE/CRE） | 无参数 | ⚠️ | panel.py `_swamy_arora_sigma_u` | **本库默认已是 SA 公式**，而 Stata 默认是一致估计量（`xtreg.sthlp:353-357`）；非平衡面板 `sigma_u` 差 0.14%；见 §13.138 |
 | `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
 | `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | panel.py:310-312 | |
@@ -10564,3 +10564,63 @@ ws.PanelRegressMLE(...).fit(cov_type="oim")
    实测它接受并给出不同数值。**错误的理由会误导后来者**（与第 275 条同类）。
 3. **"未显式命名"这类含糊标注值得追查。** 审计表原本只写"未显式命名"，
    实际是**主动拒绝**。含糊的标注会掩盖真实缺陷。
+
+
+### 13.138 `xtreg, re` 的 `sa`：本库的默认已经是 SA，而 Stata 的默认不是
+
+§6.1 记 `sa` 为 `⚠️`（"后端固定 Swamy–Arora"）。本轮追查后发现方向相反。
+
+#### 13.138.1 `xtreg.sthlp:353-357` 的原文
+
+> "`sa` specifies that the small-sample Swamy-Arora estimator for the individual-level variance
+> component be used **instead of the default consistent estimator**."
+
+**`sa` 才是 Swamy-Arora；默认是一致估计量（consistent estimator）。**
+
+#### 13.138.2 平衡面板下两者不可区分
+
+40 组×6 期时，`re` 与 `re sa` 的 `b`、`se`、`sigma_u`、`sigma_e`、`theta` **全部相同**。
+所以这个差异只在**非平衡面板**暴露。
+
+#### 13.138.3 非平衡面板的实测（40 组 / 4–6 期 / n=201）
+
+| 命令 | `b` | `se` | `sigma_u` |
+|---|---|---|---|
+| `re`（默认） | 0.6427246982 | 0.0384988433 | **0.7225626152** |
+| `re sa` | 0.6426751243 | 0.0384726422 | **0.7256461547** |
+
+**本包**：`b` 0.6427246982、`se` 0.0384988433（**与默认逐位吻合**），
+但 `sigma_u` = **0.7235585032** —— **落在两者之间**。
+
+#### 13.138.4 隐含自由度给出了决定性判据
+
+用 `sigma_u² = s_b² − sigma_e²/T̄` 反解 `s_b²` 所需的自由度：
+
+| 目标 | 隐含 df |
+|---|---|
+| Stata 默认 | **38.291567**（**非整数**）|
+| Stata `sa` | **37.994185 ≈ 38 = N − k** |
+
+- `sa` 用整数自由度 `N − k`，可精确实现（实测 0.725585526，差 8e-5）；
+- **默认的隐含 df 非整数**，说明它**不是**"同一公式换个自由度"，而是另一种估计量。
+
+本包的 `_swamy_arora_sigma_u`（`panel.py:1402`）用的正是 `n_entities - k`
+——**即本包默认实现的就是 SA**。
+
+#### 13.138.5 结论与状态
+
+审计表"后端固定 Swamy–Arora"这句是对的，但**结论应写成**：
+本库应把 SA 改为可选（`sa=True`），默认换成一**致估计量**；
+而非"缺少 SA"。
+
+`b`/`se` 已精确；`sigma_u` 在非平衡面板下有 0.14% 偏差，会传导到 `rho`/`theta`。
+`options.md` 之三十四记录 A/B/C 三个候选，推荐 C（转向其他块）。
+
+#### 13.138.6 三条教训
+
+1. **选项说明里的 "instead of the default" 是方向标。** 它明确告诉我们**谁是默认、谁是特殊**。
+   "后端固定 SA"读起来像"缺 SA"，实际是"默认用错了"。
+2. **平衡面板会掩盖方差分量的差异。** 这个分歧在 40×6 平衡数据下完全不可见；
+   **验证方差分量必须用非平衡面板**。
+3. **"隐含自由度不是整数"是强信号。** 整数 df 提示"同一公式换 df"，
+   非整数提示"另一个估计量"。用反解出的 df 判断比猜公式快。

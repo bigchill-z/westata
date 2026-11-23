@@ -3380,7 +3380,14 @@ class _Ordered(_DiscreteBase):
         # only e(N) differs (fweight counts the weight total, iweight the rows) -- so the same
         # `_weighted` helper the binary models use is the faithful reproduction here too.
         return self._weighted(
-            lambda y, x: OrderedModel(y, x, distr=self._distribution)
+            # THE OFFSET AND EXPOSURE GOD THROUGH TO OrderedModel, WHICH ACCEPTS THEM.
+            # Before this, `_weighted` passed `offset=` into a lambda that took only (y, x), so
+            # `ologit` ACCEPTED the option and then died: "got an unexpected keyword argument
+            # 'offset'". The option was in the signature long before it could run, which is why the
+            # audit table recorded it as implemented.
+            lambda y, x, **kw: OrderedModel(
+                y, x, distr=self._distribution, **kw
+            )
         )
 
     def _fit_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

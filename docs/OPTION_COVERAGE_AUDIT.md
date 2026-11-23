@@ -238,7 +238,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | （无 noconstant） | `_Ordered.from_formula` 删 Intercept | ✅ | discrete.py:2048-2056 | cutpoints 替代截距 |
-| `offset()` / `constraints()` | 无 | ❌ | | |
+| `offset()` | `offset=` | ⚠️ | discrete.py `_make_sm_model` | **修复了 `TypeError` 崩溃**；但 `offset` **仍未影响估计值**（`_newton_polish` 的解析导数不读 `_offset`）；`constraints()` 仍缺；见 §13.149 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
@@ -11301,3 +11301,67 @@ Stata 复核：
    但 `regress` 没有；凭空补一个会让自动化对比报出幻影。**跨命令的别名不能想当然。**
 3. **公式先数值验证再实现。** `beta` 的公式我先用 Stata 的两个打印值核对，
    确认逐位吻合后才写代码——比写完再调试省时。
+
+
+### 13.149 `ologit ..., offset()`：修好崩溃，但 `offset` 仍未影响估计值
+
+§5.5 记 `offset()` 为 `❌`。本轮发现它比标记更糟：**选项被接受，然后崩溃**。
+
+#### 13.149.1 崩溃本身
+
+`_Ordered._make_sm_model` 用
+
+```python
+lambda y, x: OrderedModel(y, x, distr=self._distribution)
+```
+
+构造后端，而 `_weighted` 会把 `offset=`/`exposure=` 作为关键字传给工厂：
+
+```
+TypeError: <lambda>() got an unexpected keyword argument 'offset'
+```
+
+**选项在签名里存在很久了**，所以审计表把它记成"已实现"——但真正调用即崩。
+这与第 117 轮 `ztp irr` 是同一类：**签名里有 ≠ 能调用**。
+
+修法：工厂改为 `lambda y, x, **kw` 并转发（`OrderedModel` 本身支持 `offset`）。
+
+#### 13.149.2 修好之后仍不生效
+
+Stata 的两行**不同**：
+
+| 命令 | `b` |
+|---|---|
+| `ologit y x` | 0.94376917, −0.85709450, 0.72415240 |
+| `ologit y x, offset(off)` | **0.93871125, −0.86125037, 0.76101251** |
+
+本包两行都返回**第一行**。
+
+根因：`_offset` 只进入**后端起手拟合**（`_weighted` 是唯一消费点），
+随后 `_Ordered.fit` 调 `_newton_polish`，用**解析导数和 Hessian** 做精确 Newton 抛光
+——而那套导数**不读 `_offset`**，于是抛光后的最优解回到无位移的那个。
+
+#### 13.149.3 为什么要分两个测试钉住
+
+`tests/test_ologit_offset.py`（**4 项**）：
+
+1. **不再崩溃**（回归本身）；
+2. 无 offset 时与 Stata 逐位；
+3. **位移确实被记录在模型上**（区分"没接线"与"只接到一个阶段"）；
+4. **位移尚未影响估计值**——这条**故意断言相等**：将来 Newton 路径开始尊重位移时它会失败，
+   那正是需要更新审计表与本节的时刻。
+
+#### 13.149.4 下一步
+
+需要在 `_Ordered._fit_arrays` / `_newton_polish` 的线性预测上加入 `_offset`，
+与第 122 轮 `xttobit` 的做法一致（把所有形成线性预测的位置统一到一个 `_linear`）。
+`options.md` 记录该项。
+
+#### 13.149.5 三条教训
+
+1. **"签名里有"仍然是最容易误判的"已实现"。** 这是第 117 轮之后的第二次：
+   `offset` 在 `from_formula` 里存在，但下游工厂不接受它。**必须真调用一次。**
+2. **位移只接到一个阶段等于没接。** BFGS 起步用了位移，Newton 抛光不用，最终结果就没用。
+   与第 297 条（似然/梯度/Hessian 三处必须同步）同型。
+3. **未完成的部分要写成"断言相等"的测试。** 这样它修复时测试会失败并提醒更新文档，
+   而不是悄悄改变一个已经发布的行为。

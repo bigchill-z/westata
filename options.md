@@ -3864,3 +3864,32 @@ GED 密度有闭式；需要确认 Stata 的 `nu` 定义（可能是形状参数
 选 **A** / **B** / **C**？
 
 **在你答复前维持现状**：`b`/`se` 精确，`sigma_u` 在非平衡面板下有 0.14% 偏差。
+
+
+## 【之三十五】2026-11-23 `ologit`/`oprobit` 的 `offset` 尚未进入 Newton 抛光
+
+**状态：待决策。崩溃已修，但 `offset` 仍不影响估计值。**
+
+### 已修
+
+`_Ordered._make_sm_model` 的工厂 lambda 不接受 `offset=`/`exposure=`，
+导致 `ologit y x, offset(off)` 抛 `TypeError`。已改为 `lambda y, x, **kw` 转发。
+
+### 未修
+
+`_offset` 只进入**后端起手拟合**。`_Ordered.fit` 随后用 `_newton_polish` 做精确 Newton，
+而 `_fit_arrays`/解析导数**不读 `_offset`**，抛光结果回到无位移的解。
+
+Stata 实测两者**不同**（`0.94376917` 对 `0.93871125`），本包两行相同。
+
+### 修法（下一轮）
+
+把 `_offset` 加入 `_Ordered._fit_arrays` 与 `_newton_polish` 的线性预测，
+做法与第 122 轮 `xttobit` 相同：抽一个 `_linear`，让似然/梯度/Hessian 都走它。
+
+### 需要你拍板
+
+**A. 修**（推荐）：与 `xttobit` 同构，预计一轮内完成。
+**B. 暂缓**：`offset` 在有序模型里不常用。
+
+**在你答复前维持现状**：崩溃已修，估计值不受 `offset` 影响（已用测试钉住）。

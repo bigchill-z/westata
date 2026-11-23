@@ -628,6 +628,7 @@ class DIDRegress:
         covariates: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        continuous: bool = False,
         no_gteffects: bool = False,
     ) -> None:
         if not isinstance(data, pd.DataFrame):
@@ -679,6 +680,8 @@ class DIDRegress:
         self._time = time_name
         # `nogteffects` (didregress.sthlp:223) drops the absorbed group and time effects.
         self._no_gteffects = bool(no_gteffects)
+        # `tvar, continuous` (didregress.sthlp:67) lifts the 0/1 requirement on the treatment.
+        self._continuous_treatment = bool(continuous)
         # Weights are aligned POSITIONALLY to ``data`` as it arrived (after any
         # ``subset=``), which is the same order ``reset_index(drop=True)`` keeps --
         # so one array stays aligned to ``self._data`` until ``fit`` slices it.
@@ -1109,10 +1112,33 @@ class DIDRegress:
         self._check_treatment_indicator(sample)
 
     def _check_treatment_indicator(self, sample: pd.DataFrame) -> None:
-        """Stata's ``didregress`` requires a 0/1 treatment with both arms."""
+        """Stata's ``didregress`` requires a 0/1 treatment with both arms by default.
+
+        ``tvar, continuous`` RELAXES THE 0/1 REQUIREMENT. ``didregress.sthlp:67`` describes the second
+        block as taking "a binary treatment or a continuous variable measuring treatment intensity",
+        and ``sthlp:454`` records ``e(treatment_type)`` as ``binary`` or ``continuous``.
+
+        MEASURED on StataNow 19.5 (20 groups x 8 periods, a dose in [0, 3])::
+
+            didregress (y) (dose), group(g) time(t)
+                -> r(198) "invalid treatment variable ... Either the treatment does not vary ..."
+            didregress (y) (dos, continuous), group(g) time(t)
+                -> b 2.0364382347  se 0.0581547326
+
+        Note what the refusal does NOT mean: the dose DOES vary within group (checked: 0 of 20 groups
+        are constant), so the failure is the 0/1 test alone, not the within-variation test.
+        """
 
         values = np.asarray(sample[self._treatment], dtype=float)
         distinct = np.unique(values)
+        if self._continuous_treatment:
+            # Intensity may be any real value; only "does it vary at all" still matters.
+            if distinct.size < 2:
+                raise ConsistencyError(
+                    f"didregress: a continuous treatment needs at least two distinct values; "
+                    f"{self._treatment!r} is constantly {distinct[0]:g}"
+                )
+            return
         if distinct.size and not np.all(np.isin(distinct, (0.0, 1.0))):
             shown = ", ".join(f"{value:g}" for value in distinct[:6])
             if distinct.size > 6:

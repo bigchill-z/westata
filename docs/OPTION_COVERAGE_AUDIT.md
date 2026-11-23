@@ -769,9 +769,9 @@
 |---|---|---|---|---|
 | `ovar`/`omvarlist`/`tvar` | `outcome`/`covariates`/`treatment` | ✅ | did.py:469-492,593-650 | 位置参数等价 |
 | `group()`/`time()` | `group=`/`time=` | ✅ | did.py:475-476,727-736 | 必填 |
-| `tvar, continuous` | 无 | ❌ | 仅二元处理 | |
-| `nointeract`/`nogteffects` | `no_gteffects=` | ⚠️ | did.py `formula` | **`nogteffects` 已实现**：b 3.0849142292、se 0.1246352585 逐位；`nointeract` 仍缺；见 §13.128 |
-| `aggregate(standard\|dlang)` | 无 | ❌ | | |
+| `tvar, continuous` | `continuous=` | ✅ | did.py `_check_treatment_indicator` | `b` 2.0364382347、`se` 0.0581547326 逐位；见 §13.129 |
+| `nointeract` | — | ⛔ | | **Stata 自身拒绝**：`option nointeract only valid with triple-differences model` r(198)（实测）|
+| `aggregate(standard\|dlang)` | 等价于默认 | ✅ | | **实测三者结果完全相同**（含协变量）：2.2033550030 / 0.1997606308；见 §13.129 |
 | `wildbootstrap(...)` | 无 | ❌ | | |
 | `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
@@ -10018,3 +10018,75 @@ p 值取 `0.5 · chi2.sf(stat, 1)`。结果挂在 `zip_ll`/`zip_statistic`/`zip_
 3. **上一轮的回退仍然是对的处置**——在结论未确认前不留下可疑代码。
    本轮只需补回 `formula` 的改动，其余逻辑（`within_design`、`_require_identification`）
    在带截距时自然通过，一处都不用改。
+
+
+### 13.129 `didregress` 的 `continuous`；`nointeract` 与 `aggregate()` 都不是缺口
+
+§8.1 记 `tvar, continuous`、`nointeract`、`aggregate()` 三项为 `❌`。本轮一次验证完：
+**只有 `continuous` 是真缺口。**
+
+#### 13.129.1 `nointeract` 是 Stata 自己的限制
+
+```
+. didregress (y) (d), group(g) time(t) nointeract
+option nointeract only valid with triple-differences model
+r(198);
+```
+
+`nointeract` **只对三重差分有效**，而 `didregress`/`xtdidregress` 的双差分不支持。
+表内已改为 ⛔。
+
+（`didregress.sthlp:217-220` 也印证："excludes groupvars and timevar interactions ... if there is
+more than one group variable"——它描述的是多 group 变量场景，与双差分无关。）
+
+#### 13.129.2 `aggregate()` 在三组实测中结果完全相同
+
+| 命令 | `b` | `se` |
+|---|---|---|
+| 默认（无协变量） | 1.8881085490 | 0.1520378807 |
+| `aggregate(standard)` | 1.8881085490 | 0.1520378807 |
+| `aggregate(dlang)` | 1.8881085490 | 0.1520378807 |
+| 默认（有协变量） | 2.2033550030 | 0.1997606308 |
+| `aggregate(standard)`（有协变量） | 2.2033550030 | 0.1997606308 |
+| `aggregate(dlang)`（有协变量） | 2.2033550030 | 0.1997606308 |
+
+**六组数值只有两种**，且与 `aggregate` 无关。本包默认值逐位吻合，
+因此 `aggregate()` 在这个数据布局下**不改变任何结果**——它不是缺口，表内标注为等价。
+
+#### 13.129.3 `continuous` 是真缺口，已实现
+
+Stata 默认拒绝非 0/1 处理（r198），加 `continuous` 后接受：
+
+| 用法 | 结果 |
+|---|---|
+| `didregress (y) (dose), group(g) time(t)` | r(198) |
+| `didregress (y) (dos, continuous), group(g) time(t)` | **b 2.0364382347、se 0.0581547326** |
+
+**本包实现后两项逐位吻合。**
+
+一个容易误判的点：拒绝**不是**因为剂量在组内不变。
+实测 20 个组**没有一个是常数**，所以 `_require_identification` 本来就通过；
+真正拒绝的是 0/1 检查。这也是为什么 `continuous` 只是**放宽一个检查**，
+而不是第二套估计器。
+
+#### 13.129.4 实现
+
+`_check_treatment_indicator` 增加分支：`continuous=True` 时只要求"至少两个不同取值"，
+其余保持原样。`continuous` 缺省 `False`，因此默认行为不变。
+
+#### 13.129.5 测试
+
+`tests/test_didregress_continuous.py`（**5 项**）：连续处理与 Stata、
+**默认仍拒绝**、**二元处理加该标志结果不变**（证明只放宽检查、不改估计器）、
+**常数处理被拒**、**剂量在组内确实变异**（钉住"拒绝原因不是组内不变"这个前提）。
+
+回归：`did` 族 → **131 passed**；`check_naming.py` → 0 finding。
+
+#### 13.129.6 三条教训
+
+1. **一次验证整张表又一次奏效。** 三项里两项不是缺口（一个 Stata 拒绝、一个等价），
+   只有一项需要写代码。**逐项验证比逐项实现省得多。**
+2. **"选项不影响结果"要用多组数据确认。** `aggregate()` 在无协变量、有协变量两种布局下
+   都不改变结果；只测一种可能得出"它只是没实现"的错误结论。
+3. **拒绝错误信息的原文要读。** `only valid with triple-differences model` 一句就定性了
+   `nointeract`；若只看"这个选项不可用"会去实现一个 Stata 都不允许的功能。

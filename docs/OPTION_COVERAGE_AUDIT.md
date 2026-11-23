@@ -614,7 +614,7 @@
 | `arch(p)`/`garch(q)` | `p`/`q` | ✅ | tseries.py:4330-31 | |
 | `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
-| `distribution(gaussian/normal/t/ged)` | `dist="normal"/"t"` | ⚠️ | tseries.py:4540-4552 | **`t` 已精确**（`ll` 差 7e-8）；`ged` 明确拒绝——`arch` 后端的 GED 与 Stata **定义不同**（`ll` 差符号不一致）；见 §13.133 |
+| `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` | **`gaussian` 已作为 `normal` 别名接受**（Stata 两者逐位相同）；`t` 已精确；`ged` 仍拒绝（不同似然）；**但参数收敛与 Stata 不同**（`alpha[1]` 落在 0 边界）；见 §13.159 |
 | `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant） | ❌ | tseries.py:4335 | 均值方程能力不足 |
 | `noconstant`/`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace` | 无 | ❌ | | |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
@@ -11959,3 +11959,65 @@ if block or diag:
    这类假设的验证成本只要一次调用。
 3. **同名选项在两个模式下的输出格式可以不同。** `block` 与 `diag` 的标题**大小写不同**，
    只能是两套字符串。**不要假设'同一功能的两种模式共用模板'。**
+
+
+### 13.159 `arch ..., distribution(gaussian)`：Stata 的别名，本包原本拒绝
+
+§7.2 记 `distribution()` 为 `⚠️`。本轮补上 `gaussian` 别名，并**如实记录一个更大的收敛问题**。
+
+#### 13.159.1 别名是同一分布（StataNow 19.5，800 点）
+
+`e(b)` 顺序为 `[y, _cons, lnsig2, L1.arch, L1.garch]`：
+
+| 命令 | `b` |
+|---|---|
+| `distribution(normal)` | −0.01312796 0.0169170716 −0.5210940263 0.2651038741 |
+| **`distribution(gaussian)`** | **逐位相同** |
+
+**两者完全等价**，所以拒绝 `gaussian` 是**不必要的限制**，不是保护。
+
+#### 13.159.2 实现
+
+`dist` 归一化：`gaussian` → `normal`（大小写与空白不敏感），
+错误信息改为 `dist must be 'normal' (alias 'gaussian') or 't'`，让写错的调用方知道这个别名存在。
+
+`ged` **仍然拒绝**：它是**不同的似然**（第 118 轮已确认后端 GED 的符号约定与 Stata 相反），
+不是别名。
+
+#### 13.159.3 一个必须记录的更大问题：参数收敛
+
+在同一数据上，本包拟合出的参数与 Stata **差别很大**：
+
+| 参数 | 本包 | Stata |
+|---|---|---|
+| `mu` | −0.01309469 | −0.01312796 |
+| `alpha[1]` | **0.0**（边界） | **0.2651038741** |
+| `beta[1]` | 0.0249897592 | （持久性 arch+garch ≈ 1.001）|
+
+`alpha[1]` 落在 **0 边界**，持久性只有 0.025，而 Stata 的 `arch+garch` 接近 1（IGARCH 附近）。
+
+**这是优化收敛问题，与本轮的别名修复无关。** 另有两处观测：
+- 默认 `vce(opg)` 在某些数据上抛「OPG information matrix is singular」；
+- 构造的 GARCH 过程序列上出现 `llf = nan`。
+
+三项都指向**同一个方向：本包 `arch` 的优化稳健性不足**。已记入审计表备注，
+`options.md` 记录为待决策。
+
+#### 13.159.4 测试的边界（重要）
+
+`tests/test_arch_gaussian_alias.py`（**11 项**）**只断言别名**：
+
+- `gaussian` 被接受、**与 `normal` 逐位相同**、大小写/空白不敏感、`normal` 仍可用；
+- 未知分布被拒、**`ged` 仍被拒**、错误信息中**含 `gaussian`** 字样；
+- `t` 未被归一化影响。
+
+**刻意不断言参数与 Stata 一致**——因为那会失败，而且会让"别名通过"看起来像"估计器通过"。
+文档里明确写了这条边界。
+
+#### 13.159.5 三条教训
+
+1. **别名要接受，近名要拒绝——判据是"Stata 是否给出相同结果"。** `gaussian` 与 `normal`
+   逐位相同 → 别名；`ged` 是不同似然 → 拒绝。**名字相似不是判据，输出相同才是。**
+2. **错误信息应列出别名。** 改成 `'normal' (alias 'gaussian')` 之后，写错的人能立刻学到正确写法。
+3. **别名的测试不能顺带断言估计量。** 否则一个独立的收敛问题会让别名测试失败，
+   或者反过来——别名修好了却因为参数不符而看起来没修好。**测试要有明确的断言边界，并写进文档。**

@@ -4545,8 +4545,21 @@ class GARCH:
             raise ConsistencyError("arch: the series contains missing values")
         if vol not in ("GARCH", "EGARCH"):
             raise ValueError(f"arch: vol must be 'GARCH' or 'EGARCH', got {vol!r}")
-        if dist not in ("normal", "t"):
-            raise ValueError(f"arch: dist must be 'normal' or 't', got {dist!r}")
+        # `distribution(gaussian)` and `distribution(normal)` ARE THE SAME DISTRIBUTION IN STATA.
+        # MEASURED on StataNow 19.5 (`arch y, arch(1) garch(1)` on an 800-point series), e(b) =
+        # [y, _cons, lnsig2, L1.arch, L1.garch]:
+        #   distribution(normal)    -0.01312796  0.0169170716  -0.5210940263  0.2651038741
+        #   distribution(gaussian)  -0.01312796  0.0169170716  -0.5210940263  0.2651038741
+        # byte for byte. The option's own grammar lists `gaussian` as an alias, so refusing the name
+        # rejects a command Stata runs identically -- an unnecessary restriction, not a safeguard.
+        _dist_key = str(dist).strip().lower()
+        if _dist_key == "gaussian":
+            _dist_key = "normal"
+        if _dist_key not in ("normal", "t"):
+            raise ValueError(
+                f"arch: dist must be 'normal' (alias 'gaussian') or 't', got {dist!r}"
+            )
+        dist = _dist_key
         self._p, self._q, self._o = p, q, o
         self._vol = vol
         self._dist = dist

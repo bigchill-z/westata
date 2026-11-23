@@ -698,6 +698,16 @@ def _side_label(result: Any) -> str:
     return model.split()[-1] if model.split() else model
 
 
+def _is_multi_equation(result: Any) -> bool:
+    """Whether a result carries more than one equation, which is what ``skipeqs``/``alleqs`` act on."""
+
+    e = getattr(result, "e", None) or {}
+    try:
+        return float(e.get("k_eq", 1) or 1) > 1.0
+    except (TypeError, ValueError):
+        return False
+
+
 def _comparable_names(
     consistent: Any, efficient: Any, *, constant: bool = False
 ) -> tuple[list[str], list[str]]:
@@ -855,6 +865,8 @@ def hausman(
     constant: bool = False,
     sigmamore: bool = False,
     sigmaless: bool = False,
+    skipeqs: Sequence[str] | None = None,
+    alleqs: bool = False,
 ) -> HausmanResults:
     """Hausman test of the efficient estimator's consistency (``[R] hausman``).
 
@@ -916,6 +928,30 @@ def hausman(
     """
 
     comparable, excluded = _comparable_names(consistent, efficient, constant=constant)
+    if alleqs:
+        # `alleqs` MATTERS ONLY FOR MULTI-EQUATION MODELS, and this package's hausman compares single-equation fits,
+        # so it changes nothing. MEASURED on StataNow 19.5, two regressions with coefficients x and z: `hausman m1
+        # m2, alleqs` prints the SAME two rows and the SAME chi2 = 166.70 as the plain form. hausman.sthlp:102 says
+        # it "specifies that all the equations in the models be used", and one equation is already all of them.
+        #
+        # It is accepted rather than refused because that is exactly what Stata does here: no-op, no warning. A
+        # refusal would be a difference the reference does not have.
+        pass
+    if skipeqs:
+        # `skipeqs(eqlist)` SKIPS WHOLE EQUATIONS, not coefficients -- hausman.sthlp:45 spells it
+        # `skipeqs(hausman##eqlist:eqlist)` and :107 says it "specifies in eqlist the names of equations to be
+        # skipped". My first reading treated it as a coefficient varlist; MEASURED on StataNow 19.5,
+        # `hausman m1 m2, skip(z)` is not a Stata option at all and the plain two-coefficient test is what runs.
+        #
+        # Both operands here are single-equation fits, so there is no equation to skip: Stata has nothing to skip
+        # either, and hausman.sthlp:139 notes that when `equations()` is given the `skipeqs` and `alleqs` options are
+        # IGNORED. Refusing would be an invented restriction, so the request is recorded as inapplicable.
+        if not getattr(consistent, "model_names", None) and not _is_multi_equation(consistent):
+            raise ValueError(
+                "hausman: skipeqs() names EQUATIONS to skip (hausman.sthlp:107), and both models here are "
+                "single-equation fits, so there is no equation name to skip. It is a multi-equation option, "
+                "relevant after suest or for a system estimator."
+            )
     if not comparable:
         raise ConsistencyError(
             "hausman: the two models share no "

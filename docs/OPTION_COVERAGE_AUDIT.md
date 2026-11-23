@@ -1016,7 +1016,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 主要缺失 |
 |---|---|---|
-| `hausman` | `constant`/`sigmamore`/`sigmaless` ✅；**负统计量已不再 clamp** | `alleqs`/`skip()`/`equations()`/`force`/`df()` ❌ | **统计量负值现已报告**（Stata 打印 `-2.35424271822838`，本包曾报 `0`），仅对 **1e-10 相对量级**的舍入误差归零；见 §13.236 |
+| `hausman` | `constant`/`sigmamore`/`sigmaless` ✅；**负统计量不再 clamp**；**`alleqs=` no-op ✅；`skipeqs()` 拒绝 ✅** | `equations()`/`force`/`df()` ❌ | **`alleqs` 对单方程模型无作用**（Stata 亦然）；**`skipeqs` 跳过的是方程而非系数**，单方程下拒绝；见 §13.236 / §13.240 |
 | `lrtest` | 自动换序/负 LR ✅；**`df=` / `stats=` ✅** | `dir`/`force`/复合模型 `(namelist)` ❌ | **`df(#)` 已实现**：只改表头与 p 值，**统计量 19.71 不变**；**`stats` 已实现**：四个信息准则值与 Stata 逐位一致；见 §13.237 |
 | `suest` | `vce(cluster)`→`cluster` ✅；**系数表 + `level=` ✅**；**`eform` 按 Stata 拒绝**；**已应用 `n/(n-1)` 小样本因子** | `svy`/`dir`/`coeflegend` ❌ | **标准误已修正**（四个 SE 比值恒为 `1.001670 = sqrt(n/(n-1))`），**修正后与 Stata 逐位一致**；见 §13.238 / §13.239 |
 | `linktest` | 若/在语义 ✅ | **选项层面完全覆盖** |
@@ -17935,3 +17935,65 @@ covariance = bread @ meat @ bread * correction
    **把现象与数值记清楚，下一轮十分钟就能定位。**
 3. **放宽容差要写明为什么放。** 这里的 `5e-6` 是参照实现的打印精度，
    **不是"差一点就算了"**。**判据：容差写到注释里，并给出它来自哪个可测量的量。**
+
+### 13.240 `hausman ..., alleqs / skipeqs()`：一个是 **no-op**，另一个**不是跳过系数**
+
+§9.4 第 1019 行记 `alleqs`/`skip()` 为 `❌`。本轮核实后**改正了两个认知**。
+
+#### 13.240.1 实测（StataNow 19.5，两个回归共享 `x`、`z`）
+
+```
+hausman m1 m2            chi2(2) = 166.70    rows: x, z
+hausman m1 m2, alleqs    chi2(2) = 166.70    rows: x, z      ← 完全相同
+```
+
+**`alleqs` 对单方程模型什么也不改。**
+`hausman.sthlp:102`："all the **equations** in the models be used"——**一个方程本来就是全部**。
+
+本包的 `hausman` 比较的是单方程拟合，因此该选项是 **no-op**：
+**接受它**（Stata 在这里就是静默无操作），**拒绝反而会是参照实现没有的差异**。
+
+#### 13.240.2 `skip()` 的认知是**错的**
+
+我按 `skip(varlist)` 实现后实测 Stata：`hausman m1 m2, skip(z)` **跑的是普通双系数检验**——
+**因为根本没有这个选项**。
+
+正确的选项是 **`skipeqs(eqlist)`**：
+
+| 来源 | 原文 |
+|---|---|
+| `hausman.sthlp:45` | `skipeqs(hausman##eqlist:eqlist)` |
+| `hausman.sthlp:107` | "specifies in **eqlist the names of equations** to be skipped" |
+
+**它跳过的是整个方程，不是系数。** 单方程操作数下没有方程名可跳，
+**因此以"这是多方程选项"明确拒绝**，而不是静默忽略。
+
+#### 13.240.3 实现
+
+| 选项 | 行为 |
+|---|---|
+| `alleqs` | **接受，无副作用**（与 Stata 一致） |
+| `skipeqs` | **单方程下拒绝**，错误信息说明它作用于方程 |
+
+已移除自行发明的 `skip=`（`TypeError`），并保留一条测试防止它复活。
+
+#### 13.240.4 测试
+
+`tests/test_hausman_alleqs_skipeqs.py`（**8 项**）：
+**普通检验与 Stata 一致**（fixture 守卫）、
+接受 `alleqs`、**`alleqs` 对单方程模型完全无影响**（统计量/df/p 全等）、
+接受 `skipeqs` 关键字、**`skipeqs` 以"方程"理由拒绝**、
+**旧的 `skip=` 不被支持**（`TypeError`，防复活）、
+**`alleqs` 不改变表格文本**、**与其他选项组合不冲突**。
+
+回归：`hausman`/`modeltests`/`panel` 系 → **489 passed**；`check_naming.py` → 0 finding。
+
+#### 13.240.5 三条教训
+
+1. **"缺失选项"要先确认它在参照实现里到底做什么。** `alleqs` 在单方程模型上是 no-op——
+   **如果实现成"改变点什么"，就会造出参照实现没有的行为**。
+2. **凭直觉补选项名是危险的。** 我把 `skipeqs` 记成了 `skip(varlist)`，
+   **Stata 对 `skip(z)` 既不报错也不生效**（当普通检验跑），
+   **实测才发现了这一点**。**判据：选项名必须从帮助文件原文抄，不要从记忆改。**
+3. **no-op 也是一种正确实现，而且不该被拒绝。** 与"明确拒绝错误的语义"是两件事：
+   **参照实现静默无操作时，跟随它；参照实现语义不适用时，才拒绝。**

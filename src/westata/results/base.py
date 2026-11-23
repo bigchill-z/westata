@@ -1439,6 +1439,8 @@ class StataResults:
         constant: bool = False,
         sigmamore: bool = False,
         sigmaless: bool = False,
+        skipeqs: Any = None,
+        alleqs: bool = False,
     ) -> Any:
         """Hausman specification test (Stata `hausman`).
 
@@ -1450,7 +1452,15 @@ class StataResults:
 
         from westata.postestimation.modeltests import hausman
 
-        return hausman(self, efficient, constant=constant, sigmamore=sigmamore, sigmaless=sigmaless)
+        return hausman(
+            self,
+            efficient,
+            constant=constant,
+            sigmamore=sigmamore,
+            sigmaless=sigmaless,
+            skipeqs=skipeqs,
+            alleqs=alleqs,
+        )
 
     def contrast(
         self,

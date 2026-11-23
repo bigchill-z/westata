@@ -636,7 +636,7 @@
 | `noconstant` | `trend="n"` | ⚠️ | tseries.py:725 | 非 var 原生 |
 | `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
 | `vce(unadjusted/robust)` | `cov_type` | ⚠️ | tseries.py:965,990-999 | **疑似未接线**（fit 体未引用），需人工复核 |
-| `constraints()/iterate()/tolerance()/noisure/small/nobigf` | 无 | ❌ | | |
+| `constraints()`/`iterate()`/`tolerance()`/`noisure`/`small`/`nobigf` | 无 | ❌ | 见 §13.168 | **真缺口**：机制已验证可行（受限 OLS 复现 Stata），但 `VAR.fit` 直接返回 statsmodels 结果，需改写；`[eq]var` 语法也待接 |
 | `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 |
 
 ### 7.4 `VECM` → `vec`（`v/vec.sthlp`）
@@ -12628,3 +12628,71 @@ upper[index] = params[index]     # 错
    对照 Stata 一次就发现了 `tobit` 那处差异。**分散的实现会让同一个错误藏在不同地方。**
 3. **退化区间是一个安静的错误。** `lower == upper` 不会报错、不会 NaN，
    只会让置信区间失去意义。**测试里显式断言"两界不等"是必要的。**
+
+
+### 13.168 `var ..., constraints()`：真缺口，机制已验证但未接线
+
+§7.3 记 `constraints()` 为 `❌`。本轮核实：**确实缺失**，但把可行性钉清楚了。
+
+#### 13.168.1 Stata 的行为（StataNow 19.5，600 点双变量 VAR(1)）
+
+```
+quietly var y1 y2, lags(1)
+constraint 1 [y1]L1.y1 = 0.5
+quietly var y1 y2, lags(1) constraints(1)
+```
+
+| 运行 | `b` |
+|---|---|
+| 无约束 | 0.467039 0.145062 −0.054792 0.070468 |
+| **有约束** | **0.500000 0.141923 −0.051352 0.070060** |
+
+**第一个系数被钉在 0.5**，同方程另两个随之移动。
+
+#### 13.168.2 机制已验证：这是受限最小二乘，不是另一个估计量
+
+仅用 numpy 复现：
+
+1. 两个方程各自 OLS；
+2. 把被约束的系数代入后，对剩余系数重新做 OLS。
+
+结果：
+
+| | `(_cons, L1.y1, L1.y2)` |
+|---|---|
+| 受限重拟合 | **−0.051352, 0.500000, 0.141923** |
+| Stata 约束运行 | 0.500000, 0.141923, −0.051352（打印顺序不同）|
+
+**三个值完全一致**，仅排列不同（本包设计矩阵常数在首位，Stata 打印常数在末位）。
+
+**这个确认排除了两种昂贵可能**：Stata 的约束不是另一种似然；也不需要重写估计器才能复现。
+
+#### 13.168.3 为什么不是五行改动
+
+- `VAR.fit` **直接返回 statsmodels 的 `result`**，受限路径要替换这次调用，而不是传一个参数；
+- Stata 的约束语法是 **`[equation]varname`**，而 `build_constraint` 的名称解析要求唯一名——
+  且 `VARResults.stata_param_names` 现在是 `['L1.y1','L1.y2','_cons','L1.y1','L1.y2','_cons']`，
+  **两个方程重名**，必须先加方程限定；
+- 协方差也要换成受限版本。
+
+#### 13.168.4 本轮交付
+
+**不改生产代码**，新增 `tests/test_var_constraints_gap.py`（**5 项**）钉住四条事实：
+
+1. **无约束 VAR 与 Stata 逐位吻合**（`params` 是 `(3,2)`：行 `(_cons, L1.y1, L1.y2)`，列 `(y1, y2)`）；
+2. **设计矩阵是常数在前**（约束索引依赖这一点：行 1 是 `L1.y1`）；
+3. **受限重拟合复现 Stata** 的三个值，且与无约束结果不同（约束确实生效）；
+4. **一个方程的约束不影响另一个方程**（堆叠受限拟合可能引入耦合，Stata 没有）；
+5. **`VAR.fit` 目前不接受 `constraints`**（显式钉住缺口，实现落地时该测试会失败并提示替换）
+
+回归：`var_options`/`var_full_report`/`vecm_coefficient_table`/本文件 → **30 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.168.5 三条教训
+
+1. **先证机制可行，再估工作量。** 用 numpy 复现受限 OLS 只用十几行，
+   却把"要不要重写估计器"这个最大的不确定性消掉了。
+2. **"参数名重名"是接线前必须发现的问题。** `stata_param_names` 两个方程都叫 `L1.y1`，
+   直接交给名称解析会静默约束错方程。**先打印名字，再写约束接口。**
+3. **把缺口写成"会因修复而失败"的测试。** 第 5 条测试断言 `fit` 没有 `constraints` 参数——
+   实现落地时它会失败，提示把本文件换成行为测试。

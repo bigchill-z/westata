@@ -205,6 +205,19 @@ class StataResults:
                     f"level must lie in (0, 1) as a fraction or (1, 100] as a "
                     f"percentage, got {level!r}"
                 )
+            # STATA'S OWN RANGE IS [10, 99.99]. MEASURED on StataNow 19.5: `regress y x, level(10)` and
+            # `level(99.99)` are accepted; `level(9.99)`, `level(100)` and `level(1.5)` are r(198)
+            # "level() must be between 10 and 99.99 inclusive".
+            #
+            # The (0, 1) check above let `level=1.5` through as a 1.5% interval, so a caller who passed a
+            # percentage while meaning a fraction got a near-zero-width table instead of an error. Applying
+            # Stata's range here covers EVERY caller -- including the estimators that declare `level` in their
+            # own signature and therefore never reach `_level.normalize_level`.
+            if not 0.10 <= level_value <= 0.9999:
+                raise ValueError(
+                    "level must lie between 10 and 99.99 (Stata's own range); got "
+                    f"{level!r} ({level_value * 100:g}%)"
+                )
 
         self._param_names = names
         self._nobs = nobs_int

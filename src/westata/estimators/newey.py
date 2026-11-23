@@ -422,7 +422,14 @@ def _newey_impl(
     if weight_type is not None:
         results.e_wtype = "aweight"
     # `level` is Stata's `level(#)`: a FRACTION here (R3.3), affecting only the interval.
-    results._level = level  # level is a read-only property; the backing attribute is _level.
+    #
+    # THIS ASSIGNMENT BYPASSES `StataResults`' OWN VALIDATION -- it writes the backing attribute directly, after
+    # the result object has been constructed. `level=1.5` was therefore accepted here while every estimator that
+    # goes through the constructor refused it. Normalising first keeps the one range rule in one place.
+    from westata._level import normalize_level as _normalize_level
+
+    _level_fraction = _normalize_level(level)
+    results._level = _level_fraction if _level_fraction is not None else results._level
     return NeweyWestResults(results, lag=lag)
 
 

@@ -1343,6 +1343,7 @@ class PanelGls:
         corr: str = "independent",
         nmk: bool = False,
         rhotype: str = "regress",
+        force: bool = False,
         weights: Any = None,
         weight_type: str | None = None,
         model_data: pd.DataFrame | None = None,
@@ -1366,6 +1367,8 @@ class PanelGls:
                 "which are refused rather than guessed."
             )
         self._rhotype = _rhotype_key
+        # `force` overrides the equally-spaced requirement of the time-dependent structures.
+        self._force = bool(force)
         self._model_data = model_data
         self._weights = _xtgls_weight_values(weights, y.size)
         self._resolved_weight_type = _xtgls_weight_type(weight_type, weights)
@@ -1395,6 +1398,7 @@ class PanelGls:
         corr: str = "independent",
         nmk: bool = False,
         rhotype: str = "regress",
+        force: bool = False,
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
@@ -1423,6 +1427,17 @@ class PanelGls:
         if weights is not None:
             weight_values = _align_gls_weights(weights, data, kept_frame, command)
         codes, sizes = _panel_labels(kept_frame, entity, command)
+        # THE EQUALLY-SPACED CHECK APPLIES ONLY TO THE TIME-DEPENDENT STRUCTURES.
+        # `xtgls.sthlp:190-198`: corr(ar1)/psar1 need a constant time step; `force` overrides.
+        _corr_key = _normalize_gls_corr(corr)
+        if _corr_key in ("ar1", "psar1") and not force:
+            if not _time_is_regularly_spaced(kept_frame, entity, time):
+                raise ConsistencyError(
+                    "xtgls: the time variable is not regularly spaced, so the "
+                    f"corr({_corr_key}) structure cannot be fit. Stata raises r(459) here; "
+                    "pass force=True to fit anyway, assuming the lags from the time ordering "
+                    "are appropriate."
+                )
         model = cls(
             kept_frame[lhs].to_numpy(dtype=float),
             X,
@@ -1433,6 +1448,7 @@ class PanelGls:
             corr=corr,
             nmk=nmk,
             rhotype=rhotype,
+            force=force,
             weights=weight_values,
             weight_type=weight_type,
             model_data=kept_frame.reset_index(drop=True),
@@ -1770,6 +1786,45 @@ def _normalize_panels(panels: str) -> str:
             "'heteroskedastic' or 'correlated'"
         )
     return aliases[key]
+
+
+def _time_is_regularly_spaced(
+    frame: "pd.DataFrame", entity: str, time: str
+) -> bool:
+    """Whether every panel's time variable advances by a CONSTANT step.
+
+    ``xtgls.sthlp:190-198``: the time-dependent correlation structures "require that observations be
+    equally spaced so that calculations based on lags correspond to a constant time change. If you
+    specify a time variable indicating that observations are not equally spaced, the (time dependent)
+    model will not be fit. If you also specify ``force``, the model will be fit, and it will be assumed
+    that the lags based on the data ordered by the time variable are appropriate."
+
+    MEASURED on StataNow 19.5 (15 panels, periods 1/2/4/7/11)::
+
+        xtgls y x, panels(hetero) corr(ar1)          r(459) "t is not regularly spaced"
+        xtgls y x, panels(hetero) corr(ar1) force    b 0.44773585
+        xtgls y x, panels(hetero) corr(independent)  b 0.44399076    (no check applies)
+
+    The step is compared WITHIN each panel, so a panel starting later is still regular; only a gap
+    inside one panel makes the structure inapplicable.
+    """
+
+    if time is None or entity is None:
+        return True
+    if not hasattr(frame, "columns"):
+        return True
+    if time not in frame.columns or entity not in frame.columns:
+        return True
+    for _, block in frame.groupby(entity, observed=True):
+        values = np.asarray(block[time], dtype=float)
+        if values.size < 2:
+            continue
+        steps = np.diff(values)
+        if steps.size == 0:
+            continue
+        if not np.allclose(steps, steps[0], rtol=0.0, atol=1e-10):
+            return False
+    return True
 
 
 def _normalize_gls_corr(corr: str) -> str:

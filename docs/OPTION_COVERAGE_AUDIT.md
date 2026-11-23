@@ -528,7 +528,7 @@
 | `corr(psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1437-1444 | 有意排除 |
 | `rhotype(dw/theil/nagar/tscorr)` | `rhotype=` | ⚠️ | panel_iv.py `_panel_ar1_coefficient` | **`regress`（默认）/`freg`/`tscorr`/`dw` 逐位吻合**；`nagar`/`theil` 明确拒绝（无可复现公式）；见 §13.143 |
 | `igls` | 无（有意排除） | ⛔ | panel_iv.py:1068-1071 | 改变估计量 |
-| `force`（不等间距） | 无 | ❌ | help:51 | |
+| `force`（不等间距） | `force=` | ✅ | panel_iv.py `_time_is_regularly_spaced` | **修复了「永久 force」**：默认现在拒绝，`force` 后逐位对 Stata；见 §13.144 |
 | `nmk` | `nmk=False` | ✅ | panel_iv.py:1086,1097 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | aweight | 无 | ❌ | help:79 | |
@@ -10962,3 +10962,70 @@ def _linear(beta):
    接受集合要按命令校验，不能共用一份白名单。
 3. **反解不出来的公式要拒绝。** `nagar` 的目标值与所有候选相差 0.09–0.27；
    这种量级说明公式类别不对，继续拟合只是自欺。
+
+
+### 13.144 `xtgls ..., force`：本库原本是「永久 force」，缺的是默认拒绝
+
+§6.7 记 `force` 为 `❌`。本轮发现方向与预期相反。
+
+#### 13.144.1 语义（`xtgls.sthlp:190-198`）
+
+> 时间相关结构 "require that observations be equally spaced... If you specify a time variable
+> indicating that observations are not equally spaced, the (time dependent) model will not be fit.
+> If you also specify `force`, the model will be fit, and it will be assumed that the lags based on the
+> data ordered by the time variable are appropriate."
+
+#### 13.144.2 实测（StataNow 19.5，15 组，期数 1/2/4/7/11）
+
+| 命令 | 结果 |
+|---|---|
+| `xtgls y x, panels(hetero) corr(ar1)` | **r(459)** `t is not regularly spaced or does not have interval 1` |
+| `xtgls y x, panels(hetero) corr(ar1) force` | **b 0.44773585** |
+| `xtgls y x, panels(hetero) corr(independent)` | b 0.44399076（此检查不适用）|
+
+#### 13.144.3 本包原本的状态
+
+**不等间距数据下，本包直接拟合成功，结果 0.44773585——正是 Stata 的 `force` 值。**
+
+也就是说：**估计器是对的，缺的是那道检查**；本库长期处于"永久 `force`"状态，
+却对外表现得像默认行为。
+
+这是本阶段第 5 次遇到"默认值/守卫与参照实现相反"的形态
+（前有 `sa`、`vce(oim)`、`nointeract`、`irr`）。
+
+#### 13.144.4 实现
+
+- 新增 `_time_is_regularly_spaced(frame, entity, time)`：**在每个面板内部**比较相邻时间步，
+  要求恒定；
+- `PanelGls.from_formula` 新增 `force=`；`corr` 为 `ar1`/`psar1` 且非 `force` 时校验，
+  不通过则抛 `ConsistencyError`（并说明可加 `force=True`）。
+
+#### 13.144.5 结果
+
+| 场景 | 本包 | Stata |
+|---|---|---|
+| 不等间距 + `corr(ar1)`，无 `force` | **拒绝** | r(459) |
+| 不等间距 + `corr(ar1)` + `force` | 0.44773585 | 0.44773585 |
+| 不等间距 + `corr(independent)` | 0.44399076 | 0.44399076 |
+| 等间距 + `corr(ar1)` | 0.6368591984 | 0.6368591984 |
+| 等间距 + `corr(ar1)` + `force` | 同无 `force` | — |
+
+#### 13.144.6 测试
+
+`tests/test_xtgls_force.py`（**6 项**）：**不等间距默认拒绝**（回归本身）、
+**`force` 后与 Stata 一致**、**`corr(independent)` 不受影响**、
+**等间距无需 `force`**、**`force` 在等间距下不改变结果**、
+**晚开始的面板仍算等间距**（防止把检查写成全局差分）。
+
+最后一条很重要：**步长要在面板内比较**，否则"一半面板从第 5 期开始"这种
+完全合法的数据会被误拒。
+
+回归：`xtgls`/`panel_iv`/`xtpcse` → **167 passed**；`check_naming.py` → 0 finding。
+
+#### 13.144.7 三条教训
+
+1. **"选项缺失"可能是"守卫缺失"。** `force` 看起来是缺一个开关，实际是缺**默认的那道检查**。
+   估计器本身完全正确——**多一个吞掉错误的默认路径，比少一个选项更危险。**
+2. **守卫的范围要和语义一致。** 只有"依赖时间的相关结构"需要等间距检查；
+   `corr(independent)` 不该触发。写成"所有 `corr` 都查"会误拒合法数据。
+3. **步长比较必须在组内。** 用全局差分会让"晚开始的面板"被误判为不等间距。

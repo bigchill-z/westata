@@ -3407,6 +3407,14 @@ def _apply_ordered_or_display(result: "Any", level: float = 0.95) -> None:
     result.or_ci = (lower, upper)
     result.or_rows = regressor_rows
     result.cut_rows = cut_rows
+    # THE RENDERER READS THESE TWO FLAGS, NOT THE ARRAYS ABOVE. `or_b`/`or_se`/`or_ci` were computed and then
+    # never consulted, so `ologit ..., or` produced a table identical to the plain fit -- the values existed and
+    # nothing printed them. `_odds_ratio` selects the "Odds ratio" header and the exp() transform for the
+    # regressor rows only; `_ordered_or_note` adds Stata's closing note about the cut points.
+    result._odds_ratio = True
+    result._ordered_or_note = (
+        "Note: Estimates are transformed only in the first equation to odds ratios."
+    )
 
 
 class _Ordered(_DiscreteBase):
@@ -4072,6 +4080,19 @@ class _Ordered(_DiscreteBase):
                 self._freq_weights, dtype=float
             ).reshape(-1)
         if or_:
+            # STATA'S `oprobit` DOES NOT TAKE `or`. MEASURED on StataNow 19.5:
+            #   ologit yo x, or       ACCEPTED
+            #   oprobit yo x, or      r(198) "option or not allowed"
+            #   oprobit yo x, eform   r(198) "option eform not allowed"
+            # The odds ratio is the logit link's own scale; a probit model has none, so Stata refuses rather than
+            # printing a label that would not mean anything. Without this guard the shared `_Ordered.fit` happily
+            # rendered an "Odds ratio" header on a probit -- an option the reference implementation rejects.
+            if getattr(self, "_stata_command", "") == "oprobit":
+                raise UnsupportedError(
+                    "oprobit: `or` is not available; Stata rejects it for the probit link "
+                    "(r(198) 'option or not allowed'). Odds ratios are defined for the logit "
+                    "link only -- use ologit, or report the probit coefficients."
+                )
             # `ologit ..., or` transforms ONLY the regressors; the cut points keep their raw
             # values and their intervals use the requested level. See the helper's measurement.
             _apply_ordered_or_display(

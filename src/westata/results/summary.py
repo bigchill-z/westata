@@ -4958,7 +4958,18 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                         f"{_stata_coef(deviation + half_width, ci_hi_w)}"
                     )
                     continue
-            if _odds_ratio or _eform_label:
+            # AN ORDERED-MODEL FIT TRANSFORMS ONLY ITS REGRESSOR ROWS. MEASURED on StataNow 19.5
+            # (`ologit yo x, or`): `x` prints 1.878549 with se .2206464, while `/cut1`/`/cut2` keep their RAW
+            # -1.16544 / 1.007887 and their raw standard errors -- only the regressor is exponentiated, which is what
+            # Stata's own note says ("Estimates are transformed only in the first equation to odds ratios"). Applying
+            # the transform to every row would exponentiate the thresholds and print e^-1.17 = .31 where Stata prints
+            # -1.16544.
+            _row_is_cut = str(name).strip().startswith(("/cut", "/")) or str(bare).strip().startswith(
+            ("cut", "/cut")
+            )
+            if (_odds_ratio or _eform_label) and not (
+            bool(getattr(result, "_ordered_or_note", False)) and _row_is_cut
+            ):
                 # ``logit ..., or`` reports EXPONENTIATED coefficients. Stata re-labels the
                 # column "Odds ratio" and exponentiates the ESTIMATE, its standard error and
                 # both interval endpoints; z and P>|z| are unchanged because they come from
@@ -5698,6 +5709,10 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             if _sigma_line is not None:
                 lines.append(_sigma_line)
 
+    # ``ologit ..., or`` closes with a note about the cut points, which were NOT transformed.
+    _ordered_note = getattr(result, "_ordered_or_note", None)
+    if _ordered_note:
+        lines.append(str(_ordered_note))
     # ``logit ..., or`` closes with a note explaining what the constant means on this scale.
     # Measured: "Note: _cons estimates baseline odds."
     #

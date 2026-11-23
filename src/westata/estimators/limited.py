@@ -2195,7 +2195,12 @@ def _etregress_cov_type_label(canonical: str) -> str:
 
 
 def _heckman_ml_loglike(
-    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    Z: np.ndarray,
+    reg_offset: "np.ndarray | None" = None,
+    selection_offset: "np.ndarray | None" = None,
 ) -> float:
     """Heckman selection ML log-likelihood, from ``heck_d2.ado``.
 
@@ -2223,8 +2228,21 @@ def _heckman_ml_loglike(
     sigma = float(np.exp(lnsigma))
 
     observed = np.isfinite(y)
-    residual = np.where(observed, y - X @ b, 0.0)
+    # `heckman ..., offset(v)` AND `select(s = z, offset(v))` ARE TWO DIFFERENT OFFSETS.
+    # `heckman.sthlp:209,226` puts the first on the REGRESSION equation and the second inside
+    # `select()`. MEASURED on StataNow 19.5, e(b) = [b_x, _cons, g_z, _cons, athrho, lnsigma]:
+    #   base           0.53989518  1.06903395  1.38296582  0.55321312  0.13602085  0.01535102
+    #   offset(offy)   0.55654134  1.01302134  1.38202839  0.55291070  0.14784700 -0.01446706
+    #   select offset  0.54009948  1.09077752  1.42627579  0.58309369  0.08395756  0.01409395
+    #   both           0.55672564  1.03151272  1.42473954  0.58225934  0.10497223 -0.01568940
+    # Both together differ from either alone, so neither may be dropped.
+    regression_index = X @ b
+    if reg_offset is not None:
+        regression_index = regression_index + np.asarray(reg_offset, dtype=float).reshape(-1)
+    residual = np.where(observed, y - regression_index, 0.0)
     selection_index = Z @ g
+    if selection_offset is not None:
+        selection_index = selection_index + np.asarray(selection_offset, dtype=float).reshape(-1)
     eta = (selection_index + residual * rho / sigma) / np.sqrt(max(1.0 - rho * rho, 1e-300))
 
     log_density = -0.5 * np.log(2.0 * np.pi) - lnsigma - 0.5 * (residual / sigma) ** 2
@@ -2234,7 +2252,12 @@ def _heckman_ml_loglike(
 
 
 def _heckman_ml_row_loglike(
-    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    Z: np.ndarray,
+    reg_offset: "np.ndarray | None" = None,
+    selection_offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
     """Per-observation Heckman ML log-likelihood -- the row form of `_heckman_ml_loglike`.
 
@@ -2253,8 +2276,13 @@ def _heckman_ml_row_loglike(
     sigma = float(np.exp(lnsigma))
 
     observed = np.isfinite(y)
-    residual = np.where(observed, y - X @ b, 0.0)
+    regression_index = X @ b
+    if reg_offset is not None:
+        regression_index = regression_index + np.asarray(reg_offset, dtype=float).reshape(-1)
+    residual = np.where(observed, y - regression_index, 0.0)
     selection_index = Z @ g
+    if selection_offset is not None:
+        selection_index = selection_index + np.asarray(selection_offset, dtype=float).reshape(-1)
     eta = (selection_index + residual * rho / sigma) / np.sqrt(max(1.0 - rho * rho, 1e-300))
 
     log_density = -0.5 * np.log(2.0 * np.pi) - lnsigma - 0.5 * (residual / sigma) ** 2
@@ -2264,7 +2292,12 @@ def _heckman_ml_row_loglike(
 
 
 def _heckman_ml_row_scores(
-    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    Z: np.ndarray,
+    reg_offset: "np.ndarray | None" = None,
+    selection_offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
     """Per-observation score of :func:`_heckman_ml_loglike`, shape ``(n, k+m+2)``.
 
@@ -2321,8 +2354,13 @@ def _heckman_ml_row_scores(
     one_minus = max(1.0 - rho * rho, 1e-300)
 
     observed = np.isfinite(y)
-    residual = np.where(observed, y - X @ b, 0.0)
+    regression_index = X @ b
+    if reg_offset is not None:
+        regression_index = regression_index + np.asarray(reg_offset, dtype=float).reshape(-1)
+    residual = np.where(observed, y - regression_index, 0.0)
     selection_index = Z @ g
+    if selection_offset is not None:
+        selection_index = selection_index + np.asarray(selection_offset, dtype=float).reshape(-1)
     eta = (selection_index + residual * rho / sigma) / np.sqrt(one_minus)
 
     density_eta = np.exp(-0.5 * eta * eta) / np.sqrt(2.0 * np.pi)
@@ -2351,7 +2389,12 @@ def _heckman_ml_row_scores(
 
 
 def _heckman_ml_gradient(
-    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    X: np.ndarray,
+    Z: np.ndarray,
+    reg_offset: "np.ndarray | None" = None,
+    selection_offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
     """Analytic gradient: the column sums of :func:`_heckman_ml_row_scores`.
 
@@ -2368,7 +2411,9 @@ def _heckman_ml_gradient(
         construction, since it WAS the same difference)
     """
 
-    return np.asarray(_heckman_ml_row_scores(theta, y, X, Z), dtype=float).sum(axis=0)
+    return np.asarray(
+        _heckman_ml_row_scores(theta, y, X, Z, reg_offset, selection_offset), dtype=float
+    ).sum(axis=0)
 
 
 def _probit_fit(
@@ -2704,6 +2749,29 @@ def _heckman_cov_type_label(canonical: str) -> str:
     }[canonical]
 
 
+def _heckman_offset_vector(
+    source: "str | None", data: "pd.DataFrame", label: str
+) -> "np.ndarray | None":
+    """One of ``heckman``'s two offset columns, as an array, or ``None``."""
+
+    if source is None:
+        return None
+    if not isinstance(source, str):
+        raise ConsistencyError(
+            f"heckman: {label} must be the NAME of a column, not "
+            f"{type(source).__name__}; pass e.g. {label}='v'"
+        )
+    if source not in data.columns:
+        raise ConsistencyError(
+            f"heckman: {label} names {source!r}, which is not in the data; columns are "
+            f"{list(data.columns)}"
+        )
+    values = data[source].to_numpy(dtype=float)
+    if not np.all(np.isfinite(values)):
+        raise ConsistencyError(f"heckman: {label} contains missing or non-finite values")
+    return values
+
+
 class Heckman:
     """Heckman sample-selection model (Stata ``heckman``), two-step estimator.
 
@@ -2783,6 +2851,8 @@ class Heckman:
         *,
         subset: Any = None,
         pweight: str | None = None,
+        offset: str | None = None,
+        selection_offset: str | None = None,
     ) -> "Heckman":
         """Build the model from ``"y ~ x + select(s ~ z)"``."""
 
@@ -2845,6 +2915,12 @@ class Heckman:
             if np.any(values <= 0.0):
                 raise ConsistencyError("heckman: pweight values must be strictly positive")
             model._pweight = values
+        # THE TWO OFFSETS, stored separately: `heckman.sthlp:209,226` puts `offset()` on the
+        # regression equation and `select(s = z, offset())` on the selection one.
+        model._reg_offset = _heckman_offset_vector(offset, data, "offset")
+        model._selection_offset = _heckman_offset_vector(
+            selection_offset, data, "select() offset"
+        )
         return model
 
     # ------------------------------------------------------------------- fit
@@ -2876,7 +2952,7 @@ class Heckman:
         size = k + m + 2
 
         def objective(theta: np.ndarray) -> float:
-            rows = _heckman_ml_row_loglike(theta, y, X, Z)
+            rows = _heckman_ml_row_loglike(theta, y, X, Z, self._reg_offset, self._selection_offset)
             if not np.all(np.isfinite(rows)):
                 return 1e12
             return -float((weights * rows).sum())
@@ -2923,7 +2999,7 @@ class Heckman:
             if float(np.max(np.abs(step))) < 1e-12:
                 break
 
-        scores = np.asarray(_heckman_ml_row_scores(theta, y, X, Z), dtype=float)
+        scores = np.asarray(_heckman_ml_row_scores(theta, y, X, Z, self._reg_offset, self._selection_offset), dtype=float)
         weighted_scores = scores * weights[:, None]
 
         information = np.zeros((size, size))
@@ -2935,10 +3011,10 @@ class Heckman:
                 du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
                 dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
                 second = (
-                    _heckman_ml_row_loglike(uu, y, X, Z)
-                    - _heckman_ml_row_loglike(ud, y, X, Z)
-                    - _heckman_ml_row_loglike(du, y, X, Z)
-                    + _heckman_ml_row_loglike(dd, y, X, Z)
+                    _heckman_ml_row_loglike(uu, y, X, Z, self._reg_offset, self._selection_offset)
+                    - _heckman_ml_row_loglike(ud, y, X, Z, self._reg_offset, self._selection_offset)
+                    - _heckman_ml_row_loglike(du, y, X, Z, self._reg_offset, self._selection_offset)
+                    + _heckman_ml_row_loglike(dd, y, X, Z, self._reg_offset, self._selection_offset)
                 ) / (4.0 * steps[i] * steps[j])
                 information[i, j] = information[j, i] = -float((weights * second).sum())
 
@@ -2954,7 +3030,7 @@ class Heckman:
         sigma = float(np.exp(theta[k + m + 1]))
         params = np.array(theta, dtype=float)
 
-        loglike = float((weights * _heckman_ml_row_loglike(theta, y, X, Z)).sum())
+        loglike = float((weights * _heckman_ml_row_loglike(theta, y, X, Z, self._reg_offset, self._selection_offset)).sum())
         e: dict[str, Any] = {
             "N": observations,
             "wtype": "pweight",
@@ -3058,7 +3134,9 @@ class Heckman:
         start = np.concatenate([start_b, gamma, [float(np.arctanh(rho0)), float(np.log(sigma0))]])
 
         def negative(theta: np.ndarray) -> float:
-            value = _heckman_ml_loglike(theta, y, X, Z)
+            value = _heckman_ml_loglike(
+                theta, y, X, Z, self._reg_offset, self._selection_offset
+            )
             return -value if np.isfinite(value) else 1e12
 
         # The simplex runs DIRECTLY from the two-step start, with no quasi-Newton stage in front of it.
@@ -3085,7 +3163,9 @@ class Heckman:
         )
         theta = np.asarray(result.x, dtype=float)
         converged = bool(result.success) or float(
-            np.max(np.abs(_heckman_ml_gradient(theta, y, X, Z)))
+            np.max(
+            np.abs(_heckman_ml_gradient(theta, y, X, Z, self._reg_offset, self._selection_offset))
+        )
         ) < 1e-6
         if not converged:
             message = (
@@ -3134,7 +3214,8 @@ class Heckman:
             plus[column] += step[column]
             minus[column] -= step[column]
             jacobian[:, column] = (
-                _heckman_ml_gradient(plus, y, X, Z) - _heckman_ml_gradient(minus, y, X, Z)
+                _heckman_ml_gradient(plus, y, X, Z, self._reg_offset, self._selection_offset)
+        - _heckman_ml_gradient(minus, y, X, Z, self._reg_offset, self._selection_offset)
             ) / (2.0 * step[column])
         information = -(jacobian + jacobian.T) / 2.0
         try:
@@ -3145,7 +3226,7 @@ class Heckman:
         # THE MEAT, and the observed information A = -Hessian, are both on the SAME parameter scale
         # as ``theta`` -- [y slopes..., select slopes..., athrho, lnsigma] -- so no delta transform is
         # needed for V: Stata reports e(V) on exactly this scale too.
-        scores = _heckman_ml_row_scores(theta, y, X, Z)
+        scores = _heckman_ml_row_scores(theta, y, X, Z, self._reg_offset, self._selection_offset)
         # ``n`` for the robust factor is the number of rows in the SCORE MATRIX, i.e. e(N) over both
         # equations -- not n_selected. Asserted rather than assumed so a future change that narrowed
         # the score to the selected subsample would fail loudly here instead of shifting every
@@ -3174,10 +3255,11 @@ class Heckman:
 
             def _objective(vector):
                 value = _heckman_ml_loglike(
-                    np.asarray(vector, dtype=float), y, X, Z
+                    np.asarray(vector, dtype=float), y, X, Z,
+                    self._reg_offset,
+                    self._selection_offset,
                 )
                 return -float(value) if np.isfinite(value) else 1e12
-
             def _information(vector):
                 # Difference the CLOSED-FORM score, which is the accurate route the unrestricted
                 # covariance above already takes (differencing the likelihood twice costs digits
@@ -3191,8 +3273,8 @@ class Heckman:
                     plus[column] += step_local[column]
                     minus[column] -= step_local[column]
                     jac[:, column] = (
-                        _heckman_ml_gradient(plus, y, X, Z)
-                        - _heckman_ml_gradient(minus, y, X, Z)
+                        _heckman_ml_gradient(plus, y, X, Z, self._reg_offset, self._selection_offset)
+                        - _heckman_ml_gradient(minus, y, X, Z, self._reg_offset, self._selection_offset)
                     ) / (2.0 * step_local[column])
                 return -(jac + jac.T) / 2.0
 
@@ -3270,7 +3352,9 @@ class Heckman:
             covariance = bread @ meat @ bread * factors
             covariance = (covariance + covariance.T) / 2.0
 
-        llf = _heckman_ml_loglike(theta, y, X, Z)
+        llf = _heckman_ml_loglike(
+            theta, y, X, Z, self._reg_offset, self._selection_offset
+            )
         names = (
             [f"y:{name}" for name in self._outcome_names]
             + [f"select:{name}" for name in self._selection_names]

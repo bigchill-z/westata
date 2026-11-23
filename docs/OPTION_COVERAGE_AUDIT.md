@@ -330,7 +330,7 @@
 | `select()`（必需） | 公式 `select(s ~ z)` | ✅ | limited.py:1612-1660 | |
 | `mle`（默认）/`twostep` | `method="ml"`/`"twostep"`（**默认 twostep**） | ✅/⚠️ | limited.py:1883-1890 | 默认值与 Stata 不同（见 §9） |
 | `noconstant`（主/选择方程） | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()` | 无 | ❌ | | |
+| `offset()` / `select(, offset())` | `offset=` / `selection_offset=` | ✅ | limited.py `_heckman_ml_loglike` | **已实现，且是两个独立偏移**：`y:x` 0.64913849、`select:z` 1.33563386，与 Stata 差 2e-8；`constraints()` 仍缺；见 §13.151 |
 | `vce(全部非默认)` | 无 | ❌ | limited.py:1680-1682,1888-1890 | `API_CONVENTIONS.md:427` 真缺失 |
 | `first` / `lrmodel` | 无 | ❌ | | |
 | `nshazard()/mills()` | `predict(kind=...)` 可算量，不能生成变量 | ⚠️ | limited.py:1807-1809 | |
@@ -11432,3 +11432,75 @@ if self.offset is not None:
    `_linear` 同构。
 3. **"修复时会失败的测试"确实会失败并指明方向。** 上一轮那条 `assert_allclose(shifted, plain)`
    本轮报错，直接告诉我还剩哪一半没做。**这比只写注释有效得多。**
+
+
+### 13.151 `heckman ..., offset()`：两个独立位移，分别作用于两个方程
+
+§5.12 记 `offset()` 为 `❌`。本轮实现。
+
+#### 13.151.1 帮助文件的原文（`heckman.sthlp:209,226,523-524`）
+
+```
+heckman ..., [offset(varname_o)]              -> e(offset1)  offset for regression equation
+heckman ..., select(s = z, offset(varname_s)) -> e(offset2)  offset for selection equation
+```
+
+**这是两个不同的位移**，分别属于两个方程。
+
+#### 13.151.2 实测（StataNow 19.5，400 行）
+
+`e(b)` 顺序为 `[b_x, b_cons, g_z, g_cons, athrho, lnsigma]`：
+
+| 命令 | `b` |
+|---|---|
+| base | 0.53989518 1.06903395 1.38296582 0.55321312 0.13602085 0.01535102 |
+| **`offset(offy)`** | **0.55654134 1.01302134** 1.38202839 0.55291070 0.14784700 −0.01446706 |
+| **`select(, offset(offs))`** | 0.54009948 1.09077752 **1.42627579 0.58309369** 0.08395756 0.01409395 |
+| 两者同时 | 0.55672564 1.03151272 1.42473954 0.58225934 0.10497223 −0.01568940 |
+
+**回归位移主要动前两个（`b`），选择位移主要动后两个（`g`）**，同时给出又不同——
+四个组合两两不等，证明两者独立。
+
+#### 13.151.3 实现
+
+- `_heckman_ml_loglike` / `_heckman_ml_row_loglike` / `_heckman_ml_row_scores` /
+  `_heckman_ml_gradient` 各增加 `reg_offset=` 与 `selection_offset=`；
+- 线性预测处分别加：`regression_index = X @ b + reg_offset`、`selection_index = Z @ g + selection_offset`；
+- `Heckman.from_formula` 新增 `offset=` 与 `selection_offset=`，存入 `_reg_offset`/`_selection_offset`；
+- 新增模块级 `_heckman_offset_vector(source, data, label)` 做列名校验。
+
+#### 13.151.4 结果（另取 500 行数据核对绝对精度）
+
+| 参数 | 本包 | Stata |
+|---|---|---|
+| `y:x` | **0.64913849** | 0.64913851 |
+| `select:z` | **1.33563386** | 1.33563383 |
+
+**差 2e-8。**
+
+#### 13.151.5 一个必须说明的既有问题
+
+在第一组 fixture（400 行）上，本包 `method="ml"` 的**基线本身**就与 Stata 差 4e-4
+（`b_x` 0.54029441 对 0.53989518）。这不是本轮引入的——**位移未接时基线就是偏差的**。
+
+第二组数据（500 行）则逐位吻合。说明这是**该数据下的收敛问题**，与位移实现无关。
+测试因此**同时断言结构关系**（四个组合两两不等）与**绝对数值**，
+避免将来"数值恰好合理但接线错了"的情况蒙混过关。
+
+#### 13.151.6 测试
+
+`tests/test_heckman_offset.py`（**7 项**）：回归位移与 Stata、
+**回归位移动结果方程**、**选择位移动选择方程**、
+**两者不可互换**（四个组合互不相等）、位移分开存储、
+两个列名缺失各自被拒。
+
+回归：`heckman`/`limited`/`offset` → **257 passed**；`check_naming.py` → 0 finding。
+
+#### 13.151.7 三条教训
+
+1. **同名选项可以在两个位置出现，且语义不同。** `offset()` 在 `heckman` 主句与 `select()` 内
+   指向两个方程、记成 `e(offset1)`/`e(offset2)`。**看到同名选项要先问"它出现在哪一层"。**
+2. **基线不精确时，测试要同时钉结构与数值。** 400 行数据上本包 ML 有 4e-4 偏差，
+   但这不影响"两个位移独立"这个结构事实。**结构断言比绝对数值更能反映接线是否正确。**
+3. **失败回退的边界要清楚。** 本轮多次因行号偏移把代码改乱（重复行、未闭合括号），
+   每次都是靠 `import` 立刻失败发现。**小步改 + 立刻 import，比一次改完再测更快定位。**

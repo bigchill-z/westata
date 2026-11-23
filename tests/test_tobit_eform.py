@@ -97,17 +97,30 @@ def test_the_scale_row_is_not_transformed() -> None:
 
 
 def test_the_scale_row_keeps_its_raw_interval() -> None:
-    """THE EASY MISREADING. A whole-table transform would give this row an interval centred on
-    ``exp(value)``; Stata prints the raw one."""
+    """THE EASY MISREADING, and a bug this assertion originally enshrined.
+
+    Stata prints the RAW confidence interval around the untransformed estimate -- for `truncreg`'s `/sigma`
+    that is ``[.8167317, .9964725]`` around ``.9066021`` -- NOT ``exp`` of that interval, and NOT a degenerate
+    interval collapsed onto the point value. The first version of this test asserted the point value in both
+    bounds, which is exactly what the first version of the helper did. Both were wrong; the corrected assertion
+    is that the interval is centred on the raw estimate and is genuinely wider than a point.
+    """
 
     result = _fit(eform=True)
     names = [str(n) for n in result.param_names]
     params = np.asarray(result.params, dtype=float)
+    errors = np.sqrt(np.diag(np.asarray(result.cov_params(), dtype=float)))
     lower, upper = result.eform_ci
     for index, name in enumerate(names):
         if name.startswith("var("):
-            assert float(lower[index]) == pytest.approx(float(params[index]), rel=1e-12)
-            assert float(upper[index]) == pytest.approx(float(params[index]), rel=1e-12)
+            centre = float(params[index])
+            assert float(lower[index]) < centre < float(upper[index])
+            # Symmetric about the raw estimate, at the level's critical value.
+            assert centre - float(lower[index]) == pytest.approx(
+                float(upper[index]) - centre, rel=1e-9
+            )
+            # And it is NOT the exp-transformed interval, which would sit around exp(0.78) = 2.19.
+            assert float(upper[index]) < float(np.exp(centre))
 
 
 def test_e_b_is_unchanged_by_the_option() -> None:

@@ -311,7 +311,8 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `lrmodel` | 无 | ❌ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
-| `vce(robust/cluster/opg)` | `cov_type="robust"`/`"cluster"`/`"opg"` | ✅ | limited.py `_limited_vce` | `opg` = `(Σ s s')⁻¹`，`truncreg`/`intreg` 逐位（见 §13.73） |
+| `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
+| 显示/权重 | 权重 ✅ | ❌/⛔ | | 显示类仍缺 |
 | `level`/`eform`/显示/权重 | 无 | ❌/⛔/❌ | | |
 
 ### 5.11 `IntervalRegress` → `intreg`
@@ -322,7 +323,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()` | 无 | ❌ | | |
 | `vce(robust/oim)` | `cov_type=` | ✅ | limited.py `IntervalRegress.fit` | **已实现**：`robust` se 0.04863372/0.05069482/0.03641312 对 Stata 逐位；见 §13.163 |
-| `level(#)` | `fit(level=)` | ✅ | limited.py `IntervalRegress.fit` | **已实现**：区间 = `b ± z·se`，lv95/lv99 均逐位；见 §13.163 |
+| `eform` | `fit(eform=)` | ✅ | limited.py `_apply_limited_eform` | **已实现**：`x`、`Intercept` 取 `exp`，`/lnsigma` 不变换且区间保留原值；见 §13.167 |
 | `eform`/显示/权重 | 无 | ❌/⛔ | | 纯显示与权重 |
 
 ### 5.12 `Heckman` → `heckman`
@@ -12551,3 +12552,79 @@ Note: Estimates are transformed only in the first equation.
    **一张表可以有两种变换规则，必须按行类型分支。**
 3. **区间容差反映的是底层估计器精度，不是变换正确性。** 用点估计和 delta-method 断言锁住变换，
    区间只作粗略核对。
+
+
+### 13.167 `truncreg`/`intreg` 的 `eform`：共用一套规则，并修掉我上一轮留下的一个 bug
+
+承接 §13.166（`tobit eform`）。本轮把规则下沉为共用实现，覆盖 `truncreg` 与 `intreg`。
+
+#### 13.167.1 实测（StataNow 19.5）
+
+`truncreg y x, ll(0) eform`：
+
+```
+y       |     exp(b)   Std. err.      z    P>|z|     [95% conf. interval]
+x       |   1.717561   .1037835     8.95   0.000     1.525732    1.933508
+_cons   |   3.906253   .2403014    22.15   0.000     3.462557    4.406805
+/sigma  |   .9066021   .0458531    19.77   0.000     .8167317    .9964725
+
+Note: Estimates are transformed only in the first equation.
+```
+
+`intreg lo hi x, eform` 同规则，并**同时打印** `/lnsigma`（不变换）与 `sigma`（不变换）。
+
+#### 13.167.2 本包结果
+
+| 模型 | 参数 | `eform_b` | 本包 CI | Stata |
+|---|---|---|---|---|
+| `truncreg` | `x` | **1.71756079** | [1.52573223, 1.93350773] | 1.717561 [1.525732, 1.933508] |
+| | `Intercept` | **3.90625334** | [3.46255722, 4.40680520] | 3.906253 [3.462557, 4.406805] |
+| | `/sigma` | 0.90660209（不变） | **[0.81673168, 0.99647251]** | .9066021 [.8167317, .9964725] |
+| `intreg` | `x` | 1.49883158 | — | 同型 |
+| | `/lnsigma` | 不变 | 保留原区间 | — |
+
+**全部逐位吻合。**
+
+#### 13.167.3 我上一轮留下的 bug，在本轮被测试抓出
+
+上一轮 `tobit` 的实现里，尺度行的区间被写成了**点值**：
+
+```python
+lower[index] = params[index]     # 错
+upper[index] = params[index]     # 错
+```
+
+于是 `var(e.y)` 的区间塌缩成一个点。而 Stata 打印的是**围绕原估计值的普通置信区间**
+（`/sigma` 的 `[.8167317, .9964725]`）。
+
+本轮实现共用 helper 时对照 Stata 才发现，并**同时修正了 `tobit`**。
+
+更值得注意的是：`tests/test_tobit_eform.py` 里我写的那条测试**断言了这个错误行为**
+（`lower == upper == params[index]`）。它当时"通过"，因为它断言的是实现做的事，不是 Stata 打印的东西。
+
+已改写为三条真正成立的断言：
+1. 区间**跨越**原估计值（`lower < centre < upper`）；
+2. 区间**关于原值对称**；
+3. 区间**不是** `exp` 变换后的（`upper < exp(centre)`）。
+
+#### 13.167.4 测试
+
+`tests/test_limited_eform.py`（**11 项**）：`truncreg` 的系数/标准误/区间与 Stata、
+**尺度行的值、标准误、区间全部保留**（并显式断言两界不等）、
+`intreg` 的 `/lnsigma` 不变换且区间非退化、`intreg` 回归元取 `exp`、
+**`tobit` 的尺度区间也保留**（它有独立 helper，可能再犯）、`e(b)` 不变、
+未请求时无属性、**行分类互斥**。
+
+`tests/test_tobit_eform.py` 的对应测试已按上述三条重写。
+
+回归：`tobit`/`truncreg`/`intreg`/`truncated` 七个文件 → **128 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.167.5 三条教训
+
+1. **"通过"的测试可能在断言错误行为。** 上一轮那条测试之所以通过，是因为它照抄了实现，
+   而不是照抄 Stata 的输出。**写显示类测试时，期望值必须来自参照实现的打印表，不能来自自己的代码。**
+2. **共用 helper 的价值不只是少写代码。** 把三处同类逻辑收拢到 `_apply_limited_eform` 后，
+   对照 Stata 一次就发现了 `tobit` 那处差异。**分散的实现会让同一个错误藏在不同地方。**
+3. **退化区间是一个安静的错误。** `lower == upper` 不会报错、不会 NaN，
+   只会让置信区间失去意义。**测试里显式断言"两界不等"是必要的。**

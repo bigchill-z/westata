@@ -115,6 +115,10 @@ def _apply_tobit_eform(result: "Any") -> None:
     for index, name in enumerate(names):
         if name.startswith("var(") or name in ("/sigma", "/lnsigma"):
             scale_rows.append(index)
+            # The scale row keeps its RAW interval, not the point value. `truncreg`/`intreg` share this rule
+            # (`_apply_limited_eform`); writing the value into both bounds would collapse a real interval.
+            lower[index] = params[index] - critical * errors[index]
+            upper[index] = params[index] + critical * errors[index]
             continue
         regression_rows.append(index)
         ratio = float(np.exp(params[index]))

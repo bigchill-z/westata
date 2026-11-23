@@ -996,6 +996,7 @@ class _MLLimitedBase(_DiscreteBase):
         tol: float = 1e-10,
         strict: bool = False,
         constraints: Any = None,
+        eform: bool = False,
     ) -> StataResults:
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
 
@@ -1051,6 +1052,10 @@ class _MLLimitedBase(_DiscreteBase):
         # `result.e["vce"]` raising KeyError while e(b)/e(V) were right.
         restated.e["vce"] = "oim"
         restated.e["vcetype"] = ""
+        # `eform` for tobit/truncreg/intreg: exponentiate the regression equation only, leaving the
+        # scale row and its interval untouched. See `_apply_limited_eform` for the measurement.
+        if eform:
+            _apply_limited_eform(restated)
         return restated
 
     # ------------------------------------------------------------- e() scalars
@@ -2747,6 +2752,65 @@ def _heckman_cov_type_label(canonical: str) -> str:
         "cluster": "cluster",
         "twostep": "nonrobust",
     }[canonical]
+
+
+def _apply_limited_eform(result: "Any") -> None:
+    """Attach Stata's ``eform`` view for the limited-dependent-variable models.
+
+    ``tobit``, ``truncreg`` and ``intreg`` all accept ``eform`` and all print the same note::
+
+        Note: Estimates are transformed only in the first equation.
+
+    MEASURED on StataNow 19.5::
+
+        truncreg y x, ll(0) eform        x 1.717561  _cons 3.906253  /sigma .9066021 (raw)
+        intreg lo hi x, eform            x 1.953173  _cons 2.881084  /lnsigma .0028369 (raw)
+
+    So the REGRESSION rows become ``exp(b)`` with ``|exp(b)|*se`` and an ``exp``-transformed interval, while the
+    SCALE rows (``/sigma``, ``/lnsigma``, ``var(e.<depvar>)``) keep their raw value, raw standard error AND raw
+    interval. Exponentiating the whole table would put ``/sigma``'s interval around ``exp(.9066) = 2.48``, which
+    Stata never prints.
+
+    The same per-row rule as ``ologit ..., or`` (cut points), ``xtnbreg ..., irr`` (dispersion) and
+    ``tobit ..., eform``. Stored separately because ``e(b)`` is unchanged by the option.
+    """
+
+    names = [str(name) for name in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    errors = np.sqrt(np.diag(np.asarray(result.cov_params(), dtype=float)))
+    transformed = np.array(params, dtype=float, copy=True)
+    transformed_se = np.array(errors, dtype=float, copy=True)
+    lower = np.array(params, dtype=float, copy=True)
+    upper = np.array(params, dtype=float, copy=True)
+    regression_rows: list[int] = []
+    scale_rows: list[int] = []
+    level = float(getattr(result, "_level", 0.95) or 0.95)
+    critical = float(stats.norm.ppf(0.5 + level / 2.0))
+    for index, name in enumerate(names):
+        if (
+            name.startswith("var(")
+            or name in ("/sigma", "/lnsigma", "sigma", "lnsigma")
+            or name.startswith("/")
+        ):
+            scale_rows.append(index)
+            # THE SCALE ROW KEEPS ITS RAW INTERVAL -- not the point value. MEASURED:
+            # `truncreg y x, ll(0) eform` prints `/sigma .9066021` with `[.8167317, .9964725]`, i.e. the
+            # ordinary confidence interval around the untransformed estimate. Writing the point value into
+            # both bounds (the first version of this helper) collapses a real interval to a degenerate one.
+            lower[index] = params[index] - critical * errors[index]
+            upper[index] = params[index] + critical * errors[index]
+            continue
+        regression_rows.append(index)
+        ratio = float(np.exp(params[index]))
+        transformed[index] = ratio
+        transformed_se[index] = abs(ratio) * float(errors[index])
+        lower[index] = float(np.exp(params[index] - critical * errors[index]))
+        upper[index] = float(np.exp(params[index] + critical * errors[index]))
+    result.eform_b = transformed
+    result.eform_se = transformed_se
+    result.eform_ci = (lower, upper)
+    result.eform_rows = regression_rows
+    result.eform_scale_rows = scale_rows
 
 
 def _heckman_offset_vector(

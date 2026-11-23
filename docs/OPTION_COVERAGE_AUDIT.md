@@ -608,7 +608,7 @@
 | `ar()`/`ma()`/`mar()`/`mma()`+indepvars（ARMAX） | 无 | ❌ | 无 exog 参数 | **ARMAX 全缺** |
 | `vce(opg/robust/oim)` | `cov_type` | ❌ | tseries.py:304-306 | 仅 nonrobust，其余 ValueError |
 | `condition`/`diffuse`/`p0()`/`state0()`/`savespace` | 无 | ❌ | | |
-| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | 无 | ❌/⛔ | | 部分纯显示 |
+| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:298 | |
 
 ### 7.2 `GARCH` → `arch`（`a/arch.sthlp`）
@@ -14097,3 +14097,110 @@ covariance = self._COV_TYPES.get(str(cov_type).strip().lower())
    它能通过任何「非空字符串」检查，然后落进查表逻辑。**先判 `is None`，再做字符串处理。**
 3. **前四轮的单点修复应当以一次扫描收尾。** 164–167 各修一个估计器，
    本轮一次枚举 23 处校验点——**同类问题应先用扫描界定范围，而不是逐点发现。**
+
+### 13.186 `arima ..., constraints()`：借助 `fix_params` 实现，并顺带修掉上一轮引入的 `vcetype` 回归
+
+§7.1 记 `constraints()` 为 `❌`。本轮核实为真缺口并实现。
+
+#### 13.186.1 实测（StataNow 19.5，200 行）
+
+```
+constraint 1 [ARMA]L1.ar = 0.5
+arima y, arima(1,0,0) constraints(1)
+```
+
+| 量 | Stata |
+|---|---|
+| `_cons` | −0.0958458 |
+| **`L1.ar`** | **0.5（`(constrained)`，无标准误）** |
+| `/sigma` | 1.036995 |
+
+#### 13.186.2 实现：statsmodels 的 `fix_params`
+
+`ARIMA.fit` 新增 `constraints=`，内部用 **`model.fix_params({name: value})`** 上下文管理器——
+被固定的系数回来时名字带 `(fixed)`、标准误为 **NaN**，这正是 Stata `(constrained)` 行的含义。
+
+**不需要另写估计代码**，需要的是一层**命名翻译**：
+
+| Stata | statsmodels |
+|---|---|
+| `[ARMA]L1.ar` | `ar.L1` |
+| `[ARMA]L1.ma` | `ma.L1` |
+| `[ARMA]L1.sar` | `sar.L1` |
+| `/sigma` | `sigma2` |
+| `_cons` | `const` |
+
+新增 `_arima_fixed_parameters`，**这个映射只存在一处**。
+
+#### 13.186.3 结果对照
+
+| 量 | 本包 | Stata |
+|---|---|---|
+| `ar.L1` | **0.5**（精确）| 0.5 |
+| `const` | −0.09599497 | −0.0958458 |
+| `sigma`（√sigma2）| **1.03700917** | **1.036995** |
+
+`ar.L1` 精确；`const` 差 0.16%（**已知的停止点差异**，ARIMA docstring 早已记录）；
+`sigma` 吻合到 5 位。
+
+#### 13.186.4 一个让我误判的默认值：`trend`
+
+本包 `ARIMA` 默认 **`trend="n"`**（无常数），而 Stata 的 `arima` **默认带常数**。
+
+所以无约束参数向量默认是 `['ar.L1', 'sigma2']`（2 个），Stata 是 3 个。
+我第一次比对时以为"加约束把常数弄丢了"，实际是**默认值不同**。
+
+**必须用 `trend="c"` 才能与 Stata 对照。** 已写成测试钉住这一点。
+
+#### 13.186.5 顺带修掉上一轮引入的回归：`e(vcetype)` 大小写
+
+跑回归时 `test_garch_defaults_are_statas_opg_and_presample` 失败：
+
+```
+assert res.e["vcetype"] == "OPG"
+AssertionError: assert 'opg' == 'OPG'
+```
+
+**这是第 168 轮 `cov_type=None` 修复引入的**——它把一切都走了**小写查找**。
+Stata 实测（`file write` 读回）：
+
+```
+vcetype=OPG      <- 大写
+vce=opg          <- 小写
+```
+
+**两个宏是同一个词、不同大小写。** 已改为分别映射。
+
+#### 13.186.6 而修它又暴露一条**错误的测试**
+
+`test_garch_vcetypes.py::test_e_vce_uses_stat_as_spelling` 断言 `vcetype == vce`：
+
+```python
+assert result.e["vce"] == expected
+assert result.e["vcetype"] == expected      # 同一个 expected
+```
+
+**它把两个宏互相比，而不是各自与 Stata 比**——所以它"通过"了上一轮的错误。
+已改为**分别给出 Stata 的真实值**（`opg`/`OPG`、`oim`/`OIM`、`robust`/`Robust`）。
+
+**这是"自参照测试"的一个变体**：不是复制实现，而是**复制另一个字段**，
+于是两个字段的错误互相抵消。
+
+#### 13.186.7 测试
+
+`tests/test_arima_constraints.py`（**11 项**）：接受 `constraints=`、
+**被固定系数精确等于要求值**、**无标准误（NaN）**、其余参数与 Stata 一致、
+**Stata 拼写 `[ARMA]L1.ar` 被接受**、**约束确实生效**、`sigma2` 可约束、
+缺等号被拒、未知名字被拒、**引用另一系数的组合被拒**、
+**默认 `trend` 无常数导致参数名不同**（钉住那个让我误判的坑）。
+
+回归：`arima`/`garch`/`tseries` 系 → **105 passed**；`check_naming.py` → 0 finding。
+
+#### 13.186.8 三条教训
+
+1. **`fix_params` 这类"固定参数"机制可以省掉整套估计代码。** 先查后端是否有现成机制，
+   再动手写优化器。**需要的往往只是命名翻译。**
+2. **默认值不同会让"参数消失"看起来像 bug。** `trend="n"` vs Stata 带常数。
+   **对照前先确认双方的默认设置一致**（与第 396 条同类，那次是 VCE 默认）。
+3. **修一个回归时可能发现测试本身就是错的。** `vcetype == vce` 的假设来自我，
+   不是 Stata。**两个字段互相比的测试，等于没有测任何一个。**

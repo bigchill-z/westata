@@ -73,12 +73,31 @@ def test_oim_is_accepted_at_all() -> None:
 
 
 @pytest.mark.parametrize(
-    "cov_type,expected", [("opg", "opg"), ("oim", "oim"), ("robust", "robust")]
+    "cov_type,expected_vce,expected_vcetype",
+    [
+        ("opg", "opg", "OPG"),
+        ("oim", "oim", "OIM"),
+        ("robust", "robust", "Robust"),
+    ],
 )
-def test_e_vce_uses_stat_as_spelling(cov_type: str, expected: str) -> None:
+def test_e_vce_uses_stat_as_spelling(
+    cov_type: str, expected_vce: str, expected_vcetype: str
+) -> None:
+    """``e(vce)`` and ``e(vcetype)`` carry DIFFERENT CASES, and this test used to assume they matched.
+
+    MEASURED on StataNow 19.5, ``arch y, arch(1) garch(1)`` read back through ``file write``::
+
+        vcetype=OPG
+        vce=opg
+
+    So the two macros hold the same word in different case; asserting equality between them was my assumption,
+    not Stata's behaviour. The round-168 change that lowercased both made ``vcetype`` wrong, and this test was
+    hiding it because it compared the two to each other instead of each to Stata.
+    """
+
     result = ws.GARCH(_series(), p=1, q=1).fit(cov_type=cov_type)
-    assert result.e["vce"] == expected
-    assert result.e["vcetype"] == expected
+    assert result.e["vce"] == expected_vce
+    assert result.e["vcetype"] == expected_vcetype
 
 
 def test_classic_is_reported_as_oim() -> None:

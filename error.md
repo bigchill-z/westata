@@ -8364,3 +8364,90 @@ requested = str(cov_type).strip().lower()
 
 本轮的 `test_the_validation_sites_are_enumerable` 把扫描结果变成**可测事实**
 （断言 ≥20 处、≥10 个模块），这样将来新增校验点时会**被注意到**。
+
+## 427. 两个字段互相比的测试，等于没有测任何一个
+
+**现象**：`test_garch_vcetypes.py` 里有一条：
+
+```python
+def test_e_vce_uses_stat_as_spelling(cov_type, expected):
+    result = ws.GARCH(...).fit(cov_type=cov_type)
+    assert result.e["vce"] == expected
+    assert result.e["vcetype"] == expected      # 同一个 expected
+```
+
+**它假设 `e(vce) == e(vcetype)`。**
+
+Stata 实测（`arch y, arch(1) garch(1)`，`file write` 读回）：
+
+```
+vcetype=OPG      <- 大写
+vce=opg          <- 小写
+```
+
+**两个宏是同一个词、不同大小写。** 而这条测试把它们互相比，
+所以当第 168 轮的错误让**两者一起变小写**时，它**照样通过**。
+
+**教训**：**每个字段都要与参照实现的对应字段比，不能与另一个字段比。**
+
+| 写法 | 效果 |
+|---|---|
+| `assert e["a"] == expected_a` | 有效 |
+| `assert e["b"] == expected_b` | 有效 |
+| **`assert e["a"] == e["b"]`** | **两个一起错时不报错** |
+
+这是「自参照测试」的**变体**：不是复制实现，而是**复制另一个字段**，于是两个字段的错误**互相抵消**。
+
+判据：测试里出现 `assert x == y`（两个被测对象互比）时，问一句
+「**如果两者同时错了，这条测试会通过吗？**」会 → 改写为各自与参照比。
+
+---
+
+## 428. 修一个回归时，可能发现测试本身就是错的
+
+**现象**：第 168 轮的 `cov_type=None` 修复把 `e(vcetype)` 小写化了，
+回归时有**一条**测试失败（`test_garch_defaults_are_statas_opg_and_presample`，它硬编码 `"OPG"`）。
+
+我修好大小写映射后，**又有两条新失败**（`test_e_vce_uses_stat_as_spelling`）。
+
+这说明：
+
+- 第一条测试是**对的**（它直接断言 Stata 的 `"OPG"`）；
+- 后两条是**错的**（它们互相比，见第 427 条）。
+
+**教训**：一个改动让**多条测试从不同方向失败**时，这本身是信息——
+它告诉你这些测试**对同一个事实持有不同假设**，而其中至少有一个是错的。
+
+判据：修回归时不要只盯「让测试变绿」，要问
+「**这几条测试谁对齐了参照实现，谁只是对齐了彼此？**」
+
+**一个改动暴露多条冲突断言，通常意味着其中一部分从来没有独立验证过。**
+
+---
+
+## 429. `fix_params` 这类「固定参数」机制可以省掉整套估计代码
+
+**现象**：实现 `arima ..., constraints()` 时，我先假设要自己写受限优化
+（就像第 151 轮 `var constraints` 那样做受限最小二乘）。
+
+**先查了后端**，发现 statsmodels 的 `ARIMA` 有 **`fix_params({name: value})`** 上下文管理器：
+
+```python
+with model.fix_params({"ar.L1": 0.5}):
+    result = model.fit()
+# result.param_names -> ['const', 'ar.L1 (fixed)', 'sigma2']
+# 标准误里 ar.L1 为 NaN   <- 正是 Stata 的 "(constrained)"
+```
+
+**零估计代码**。真正需要的只是一层**命名翻译**（`[ARMA]L1.ar` → `ar.L1`）。
+
+**教训**：实现某个「受限/固定/加权」功能前，**先看后端有没有现成机制**。
+
+| 情形 | 成本 |
+|---|---|
+| 后端有 `fix_params` / `constraints` / `weights` 等 | **一层翻译** |
+| 后端没有 | 要写估计代码（如 `var constraints` 的受限 OLS）|
+
+判据：先 `inspect.signature(model.fit)` 和 `dir(model)`，再决定工作量。
+
+**这与第 351 条（先证机制可行再估工作量）互补**：那条讲验证数学，本条讲**先查后端能力**。

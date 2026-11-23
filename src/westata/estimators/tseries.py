@@ -251,6 +251,73 @@ def _as_series(endog: Any, name: str = "y") -> pd.Series:
     return pd.Series(values, name=name)
 
 
+def _arima_fixed_parameters(constraints: Any, model: Any) -> "dict[str, float]":
+    """Translate Stata's ``constraints()`` spellings into statsmodels' ``fix_params`` mapping.
+
+    Stata names the coefficients the way its output table does -- ``[ARMA]L1.ar``, ``[ARMA]L1.ma``,
+    ``[ARMA]L1.sar``, ``/sigma``, ``_cons``/``x1`` for the location term -- while statsmodels calls them
+    ``ar.L1``, ``ma.L1``, ``sar.L1``, ``sigma2`` and ``const``. This function is the only place that mapping lives.
+
+    ONLY SINGLE-COEFFICIENT EQUALITY CONSTRAINTS ARE ACCEPTED. A linear combination would need the null-space route
+    and Stata reports it differently; refusing is honest, and the error says which spellings work.
+    """
+
+    import re as _re
+
+    available = list(getattr(model, "param_names", []))
+    if not available:  # pragma: no cover - statsmodels always exposes names
+        raise ConsistencyError("arima: constraints() needs a model that reports param_names")
+
+    # Stata spelling -> statsmodels name. Ordered longest-first so `sar`/`sma` are matched before `ar`/`ma`.
+    def _canonical(term: str) -> str:
+        raw = str(term).strip().strip("[]")
+        # Drop the equation prefix: "[ARMA]L1.ar" -> "L1.ar", "[ARMA]L2.sar" -> "L2.sar".
+        if "]" in raw:
+            raw = raw.split("]", 1)[1]
+        raw = raw.strip()
+        if raw in ("_cons", "const", "x1"):
+            return "const"
+        if raw in ("/sigma", "sigma", "sigma2", "/sigma2"):
+            return "sigma2"
+        match = _re.match(r"^L(\d+)\.(s?)(ar|ma)$", raw, _re.IGNORECASE)
+        if match:
+            lag, seasonal, kind = match.group(1), match.group(2), match.group(3).lower()
+            return f"{kind}{'s' if seasonal else ''}.L{lag}"
+        # Already a statsmodels name?
+        if raw in available:
+            return raw
+        raise UnsupportedError(
+            f"arima: cannot map the constrained term {term!r} onto a coefficient. Use Stata's spelling "
+            "('[ARMA]L1.ar', '[ARMA]L1.ma', '/sigma', '_cons') or statsmodels' ('ar.L1', 'ma.L1', "
+            f"'sigma2', 'const'). Available here: {', '.join(available)}"
+        )
+
+    entries = constraints if isinstance(constraints, (list, tuple)) else [constraints]
+    fixed: dict[str, float] = {}
+    for entry in entries:
+        text = str(entry).strip()
+        if "=" not in text:
+            raise ConsistencyError(
+                f"arima: each constraint must be an equality such as 'ar.L1 = 0.5'; got {entry!r}"
+            )
+        left, right = text.split("=", 1)
+        name = _canonical(left)
+        try:
+            value = float(right.strip())
+        except ValueError:
+            raise UnsupportedError(
+                f"arima: the right-hand side of {entry!r} must be a number; a constraint on another "
+                "coefficient is a linear combination, which this command does not support"
+            ) from None
+        if name not in available:
+            raise ConsistencyError(
+                f"arima: {name!r} (from {entry!r}) is not a coefficient of this model; "
+                f"available: {', '.join(available)}"
+            )
+        fixed[name] = value
+    return fixed
+
+
 class ARIMA:
     """ARIMA / SARIMA model (Stata ``arima``).
 
@@ -298,6 +365,7 @@ class ARIMA:
         *,
         maxiter: int = 500,
         strict: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
 
@@ -313,7 +381,21 @@ class ARIMA:
             seasonal_order=self._seasonal_order,
             trend=self._trend,
         )
-        result = model.fit(method_kwargs={"maxiter": maxiter})
+        # `constraints()`: Stata's `arima ..., constraints(1)` pins a coefficient and re-maximises the rest.
+        # MEASURED on StataNow 19.5 (200 rows, ARIMA(1,0,0), `constraint 1 [ARMA]L1.ar = 0.5`): e(b) is
+        # [-0.0958458, 0.5, 1.036995] with the AR coefficient exactly 0.5 and NO standard error.
+        #
+        # statsmodels has the same facility through `fix_params`, whose context manager takes a {name: value}
+        # mapping; the pinned parameter comes back with "(fixed)" appended to its name and a NaN standard error --
+        # which is what Stata's "(constrained)" row means.
+        fixed: dict[str, float] = {}
+        if constraints is not None:
+            fixed = _arima_fixed_parameters(constraints, model)
+        if fixed:
+            with model.fix_params(fixed):
+                result = model.fit(method_kwargs={"maxiter": maxiter})
+        else:
+            result = model.fit(method_kwargs={"maxiter": maxiter})
 
         # ``enforce_stationarity``/``enforce_invertibility`` must stay at their
         # defaults: forcing them off changes the optimiser's parameterisation and
@@ -4971,7 +5053,12 @@ class GARCH:
 
         # The internal covariance token -> Stata's e(vce) spelling. `classic` is the BACKEND's name
         # for the observed-information inverse, which Stata calls `oim`.
+        # CASE MATTERS: Stata stores e(vcetype)="OPG" in upper case (`arch y, arch(1) garch(1)`), while
+        # e(vce) is lowercase. Round 168's `cov_type=None` fix routed everything through a LOWERCASED lookup and
+        # silently changed this to "opg", which test_tseries.py::test_garch_defaults_are_statas_opg_and_presample
+        # caught. The two macros therefore carry the same WORD in different CASES.
         _stata_vce_name = {"OPG": "opg", "classic": "oim", "robust": "robust"}[covariance]
+        _stata_vcetype_name = {"opg": "OPG", "oim": "OIM", "robust": "Robust"}[_stata_vce_name]
 
         e: dict[str, Any] = {
             "N": nobs,
@@ -4996,7 +5083,7 @@ class GARCH:
             # This used to write the INTERNAL token (`"OPG"`/`"classic"`), which is neither Stata's
             # case nor Stata's vocabulary -- `classic` is not a Stata vcetype at all.
             "vce": _stata_vce_name,
-            "vcetype": _stata_vce_name,
+            "vcetype": _stata_vcetype_name,
             # Stata's e(archi): the presample variance the recursion starts from.
             "archi": float(backcast) if backcast is not None else float("nan"),
             "alpha": _pick("alpha"),

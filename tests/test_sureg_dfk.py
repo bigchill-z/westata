@@ -28,7 +28,7 @@ import pandas as pd
 import pytest
 
 import westata as ws
-from westata.errors import UnsupportedError
+from westata.errors import ConsistencyError, UnsupportedError
 
 #: StataNow 19.5, in e(b) order.
 STATA_BASE = [0.0582123, 0.0542252, 0.0551257, 0.0602888, 0.0568618, 0.0520992, 0.0529685]
@@ -112,11 +112,47 @@ def test_dfk_does_not_move_the_coefficients() -> None:
     )
 
 
-def test_dfk2_is_refused_rather_than_guessed() -> None:
-    """Its formula is not pinned down; the honest answer is an error, not a number that looks adjusted."""
+#: StataNow 19.5, `sureg ..., dfk2`.
+STATA_DFK2 = [0.05844, 0.0544373, 0.0553414, 0.0605246, 0.0570842, 0.052303, 0.0531757]
 
-    with pytest.raises((UnsupportedError, TypeError, ValueError)):
-        _fit(dfk2=True)
+
+def test_dfk2_now_matches_stata() -> None:
+    """UPDATED BY ROUND 193. This test asserted `dfk2` was REFUSED, because its measured ratio implied a
+    non-integer k of 2.3332 and did not fit N/(N-k) in any arrangement I tried.
+
+    sureg.sthlp:192-195 supplies the missing piece: the dfk2 divisor is "the mean of the residual degrees of
+    freedom from the individual equations", not N - k. On this fixture that is (297+298+298)/3 = 297.6667, so the
+    variance scale is 300/297.6667 and the standard errors scale by sqrt of it = 1.00391172 -- matching Stata's
+    1.00391154 on every row.
+    """
+
+    for observed, expected in zip(_se(_fit(dfk2=True)), STATA_DFK2):
+        assert observed == pytest.approx(expected, rel=1e-6)
+
+
+def test_dfk2_is_one_factor_for_the_whole_system() -> None:
+    """The contrast with dfk: dfk2 scales every row identically, dfk scales by each equation's own k."""
+
+    base = _se(_fit())
+    ratios = [after / before for before, after in zip(base, _se(_fit(dfk2=True)))]
+    assert max(ratios) - min(ratios) < 1e-9
+    # The divisor is the MEAN residual df: (297 + 298 + 298) / 3 = 297.6667, so the variance scale is 300 / that.
+    mean_df = (297 + 298 + 298) / 3.0
+    assert ratios[0] == pytest.approx(np.sqrt(300 / mean_df), rel=1e-6)
+
+
+def test_the_two_adjustments_differ() -> None:
+    """A fixture where they coincide cannot confirm either. MEASURED: on a 2-equation design with equal parameter
+    counts dfk and dfk2 both give 0.0744441, so this test uses the 3-equation design."""
+
+    assert _se(_fit(dfk=True)) != _se(_fit(dfk2=True))
+
+
+def test_dtk_and_dfk2_together_are_refused() -> None:
+    """Stata treats them as alternatives, so asking for both must not silently pick one."""
+
+    with pytest.raises((ConsistencyError, UnsupportedError, ValueError)):
+        _fit(dfk=True, dfk2=True)
 
 
 def test_the_symbol_name_is_accepted_too() -> None:

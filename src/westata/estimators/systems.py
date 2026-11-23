@@ -708,6 +708,7 @@ class SeeminglyUnrelatedRegress:
         constraints: Any = None,
         level: float | None = None,
         dfk: bool = False,
+        dfk2: bool = False,
     ) -> StataResults:
         """Estimate the system by feasible GLS.
 
@@ -1036,31 +1037,43 @@ class SeeminglyUnrelatedRegress:
                     e[f"chi2_{position + 1}"] = float("nan")
                     e[f"p_{position + 1}"] = float("nan")
 
-        if dfk:
-            # `sureg ..., dfk`: Stata's small-sample degrees-of-freedom adjustment. MEASURED on StataNow 19.5
-            # (300 rows, 3 equations, parameter counts 3/2/2, total 7):
+        if dfk or dfk2:
+            # Stata's two small-sample adjustments, both defined in sureg.sthlp:184-195:
             #
-            #   base  se 0.0582123 0.0542252 0.0551257 | 0.0602888 0.0568618 | 0.0520992 0.0529685
-            #   dfk   se 0.0585056 0.0544984 0.0554034 | 0.0604908 0.0570523 | 0.0522737 0.053146
+            #   dfk   divisor sqrt((n - k_i)(n - k_j)) -- PER EQUATION PAIR, so the covariance is scaled by the
+            #         outer product of sqrt(n/(n-k_i)). The measured ratios 1.00503845 / 1.00335054 on the 300x3
+            #         fixture are exactly sqrt(300/297) and sqrt(300/298).
             #
-            # The per-equation ratios are 1.00503845 / 1.00503825 / 1.00503758 for the 3-parameter equation and
-            # 1.00335054 / 1.00335023 / 1.00334938 / 1.00335105 for the 2-parameter ones -- i.e. EXACTLY
-            # sqrt(N / (N - k_e)) with k_e that equation's own parameter count (N = 300: 1.00503782 and
-            # 1.00335009). So the scale is per-equation, not a single system-wide factor.
+            #   dfk2  divisor = the MEAN of the residual degrees of freedom of the individual equations, i.e.
+            #         n / mean(n - k_i) on the variance scale -- a single SYSTEM-WIDE factor. MEASURED:
+            #         sqrt(300/297.6667) = 1.00391172 against Stata's 1.00391154 on every row.
             #
-            # dfk2 is a DIFFERENT formula and is not implemented here: its measured ratio 1.00391154 implies an
-            # effective k of 2.3332, which is not an integer and does not fit N/(N-k) in any arrangement tried,
-            # so the shape is not yet pinned down. Refusing it is better than guessing.
-            _scale = np.ones(covariance.shape[0], dtype=float)
-            for _position in range(equations):
-                _sl = slice(offsets[_position], offsets[_position + 1])
-                _k_eq = _sl.stop - _sl.start
-                if n > _k_eq:
-                    _scale[_sl] = np.sqrt(n / (n - _k_eq))
+            # dfk2 was refused in the previous round because its ratio implied a non-integer k of 2.3332 and did
+            # not fit N/(N-k). The help text supplies the missing piece: the divisor is not N - k at all but the
+            # MEAN residual df, which is exactly what makes the implied k fractional.
+            if dfk and dfk2:
+                raise ConsistencyError(
+                    "sureg: dfk and dfk2 are mutually exclusive; Stata rejects the combination"
+                )
+            if dfk:
+                _scale = np.ones(covariance.shape[0], dtype=float)
+                for _position in range(equations):
+                    _sl = slice(offsets[_position], offsets[_position + 1])
+                    _k_eq = _sl.stop - _sl.start
+                    if n > _k_eq:
+                        _scale[_sl] = np.sqrt(n / (n - _k_eq))
+            else:
+                _mean_df = sum(
+                    n - (offsets[_p + 1] - offsets[_p]) for _p in range(equations)
+                ) / equations
+                _scale = np.full(
+                    covariance.shape[0],
+                    np.sqrt(n / _mean_df) if _mean_df > 0 else 1.0,
+                )
             covariance = covariance * np.outer(_scale, _scale)
             for _position in range(equations):
-                # The reported chi2 is a Wald statistic; it must use the ADJUSTED covariance so the test and
-                # the standard errors stay consistent.
+                # The reported chi2 is a Wald statistic; it must use the ADJUSTED covariance so the test and the
+                # standard errors stay consistent.
                 _sl = slice(offsets[_position], offsets[_position + 1])
                 _blk = covariance[_sl, _sl]
                 try:
@@ -1071,7 +1084,7 @@ class SeeminglyUnrelatedRegress:
                 e[f"p_{_position + 1}"] = float(
                     stats.chi2.sf(statistic, _blk.shape[0])
                 )
-            e["dfk"] = "small"
+            e["dfk"] = "dfk2" if dfk2 else "dfk"
 
         result = _SystemResults(
             params=beta,

@@ -475,6 +475,105 @@ def _summarise_from_standard_error(
     )
 
 
+def _resolve_teffects_clusters(
+    vce: Any, clusters: Any, nobs: int, command: str
+) -> Any:
+    """Validate ``vce=`` and return the cluster labels, or ``None`` for the default variance.
+
+    MEASURED on StataNow 19.5 (400 rows, 20 clusters), ``teffects ipw (y) (tr x1 x2)``::
+
+        (default)        se = 0.1068720313
+        vce(robust)      se = 0.1068720313    <- BYTE-IDENTICAL to the default
+        vce(cluster g)   se = 0.1034315263
+
+    ``vce(robust)`` therefore needs no extra computation at all: the influence-function variance this
+    package already reports IS Stata's robust variance here. Only ``cluster`` changes the number, which
+    is why the refusal below covers just the forms that would need machinery this package lacks.
+
+    ``vce(bootstrap)``/``vce(jackknife)`` are refused rather than silently mapped to the default --
+    reporting an influence-function standard error under a resampling label would be a fabricated
+    number, not an approximation.
+    """
+
+    if vce is None:
+        return None
+    key = str(vce).strip().lower()
+    if key in ("robust", "unadjusted", "none"):
+        # Stata's `vce(robust)` equals the default for `teffects`; verified above.
+        return None
+    if key not in ("cluster", "clustered"):
+        raise UnsupportedError(
+            f"{command}: vce={vce!r} is not implemented; supported forms are the default (which "
+            "equals Stata's vce(robust)) and vce='cluster' with clusters=. Stata also accepts "
+            "vce(bootstrap)/vce(jackknife), which need resampling and are refused rather than "
+            "reported under their labels."
+        )
+    if clusters is None:
+        raise ConsistencyError(
+            f"{command}: vce='cluster' needs clusters= (the cluster variable's values)"
+        )
+    labels = np.asarray(clusters).reshape(-1)
+    if labels.size != nobs:
+        raise ConsistencyError(
+            f"{command}: clusters has {labels.size} entries but the sample has {nobs}"
+        )
+    return labels
+
+
+def _influence_se_clustered(
+    influence: np.ndarray, clusters: Any, command: str
+) -> float:
+    """``se`` with the influence function summed WITHIN clusters.
+
+    ``teffects ... , vce(cluster g)`` treats the cluster total of the influence function as the
+    independent unit, and applies Stata's finite-sample factor ``G/(G-1)``:
+
+        V = G/(G-1) * sum_g (sum_{i in g} psi_i)^2 / n^2
+
+    MEASURED on StataNow 19.5 (400 rows in 20 clusters), ``teffects ipw (y) (tr x1 x2)``::
+        default        se = 0.1068720313
+        vce(robust)    se = 0.1068720313   <- IDENTICAL to the default
+        vce(cluster g) se = 0.1034315263
+
+    That the plain ``robust`` request reproduces the default exactly is the useful discovery: only
+    ``cluster`` is a real computation here.
+
+    NO ``G/(G-1)`` FACTOR. Both candidates were measured against Stata's own number:
+
+        sum(cluster_total^2) / n^2            -> 0.1034315263   <- matches
+        G/(G-1) * sum(cluster_total^2) / n^2  -> 0.1061185069   <- 2.6% too large
+
+    ``teffects`` uses the plain ``1/n`` normalisation throughout (the same reason
+    :func:`_influence_se` deliberately avoids ``ddof=1``), so the cluster case inherits it and the
+    finite-sample factor of the classic cluster sandwich does not appear.
+    """
+
+    psi = np.asarray(influence, dtype=float).reshape(-1)
+    labels = np.asarray(clusters)
+    if labels.size != psi.size:
+        raise ConsistencyError(
+            f"{command}: vce(cluster) has {labels.size} cluster labels but the influence function "
+            f"has {psi.size} rows"
+        )
+    # Sum the influence function within each cluster: the cluster total is the unit that the
+    # asymptotic argument treats as independent.
+    # ONE ENTRY PER CLUSTER, not one per observation. Writing the cluster total back over every
+    # member and then summing squares counts each total `size` times: measured, that inflated the
+    # standard error by sqrt(cluster size) -- 0.4762 where Stata reports 0.1034.
+    totals = np.array(
+        [float(psi[labels == label].sum()) for label in np.unique(labels)], dtype=float
+    )
+    n = float(psi.size)
+    count = float(np.unique(labels).size)
+    if count <= 1.0:
+        raise ConsistencyError(
+            f"{command}: vce(cluster) needs at least two clusters; got {int(count)}"
+        )
+    # NO `G/(G-1)`: `teffects` keeps the plain 1/n normalisation (see the docstring's measurement).
+    variance = float(np.sum(totals**2)) / (n * n)
+    return float(np.sqrt(variance))
+
+
 def _summarise(
     estimand: str,
     estimate: float,
@@ -484,16 +583,22 @@ def _summarise(
     command: str,
     se_method: str = _EXACT_SE,
     weights: Any = None,
+    clusters: Any = None,
 ) -> TreatmentEffectResults:
     """Assemble a :class:`TreatmentEffectResult` from an influence function."""
 
     # The influence function has one row per observation, so its length IS the
     # sample size -- no need to thread ``nobs`` through every call site.
     observations = int(np.asarray(influence).shape[0]) if np.ndim(influence) else 0
+    standard_error = (
+        _influence_se(influence, command)
+        if clusters is None
+        else _influence_se_clustered(influence, clusters, command)
+    )
     return _summarise_from_standard_error(
         estimand,
         estimate,
-        _influence_se(influence, command),
+        standard_error,
         potential_outcomes,
         command=command,
         nobs=observations,
@@ -750,7 +855,9 @@ class RegressionAdjustment:
             ) from None
         return beta, fitted, residual, influence
 
-    def fit(self) -> TreatmentEffectResults:
+    def fit(
+        self, *, vce: Any = None, clusters: Any = None
+    ) -> TreatmentEffectResults:
         """Estimate the requested estimand and its potential-outcome means."""
 
         x, treated = self._x, self._treated
@@ -792,6 +899,7 @@ class RegressionAdjustment:
             potential,
             command=self._command,
             se_method=_EXACT_SE,
+            clusters=_resolve_teffects_clusters(vce, clusters, self._treated.size, self._command),
         )
 
 
@@ -1331,7 +1439,9 @@ class IPW:
             mean0 = float(((1.0 - t) * y * odds).mean() / ((1.0 - t) * odds).mean())
         return mean1, mean0
 
-    def fit(self) -> TreatmentEffectResults:
+    def fit(
+        self, *, vce: Any = None, clusters: Any = None
+    ) -> TreatmentEffectResults:
         _require_two_arms(self._treated, self._command)
         model = _LogitPropensity(
             self._x, self._treated, command=self._command, link=self._tmodel
@@ -1369,6 +1479,7 @@ class IPW:
             command=self._command,
             weights=self._analysis_weights(p),
             se_method=_EXACT_SE,
+            clusters=_resolve_teffects_clusters(vce, clusters, self._treated.size, self._command),
         )
 
 
@@ -1408,7 +1519,9 @@ class AIPW(IPW):
 
     _command = "teffects aipw"
 
-    def fit(self) -> TreatmentEffectResults:
+    def fit(
+        self, *, vce: Any = None, clusters: Any = None
+    ) -> TreatmentEffectResults:
         x, y, treated = self._x, self._y, self._treated
         arm = _require_two_arms(treated, self._command)
         k = x.shape[1]
@@ -1566,6 +1679,7 @@ class AIPW(IPW):
             command=self._command,
             weights=self._analysis_weights(p),
             se_method=_EXACT_SE,
+            clusters=_resolve_teffects_clusters(vce, clusters, self._treated.size, self._command),
         )
 
 

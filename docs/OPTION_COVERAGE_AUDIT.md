@@ -458,7 +458,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | |
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
-| `or`/`nocnsreport` | 无 | ❌ | help:83,117,158,86,120 | 纯显示 |
+| `or`/`nocnsreport` | **`fit(eform=True)`** / `nocnsreport` ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现**：四列两行与 Stata 逐位吻合（`x` 1.884899/.2434065）；**`z`与`p` 不变**；见 §13.203 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
 | `force`/`corr()`（pa）/`nmp`/`scale()` | 无 | ❌/⚠️ | help:146-154 | pa 相关结构固定 exchangeable GEE |
 | maximize_options | `fit(maxiter,strict)` | ⚠️ | panel_nonlinear.py:924-925 | |
@@ -15306,3 +15306,62 @@ final._level = _normalize_level(level)
    本轮 `grep` 全部 28 处写入点，逐一判定——**三次修复，一次扫描收尾。**
 3. **同一行代码可以同时有两个缺陷。** `final._level = float(level)` 既没校验也没归一化。
    **修一个缺陷时要把这一行完整看一遍，而不是只修当前那一个。**
+
+### 13.203 `logit ..., or`：**已实现**，四项与 Stata 逐位一致
+
+§6.2 第 461 行把 `or`/`nocnsreport` 记为 `❌`（在 `xtlogit` 下）。核实后发现**普通 `logit` 也没有**——
+`_DiscreteBase.fit` 完全没有这个参数，`fit(or=True)` 与 `fit(eform=True)` 都抛 `TypeError`。本轮实现。
+
+#### 13.203.1 实测（StataNow 19.5，300 行）
+
+```
+yb     | Odds ratio   Std. err.      z    P>|z|     [95% conf. interval]
+x      |   1.884899   .2434065     4.91   0.000     1.463417    2.427772
+_cons  |   1.201181   .1466071     1.50   0.133     .9456209    1.525807
+```
+
+**本包输出两行四列全部吻合。**
+
+#### 13.203.2 变换**不是**整表缩放
+
+| 列 | 是否变换 |
+|---|---|
+| 估计值 | **`exp(b)`** |
+| 标准误 | **`exp(b) · se_b`** |
+| **`z`** | **不变**（来自未变换尺度）|
+| **`P>|z|`** | **不变** |
+| 区间端点 | **`exp(b ± z·se)`**，逐个计算 |
+
+**注意**：`1.884899 / .2434065 = 7.74`，而 Stata 打印的 `z` 是 **4.91**。
+一个"把整表都 exp"的实现会得到 7.74——**看起来也像个 z 值**。
+
+区间端点必须**逐个指数化**，而不是用 `exp(b) ± ...` 从变换后的中心重建——两者在 `se` 不小时不同。
+
+#### 13.203.3 `e(b)` 不受影响
+
+选项只改变**视图**：`params`、`cov_params`、`conf_int` **与不传时位全等**（三条都断言）。
+
+#### 13.203.4 实现
+
+`_DiscreteBase.fit` 新增 `eform: bool = False`；为真时设 `result._odds_ratio = True`。
+
+**渲染器早已完整实现该变换**（`summary.py:4951` 的 `_odds_ratio` 分支，含"端点逐个指数化"的正确做法），
+所以新增代码只是**打开一个已有的开关**。
+
+#### 13.203.5 测试
+
+`tests/test_logit_eform_or.py`（**8 项**）：接受 `eform`、**表头变为 `Odds ratio`**、
+**不传时表头仍是 `Coefficient`**、**两行四列与 Stata 一致**、
+**`z` 不是比值除以标准误**（断言 `4.91` 在、`7.74` 不在）、
+**估计值/协方差/区间不被选项改变**（位全等）、**第一列等于 `exp(b)`**、`Poisson` 也可用。
+
+回归：`logit`/`discrete` 系 → **270 passed**；`check_naming.py` → 0 finding。
+
+#### 13.203.6 三条教训
+
+1. **"选项没实现"有时只是"开关没打开"。** 渲染器里 `_odds_ratio` 分支是完整的（含正确做法），
+   缺的只是 `fit` 不设这个标志。**先读渲染器，再判断工作量**（第 429 条的又一次印证）。
+2. **`z` 不变是这类变换最容易被写错的地方。** 把整表 exp 会得到 7.74，而正确值是 4.91。
+   **判据：变换后仍应成立的列（`z`、`p`）要单独断言"不是比值除以标准误"。**
+3. **`or` 与 `eform` 是同一个机制的两个拼写。** Stata 在 logit 上叫 `or`、在 Poisson 上叫 `irr`，
+   但都是"报告指数化视图"。**共用一个内部标志，而不是各写一套。**

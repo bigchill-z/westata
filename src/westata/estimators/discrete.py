@@ -1354,6 +1354,7 @@ class _DiscreteBase:
         strict: bool = False,
         level: float | None = None,
         constraints: Any = None,
+        eform: bool = False,
     ) -> StataResults:
         """Estimate by maximum likelihood.
 
@@ -1499,6 +1500,14 @@ class _DiscreteBase:
             design_matrix=(self._X, list(names)),
             model_data=self._model_data,
         )
+        # Stata's `or` / `eform`: report exp(b) under an "Odds ratio" column. MEASURED on StataNow 19.5
+        # (`logit yb x, or`): the header becomes "Odds ratio", the estimate AND its standard error are
+        # exponentiated while z and P>|z| are unchanged, and the endpoints are exp(b +/- z*se) rather than
+        # rebuilt from the transformed centre. `e(b)` itself is unchanged by the option.
+        #
+        # The renderer already implements that transform behind `result._odds_ratio`; this flag is all it needs.
+        if eform:
+            results._odds_ratio = True
         if response:
             results.response_name = str(response)
         # The pre-`subset` frame, so `estat classification, all` can score rows outside the

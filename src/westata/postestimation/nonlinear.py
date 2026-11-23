@@ -716,13 +716,24 @@ def nlcom(
     )
 
 
-def testnl(result: Any, expression: str) -> WaldTest:
+def testnl(result: Any, expression: str, *, df: float | None = None) -> WaldTest:
     """Wald test of one or more nonlinear constraints (Stata ``testnl``).
 
     ``expression`` holds one constraint (``"exp(_b[x1]) = 2"``) or several
     separated by commas or whitespace, which are tested jointly.  A bare
     expression is tested against zero.  The reference distribution is
     ``chi2(q)`` with ``q`` the number of constraints, as ``[R] testnl`` reports.
+
+    ``df=`` is Stata's ``df(#)``: it SWITCHES THE REFERENCE DISTRIBUTION TO F and supplies the denominator degrees of
+    freedom, leaving the statistic untouched. MEASURED on StataNow 19.5 (``testnl _b[x1] = 0.5`` after a 300-row
+    regression)::
+
+        plain        chi2(1) = 2.62      Prob > chi2 = 0.1054
+        df(1)        F(1, 1) = 2.62      Prob > F     = 0.3522
+        df(10)       F(1, 10) = 2.62     Prob > F     = 0.1364
+
+    The 2.62 is the same in all three; only the distribution and the p-value move. That is the difference between
+    ``df(#)`` here and ``lrtest ..., df(#)``, which keeps chi2 and only re-labels the degrees of freedom.
     """
 
     constraints = _split_constraints(expression)
@@ -750,8 +761,14 @@ def testnl(result: Any, expression: str) -> WaldTest:
         cov,
         gradient,
         rhs,
-        dist="z",
-        df_resid=float(getattr(result, "df_resid", float("nan"))),
+        # `df(#)` selects the F form, exactly as `test` does with a t-based fit. Without it the reference
+        # distribution stays chi2(q).
+        dist="t" if df is not None else "z",
+        df_resid=(
+            float(df)
+            if df is not None
+            else float(getattr(result, "df_resid", float("nan")))
+        ),
         constraint=rendered,
     )
 

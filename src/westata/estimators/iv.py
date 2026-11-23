@@ -509,17 +509,34 @@ class IV2SLS:
         self._Z_instr = Z_instr
         self._param_names = names
         self._kept_index: list[Any] | None = None
-        #: Names of the three regressor blocks; populated by ``from_formula``.
-        #: The array constructor leaves them positional placeholders.
-        self._exog_names: list[str] = [
-            f"x{i}" for i in range(0 if X_exog is None else X_exog.shape[1])
-        ]
-        self._endog_names: list[str] = [
-            f"endog{i}" for i in range(0 if X_endog is None else X_endog.shape[1])
-        ]
-        self._instr_names: list[str] = [
-            f"instr{i}" for i in range(0 if Z_instr is None else Z_instr.shape[1])
-        ]
+        #: Names of the three regressor blocks; ``from_formula`` fills them from the frame's columns.
+        #:
+        #: THE ARRAY CONSTRUCTOR DERIVES THEM FROM ``param_names`` when the caller supplied it. It used to leave
+        #: positional placeholders unconditionally, so a caller who passed the real names still saw
+        #:
+        #:     Endogenous: endog0
+        #:     Exogenous:  x0 x1 instr0
+        #:
+        #: under the table -- Stata prints the VARIABLE names there, and they are the only reason those two lines
+        #: exist. ``param_names`` is ordered ``[exog..., endog..., ...]`` for the fitted vector, so the exog and
+        #: endog slices come straight off it; the instrument names are not in that vector, so they stay positional
+        #: unless ``from_formula`` later overwrites them.
+        _k_exog = 0 if X_exog is None else X_exog.shape[1]
+        _k_endog = 0 if X_endog is None else X_endog.shape[1]
+        _k_instr = 0 if Z_instr is None else Z_instr.shape[1]
+        _named = list(names) if names is not None else []
+        _has_real_names = bool(_named) and len(_named) >= _k_exog + _k_endog
+        self._exog_names: list[str] = (
+            _named[:_k_exog]
+            if _has_real_names
+            else [f"x{i}" for i in range(_k_exog)]
+        )
+        self._endog_names: list[str] = (
+            _named[_k_exog : _k_exog + _k_endog]
+            if _has_real_names
+            else [f"endog{i}" for i in range(_k_endog)]
+        )
+        self._instr_names: list[str] = [f"instr{i}" for i in range(_k_instr)]
         #: Stata's ``e(b)`` ordering (endogenous first).  ``from_formula`` fills
         #: it; the array constructor leaves it empty, so ``stata_params`` falls
         #: back to the design order.

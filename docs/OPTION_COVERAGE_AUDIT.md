@@ -15429,3 +15429,86 @@ if bool(getattr(result, "_odds_ratio", False)) and any(
    **两个方向都要测：该有时有、该无时无。**
 3. **别只截取输出末尾来判定内容。** 上一轮我只看了最后 600 字符就下了"注释缺失"的结论。
    **验证存在性要用 `in` 检索全文，不是看片段。**
+
+### 13.205 IV 表的 `Endogenous:`/`Exogenous:` 脚注：**占位名而非真实变量名**
+
+承接 §13.204（顺着"渲染器已实现什么"这条线索找条件缺陷）。本轮检查 IV 的角色脚注。
+
+#### 13.205.1 实测
+
+`ivregress` 在系数表下方打印：
+
+```
+Endogenous: w
+Exogenous:  x z
+```
+
+**这两行的全部意义就是"指出变量名"**，用占位名等于没写。
+
+调用方传入 `param_names=["const", "x", "w"]` 时，本包修复前打印：
+
+```
+Endogenous: endog0
+Exogenous:  x0 x1 instr0
+```
+
+#### 13.205.2 根因
+
+`IV2SLS.__init__` 的注释自己写着：
+
+> "Names of the three regressor blocks; populated by `from_formula`.
+> **The array constructor leaves them positional placeholders.**"
+
+**但数组构造器收到了 `param_names`**，里面就有真实名字，却被忽略了。
+
+#### 13.205.3 修复
+
+`param_names` 的顺序是 `[exog..., endog...]`，所以外生与内生的名字可以**直接从它切片**：
+
+```python
+self._exog_names  = _named[:_k_exog]
+self._endog_names = _named[_k_exog : _k_exog + _k_endog]
+```
+
+**工具变量名无法从 `param_names` 恢复**（它们不在拟合向量中），所以仍留占位；
+`from_formula` 会用帧的列名覆盖它们——**公式路径因此不受影响**。
+
+修复后：
+
+```
+Endogenous: w
+Exogenous:  x instr0
+```
+
+#### 13.205.4 三条断言都写进了测试
+
+| 项 | 断言 |
+|---|---|
+| 真实名被使用 | `Endogenous: w` |
+| **占位名回退仍在** | 不传 `param_names` 时仍出现 `endog*` |
+| **公式路径不变** | `from_formula` 三条名字全部正确（含 `z`）|
+
+**第二条尤其重要**：裸数组拟合**确实没有变量名**，此时用占位名是对的——**发明名字比占位更糟**。
+
+#### 13.205.5 空格也是规格的一部分
+
+Stata 在 `Endogenous:` 后是**一个**空格、`Exogenous:` 后是**两个**——这样两个变量列表才对齐。
+测试断言了这个差异。
+
+#### 13.205.6 测试
+
+`tests/test_iv_role_footer_names.py`（**7 项**）：
+内生名用调用方变量、外生名不用占位、**常数不出现在脚注**、
+**空格与 Stata 一致**、**无名字时回退占位**、
+**公式路径三名齐全**、**估计值不受命名影响**（位全等）。
+
+回归：`iv`/`2sls` 系 → **362 passed**；`check_naming.py` → 0 finding。
+
+#### 13.205.7 三条教训
+
+1. **"脚注的唯一用途是命名"——用占位名等于功能缺失。** 一个显示 `endog0` 的脚注
+   与没有脚注的信息量相同。**判据：如果这段文本的作用是指向某个对象，它必须指向真实对象。**
+2. **"数组构造器用占位名"看似合理，但前提是它拿不到真名。** 它拿到了（`param_names`），只是没用。
+   **读注释时要验证注释的前提是否仍然成立。**
+3. **部分修复要显式保留回退路径。** 工具变量名无法从 `param_names` 得到，所以**保留占位并测试它**，
+   而不是为了让输出好看而编造名字。

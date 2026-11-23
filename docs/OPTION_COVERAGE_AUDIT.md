@@ -84,7 +84,7 @@
 | `vce(hc2/hc3)` | 无（显式拒绝） | ❌ | hdfe.py:113-117 | reghdfe 本身亦不提供 |
 | `level(#)` | `fit(level=)` | ✅ | hdfe.py:325 | |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | hdfe.py:251-252,272-287 | |
-| `noabsorb`/`poolable`/`resid`/`demean`/`keepsingletons` | 无 | ❌ | hdfe.py:246-325 | 未验证清单，不做强断言 |
+| `noabsorb`/`poolable`/`resid`/`demean`/`keepsingletons` | 无 | ⛔ | 见 §13.179 | **`reghdfe` 的 `noabsorb` 什么也不做**（`reghdfe.ado:181` 自述 `doesn't do anything`，实测 `e(b)` 逐位相同）；`noabsorbtest` **不存在**（r(198)；本包 `Areg` 的 `absorb_test=` 是**自己的扩展** |
 
 ### 4.3 `Areg` → `areg`（`a/areg.sthlp`）
 
@@ -13507,3 +13507,89 @@ frontier: distribution='tnormal' is not implemented; supported values are
    逐位一致，才写成别名；同时测出 `tnormal` 是六参数，据此保持拒绝。
 3. **参数顺序不同则必须按名字对照。** 本包常数在**最后**，Stata 在第三位。
    按位置对照会得到"三个参数完全不符"的假象（实测最大差 3.62）。
+
+### 13.179 `areg` 的 `noabsorb`：本包 docstring 引用了**不存在的选项**
+
+§4.3 记 `Areg` 的若干 `❌`。本轮查 `reghdfe` 相关选项时发现一处**文档错误**。
+
+#### 13.179.1 错误内容
+
+`hdfe.py` 的 `Areg.__init__` docstring 原文：
+
+> "Stata's `areg` has no `noabsorb` option at all -- **the real switch in `reghdfe` is `noabsorbtest`** --
+> so the name promised to turn off *absorption* while actually turning off only the *test* of it."
+
+**加粗那句是错的。**
+
+#### 13.179.2 三条实测
+
+**① `noabsorbtest` 不存在。**
+
+```
+grep noabsorbtest  ~/ado/plus/reghdfe.ado    -> 0 处
+grep noabsorbtest  ~/ado/plus/reghdfe.sthlp  -> 0 处
+reghdfe y x, absorb(g) noabsorbtest          -> r(198)
+```
+
+**② `reghdfe` 的 `noabsorb` 什么也不做。** 它自己的选项解析器写着（`reghdfe.ado:179-181`）：
+
+```
+/* Kept for backward-compatibility with reghdfe v5.9 */
+noCONstant /* report constant; enabled by default as otherwise -margins- fails */
+noAbsorb2 /* doesn't do anything; suffix it with "2" so it doesn't override absorb() */
+```
+
+`s` 后缀加 `2` 是为了不与 `absorb()` 冲突——**它是占位符**。
+
+**③ 实测**（StataNow 19.5，400 行，40 组强效应）：
+
+| 命令 | `b` |
+|---|---|
+| `reghdfe y x, absorb(g)` | 0.47642607 1.16642995 |
+| `reghdfe y x, absorb(g) noabsorb` | **完全相同** |
+
+#### 13.179.3 结论：`absorb_test=` 是**本包扩展**，不是转写
+
+**`reghdfe` 也没有关闭"被吸收指示变量 F 检验"的开关。**
+所以本包的 `absorb_test=` 是**自己的功能**——这本身没问题，
+问题是**用了一个不存在的 Stata 选项来为它背书**。
+
+docstring 已改为：陈述三条实测、引用 `reghdfe.ado:179-181` 的原文、
+明确说明这是**扩展**。
+
+**原说法中正确的部分保留**：Stata 的 `areg` 确实没有 `noabsorb` 选项——改名是对的。
+
+#### 13.179.4 一个入口混淆（我自己的错误）
+
+第一版测试写成了 `RegressHighDimFixedEffects.from_formula(..., absorb="g")`，报
+`TypeError: unexpected keyword argument 'absorb'`。
+
+原因是两个类入口不同：
+
+| 类 | 命令 | 固定效应入口 |
+|---|---|---|
+| `Areg` | `areg` | `absorb=` 参数 |
+| `RegressHighDimFixedEffects` | `reghdfe` | 公式的 `\|` 块 |
+
+`absorb_test`/`noabsorb` 属于 **`Areg`**（`hdfe.py:1689`），不是 `reghdfe` 类（`hdfe.py:243`）。
+测试已改为 `ws.Areg`，并**新增一条测试断言两个类的入口差异**，防止再混。
+
+#### 13.179.5 测试
+
+`tests/test_reghdfe_noabsorb_semantics.py`（**8 项**）：
+docstring 不再声称 `noabsorbtest` 存在、**记录了 `noabsorb` 的真实行为**、
+**保留了原说法中正确的部分**（`areg` 无 `noabsorb`）、
+`absorb_test` 只影响检验不影响估计、`noabsorb` 映射到 `absorb_test=False`（位全等）、
+三个变体都与 Stata 一致、`reghdfe` 吸收掉常数（**不报告 `_cons`**）、
+**两个类入口不同**。
+
+回归：`areg`/`hdfe`/本文件 → **139 passed**；`check_naming.py` → 0 finding。
+
+#### 13.179.6 三条教训
+
+1. **docstring 里引用参照实现的选项，必须先实测存在性。** 本包声称 `reghdfe` 有 `noabsorbtest`，
+   实际两边 `.ado` 和 `.sthlp` 都搜不到。**一句"由此改名"的依据可能完全不存在。**
+2. **"替参照实现编一个开关"会让扩展失去可信度。** `absorb_test=` 是好的功能，
+   但为一个不存在的 Stata 选项辩护，会让读者以为整段说明都不可靠。**如实说"这是我们的扩展"。**
+3. **同名概念可能挂在不同的类上。** `absorb=` 属 `Areg`，`|` 块属 `RegressHighDimFixedEffects`。
+   **写测试前先 `inspect.signature` 确认入口**，而不是按名称猜。

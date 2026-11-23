@@ -7794,3 +7794,91 @@ DESIRED: [0.521816, 0.299087,  1.054646, -2.568822, -1.076243]
 
 判据：**任何与参照实现的向量比较，先转成 `{name: value}`**。
 本包不同模型族的顺序各不相同（`Intercept` 有时第一、有时最后），不能记忆，只能按名取。
+
+## 406. docstring 里引用参照实现的选项，必须先实测存在性
+
+**现象**：本包 `Areg.__init__` 的 docstring 声称：
+
+> "Stata's `areg` has no `noabsorb` option at all -- **the real switch in `reghdfe` is `noabsorbtest`** --
+> so the name promised to turn off *absorption* while actually turning off only the *test* of it."
+
+**`noabsorbtest` 根本不存在：**
+
+```
+grep noabsorbtest  ~/ado/plus/reghdfe.ado    -> 0 处
+grep noabsorbtest  ~/ado/plus/reghdfe.sthlp  -> 0 处
+reghdfe y x, absorb(g) noabsorbtest          -> r(198)
+```
+
+而 `reghdfe` 真正的 `noabsorb` 是**占位符**（`reghdfe.ado:181`）：
+
+```
+noAbsorb2 /* doesn't do anything; suffix it with "2" so it doesn't override absorb() */
+```
+
+**后果**：一段"因此改名"的依据完全不存在。读者若信了，会去找一个没有的选项；
+若发现没有，会连带怀疑整段说明。
+
+**教训**：docstring / 注释里写「参照实现有 X」时，**必须能给出 `文件:行号` 或一次实测**。
+判据：写下的每个"Stata 有…"都要能回答"你在哪看到的"。
+
+这与第 387 条（帮助文件提到 ≠ 命令支持）同类，但对象是**本包自己的注释**——
+**注释里的错误断言比代码错误更难发现**，因为没有测试会去跑它。
+
+---
+
+## 407. 「替参照实现编一个开关」会让扩展失去可信度
+
+**现象**：`absorb_test=` 是本包的**扩展**（关闭被吸收指示变量的 F 检验），
+但 docstring 为一个**不存在的** Stata 选项（`noabsorbtest`）辩护，把扩展包装成"转写"。
+
+**而且 `reghdfe` 的 `noabsorb` 什么也不做**，实测：
+
+```
+reghdfe y x, absorb(g)             b 0.47642607  1.16642995
+reghdfe y x, absorb(g) noabsorb    b 0.47642607  1.16642995    完全相同
+```
+
+所以参照实现**根本没有这个开关**，本包的扩展是唯一途径。
+
+**教训**：**扩展本身没有问题，为它编造依据才有问题。**
+如实写"这是本包的扩展，Stata 没有对应选项"，比"Stata 的 X 选项如此"更可信——
+**尤其当后者是错的**。
+
+判据：写"对应 Stata 的 X"之前，先跑一次 `X`。
+若无此选项，把句子改成"Stata 无对应选项，这是本包的扩展"。
+
+---
+
+## 408. 同名概念可能挂在不同的类上
+
+**现象**：我给 `reghdfe` 写测试，用了：
+
+```python
+ws.RegressHighDimFixedEffects.from_formula("y ~ x", df, absorb="g")
+```
+
+报 `TypeError: unexpected keyword argument 'absorb'`。
+
+真实情况：
+
+| 类 | 命令 | 固定效应入口 | 位置 |
+|---|---|---|---|
+| `Areg` | `areg` | `absorb=` 参数 | `hdfe.py:1689` |
+| `RegressHighDimFixedEffects` | `reghdfe` | 公式的 `\|` 块 | `hdfe.py:243` |
+
+`absorb_test`/`noabsorb` 属于 **`Areg`**，我读 docstring 时没注意它所在的类是 `Areg`
+（行号 1747 远在 243 之后）。
+
+**教训**：**读 docstring 前先确认它属于哪个类。** 长文件里"上一行是 `class`"的直觉不可靠。
+
+判据：定位任何 `def` 或注释时，**向上找最近的 `class` 行**：
+
+```python
+for k in range(lineno, 0, -1):
+    if lines[k].startswith("class "):
+        print("enclosing class:", lines[k]); break
+```
+
+本包有多个"同名不同类"的风险点：`Areg`/`RegressHighDimFixedEffects`、
+`Regress`/`PanelRegress*`。**写测试前先 `inspect.signature` 确认入口。**

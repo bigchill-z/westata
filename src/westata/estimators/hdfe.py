@@ -1748,11 +1748,27 @@ class Areg(RegressHighDimFixedEffects):
     ) -> None:
         """``absorb_test=False`` suppresses the absorbed-indicator F test.
 
-        The argument used to be ``noabsorb`` (R3.1).  Stata's ``areg`` has no ``noabsorb``
-        option at all -- the real switch in ``reghdfe`` is ``noabsorbtest`` -- so the
-        name promised to turn off *absorption* while actually turning off only the
-        *test* of it.  ``noabsorb=`` is still accepted for one release, as a deprecation
-        shim, and its value is inverted onto ``absorb_test``.
+        The argument used to be ``noabsorb`` (R3.1), and the rename stands, but the
+        JUSTIFICATION this docstring used to give was wrong.  It said "the real switch in
+        ``reghdfe`` is ``noabsorbtest``", and no such option exists: `grep` over
+        ``~/ado/plus/reghdfe.ado`` and ``reghdfe.sthlp`` finds zero occurrences, and
+        ``reghdfe y x, absorb(g) noabsorbtest`` returns r(198).
+
+        What ``reghdfe`` actually does with ``noabsorb`` is NOTHING.  Its option parser says
+        (``reghdfe.ado:179-181``)::
+
+            /* Kept for backward-compatibility with reghdfe v5.9 */
+            noCONstant /* report constant; enabled by default as otherwise -margins- fails */
+            noAbsorb2 /* doesn't do anything; suffix it with "2" so it doesn't override absorb() */
+
+        MEASURED on StataNow 19.5 (400 rows, 40 groups with strong effects): ``absorb(g)`` and
+        ``absorb(g) noabsorb`` return the same e(b), 0.47642607 and 1.16642995.
+
+        So ``reghdfe`` has no way to switch the absorbed-indicator test off either.  This
+        package's ``absorb_test=`` is therefore an EXTENSION, not a transcription, and it is
+        documented as such rather than attributed to a Stata option that does not exist.
+        Stata's ``areg`` genuinely has no ``noabsorb`` option, which is the part of the old
+        note that was right.
         """
         if noabsorb is not None:
             absorb_test = not bool(noabsorb)

@@ -819,7 +819,8 @@
 | `noconstant` | `add_constant=False` | ✅ | teffects_ra.py:149,255 | |
 | `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
 | `pomeans` | 无独立开关（POM 始终附带） | ⚠️ | teffects_ra.py:276-289 | |
-| `vce(robust/cluster/bootstrap/jackknife)` | 无 | ❌ | `fit(self)` | |
+| `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
+| `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
 | `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
 | 权重 f/i/pweight | 无 | ❌ | | |
 
@@ -827,13 +828,14 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `tmodel(logit/probit/hetprobit)` | 无（仅 logit） | ❌ | | |
-| AIPW `omodel(...)` | 无（仅线性） | ❌ | | |
-| `noconstant` | 无 | ❌ | | |
+| `tmodel(logit/probit)` | `tmodel=` | ✅ | 见 §13.82 | `hetprobit` 明确拒绝 |
+| AIPW `omodel(linear/logit/probit)` | `omodel=` | ⚠️ | 见 §13.83 | 点估计精确，`se` 差 0.17%/0.28% |
+| `noconstant` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
 | `ate`/`atet` | `estimand=` | ✅ | treatreg_effects.py:621,946 | |
 | `pomeans` | 无独立开关（附带） | ⚠️ | | |
-| AIPW `nls`/`wnls` | 无 | ❌ | | |
-| `vce(robust/cluster/bootstrap/jackknife)` | 无 | ❌ | `fit(self)` | |
+| AIPW `nls`/`wnls` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
+| `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
+| `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
 | `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | |
 | 权重 | 无 | ❌ | | |
 

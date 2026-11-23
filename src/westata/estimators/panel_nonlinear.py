@@ -3273,7 +3273,13 @@ class PanelNbRegress(_PanelBase):
         if irr:
             _apply_panel_irr_display(final)
         if level is not None:
-            final._level = float(level)
+            # THIS WRITE SKIPS `StataResults`' OWN VALIDATION, because it happens after construction. It also
+            # stored the RAW value: `level=95` was kept as 95.0 and `level=150` as 150.0, neither normalised to a
+            # fraction nor checked against Stata's [10, 99.99] range, so both silently produced nonsense
+            # intervals. Normalising here routes it through the same rule every other estimator uses.
+            from westata._level import normalize_level as _normalize_level
+
+            final._level = _normalize_level(level)
         return final
 
     def _newton(

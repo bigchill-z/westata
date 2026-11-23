@@ -238,7 +238,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | （无 noconstant） | `_Ordered.from_formula` 删 Intercept | ✅ | discrete.py:2048-2056 | cutpoints 替代截距 |
-| `offset()` | `offset=` | ⚠️ | discrete.py `_make_sm_model` | **修复了 `TypeError` 崩溃**；但 `offset` **仍未影响估计值**（`_newton_polish` 的解析导数不读 `_offset`）；`constraints()` 仍缺；见 §13.149 |
+| `offset()` | `offset=` | ✅ | discrete.py `_OrderedInterval` | **完整实现**：`0.94376917` → `0.93871129`，与 Stata 差 4e-8；`constraints()` 仍缺；见 §13.150 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
@@ -11365,3 +11365,70 @@ Stata 的两行**不同**：
    与第 297 条（似然/梯度/Hessian 三处必须同步）同型。
 3. **未完成的部分要写成"断言相等"的测试。** 这样它修复时测试会失败并提醒更新文档，
    而不是悄悄改变一个已经发布的行为。
+
+
+### 13.150 `ologit ..., offset()`：位移进入 Newton 抛光，三项全部对齐
+
+承接 §13.149（崩溃已修，但 `offset` 不影响估计值）。本轮闭环。
+
+#### 13.150.1 剩余半边的根因
+
+`_newton_polish` **直接调用** `_ordered_loglike` / `_ordered_score` / `_ordered_hessian`，
+**不经过** `_backend_score` / `_backend_information`。
+
+所以只给后两个传 `offset` 是不够的——抛光的仍是**无位移的似然**，把 BFGS 起步时带着位移走到
+的点又推了回去。
+
+#### 13.150.2 修法：位移下沉到唯一的那一处线性预测
+
+`_OrderedInterval.__init__` 里只有一行
+
+```python
+self.linear = exog @ self.beta
+```
+
+似然、score、Hessian **全部**从这里取线性预测。把位移加在这里，三者自动一致：
+
+```python
+self.linear = exog @ self.beta
+if self.offset is not None:
+    self.linear = self.linear + shift
+```
+
+再让 `_ordered_loglike`/`_ordered_score`/`_ordered_hessian` 与 `_newton_polish` 透传 `offset`；
+新增 `_Ordered._fit_offset()`，按频率权重**展开后的行**取位移（与导数所用样本一致）。
+
+#### 13.150.3 结果
+
+| 用法 | 本包 | Stata | 差 |
+|---|---|---|---|
+| 无 offset | 0.94376917 / −0.8570945 / 0.7241524 | 同 | 0 |
+| **有 offset** | **0.93871129 / −0.86125032 / 0.76101251** | 0.93871125 / −0.86125037 / 0.76101251 | **4e-8** |
+
+**三项全部对齐**，且两者确实不同（位移是实质性的）。
+
+#### 13.150.4 上一轮的"触发线"测试按预期失效并已更新
+
+`tests/test_ologit_offset.py` 里原本有一条**故意断言相等**的测试，作为"将来修复时会失败"的触发线。
+本轮它**确实失败了**，直接指向剩余半边——这正是第 327 条设计它的目的。
+
+已改写为两条正向断言：**位移确实改变估计** + **与 Stata 对齐**。
+
+#### 13.150.5 测试
+
+`tests/test_ologit_offset.py`（**5 项**）：不再崩溃、无 offset 与 Stata、位移被记录、
+**位移确实改变估计**、**有 offset 与 Stata 对齐**。
+
+回归：`ordered`/`ologit`/`oprobit`/`discrete`/`offset` → **244 passed**；
+`check_naming.py` → 0 finding。
+
+#### 13.150.6 三条教训
+
+1. **"抛光"是隐蔽的第二阶段。** BFGS 起步用了位移，Newton 抛光不用，最终结果就没用。
+   判据：`grep` 位移属性名，确认它在**每一个** `@ beta` 附近出现（第 326 条的重申，
+   这次是实际执行它）。
+2. **把位移下沉到唯一的那一处线性预测，比逐处打补丁可靠。** `_OrderedInterval.linear`
+   是似然/梯度/Hessian 的共同来源，改一处三者自动一致——与第 122 轮 `xttobit` 的
+   `_linear` 同构。
+3. **"修复时会失败的测试"确实会失败并指明方向。** 上一轮那条 `assert_allclose(shifted, plain)`
+   本轮报错，直接告诉我还剩哪一半没做。**这比只写注释有效得多。**

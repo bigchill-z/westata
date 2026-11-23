@@ -3140,10 +3140,21 @@ class _OrderedInterval:
     """
 
     def __init__(
-        self, kind: str, codes: np.ndarray, exog: np.ndarray, params: np.ndarray
+        self,
+        kind: str,
+        codes: np.ndarray,
+        exog: np.ndarray,
+        params: np.ndarray,
+        offset: "np.ndarray | None" = None,
     ) -> None:
         self.kind = kind
         self.exog = exog
+        #: ``ologit ..., offset()`` shifts the latent index. It must be added HERE -- the one place the
+        #: ordered likelihood, its score and its Hessian all take their linear predictor from -- because a
+        #: shift present in only some of them leaves the Newton polish optimising a different function
+        #: than the one BFGS started on. That is exactly what happened before this parameter existed:
+        #: `_newton_polish` recomputed the optimum without the shift and the option silently had no effect.
+        self.offset = offset
         n_obs, n_slopes = exog.shape
         self.n_slopes = n_slopes
         self.beta = params[:n_slopes]
@@ -3163,6 +3174,14 @@ class _OrderedInterval:
                 "category range"
             )
         self.linear = exog @ self.beta
+        if self.offset is not None:
+            shift = np.asarray(self.offset, dtype=float).reshape(-1)
+            if shift.size != n_obs:
+                raise ConsistencyError(
+                    "ordered model: the offset has "
+                    f"{shift.size} entries but the design has {n_obs} rows"
+                )
+            self.linear = self.linear + shift
 
         self.has_lower = self.index > 0
         self.has_upper = self.index < n_cuts
@@ -3208,17 +3227,25 @@ def _category_codes(endog: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _ordered_loglike(
-    kind: str, codes: np.ndarray, exog: np.ndarray, params: np.ndarray
+    kind: str,
+    codes: np.ndarray,
+    exog: np.ndarray,
+    params: np.ndarray,
+    offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
-    return np.log(_OrderedInterval(kind, codes, exog, params).mass)
+    return np.log(_OrderedInterval(kind, codes, exog, params, offset).mass)
 
 
 def _ordered_score(
-    kind: str, codes: np.ndarray, exog: np.ndarray, params: np.ndarray
+    kind: str,
+    codes: np.ndarray,
+    exog: np.ndarray,
+    params: np.ndarray,
+    offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
     """Observation-wise score of the ordered likelihood at ``params``."""
 
-    parts = _OrderedInterval(kind, codes, exog, params)
+    parts = _OrderedInterval(kind, codes, exog, params, offset)
     n_obs = exog.shape[0]
     score = np.zeros((n_obs, params.size), dtype=float)
     factor = parts.density_gap / parts.mass
@@ -3236,7 +3263,11 @@ def _ordered_score(
 
 
 def _ordered_hessian(
-    kind: str, codes: np.ndarray, exog: np.ndarray, params: np.ndarray
+    kind: str,
+    codes: np.ndarray,
+    exog: np.ndarray,
+    params: np.ndarray,
+    offset: "np.ndarray | None" = None,
 ) -> np.ndarray:
     """Analytic **observed** Hessian of the ordered likelihood.
 
@@ -3248,7 +3279,7 @@ def _ordered_hessian(
     what makes the 1e-9 target reachable at all.
     """
 
-    parts = _OrderedInterval(kind, codes, exog, params)
+    parts = _OrderedInterval(kind, codes, exog, params, offset)
     n_obs, n_slopes = exog.shape
     hessian = np.zeros((params.size, params.size), dtype=float)
 
@@ -3426,16 +3457,39 @@ class _Ordered(_DiscreteBase):
         )
         return params
 
+    def _fit_offset(self) -> "np.ndarray | None":
+        """The offset on the EXPANDED rows, or ``None``.
+
+        Frequency weights repeat rows (see ``_weighted``), and the derivatives are summed over those same
+        expanded rows -- so the shift has to be repeated with them or it pairs the wrong value with each
+        observation.
+        """
+
+        offset = getattr(self, "_offset", None)
+        if offset is None:
+            return None
+        values = np.asarray(offset, dtype=float).reshape(-1)
+        rows = self._order_rows()
+        return values if rows is None else values[rows]
+
     def _backend_score(self, model: Any, params: np.ndarray) -> np.ndarray:
         codes, exog, _ = self._fit_arrays()
         return _ordered_score(
-            self._distribution, codes, exog, self._stata_params(params)
+            self._distribution,
+            codes,
+            exog,
+            self._stata_params(params),
+            self._fit_offset(),
         )
 
     def _backend_information(self, model: Any, params: np.ndarray) -> np.ndarray:
         codes, exog, _ = self._fit_arrays()
         return -_ordered_hessian(
-            self._distribution, codes, exog, self._stata_params(params)
+            self._distribution,
+            codes,
+            exog,
+            self._stata_params(params),
+            self._fit_offset(),
         )
 
     def _newton_polish(
@@ -3463,16 +3517,22 @@ class _Ordered(_DiscreteBase):
         # fitted on; otherwise a weighted ologit would be polished back toward the unweighted
         # optimum and the reported estimate would drift away from Stata's.
         codes, exog, _ = self._fit_arrays()
+        # THE OFFSET HAS TO BE HERE, NOT ONLY IN THE BACKEND SCORE. `_newton_polish` calls the ordered
+        # helpers DIRECTLY instead of going through `_backend_score`/`_backend_information`, so a shift
+        # threaded into those two alone still left the polish optimising the unshifted likelihood --
+        # which is why `ologit ..., offset()` accepted the option, fitted the shifted start, and then
+        # polished the answer back to the no-offset optimum.
+        shift = self._fit_offset()
         stata = self._stata_params(params)
         current = float(
-            _ordered_loglike(self._distribution, codes, exog, stata).sum()
+            _ordered_loglike(self._distribution, codes, exog, stata, shift).sum()
         )
         for _ in range(max_steps):
             gradient = _ordered_score(
-                self._distribution, codes, exog, stata
+                self._distribution, codes, exog, stata, shift
             ).sum(axis=0)
             information = -_ordered_hessian(
-                self._distribution, codes, exog, stata
+                self._distribution, codes, exog, stata, shift
             )
             try:
                 step = np.linalg.solve(information, gradient)

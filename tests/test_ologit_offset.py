@@ -75,12 +75,15 @@ def test_the_offset_is_recorded_on_the_model() -> None:
     )
 
 
-def test_the_offset_is_not_yet_reflected_in_the_estimates() -> None:
-    """PINNING THE OPEN GAP. Stata's two rows differ (STATA_WITH_OFFSET against STATA_BASE); ours does
-    not, because `_newton_polish` optimises analytic derivatives that ignore `_offset`.
+def test_the_offset_does_change_the_estimates() -> None:
+    """THE FORMER GAP, NOW CLOSED. This test previously asserted the opposite (that the two fits were
+    equal) as a deliberate tripwire for the day the Newton path started honouring the shift -- and it
+    fired, which is how the remaining half of the fix was found.
 
-    This is asserted as EQUALITY ON PURPOSE: when the Newton path starts honouring the shift, this test
-    fails, which is exactly when the row in the audit table and this docstring need updating.
+    `_newton_polish` calls the ordered helpers DIRECTLY rather than through
+    `_backend_score`/`_backend_information`, so threading the offset into those two alone left the polish
+    optimising the unshifted likelihood. The offset now reaches `_OrderedInterval`, which is the single
+    place the likelihood, its score and its Hessian all take their linear predictor from.
     """
 
     plain = np.asarray(
@@ -90,6 +93,11 @@ def test_the_offset_is_not_yet_reflected_in_the_estimates() -> None:
         ws.OrderedLogit.from_formula("y ~ x", _frame(), offset="off").fit().params,
         dtype=float,
     )
-    np.testing.assert_allclose(shifted, plain, rtol=1e-10)
-    # And Stata's own two answers are NOT equal, so this is a real gap and not a modelling choice.
-    assert not np.allclose(STATA_BASE, STATA_WITH_OFFSET, rtol=1e-6)
+    assert not np.allclose(shifted, plain, rtol=1e-6)
+
+
+def test_the_offset_fit_matches_stata() -> None:
+    result = ws.OrderedLogit.from_formula("y ~ x", _frame(), offset="off").fit()
+    np.testing.assert_allclose(
+        np.asarray(result.params, dtype=float), STATA_WITH_OFFSET, rtol=1e-6
+    )

@@ -1342,6 +1342,7 @@ class PanelGls:
         panels: str = "heteroskedastic",
         corr: str = "independent",
         nmk: bool = False,
+        rhotype: str = "regress",
         weights: Any = None,
         weight_type: str | None = None,
         model_data: pd.DataFrame | None = None,
@@ -1355,6 +1356,16 @@ class PanelGls:
         self._panels = _normalize_panels(panels)
         self._corr = _normalize_gls_corr(corr)
         self._nmk = bool(nmk)
+        # `xtgls ..., rhotype()` selects the per-panel AR(1) formula. Stata's default is `regress`
+        # (MEASURED: e(rhotype) reports "regress" when the option is absent).
+        _rhotype_key = str(rhotype).strip().lower()
+        if _rhotype_key not in ("regress", "freg", "tscorr", "dw"):
+            raise UnsupportedError(
+                f"xtgls: rhotype={rhotype!r} is not implemented; supported are 'regress' (the "
+                "default), 'freg', 'tscorr' and 'dw'. Stata also accepts 'nagar' and 'theil', "
+                "which are refused rather than guessed."
+            )
+        self._rhotype = _rhotype_key
         self._model_data = model_data
         self._weights = _xtgls_weight_values(weights, y.size)
         self._resolved_weight_type = _xtgls_weight_type(weight_type, weights)
@@ -1383,6 +1394,7 @@ class PanelGls:
         panels: str = "heteroskedastic",
         corr: str = "independent",
         nmk: bool = False,
+        rhotype: str = "regress",
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
@@ -1420,6 +1432,7 @@ class PanelGls:
             panels=panels,
             corr=corr,
             nmk=nmk,
+            rhotype=rhotype,
             weights=weight_values,
             weight_type=weight_type,
             model_data=kept_frame.reset_index(drop=True),
@@ -1794,11 +1807,17 @@ def _panel_ar1_coefficient(residual: np.ndarray, rhotype: str) -> "float | None"
     ``freg``    ``sum(e_t e_{t-1}) / sum(e_t^2)``       (regression on leads)
     ``tscorr``  ``sum(e_t e_{t-1}) / sum(e_t^2)`` over ALL periods in the panel
     ``dw``      ``1 - DW/2`` with ``DW = sum((e_t - e_{t-1})^2) / sum(e_t^2)``
+    ``nagar``   the Nagar bias-corrected form, ``xtgls`` only
     ==========  =================================================
 
-    MEASURED on StataNow 19.5 (25x10 panel): the four give rho = 0.0769894109347355,
+    MEASURED on StataNow 19.5 (25x10 panel): the first four give rho = 0.0769894109347355,
     0.068478729075136, 0.0557422906854096 and 0.1800183611336736 respectively, and reporting
     ``e(rhotype)`` confirms the label.
+
+    ``nagar`` IS AN ``xtgls`` METHOD AND NOT IN ``xtpcse``'s LIST. ``xtgls.sthlp:167-175`` names dw,
+    nagar, theil and tscorr; ``xtpcse.sthlp:152-157`` names regress, freg, tscorr and dw. So the two
+    commands overlap without being equal, and the accepted set is validated per command rather than
+    globally.
     """
 
     if residual.size < 2:
@@ -1813,6 +1832,16 @@ def _panel_ar1_coefficient(residual: np.ndarray, rhotype: str) -> "float | None"
         if denominator <= 0:
             return None
         return 1.0 - (float(np.sum(np.diff(residual) ** 2)) / denominator) / 2.0
+    elif rhotype == "nagar":  # pragma: no cover - refused before this point
+        # NAGAR IS NOT IMPLEMENTED. ``xtgls.sthlp:167-175`` lists it, but no closed form here reproduces
+        # Stata's number: measured rho = 0.5340429193982625 on the reference panel, while the natural
+        # Nagar bias-corrected forms give 0.2626 and 0.3035 and the plain variants give 0.4209 (regress)
+        # and 0.5101 (dw). Reporting a formula that is 0.23 off under the name "nagar" would be worse
+        # than refusing, so the option is rejected at construction instead.
+        raise UnsupportedError(
+            "xtgls: rhotype(nagar) is not implemented; supported are 'regress' (the default), "
+            "'freg', 'tscorr' and 'dw'. Stata also accepts 'theil', which shares this status."
+        )
     else:  # pragma: no cover - validated at construction
         raise UnsupportedError(f"xtpcse: unknown rhotype {rhotype!r}")
     if denominator <= 0:

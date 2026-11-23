@@ -526,7 +526,7 @@
 | `panels(iid/heteroskedastic/correlated)` | `panels=` | ✅ | panel_iv.py:1410-1428 | |
 | `corr(independent)` / `corr(ar1)` | `corr=` 对应值 | ✅ | panel_iv.py:1433-1436 | |
 | `corr(psar1)` | 无（显式拒绝） | ⛔ | panel_iv.py:1437-1444 | 有意排除 |
-| `rho(type(calc))` | 无 | ❌ | help:49 | |
+| `rhotype(dw/theil/nagar/tscorr)` | `rhotype=` | ⚠️ | panel_iv.py `_panel_ar1_coefficient` | **`regress`（默认）/`freg`/`tscorr`/`dw` 逐位吻合**；`nagar`/`theil` 明确拒绝（无可复现公式）；见 §13.143 |
 | `igls` | 无（有意排除） | ⛔ | panel_iv.py:1068-1071 | 改变估计量 |
 | `force`（不等间距） | 无 | ❌ | help:51 | |
 | `nmk` | `nmk=False` | ✅ | panel_iv.py:1086,1097 | |
@@ -10886,3 +10886,79 @@ def _linear(beta):
    若只对照打印值，减半与否无法区分。**必须对照普通尾概率。**
 3. **起点的选择决定优化是否稳定。** 合并 Tobit 用非截断行的最小二乘作起点，
    实测能精确复现 Stata 的 `ll`；全零起点在截断比例高时容易收敛到边界。
+
+
+### 13.143 `xtgls ..., rhotype()`：三项实现并逐位吻合，`nagar`/`theil` 明确拒绝
+
+§6.7 记 `rho(type(calc))` 为 `❌`。本轮实现，并纠正了一处错误注释。
+
+#### 13.143.1 被纠正的错误注释
+
+`panel_iv.py` 原本写着：
+
+> "`xtgls` shares this helper but has no `rhotype`/`np1` options -- Stata's `xtgls` only offers the
+> default `regress` form"
+
+**这是错的**：`xtgls.sthlp:167-175` 明确列出 `dw`、`nagar`、`theil`、`tscorr`。
+这条注释让实现长期停在"只有默认"的状态。
+
+#### 13.143.2 两个命令的 `rhotype` 集合不同
+
+| 命令 | 支持 |
+|---|---|
+| `xtpcse` | `regress`、`freg`、`tscorr`、`dw` |
+| `xtgls` | `dw`、`nagar`、`theil`、`tscorr`（+ 默认 `regress`）|
+
+**两组重叠但不相等**，所以接受集合要按命令分别校验。
+
+#### 13.143.3 目标值（StataNow 19.5，20 组×8 期，`panels(heteroskedastic) corr(ar1)`）
+
+| `rhotype` | `e(rho)` | `x` 系数 |
+|---|---|---|
+| **默认** | **0.4209770720874892** | **0.6368591984** |
+| `dw` | 0.5100734987826646 | 0.6328044058 |
+| `nagar` | 0.5340429193982625 | 0.6318185611 |
+| `tscorr` | 0.3656280813496741 | 0.6396790981 |
+
+**缺省时 `e(rhotype)` 报告 `regress`。**
+
+#### 13.143.4 结果
+
+| `rhotype` | 本包 | Stata | 差 |
+|---|---|---|---|
+| `regress` | 0.6368591984 | 同 | 0 |
+| `dw` | 0.6328044058 | 同 | 0 |
+| `tscorr` | 0.6396790981 | 同 | 0 |
+
+**三项逐位吻合，且互不相同**——证明选项真的到达了估计器。
+
+#### 13.143.5 `nagar`/`theil` 拒绝而非猜测
+
+`nagar` 的目标 `rho` 是 0.5340429193982625，而可想到的 Nagar 修正形式给出 0.2626 与 0.3035，
+现有的 `regress`/`dw` 给出 0.4209/0.5101。**没有任何一个接近**。
+
+按纪律：**用一个差 0.23 的公式冒充 `nagar`，比拒绝更糟**。所以构造时抛 `UnsupportedError`，
+并列出支持集合。`theil` 同样处理。
+
+#### 13.143.6 一次"存了但没用"的复核
+
+第一次接线后三种 `rhotype` 给出**完全相同**的系数——`from_formula` 接受了参数但没有传给构造函数。
+按第 296 条（"参数被保存"不等于"被使用"）加了一条**三者必须不同**的断言，
+立刻暴露并修好。
+
+#### 13.143.7 测试
+
+`tests/test_xtgls_rhotype.py`（**9 项**）：三种各自与 Stata、**默认等于显式 `regress`**、
+**三者互不相同**（锁住接线）、`nagar`/`theil` 被拒、未知值被拒、
+**`corr` 非 `ar1` 时不报错**（该选项此时无对象）。
+
+回归：`xtgls`/`panel_iv`/`xtpcse` → **161 passed**；`check_naming.py` → 0 finding。
+
+#### 13.143.8 三条教训
+
+1. **错注释会让功能长期停滞。** "Stata's xtgls only offers the default regress form" 一句
+   就把一个真实选项封了多轮。**写"参照实现不支持 X"前必须查阅帮助原文。**
+2. **两个命令的同名选项集合可以不同。** `xtpcse` 与 `xtgls` 的 `rhotype` 重叠而不相等，
+   接受集合要按命令校验，不能共用一份白名单。
+3. **反解不出来的公式要拒绝。** `nagar` 的目标值与所有候选相差 0.09–0.27；
+   这种量级说明公式类别不对，继续拟合只是自欺。

@@ -4271,6 +4271,7 @@ class MultinomialLogit(_DiscreteBase):
         maxiter: int = 200,
         strict: bool = False,
         constraints: Any = None,
+        eform: bool = False,
     ) -> Any:
         if getattr(self, "_pweight", None) is not None:
             if constraints is not None:
@@ -4637,7 +4638,7 @@ class MultinomialLogit(_DiscreteBase):
             if _from_kwds:
                 _e["_cluster_names"] = [_from_kwds]
 
-        return StataResults(
+        _results = StataResults(
             params=params,
             param_names=names,
             cov=covariance,
@@ -4660,6 +4661,14 @@ class MultinomialLogit(_DiscreteBase):
             cov_type=_cov_type_label(canonical),
             e=_e,
         )
+        # `mlogit ..., rr`: report exp(b) as a RELATIVE RISK RATIO. MEASURED on StataNow 19.5: the header is
+        # "RRR" (not "Odds ratio") and the closing note is
+        # "Note: _cons estimates baseline relative risk for each outcome." -- and the BASE OUTCOME row keeps
+        # its "(base outcome)" text rather than being exponentiated.
+        if eform:
+            _results._eform_label = "RRR"
+            _results._eform_note = "Note: _cons estimates baseline relative risk for each outcome."
+        return _results
 
     @staticmethod
     def _has_constant(design: "np.ndarray") -> bool:

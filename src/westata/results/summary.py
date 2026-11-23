@@ -4518,9 +4518,30 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                 _head = _text.partition(_sep)[0]
                 if not _head:
                     break
+                # `mlogit` names its equations by OUTCOME LEVEL ("1:x", "2:x"), so the head is a bare number.
+                # MEASURED on StataNow 19.5: `mlogit yo x` prints
+                #
+                #     1            |
+                #                x |  -.3240659   ...
+                #            _cons |  -.5783114   ...
+                #     -------------+---
+                #     2            |  (base outcome)
+                #
+                # `e(baseoutcome)` stores the base level and `e(k_eq)` the number of equations, so a numeric head
+                # within that range is an equation. Without this the table printed "1#Intercept" / "1#x" rows and
+                # no headings at all.
+                _head_is_mlogit_level = False
+                if _head.isdigit():
+                    _e_for_levels = getattr(result, "e", None) or {}
+                    try:
+                        _k_eq = int(float(_e_for_levels.get("k_eq", 0) or 0))
+                    except (TypeError, ValueError):
+                        _k_eq = 0
+                    _head_is_mlogit_level = 1 <= int(_head) <= max(_k_eq, 0)
                 _is_equation = (
                     _head in ("y", "treat", "select", "inflate", "tobit", "ARCH")
                     or _head in _known_outcomes
+                    or _head_is_mlogit_level
                     or any(str(other).startswith(f"{_head}:") for other in names)
                 )
                 if _is_equation and f"{_head}{_sep}" not in _prefixes:
@@ -4531,6 +4552,9 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
         )
     _GROUP_CONSTANTS = ("intercept", "const", "_cons")
     seen_groups: set[str] = set()
+    #: Base-outcome groups whose "(base outcome)" line has already been printed. A LOCAL, not module state: the
+    #: renderer runs once per `summary()` call and a module-level set would leak between unrelated results.
+    _base_groups_emitted: set[str] = set()
     # THE MAIN EQUATION PRINTS A HEADING TOO. A two-equation command such as
     # `zinb cnt x, inflate(z)` prints
     #
@@ -4695,6 +4719,31 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                 if _is_factor_group
                 else f"{group:<{name_width}} |"
             )
+        # `mlogit` PRINTS THE BASE OUTCOME AS ONE LINE WITH NO COEFFICIENTS. MEASURED on StataNow 19.5:
+        #
+        #     -------------+----------------------------------------------------------------
+        #     2            |  (base outcome)
+        #     -------------+----------------------------------------------------------------
+        #
+        # `e(baseoutcome)` names it. The base level's parameters exist in `e(b)` as exact zeros (they are the
+        # reference category), so without this the table printed two rows of `0  0  .  .  0  0` -- a pair of
+        # numbers that look like an estimate of zero rather than a category that was never estimated.
+        _base_marker = None
+        try:
+            _baseoutcome = float((getattr(result, "e", None) or {}).get("baseoutcome"))
+        except (TypeError, ValueError):
+            _baseoutcome = None
+        if _baseoutcome is not None:
+            _base_text = f"{_baseoutcome:g}"
+            if str(group).strip() == _base_text:
+                _base_marker = "(base outcome)"
+        if _base_marker is not None:
+            # ONCE PER GROUP. The loop visits every parameter of the base level, and the marker must be emitted on
+            # the first and only then -- an unconditional append printed it twice on a two-regressor model.
+            if str(group).strip() not in _base_groups_emitted:
+                _base_groups_emitted.add(str(group).strip())
+                lines.append(_base_marker.rjust(name_width))
+            continue
         # ``arch`` nests one level further: "ARCH" then a sub-label ("arch"/"garch") then
         # the lag ("L1."). The sub-label row is emitted once per distinct sub-label.
         if _is_arch_shape and ":" in bare:

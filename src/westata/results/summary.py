@@ -5690,7 +5690,15 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
 
     # ``logit ..., or`` closes with a note explaining what the constant means on this scale.
     # Measured: "Note: _cons estimates baseline odds."
-    if bool(getattr(result, "_odds_ratio", False)):
+    #
+    # THE NOTE ONLY APPEARS WHEN THERE IS A CONSTANT. MEASURED on StataNow 19.5: `logit yb x, or` ends with the note,
+    # while `logit yb x, or noconstant` prints no note at all -- and rightly so, since `_cons` does not exist there.
+    # The previous condition tested only `_odds_ratio`, so a no-constant fit printed a note about a coefficient it
+    # does not report.
+    if bool(getattr(result, "_odds_ratio", False)) and any(
+        str(name) in ("_cons", "const", "Intercept")
+        for name in getattr(result, "param_names", ())
+    ):
         lines.append("Note: _cons estimates baseline odds.")
 
     # ``areg`` closes with its own absorbed-indicator test, and the wording is NOT xtreg's.

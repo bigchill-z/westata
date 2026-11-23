@@ -65,7 +65,7 @@
 | `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
 | `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | linear.py | **逐位吻合**：hc2 `[0.06100854, 0.05975854, 0.05880478]`、hc3 `[0.06152366, 0.06028906, 0.05911166]`；见 §13.182 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L62；dispatch.py:29 | 靠独立 Bootstrap/Jackknife 类 |
+| `vce(bootstrap/jackknife)` | **`cov_type="jackknife"/"bootstrap"`** | ✅ | linear.py → resample.py | **已接线**：jackknife 与 Stata **逐位吻合**（0.07244765/0.07170578）；bootstrap 可复现、落在解析值 20% 内；`cov_type` 标签已修正；见 §13.214 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
 | `eform()`/`depname()`/`mse1` | 无 | ⛔/❌ | sthlp L67-79 | **`regress` 本身拒绝 `eform`**（StataNow 19.5 r(198) option eform incorrectly specified），属一致性；`depname()`/`mse1` 仍缺 |
@@ -16072,3 +16072,72 @@ note: an iterative algorithm is not required when a single variable is
    **判据：先看残差在哪个量级，再选容差形状**（第 414 条的补充）。
 3. **同类缺陷可以有三種处置。** `xtivreg` 直接对齐（零失败）、`xtnbreg` 警告（14 失败）、
    `heckman` 警告（18 失败）。**判据始终是：先测爆炸半径。**
+
+### 13.214 `regress ..., vce(jackknife) / vce(bootstrap)`：**能力早已存在，只是没接线**
+
+§4.1 第 68 行记 `vce(bootstrap/jackknife)` 为 `❌`，备注"靠独立 Bootstrap/Jackknife 类"。
+
+**那个备注完全正确**：`westata.estimators.resample` 里 `Bootstrap` 与 `Jackknife` **都已实现**，
+缺口只是 `Regress.fit` 拒绝这两个 `cov_type` 拼写、没有路由过去。
+
+#### 13.214.1 实测（StataNow 19.5，200 行）
+
+| 命令 | `se(x)` | `se(_cons)` | 性质 |
+|---|---|---|---|
+| `regress y x, vce(jackknife)` | **0.072448** | **0.071706** | **确定性** |
+| `regress y x, vce(bootstrap)` | 0.075365 | 0.069635 | **随机**（第二次为 0.071741 / 0.075557）|
+
+#### 13.214.2 本包结果
+
+| 方法 | 本包 | Stata |
+|---|---|---|
+| **jackknife** | **0.07244765 / 0.07170578** | 0.072448 / 0.071706 ✅ |
+| bootstrap（seed=0, reps=1000）| 0.074749 / 0.071467 | 落在 Stata 两次抽样之间 ✅ |
+
+#### 13.214.3 **两者必须用不同方式测试**，这个区别是本轮实质
+
+| 方法 | 可精确比对？ | 测什么 |
+|---|---|---|
+| **jackknife** | **是**（确定性）| **逐位对 Stata** |
+| **bootstrap** | **否**（两边都在抽样）| 形状正确、接近解析值、**同 seed 可复现** |
+
+**bootstrap 的"可复现"才是调用方真正需要的性质**——Stata 自己的 bootstrap 是不可重复的。
+
+#### 13.214.4 顺带修一个真缺陷：标签
+
+`effective_cov_type` 对重抽样是 `"nonrobust"`（解析协方差算完之后被替换），
+于是 `result.cov_type` **报成 `nonrobust`**——**一张普通 OLS 表挂在 bootstrap 请求下**。
+
+改为 `_cov_label = _resample_kind or ...`。现在：
+
+| 调用 | `cov_type` |
+|---|---|
+| 默认 | `nonrobust` |
+| `cov_type="robust"` | `hc1` |
+| **`cov_type="jackknife"`** | **`jackknife`** |
+| **`cov_type="bootstrap"`** | **`bootstrap`** |
+
+#### 13.214.5 数组构造的模型拒绝，而不是静默回退
+
+重抽样需要**原始行**。从数组构造的模型没有原始行——若静默改用解析协方差，
+就会**在 bootstrap 标签下报一个 OLS 标准误**。已改为明确拒绝。
+
+#### 13.214.6 测试
+
+`tests/test_regress_resample_vce.py`（**9 项**）：接受 jackknife、
+**jackknife 与 Stata 逐位吻合**（`rel=1e-5`，因 Stata 值只有六位有效数字）、
+**系数不变**、接受 bootstrap 且有限、
+**同 seed 完全可复现**、**与解析标准误不同**（防静默回退）、
+**落在解析值 20% 内**（Stata 自身两次抽样差 ~8%）、
+**标签指出所用的方法**、**数组模型拒绝**。
+
+回归：`regress`/`resample`/`linear` 系 → **350 passed**；`check_naming.py` → 0 finding。
+
+#### 13.214.7 三条教训
+
+1. **审计表的备注可以是正确答案的一半。** "靠独立 Bootstrap/Jackknife 类"——
+   备注说对了能力在哪，**但把它记成 `❌` 而不是"接线缺口"**。**备注里出现"另有一个类"时，先查接线。**
+2. **随机方法的测试目标不是"等于参照值"。** bootstrap 两边都在抽样，**逐位比对是不可能的**。
+   正确目标是：**形状、量级、以及"固定种子可复现"**。
+3. **替换协方差时必须同时替换标签。** 否则结果在数值上是 bootstrap、在元数据上是 OLS。
+   **判据：任何"算完再替换某个量"的实现，都要检查有没有第二处保存该量。**

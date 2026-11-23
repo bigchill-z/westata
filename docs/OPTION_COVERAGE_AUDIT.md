@@ -242,7 +242,7 @@
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
-| `level(#)` / `or`（ologit） | 无 | ❌/⛔ | | |
+| `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight` | 实际被拒 | ❌ | discrete.py:454 | 支持标志为 False，Stata 支持 |
 
@@ -11560,3 +11560,75 @@ Stata 打印顺序：`[b_x, b_cons, g_z, g_cons, athrho, lnsigma]`
    判据：写断言前先打印 `param_names`。
 3. **"`API_CONVENTIONS.md:427` 说它是缺口"也要复核。** 这是第 308/318 条的第四处载体：
    **设计文档里的结论同样是历史快照，不是当前事实。**
+
+
+### 13.153 `ologit ..., or` 实现，`level(#)` 早已精确
+
+§5.5 记 `level(#)`/`or` 为 `❌`/`⛔`。本轮核实：**`level` 早已实现且精确，`or` 是真缺口**。
+
+#### 13.153.1 `level(#)` 早已可用（`❌` 是错的）
+
+`fit(level=0.99)` 与 Stata `ologit y x, level(99)` 对照：
+
+| 参数 | 本包 CI | Stata CI |
+|---|---|---|
+| `x` | [0.8068764, 1.4221184] | [.8068764, 1.422118] |
+| `/cut1` | [−1.3233607, −0.6984771] | [−1.323361, −.6984771] |
+| `/cut2` | [0.4565188, 1.0567019] | [.4565188, 1.056702] |
+
+**六个数全部逐位吻合。**
+
+#### 13.153.2 `or` 的语义（`ologit y x, or` 实测）
+
+```
+y      | Odds ratio   Std. err.      z    P>|z|     [95% conf. interval]
+x      |   3.048036   .3640147     9.33   0.000     2.411929    3.851906
+/cut1  |  -1.010919   .1212976                     -1.248658     -.77318
+/cut2  |   .7566103   .1165029                      .5282689    .9849518
+
+Note: Estimates are transformed only in the first equation to odds ratios.
+```
+
+**三点**：
+1. 回归元 → `exp(b)` = 3.048036，`se` = `|exp(b)|·se_b` = .3640147；
+2. **cut 点不变换**，仍为 −1.010919 与 0.7566103；
+3. **cut 的区间是 `b ± z·se`（原值），不是 `exp` 之后的值**。
+
+第 3 点是最容易读错的地方：若把整张表都做 exp，`/cut1` 的区间会以 `exp(-1.01)=0.36` 为中心，
+而 Stata 打印的是 −1.248658 到 −.77318。
+
+另：`or` 隐含 95%，即使原始拟合用了 `level(99)`，cut 区间也回到 95%。
+（实测 `or` 与 `level(99)` 同时给出时，cut 区间用 95%。）
+
+#### 13.153.3 结果
+
+| 参数 | 本包 `or_b` | 本包 CI | Stata |
+|---|---|---|---|
+| `x` | **3.0480358** | [2.4119287, 3.8519059] | 3.048036 / [2.411929, 3.851906] |
+| `/cut1` | **−1.0109189**（不变） | [−1.2486577, −0.7731800] | 同 |
+| `/cut2` | **0.7566103**（不变） | [0.5282689, 0.9849518] | 同 |
+
+`e(b)` 不变（测试断言 `rtol=0`）。
+
+#### 13.153.4 实现
+
+- 新增模块级 `_apply_ordered_or_display(result, level)`：回归元取 `exp`，
+  `/cut*` 保持原值但区间按 `level` 重算；
+- `_Ordered.fit` 新增 `or_=`；结果挂 `or_b`/`or_se`/`or_ci`/`or_rows`/`cut_rows`。
+
+#### 13.153.5 测试
+
+`tests/test_ologit_or.py`（**8 项**）：OR 与 Stata、OR 的标准误、回归元区间、
+**cut 点不变换**、**cut 区间是原值锚定**（并断言区间跨越原始系数）、
+**`e(b)` 不变**、未请求时无属性、**行分类正确**。
+
+回归：`ordered`/`ologit`/`oprobit`/`discrete` → **174 passed**；`check_naming.py` → 0 finding。
+
+#### 13.153.6 三条教训
+
+1. **"只变换第一个方程"是字面提示，值得照字面实现。** Stata 的 Note 直接说了范围；
+   若按"整表 exp"实现，cut 点会全错。
+2. **同一张表里可以有两种区间规则。** 回归元用 exp 后的区间，cut 用原值的区间。
+   **不要假设一个变换作用于整表。**
+3. **`or` 会把 level 拉回 95%。** 选项之间的隐含默认值优先于显式 `level()`。
+   这类"选项覆盖选项"的关系只能靠实测发现。

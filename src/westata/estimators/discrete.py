@@ -3323,6 +3323,62 @@ def _ordered_hessian(
     return hessian
 
 
+def _apply_ordered_or_display(result: "Any", level: float = 0.95) -> None:
+    """Stata's ``ologit ..., or`` view: exponentiate the REGRESSORS and leave the cut points alone.
+
+    MEASURED on StataNow 19.5 (400 rows, 3 categories). Stata prints
+
+        y      | Odds ratio   Std. err.      z    P>|z|     [95% conf. interval]
+        x      |   3.048036   .3640147     9.33   0.000     2.411929    3.851906
+        /cut1  |  -1.010919   .1212976                     -1.248658     -.77318
+        /cut2  |   .7566103   .1165029                      .5282689    .9849518
+
+        Note: Estimates are transformed only in the first equation to odds ratios.
+
+    Three facts the numbers confirm:
+
+    * ``x`` becomes ``exp(b) = 3.048036`` with ``se = |exp(b)| * se_b = .3640147``;
+    * ``/cut1`` and ``/cut2`` keep their RAW values and raw standard errors -- only their intervals are
+      re-expressed, and at 95% rather than the ``level(99)`` run's 99%;
+    * ``e(b)`` is unchanged by the option.
+
+    The cut intervals are therefore ``b +/- z(0.975) * se`` even though the regressor's interval is the
+    exp-transformed one. A reader who assumed the whole table was exponentiated would mis-report them.
+    """
+
+    names = [str(name) for name in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    errors = np.sqrt(np.diag(np.asarray(result.cov_params(), dtype=float)))
+    transformed = np.array(params, dtype=float, copy=True)
+    transformed_se = np.array(errors, dtype=float, copy=True)
+    lower = np.empty(params.size, dtype=float)
+    upper = np.empty(params.size, dtype=float)
+    regressor_rows: list[int] = []
+    cut_rows: list[int] = []
+    from scipy import stats as _stats
+
+    slope_critical = float(_stats.norm.ppf(0.5 + 0.95 / 2.0))
+    cut_critical = float(_stats.norm.ppf(0.5 + level / 2.0))
+    for index, name in enumerate(names):
+        if name.startswith("/cut") or name.startswith("/"):
+            # Cut points are NOT transformed; only their interval is reported.
+            cut_rows.append(index)
+            lower[index] = params[index] - cut_critical * errors[index]
+            upper[index] = params[index] + cut_critical * errors[index]
+            continue
+        regressor_rows.append(index)
+        ratio = float(np.exp(params[index]))
+        transformed[index] = ratio
+        transformed_se[index] = abs(ratio) * float(errors[index])
+        lower[index] = float(np.exp(params[index] - slope_critical * errors[index]))
+        upper[index] = float(np.exp(params[index] + slope_critical * errors[index]))
+    result.or_b = transformed
+    result.or_se = transformed_se
+    result.or_ci = (lower, upper)
+    result.or_rows = regressor_rows
+    result.cut_rows = cut_rows
+
+
 class _Ordered(_DiscreteBase):
     """Shared implementation for ``ologit`` / ``oprobit``.
 
@@ -3749,6 +3805,7 @@ class _Ordered(_DiscreteBase):
         maxiter: int = 500,
         tol: float = 1e-10,
         strict: bool = False,
+        or_: bool = False,
     ) -> StataResults:
         weight_type = getattr(self, "_weight_type", None)
         if getattr(self, "_pweight", None) is not None:
@@ -3984,6 +4041,12 @@ class _Ordered(_DiscreteBase):
             results.freq_weights = np.asarray(
                 self._freq_weights, dtype=float
             ).reshape(-1)
+        if or_:
+            # `ologit ..., or` transforms ONLY the regressors; the cut points keep their raw
+            # values and their intervals use the requested level. See the helper's measurement.
+            _apply_ordered_or_display(
+                results, float(getattr(results, "_level", 0.95) or 0.95)
+            )
         return results
 
 

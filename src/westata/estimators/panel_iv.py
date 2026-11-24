@@ -2401,9 +2401,22 @@ class PanelPcse:
         #              included) by sqrt(w), then reset the weight to 1. Everything downstream
         #              -- regress, getSigma, glsaccum -- is unweighted on the transformed data,
         #              so the residual inside Sigma is the TRANSFORMED one.
-        #   iweight -> no transform: regress is weighted, getSigma's own w cancels (numerator
-        #              w_j*sum(e_it e_jt), denominator w_j*T_j), so Sigma is built from the
-        #              ORIGINAL residual while the meat uses sqrt(w)*X.
+        #   iweight -> no transform: regress is weighted, and `getSigma` does NOT cancel the w.
+        #              READ FROM `xtpcse.ado:772-794` this round:
+        #
+        #                  gen double eiej = wtvar * e * L.delta.e
+        #                  sum eiej if ivar==j        -> numerator uses w from panel i
+        #                  sum wtvar if ivar==j       -> denominator uses w from panel j
+        #                  cov_ij = sum_ij / r(sum)
+        #
+        #              so the pair weight is ASYMMETRIC (w_i over sum of w_j) and gets copied to
+        #              both sigma[i,j] and sigma[j,i]. That is why `aweight` (where the ado resets
+        #              wtvar to 1 after the sqrt transform) already matches exactly while iweight
+        #              does not: the plain-residual reading used here is only correct for aweight.
+        #
+        #              Emulating the asymmetric form gets the third parameter to 0.26% and leaves
+        #              the first at 3.5% on the reference fixture, so more of the chain is involved
+        #              than the Sigma weighting alone. options.md 之二十七 records the measurements.
         #
         # Both therefore need the same two ingredients -- sqrt(scale)*X for the bread and meat,
         # and a reported N that is the row count for aweight but the weight SUM for iweight.

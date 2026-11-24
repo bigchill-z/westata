@@ -4059,7 +4059,7 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ✅ **已完成**：正解不是杠杆来源而是**归一化**——`h = (xd²/xd'xd)/(T−1)`，hc2 得 `.0780607371` 对 Stata `.078060408`；见 #13 |
 | #7 ivregress absorb() | 【之二十】 | **A** | 自己做 within 变换后再委托后端 | ⏳ 待执行 |
 | #8 xtnbreg re/pa | 【之二十六】 | **A** | 继续用 e(V) 反推方差结构 | ⏳ 待执行 |
-| #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ⏳ 待执行 |
+| #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ⚠️ **本轮读了 `getSigma` 源码，找到了根因但未闭合**：`xtpcse.ado:772-794` 的权重是**不对称**的——分子用 **面板 i** 的 `wtvar`、分母用 **面板 j** 的 `sum(wtvar)`，且结果**同时写入 `[i,j]` 与 `[j,i]`**；`aweight` 之所以精确，是因为 ado 在 sqrt 变换后把 `wtvar` 重置为 1。按不对称式模拟后第 3 个参数差 **0.26%**、第 1 个仍差 **3.5%**，说明链路还有别的环节 |
 | #10 margins asbalanced | 【之二十八】 | **A** | 反推 dydx + asbalanced | ⏳ 待执行 |
 | #11 xtpoisson re predict stdp | 【之二十九】 | **A** | 修 xtpoisson, re 的 e(V) | ⏳ 待执行 |
 | #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ⏳ 待执行 |

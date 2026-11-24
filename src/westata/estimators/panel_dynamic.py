@@ -500,28 +500,42 @@ class PanelAbond:
         sigma2 = rss / (2.0 * dof)
 
         if backend_cov == "gmm":
-            covariance = sigma2 * bread
+            # THE ONE-STEP ``vce(gmm)`` IS sigma2 * (W'A1W)^-1; THE TWO-STEP ONE IS THE RAW
+            # (W'A2W)^-1 WITH NO SCALE FACTOR. They differ because of how Stata writes them.
+            #
+            # READ FROM `_xtabond9.ado` (one-step at :861-881, two-step at :889-956):
+            #
+            #   one-step, non-robust   scalar sig = sig/(NT-k);  mat V = sig*V      (:878-879)
+            #   two-step                mat A2 = syminv(A2)
+            #                          mat M1 = (W' A2 W'')
+            #                          mat M1 = syminv(M1)
+            #                          mat V  = M1                             (:903-924)
+            #
+            # and NOTHING multiplies the two-step V afterwards -- the `sig` it computes at
+            # :940-946 from the two-step residuals is posted as `e(sig2)` but never scales the
+            # matrix. `V_1r` (:900, the one-step robust matrix) goes to `estat` only.
+            #
+            # MEASURED: building (X'Z A2 Z'X)^-1 directly gives .0342690 against Stata's
+            # .0342690 (ratio 1.0000014), so that IS the whole two-step formula. The `sigma2 *`
+            # factor this line used to carry on BOTH branches made the two-step value .0306071,
+            # 11% low, while the one-step value needed it and stayed exact.
+            covariance = bread if twostep else sigma2 * bread
         else:
-            # Stata's ``vce(robust)``: the meat sums the per-unit score blocks
-            # ``Z_i'e_i e_i'Z_i``.  There is no ``sigma2`` factor and no small
-            # sample adjustment -- measured, both would break the 1.6e-15
-            # agreement (``*sig2`` is 4.98e-1 off, ``*N/(N-k)`` 6.7e-3 off).
+            # Stata's ``vce(robust)`` for the ONE-STEP estimator: the meat sums the per-unit
+            # score blocks ``Z_i'e_i e_i'Z_i``.  There is no ``sigma2`` factor and no small
+            # sample adjustment -- measured, both would break the 1.6e-15 agreement
+            # (``*sig2`` is 4.98e-1 off, ``*N/(N-k)`` 6.7e-3 off).
             meat = _cluster_meat(stacked_instruments, residual, rows_per_unit)
             covariance = bread @ (cross @ a1 @ meat @ a1 @ cross.T) @ bread
-            # WINDMEIJER'S ADDITIVE TERM: the uncorrected variance assumes W2 is fixed, but W2 comes
-            # from the first-step residuals and is random. The correction is J V1 J' with J = db2/db1
-            # and V1 the first step's own variance (Windmeijer 2005, eq. 12).
-            # WINDMEIJER'S TERM IS DELIBERATELY NOT ADDED YET. Measured this round on StataNow 19.5
+            # THE TWO-STEP ``vce(robust)`` IS A SEPARATE OPEN ITEM. MEASURED on StataNow 19.5
             # (40 units x 10 periods):
             #     one-step          se = .1196941   (this package matches exactly)
             #     one-step robust   se = .1152431   (matches exactly)
-            #     two-step (default) se = .0342690  (this package gives .0306071)
-            #     two-step robust    se = .1198581  (this package would give .0420324 WITH the naive
-            #                                        additive term, so the naive term is wrong)
-            # The last line is the decisive one: adding J V1 J' overshoots the ROBUST case by 2.9x
-            # while leaving the default case still 11% low, so one additive term cannot explain both.
-            # The term is computed below and kept on the instance for the next attempt, but it is NOT
-            # added until the construction is verified -- a wrong correction is worse than a known gap.
+            #     two-step (default) se = .0342690  (now matches: see the branch above)
+            #     two-step robust    se = .1198581  (this package gives .0375868)
+            # The two-step robust case is the one still short; `_xtabond9.ado:900` builds
+            # `V_1r = M1' W A A2 A W'' M1` for it, which is a DIFFERENT matrix from the one this
+            # branch assembles. options.md 之三十八 carries the measurements.
 
         names = self._lag_names + self._exog_names
         if len(names) != beta.size:

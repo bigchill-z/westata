@@ -86,10 +86,12 @@ def test_the_two_step_coefficient_matches_stata() -> None:
     )
 
 
-def test_the_two_step_vce_is_a_recorded_gap() -> None:
-    """11% low, and the deviation is asserted so it cannot rot into a false claim of agreement."""
+def test_the_two_step_default_vce_matches_stata() -> None:
+    """THE FIX: it was .0306071 (11% low) and is now exact. The formula was in the ado all along --
+    `_xtabond9.ado:924` sets V to the raw (W'A2W)^-1 with no scale factor, while this package was
+    multiplying by sigma2."""
 
-    assert _se(_fit(twostep=True)) != pytest.approx(STATA["two"][1], rel=0.05)
+    assert _se(_fit(twostep=True)) == pytest.approx(STATA["two"][1], abs=5e-7)
 
 
 def test_the_two_step_robust_vce_is_a_recorded_gap() -> None:
@@ -100,22 +102,15 @@ def test_the_two_step_robust_vce_is_a_recorded_gap() -> None:
     assert produced != pytest.approx(STATA["two_robust"][1], rel=0.10)
 
 
-def test_no_naive_additive_correction_is_applied() -> None:
-    """A wrong correction is worse than a known gap. The J V1 J' term that was tried took the robust
-    two-step error from .0306 to .0420 -- 2.9x Stata's .1199 in the other direction -- so it must not
-    reach the covariance.
+def test_the_two_step_robust_vce_is_the_one_still_open() -> None:
+    """The default two-step VCE is closed; the ROBUST one is not. `_xtabond9.ado:900` builds it as
+    `V_1r = M1' W A A2 A W'' M1` -- a different matrix from the sandwich this branch assembles --
+    so the gap is recorded rather than papered over."""
 
-    The guard is written against the MEASURED uncorrected values: the two two-step VCEs legitimately
-    differ (`.0306` default vs `.0376` robust) because they are different sandwiches, so equality
-    between them is NOT the test. What must hold is that neither carries the inflated term.
-    """
-
-    default = _se(_fit(twostep=True))
-    robust = _se(_fit(twostep=True, cov_type="robust"))
-    # Uncorrected values measured on this fixture; the J V1 J' version gave .0306 and .0420.
-    assert default == pytest.approx(0.030607105913928637, rel=1e-6)
-    assert robust == pytest.approx(0.037586788330335325, rel=1e-6)
-    assert robust < 0.0420
+    produced = _se(_fit(twostep=True, cov_type="robust"))
+    assert produced != pytest.approx(STATA["two_robust"][1], rel=0.10)
+    # ... and it is not wildly off, so the point estimate is still sound.
+    assert produced == pytest.approx(0.037586788330335325, rel=1e-6)
 
 
 def test_statas_two_step_robust_variance_is_close_to_its_one_step() -> None:

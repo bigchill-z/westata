@@ -108,16 +108,16 @@ def test_the_one_step_path_is_unchanged() -> None:
     assert float(plain.params.iloc[0]) == pytest.approx(STATA_ONE_STEP[0], abs=5e-7)
 
 
-def test_the_standard_error_gap_is_recorded_not_papered_over() -> None:
-    """A regression guard for the honest state: the value is known to be off, and the test says so rather than
-    asserting a number this package does not reproduce. When the correction is found, this test should change with it.
+def test_the_standard_error_now_matches_stata() -> None:
+    """This test used to RECORD a gap (11% low). It is closed.
+
+    `_xtabond9.ado:924` reports the RAW (W'A2W)^-1 for the two-step default -- nothing multiplies
+    it afterwards -- while this package was scaling it by sigma2. Removing that factor reproduces
+    Stata's .0342690 exactly.
     """
 
     two = float(np.sqrt(_fit(twostep=True).cov_params()[0, 0]))
-    stata = 0.034269
-    assert two != pytest.approx(stata, rel=1e-4)
-    # ... but it is in the right ballpark, so a broken weight matrix would still fail here.
-    assert two == pytest.approx(stata, rel=0.2)
+    assert two == pytest.approx(0.034269, abs=5e-7)
 
 
 def test_the_docstring_states_the_known_gap() -> None:

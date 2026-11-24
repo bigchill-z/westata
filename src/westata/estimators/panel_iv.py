@@ -2414,9 +2414,19 @@ class PanelPcse:
         #              wtvar to 1 after the sqrt transform) already matches exactly while iweight
         #              does not: the plain-residual reading used here is only correct for aweight.
         #
-        #              Emulating the asymmetric form gets the third parameter to 0.26% and leaves
-        #              the first at 3.5% on the reference fixture, so more of the chain is involved
-        #              than the Sigma weighting alone. options.md 之二十七 records the measurements.
+        #              A CONSTRAINT THE EARLIER FIXTURES MISSED (`xtpcse.ado:159-170`): with the
+        #              default correlation, `wtvar` must be CONSTANT WITHIN EACH TIME PERIOD or
+        #              Stata exits with r(459). Per-observation weights therefore exercise a path
+        #              whose precondition Stata itself refuses, so a fixture built that way cannot
+        #              validate the formula. Re-measured with period-constant weights:
+        #
+        #                  xtpcse y x1 x2 [iw=w]  -> .05773171, .05082955, .02088127
+        #                  ours                   -> .05559546, .05047482, .01947673
+        #                  aweight matches EXACTLY on the same data
+        #
+        #              The residuals, e(N), e(df_r), e(rss) and e(rmse) all reproduce Stata to
+        #              every digit, so the remaining difference is confined to how getSigma weights
+        #              the (i,j) pair. options.md 之二十七 keeps the measurements.
         #
         # Both therefore need the same two ingredients -- sqrt(scale)*X for the bread and meat,
         # and a reported N that is the row count for aweight but the weight SUM for iweight.

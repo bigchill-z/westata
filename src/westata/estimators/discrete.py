@@ -4290,7 +4290,21 @@ class MultinomialLogit(_DiscreteBase):
         strict: bool = False,
         constraints: Any = None,
         eform: bool = False,
+        baseoutcome: float | None = None,
     ) -> Any:
+        # `baseoutcome(#)` IS A COMMAND OPTION IN STATA, so it belongs on `fit()` as well as on `from_formula`.
+        # MEASURED on StataNow 19.5: `mlogit yo x, baseoutcome(2)` moves the base to 2 and re-expresses every
+        # other coefficient RELATIVE to 2 -- the same likelihood, a different parameterisation. This route was
+        # `from_formula`-only, so `fit(baseoutcome=...)` raised TypeError.
+        if baseoutcome is not None:
+            _levels = np.unique(np.asarray(self._y, dtype=float))
+            if not np.any(np.isclose(_levels, float(baseoutcome))):
+                raise ConsistencyError(
+                    f"mlogit: baseoutcome({baseoutcome}) names a level the outcome does not take; "
+                    f"the levels are {sorted(float(value) for value in _levels)}"
+                )
+            self._base_category = float(baseoutcome)
+
         if getattr(self, "_pweight", None) is not None:
             if constraints is not None:
                 raise ConsistencyError(

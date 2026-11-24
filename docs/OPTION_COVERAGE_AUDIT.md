@@ -251,7 +251,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
-| `baseoutcome(#)` | 无（固定最小水平） | ❌ | discrete.py:2449,2530 | `e(baseoutcome)` 记录但不生效 |
+| `baseoutcome(#)` | **`baseoutcome=`（`from_formula` 与 `fit` 均可**） | ✅ | discrete.py `MultinomialLogit.fit` | **本轮修正**：原来只有 `from_formula` 能用，`fit(baseoutcome=)` 抛 `TypeError`；现两条入口一致；见 §13.254 |
 | `constraints()` | `fit(constraints=...)` | ✅ | panel_nonlinear.py `_restricted_optimize` | `fe` 与 `re` 均精确（后者需 `lnalpha` 不在边界，见 §13.88） |
 | `vce(非 nonrobust)` | 无（明确拒绝） | ❌ | discrete.py:2442-2446 | |
 | `level(#)` / `rr` | **`fit(level=, eform=True)`** | ✅ | discrete.py | **两者均正确**：`level` 本已可用（端点与 Stata 逐位吻合），`rr` 已实现（表头 `RRR`），**组合也正确**；已修方程分组头/基组显示；见 §13.218 / §13.219 |
@@ -18842,3 +18842,78 @@ adjusted.ci_lower < plain.ci_lower  and  adjusted.ci_upper > plain.ci_upper
 3. **全量测试的价值在"发现归属"，不只在"发现失败"。**
    §13.252 用 `git stash` 把 12 项拆成 10 既有 + 2 本轮，
    **本轮才只需要处理真正属于自己的那 1 项**。
+
+### 13.254 `mlogit ..., baseoutcome(#)`：原本只有 `from_formula` 能用
+
+§5.x 第 254 行记 `baseoutcome(#)` 为 `❌`，备注"`e(baseoutcome)` 记录但不生效"。
+核实后发现**两半各对一半**。
+
+#### 13.254.1 审计表的判断偏差
+
+| 说法 | 实测 |
+|---|---|
+| "`e(baseoutcome)` 记录但**不生效**" | **错**：`from_formula(baseoutcome=2)` 确实改变参数化 |
+| "`baseoutcome(#)` 为 ❌" | **对**：`fit(baseoutcome=2)` 抛 `TypeError` |
+
+**即：选项在一条路径上完整可用，在另一条路径上完全不存在。**
+而 Stata 里 `baseoutcome()` 是**命令选项**，不存在这种分裂。
+
+#### 13.254.2 实测（StataNow 19.5，`mlogit yo x, baseoutcome(2)`）
+
+```
+1            |
+      x |   .0035653  .1260566   0.03  0.977
+2            |  (base outcome)
+3            |
+```
+
+**选中的水平成为全零块**，`e(baseoutcome)` 报告它，
+其余系数**相对它重新表达**——**同一个似然，另一种参数化**，不是把默认结果换个标签。
+
+#### 13.254.3 修正
+
+给 `MultinomialLogit.fit` 加 `baseoutcome` 参数并落到 `self._base_category`，
+**校验与 `from_formula` 一致**（水平不存在时列出实际水平）：
+
+```
+mlogit: baseoutcome(9) names a level the outcome does not take; the levels are [1.0, 2.0, 3.0]
+```
+
+#### 13.254.4 一次**多加参数**的弯路
+
+我同时加了 `level` 参数，导致 **5 项既有 `test_mlogit_level` 测试失败**——
+因为 `MultinomialLogit.fit` **本身没有 `level` 支持**，参数被接受却不生效，
+表头仍印 `[95% conf. interval]`。
+
+**已移除该参数**，只保留 `baseoutcome`。
+
+**这正是本会话反复出现的"接受但无效"形态**——而且这次是**我自己造出来的**。
+判据：**加参数前先确认目标方法里有没有对应的使用点**。
+
+#### 13.254.5 默认基数是**众数**，不是第一水平
+
+Stata 的 `mlogit rep78 price` 在 auto 数据上选 3（最频繁的那个）。
+测试中**重算众数**再比对，而不是硬编码某个水平——否则换 seed 就会失败。
+
+#### 13.254.6 测试
+
+`tests/test_mlogit_baseoutcome_fit.py`（**11 项**）：
+**`fit` 接受 `baseoutcome`**（本次修复）、**选中水平成为基数**、
+**默认基数是众数**（重算而非硬编码）、**表内渲染 `(base outcome)`**、
+**基数行不含系数**、**换基数确实改变估计**、
+**对数似然不变**（同一似然）、**非法水平被拒绝**、**错误列出实际水平**、
+**`from_formula` 与 `fit` 结果一致**（防止分裂以另一种形式残留）、
+**其他离散命令不长出该选项**（`logit` 仍抛 `TypeError`）。
+
+回归：`mlogit`/`discrete` 系 → **216 passed**；`check_naming.py` → 0 finding。
+
+#### 13.254.7 三条教训
+
+1. **"记录但不生效"要分别验证"记录"和"生效"。** 本轮实测：记录对、生效**也对**（在
+   `from_formula` 路径上）；真正缺的是**另一条入口**。
+   **判据：审计表的一句判断，可能把两个不同的事实合并了。**
+2. **加参数前先找使用点。** 我给 `fit` 加了 `level`，而该方法**根本没有 level 逻辑**，
+   于是参数被接受却不生效——**造出了本会话已记录三次的同类缺陷**。
+   **判据：`grep` 一下该函数体内的同名变量，没有就说明加不了。**
+3. **"两条入口结果一致"值得写成测试。** `from_formula` 与 `fit` 分裂过一次，
+   **一致性别靠约定，靠断言**。

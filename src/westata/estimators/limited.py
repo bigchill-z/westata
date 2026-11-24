@@ -1324,8 +1324,15 @@ class TruncatedRegress(_MLLimitedBase):
         upper: float | None = None,
         subset: Any = None,
         pweight: str | None = None,
+        offset: str | None = None,
     ) -> "TruncatedRegress":
-        """Build the model from a formula (Stata ``truncreg y x, ll(#) ul(#)``)."""
+        """Build the model from a formula (Stata ``truncreg y x, ll(#) ul(#)``).
+
+        ``offset()`` shifts the linear predictor by a KNOWN amount -- Stata's ``offset(varname)``.
+        MEASURED on StataNow 19.5 (400 rows, ``truncreg y x, ll(0.5)``): the slope is .8021559 without an
+        offset and **-.1978448** with ``offset(x)``, i.e. exactly .8021559 - 1.0, because x then enters
+        the predictor twice with a coefficient of -1 net. That is the whole behaviour to reproduce.
+        """
 
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
@@ -1372,6 +1379,22 @@ class TruncatedRegress(_MLLimitedBase):
         #: ``y`` here is still the PRE-truncation sample: ``__init__`` drops the
         #: out-of-range rows, so the length has to be captured now.
         model._n_before_truncation = int(y.size)
+        # OFFSET: a KNOWN shift to the linear predictor, filtered by the SAME truncation mask as the
+        # weights. Leaving it unfiltered would keep the right LENGTH while pairing shifts with the
+        # wrong observations -- the same silent misalignment the pweight comment above warns about.
+        model._offset = None
+        if offset is not None:
+            if not isinstance(offset, str):
+                raise ConsistencyError(
+                    f"truncreg: offset must be the NAME of a column, not "
+                    f"{type(offset).__name__}; pass e.g. offset='shift'"
+                )
+            if offset not in data.columns:
+                raise ConsistencyError(
+                    f"truncreg: offset names {offset!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)[mask]
         return model
 
     # ------------------------------------------------------------ likelihood
@@ -1384,6 +1407,10 @@ class TruncatedRegress(_MLLimitedBase):
         log_sigma = float(theta[k])
         sigma = float(np.exp(log_sigma))
         xb = exog @ beta
+        # the KNOWN offset enters the linear predictor, not the likelihood as a separate term
+        _shift = getattr(self, "_offset", None)
+        if _shift is not None:
+            xb = xb + np.asarray(_shift, dtype=float).reshape(-1)
         residual = (endog - xb) / sigma
 
         lower = -np.inf if self._lower is None else float(self._lower)
@@ -1433,6 +1460,9 @@ class TruncatedRegress(_MLLimitedBase):
         k = exog.shape[1]
         sigma = float(np.exp(float(theta[k])))
         xb = np.asarray(exog, dtype=float) @ theta[:k]
+        _shift = getattr(self, "_offset", None)
+        if _shift is not None:
+            xb = xb + np.asarray(_shift, dtype=float).reshape(-1)
         residual = (np.asarray(endog, dtype=float) - xb) / sigma
 
         lower = -np.inf if self._lower is None else float(self._lower)

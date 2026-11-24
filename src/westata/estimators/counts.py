@@ -1099,6 +1099,7 @@ class _CountBase(_DiscreteBase):
         strict: bool = False,
         irr: bool = False,
         zip: bool = False,
+        nolrtest: bool = False,
     ) -> StataResults:
         """Maximise the count likelihood.
 
@@ -1173,6 +1174,11 @@ class _CountBase(_DiscreteBase):
         # doubles it, which is the error this comment exists to prevent.
         if zip:
             _attach_zip_test(final, self)
+        # ``tnbreg ..., nolrtest`` SUPPRESSES THE CLOSING LR LINE ONLY. MEASURED on StataNow 19.5: with the
+        # option the coefficients, standard errors and alpha row are unchanged and only
+        # "LR test of alpha=0: chibar2(01) = ..." disappears. The summary renderer reads e(nolrtest).
+        if nolrtest:
+            final.e["nolrtest"] = 1.0
         return final
 
     # -- predict -----------------------------------------------------------

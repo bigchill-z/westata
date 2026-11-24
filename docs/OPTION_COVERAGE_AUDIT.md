@@ -228,7 +228,7 @@
 |---|---|---|---|---|
 | `dispersion(mean)`（默认） | `NegativeBinomial`（默认） | ✅ | discrete.py:1576-1584 | |
 | `dispersion(constant)` | `NegativeBinomialNB1`（独立类） | ✅ | discrete.py:1411,1429 | |
-| `nolrtest` | 无 | ❌ | | |
+| `nolrtest` | **`fit(nolrtest=True)`** | ✅ | discrete.py / counts.py | **本轮实现**：只删表尾 `LR test of alpha=0` 行，**系数、标准误、alpha 行均不变**；见 §13.255 |
 | `vce(oim/robust/cluster)`（NB2） | 继承 `_DiscreteBase.fit` | ✅ | discrete.py | |
 | `vce(任意)`（NB1） | 无（明确拒绝） | ❌ | discrete.py:1450-1454 | 仅 nonrobust |
 | `gnbreg, lnalpha()` | 无 | ❌ | | 未映射 gnbreg |
@@ -282,7 +282,7 @@
 | ztp 固定零截断 | `lower=1` 默认 | ✅ | counts.py:989-994 | |
 | `dispersion(mean)`（tnbreg 默认） | 默认 NB2 | ✅ | | |
 | `dispersion(constant)`（tnbreg） | `dispersion="constant"` | ✅ | counts.py `_set_dispersion` | **早已实现**（NB1，参数名 `/lndelta`）；见 §13.136 |
-| `nolrtest` | 无 | ❌ | | |
+| `nolrtest` | **`fit(nolrtest=True)`** | ✅ | discrete.py / counts.py | **本轮实现**：只删表尾 `LR test of alpha=0` 行，**系数、标准误、alpha 行均不变**；见 §13.255 |
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
@@ -18917,3 +18917,67 @@ Stata 的 `mlogit rep78 price` 在 auto 数据上选 3（最频繁的那个）�
    **判据：`grep` 一下该函数体内的同名变量，没有就说明加不了。**
 3. **"两条入口结果一致"值得写成测试。** `from_formula` 与 `fit` 分裂过一次，
    **一致性别靠约定，靠断言**。
+
+### 13.255 `nbreg` / `tnbreg ..., nolrtest`：只删表尾那一行 LR 检验
+
+§5.4 第 231 行与 §5.7 第 285 行各记一条 `nolrtest` 为 `❌`。本轮一并实现。
+
+#### 13.255.1 实测（StataNow 19.5，`nbreg y x`，300 行计数）
+
+```
+默认      /lnalpha  -5.257823  7.610395     -20.17392   9.658277
+          alpha      .0052066  .0396245     1.73e-09   15650.79
+          LR test of alpha=0: chibar2(01) = 0.02    Prob >= chibar2 = 0.447
+
+nolrtest  系数、标准误、alpha 行**完全相同**，只有 LR 行消失
+```
+
+**这是纯显示选项**——也正因为纯显示，**写错很难被一眼看出**：
+一个"顺便重拟合"或"连 alpha 行一起删"的实现，**表面都还像对的**。
+
+#### 13.255.2 两条路径，所以审计表有**两行**
+
+| 命令 | 走的 fit |
+|---|---|
+| `nbreg` | `_DiscreteBase.fit` |
+| **`tnbreg`** | **`_CountBase.fit`** |
+
+**两者不共享同一个 fit**，因此标志要在两处接线。
+**审计表的两行不是重复，而是反映了真实的两条代码路径。**
+
+#### 13.255.3 实现
+
+1. `_DiscreteBase.fit` 与 `_CountBase.fit` 各加 `nolrtest: bool = False`；
+2. 为真时写 `e(nolrtest) = 1.0`；
+3. `summary.py` 的 `_has_alpha` 分支改为：
+
+```python
+if _has_alpha and not bool((getattr(result, "e", None) or {}).get("nolrtest", False)):
+```
+
+**放在 `e()` 而不是实例属性**：Stata 就是 `e(nolrtest)`，
+且**结果被序列化/恢复后仍能同样渲染**——实例属性做不到这点。
+
+#### 13.255.4 测试
+
+`tests/test_nbreg_nolrtest.py`（**11 项**）：
+两个命令都接受该选项、**默认仍打印 LR 行**、
+**`nolrtest` 后 LR 行消失**、
+**每个数值都不变**（`params` 与 `cov_params` 全等，`rtol=1e-12`）、
+**alpha 行仍在**（它是参数，不属于检验）、
+**`e(nolrtest)` 被记录**、
+**不带该选项的估计器不受影响**（Poisson 的 `e()` 里没有该键）、
+**标志确实在 `e()` 而非实例属性**。
+
+**「LR 行消失」与「数值不变」两半都断言**——只测前一半，一个"重拟合"的实现也能通过。
+
+回归：`nbreg`/`counts`/`discrete` 系 → **340 passed**；`check_naming.py` → 0 finding。
+
+#### 13.255.5 三条教训
+
+1. **纯显示选项要成对断言"删了什么"和"没动什么"。** 只测前者的测试，
+   **放过"实现成重新拟合"**；只测后者，**放过"根本没删"**。
+2. **审计表的两行可能对应两条真实代码路径**，不是冗余。
+   本轮 `nbreg` 与 `tnbreg` 确实各有一个 `fit`——**合并处理反而会漏掉一个**。
+3. **参照实现的 `e()` 宏尽量原样保存。** `nolrtest` 放 `e()` 而不是属性，
+   **使渲染与"结果被保存后再打开"保持一致**。

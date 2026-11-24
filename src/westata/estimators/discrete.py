@@ -1360,6 +1360,7 @@ class _DiscreteBase:
         level: float | None = None,
         constraints: Any = None,
         eform: bool = False,
+        nolrtest: bool = False,
     ) -> StataResults:
         """Estimate by maximum likelihood.
 
@@ -1587,6 +1588,12 @@ class _DiscreteBase:
         _notes = self._count_data_notes()
         if _notes:
             results._stata_notes = _notes
+        # ``nbreg ..., nolrtest`` SUPPRESSES THE CLOSING LR LINE ONLY. MEASURED on StataNow 19.5: with the
+        # option the coefficients, standard errors and alpha row are byte-identical and only
+        # "LR test of alpha=0: chibar2(01) = ..." disappears. The flag rides on e() so the summary renderer reads
+        # it the same way it reads every other macro.
+        if nolrtest:
+            results.e["nolrtest"] = 1.0
         return results
 
     # ------------------------------------------------------------ housekeeping

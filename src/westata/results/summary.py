@@ -5507,7 +5507,11 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             # measured, the first version (row_width - len - 1) was one column short.
             lines.append(f"{_text:<{row_width - len(_tail)}}{_tail}")
 
-    if _has_alpha:
+    # ``nbreg ..., nolrtest`` / ``tnbreg ..., nolrtest`` SUPPRESS ONLY THIS CLOSING LINE. MEASURED on StataNow 19.5:
+    # with the option the coefficients, standard errors and the alpha row are byte-identical, and only the
+    # "LR test of alpha=0: chibar2(01) = ..." row disappears. The flag rides on e(nolrtest) so the renderer reads it
+    # the same way it reads every other e() macro.
+    if _has_alpha and not bool((getattr(result, "e", None) or {}).get("nolrtest", False)):
         # ``xtpoisson, re`` and ``tnbreg`` close with a likelihood-ratio test of the
         # dispersion parameter. The statistic is chi-BAR-squared -- a 50:50 mixture of
         # chi2(0) and chi2(1) -- because the null sits on the boundary of the parameter

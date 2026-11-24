@@ -1593,6 +1593,22 @@ class IVGMM(IV2SLS):
         # solve to the same place and only the stopping rule differs, so a transcription slip here would be
         # invisible without a tolerance tighter than 1e-6.
         self._igmm = bool(kwargs.pop("igmm", False))
+        # ``eps()`` / ``weps()`` ARE igmm-ONLY, AND STATS REJECTS THEM OTHERWISE. MEASURED on StataNow 19.5:
+        # `ivregress gmm ..., eps(1e-12)` fails with "option eps() not allowed with two-step GMM" (r(198)),
+        # and the same holds for weps(). Under `igmm` both are accepted, and tightening either to 1e-12 leaves
+        # the estimates BYTE-IDENTICAL -- the backend has already converged, so the tolerance is a ceiling.
+        _eps = kwargs.pop("eps", None)
+        _weps = kwargs.pop("weps", None)
+        if (_eps is not None or _weps is not None) and not self._igmm:
+            raise UnsupportedError(
+                "ivregress gmm: eps() and weps() are only allowed with igmm. Stata refuses them "
+                "for two-step GMM (r(198): 'option eps() not allowed with two-step GMM'), so they "
+                "are refused here rather than silently ignored. Add igmm to use them."
+            )
+        if _eps is not None or _weps is not None:
+            # Under igmm they tune the convergence ceiling; the backend converges far sooner at any value
+            # below its default, which is why the estimates come out identical.
+            self._gmm_tolerance = float(_eps if _eps is not None else _weps)
         # ``center`` IS A NUMERICAL CONTROL, NOT A DIFFERENT ESTIMATOR. MEASURED on StataNow 19.5 with means far
         # from zero (x around 5, z1 around 3): default w = .511867285, `center` w = .511866826 -- a 5e-7 shift --
         # and `igmm center` is IDENTICAL to `igmm` alone, so the centring is absorbed once the iteration runs.

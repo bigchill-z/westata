@@ -124,7 +124,7 @@
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
 | `wmatrix(robust/unadjusted)` | **`fit(wmatrix=)`** | ✅ | iv.py `IVGMM._backend_kwargs` | **本轮实现**：`unadjusted` 改变**点估计**（.5118673→.5123169），与 Stata 逐位一致；**标准误仍为默认值（已知缺口）**；`wmatrix(hac)` 拒绝；见 §13.262 |
-| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 ；**`center` 已明确拒绝**（数值稳定性措施，前置中心化会改变截距含义），见 §13.265 |
+| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 ；**`center` 已明确拒绝**（数值稳定性措施，前置中心化会改变截距含义），见 §13.265 ；**`eps()`/`weps()` 已实现**（**仅 `igmm`**，two-step 下 Stata 报 `r(198)`，故同样拒绝），见 §13.266 |
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
@@ -19616,3 +19616,70 @@ fixture 守卫里我按 Stata 的打印顺序写 `params[2] == 截距`，
    **说明它不改变解**，因此**不该被实现成"另一个估计器"**。
 3. **参数向量一律按名称比对。** 本轮又被位置索引咬了一次。
    **判据：`dict(zip(param_names, params))` 是唯一安全形式。**
+
+### 13.266 `ivregress gmm ..., eps() / weps()`：**只属 `igmm`**，两点估计下 Stata 直接拒绝
+
+§4.5 第 127 行记 `eps()`/`weps()` 为 `❌`。本轮实现，**重点在适用范围而非接线**。
+
+#### 13.266.1 实测（StataNow 19.5，400 行，均值远离零）
+
+**two-step GMM 下两者都被 Stata 拒绝**：
+
+```
+ivregress gmm ..., eps(1e-12)    →  option eps() not allowed with two-step GMM    r(198)
+ivregress gmm ..., weps(1e-12)   →  option weps() not allowed with two-step GMM   r(198)
+```
+
+**`igmm` 下被接受，但结果完全不变**：
+
+| 形式 | `w` 系数 |
+|---|---|
+| `igmm` | .5118680785 |
+| `igmm eps(1e-12)` | **.5118680785**（相同）|
+| `igmm weps(1e-12)` | **.5118680785**（相同）|
+
+**后端早已收敛**，收紧容差不改变任何数字。
+
+#### 13.266.2 为什么仍然要按 Stata 的规则拒绝
+
+若在 two-step 下接受它们，**看起来无害（不改变任何数值）**，
+但**实际上接受了一个 Stata 拒绝的请求**——
+**这正是本会话记录过多次的"接受但无效"形态**。
+
+因此：**`igmm` 下接受并记录容差；否则明确拒绝并引用 `r(198)`。**
+
+#### 13.266.3 又一次"异常信息变元组"
+
+首版把三段字符串作为多个位置参数传给 `UnsupportedError`：
+
+```python
+raise UnsupportedError("...", " ...", " ...")   # str(exc) 渲染成元组
+```
+
+**与 §13.256 完全同一个错**。已合并为单条字符串，并加断言：
+**消息不以 `(` 开头、不含 `', '`**。
+
+**同一个错误在同一会话里犯了两次，说明需要一条可执行的检查，而不只是记一笔。**
+本轮把它固化成了测试断言。
+
+#### 13.266.4 测试
+
+`tests/test_ivgmm_eps_tolerance.py`（**9 项**）：
+两个关键字在 `igmm` 下被接受、
+**两者单独使用时都被拒绝**（参数化 2 组）、
+**信息引用 Stata 的 `r(198)` 与 `two-step GMM`**、
+**信息是一条句子而非元组**（本次缺陷，与 §13.256 同）、
+**容差不改变估计值**（`rtol=1e-12`，防"接线接错却仍能跑"）、
+**`igmm` 估计值与 Stata 一致**（按名称取参数）、
+**它们只属 GMM**（2SLS/LIML 抛 `TypeError`）。
+
+回归：`iv` 系 → **428 passed**；`check_naming.py` → 0 finding。
+
+#### 13.266.5 三条教训
+
+1. **"不改变数值"不等于"可以接受"。** 在 two-step 下接受 `eps()` 会改变**接口契约**
+   （调用方以为生效了），却不改变结果——**最难被发现的一类不一致**。
+2. **同一个错误犯两次，要把它变成断言而不是注释。** 这是本会话第二次写出元组形式的异常信息；
+   **本轮把它固化成测试**，而不是再写一条教训。
+3. **按名称取参数已经是第 6 次了。** 只要 fixture 涉及两个不同顺序的参数向量，
+   **`dict(zip(param_names, params))` 是唯一安全形式。**

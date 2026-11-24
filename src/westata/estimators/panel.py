@@ -233,6 +233,20 @@ _UNSUPPORTED_COV_TYPES: dict[str, str] = {
     "hc3": "panel HC3 has no Stata xtreg counterpart",
     "hac": "vce(HAC) needs newey/xtscc, not xtreg",
     "twoway": "two-way clustering needs a pairs argument this adapter does not expose",
+    # STATA DOES OFFER THESE FOR THE xtreg FAMILY. MEASURED on StataNow 19.5 (`xtreg y x, re` on a 30 x 10 panel):
+    # the analytic se is .0564829 and `vce(jackknife)` gives .0424611 -- a real, different number, so this is a gap
+    # on our side rather than an option Stata refuses.
+    #
+    # The blocker is that a resampled VCE must REFIT the estimator on each resample, and this adapter delegates the
+    # fit to linearmodels, which takes an already-assembled panel object and exposes no refit entry point. The
+    # quasi-demeaning step (theta from the variance components) also has to be redone per resample, and for
+    # jackknife the deletion is by ENTITY, not by row -- so the panel structure has to survive the resampling.
+    "jackknife": "xtreg DOES offer vce(jackknife), but a resampled VCE needs an estimator this adapter can refit "
+    "per resample, and the linearmodels backend takes a finished panel object; the deletion is also by ENTITY "
+    "rather than by row. Use cov_type='cluster' on the panel variable for the same large-sample inference",
+    "bootstrap": "xtreg DOES offer vce(bootstrap), but a resampled VCE needs an estimator this adapter can refit "
+    "per resample, and the linearmodels backend takes a finished panel object. Use cov_type='cluster' on the "
+    "panel variable for the same large-sample inference",
 }
 
 _CONSTANT_NAMES = frozenset({"intercept", "const", "_cons"})

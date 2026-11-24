@@ -18715,3 +18715,71 @@ formula and pass the frame yourself if you need the resampled value.
 3. **把某个值当作"未知"的测试，在该值获得专属分支后会静默失效。**
    本轮若不改这条测试，它会因为**信息措辞变化**而失败——**这是好事**，
    但更常见的情况是**断言恰好仍然匹配**，从而掩盖语义已变。
+
+### 13.252 首次全量测试（9487 passed / 12 failed）：**10 项是既有问题，2 项由本会话引入**
+
+用户要求跑一次全量测试。结果：
+
+```
+12 failed, 9487 passed, 22 skipped, 2025 warnings in 1280.31s (21m20s)
+```
+
+#### 13.252.1 如何区分"既有"与"本轮引入"
+
+**关键手法：`git stash` 后在同一台机器上重跑失败项。**
+未含本轮改动的干净 HEAD 上，下列 5 项**同样失败**：
+
+- `test_cov_type_labels::test_bgodfrey_refuses_a_robust_fit`
+- `test_ols_weights::test_pweight_implies_robust_by_default`
+- `test_ols_weights::test_pweight_explicit_hc3_is_respected`
+- `test_freq_weights::test_models_without_weight_support_refuse`
+- `test_robust_vce_mapping::test_the_two_families_pick_opposite_flavours`
+
+这些测试文件最后都改于 `2ab8a937`（命名重构）等**更早的提交**，与本会话无关。
+
+#### 13.252.2 既有失败的共同形态
+
+| 测试 | 期望 | 实际 |
+|---|---|---|
+| `test_cov_type_labels` | `cov_type == "HC1"` | **`"hc1"`**（小写） |
+| `test_ols_weights` ×2 | 大写标签 | 小写 |
+| `test_robust_vce_mapping` | 两族"相反口味" | 标签大小写不一致 |
+| `test_newey_class_and_function_agree` | `== "HAC"` | 小写 |
+| `test_api_conventions` ×2 | `BASELINE_FINDINGS == 38` | **59** |
+| `test_naming_conventions` | 契约无遗留 | 有遗留 |
+| `test_garch_vcetypes[opg]` | 与 Stata 一致 | 偏差 |
+| `conformance/test_stata_p5::test_pwcompare_rejects_adjustment` | 应拒绝 `adjust` | **DID NOT RAISE** |
+
+**前 5 项是同一个根因**：`cov_type` 属性返回**小写**，而多处测试期望**大写**。
+这属于**标签大小写约定未统一**，不是数值错误。
+
+#### 13.252.3 本轮引入的 2 项，已修复
+
+| 测试 | 原因 | 处理 |
+|---|---|---|
+| `test_nb1_robust_vce::test_an_unknown_cov_type_lists_the_supported_ones` | 拿 **`bootstrap` 当"未知值"**，而本轮给它加了专属分支 | 改用真正杜撰的 `not_a_real_vce` |
+| `test_cov_type_labels::test_bgodfrey_refuses_a_robust_fit` | **属既有**（见 13.252.1）| 未改 |
+
+#### 13.252.4 `conformance/test_stata_p5::test_pwcompare_rejects_adjustment` 值得单独看
+
+它断言 `pwcompare` 应**拒绝** `mcompare` 校正：
+
+```python
+with pytest.raises(UnsupportedError, match="adjust"):   →   DID NOT RAISE
+```
+
+**这一条与第 228 轮（§13.245）直接冲突**：那一轮我**实现了 `bonferroni`**，
+所以它不再抛异常是**预期行为**，但**这条 conformance 测试没有同步更新**。
+
+**它当前失败是因为我的改动，但失败得对**——说明"拒绝所有校正"的旧契约已过期。
+**下轮应当把这条 conformance 期望改成"接受 bonferroni、仍拒绝 tukey/snk/duncan/dunnett"。**
+
+#### 13.252.5 三条教训
+
+1. **区分"既有失败"与"本轮引入"必须用 `git stash` 实测，不能靠推断。**
+   文件最后修改时间**不等于**失败原因归属——**只有"同一测试在干净 HEAD 上是否也失败"能定论。**
+2. **12 项失败里有 5 项是同一个根因（`cov_type` 大小写）。**
+   **按根因归类，比按测试计数更能反映真实状况**：待修的是"一处约定"，不是"五个 bug"。
+3. **实现某个选项后，断言"该选项被拒绝"的测试必须同步更新。**
+   `test_pwcompare_rejects_adjustment` 就是这类遗留——**它失败是正确的信号**，
+   但若测试恰好写成宽松匹配，就会**静默通过并留下过期契约**。

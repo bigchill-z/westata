@@ -396,8 +396,13 @@ def test_the_cluster_count_is_recorded(frame) -> None:
 
 # ------------------------------------------------------------------- refusals
 def test_an_unknown_cov_type_lists_the_supported_ones(frame) -> None:
+    """CHANGED BY ROUND 235/236: `bootstrap` is a REAL Stata option that this package cannot provide, so it now gets
+    its own message explaining why. A genuinely unknown spelling still falls through to the branch that lists the
+    supported values, which is what this test is about.
+    """
+
     with pytest.raises(ValueError, match="nonrobust"):
-        _fit(frame, "bootstrap")
+        _fit(frame, "not_a_real_vce")
 
 
 def test_cluster_without_groups_explains_what_to_pass(frame) -> None:

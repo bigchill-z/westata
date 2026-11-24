@@ -128,7 +128,7 @@
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L85 | |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | iv.py `IV2SLS.fit` | **Stata 支持**（jackknife se .0627105 vs 默认 .0606058）；阻塞在**重抽样器只认设计矩阵 + 响应，重建不了 IV**；已从“未知拼写”改为可解释拒绝；见 §13.264 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
@@ -19484,3 +19484,68 @@ return self._backend_model(...).fit(cov_type=..., debiased=..., **_igmm_kwargs, 
    会得到 `unexpected keyword argument`——**错误信息指向的正是"放错层了"这一事实。**
 3. **上限与调优值要分清。** `iter_limit=100` 与 `1000` 结果相同，说明它是**安全上限**；
    **若只在某个魔数上收敛，那个数就变成了隐藏参数**，应当在注释里说明。
+
+### 13.264 `ivregress ..., vce(bootstrap/jackknife)`：**真缺口，改为可解释的拒绝**
+
+§4.5 第 131 行记 `vce(bootstrap/jackknife)` 为 `❌`。本轮**未实现**，但把拒绝变成可解释的。
+
+#### 13.264.1 实测：Stata **支持**（所以仍是我们的缺口）
+
+StataNow 19.5，`ivregress 2sls y x (w = z1 z2)`，400 行：
+
+| 形式 | 标准误 |
+|---|---|
+| 默认 | `(.0606058, .05468, .0473893)` |
+| **`jackknife`** | **`(.0627105, .0563635, .047795)`** |
+| **`bootstrap`** | **`(.0643675, .0561685, .0439234)`** |
+
+**系数不动，只标准误变化**——正是重抽样 VCE 应有的表现。
+
+#### 13.264.2 为什么不做：**能力缺口，不是开关**
+
+重抽样 VCE 必须**在每个重样本上重跑估计器**。
+本包的重抽样机制（`estimators/resample.py`）只接受**设计矩阵 + 响应向量**——
+这对 OLS 与 `areg` 够用，**但重建不了工具变量集合**。
+
+**这是与 §13.250、§13.251 同一族的第三处**：`areg`（PyFixest 无重抽样）、离散族（无估计数据框）、
+IV（重采样器不认识 IV）。**三处都记录为 `❌` 而非 `⛔`**，因为 Stata 都支持。
+
+#### 13.264.3 本轮的实际改进：拒绝信息
+
+**修正前**：`cov_type="bootstrap"` 落进通用的 cov_type 解析器，
+**把一个 Stata 支持的选项报成"未知拼写"**。
+
+**修正后**：
+
+```
+ivregress 2sls: vce(jackknife) is not available. Stata supports it for this command, but a
+resampled VCE has to re-run the IV estimator on each resample, and this package's resampling
+machinery covers only the plain linear estimators. Use vce(robust) for the usual large-sample
+inference.
+```
+
+**三个 IV 估计器（2SLS/LIML/GMM）共用同一 `fit`，一处拦截覆盖三者。**
+
+#### 13.264.4 测试
+
+`tests/test_iv_resample_refusal.py`（**15 项**）：
+三个估计器 × 两种重抽样**全部被拒绝**（参数化 6 组）、
+**信息说明 Stata 支持它**、**点名缺失的是"重跑估计器"与"只覆盖线性估计器"**、
+**给出 `vce(robust)` 替代**、
+**默认标准误与 Stata 一致**（fixture 守卫）、
+**其余 `cov_type` 正常**、
+**真正杜撰的拼写不会声称"Stata supports it"**（两条分支互不混淆）。
+
+回归：`iv` 系 → **411 passed**；`check_naming.py` → 0 finding。
+
+#### 13.264.5 三条教训
+
+1. **同一个缺口在三个族里以三种原因出现。** `areg`（后端无重抽样）、
+   离散族（无估计数据框）、IV（重采样器不认识 IV）——
+   **"都是 `vce(bootstrap)` 缺失"掩盖了三个不同的技术原因**。
+   **判据：按原因分类记录，而不是按选项名归并。**
+2. **未实现也可以交付，只要拒绝是可解释的。** 把"未知拼写"改成
+   "Stata 支持、我们缺什么、可以用什么"，**调用方立刻能做决定**。
+3. **测试断言要按实际措辞写，不要按意图猜。** 我最初断言信息里含 `instrument`，
+   而实际写的是 `IV estimator`——**改断言而不是改信息**，因为原措辞更准确地描述了因果
+   （缺的是"重跑估计器"，不是"没有工具变量"）。

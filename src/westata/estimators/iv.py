@@ -732,6 +732,20 @@ class IV2SLS:
             ``small``.
         """
 
+        # ``vce(bootstrap)`` / ``vce(jackknife)`` ARE REAL STATA OPTIONS FOR ``ivregress`` -- MEASURED on
+        # StataNow 19.5, 400 rows: the coefficients are unchanged and the standard errors move (.0606058 ->
+        # .0627105 under jackknife, .0643675 under bootstrap). They are refused here because a resampled VCE
+        # must re-run the INSTRUMENTAL-VARIABLES estimator on each resample, and this package's resampling
+        # machinery (`estimators/resample.py`) only knows the plain linear estimators -- it takes a design and a
+        # response, which is not enough to rebuild the instrument set.
+        _resampled = str(cov_type).strip().lower() if cov_type is not None else ""
+        if _resampled in ("bootstrap", "jackknife"):
+            raise UnsupportedError(
+                f"{self._stata_command}: vce({_resampled}) is not available. Stata supports it for this command,"
+                " but a resampled VCE has to re-run the IV estimator on each resample, and this package's"
+                " resampling machinery covers only the plain linear estimators. Use vce(robust) for the usual"
+                " large-sample inference."
+            )
         canonical = _canonical_cov_type(cov_type)
         # Stata's ivregress defaults differ from regress: the nonrobust VCE uses
         # s^2 = ESS/N (no ``small`` adjustment), so the default here is

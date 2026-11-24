@@ -319,7 +319,7 @@ def test_cov_type_records_the_ml_robust_family_token() -> None:
     """The package-wide name for an ML family's ``vce(robust)``, as logit/tobit use it."""
 
     frame = _sample()
-    assert _fit(frame).cov_type == "nonrobust"
+    assert _fit(frame).cov_type == "NONROBUST"
     assert _fit(frame, "robust").cov_type == "ML_ROBUST"
 
 

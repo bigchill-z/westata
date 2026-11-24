@@ -183,7 +183,7 @@ def test_panel_robust_reports_cluster_not_robust() -> None:
     model = ws.PanelRegressFE.from_formula("y ~ x", frame, entity="firm", time="year")
     robust = model.fit(cov_type="robust")
     cluster = model.fit(cov_type="cluster", cov_kwds={"groups": frame["firm"]})
-    assert robust.cov_type == "cluster"
+    assert robust.cov_type == "CLUSTER"
     np.testing.assert_allclose(robust.cov_params(), cluster.cov_params(), rtol=0.0, atol=0.0)
 
 

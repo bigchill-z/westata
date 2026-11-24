@@ -4044,3 +4044,31 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 
 选 **A**。这是有教科书定义的问题；**试第三、第四个候选值只是碰运气**，
 且每次都要重新猜"离心基准"，成本高而不收敛。
+
+## 【决策记录】2026-11-24 用户对 19 项待决问题的统一答复
+
+以下决定已由用户确认，**按此执行**。执行进度见各块内的「执行状态」。
+
+| 编号 | 块 | 决定 | 含义 | 执行状态 |
+|---|---|---|---|---|
+| #1 rd_robust bwselect | 【之十四】 | **B** | 完整实现 MSE 最优带宽选择 | ⏳ 待执行 |
+| #2 tobit aweight | 【之十五】 | **B** | 精确复现 Stata 的 aweight | ⏳ 待执行 |
+| #3 arch constraints() | 【之十六】 | **B** | 用本包内部一致性做验证 | ⏳ 待执行 |
+| #4 xtpoisson re vce(robust) | 【之十七】 | **A** | 按 alpha 尺度重算 | ⏳ 待执行 |
+| #5 didregress vce(hc2) | 【之十八】 | **A** | 自建 HC2 sandwich | ⏳ 待执行 |
+| #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ⏳ 待执行 |
+| #7 ivregress absorb() | 【之二十】 | **A** | 自己做 within 变换后再委托后端 | ⏳ 待执行 |
+| #8 xtnbreg re/pa | 【之二十六】 | **A** | 继续用 e(V) 反推方差结构 | ⏳ 待执行 |
+| #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ⏳ 待执行 |
+| #10 margins asbalanced | 【之二十八】 | **A** | 反推 dydx + asbalanced | ⏳ 待执行 |
+| #11 xtpoisson re predict stdp | 【之二十九】 | **A** | 修 xtpoisson, re 的 e(V) | ⏳ 待执行 |
+| #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ⏳ 待执行 |
+| #13 xtreg fe vce(hc2) 后续 | 【之三十二】 | **A** | 反解 _abs_hat_correct 的行为 | ⏳ 待执行 |
+| #14 GARCH ged | 【之三十三】 | **A** | 自己实现 GED 对数似然 | ⏳ 待执行 |
+| #15 xtreg re sa | 【之三十四】 | **A** | 把 SA 改为可选，默认换成一致估计量 | ⏳ 待执行 |
+| #16 GARCH 收敛稳健性 | 【之三十六】 | **A** | 专攻收敛：检查初值策略与参数化 | ⏳ 待执行 |
+| #17 cov_type 大小写 | 【之三十七】 | **A** | 统一为大写 | ✅ 已完成 |
+| #18 xtabond twostep 标准误 | 【之三十八】 | **B** | 查 Windmeijer (2005) 公式 | ⏳ 待执行 |
+| #19 manova noconstant | 【之三十九】 | **A** | 查文献/Stata 手册方法部分 | ⏳ 待执行 |
+
+**说明**：`#17 cov_type 大小写` 已完成——`_cov_type` 统一转大写，并同步更新 13 个测试文件的期望值（30 处断言）。

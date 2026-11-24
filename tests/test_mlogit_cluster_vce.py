@@ -273,7 +273,7 @@ def test_e_vce_and_e_vcetype_follow_stata(clustered) -> None:
 
     assert clustered.e["vce"] == "cluster"
     assert clustered.e["vcetype"] == "Robust"
-    assert clustered.cov_type == "cluster"
+    assert clustered.cov_type == "CLUSTER"
 
 
 def test_the_nonrobust_fit_reports_oim(clustered, frame) -> None:
@@ -282,7 +282,7 @@ def test_the_nonrobust_fit_reports_oim(clustered, frame) -> None:
     # EMPTY, not "OIM": the default information-matrix variance gets no display name, which is
     # what keeps the plain table's header cased ``Std. err.`` with no banner row.
     assert plain.e["vcetype"] == ""
-    assert plain.cov_type == "nonrobust"
+    assert plain.cov_type == "NONROBUST"
 
 
 def test_the_robust_fit_reports_ml_robust(frame) -> None:

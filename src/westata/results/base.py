@@ -230,7 +230,10 @@ class StataResults:
         # one representation.
         self._level = level_value
         self._model_name = str(model_name)
-        self._cov_type = str(cov_type)
+        # ``cov_type`` IS REPORTED IN UPPERCASE. DECIDED in options.md 之三十七 (option A): the package now
+        # reports HC0/HC1/HC2/HC3/HAC, matching Stata's ``e(vcetype)`` spelling, and "nonrobust"/"cluster"/"gmm"
+        # are capitalised too. The INPUT is still accepted in any case -- only the reported value is normalised.
+        self._cov_type = str(cov_type).upper()
         self._cov = cov_arr
         self._resid = resid_arr
         self._fittedvalues = fitted_arr
@@ -1162,7 +1165,7 @@ class StataResults:
         can do to a finished result.
         """
 
-        self._cov_type = str(cov_type)
+        self._cov_type = str(cov_type).upper()
 
     # ------------------------------------------------------------------
     # Stata e() scalars

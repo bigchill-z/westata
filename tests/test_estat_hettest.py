@@ -377,7 +377,7 @@ def test_unknown_regressor_is_rejected(auto) -> None:
 
 def test_nonrobust_vce_is_accepted(auto) -> None:
     result = _fit(auto, "M1", None)
-    assert result.cov_type == "nonrobust"
+    assert result.cov_type == "NONROBUST"
     assert np.isfinite(result.estat_heteroskedasticity_test().statistic)
 
 

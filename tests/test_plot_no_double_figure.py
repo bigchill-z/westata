@@ -161,7 +161,23 @@ def test_make_figure_deregisters() -> None:
     figure, axis = make_figure(figsize=(4, 3))
     assert plt.get_fignums() == []
     axis.plot([1, 2, 3])
+    # The figure must still be DRAWABLE after deregistering. This checks it two ways
+    # because they fail differently:
+    #
+    #   * the canvas must not be the bare ``FigureCanvasBase`` -- on matplotlib 3.11
+    #     ``Gcf.destroy`` started resetting it to that, which removed ``print_png``
+    #     entirely (a class of failure ``savefig`` hides, because savefig re-binds a
+    #     canvas on demand). ``westata.plotting.release`` now re-attaches a real
+    #     canvas, so this holds on 3.10 and 3.11 alike;
+    #   * and it must actually render, through the CANVAS rather than savefig, which
+    #     is the path the Jupyter inline backend takes and the reason the module
+    #     exists.
     assert type(figure.canvas).__name__ != "FigureCanvasBase"
+    import io
+
+    buffer = io.BytesIO()
+    figure.canvas.print_png(buffer)
+    assert buffer.tell() > 0, "canvas produced no PNG bytes after deregistration"
 
 
 def test_make_axes_deregisters_and_flattens() -> None:

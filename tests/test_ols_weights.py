@@ -58,7 +58,7 @@ def test_aweight_matches_statsmodels_wls():
     # aweights are normalized to sum to N and then treated as fweights; the
     # scale cancels, so the nonrobust VCE matches statsmodels WLS exactly.
     np.testing.assert_allclose(res.bse.to_numpy(), ref.bse.to_numpy(), rtol=1e-10)
-    assert res.cov_type == "nonrobust"
+    assert res.cov_type == "NONROBUST"
 
 
 def test_pweight_implies_robust_by_default():

@@ -201,7 +201,7 @@ def test_the_first_stage_regression_is_returned(result) -> None:
 
     assert result.first_stage is not None
     assert result.first_stage.nobs == 420
-    assert result.first_stage.cov_type == "cluster"
+    assert result.first_stage.cov_type == "CLUSTER"
     assert result.first_stage.e.get("N_clust") == 28
     # No constant: ``nocons`` in the ado.
     assert "Intercept" not in list(result.first_stage.params.index)

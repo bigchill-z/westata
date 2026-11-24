@@ -385,7 +385,7 @@ def test_xtlogit_pa_reports_the_model_based_variance_by_default(pa_result):
     p9_outputs.txt lines 103-105: .0685441 / .0659616 / .0888241.
     """
 
-    assert pa_result.cov_type == "nonrobust"
+    assert pa_result.cov_type == "NONROBUST"
     # MEASURED: Stata posts e(vce)="conventional" for the model-based matrix, never
     # "model-based" -- that word appears only in xtgee.ado's prose.
     assert pa_result.e["vce"] == "conventional"
@@ -406,7 +406,7 @@ def test_xtlogit_pa_robust_variance_is_available_and_different():
     plain = model.fit()
     robust = model.fit(cov_type="robust")
 
-    assert robust.cov_type == "robust"
+    assert robust.cov_type == "ROBUST"
     assert robust.e["vce"] == "robust"
     np.testing.assert_allclose(plain.params.to_numpy(), robust.params.to_numpy())
     assert not np.allclose(plain.bse.to_numpy(), robust.bse.to_numpy())

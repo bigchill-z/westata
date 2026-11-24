@@ -446,7 +446,7 @@ def test_robust_vce_equals_the_cluster_vce_computed_by_hand() -> None:
     by_robust = model.fit(cov_type="robust")
     by_cluster = model.fit(cov_type="cluster", cov_kwds={"groups": frame["firm"]})
     np.testing.assert_allclose(by_robust.cov, by_cluster.cov, rtol=0.0, atol=0.0)
-    assert by_cluster.cov_type == "cluster"
+    assert by_cluster.cov_type == "CLUSTER"
 
 
 # --------------------------------------------------------------- e() surface
@@ -564,7 +564,7 @@ def test_supported_cov_types_are_accepted(cov_type) -> None:
     frame = iv_panel()
     kwds = {"groups": frame["firm"]} if cov_type.lower() in ("cluster", "clustered") else None
     result = _fit("fe", cov_type, cov_kwds=kwds, frame=frame)
-    assert result.cov_type in ("nonrobust", "robust", "cluster")
+    assert result.cov_type in ("NONROBUST", "ROBUST", "CLUSTER")
 
 
 @pytest.mark.parametrize("cov_type", ["hc2", "hc3", "hac", "jackknife", "bootstrap",

@@ -707,8 +707,8 @@ def test_xtpcse_nonrobust_covariance_is_ols() -> None:
     plain = ws.Regress.from_formula("y ~ x1", frame).fit()
     np.testing.assert_allclose(nonrobust.params.to_numpy(), plain.params.to_numpy(), rtol=1e-12)
     np.testing.assert_allclose(nonrobust.bse.to_numpy(), plain.bse.to_numpy(), rtol=1e-12)
-    assert pcse.cov_type == "pcse"
-    assert nonrobust.cov_type == "nonrobust"
+    assert pcse.cov_type == "PCSE"
+    assert nonrobust.cov_type == "NONROBUST"
 
 
 def test_xtpcse_accepts_every_correlation_stata_offers() -> None:

@@ -310,7 +310,7 @@ def test_weight_expression_macros(frame) -> None:
 def test_records_the_qreg_robust_vce_label(frame) -> None:
     """The robust VCE is qreg's own, not HC0/HC1, so it keeps its own label."""
 
-    assert fit(frame).cov_type == "iid"
+    assert fit(frame).cov_type == "IID"
     assert fit(frame, cov_type="robust").cov_type == "QREG_ROBUST"
 
 

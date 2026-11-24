@@ -564,7 +564,7 @@ def test_cluster_standard_errors_match_stata_cr1() -> None:
     # lives in e(df_r_mb) = 13.
     assert res.df_resid == N_ENTITIES - 1  # 4 = G - 1
     assert res.e["df_r"] == N_ENTITIES - 1
-    assert res.cov_type == "cluster"
+    assert res.cov_type == "CLUSTER"
     assert res.e["N_clust"] == N_ENTITIES
 
 
@@ -668,8 +668,8 @@ def test_robust_is_statas_clustered_vce_not_hc1() -> None:
     # test proves the covariance IS a clustered one; a result labelled ``"robust"``
     # invites comparison with ``OLS(cov_type="robust")``, which is HC1 and differs by an
     # order of magnitude.  The label now names what was computed.
-    assert res.cov_type == "cluster"
-    assert alias.cov_type == "cluster", (
+    assert res.cov_type == "CLUSTER"
+    assert alias.cov_type == "CLUSTER", (
         "cov_type='HC1' on a panel estimator computes vce(cluster panelvar), so it must "
         "not be labelled HC1"
     )
@@ -680,7 +680,7 @@ def test_nonrobust_is_the_default() -> None:
     model = PanelRegressFE.from_formula("y ~ x1 + x2", df, entity="firm", time="year")
     default = model.fit()
     explicit = model.fit(cov_type="nonrobust")
-    assert default.cov_type == "nonrobust"
+    assert default.cov_type == "NONROBUST"
     np.testing.assert_allclose(default.bse.to_numpy(), explicit.bse.to_numpy(), rtol=0.0, atol=0.0)
 
 

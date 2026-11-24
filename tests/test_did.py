@@ -604,7 +604,7 @@ def test_cov_type_aliases(panel):
         result = DIDRegress.from_formula(
             "y x1", "treated", panel, group="unit", time="period"
         ).fit(cov_type=alias)
-        assert result.cov_type == "cluster"
+        assert result.cov_type == "CLUSTER"
 
 
 def test_an_unknown_cov_type_is_rejected(panel):

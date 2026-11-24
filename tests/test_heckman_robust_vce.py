@@ -288,9 +288,9 @@ def test_e_vce_and_e_vcetype_match_stata(model, frame) -> None:
 def test_cov_type_records_which_estimator_ran(model, frame) -> None:
     """R3.7.2: the stored label must name the estimator actually computed."""
 
-    assert _fit(model).cov_type == "nonrobust"
+    assert _fit(model).cov_type == "NONROBUST"
     assert _fit(model, "robust").cov_type == "ML_ROBUST"
-    assert _fit(model, "cluster", {"groups": frame["g"]}).cov_type == "cluster"
+    assert _fit(model, "cluster", {"groups": frame["g"]}).cov_type == "CLUSTER"
 
 
 # ------------------------------------------------------- the twostep refusal is Stata's

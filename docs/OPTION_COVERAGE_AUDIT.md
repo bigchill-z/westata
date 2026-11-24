@@ -95,7 +95,7 @@
 | `dfabsorb` | `dfabsorb=` | ✅ | hdfe.py `_absorbed_collinear_dof` | `df_r` 265→269、`se` 0.0300555306→0.0298312325，与 Stata 逐位；见 §13.130 |
 | `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
 | `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅/⛔ | hdfe.py `_COV_ALIASES` | **`ols` 别名已补**（实测与默认位全等）；`robust`/`cluster`/`hc2` 与 Stata 逐位（`robust` 常数项差 3.3e-4）；**`hc3` 是本包多出的能力**（`areg` 拒绝）；见 §13.181 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | sthlp L49 | |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 给出替代方案**） | ❌ | hdfe.py `_UNSUPPORTED_COV_TYPES` | **Stata 确实支持**（`areg ..., vce(jackknife)` 给 se **.0524554** vs 解析式 .0567201），阻塞在 **PyFixest 后端不暴露重抽样**；已从通用的“Unknown cov_type”改为**说明原因 + 给出两条已验证的替代路径**；见 §13.250 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L54-63 | 纯显示 |
 | `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |
@@ -18568,3 +18568,79 @@ estat summarize, group      →   option group incorrectly specified
    **判据：帮助文件里 `only after ...` 的字样，就是归属标记。**
 3. **核实"未实现"的最快方式是先跑一次参照实现。** 本轮若直接照表实现 `group`，
    会做出一个 **Stata 自己都不接受**的选项。
+
+### 13.250 `areg ... vce(jackknife/bootstrap)`：**真缺口**，但不能靠"Unknown cov_type"敷衍
+
+审计表中 **15 行**把 `vce(bootstrap/jackknife)` 记为 `❌`，是最大的一类缺口。
+本轮逐一实测，先处理 `areg`/`reghdfe`（固定效应族）。
+
+#### 13.250.1 实测：Stata **确实支持**（所以是真缺口，不是 ⛔）
+
+StataNow 19.5，30 组平衡面板，`areg y x, absorb(g)`：
+
+| 形式 | `x` 的标准误 |
+|---|---|
+| 解析式 | .0567201 |
+| **`vce(jackknife)`** | **.0524554** |
+| **`vce(bootstrap, reps(200) seed(1))`** | **.0498311** |
+
+**两者都被 Stata 接受**，因此必须记为"我们没做"，不能像 §13.249 那样改记为 `⛔`。
+
+#### 13.250.2 阻塞原因在**后端**
+
+本包固定效应模型走 **PyFixest** 后端，它**既不暴露逐观测的 delete-one 重拟合，也不暴露重复抽样**。
+
+`regress`（无吸收）之所以能做，是因为它自己有 `Bootstrap`/`Jackknife` 重采样器
+（`estimators/resample.py`），**不经过 PyFixest**。
+
+#### 13.250.3 修正前的问题：错误信息**两处都错**
+
+```
+Unknown cov_type 'jackknife' for Areg; supported cov_type values are: ...
+```
+
+1. **把一个真实存在的 Stata 选项称为"Unknown"**
+2. **没有给出任何替代方案**
+
+#### 13.250.4 修正：写进 `_UNSUPPORTED_COV_TYPES`
+
+```python
+"JACKKNIFE": "vce(jackknife) needs a delete-one refit per observation, which the
+              PyFixest backend ... does not expose; use cov_type='cluster' on the
+              absorbed variable ..., or vce(jackknife) on `regress` without absorption",
+"BOOTSTRAP": "... repeated refits ... same alternatives",
+```
+
+修正后的信息：
+
+```
+cov_type 'jackknife' is not supported by Areg: vce(jackknife) needs a delete-one refit
+per observation, which the PyFixest backend used for fixed-effect models does not expose;
+use cov_type='cluster' on the absorbed variable for the same inference in the large-sample
+limit, or vce(jackknife) on `regress` without absorption
+```
+
+**两条替代方案都经过测试验证确实可运行**——否则"建议"没有价值。
+
+#### 13.250.5 测试
+
+`tests/test_areg_resample_refusal.py`（**10 项**）：
+两种 `cov_type` **被拒绝而非静默忽略**、
+**信息说明缺什么**（含后端名，且**不再出现 "Unknown cov_type"**）、
+**信息给出替代方案**（`cluster` 与 `regress`）、
+**`regress` 的 jackknife 替代真的能跑**、
+**`areg` 的分组 cluster 替代真的能跑**、
+**其余 `cov_type` 不受影响**、
+**解析式标准误与 Stata 一致**（fixture 守卫）。
+
+回归：`hdfe`/`areg`/`regress` 系 → **312 passed**；`check_naming.py` → 0 finding。
+
+#### 13.250.6 三条教训
+
+1. **"参照实现支持 + 我们没做" ⇒ `❌`；"参照实现也不支持" ⇒ `⛔`。**
+   本轮 `areg` 属前者（Stata 给 `.0524554`），`estat summarize group`（§13.249）属后者。
+   **判据：先跑一次参照实现，再决定记哪个记号。**
+2. **`Unknown` 是最无用的错误类别。** 它把"已知但不支持"和"拼写错误"混为一谈。
+   **判据：凡是有明确原因的拒绝，都要单独列出原因，而不是落进通用分支。**
+3. **给出的替代方案必须自己跑过。** 我在测试里**实际执行**了 `regress` 的 jackknife 与
+   `areg` 的分组 cluster——**否则建议可能指向另一条同样走不通的路。**

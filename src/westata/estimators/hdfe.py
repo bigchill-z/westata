@@ -123,6 +123,15 @@ _UNSUPPORTED_COV_TYPES = {
     "not implement it for FEOLS yet",
     "TWOWAY": "westata uses cov_type='cluster' with two cluster variables for "
     "multi-way clustering",
+    # MEASURED on StataNow 19.5: `areg y x, absorb(g) vce(jackknife)` reports se .0524554 against the analytic
+    # .0567201, so the reference does support it -- this is a gap on our side, not an option Stata refuses. It is
+    # named here rather than left to the generic "Unknown cov_type" message so a caller learns WHY and what to use.
+    "JACKKNIFE": "vce(jackknife) needs a delete-one refit per observation, which the PyFixest backend used for "
+    "fixed-effect models does not expose; use cov_type='cluster' on the absorbed variable for the same "
+    "inference in the large-sample limit, or vce(jackknife) on `regress` without absorption",
+    "BOOTSTRAP": "vce(bootstrap) needs repeated refits, which the PyFixest backend used for fixed-effect models "
+    "does not expose; use cov_type='cluster' on the absorbed variable, or vce(bootstrap) on `regress` "
+    "without absorption",
 }
 
 # PyFixest accepts weights as a *column name*, so westata materialises them as

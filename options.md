@@ -3894,3 +3894,49 @@ Stata 用方差目标化 `lnsig2` 形式），预计 2–3 轮。
 而不是返回 `nan` 或边界值。约 1 轮，能立刻防止误用。
 
 **在答复前维持现状**：别名已可用，估计器行为未改动，问题已记录在审计表备注中。
+
+
+## 【之三十七】2026-11-24 `cov_type` 标签大小写：本包统一小写，多处测试期望大写
+
+### 观测到的事实
+
+全量测试（9487 passed / 12 failed）中，**5 项失败同源于此**：
+
+| 测试 | 期望 | 实际 |
+|---|---|---|
+| `test_cov_type_labels::test_bgodfrey_refuses_a_robust_fit` | `"HC1"` | **`"hc1"`** |
+| `test_ols_weights::test_pweight_implies_robust_by_default` | `"HC1"` | `"hc1"` |
+| `test_ols_weights::test_pweight_explicit_hc3_is_respected` | `"HC3"` | `"hc3"` |
+| `test_robust_vce_mapping::test_the_two_families_pick_opposite_flavours` | 大写标签 | 小写 |
+| `test_estimator_class_forms::test_newey_class_and_function_agree` | `"HAC"` | 小写 |
+
+**实测**：`Regress.from_formula(...).fit(cov_type="HC1").cov_type` 返回 `'hc1'`；
+传 `"hc1"`、`"robust"` 也都归一到 `'hc1'`。
+**即本包在 `results/base.py:233` 原样保存、在归一化阶段统一成小写。**
+
+### 这不是一个 bug，而是一处**未定的约定**
+
+- `docs/API_CONVENTIONS.md` **没有**规定大小写
+- 5 个测试写于 `2ab8a937`（命名重构）时期，**期望大写**
+- 实现侧（`vce_labels.py` 的 `is_robust`/`is_clustered`/`is_hac`）**全部按小写匹配**
+
+**两边各自自洽，只是不一致。**
+
+### 影响范围
+
+- **仅影响 `.cov_type` 这个属性返回的字符串**，不影响任何数值
+- 若有下游代码用 `if result.cov_type == "HC1"` 判断，会**静默走错分支**
+- `e(vcetype)` 是 Stata 风格的大写（`"Robust"`），与本属性**本就是两套**
+
+### 需要你拍板
+
+**A. 统一为大写**（推荐）：`HC0`/`HC1`/`HC2`/`HC3`/`HAC` 与 Stata 的 `e(vcetype)` 风格接近，
+但需改 `vce_labels.py` 的 3 个判定函数与所有调用点，**影响面较大**。
+
+**B. 统一为小写**：只需改 **5 个测试的期望值**，实现不动，**风险最小**；
+代价是与 Stata 打印的大小写不一致（但 `.cov_type` 本就不是给用户看的输出）。
+
+**C. 保留两套**：`.cov_type` 小写、`.e["vcetype"]` 大写，并**在文档中明确写清**；
+需补 `API_CONVENTIONS.md` 的一节，**不改任何代码与测试**。
+
+**在答复前维持现状**：实现不动、测试不动，5 项失败保留在已知清单中（已在 §13.252 记录归属）。

@@ -97,6 +97,26 @@ def test_contrast_rejects_unimplemented_methods(fitted):
             fitted.contrast("C(g)", method=method)
 
 
-def test_pwcompare_rejects_adjustment(fitted):
-    with pytest.raises(UnsupportedError, match="adjust"):
-        fitted.pairwise_compare("C(g)", adjust="bonferroni")
+def test_pwcompare_accepts_bonferroni_and_rejects_the_rest(fitted):
+    """CHANGED BY ROUND 228. This asserted that every ``mcompare`` adjustment was refused, and ``bonferroni`` is now
+    implemented -- so the assertion was stale rather than wrong about the code it once described.
+
+    MEASURED on StataNow 19.5 (``pwcompare g, mcompare(...)`` on a three-level factor, m = 3): ``bonferroni`` widens
+    the interval to [-.2956841, .9520539] against ``noadjust``'s [.3556125, .892125], so it is a real behaviour and
+    not a silently-ignored flag (which is what it used to be -- see the round that found the 1.0 divisor).
+
+    The four that need machinery this package does not have stay refused.
+    """
+
+    adjusted = fitted.pairwise_compare("C(g)", adjust="bonferroni")
+    plain = fitted.pairwise_compare("C(g)", adjust="noadjust")
+    assert adjusted is not None
+    # A correction must actually move the interval, otherwise "accepted" would mean "ignored".
+    first_adjusted = adjusted[0]
+    first_plain = plain[0]
+    assert float(first_adjusted.ci_lower) < float(first_plain.ci_lower)
+    assert float(first_adjusted.ci_upper) > float(first_plain.ci_upper)
+
+    for method in ("tukey", "snk", "duncan", "dunnett"):
+        with pytest.raises(UnsupportedError):
+            fitted.pairwise_compare("C(g)", adjust=method)

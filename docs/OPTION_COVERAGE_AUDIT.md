@@ -18783,3 +18783,62 @@ with pytest.raises(UnsupportedError, match="adjust"):   →   DID NOT RAISE
 3. **实现某个选项后，断言"该选项被拒绝"的测试必须同步更新。**
    `test_pwcompare_rejects_adjustment` 就是这类遗留——**它失败是正确的信号**，
    但若测试恰好写成宽松匹配，就会**静默通过并留下过期契约**。
+
+### 13.253 修正 §13.252 留下的过期 conformance 断言
+
+§13.252 查明全量测试 12 项失败中，**有 1 项是我的改动导致的**，且**失败得对**：
+`conformance/test_stata_p5.py::test_pwcompare_rejects_adjustment` 断言 **`pwcompare` 拒绝所有 `mcompare` 校正**，
+而 §13.245 已实现 `bonferroni`。本轮更新它。
+
+#### 13.253.1 修改前后
+
+```python
+# 修改前：断言一律拒绝
+with pytest.raises(UnsupportedError, match="adjust"):
+    fitted.pairwise_compare("C(g)", adjust="bonferroni")
+
+# 修改后：接受 bonferroni（且必须真的改变区间），仍拒绝其余四种
+adjusted = fitted.pairwise_compare("C(g)", adjust="bonferroni")
+plain    = fitted.pairwise_compare("C(g)", adjust="noadjust")
+assert float(adjusted[0].ci_lower) < float(plain[0].ci_lower)
+assert float(adjusted[0].ci_upper) > float(plain[0].ci_upper)
+for method in ("tukey", "snk", "duncan", "dunnett"):
+    with pytest.raises(UnsupportedError):
+        fitted.pairwise_compare("C(g)", adjust=method)
+```
+
+#### 13.253.2 关键：不只断言"它不报错"
+
+新断言**要求校正真的改变区间**：
+
+```
+adjusted.ci_lower < plain.ci_lower  and  adjusted.ci_upper > plain.ci_upper
+```
+
+**否则"接受 bonferroni"可能退化成"接受但静默无效"**——
+这正是 §13.245 修掉的那个缺陷（临界值分母恒为 `1.0`）。
+**一条只断言"不抛异常"的测试，会放过它复发。**
+
+#### 13.253.3 结果
+
+`conformance/test_stata_p5.py` → **6 passed**；
+`pwcompare`/`contrast` 系 → **92 passed**。
+
+#### 13.253.4 `cov_type` 大小写：**记为待决策，不擅自统一**
+
+全量测试 12 项失败中，**5 项同源**：`.cov_type` 返回小写（`hc1`），5 个测试期望大写（`HC1`）。
+两边**各自自洽**（`vce_labels.py` 的三个判定函数全按小写匹配），只是不一致。
+
+**已作为【之三十七】写入 `options.md`**，给出三个方案（统一大写/统一小写/保留两套并写入文档），
+**在用户答复前维持现状**——因为这属于**约定选择**，不是缺陷修复。
+
+#### 13.253.5 三条教训
+
+1. **"某某选项被拒绝"的测试，在实现该选项后必须更新，而且更新要更严。**
+   旧断言只要求"抛异常"，新断言要求"**真的改变数值**"——
+   **否则同一个缺陷（接受但无效）会以"测试已更新"的姿态复发。**
+2. **约定不一致不要自行裁决。** `cov_type` 大小写两边都自洽，
+   **改哪边都有一方需要动**；这属于需要用户决定的事项，应进 `options.md` 而非直接改。
+3. **全量测试的价值在"发现归属"，不只在"发现失败"。**
+   §13.252 用 `git stash` 把 12 项拆成 10 既有 + 2 本轮，
+   **本轮才只需要处理真正属于自己的那 1 项**。

@@ -83,20 +83,15 @@ def test_atmeans_differs_from_the_plain_average() -> None:
     assert plain != pytest.approx(atmeans, rel=1e-4)
 
 
-def test_asbalanced_with_dydx_is_refused() -> None:
-    """Stata reports .1276616 here and eight candidate constructions were excluded by measurement, so
-    the combination refuses rather than publishing a number that is visibly off."""
+def test_asbalanced_with_dydx_now_matches_stata() -> None:
+    """This was REFUSED for several rounds. The construction turned out to be factor-balancing only:
 
-    with pytest.raises(Exception, match="asbalanced"):
-        _margins(asbalanced=True)
+    each row keeps its own x and gets the balanced factor value, which gives .1276616 against Stata's
+    .1276616. The balanced DESIGN (x pinned at its mean) gives .1308516 and matches neither -- that
+    was the object the earlier rounds kept building.
+    """
 
-
-def test_the_refusal_names_the_measured_values() -> None:
-    with pytest.raises(Exception) as captured:
-        _margins(asbalanced=True)
-    message = str(captured.value)
-    assert "0.07869194" in message
-    assert "0.08070425" in message
+    assert float(_margins(asbalanced=True).estimate) == pytest.approx(0.1276616, abs=5e-8)
 
 
 def test_asbalanced_still_works_for_predictive_margins() -> None:

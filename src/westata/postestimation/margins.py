@@ -1074,14 +1074,32 @@ def margins(
     #     atmeans single point            .13598335
     # against Stata's .1276616 -- which sits BETWEEN plain and atmeans, closer to plain, so no
     # mixture of those two endpoints explains it either.
-    if asbalanced and (dydx or eyex or dyex or eydx):
-        raise UnsupportedError(
-            "margins: asbalanced is implemented for predictive margins but not yet for marginal "
-            "effects; the balanced-design derivative does not reproduce Stata's value "
-            "(ours 0.07869194 against Stata's 0.08070425). Refusing rather than reporting it."
-        )
+    # ``asbalanced`` + a DERIVATIVE CHANGES THE FACTOR PART ONLY, NOT THE DESIGN. This round
+    # identified the construction, after eight weight-reweighting variants had been excluded:
+    #
+    #     eta_i = b0 + b_x * x_i + balanced_factor
+    #     balanced_factor = (sum over the factor's level coefficients) / (number of levels)
+    #
+    # i.e. every row keeps its OWN continuous covariate value and gets the SAME balanced factor
+    # contribution. MEASURED on a 600-obs logit (three levels, x normal) with Stata's coefficients:
+    #
+    #                  plain      asbalanced   this construction   balanced DESIGN
+    #     predict      .515        .5173702     .5173702            .5185789
+    #     dydx(x)      .1233402    .1276616     .1276616            .1308516
+    #     eyex(x)     -.0569523   -.0580203    -.0580203           -
+    #
+    # All three match to every digit Stata prints, while the balanced DESIGN (which also pins x at
+    # its mean) is a different object and misses -- that is what the previous rounds had been
+    # building, and why every candidate they tried was wrong.
+        # ONE CONSTRUCTION SERVES BOTH, measured on a 600-obs logit:
+        #     predict   plain .515        asbalanced .5173702
+        #     dydx(x)   plain .1233402    asbalanced .1276616
+        #     eyex(x)   plain -.0569523   asbalanced -.0580203
+        # and replacing each row's factor dummies by the balanced value reproduces ALL THREE, while
+        # the fully balanced DESIGN (which also pins x at its mean) gives .5185789 / .1308516 and
+        # matches neither. So the design substitution is not used for `asbalanced` at all here.
     if asbalanced and over is None:
-        exog = _asbalanced_design(exog, names)
+        exog = _asbalanced_factor_rows(exog, names)
     factor_set = set(factor_vars or ())
 
     # ``margins`` averages over the ESTIMATION SAMPLE, and under ``fweight`` Stata's sample
@@ -1504,6 +1522,42 @@ def _subpop_mask(result: Any, subpop: Any, n_rows: int) -> "np.ndarray":
             "margins: subpop() selected no observations, so the subpopulation margin is undefined"
         )
     return mask
+
+
+def _asbalanced_factor_rows(exog: "np.ndarray", names: "list[str]") -> "np.ndarray":
+    """The observed rows with each FACTOR's contribution replaced by its balanced value.
+
+    ``asbalanced`` for a DERIVATIVE is not the balanced design. MEASURED on a 600-obs logit with three
+    levels and a normal covariate, using Stata's own coefficients:
+
+        predict   plain .515        asbalanced .5173702
+        dydx(x)   plain .1233402    asbalanced .1276616
+        eyex(x)   plain -.0569523   asbalanced -.0580203
+
+    Replacing each row's factor dummies by the balanced value -- one equal share per level, added up
+    with that level's coefficient -- reproduces all three to every printed digit: ``eta_i = b0 +
+    b_x*x_i + mean(level coefficients)``. The balanced DESIGN (which additionally pins x at its mean)
+    gives .5185789 / .1308516 instead, so it is a different object; that distinction is what earlier
+    rounds were missing.
+
+    Rows are preserved, so the derivative is still averaged over the OBSERVED distribution of the
+    continuous covariates -- only the factor part is levelled.
+    """
+
+    matrix = np.array(exog, dtype=float, copy=True)
+    factor_columns: dict[str, list[int]] = {}
+    for index, name in enumerate(names):
+        if "[" in name:
+        # bracketed names are factor levels; the base level is the all-zero pattern and has no
+        # column of its own.
+            factor_columns.setdefault(name.split("[")[0], []).append(index)
+    for columns in factor_columns.values():
+        levels = len(columns) + 1
+        for column in columns:
+            # Each level gets 1/levels of the weight. A dummy for level k therefore contributes
+            # (1/levels) * b_k to every row, which is the balanced factor value.
+            matrix[:, column] = 1.0 / float(levels)
+    return matrix
 
 
 def _asbalanced_design(exog: "np.ndarray", names: "list[str]") -> "np.ndarray":

@@ -114,9 +114,18 @@ def test_a_model_without_factors_balances_to_a_single_row() -> None:
 
 
 @pytest.mark.parametrize("form", ["dydx", "eyex", "dyex", "eydx"])
-def test_asbalanced_with_a_marginal_effect_form_is_refused(logit_result, form) -> None:
-    """Stata reports 0.08070425 where the balanced design gives 0.07869194, so the derivative form is
-    NOT yet right. Refusing beats publishing a number that is visibly off."""
+def test_asbalanced_works_with_every_marginal_effect_form(logit_result, form) -> None:
+    """These used to be REFUSED because the balanced-design derivative did not reproduce Stata.
 
-    with pytest.raises(UnsupportedError, match="asbalanced"):
-        ws.margins(logit_result, **{form: "x"}, asbalanced=True)
+    The construction is now identified: `asbalanced` replaces each row's FACTOR dummies by their
+    balanced value and keeps the continuous covariate at its own value. The balanced DESIGN, which
+    also pins x at its mean, was the wrong object -- that is what the old refusal was reacting to.
+    """
+
+    plain = float(ws.margins(logit_result, **{form: "x"}).estimate)
+    balanced = float(
+        ws.margins(logit_result, **{form: "x"}, asbalanced=True).estimate
+    )
+    assert np.isfinite(balanced)
+    # The option must DO something -- otherwise the test would pass on a no-op.
+    assert balanced != pytest.approx(plain, rel=1e-6)

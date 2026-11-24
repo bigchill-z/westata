@@ -537,13 +537,28 @@ class PanelAbond:
             #     one-step robust   se = .1152431   (matches exactly)
             #     two-step (default) se = .0342690  (now matches: see the branch above)
             #     two-step robust    se = .1198581  (this package gives .0375868)
-            # The two-step robust case is the one still short. `_xtabond9.ado:900` builds it as
-            # `V_1r = M1' W A A2 A W'' M1`, which this round could NOT reproduce: assembling it
-            # with the two-step bread gives .0045516, with the one-step bread .0661039, with
-            # `a2 a1 a2` .0322035, and the package reports .0375868 against Stata's .1198581.
-            # The ONE-STEP robust case, by contrast, is exact (.1152431) -- so `cross`, `a1`,
-            # `meat` and the bread convention are all right, and only the V_1r assembly differs.
-            # options.md 之三十八 carries every number.
+            # THE TWO-STEP ROBUST CASE IS STILL SHORT, and this round narrowed where it is not.
+            #
+            # The `_xtabond9` branch quoted above is DEAD CODE: `xtabond.ado:11-34` dispatches to
+            # `xtdpd` on Stata 10+, and only calls `_xtabond9` below that. `xtdpd.ado` builds its VCE
+            # inside compiled Mata (`:739` drops `_DPD_LEQinfo`, `:740` posts a matrix made there);
+            # `_xta2` and `_xtwhw` are builtin C commands -- they appear in no `.ado`, `.mata`, `.mlib`
+            # or `.class` file on the installation, so there is no source to transcribe.
+            #
+            # HYPOTHESIS TESTED AND REJECTED THIS ROUND: that the two-step robust variance might be
+            # the ONE-STEP DEFAULT variance rescaled. On the reference fixture `two_rob / one_def`
+            # is 1.00137, which looks like 1 -- but across seeds it is not stable:
+            #     seed      two_rob/one_rob   two_rob/one_def
+            #     4401          1.0400            1.0014
+            #     7             1.0805            1.0454
+            #     12345         1.4138            1.4769
+            # so it is coincidence at one seed, not structure. Excluded, recorded, and the search
+            # space is smaller for it.
+            #
+            # WHAT REMAINS SOUND: the ONE-STEP robust VCE is exact (.1152431), so `cross`, `a1`, the
+            # cluster meat and the bread convention are all correct -- the defect is confined to how
+            # the two-step robust matrix is assembled, whose inputs are compiled.
+            # options.md 之三十八 carries every measurement.
 
         names = self._lag_names + self._exog_names
         if len(names) != beta.size:

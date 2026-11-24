@@ -4883,8 +4883,32 @@ class GARCH:
         if _dist_key == "gaussian":
             _dist_key = "normal"
         if _dist_key not in ("normal", "t"):
+            # ``ged`` IS REFUSED, AND THIS ROUND ESTABLISHED WHAT IS AND IS NOT THE OBSTACLE.
+            # MEASURED on StataNow 19.5 (500 obs, `arch y, arch(1) garch(1) distribution(ged)`):
+            #     e(ll)     = -89.036860951640     (normal on the same series: -120.434104730741)
+            #     e(shape)  = 5.0897492
+            #     /lnshape  = 1.627229             and exp(1.627229) = 5.08975,
+            # so `e(shape) = exp(/lnshape)` -- that much is settled.
+            #
+            # The GED DENSITY is settled too, and checked: with nu = 2 the form used here
+            #     log(nu) - log(2) - lgamma(1/nu) - log(lambda) - |z/lambda|^nu,
+            #     lambda = sqrt(Gamma(1/nu)/Gamma(3/nu))
+            # reduces to the standard normal log pdf exactly (-0.91893853 at z=0), so the algebra
+            # is right.
+            #
+            # WHAT IS NOT SETTLED is the map from `shape` to that density's parameter. Reading
+            # shape as nu gives -693.98 on this package's sigma_t, and the measured GED likelihood
+            # is 31.4 ABOVE the normal one, i.e. the fitted distribution is LIGHTER-tailed than a
+            # normal -- while nu = 5.09 is heavier. A per-observation analysis of the two densities
+            # tops out at +0.0398 at nu = 3 whereas the measurement needs +0.0628, so no single nu
+            # explains it: the scale lambda must also enter Stata's sigma_t differently.
+            #
+            # Rather than ship a density under the wrong parameterisation, `ged` is refused. The
+            # normal and t paths are exact (t to 7e-8) and all three vce choices match.
             raise ValueError(
-                f"arch: dist must be 'normal' (alias 'gaussian') or 't', got {dist!r}"
+                f"arch: dist must be 'normal' (alias 'gaussian') or 't', got {dist!r}."
+                " Stata also offers 'ged'; it is not available here because the map from its"
+                " e(shape) to the density parameter is not pinned down -- see the comment above."
             )
         dist = _dist_key
         self._p, self._q, self._o = p, q, o

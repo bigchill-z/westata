@@ -4059,7 +4059,7 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ✅ **已完成**：正解不是杠杆来源而是**归一化**——`h = (xd²/xd'xd)/(T−1)`，hc2 得 `.0780607371` 对 Stata `.078060408`；见 #13 |
 | #7 ivregress absorb() | 【之二十】 | **A** | 自己做 within 变换后再委托后端 | ⏳ 待执行 |
 | #8 xtnbreg re/pa | 【之二十六】 | **A** | 继续用 e(V) 反推方差结构 | ⏳ 待执行 |
-| #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ⚠️ **已查明根因与前驱条件，未闭合**：①`xtpcse.ado:772-794` 的权重**不对称**（分子用面板 i 的 `wtvar`、分母用面板 j 的 `sum(wtvar)`，且写入 `[i,j]` 与 `[j,i]`）；②**`xtpcse.ado:159-170` 要求默认 correlation 下 `wtvar` 在**每个时间段内恒定**，否则 **r(459)**——此前所有 fixture 用逐观测权重，**是在检验一条 Stata 自己会拒绝的路径**。改用**期恒定权重**重测：`rss`/`e(N)`/`e(df_r)`/`e(rmse)` **全部逐位复现**，`aweight` **仍精确**；`iweight` 残差为 `.05559546/.05047482/.01947673` 对 `.05773171/.05082955/.02088127`（0.7%–6.7% 不等） |
+| #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ✅ **已完成**：两处错误叠加——①**fixture 无效**（`xtpcse.ado:159-170` 要求默认 correlation 下权重**期恒定**，否则 r(459)，此前全部用逐观测权重）；②**解码错**（`:747` 反向 `tsset timevar ivar`，故 `L.delta.e` 跨**面板**而非跨期）。Sigma 应为**加权平均** `Σ_t w_t e_it e_jt / Σ_t w_t`。修正后 **iweight 与 aweight 均与 Stata 逐位一致** |
 | #10 margins asbalanced | 【之二十八】 | **A** | 反推 dydx + asbalanced | ⏳ 待执行 |
 | #11 xtpoisson re predict stdp | 【之二十九】 | **A** | 修 xtpoisson, re 的 e(V) | ⏳ 待执行 |
 | #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ⏳ 待执行 |

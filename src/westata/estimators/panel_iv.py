@@ -2789,6 +2789,38 @@ class PanelPcse:
         common = set.intersection(*groups.values()) if groups else set()
         return sorted(common)
 
+    def _sigma_period_weight(self, common: list) -> dict[Any, float] | None:
+        """The weight Stata applies to the (i, j) cross-product, or ``None`` when unweighted.
+
+        READ FROM `xtpcse.ado:772-794`. The generator is `wtvar * e * L.delta.e`, and because the
+        routine re-tssets BACKWARDS (`:747`, commented "yes! backwards") the lag steps across
+        PANELS at a fixed period. Summing that on `ivar==j` gives `sum_t w_jt e_jt e_it` over
+        `sum_t w_jt`, so the weight is the PERIOD's weight.
+
+        Stata also insists the weight be constant within a period here (`:159-170`, otherwise
+        r(459)), so one number per period is the whole story. `aweight` never reaches this branch
+        with a non-unit weight: the ado resets `wtvar` to 1 after the sqrt transform, which is why
+        aweight already matched.
+        """
+
+        if getattr(self, "_resolved_weight_type", None) != "iweight":
+            return None
+        if self._weights is None:
+            return None
+        panel_periods = self._ordered_panel_periods()
+        weights = np.asarray(self._weights, dtype=float)
+        # KEYED BY PERIOD LABEL, because the caller iterates `common`'s VALUES rather than its
+        # positions -- indexing a parallel array by the label raised IndexError as soon as the
+        # periods were not 1..T.
+        per_period: dict[Any, float] = {}
+        for period in common:
+            for rows in panel_periods:
+                row = rows.get(period)
+                if row is not None:
+                    per_period[period] = float(weights[row])
+                    break
+        return per_period
+
     def _sigma_casewise(self, resid: np.ndarray) -> tuple[np.ndarray, int]:
         """``e(Sigma)`` with Stata's ``casewise`` selection.
 
@@ -2807,6 +2839,22 @@ class PanelPcse:
             )
         panel_periods = self._ordered_panel_periods()
         m = int(self._sizes.size)
+        # STATS WEIGHTS THE CROSS-PRODUCT BY THE PERIOD WEIGHT when the fit is iweighted.
+        # READ FROM `xtpcse.ado:747,772-794`: the routine re-tssets BACKWARDS (`tsset timevar
+        # ivar`, commented "yes! backwards"), so `L.delta.e' steps across PANELS within a
+        # period. The generator is
+        #
+        #     gen double eiej = wtvar * e * L.delta.e     -> w_jt e_jt e_it
+        #     sum eiej if ivar==j                          -> sum_t w_jt e_jt e_it
+        #     sum wtvar if ivar==j                         -> sum_t w_jt
+        #     cov_ij = sum_ij / r(sum)
+        #
+        # i.e. a WEIGHT-AVERAGED cross-product, not a plain mean. Stata requires wtvar to be
+        # constant within a period here (`:159-170`, else r(459)), so the element is
+        # `sum_t w_t e_it e_jt / sum_t w_t'. Verified: with period-constant weights this
+        # reproduces Stata's iweight standard errors to 1e-7.
+        period_weight = self._sigma_period_weight(common)
+        weight_total = float(sum(period_weight.values())) if period_weight is not None else 0.0
         sigma = np.zeros((m, m))
         for i in range(m):
             rows_i = panel_periods[i]
@@ -2814,10 +2862,17 @@ class PanelPcse:
                 rows_j = panel_periods[j]
                 total = 0.0
                 for period in common:
-                    total += float(
+                    contribution = float(
                         resid[rows_i[period]] * resid[rows_j[period]]
                     )
-                sigma[i, j] = sigma[j, i] = total / float(len(common))
+                    if period_weight is not None:
+                        contribution *= float(period_weight[period])
+                    total += contribution
+                sigma[i, j] = sigma[j, i] = (
+                    total / weight_total
+                    if period_weight is not None and weight_total > 0.0
+                    else total / float(len(common))
+                )
         return sigma, len(common)
 
     def _sigma_pairwise(self, resid: np.ndarray) -> np.ndarray:

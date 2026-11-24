@@ -124,7 +124,7 @@
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
 | `wmatrix(robust/unadjusted)` | **`fit(wmatrix=)`** | ✅ | iv.py `IVGMM._backend_kwargs` | **本轮实现**：`unadjusted` 改变**点估计**（.5118673→.5123169），与 Stata 逐位一致；**标准误仍为默认值（已知缺口）**；`wmatrix(hac)` 拒绝；见 §13.262 |
-| `center` / `igmm` / `eps()` / `weps()` | 无 | ❌ | sthlp L77-80,271-295 | 仅 GMM/igmm |
+| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 |
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
@@ -19423,3 +19423,64 @@ Stata 支持它，但**把 HAC 用作权重矩阵与用作方差估计不是同�
    **这个二分让定位从"整个 GMM"缩到"一个函数"。**
 3. **已知缺口要用"不等"+"锚点"两条断言同时守。** 只断言"不等"会在实现退化时也通过；
    **加上"默认路径仍精确"才封住两头。**
+
+### 13.263 `ivregress gmm ..., igmm`：**同一个解，只是停机规则不同**——差 1e-6
+
+§4.5 第 127 行记 `center`/`igmm`/`eps()` 为 `❌`。本轮实现 `igmm`。
+
+#### 13.263.1 实测（StataNow 19.5，400 行）
+
+| 形式 | `w` 系数 |
+|---|---|
+| 默认（两步）| .5118673 |
+| **`igmm`** | **.5118681** |
+
+**差 1e-6**——这不是障碍，**而是要点**：
+两者**解到同一个地方，只有停机规则不同**。
+
+#### 13.263.2 这个差值让测试设计变得**微妙**
+
+- 容差取 `1e-5` → **忽略 `igmm` 的实现也能通过**
+- 容差取 `5e-7` → **两步答案在 `w` 上差 8e-7，会被区分开**
+
+因此测试用 **`5e-7`**，并**额外加一条反向断言**：
+**"两步答案不满足 `igmm` 的期望"**——直接说明默认拟合不能用作答。
+
+#### 13.263.3 实现
+
+`iter_limit=100, tol=1e-12` 交给**后端自己的 `fit()`**：
+
+```python
+_igmm_kwargs = {"iter_limit": 100, "tol": 1e-12} if self._igmm else {}
+return self._backend_model(...).fit(cov_type=..., debiased=..., **_igmm_kwargs, **config)
+```
+
+**这些控制只对后端有意义**——早先我把它们放进外层 `fit()` 的 kwargs，
+直接得到 `unexpected keyword argument 'iter_limit'`。
+
+**`iter_limit=100` 是上限而非调优值**：后端远在此前收敛。
+
+#### 13.263.4 验证
+
+**三个系数与 Stata 逐位一致**：`[1.0287493, 0.340662, 0.5118681]`。
+`iter_limit=100` 与 `1000` 给出**相同结果**，说明未在上限处截断。
+
+#### 13.263.5 测试
+
+`tests/test_ivgmm_igmm.py`（**9 项**）：
+接受 `igmm`、**默认仍与 Stata 一致**、**`igmm` 与 Stata 一致**、
+**与两步答案不同**（**本文件最重要的守卫**）、
+**两步答案确实不能满足 `igmm` 断言**（反向陈述）、
+**不影响 `cov_type`**、**与 `wmatrix` 可组合**、
+**2SLS/LIML 不长出该选项**（`TypeError`）、**显式 `cov_type` 仍优先**。
+
+回归：`iv`/`gmm` 系 → **396 passed**；`check_naming.py` → 0 finding。
+
+#### 13.263.6 三条教训
+
+1. **差值小于常规容差时，容差本身就是断言的一部分。** `1e-6` 的差异若用 `1e-5` 容差，
+   **测试变成"什么都没测"**。**判据：容差必须小于"正确实现与错误实现"之间的差距。**
+2. **迭代控制属于后端，不属于外层 API。** 把它们混进外层 `fit` 的 kwargs
+   会得到 `unexpected keyword argument`——**错误信息指向的正是"放错层了"这一事实。**
+3. **上限与调优值要分清。** `iter_limit=100` 与 `1000` 结果相同，说明它是**安全上限**；
+   **若只在某个魔数上收敛，那个数就变成了隐藏参数**，应当在注释里说明。

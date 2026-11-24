@@ -1119,8 +1119,13 @@ class IV2SLS:
                 )
             config["kernel"] = "bartlett"
             config["bandwidth"] = bandwidth
+        # ``igmm`` sets the backend's own iteration controls; they mean nothing anywhere else, and passing
+        # them through the outer fit raised "unexpected keyword argument" before this branch existed.
+        _igmm_kwargs = (
+            {"iter_limit": 100, "tol": 1e-12} if getattr(self, "_igmm", False) else {}
+        )
         return self._backend_model(canonical, clusters).fit(
-            cov_type=_LM_COV_TYPES[canonical], debiased=debiased, **config
+            cov_type=_LM_COV_TYPES[canonical], debiased=debiased, **_igmm_kwargs, **config
         )
 
     def _backend_vce(
@@ -1568,6 +1573,12 @@ class IVGMM(IV2SLS):
                 f"ivregress gmm: unknown wmatrix {_wmatrix!r}; Stata offers robust (default), unadjusted and hac"
             )
         self._wmatrix = _wmatrix
+        # ``igmm`` IS ITERATED GMM: instead of stopping after the second step, keep re-weighting until the
+        # estimates settle. MEASURED on StataNow 19.5 (`ivregress gmm y x (w = z1 z2)`, 400 rows): the default
+        # two-step gives w = .5118673 and `igmm` gives .5118681 -- a 1e-6 difference, which IS the point: both
+        # solve to the same place and only the stopping rule differs, so a transcription slip here would be
+        # invisible without a tolerance tighter than 1e-6.
+        self._igmm = bool(kwargs.pop("igmm", False))
         self._explicit_cov_type = cov_type is not None
         return super().fit(cov_type, cov_kwds, ssc, **kwargs)
 

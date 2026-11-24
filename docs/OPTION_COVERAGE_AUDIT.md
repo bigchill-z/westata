@@ -439,7 +439,8 @@
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:103-105,152,179,209 | |
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
-| `dfabsorb` / `nosigmau` / `nouitest` | 无 | ❌ | help:172-175 | |
+| `dfabsorb` | 无（**无需实现**） | ⛔ | | **实测：`xtreg, fe dfabsorb` 输出与默认完全相同**（`xtreg.sthlp:545`：只吸收面板变量时该选项**被忽略**）；`xtreg, re dfabsorb` 则报 **`option dfabsorb not allowed` r(198)**；见 §13.269 |
+| `nosigmau` / `nouitest` | 无 | ❌ | help:173-175 | 纯显示类，仅影响报告行 |
 | `sa`（RE/CRE） | 无参数 | ⚠️ | panel.py `_swamy_arora_sigma_u` | **本库默认已是 SA 公式**，而 Stata 默认是一致估计量（`xtreg.sthlp:353-357`）；非平衡面板 `sigma_u` 差 0.14%；见 §13.138 |
 | `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
 | `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |
@@ -19796,3 +19797,73 @@ raise UnsupportedError("...", " ...", " ...")   # str(exc) 渲染成元组
    已实现的被未实现的拖累成 `❌`。**已再次拆行——这是审计表粒度的系统性缺陷。**
 3. **方差参数的容差要单独给。** 均值逐位、方差 `1e-4`，
    **并在常量注释里写明"为什么不严格"**——否则后来者会以为是放松标准。
+
+### 13.269 `xtreg ..., dfabsorb`：**对 `xtreg` 而言是 no-op 或直接拒绝**，不是缺口
+
+§6.1 第 442 行把 `dfabsorb` / `nosigmau` / `nouitest` 记为 `❌`。核实后发现 **`dfabsorb` 与 `xtreg` 无关**。
+
+#### 13.269.1 实测（StataNow 19.5，40 组 × 10 期）
+
+**`fe` 下：与默认完全相同**
+
+```
+默认      F(1, 359) = 94.70     F test that all u_i=0: F(39, 359) = 9.15
+dfabsorb  F(1, 359) = 94.70     F test that all u_i=0: F(39, 359) = 9.15
+```
+
+**`re` 下：Stata 直接拒绝**
+
+```
+xtreg y x, re dfabsorb   →   option dfabsorb not allowed    r(198)
+```
+
+#### 13.269.2 帮助文件说明了原因
+
+`xtreg.sthlp:545`：**"only the panel variable is absorbed, and the `dfabsorb` option is ignored"**。
+
+**自由度本来就已经扣掉被吸收的组**：`359 = 400 − 40 − 1`。
+**没有剩余的东西可供该选项调整**，所以它被忽略而不是报错。
+
+#### 13.269.3 因此这不是我们的缺口
+
+| 记号 | 含义 |
+|---|---|
+| `❌` | 参照实现支持、我们没做 |
+| **`⛔`** | **参照实现自己也无效** |
+
+`dfabsorb` 在 `xtreg` 上**属于后者**：`fe` 下 no-op、`re` 下 r(198)。
+
+**已改为 `⛔`**，并把 `nosigmau`/`nouitest` **拆成独立一行**（它们是真实的纯显示缺口，仍为 `❌`）。
+
+#### 13.269.4 一个不依赖 Stata 的验证
+
+`359 = 400 − 40 − 1` 这个关系**可以直接算**：
+
+```python
+assert int(fitted.df_resid) == len(frame) - 40 - 1
+```
+
+**这条断言解释了"为什么这个选项无事可做"**，而不只是记录"Stata 说它被忽略"。
+
+同时保留 fixture 守卫：`F(1,359) = 94.70` 由本包的 `(b/se)²` 复现，
+**确保自由度对的原因是拟合对，而不是碰巧**。
+
+#### 13.269.5 测试
+
+`tests/test_xtreg_dfabsorb_scope.py`（**4 项**）：
+**`fe` 的残差自由度 = 400−40−1**（不依赖 Stata 的算术解释）、
+**`F` 统计量与 Stata 的 94.70 一致**（fixture 守卫）、
+**审计表该行为 `⛔` 且含 `r(198)` 与章节号**、
+**`nosigmau`/`nouitest` 仍为 `❌`**（防止降级被误扩大到别的行）。
+
+回归：`xtreg_dfabsorb_scope` → **4 passed**；`check_naming.py` → 0 finding。
+
+#### 13.269.6 三条教训
+
+1. **`⛔` 的判据是"参照实现自己无效"，不是"看起来难做"。**
+   本轮 `dfabsorb` 在 `fe` 下既无效果、在 `re` 下被拒绝——**两头都不构成缺口**。
+2. **一个 `❌` 行里混着不同性质的项，要拆开。** `dfabsorb`（⛔）与
+   `nosigmau`/`nouitest`（真 ❌）被写在一行，**整行只能取其一**。
+   **这是本会话第三次遇到"一行多个选项"导致的误判**（前两次：`frontier`、`xtprobit`）。
+3. **能用算术解释的，就不要只引用权威。** `359 = 400 − 40 − 1` 说明了原因；
+   **"帮助文件说它被忽略"只是证据，不是解释。**

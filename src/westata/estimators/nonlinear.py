@@ -2399,6 +2399,16 @@ class Frontier:
         # Skip the polish when the user's own iteration budget is what stopped the
         # optimiser: ``maxiter=1`` must mean one iteration, not "one BFGS
         # iteration plus 4000 Nelder-Mead ones".
+        # A BFGS THAT STOPPED ON THE GRADIENT TOLERANCE HAS ALREADY SUCCEEDED, even when
+        # `success` is False -- scipy sets that flag for a gtol termination. The Nelder-Mead
+        # polish below is GRADIENT-FREE, and on the frontier's very flat sigma_u ridge it walks
+        # away from a correct optimum. MEASURED on a cost-frontier sample (500 rows): BFGS
+        # reached [.948254, .478241, -2.223956, -.712176] -- Stata's e(b) to every digit -- with
+        # success=False; the polish moved off it and the information matrix came back indefinite,
+        # surfacing as 'negative variance'. Checking the gradient BEFORE polishing keeps a
+        # converged result instead of improving it into a saddle.
+        if not converged and best < 1e12:
+            converged = _gradient_infinity_norm(negative, theta) < _GRADIENT_TOLERANCE
         if not converged and int(result.status) != 1:
             if _constraint_matrix is None:
                 refined = optimize.minimize(

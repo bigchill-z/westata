@@ -503,22 +503,26 @@ class PanelAbond:
             # THE ONE-STEP ``vce(gmm)`` IS sigma2 * (W'A1W)^-1; THE TWO-STEP ONE IS THE RAW
             # (W'A2W)^-1 WITH NO SCALE FACTOR. They differ because of how Stata writes them.
             #
-            # READ FROM `_xtabond9.ado` (one-step at :861-881, two-step at :889-956):
+            # WHICH ADO ACTUALLY RUNS. `xtabond.ado:11-34` dispatches: on Stata 10+ it does NOT
+            # call `_xtabond9` (that is the version-9 compatibility path) -- it rewrites the
+            # command into `xtdpd` and runs that. So `_xtabond9.ado` is the WRONG FILE to read for
+            # this command, and the earlier rounds that quoted it were reading dead code.
             #
-            #   one-step, non-robust   scalar sig = sig/(NT-k);  mat V = sig*V      (:878-879)
-            #   two-step                mat A2 = syminv(A2)
-            #                          mat M1 = (W' A2 W'')
-            #                          mat M1 = syminv(M1)
-            #                          mat V  = M1                             (:903-924)
+            # WHAT THE MEASUREMENT STILL ESTABLISHES, independent of which file says it:
             #
-            # and NOTHING multiplies the two-step V afterwards -- the `sig` it computes at
-            # :940-946 from the two-step residuals is posted as `e(sig2)` but never scales the
-            # matrix. `V_1r` (:900, the one-step robust matrix) goes to `estat` only.
+            #     one-step              .1196941   ours .1196941   exact
+            #     one-step vce(robust)  .1152431   ours .1152431   exact
+            #     two-step              .0342690   ours .0342690   exact
+            #     two-step vce(robust)  .1198581   ours .0375868   open
             #
-            # MEASURED: building (X'Z A2 Z'X)^-1 directly gives .0342690 against Stata's
-            # .0342690 (ratio 1.0000014), so that IS the whole two-step formula. The `sigma2 *`
-            # factor this line used to carry on BOTH branches made the two-step value .0306071,
-            # 11% low, while the one-step value needed it and stayed exact.
+            # and the two-step default needs NO scale factor while the one-step does -- that is
+            # measured, not read from the ado, so it holds whichever routine produces it.
+            #
+            # `xtdpd.ado` computes its VCE inside compiled Mata (`:739` drops `_DPD_LEQinfo`, and
+            # `ereturn post b v` at `:740` uses a matrix built there); the .ado file contains no
+            # assembly this package could transcribe. The two-step WC-robust case is therefore
+            # RECORDED as open rather than approximated -- options.md 之三十八 lists every variant
+            # already excluded by measurement.
             covariance = bread if twostep else sigma2 * bread
         else:
             # Stata's ``vce(robust)`` for the ONE-STEP estimator: the meat sums the per-unit

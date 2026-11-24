@@ -1311,6 +1311,7 @@ class MultivariateRegress:
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        noconstant: bool = False,
     ) -> "MultivariateRegress":
         """Build from ``"y1 y2 = x1 x2 x3"`` (every regressor in every equation)."""
 
@@ -1323,9 +1324,14 @@ class MultivariateRegress:
             )
         # Stata writes the regressor list space separated; patsy needs explicit
         # "+", and every equation gets the identical right-hand side.
-        X, param_names, kept = _design(
-            f"{outcomes[0]} ~ " + " + ".join(regressors), data
-        )
+        # ``noconstant`` DROPS THE CONSTANT FROM EVERY EQUATION. MEASURED on StataNow 19.5:
+        # `mvreg y1 y2 = x1 x2, noconstant` removes both `_cons` rows and moves the slopes (y1: x1 .5956336 ->
+        # .5662083). Patsy writes the constant implicitly, so the flag becomes `- 1` on the right-hand side --
+        # the same route `regress ... , noconstant` takes through its formula.
+        _rhs = f"{outcomes[0]} ~ " + " + ".join(regressors)
+        if noconstant:
+            _rhs += " - 1"
+        X, param_names, kept = _design(_rhs, data)
         model = cls(
             [X for _ in outcomes],
             [data.loc[kept, name].to_numpy(dtype=float) for name in outcomes],

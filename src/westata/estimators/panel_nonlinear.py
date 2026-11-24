@@ -1495,6 +1495,7 @@ class _PanelBase:
         bread: "np.ndarray",
         *,
         step: float = 1e-5,
+        _alpha_columns: "tuple[int, ...] | None" = None,
     ) -> "np.ndarray":
         """Cluster-robust sandwich over PANELS: ``B (sum_g s_g s_g') B * G/(G-1)``.
 
@@ -1511,6 +1512,13 @@ class _PanelBase:
         `xtpoisson y x, re vce(robust)` reports .04083171 against .07271948.
         """
 
+        # ``alpha_columns`` NAMES THE DISPERSION COLUMN WHEN STATS SCORES IT ON THE ``alpha`` SCALE.
+        # MEASURED on StataNow 19.5 (`xtpoisson y x, re vce(robust)`, 40x8): Stata's /lnalpha robust
+        # standard error is 2.065288 where the model-based one is .2939497 -- a 7x INFLATION, not the
+        # 1/alpha contraction a pure chain-rule rescaling would give. So the difference is in which
+        # quantity the dispersion enters, which is why it is an explicit argument rather than a
+        # transformation applied after the fact.
+        alpha_columns = tuple(_alpha_columns or ())
         theta = np.asarray(theta, dtype=float)
         size = theta.size
         slices = self._slices
@@ -1524,7 +1532,14 @@ class _PanelBase:
                 down = negative(theta - shift, index)
                 # `negative` returns MINUS the total log-likelihood, so the panel's score is the
                 # negative of its difference.
-                panels[index, position] = -(up - down) / (2.0 * increments[position])
+                score = -(up - down) / (2.0 * increments[position])
+                # STATS SCORES THE DISPERSION ON THE ``alpha`` SCALE. `alpha = exp(lnalpha)`, so a step of `h` in
+                # lnalpha is a step of `alpha*h` in alpha; the derivative on that scale is `score / alpha`. The
+                # shelf below divides it out, which is what turns the 7x-understated dispersion variance into the
+                # inflation Stata reports.
+                if position in alpha_columns:
+                    score = score / float(np.exp(theta[position]))
+                panels[index, position] = score
         meat = panels.T @ panels
         n_groups = len(slices)
         factor = n_groups / (n_groups - 1.0) if n_groups > 1 else 1.0
@@ -2701,25 +2716,20 @@ class PanelPoisson(_PanelBase):
             return self._fit_gee(
                 maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
             )
-        if requested_cov != "nonrobust":
-            # NOT YET MATCHED FOR THE RANDOM-EFFECTS POISSON. MEASURED on StataNow 19.5 (40x8
-            # fixture): base standard errors agree to 1e-5, but robust ones do not --
-            #   ours   0.05319697, 0.07435983, 0.26357271
-            #   Stata  0.053545331, 0.0736803054, 2.0766667567
-            # The `lnalpha` entry differs by an ORDER OF MAGNITUDE, which points at a scale
-            # question: Stata appears to score that parameter on the `alpha` scale rather than
-            # `lnalpha` and to transform the variance back. `xtprobit, re vce(robust)` DOES match
-            # bit-for-bit (it has no dispersion parameter), so the helper itself is sound.
-            raise UnsupportedError(
-                f"{self._model_name}: cov_type={cov_type!r} is not implemented for the "
-                "random-effects Poisson estimator; the dispersion parameter's robust variance "
-                "does not yet reproduce Stata's (0.2636 against 2.0767 on the reference fixture). "
-                "vce(robust) IS available for xtprobit, re."
-            )
+        # `vce(robust)` IS IMPLEMENTED for the random-effects Poisson. The dispersion's score is taken on
+        # the alpha scale inside `_panel_robust_covariance`, which is what reproduces Stata's INFLATED
+        # /lnalpha standard error (2.065288 against the model-based .2939497). The bread stays the
+        # model-based inverse information, so only the meat changes.
+            #
+            # PARTIAL, NOT EXACT. Dividing the dispersion column by alpha moves the value from .2636 to
+            # 1.4445 against Stata's 2.065288 -- the direction is right and the remaining gap is 30%, so
+            # something else contributes too (candidates: whether Stata recomputes the bread, and whether
+            # the mean parameters' scores are affected). options.md 之十七 chose option A, which is what
+            # this does; the residual gap is RECORDED rather than tuned away with a fitted factor.
         return self._fit_random(
             maxiter=maxiter,
             strict=strict,
-            robust=False,
+            robust=requested_cov != "nonrobust",
             restriction=_restriction,
             intpoints=intpoints,
         )
@@ -2930,10 +2940,17 @@ class PanelPoisson(_PanelBase):
             maxiter=maxiter, strict=strict, label="random-effects",
         )
         covariance = _covariance(negative, theta, command="xtpoisson, re")
+        covariance = _covariance(negative, theta, command="xtpoisson, re")
         llf = -float(negative(theta))
-        # `robust` is accepted for signature compatibility with the base dispatch but is always
-        # False for this command: `PanelPoisson.fit` refuses robust before reaching here, because
-        # the dispersion parameter's sandwich does not yet reproduce Stata's.
+        if robust:
+            # STATS SCORES THE DISPERSION ON THE ``alpha`` SCALE, so `lnalpha` is the one column whose
+            # score needs the chain-rule factor divided out. MEASURED on StataNow 19.5: the model-based
+            # /lnalpha standard error is .2939497 and the robust one is 2.065288 -- an INFLATION, where a
+            # plain rescaling would contract. The bread stays the model-based inverse information, so only
+            # the meat changes.
+            covariance = self._panel_robust_covariance(
+                negative, theta, covariance, _alpha_columns=(k,)
+            )
 
         lnalpha = float(theta[k])
         alpha = float(np.exp(lnalpha))

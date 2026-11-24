@@ -890,7 +890,13 @@ class StataResults:
 
         return render_first_stage(self)
 
-    def estat_overidentification(self, *, lags: int | None = None, forcenonrobust: bool = False) -> Any:
+    def estat_overidentification(
+        self,
+        *,
+        lags: int | None = None,
+        forcenonrobust: bool = False,
+        forceweights: bool = False,
+    ) -> Any:
         """Stata's ``estat overid`` -- overidentification restrictions test.
 
         Reports Sargan (with Basmann's finite-sample variant) for 2SLS/LIML and
@@ -899,7 +905,12 @@ class StataResults:
 
         from westata.postestimation.overid import estat_overidentification
 
-        return estat_overidentification(self, lags=lags, forcenonrobust=forcenonrobust)
+        return estat_overidentification(
+            self,
+            lags=lags,
+            forcenonrobust=forcenonrobust,
+            forceweights=forceweights,
+        )
 
     def estat_mundlak(
         self,

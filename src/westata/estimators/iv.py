@@ -835,6 +835,13 @@ class IV2SLS:
         if _response:
             results.response_name = str(_response)
             results.e["depvar"] = str(_response)
+        #: ``estat overid`` REFUSES A WEIGHTED FIT unless ``forceweights`` is given, so the result has to
+        #: say it was weighted. MEASURED on StataNow 19.5: after `ivregress 2sls ... [pw=wt]`, plain
+        #: `estat overid` fails with "not available after estimation with pweight". Stata records the weight
+        #: type in e(wtype)/e(wexp); this estimator keeps them on the fitter, so they are copied here.
+        if getattr(self, "_weight_spec", None) is not None:
+            results.e["wtype"] = str(self._weight_spec.weight_type)
+            results.e["wexp"] = f"= {self._weight_spec.weight_type[0]}"
         #: Cluster labels, when the VCE was clustered.  Retained so
         #: ``estat endogenous`` can rebuild the augmented ``regF`` regression with
         #: the same VCE -- after a clustered fit Stata reports ONLY ``regF``.

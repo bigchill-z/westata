@@ -1039,7 +1039,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 主要缺失/排除 |
 |---|---|---|
-| `estat overid` | `lags()`/`forcenonrobust` ✅ | `forceweights` ❌ |
+| `estat overid` | `lags()`/`forcenonrobust` ✅；**`forceweights=` ✅** | **完全覆盖** | **本轮实现**：带权拟合**默认拒绝**（原来直接计算，与 Stata 相反）；IV 结果现写 `e(wtype)`/`e(wexp)`；见 §13.271 |
 | `estat endogenous` | `lags()` ✅、内部 regF/score 检验 ✅ | `forcenonrobust`/`forceweights`/部分内生变量 varlist ❌/⛔；GMM C 统计量 ⛔（阻塞证据） |
 | `estat hettest` | `rhs`/`[varlist]`/`normal`/`iid`/`fstat`/`mtest` ✅ | **完全覆盖** |
 | `estat imtest` | `white` ✅ | `preserve` ⛔（Python 无数据栈语义） |
@@ -19934,3 +19934,66 @@ assert int(fitted.df_resid) == len(frame) - 40 - 1
    **"部分完成"在有损记号系统里必然被压成两端之一**。
 3. **"我们没做"与"参照实现做不到"必须分开记。** 前者是待办（`❌`），后者不是（`⛔`）。
    **混淆会让待办数虚高，也会让后来者去实现一个参照实现自己都拒绝的选项。**
+
+### 13.271 `estat overid ..., forceweights`：带权拟合**默认被拒**，而本包此前直接计算
+
+§9.6 第 1042 行记 `forceweights` 为 `❌`。本轮实现——而在此之前，
+**带权估计后本包会直接给出检验结果**，与 Stata 的行为相反。
+
+#### 13.271.1 实测（StataNow 19.5，`ivregress 2sls ... [pw=wt]`）
+
+```
+estat overid                →  not available after estimation with pweight
+estat overid, forceweights  →  Score chi2(1) = .144342   (p = 0.7040)
+```
+
+#### 13.271.2 为什么默认要拒绝
+
+**Sargan 与 Basmann 统计量假设误差独立同分布**，而**抽样权重与该假设矛盾**；
+**score 检验之所以还能用，是因为它建立在加权矩条件之上**。
+
+因此 `forceweights` **不是便利开关，而是调用方在推翻一个警告**。
+
+#### 13.271.3 缺的是**两件事**，不是一件
+
+| 缺什么 | 后果 |
+|---|---|
+| `forceweights` 关键字 | 无法表达"我确实要算" |
+| **结果对象不记录"曾被加权"**（`e(wtype)`/`e(wexp)` 从未设置）| **即使加了守卫也无从判断** |
+
+**两处都已修**：IV 结果现在写 `e(wtype)` / `e(wexp)`。
+
+#### 13.271.4 实现
+
+```python
+_weighted = getattr(result, "freq_weights", None) is not None or bool(
+    (getattr(result, "e", None) or {}).get("wtype")
+)
+if _weighted and not forceweights:
+    raise ValueError(
+        "estat overid is not available after estimation with weights; Stata's message is "
+        "'not available after estimation with pweight'. The Sargan and Basmann statistics "
+        "assume i.i.d. errors, which a weighted fit contradicts. Pass forceweights=True to "
+        "compute the score test anyway."
+    )
+```
+
+#### 13.271.5 测试
+
+`tests/test_estat_overid_forceweights.py`（**8 项**）：
+**结果记录 `e(wtype)`**（守卫的前提）、
+**带权默认被拒**（本次修复）、**拒绝信息引用 Stata 原话 + 说明 i.i.d. 假设 + 指出 `forceweights`**、
+**`forceweights` 确实算出结果**、**无权重不受影响**、
+**结果对象方法也接受该关键字**（两个入口一致）、
+**守卫不改变无权重时的数值**、**无权重时传 `forceweights` 是 no-op**（不报错）。
+
+回归：`overid`/`iv` 系 → **538 passed**；`check_naming.py` → 0 finding。
+
+#### 13.271.6 三条教训
+
+1. **"缺少一个选项"背后可能还缺一个前提。** `forceweights` 需要"结果知道自己被加权"，
+   **而这一半此前完全不存在**——**判据：加守卫前先确认守卫要读的数据确实被记录。**
+2. **默认行为与参照相反时，比"缺选项"更严重。** 本包此前**直接给出检验**，
+   **等于在不满足假设的数据上报告统计量且不作声**。
+3. **"推翻警告"的开关要能在信息里被指出来。** 拒绝信息先说 Stata 的原话、
+   再说为什么、最后说怎么绕过——**三层缺一层，调用方就得自己查文档。**

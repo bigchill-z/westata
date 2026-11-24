@@ -310,7 +310,11 @@ def _wooldridge_score(
 
 
 def estat_overidentification(
-    result: Any, *, lags: int | None = None, forcenonrobust: bool = False
+    result: Any,
+    *,
+    lags: int | None = None,
+    forcenonrobust: bool = False,
+    forceweights: bool = False,
 ) -> OverIdResults:
     """Stata's ``estat overid``.
 
@@ -339,6 +343,22 @@ def estat_overidentification(
         negative, or when ``lags`` is given for a non-HAC VCE.
     """
 
+    # ``estat overid`` REFUSES A WEIGHTED FIT UNLESS ``forceweights`` IS GIVEN. MEASURED on StataNow 19.5:
+    # after `ivregress 2sls ... [pw=wt]`, plain `estat overid` fails with "not available after estimation with
+    # pweight", while `estat overid, forceweights` reports "Score chi2(1) = .144342 (p = 0.7040)".
+    #
+    # The reason the guard exists is that the Sargan/Basmann statistics assume i.i.d. errors, which a sampling
+    # weight contradicts; the score test survives because it is built from the weighted moment condition.
+    _weighted = getattr(result, "freq_weights", None) is not None or bool(
+        (getattr(result, "e", None) or {}).get("wtype")
+    )
+    if _weighted and not forceweights:
+        raise ValueError(
+            "estat overid is not available after estimation with weights; Stata's message is "
+            "'not available after estimation with pweight'. The Sargan and Basmann statistics assume "
+            "i.i.d. errors, which a weighted fit contradicts. Pass forceweights=True to compute the "
+            "score test anyway."
+        )
     structure = _require_iv(result)
     model_name = str(getattr(result, "model_name", "")).strip().lower()
 

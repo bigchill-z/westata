@@ -124,7 +124,7 @@
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
 | `wmatrix(robust/unadjusted)` | **`fit(wmatrix=)`** | ✅ | iv.py `IVGMM._backend_kwargs` | **本轮实现**：`unadjusted` 改变**点估计**（.5118673→.5123169），与 Stata 逐位一致；**标准误仍为默认值（已知缺口）**；`wmatrix(hac)` 拒绝；见 §13.262 |
-| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 |
+| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 ；**`center` 已明确拒绝**（数值稳定性措施，前置中心化会改变截距含义），见 §13.265 |
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
@@ -19549,3 +19549,70 @@ inference.
 3. **测试断言要按实际措辞写，不要按意图猜。** 我最初断言信息里含 `instrument`，
    而实际写的是 `IV estimator`——**改断言而不是改信息**，因为原措辞更准确地描述了因果
    （缺的是"重跑估计器"，不是"没有工具变量"）。
+
+### 13.265 `ivregress gmm ..., center`：**数值稳定措施，不能用"前置中心化"冒充**
+
+§4.5 第 127 行记 `center` 为 `❌`。本轮**明确拒绝**并说明理由。
+
+#### 13.265.1 实测（StataNow 19.5，均值故意偏离零：`x≈5`、`z1≈3`，400 行）
+
+| 形式 | `w` 系数 |
+|---|---|
+| 默认 | .511867285 |
+| **`center`** | **.511866826**（差 5e-7）|
+| `igmm` | .511868079 |
+| **`igmm center`** | **.511868079**（**与单独 `igmm` 完全相同**）|
+
+**两个结论**：
+
+1. `center` 只改变答案 **< 1e-6** ⇒ 它是**稳定性措施**，不是另一个估计量；
+2. **在 `igmm` 下它完全无效** ⇒ 迭代把中心化本应贡献的部分**吸收了**。
+
+#### 13.265.2 显而易见的替代做法**行不通**
+
+"先把所有列中心化再拟合"：
+
+| | 截距 |
+|---|---|
+| 默认 | **.776805199** |
+| **手动中心化后** | **.001840333** |
+
+**斜率几乎不变，截距完全不同。**
+这**不是"同一个模型算得更稳"，而是换了一个模型**——
+交付它会**悄悄改变一个被报告的参数的含义**。
+
+#### 13.265.3 拒绝信息
+
+```
+ivregress gmm: center is not available. Stata uses it for numerical stability while iterating,
+and the backend this package delegates to exposes no such control; pre-centring the data is not
+equivalent because it changes what the intercept means. Use igmm for the iterated fit.
+```
+
+**三件事都说了**：Stata 的用途、后端的限制、**以及为什么"前置中心化"这个显而易见的替代不成立**。
+
+#### 13.265.4 测试
+
+`tests/test_ivgmm_center_refusal.py`（**8 项**）：
+**被拒绝**、**说明数值稳定性**、
+**说明"前置中心化不等价"**、**指向 `igmm`**、
+**用算术证明前置中心化确实改变截距**（使理由可测而非口称）、
+**默认拟合与 Stata 一致**（fixture 守卫）、
+**`igmm` 仍可用**（建议的替代真的能跑）、**`center` 仅属 GMM**（2SLS/LIML 抛 `TypeError`）。
+
+#### 13.265.5 一处自己踩的坑
+
+fixture 守卫里我按 Stata 的打印顺序写 `params[2] == 截距`，
+而**本包顺序是 `(Intercept, x, w)`**，于是断言落在了错误的槽位。
+
+**已改为按名称取**（`dict(zip(param_names, params))`）——
+本会话第 5 次因"按位置比对参数向量"出错。
+
+#### 13.265.6 三条教训
+
+1. **"看起来等价"的替代做法要先算一遍再说。** 前置中心化在数值上接近，
+   **但改变了截距的定义**——**判据：比较的不能只是系数，还要看每个参数是否仍在描述同一个量。**
+2. **小于容差的差异，可能正是"它是稳定措施"的证据。** `center` 只动 5e-7，
+   **说明它不改变解**，因此**不该被实现成"另一个估计器"**。
+3. **参数向量一律按名称比对。** 本轮又被位置索引咬了一次。
+   **判据：`dict(zip(param_names, params))` 是唯一安全形式。**

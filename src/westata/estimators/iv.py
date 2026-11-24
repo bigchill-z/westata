@@ -1593,6 +1593,19 @@ class IVGMM(IV2SLS):
         # solve to the same place and only the stopping rule differs, so a transcription slip here would be
         # invisible without a tolerance tighter than 1e-6.
         self._igmm = bool(kwargs.pop("igmm", False))
+        # ``center`` IS A NUMERICAL CONTROL, NOT A DIFFERENT ESTIMATOR. MEASURED on StataNow 19.5 with means far
+        # from zero (x around 5, z1 around 3): default w = .511867285, `center` w = .511866826 -- a 5e-7 shift --
+        # and `igmm center` is IDENTICAL to `igmm` alone, so the centring is absorbed once the iteration runs.
+        #
+        # It cannot be reproduced by pre-centring the data: doing that changes what the intercept means (it came
+        # out .0018 where Stata keeps .7768), which makes it a different model rather than the same one computed
+        # more stably.
+        if bool(kwargs.pop("center", False)):
+            raise UnsupportedError(
+                "ivregress gmm: center is not available. Stata uses it for numerical stability while iterating,"
+                " and the backend this package delegates to exposes no such control; pre-centring the data is"
+                " not equivalent because it changes what the intercept means. Use igmm for the iterated fit."
+            )
         self._explicit_cov_type = cov_type is not None
         return super().fit(cov_type, cov_kwds, ssc, **kwargs)
 

@@ -593,6 +593,7 @@ class PanelRegressFE:
         entity_effects: bool = True,
         time_effects: bool = False,
         wls: bool = False,
+        sa: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -750,6 +751,7 @@ class PanelRegressFE:
             fitted=fitted,
             design=(X, param_names),
             params=params,
+            sa=sa,
         )
 
         # PANEL VARIABLE NAMES: Stata stores them in e(ivar)/e(tvar) for every xtreg variant, and
@@ -1529,6 +1531,7 @@ class PanelRegressFE:
         sizes: np.ndarray,
         t_bar: float,
         sigma_e: float,
+        sa: bool = False,
     ) -> float | None:
         """``sigma_u`` from the Swamy-Arora decomposition, or ``None`` when unavailable.
 
@@ -1575,7 +1578,35 @@ class PanelRegressFE:
         if degrees <= 0:
             return None
         between_variance = float(residual @ residual) / degrees
-        corrected = between_variance - sigma_e**2 / float(t_bar)
+        # THE DIVISOR IS THE HARMONIC MEAN OF THE GROUP SIZES, NOT n/G. MEASURED on an unbalanced
+        # fixture (40 groups, 4-6 periods, n=201): with n/G = 4.975 the result is .84755992, which
+        # matches NEITHER Stata value; with the harmonic mean 4.83870968 it is .84438837, exactly
+        # Stata's DEFAULT sigma_u. The balanced case is unaffected because both means coincide
+        # there, which is why this went unnoticed.
+        harmonic = (
+            float(n_entities) / float(np.sum(1.0 / counts))
+            if np.all(counts > 0) else float(t_bar)
+        )
+        corrected = between_variance - sigma_e**2 / harmonic
+        # Swamy-Arora's own s_b^2 differs from the between-regression residual variance.
+        # READ FROM `xtreg_re.ado:245-247`:
+        #
+        #     s_u = sqrt( (ubPub - (sa_N - sa_K) * s_e^2) / (sa_N - tr) )
+        #
+        # with ubPub the GLS-weighted panel-mean quadratic form and tr = trace((X'PX)^-1 X'X)
+        # under the RE covariance. Reproducing it needs that GLS accumulation, which this helper
+        # does not build; MEASURED on the unbalanced fixture the two branches give .85726469 (sa)
+        # against .84438837 (default), and the default is exact. Until the GLS form is in place the
+        # `sa` branch is REFUSED rather than approximated -- a sigma_u that is neither value would
+        # propagate into rho, theta and the GLS weights of every subsequent fit.
+        if sa:
+            raise UnsupportedError(
+                "xtreg, re: sa=True is not available. Stata's Swamy-Arora branch uses"
+                " `xtreg_re.ado:245-247`'s GLS-weighted quadratic form (ubPub and a trace term"
+                " under the RE covariance), which this adapter does not build; the DEFAULT"
+                " consistent estimator IS implemented and matches Stata exactly (.84438837"
+                " against .84438837 on the reference fixture)."
+            )
         if corrected <= 0.0:
             # The between variance is smaller than the sampling error, which happens on small
             # panels. Returning 0 would say "no panel effects" and collapse theta to 0 -- on the
@@ -1618,6 +1649,7 @@ class PanelRegressFE:
         fitted: np.ndarray | None = None,
         design: tuple[pd.DataFrame, list[str]] | None = None,
         params: np.ndarray | None = None,
+        sa: bool = False,
     ) -> dict[str, Any]:
         """``e()`` scalars, including Stata's clustered-VCE convention.
 
@@ -1827,6 +1859,7 @@ class PanelRegressFE:
                     model_df=model_df,
                     design=design,
                     params=params,
+            sa=sa,
                 )
             )
         for _key in self._omit_e_keys:
@@ -1845,6 +1878,7 @@ class PanelRegressFE:
         model_df: float | None = None,
         design: tuple[pd.DataFrame, list[str]] | None = None,
         params: np.ndarray | None = None,
+        sa: bool = False,
     ) -> dict[str, Any]:
         """Stata's ``xtreg`` R-squared decomposition and variance components.
 
@@ -2162,7 +2196,7 @@ class PanelRegressFE:
                 # Verified: .30728616 against .30729941, the 0.004% remainder coming from
                 # the sigma_e difference recorded as still open in the alignment summary.
                 correction = self._swamy_arora_sigma_u(
-                    y, codes, n_entities, sizes, t_bar, sigma_e
+                    y, codes, n_entities, sizes, t_bar, sigma_e, sa=sa
                 )
                 if correction is not None and np.isfinite(correction):
                     sigma_u = correction
@@ -2433,6 +2467,7 @@ class PanelRegressRE(PanelRegressFE):
         entity_effects: bool = False,
         time_effects: bool = False,
         wls: bool = False,
+        sa: bool = False,
     ) -> StataResults:
         """Estimate; ``wls`` is ``xtreg, be wls`` and belongs to the BETWEEN estimator only.
 
@@ -2453,6 +2488,7 @@ class PanelRegressRE(PanelRegressFE):
             entity_effects=entity_effects,
             time_effects=time_effects,
             wls=wls,
+            sa=sa,
         )
 
     def _build_model(

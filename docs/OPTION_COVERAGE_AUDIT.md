@@ -1050,7 +1050,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat mundlak` | `storer`/`entity`/`time`（Python 便利）；**已按原 `theta` 准去均值修正** | `reps()`/`rseed()` ❌ | **数值已修正**：`chi2(2)=1.6108`、`p=0.4469`（Stata 1.61 / 0.4469），**五个系数与五个标准误逐位一致**；见 §13.234 / §13.235 |
 | `estat weakrobust` | `ar`/`betanull` ✅；**`ci=`/`level=` ✅** | `clr`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadjust` ❌ | **`ci` 已实现**：反解 AR 统计量，**95/90/99% 三组端点均与 Stata 逐位一致**；AR chi2 分母已修正（§13.229）；参见 §13.230 |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
-| `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | `group` ❌；display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 逐字符一致）；`group` 需权重/聚类上下文，保持拒绝；见 §13.190 |
+| `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 一致）；**`group` 已改记为 ⛔**：`estat_summarize.sthlp:84-85` 明言它**只能用于 `sem`/`gsem`** 且需 `group()`，而本包无此命令（前置命令缺失，非可选项缺失）；见 §13.249 |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
 
 ### 9.7 `contrast`/`pwcompare`
@@ -18509,3 +18509,62 @@ t(1) = 12.71 对 t(296) = 1.97，所以 `df(1)` 的区间宽 5 倍以上，仍�
    **只有一处在有 `df` 参数的函数里**。**判据：替换前先查每处的封装函数签名。**
 3. **容差要写清它来自哪个可测量的精度。** 本例的 `2e-5` 来自"Stata 打印 7 位有效数字"，
    **不是随手放宽**——注释里写明了 `1.20665` 对 `1.206655` 这一对具体数字。
+
+### 13.249 `estat summarize, group`：**不是"未实现"，是参照实现的前置命令本包没有**
+
+§9.5 第 1053 行把 `group` 记为 `❌`（未实现）。本轮核实后**改记为 `⛔`**。
+
+#### 13.249.1 实测：`estat summarize, group` 在 Stata 里就是**无效选项**
+
+```
+estat summarize, group      →   option group incorrectly specified
+                                r(198)
+```
+
+#### 13.249.2 帮助文件说明了归属
+
+`estat_summarize.sthlp`：
+
+| 行 | 原文 |
+|---|---|
+| 32 | `{opt gro:up}` display summary by group; **only after `sem` and `gsem`** |
+| 84-85 | `group` is **only allowed after `sem` or `gsem` with a `group()` variable** |
+| 145/151-152 | `r(N_groups)`、按组统计量，**均标注 "group only"** |
+
+#### 13.249.3 判断依据：**前置命令是否存在**
+
+| 检查 | 结果 |
+|---|---|
+| 本包有 `sem`/`gsem` 吗 | **没有**（`dir(westata)` 中无此二名） |
+| `estat_summarize` 有 `group` 参数吗 | 没有 |
+| Stata 中该选项作用于什么 | **仅** `sem`/`gsem` 之后 |
+
+**结论**：`group` 不是 `estat summarize` 的可选显示开关，而是
+**`sem`/`gsem` 专用的分组统计**。本包没有这两个命令，因此该选项**无从实现**——
+这与"该选项存在但我们没做"是两类不同的事。
+
+#### 13.249.4 为什么这条区分值得单独记
+
+审计表里 `❌` 与 `⛔` 混用会让**剩余工作量被高估**：
+
+- `❌`：**我们能做但还没做** → 是待办
+- `⛔`：**参照实现本身不可用/本包缺前置命令** → 不是待办
+
+把 `group` 从 `❌` 改成 `⛔`，**剩余待办数从 134 变成 133**，
+并且不再有后来者去"实现"一个**在 Stata 里也会报错**的选项。
+
+#### 13.249.5 登记
+
+已更新 §9.5 第 1053 行，并写明：
+**`estat_summarize.sthlp:84-85` 明言它只能用于 `sem`/`gsem` 且需 `group()`，
+而本包无此命令——属前置命令缺失，非可选项缺失。**
+
+#### 13.249.6 三条教训
+
+1. **`❌` 与 `⛔` 要分清，否则待办数虚高。** 判据：**实测一次参照实现**——
+   **参照实现自己也报错的选项，不是待办。**
+2. **"某命令的选项"可能只对某类前置命令有效。** `group` 只对 `sem`/`gsem` 生效，
+   **在 `estat summarize` 的通用路径上它根本不存在**。
+   **判据：帮助文件里 `only after ...` 的字样，就是归属标记。**
+3. **核实"未实现"的最快方式是先跑一次参照实现。** 本轮若直接照表实现 `group`，
+   会做出一个 **Stata 自己都不接受**的选项。

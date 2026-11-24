@@ -119,7 +119,8 @@ def test_the_class_declares_no_default_method() -> None:
     """`_default_method = None` is what marks "this class has no faithful default" -- the warning hangs off it."""
 
     assert ws.PanelNbRegress._default_method is None
-    assert ws.PanelNbRegress._methods == ("fe",)
+    # `pa` was added once the three facts in options.md 之二十六 were confirmed on a fresh fixture.
+    assert ws.PanelNbRegress._methods == ("fe", "pa")
 
 
 def test_the_signature_default_is_none() -> None:

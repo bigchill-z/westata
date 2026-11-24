@@ -86,10 +86,14 @@ def test_re_still_raises_unsupported() -> None:
         )
 
 
-def test_only_fe_is_advertised() -> None:
-    """`_methods` must not list re while there is nothing behind it."""
+def test_re_is_still_not_advertised_but_pa_is() -> None:
+    """`re` must not be listed while there is nothing behind it. `pa` IS behind a working path now,
+    so the check narrows to re rather than the whole tuple."""
 
-    assert ws.PanelNbRegress._methods == ("fe",)
+    methods = ws.PanelNbRegress._methods
+    assert "re" not in methods
+    assert "fe" in methods
+    assert "pa" in methods
 
 
 def test_the_beta_label_is_not_applied_to_the_fe_variant() -> None:

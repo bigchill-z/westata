@@ -1611,13 +1611,25 @@ class _PanelBase:
         _family = str(getattr(self, "_gee_family", "binomial")).lower()
 
         def _mean(index: np.ndarray) -> np.ndarray:
-            if _family == "poisson":
+            if _family in ("poisson", "nbinomial"):
                 return np.exp(np.clip(index, -_ETA_CLIP, _ETA_CLIP))
             return special.expit(index)
 
         def _sd(mu: np.ndarray) -> np.ndarray:
             if _family == "poisson":
                 return np.sqrt(np.maximum(mu, 1e-12))
+            if _family == "nbinomial":
+                # NEGATIVE BINOMIAL WITH ALPHA = 1: Var = mu + mu^2.
+                # READ FROM `xtnbreg`'s e() macros: `e(nbalpha) = 1` under `pa`, and xtnbreg.sthlp:569
+                # says that macro IS alpha -- so alpha is FIXED at 1 and is not estimated alongside
+                # beta. Earlier prototypes estimated it and were wrong from the start.
+                #
+                # THE FAMILY IS NBINOMIAL, NOT POISSON. MEASURED (30x8 panel):
+                #     xtnbreg cnt x, pa                                            .5218701, .4268085
+                #     xtgee cnt x, family(nbinomial) link(log) corr(exchangeable)  .5218701, .4268085
+                #     xtgee cnt x, family(poisson) link(log) corr(exchangeable)    .4910949, .4357316
+                # the first two agree to every digit, so reusing the poisson path would be wrong.
+                return np.sqrt(np.maximum(mu + mu * mu, 1e-12))
             return np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))
 
         def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
@@ -1638,8 +1650,15 @@ class _PanelBase:
                 for index, group in enumerate(slices):
                     mg = mu[group]
                     working, sd = correlation(group, mg, alpha)
-                    # dmu/dbeta = mu(1-mu) = sd^2, so the GEE design is sd^2 * X.
-                    design = X[group] * (sd**2)[:, None]
+                    # dmu/dbeta IS NOT ALWAYS sd^2. It is sd^2 for the binomial family (mu(1-mu)) and
+                    # for poisson (mu = sd^2), but for the nbinomial family sd^2 = mu + mu^2 while
+                    # dmu/dbeta = mu. Using sd^2 there would fit the wrong score, so the derivative is
+                    # spelled out per family instead of inferred from the variance function.
+                    if _family in ("poisson", "nbinomial"):
+                        derivative = mg
+                    else:
+                        derivative = sd**2
+                    design = X[group] * derivative[:, None]
                     try:
                         inverse = np.linalg.inv(working)
                     except np.linalg.LinAlgError:
@@ -1673,7 +1692,7 @@ class _PanelBase:
         # Poisson counts (which reach 12 here) it returns a beta that makes the Pearson residuals
         # wild, and `estimate_alpha` then yields a huge alpha whose working matrix is numerically
         # singular -- which surfaced only later as "SVD did not converge" in the covariance.
-        if _family == "poisson":
+        if _family in ("poisson", "nbinomial"):
             beta = _poisson_start(X, y, self._row_weights)
         else:
             beta = _pooled_logit_fit(X, y, self._row_weights)
@@ -3091,7 +3110,13 @@ class PanelNbRegress(_PanelBase):
     """
 
     _stata_command = "xtnbreg"
-    _methods = ("fe",)
+    _methods = ("fe", "pa")
+
+    #: GEE working family for `pa`. MEASURED: `pa` is the NBINOMIAL family, not Poisson --
+    #: xtnbreg cnt x, pa and xtgee cnt x, family(nbinomial) agree to every digit (.5218701, .4268085)
+    #: while xtgee with family(poisson) gives .4910949, .4357316. `e(nbalpha) = 1` and
+    #: xtnbreg.sthlp:569 says that macro IS alpha, so alpha is FIXED at 1 rather than estimated.
+    _gee_family = "nbinomial"
     #: NO DEFAULT METHOD. Stata's `xtnbreg` defaults to `re` (`xtnbreg.sthlp:208`: "`re` requests the
     #: random-effects estimator, which is the default"), and this package implements only `fe`. Defaulting to
     #: `fe` would silently return a DIFFERENT MODEL whenever a caller omits `method=`. MEASURED on StataNow 19.5
@@ -3164,6 +3189,18 @@ class PanelNbRegress(_PanelBase):
             )
         # Unlike the conditional logit/Poisson, the HHG kernel is *not* flat in
         # the intercept, so the constant stays in the design matrix as Stata's.
+        if self._method == "pa":
+            # `xtnbreg ..., pa` IS xtgee(family(nbinomial) link(log) corr(exchangeable)) with
+            # alpha = 1. Verified by three-way comparison on a 30x8 panel:
+            #     xtnbreg cnt x, pa                                            .5218701, .4268085
+            #     xtgee cnt x, family(nbinomial) link(log) corr(exchangeable)  .5218701, .4268085
+            #     xtgee cnt x, family(poisson) link(log) corr(exchangeable)    .4910949, .4357316
+            # The first two agree to every digit, so the Poisson family must NOT be reused here.
+            # Like every GEE fit there is no e(ll): the coefficients solve estimating equations.
+            return self._fit_gee(
+                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
+            )
+
         X = self._X
         names = list(_stata_names(self._param_names))
         y = self._y

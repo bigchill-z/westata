@@ -830,6 +830,11 @@ def _model_test(
 _DiscreteT = TypeVar("_DiscreteT", bound="_DiscreteBase")
 
 
+#: Resampling cov_types Stata accepts for these commands but this package cannot provide: they need the
+#: ESTIMATION FRAME to refit from, and a nonlinear fit works from a design matrix.
+_RESAMPLING_COV = {"jackknife", "bootstrap"}
+
+
 class _DiscreteBase:
     """Shared plumbing for statsmodels-backed ML estimators."""
 
@@ -1890,6 +1895,19 @@ class _DiscreteBase:
         canonical = str(requested).lower()
         # Stata's `vce(oim)` is this family's default VCE -- see `_COV_ALIASES`.
         canonical = _COV_ALIASES.get(canonical, canonical)
+        if canonical in _RESAMPLING_COV:
+            # STATA SUPPORTS THESE; WE DO NOT, AND THE DIFFERENCE MATTERS. MEASURED on StataNow 19.5
+            # (`logit y x`, 300 rows): the analytic se is .1894154, `vce(jackknife)` gives .1803427 and
+            # `vce(bootstrap, reps(150) seed(1))` gives .1795458 -- so these are real options being refused,
+            # not malformed requests. The reason is structural: a resampled VCE needs the ESTIMATION FRAME to
+            # refit from, and a nonlinear fit has already reduced it to a design matrix plus a response vector.
+            raise ValueError(
+                f"{self._stata_command}: vce({canonical}) is not available here. Stata supports it "
+                "for this command, but a resampled VCE needs the estimation frame to refit from, and "
+                "this fit was performed on the design matrix. Use vce(robust) for the usual "
+                "large-sample inference, or refit from a formula and pass the frame yourself if you "
+                "need the resampled value."
+            )
         if canonical not in {value.lower() for value in _SUPPORTED_COV}:
             raise ValueError(
                 f"{self._stata_command}: unsupported cov_type {requested!r}; "

@@ -197,7 +197,7 @@
 | `vce(robust)` | `cov_type="robust"` | ✅ | discrete.py | **逐位吻合**：`0.10916968/0.09948995/0.09692907`；见 §13.183 |
 | `vce(cluster)` | `cov_type="cluster"` | ✅ | discrete.py | **逐位吻合**：`0.11054268/0.09768052/0.09634404`；见 §13.183 |
 | `vce(opg)` | `cov_type="opg"` | ✅ | discrete.py `_vce_from_derivatives` | `(Σ s_i s_i')⁻¹`（**非** sandwich），七个命令逐位对齐（见 §13.70） |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需独立的重抽样类 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
@@ -217,7 +217,7 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
@@ -241,7 +241,7 @@
 | `offset()` | `offset=` | ✅ | discrete.py `_OrderedInterval` | **完整实现**：`0.94376917` → `0.93871129`，与 Stata 差 4e-8；`constraints()` 仍缺；见 §13.150 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
@@ -268,7 +268,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | Stata 接受（rc=0），但需重抽样；未实现 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
@@ -286,7 +286,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需重抽样类 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)`/`irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | **修复了 `ztp(irr=True)` 抛 `AttributeError`**；见 §13.136 |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
@@ -18644,3 +18644,74 @@ limit, or vce(jackknife) on `regress` without absorption
    **判据：凡是有明确原因的拒绝，都要单独列出原因，而不是落进通用分支。**
 3. **给出的替代方案必须自己跑过。** 我在测试里**实际执行**了 `regress` 的 jackknife 与
    `areg` 的分组 cluster——**否则建议可能指向另一条同样走不通的路。**
+
+### 13.251 `logit` 等离散命令的 `vce(jackknife/bootstrap)`：**Stata 支持，我们结构性做不到**
+
+承接 §13.250（`areg` 同族）。本轮处理**离散/计数族**（`logit`/`probit`/`poisson`/`nbreg` 等共用 `_canonical_cov`）。
+
+#### 13.251.1 实测：Stata **确实支持**（所以仍是 `❌`，不是 `⛔`）
+
+StataNow 19.5，`logit y x`，300 行：
+
+| 形式 | 系数 | 标准误 |
+|---|---|---|
+| 解析式 | `1.4655989 / .4232059` | `.1894154 / .1397472` |
+| **`vce(jackknife)`** | **相同** | **`.1803427 / .1397092`** |
+| **`vce(bootstrap, reps(150) seed(1))`** | **相同** | **`.1795458 / .1589723`** |
+
+**系数不动，只动标准误**——这正是重抽样 VCE 的作用。
+
+#### 13.251.2 阻塞是**结构性**的，不是选项名对不上
+
+**重抽样 VCE 必须在每个重样本上重新拟合模型**，那需要**原始估计数据框**。
+而**非线性拟合在选协方差时，早已把数据框压缩成"设计矩阵 + 响应向量"**——
+重拟合所需的行身份（哪一行属于哪个重样本）已经不存在。
+
+#### 13.251.3 修正前：信息正确但**不说原因**
+
+```
+logit: unsupported cov_type 'jackknife'; supported: nonrobust, robust, HC0, HC1, cluster, opg
+```
+
+**"unsupported" 读起来像调用方拼错了什么**，而实际上这是**一个真实存在、Stata 支持的选项**。
+
+#### 13.251.4 修正后
+
+```
+logit: vce(jackknife) is not available here. Stata supports it for this command, but a
+resampled VCE needs the estimation frame to refit from, and this fit was performed on the
+design matrix. Use vce(robust) for the usual large-sample inference, or refit from a
+formula and pass the frame yourself if you need the resampled value.
+```
+
+**新增 `_RESAMPLING_COV` 集合**，与真正未知的拼写**走不同分支**——
+**"已知但不支持"和"拼写错误"必须区分**。
+
+#### 13.251.5 一条既有测试按新语义改写
+
+`test_an_unknown_cov_type_is_still_rejected` 原用 **`bootstrap` 当作"未知值"**，
+而现在 `bootstrap` 有自己的分支。已改为用**真正杜撰的** `not_a_real_vce`，
+并新增一条测试断言两条分支的**信息互不相同**。
+
+#### 13.251.6 测试
+
+`tests/test_discrete_resample_refusal.py`（**13 项**）：
+两种重抽样被拒绝、**信息说明 Stata 支持它**、
+**点明缺的是估计数据框**、**给出 `vce(robust)` 替代**、
+**真正未知拼写仍走通用分支且两者信息不同**、
+**其余 5 种 `cov_type` 正常**、
+**解析式标准误与 Stata 一致**、**系数不受影响**、
+**`probit` 共用同一信息**（因 `_canonical_cov` 是共享路径）。
+
+回归：`discrete`/`logit` 系 → **312 passed**；`check_naming.py` → 0 finding。
+
+#### 13.251.7 三条教训
+
+1. **"支持列表"式的错误信息会误导。** 列出 `nonrobust, robust, HC0, ...` 暗示
+   **"你写错了，从这些里挑"**；而真实情况是**那个选项合法，只是我们做不到**。
+   **判据：拒绝信息要先回答"这是不是有效选项"。**
+2. **结构性阻塞要在信息里说清是哪一层缺的。** "needs the estimation frame" 比
+   "unsupported" 有用得多——**前者告诉调用方能不能绕过，后者只告诉他不行**。
+3. **把某个值当作"未知"的测试，在该值获得专属分支后会静默失效。**
+   本轮若不改这条测试，它会因为**信息措辞变化**而失败——**这是好事**，
+   但更常见的情况是**断言恰好仍然匹配**，从而掩盖语义已变。

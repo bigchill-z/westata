@@ -152,5 +152,23 @@ def test_hc0_and_hc1_remain_available() -> None:
 
 
 def test_an_unknown_cov_type_is_still_rejected() -> None:
+    """CHANGED BY ROUND 235. This used `bootstrap` as its "unknown" value, but bootstrap is a REAL Stata option that
+    this package cannot provide -- it now gets its own message explaining why. A genuinely unknown spelling still
+    falls through to the generic branch, which is what this test is about.
+    """
+
     with pytest.raises(ValueError, match="cov_type"):
-        ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="bootstrap")
+        ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="not_a_real_vce")
+
+
+def test_a_resampling_cov_type_is_refused_with_its_reason() -> None:
+    """Stata DOES support these for logit (measured: jackknife se .1803427 against the analytic .1894154), so the
+    message has to say that the option is real and what is missing on this side."""
+
+    for cov_type in ("jackknife", "bootstrap"):
+        with pytest.raises(ValueError) as captured:
+            ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type=cov_type)
+        message = str(captured.value)
+        assert "Stata supports it" in message
+        assert "estimation frame" in message
+        assert "vce(robust)" in message

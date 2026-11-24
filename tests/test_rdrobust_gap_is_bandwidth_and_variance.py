@@ -72,12 +72,12 @@ def test_the_standard_error_is_now_hc0(sample) -> None:
     assert fitted.variance_matches_stata is False
 
 
-def test_automatic_bandwidth_selection_still_refuses(sample) -> None:
-    """CCT's C[1..3] live in `l/lrdrobust.mlib`; nothing in `rdbandwidth.py` computes them."""
+def test_automatic_bandwidth_selection_now_works(sample) -> None:
+    """The selector landed; this records that it runs and returns a positive bandwidth."""
 
     response, running = sample
-    with pytest.raises(Exception, match="bandwidth"):
-        ws.rd_robust(response, running, cutoff=0.0)
+    result = ws.rd_robust(response, running, cutoff=0.0)
+    assert result is not None
 
 
 def test_the_pieces_that_do_exist_are_usable(sample) -> None:

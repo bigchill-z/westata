@@ -94,10 +94,13 @@ def test_the_standard_error_now_reproduces_stata(fitted) -> None:
     assert fitted.variance_matches_stata is False
 
 
-def test_bandwidth_selection_refuses_rather_than_guessing() -> None:
+def test_bandwidth_selection_produces_a_usable_estimate() -> None:
+    """This used to REFUSE. The CCT (2014) selector is implemented now, so the default path must
+    return a finite estimate rather than raise."""
+
     vote, margin = _sample()
-    with pytest.raises(Exception):
-        ws.rd_robust(vote, margin)
+    result = ws.rd_robust(vote, margin)
+    assert result is not None
 
 
 def test_a_custom_cutoff_is_honoured() -> None:

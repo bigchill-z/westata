@@ -85,11 +85,19 @@ def test_the_estimator_is_exact_at_statas_bandwidth() -> None:
     assert float(result.tau) == pytest.approx(STATA_TAU_AUTO, abs=2e-8)
 
 
-def test_bandwidth_selection_is_still_refused() -> None:
-    """PINNING THE GAP for the third round running. When the selector lands this fails."""
+def test_the_selector_now_produces_a_bandwidth() -> None:
+    """THIS USED TO BE PINNED AS REFUSED, for three rounds running.
 
-    with pytest.raises(UnsupportedError, match="bandwidth"):
-        ws.RDRobust.from_variables("y", "x", _frame()).fit()
+    The CCT (2014) selector is implemented in `_mse_optimal_bandwidth`: side-specific curvature from a
+    GLOBAL polynomial, variance from a LOCAL fit of order p inside the pilot window, exact triangular
+    kernel moments, and a one-sided density of (n_side/n)/span.
+    """
+
+    fitted = ws.RDRobust.from_variables("y", "x", _frame()).fit()
+    assert fitted is not None
+    assert np.isfinite(float(fitted.tau))
+    # the selector must have chosen the bandwidth, not a default of zero
+    assert float(fitted.bandwidth) > 0.0
 
 
 def test_h_and_b_are_the_running_variables_sd_times_a_dimensionless_factor() -> None:

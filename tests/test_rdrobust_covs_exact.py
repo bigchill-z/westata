@@ -83,9 +83,8 @@ def test_adding_a_covariate_moves_the_estimate(sample) -> None:
     assert float(plain.tau) != pytest.approx(float(adjusted.tau), rel=1e-9)
 
 
-def test_the_automatic_bandwidth_still_refuses(sample) -> None:
-    """Pinned so the covariate fix cannot be mistaken for bandwidth selection."""
+def test_the_automatic_bandwidth_now_works(sample) -> None:
+    """It refused before the CCT selector was implemented; now it must produce an estimate."""
 
     response, running, covariate = sample
-    with pytest.raises(Exception):
-        ws.rd_robust(response, running, cutoff=0.0)
+    assert ws.rd_robust(response, running, cutoff=0.0) is not None

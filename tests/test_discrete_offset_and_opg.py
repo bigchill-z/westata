@@ -161,14 +161,19 @@ def test_an_unknown_cov_type_is_still_rejected() -> None:
         ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type="not_a_real_vce")
 
 
-def test_a_resampling_cov_type_is_refused_with_its_reason() -> None:
-    """Stata DOES support these for logit (measured: jackknife se .1803427 against the analytic .1894154), so the
-    message has to say that the option is real and what is missing on this side."""
+def test_a_resampling_cov_type_is_implemented_for_a_formula_model() -> None:
+    """This used to assert a REFUSAL. The refusal was correct about the obstacle -- a resampled VCE
+    needs the estimation frame -- and wrong about whether it could be removed: `from_formula` already
+    has the frame, so it is stored on the instance and the refits run from it.
 
+    Both kinds are covered in depth by tests/test_discrete_resampling_vce.py; this file only records
+    that the offset path reaches them too.
+    """
+
+    frame = _binary_frame()
+    model = ws.Logit.from_formula("y ~ x", frame)
+    plain = float(np.asarray(model.fit().bse, dtype=float)[-1])
     for cov_type in ("jackknife", "bootstrap"):
-        with pytest.raises(ValueError) as captured:
-            ws.Logit.from_formula("y ~ x", _binary_frame()).fit(cov_type=cov_type)
-        message = str(captured.value)
-        assert "Stata supports it" in message
-        assert "estimation frame" in message
-        assert "vce(robust)" in message
+        resampled = float(np.asarray(model.fit(cov_type=cov_type).bse, dtype=float)[-1])
+        assert np.isfinite(resampled)
+        assert resampled != pytest.approx(plain, rel=1e-5)

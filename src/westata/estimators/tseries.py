@@ -4932,6 +4932,7 @@ class GARCH:
         cov_type: str = "opg",
         presample: str = "stata",
         max_presample_iter: int = 5,
+        constraints: "Mapping[str, float] | None" = None,
     ) -> StataResults:
         """Estimate the model (Stata ``arch``).
 
@@ -5017,6 +5018,14 @@ class GARCH:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         params = np.asarray(result.params, dtype=float)
+        # ``constraints`` RE-FITS ON THE SAME OBJECTIVE. `arch` cannot constrain and its `fix()`
+        # only evaluates; see `_refit_with_constraints`. options.md 之十六 chose INTERNAL
+        # consistency over bit-agreement with Stata here, because the unconstrained fit is already
+        # documented as 1.8e-4 away from Stata and a constrained one cannot be closer.
+        if constraints:
+            params, _constrained_ll, _free_ll = _refit_with_constraints(
+                result.model, result, constraints, maxiter
+            )
         names = list(result.params.index)
         # The ``arch`` package reports the variance-equation parameters as
         # ['omega', 'alpha[1]', ...], with the constant FIRST. Stata prints the ARCH block
@@ -5093,7 +5102,11 @@ class GARCH:
 
         e: dict[str, Any] = {
             "N": nobs,
-            "ll": float(result.loglikelihood),
+            # THE CONSTRAINED FIT HAS ITS OWN LOG-LIKELIHOOD. Reporting the free one would make the
+            # restriction invisible: options.md 之十六 lists "the constrained ll is not better than the
+            # free one" as one of the three properties to verify, and that cannot be checked from a
+            # result that always carries the free value.
+            "ll": float(_constrained_ll) if constraints else float(result.loglikelihood),
             "aic": float(result.aic),
             "bic": float(result.bic),
             "chi2type": "Wald",
@@ -5206,6 +5219,83 @@ def _arch_resids(model: Any, params: np.ndarray) -> np.ndarray:
     if count <= 0:
         return np.asarray(model.resids(params[:0]), dtype=float)
     return np.asarray(model.resids(params[:count]), dtype=float)
+
+
+def _refit_with_constraints(
+    model: Any,
+    result: Any,
+    constraints: "Mapping[str, float]",
+    maxiter: int,
+) -> "tuple[np.ndarray, float, float]":
+    """Re-fit an ``arch`` model with equality constraints, via SLSQP on arch's own objective.
+
+    ``arch`` cannot do this itself. Its ``fit()`` takes no constraint argument
+    (``update_freq, disp, starting_values, cov_type, show_warning, first_obs, last_obs, tol,
+    options, backcast``) and ``fix()``, which does accept a full parameter vector, evaluates the
+    constrained likelihood AT that vector instead of searching -- MEASURED: fixing ``alpha[1]=0.5``
+    through ``fix()`` left ``mu``, ``omega`` and ``beta`` bit-identical to the free fit.
+
+    The objective here IS the backend's own: :func:`_arch_resids` plus ``model._loglikelihood``, the
+    same pair :func:`_opg_covariance` uses. It was checked against the backend's reported
+    ``loglikelihood`` at the free optimum (3e-8 relative) before being used to search.
+
+    Names are the backend's spelling (``alpha[1]``, ``beta[1]``, ``omega``, ``nu``, ``mu``), i.e.
+    what ``fit()`` reports in ``param_names``.
+
+    Returns ``(parameters, constrained_loglik, free_loglik)``.
+    """
+
+    from scipy.optimize import minimize
+
+    names = [str(name) for name in result.params.index]
+    start = np.asarray(result.params, dtype=float)
+    targets: "list[tuple[int, float]]" = []
+    for name, value in constraints.items():
+        if name not in names:
+            raise ValueError(
+                f"arch: constraint names an unknown parameter {name!r}; available: {names}"
+            )
+        targets.append((names.index(name), float(value)))
+
+    def total_loglik(theta: "np.ndarray") -> float:
+        values = np.asarray(theta, dtype=float)
+        try:
+            residuals = np.asarray(_arch_resids(model, values), dtype=float)
+            var_bounds = model.volatility.variance_bounds(residuals)
+            backcast = model.volatility.backcast_transform(
+                model.volatility.backcast(residuals)
+            )
+            pieces = model._loglikelihood(
+                values, np.zeros_like(residuals), backcast, var_bounds, individual=True
+            )
+            # ``_loglikelihood`` returns MINUS the log-likelihood, matching the optimiser's sign.
+            value = -float(np.asarray(pieces, dtype=float).sum())
+        except Exception:
+            return -np.inf
+        return value if np.isfinite(value) else -np.inf
+
+    def objective(theta: "np.ndarray") -> float:
+        value = total_loglik(theta)
+        return 1e10 if not np.isfinite(value) else -value
+
+    best = minimize(
+        objective,
+        start,
+        method="SLSQP",
+        constraints=[
+            {"type": "eq", "fun": (lambda t, i=i, v=v: t[i] - v)} for i, v in targets
+        ],
+        options={"maxiter": int(maxiter), "ftol": 1e-12},
+    )
+    found = np.asarray(best.x, dtype=float)
+    # SLSQP returns its last iterate even when it fails, so verify the constraint rather than trust it.
+    for index, value in targets:
+        if abs(float(found[index]) - value) > 1e-6 * max(1.0, abs(value)):
+            raise ConvergenceError(
+                f"arch: the constraint {names[index]} = {value} could not be satisfied "
+                f"(reached {float(found[index])}); the constrained fit is not usable"
+            )
+    return found, total_loglik(found), total_loglik(start)
 
 
 def _opg_covariance(model: Any, params: np.ndarray, backcast: float | None) -> np.ndarray:

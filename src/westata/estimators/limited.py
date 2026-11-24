@@ -997,7 +997,23 @@ class _MLLimitedBase(_DiscreteBase):
         strict: bool = False,
         constraints: Any = None,
         eform: bool = False,
+        het: Sequence[str] | None = None,
     ) -> StataResults:
+        # ``intreg ... , het(varlist)`` IS A DIFFERENT MODEL, NOT A DISPLAY OPTION. MEASURED on StataNow 19.5:
+        # the fit splits into TWO equations -- `model` (the mean) and `lnsigma` (the log scale, regressed on the
+        # het variables) -- with entirely different standard errors (.0586605 against .0625511 on the mean).
+        #
+        # Supporting it means letting sigma vary BY OBSERVATION, which changes the likelihood itself; this
+        # package fits a single scalar `_scale_name` per model. Refused with the reason rather than accepted and
+        # ignored, because an ignored `het()` would report the homoskedastic fit under a heteroskedastic request.
+        if het is not None:
+            raise UnsupportedError(
+                f"{self._stata_command}: het() is not available. Stata fits a HETEROSKEDASTIC model "
+                "whose log-scale equation is regressed on the het variables, changing the likelihood and "
+                "splitting the table into model/lnsigma blocks; this package fits a single scale "
+                "parameter. Use the homoskedastic fit, or model the variance by transforming the outcome "
+                "first."
+            )
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
 
         if getattr(self, "_pweight", None) is not None:

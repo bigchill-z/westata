@@ -311,6 +311,7 @@ class PanelAbond:
         *,
         maxiter: int = 100,
         strict: bool = False,
+        twostep: bool = False,
     ) -> StataResults:
         """One-step GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
 
@@ -415,6 +416,22 @@ class PanelAbond:
         w1 = cross @ a1 @ cross.T
         bread = np.linalg.pinv(w1)
         beta = bread @ cross @ a1 @ moment
+
+        # ``twostep`` RE-ESTIMATES WITH A WEIGHT MATRIX BUILT FROM THE FIRST-STEP RESIDUALS.
+        # Stata's A2 = ( sum_i Z_i' e_i e_i' Z_i )^-1 with e from the one-step fit. MEASURED on StataNow 19.5
+        # (40 units x 10 periods, y on its own lag): one-step gives L1.y = .4374205 (se .1196941) and two-step
+        # gives .3797870 (se .034269). BOTH the coefficient and its standard error move, so two-step is a
+        # different ESTIMATOR, not merely a different covariance for the same point estimate.
+        if twostep:
+            first_residual = target - design @ beta
+            a2 = np.linalg.pinv(
+                _cluster_meat(stacked_instruments, first_residual, rows_per_unit)
+            )
+            w2 = cross @ a2 @ cross.T
+            bread = np.linalg.pinv(w2)
+            beta = bread @ cross @ a2 @ moment
+            # The covariance below must use the SECOND step's weight matrix; a1 is stale from here on.
+            a1 = a2
 
         residual = target - design @ beta
         # Stata's ``e(rss)`` is Delta e'Delta e and ``e(sig2) = rss/(2*(N-rank))``

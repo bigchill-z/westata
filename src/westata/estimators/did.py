@@ -158,16 +158,32 @@ _REJECTED_COV_TYPES = {
     "HC0": "Stata's didregress offers vce(robust) (HC1), not HC0, and HC0 is "
     "defined by the absence of the (N-1)/(N-K) factor that the DID "
     "degrees-of-freedom convention applies; ask for cov_type='HC1'",
-    # STATA DOES OFFER `vce(hc2)` HERE and it is a different estimator from HC1 -- measured on
-    # StataNow 19.5, first standard error .1904031935 against .2017768384. The reason it is
-    # unavailable is the BACKEND, not the theory: this module delegates the numerics to pyfixest,
-    # and pyfixest 0.60.0 has no HC2 (zero occurrences of "HC2"/"hc2" in its estimation source).
-    # The leverage IS obtainable -- `_DidFEOLS` already retains the within-transformed design -- so
-    # this is implementable, just not by passing a string through to pyfixest.
-    "HC2": "HC2 needs the leverage of the (within-transformed) design, which the pyfixest backend "
-    "this module delegates to does not expose; Stata DOES offer vce(hc2) here (.1904031935 "
-    "against HC1's .2017768384 on the reference fixture), so this is a backend gap rather than a "
-    "theoretical one",
+    # STATA DOES OFFER `vce(hc2)` HERE, AND THIS ROUND FOUND OUT WHAT IT IS: the ordinary saturated
+    # regression with HC2 plus the Imbens-Kolesar bias correction (`didregress.ado:1793` calls
+    # `vce_hc2_bias`). The earlier comment blamed pyfixest for having no HC2, which was true but
+    # beside the point -- plain HC2 is only the STARTING point, and Stata's number is lower than it
+    # (.3853737931 against .4070216975). See the HC2 entry below.
+    # STATA DOES OFFER `vce(hc2)` HERE, AND IT IS NOT PLAIN HC2. Read from the ado this round:
+    #
+    #   didregress.ado:1784  regress ynew invariant reglist treat, vce(hc2)
+    #   didregress.ado:1793  vce_hc2_bias `treat', idcluster(`group1') dflabels(`policyvar')
+    #   vce_hc2_bias.ado:131 "IK (Imbens & Kolesar)"
+    #
+    # so Stata fits the ordinary saturated regression with HC2 and then applies the
+    # Imbens-Kolesar bias correction at the group level. MEASURED to confirm the pipeline: the
+    # plain regress HC2 reproduces .4070216975 (unbalanced fixture) and .2833293964 (balanced),
+    # while Stata reports .3853737931 and .2731652249 -- both LOWER, by ratios that DIFFER (.9468
+    # and .9641), which rules out a scale factor and confirms a genuine group-level correction.
+    #
+    # The correction itself lives in compiled Mata (`vce_hc2_bias.ado:189 mata: vce_hc2_bias(...)`),
+    # so implementing it means deriving the published IK (2016) estimator rather than transcribing
+    # it. Recorded in options.md 之十八 as a separate piece of work.
+    "HC2": (
+        "HC2 here is the Imbens-Kolesar bias-corrected variance (`vce_hc2_bias`), not plain HC2. "
+        "The pipeline is regress HC2 followed by that correction, which lives in compiled Mata; "
+        "reproducing it needs the published IK (2016) derivation. Stata reports .3853737931 "
+        "against a plain-HC2 .4070216975 on the reference fixture"
+    ),
     "HC3": "Stata itself rejects vce(hc3) here with r(198) 'vcetype hc3 not allowed', so refusing "
     "keeps parity",
     "TWOWAY": "didregress clusters on group(); use cov_type='cluster'",

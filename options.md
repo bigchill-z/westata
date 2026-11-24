@@ -4055,7 +4055,7 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #2 tobit aweight | 【之十五】 | **B** | 精确复现 Stata 的 aweight | ⏳ 待执行 |
 | #3 arch constraints() | 【之十六】 | **B** | 用本包内部一致性做验证 | ⏳ 待执行 |
 | #4 xtpoisson re vce(robust) | 【之十七】 | **A** | 按 alpha 尺度重算 | ✅ **已完成**：真正的构造是**无小样本因子 + 离散列按面板内观测数累加**；结果 `[.0759163, .0454648, 2.0649925]` 对 Stata `[.0759184, .045465, 2.065288]`，**全在 Stata 打印精度内** |
-| #5 didregress vce(hc2) | 【之十八】 | **A** | 自建 HC2 sandwich | ⏳ 待执行 |
+| #5 didregress vce(hc2) | 【之十八】 | **A** | 自建 HC2 sandwich | ⚠️ **本轮查明真相，但不是普通 HC2**：`didregress.ado:1793` 先跑 `regress, vce(hc2)` 再调 **`vce_hc2_bias`（Imbens-Kolesár）**；plain HC2 给 `.4070216975`、Stata 给 `.3853737931`，**比值随 fixture 变化（.9468/.9641）⇒ 非缩放**；修正体在**编译 Mata** 中，需按 **IK (2016)** 推导；**拒绝理由已从「后端无 HC2」更正为「IK 修正未实现」** |
 | #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ✅ **已完成**：正解不是杠杆来源而是**归一化**——`h = (xd²/xd'xd)/(T−1)`，hc2 得 `.0780607371` 对 Stata `.078060408`；见 #13 |
 | #7 ivregress absorb() | 【之二十】 | **A** | 自己做 within 变换后再委托后端 | ⏳ 待执行 |
 | #8 xtnbreg re/pa | 【之二十六】 | **A** | 继续用 e(V) 反推方差结构 | ⏳ 待执行 |

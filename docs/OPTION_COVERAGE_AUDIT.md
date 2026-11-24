@@ -322,7 +322,8 @@
 |---|---|---|---|---|
 | `het(varlist[,noconstant])`（方差模型） | 无（**明确拒绝，说明是异方差模型**） | ❌ | limited.py `_MLLimitedBase.fit` | **Stata 拟合的是另一个模型**（`model`/`lnsigma` 两块，似然改变）；**`het()` 仅属 `intreg`**（`tobit ... het()` 报 r(198)）；见 §13.256 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()` | 无 | ❌ | | |
+| `offset()` | **`from_formula(offset=)`** | ✅ | limited.py `IntervalRegress` | **本轮实现**：系数固定为 1、**不增参数**；`offset(off)` 与 Stata 逐位一致；见 §13.257 |
+| `constraints()` | 无 | ❌ | | 需约束优化路径，本估计器无 |
 | `vce(robust/oim)` | `cov_type=` | ✅ | limited.py `IntervalRegress.fit` | **已实现**：`robust` se 0.04863372/0.05069482/0.03641312 对 Stata 逐位；见 §13.163 |
 | `eform` | `fit(eform=)` | ✅ | limited.py `_apply_limited_eform` | **已实现**：`x`、`Intercept` 取 `exp`，`/lnsigma` 不变换且区间保留原值；见 §13.167 |
 | `eform`/显示/权重 | **`fit(eform=)`** / 显示⛔ | ✅/⛔ | limited.py `_apply_limited_eform` | **`eform` 已实现**（见 §13.172）；见 §13.200 |
@@ -19056,3 +19057,66 @@ raise UnsupportedError(f"...", " ...", " ...", " ...")   # 元组 repr
    **加到共享基类会让 `tobit` 获得一个 Stata 拒绝的选项**。
 3. **异常构造别传多个位置参数。** `raise X("a", "b", "c")` 在 `str(exc)` 下是**元组**，
    读起来"像对的"但会出现在用户面前。**判据：抛异常后立刻 `print(str(exc))` 看一眼。**
+
+### 13.257 `intreg ..., offset(varname)`：系数**固定为 1**，不增加参数
+
+§5.11 第 325 行记 `offset()/constraints()` 为 `❌`。本轮实现 **`offset()`**；`constraints()` 仍缺。
+
+#### 13.257.1 实测（StataNow 19.5，300 行，已知位移 `off`）
+
+| 形式 | `x` | `_cons` | `/lnsigma` |
+|---|---|---|---|
+| 默认 | .5872615 | 1.196792 | .0805482 |
+| **`offset(off)`** | **.5961729** | **1.154720** | **−.0138734** |
+
+且 Stata 多打印一行：
+
+```
+off |          1  (offset)
+```
+
+#### 13.257.2 关键：**它不是回归元**
+
+**系数固定为 1、不是待估参数**——这正是 `offset()` 与普通回归元的区别：
+**参数个数不变，那一行是标签而非估计值**。
+
+**把 `off` 加进设计矩阵会得到一个自由系数和完全不同的拟合**——
+这是本轮实现里最容易走错的一步。
+
+#### 13.257.3 实现
+
+在**线性指标内部**相加，而不是拼进设计矩阵：
+
+```python
+xb = exog @ beta + self._offset_values(exog.shape[0])
+```
+
+`_loglike_with` 与 `_score_with` **两处都要加**——只改前者会让解析梯度与似然不一致。
+
+`from_formula(offset=)` 接受**列名**（与 `pweight` 一致），非字符串时明确拒绝。
+
+#### 13.257.4 验证
+
+**四个数值全部与 Stata 逐位一致**：
+`1.1547198 / .5961729 / −.0138734`，默认拟合 `1.1967922 / .5872615 / .0805482`。
+
+#### 13.257.5 测试
+
+`tests/test_intreg_offset.py`（**10 项**）：
+接受 `offset`、**与 Stata 一致**、**默认拟合不变**、
+**参数个数不增加**（3 个）、**offset 列不在参数中**、
+**全零 offset 复现默认拟合**（不依赖 Stata 的算术检查）、
+**offset 确实改变估计**（防"静默忽略"）、
+**整体平移 offset 只移动截距 −c**（因系数固定为 1 的结构性验证）、
+**列不存在被拒绝**、**非字符串被拒绝**。
+
+回归：`intreg`/`limited` 系 → **149 passed**；`check_naming.py` → 0 finding。
+
+#### 13.257.6 三条教训
+
+1. **`offset()` 与"加一个回归元"是两件事。** 前者系数固定为 1、参数计数不变；
+   后者多估一个参数。**判据：看参照输出的表里那一行的系数是不是常数 1。**
+2. **改了似然后必须同步改解析梯度。** 只改 `_loglike_with` 会让梯度与似然矛盾，
+   **优化器仍能收敛，但收敛到错的点**——这类错误极难通过"结果看起来合理"发现。
+3. **`Series[i]` 是标签索引不是位置索引。** 测试里 `params[0]` 触发 `FutureWarning`，
+   改为 `.iloc[0]`。**判据：pandas 对象按下标取标量，一律用 `.iloc`。**

@@ -1610,6 +1610,7 @@ class IntervalRegress(_MLLimitedBase):
         *,
         subset: Any = None,
         pweight: str | None = None,
+        offset: str | None = None,
     ) -> "IntervalRegress":
         """Build from a formula whose left-hand side is ``"lower upper"``."""
 
@@ -1665,9 +1666,35 @@ class IntervalRegress(_MLLimitedBase):
         #: ``e(depvar)`` (``intreg.sthlp``): the interval is given by TWO columns,
         #: and Stata records both, space-separated.
         model._response_name = f"{lower_column} {upper_column}"
+        # ``offset(varname)``: a KNOWN contribution with coefficient 1. Stored on the sample rows so the
+        # likelihood can add it inside the linear index. Stata prints it as `off | 1 (offset)`.
+        model._offset = None
+        if offset is not None:
+            if not isinstance(offset, str):
+                raise ConsistencyError(
+                    f"intreg: offset must be the NAME of a column, not {type(offset).__name__}"
+                )
+            if offset not in data.columns:
+                raise ConsistencyError(
+                    f"intreg: offset names {offset!r}, which is not in the data; columns are {list(data.columns)}"
+                )
+            model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)
         return model
 
     # ------------------------------------------------------------ likelihood
+    def _offset_values(self, rows: int):
+        """The known offset added to the linear predictor, or 0.0 when none was supplied."""
+
+        values = getattr(self, "_offset", None)
+        if values is None:
+            return 0.0
+        array = np.asarray(values, dtype=float).reshape(-1)
+        if array.size != rows:
+            raise ConsistencyError(
+                f"intreg: the offset has {array.size} values for {rows} observations"
+            )
+        return array
+
     def _sigma(self, params: np.ndarray) -> float:
         # The backend estimates ln sigma and no rescaling is applied here.
         return float(np.exp(params[-1]))
@@ -1680,7 +1707,11 @@ class IntervalRegress(_MLLimitedBase):
         beta = theta[:k]
         log_sigma = float(theta[k])
         sigma = float(np.exp(log_sigma))
-        xb = exog @ beta
+        # ``offset()`` ADDS A KNOWN COLUMN TO THE LINEAR PREDICTOR with its coefficient fixed at 1 -- Stata prints
+        # an `off | 1 (offset)` row for it. MEASURED on StataNow 19.5 (`intreg lo hi x, offset(off)`): x moves from
+        # .5872615 to .5961729 and /lnsigma from .0805482 to -.0138734. Adding it INSIDE the index (rather than as a
+        # regressor) is what keeps the parameter count unchanged.
+        xb = exog @ beta + self._offset_values(exog.shape[0])
 
         # The bounds belong to the estimation sample, which is the same row set
         # for every call (``_null_loglike`` only changes the design matrix).
@@ -1732,7 +1763,8 @@ class IntervalRegress(_MLLimitedBase):
         theta = np.asarray(theta, dtype=float)
         k = exog.shape[1]
         sigma = float(np.exp(float(theta[k])))
-        xb = np.asarray(exog, dtype=float) @ theta[:k]
+        _exog = np.asarray(exog, dtype=float)
+        xb = _exog @ theta[:k] + self._offset_values(_exog.shape[0])
 
         lo = np.asarray(self._lower, dtype=float)
         hi = np.asarray(self._upper, dtype=float)

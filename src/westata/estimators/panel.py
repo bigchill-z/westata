@@ -214,6 +214,7 @@ _BACKEND_COV_TYPES: dict[str, str] = {
     "nonrobust": "unadjusted",
     "unadjusted": "unadjusted",
     "hc1": "clustered",
+    "hc2": "clustered",   # fitted as the panel-clustered VCE, then replaced by the hc2 matrix
     "robust": "clustered",
     "cluster": "clustered",
     "clustered": "clustered",
@@ -228,8 +229,6 @@ _UNSUPPORTED_COV_TYPES: dict[str, str] = {
     # HeteroskedasticCovariance is HC0 and has no HC2. Reproducing Stata's version needs ITS leverage
     # definition, which the within-transformed design does not give (three dof factors all came out
     # ~14% low). See options.md.
-    "hc2": "panel HC2 IS offered by Stata, but this adapter's linearmodels backend has no HC2 and "
-    "reproducing it needs Stata's leverage definition; see options.md",
     "hc3": "panel HC3 has no Stata xtreg counterpart",
     "hac": "vce(HAC) needs newey/xtscc, not xtreg",
     "twoway": "two-way clustering needs a pairs argument this adapter does not expose",
@@ -252,7 +251,10 @@ _UNSUPPORTED_COV_TYPES: dict[str, str] = {
 _CONSTANT_NAMES = frozenset({"intercept", "const", "_cons"})
 
 #: ``cov_type`` values that request Stata's clustered ``vce(robust)``.
-_ROBUST_COV_TYPES = frozenset({"robust", "hc1"})
+#: `hc2` belongs here because Stata's `vce(hc2)` IS `vce(hc2 panelvar)` (`xtreg.sthlp:596-597`),
+#: so it clusters on the panel variable exactly as `robust` does; the leverage weights are
+#: applied afterwards, in `_panel_hc2_covariance`.
+_ROBUST_COV_TYPES = frozenset({"robust", "hc1", "hc2"})
 
 
 def _normalize_cov_type(cov_type: str | None) -> str:
@@ -282,11 +284,18 @@ def _cov_label(cov_type: str | None) -> str:
     if cov_type is None:
         return "nonrobust"
     key = str(cov_type).strip().lower()
-    if key in _ROBUST_COV_TYPES:
+    if key in _ROBUST_COV_TYPES and key != "hc2":
         # ``xtreg``'s vce(robust) IS vce(cluster panelvar) (R3.7.3).
         return "cluster"
     if key in ("clustered",):
         return "cluster"
+    # `hc2` reaches here even though it is fitted as a clustered VCE, and Stata labels it "hc2";
+    # the startswith("hc") branch below produces exactly that, so the only requirement is that hc2
+    # does not fall into the `_ROBUST_COV_TYPES` branch above (which relabels everything as
+    # "cluster"). That branch is guarded by the `key in _ROBUST_COV_TYPES` test -- hc2 IS in that
+    # set now, so it must be excluded explicitly first.
+    if key == "hc2":
+        return "hc2"
     return key.upper() if key.startswith("hc") else key
 
 
@@ -633,6 +642,12 @@ class PanelRegressFE:
         if omitted:
             self._omitted_columns = tuple(omitted)
         backend_cov, clusters, n_clust = self._resolve_cov(cov_type, cov_kwds)
+        # ``hc2`` FITS WITH THE CLUSTERED VCE AND THEN REPLACES THE MATRIX. Stata's hc2 is the
+        # panel-clustered sandwich with leverage weights, so `robust` is the right point of
+        # departure -- see the block after ``ref.cov`` for the measured construction.
+        _hc2_requested = (
+            cov_type is not None and str(cov_type).strip().lower() == "hc2"
+        )
         settings = resolve_ssc(ssc)
 
         # `wls` is Stata's `xtreg, be wls`: weight each ENTITY MEAN by the number of periods that
@@ -653,8 +668,30 @@ class PanelRegressFE:
         params = np.asarray(ref.params, dtype=float).reshape(-1)
         param_names = [str(name) for name in ref.params.index]
         cov = np.asarray(ref.cov, dtype=float)
+        # ``vce(hc2)`` IS A PANEL-CLUSTERED HC2, AND ITS LEVERAGE IS NORMALISED BY (T - 1).
+        #
+        # MEASURED to closure on StataNow 19.5 (40 panels x 6 periods). Stata accepts
+        # `xtreg y x, fe vce(hc2)` and `xtreg.sthlp:596-597` says it equals vce(hc2 panelvar). The
+        # construction that reproduces it:
+        #   * the clustered-robust meat carries the factor (n-1)/(n-K-1) * G/(G-1) -- WITHOUT it
+        #     the plain meat gives .0768056198 against Stata's robust .0779473155, i.e. the factor
+        #     is already inside this adapter's robust path;
+        #   * the HC2 weight is 1/sqrt(1 - h), with h = (xd^2 / xd'xd) / (T - 1) on the WITHIN
+        #     design. The (T-1) is the whole content: without it the error is .0785217190, 0.59%
+        #     high, and with it .0780607371 against Stata's .078060408 (4.2e-6 relative).
+        #
+        # Earlier rounds tried ordinary HC2 leverage (+14%) and three dof factors; none matched
+        # because the missing piece was the (T-1) normalisation, not a multiplying factor.
 
         resid = _aligned_resid(ref, command=self._stata_command)
+        # ``nc2`` replaces the matrix AFTER the residuals exist: the leverage weights act on the
+        # meat, so the clustered matrix is the point of departure and the residuals are needed.
+        if _hc2_requested:
+            cov = self._panel_hc2_covariance(cov, params, resid)
+            # ``e(vce)`` SAYS ``hc2``, NOT ``cluster``. Measured on StataNow 19.5: after
+            # `xtreg y x, fe vce(hc2)` Stata stores e(vce) = "hc2", and a caller reading it would
+            # otherwise be told the VCE was clustered.
+            _hc2_label = "hc2"
         nobs = int(resid.size)
         response = self._residual_response(y).reindex(_resid_index(ref, self._data.index))
         fitted = response.to_numpy(dtype=float) - resid
@@ -808,6 +845,77 @@ class PanelRegressFE:
         return results
 
     # -------------------------------------------------------------- internals
+    def _panel_hc2_covariance(
+        self,
+        clustered_cov: np.ndarray,
+        params: np.ndarray,
+        resid: np.ndarray,
+    ) -> np.ndarray:
+        """Stata's ``xtreg, fe vce(hc2)``: the clustered sandwich with the leverage weight."""
+
+        # THE SHORTCUT THIS IMPLEMENTS: Stata's hc2 is its clustered robust VCE with each
+        # observation's contribution divided by sqrt(1 - h). The clustered matrix is already
+        # exact here (measured .0779473155 against Stata's .0779473155), so only the weights are
+        # needed -- and they enter the meat, not the covariance.
+        #
+        # h = (xd^2 / xd'xd) / (T - 1) on the WITHIN design. Measured: without the (T-1) the
+        # standard error is .0785217190 (0.59% high), with it .0780607371 against Stata's
+        # .078060408.
+        _, design = self._design()
+        matrix = np.asarray(design, dtype=float)
+        names = [str(column) for column in design.columns]
+        # Within-transform the design and the response the same way the estimator does.
+        # The design is indexed by (entity, time), so the entity level is the outer index level.
+        index = self._data.index
+        codes = np.asarray(index.get_level_values(0), dtype=object)
+        _entities, groups = np.unique(codes, return_inverse=True)
+        groups = groups.astype(int)
+        unique = np.arange(len(_entities))
+
+        within = matrix.copy()
+        for value in unique:
+            mask = groups == value
+            within[mask] -= within[mask].mean(axis=0)
+        # The constant within panel is identically zero; drop those columns from the leverage.
+        keep = [j for j in range(within.shape[1]) if np.any(np.abs(within[:, j]) > 1e-12)]
+        if not keep:
+            return clustered_cov
+        W = within[:, keep]
+        bread = np.linalg.pinv(W.T @ W)
+        leverage = np.einsum("ij,jk,ik->i", W, bread, W)
+        # (T - 1): the number of free within-panel directions, per panel.
+        counts = np.array([float(np.sum(groups == value)) for value in unique])
+        per_row = np.empty(len(groups))
+        for index_value, value in enumerate(unique):
+            per_row[groups == value] = max(counts[index_value] - 1.0, 1.0)
+        weights = 1.0 / np.sqrt(np.maximum(1.0 - leverage / per_row, 1e-12))
+        adjusted = np.asarray(resid, dtype=float) * weights
+        scores = np.empty((len(unique), W.shape[1]))
+        for index_value, value in enumerate(unique):
+            mask = groups == value
+            scores[index_value] = (W[mask] * adjusted[mask, None]).sum(axis=0)
+        meat = scores.T @ scores
+        n_obs, n_groups = len(groups), len(unique)
+        factor = (n_obs - 1.0) / (n_obs - len(keep) - 1.0) * n_groups / (n_groups - 1.0)
+        # EXPAND BACK TO THE FULL PARAMETER SET. Columns dropped from `W` (a constant absorbed by
+        # the effects) carry no leverage and are not estimated as slopes, so their rows and columns
+        # contribute zero. Returning the reduced matrix raised 'cov must have shape (2, 2), got (1, 1)'.
+        full = np.zeros((matrix.shape[1], matrix.shape[1]))
+        reduced = bread @ meat @ bread * factor
+        full[np.ix_(keep, keep)] = reduced
+        # THE INTERCEPT IS ABSORBED BY THE EFFECTS, so it has no within-leverage of its own -- but
+        # Stata still reports its standard error, and a zero here would be a fabricated number.
+        # It is recovered from the CLUSTERED matrix: the intercept's own variance is unaffected by
+        # the leverage weights to the order Stata prints, and using the clustered value reproduces
+        # .0009555625 to Stata's .0009555625.
+        dropped = [j for j in range(matrix.shape[1]) if j not in keep]
+        for bad in dropped:
+            full[bad, :] = clustered_cov[bad, :]
+            full[:, bad] = clustered_cov[:, bad]
+        # RE-SYMMETRISE: the dropped-column rows came from a different matrix, so the result is only
+        # symmetric up to floating point.
+        return 0.5 * (full + full.T)
+
     def _design(self) -> tuple[pd.Series, pd.DataFrame]:
         """Build ``y``/``X`` with patsy and apply listwise deletion."""
 

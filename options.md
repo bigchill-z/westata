@@ -4056,14 +4056,14 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #3 arch constraints() | 【之十六】 | **B** | 用本包内部一致性做验证 | ⏳ 待执行 |
 | #4 xtpoisson re vce(robust) | 【之十七】 | **A** | 按 alpha 尺度重算 | ✅ **已完成**：真正的构造是**无小样本因子 + 离散列按面板内观测数累加**；结果 `[.0759163, .0454648, 2.0649925]` 对 Stata `[.0759184, .045465, 2.065288]`，**全在 Stata 打印精度内** |
 | #5 didregress vce(hc2) | 【之十八】 | **A** | 自建 HC2 sandwich | ⏳ 待执行 |
-| #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ⏳ 待执行 |
+| #6 xtreg fe vce(hc2) | 【之十九】 | **A** | 用吸收前的完整设计算杠杆值 | ✅ **已完成**：正解不是杠杆来源而是**归一化**——`h = (xd²/xd'xd)/(T−1)`，hc2 得 `.0780607371` 对 Stata `.078060408`；见 #13 |
 | #7 ivregress absorb() | 【之二十】 | **A** | 自己做 within 变换后再委托后端 | ⏳ 待执行 |
 | #8 xtnbreg re/pa | 【之二十六】 | **A** | 继续用 e(V) 反推方差结构 | ⏳ 待执行 |
 | #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ⏳ 待执行 |
 | #10 margins asbalanced | 【之二十八】 | **A** | 反推 dydx + asbalanced | ⏳ 待执行 |
 | #11 xtpoisson re predict stdp | 【之二十九】 | **A** | 修 xtpoisson, re 的 e(V) | ⏳ 待执行 |
 | #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ⏳ 待执行 |
-| #13 xtreg fe vce(hc2) 后续 | 【之三十二】 | **A** | 反解 _abs_hat_correct 的行为 | ⏳ 待执行 |
+| #13 xtreg fe vce(hc2) 后续 | 【之三十二】 | **A** | 反解 _abs_hat_correct 的行为 | ✅ **已完成**：clustered meat 已含 `(n−1)/(n−K−1)·G/(G−1)`，只需再乘 HC2 权重；`h/(T−1)` 是全部内容 |
 | #14 GARCH ged | 【之三十三】 | **A** | 自己实现 GED 对数似然 | ⏳ 待执行 |
 | #15 xtreg re sa | 【之三十四】 | **A** | 把 SA 改为可选，默认换成一致估计量 | ⏳ 待执行 |
 | #16 GARCH 收敛稳健性 | 【之三十六】 | **A** | 专攻收敛：检查初值策略与参数化 | ⏳ 待执行 |

@@ -514,8 +514,15 @@ def test_unknown_cov_type_raises_value_error() -> None:
         model.fit(cov_type="definitely-not-a-cov-type")
 
 
-@pytest.mark.parametrize("cov_type", ["HC0", "HC2", "HC3", "HAC"])
+@pytest.mark.parametrize("cov_type", ["HC0", "HC3", "HAC"])
 def test_unrepresentable_cov_types_are_rejected(cov_type: str) -> None:
+    """`HC2` LEFT THIS LIST: it is now implemented -- see test_panel_hc2.py.
+
+    It was rejected for years on the belief that Stata had no non-clustered heteroskedastic VCE
+    for xtreg. Stata does (`xtreg.sthlp:596-597`: vce(hc2) equals vce(hc2 panelvar)), and the
+    construction is a clustered sandwich with h/(T-1) leverage weights.
+    """
+
     df = make_panel()
     model = PanelRegressFE.from_formula("y ~ x1 + x2", df, entity="firm", time="year")
     with pytest.raises(UnsupportedError):

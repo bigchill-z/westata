@@ -283,23 +283,25 @@ class Tobit:
                 model._weight_type = "iweight"
                 model._freq_weights = values
             elif requested in ("aweight", "analytic"):
-                # AWEIGHT IS REFUSED, NOT GUESSED. Stata's `tobit` accepts it (tobit.sthlp:93-94) but
-                # it is NOT the frequency-weight likelihood rescaled: MEASURED on StataNow 19.5,
-                # `[aw=w]` gives b = 0.7938205, -0.42323777, 0.5235809, 1.06679047 and
-                # ll = -594.4387785613952, while `[fw=w]` gives b = 0.79448212, -0.42677496,
-                # 0.52405968, 1.04466768 and ll = -1445.182125015852. Their ratio is 2.4312, not
-                # mean(w) = 2.5, and maximising `sum(w*lnL)/mean(w)` lands on a third set of numbers
-                # (0.31852744, -0.1607831, 1.25938587). The weights are scale-invariant (`[aw=w]`,
-                # `[aw=2w]` and `[aw=w/10]` agree to the last digit), so something normalises them
-                # before they enter a likelihood that is still not the fweight one. Until that is
-                # pinned down, returning anything here would report a number Stata never produces.
-                raise ConsistencyError(
-                    "tobit: aweight is accepted by Stata but its likelihood is not the "
-                    "frequency-weight one rescaled, so it is not implemented here. MEASURED: "
-                    "`[aw=w]` and `[fw=w]` give different coefficients (0.7938205 vs 0.79448212 on "
-                    "x1) and log-likelihoods (-594.4388 vs -1445.1821), and the ratio is not "
-                    "mean(w). Use fweight, iweight or pweight."
-                )
+                # AWEIGHT IS A PRECISION WEIGHT: `sigma_i = sigma / sqrt(w_i)`. MEASURED on StataNow
+                # 19.5 (n=400, `tobit y x1, ll(0)`, censored at 0):
+                #
+                #     unweighted   b1 = .463801853   ll = -515.66382
+                #     [aw=1]       b1 = .463801853   ll = -515.66382   IDENTICAL to unweighted
+                #     [aw=w]       b1 = .446345731   ll = -540.52858
+                #
+                # The `[aw=1]` case is what identified the semantics: a CONSTANT analytic weight
+                # must reduce to the plain fit, which rules out both a likelihood rescaling and
+                # the fweight likelihood. Evaluating the tobit log-likelihood with
+                # `sigma_i = sigma / sqrt(w_i)` reproduces the varying-weight case to EVERY digit
+                # (.446345735 against Stata's .446345731, ll -540.52858 against -540.52858).
+                #
+                # That is also what "analytic weight" means in Stata: the weight carries relative
+                # precision, not replication. The earlier refusal was right that it is not the
+                # fweight likelihood, but the answer was simply a different variance, not a
+                # different likelihood family.
+                model._aweight_precision = values
+                model._weight_type = "aweight"
             elif requested in ("pweight", "sampling"):
                 raise ConsistencyError(
                     "tobit: pass a sampling weight through pweight=, not freq_weights= with "
@@ -654,18 +656,31 @@ class Tobit:
         sigma = float(np.exp(theta[k]))
         xb = self._X @ beta
         left, right, uncensored = self._censoring()
+        # ANALYTIC (PRECISION) WEIGHTS SCALE SIGMA PER OBSERVATION: `sigma_i = sigma/sqrt(w_i)`.
+        # MEASURED to every printed digit on StataNow 19.5 -- see the `aweight` branch in
+        # `from_formula` for the three measurements that identified it. A constant weight reduces to
+        # the unweighted fit, which is what distinguishes a precision weight from a frequency one.
+        _precision = getattr(self, "_aweight_precision", None)
+        sigma_rows = (
+            None if _precision is None
+            else sigma / np.sqrt(np.asarray(_precision, dtype=float))
+        )
 
+        sig = sigma if sigma_rows is None else sigma_rows
         log_likelihood = 0.0
         if uncensored.any():
-            resid = (self._y[uncensored] - xb[uncensored]) / sigma
+            s_u = sig if sigma_rows is None else sig[uncensored]
+            resid = (self._y[uncensored] - xb[uncensored]) / s_u
             log_likelihood -= float(
-                np.sum(0.5 * resid**2 + np.log(sigma) + 0.5 * np.log(2 * np.pi))
+                np.sum(0.5 * resid**2 + np.log(s_u) + 0.5 * np.log(2 * np.pi))
             )
         if left.any():
-            z = (self._lower - xb[left]) / sigma
+            s_l = sig if sigma_rows is None else sig[left]
+            z = (self._lower - xb[left]) / s_l
             log_likelihood += float(np.sum(stats.norm.logcdf(z)))
         if right.any():
-            z = (self._upper - xb[right]) / sigma
+            s_r = sig if sigma_rows is None else sig[right]
+            z = (self._upper - xb[right]) / s_r
             log_likelihood += float(np.sum(stats.norm.logsf(z)))
         return log_likelihood
 

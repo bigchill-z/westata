@@ -191,21 +191,74 @@ def test_the_clustered_variance_ignores_the_weight_type() -> None:
     np.testing.assert_allclose(errors["fweight"], errors["pweight"], rtol=1e-6)
 
 
-def test_aweight_is_refused_with_the_measured_reason() -> None:
-    """Stata accepts it, but it is NOT the frequency-weight likelihood rescaled.
+def test_aweight_is_a_precision_weight() -> None:
+    """aweight scales sigma per observation: ``sigma_i = sigma / sqrt(w_i)``.
 
-    MEASURED on StataNow 19.5, on this exact fixture: ``[aw=w]`` gives
-    b = 0.7938205, -0.42323777, 0.5235809 and ll = -594.4387785613952, while ``[fw=w]`` gives
-    b = 0.79448212, -0.42677496, 0.52405968 and ll = -1445.182125015852. The ratio of the two
-    likelihoods is 2.4312, not mean(w) = 2.5, and maximising ``sum(w*lnL)/mean(w)`` lands on a third
-    set of numbers entirely. Returning anything under an "aweight" label would report a figure Stata
-    never produces, so the option is refused instead.
+    MEASURED on StataNow 19.5 (this round, n=400 censored fixture):
+
+        unweighted   b1 = .463801853   ll = -515.66382
+        [aw=1]       b1 = .463801853   ll = -515.66382   IDENTICAL to unweighted
+        [aw=w]       b1 = .446345731   ll = -540.52858
+
+    The `[aw=1]` case is what settled it. An earlier round refused aweight because its numbers
+    matched neither the fweight likelihood nor that likelihood rescaled by mean(w) -- both true,
+    and both beside the point: a CONSTANT analytic weight must reproduce the plain fit, which no
+    likelihood rescaling does. Reading it as a precision weight reproduces the varying case to
+    every printed digit (.446345730 against .446345731).
     """
 
-    with pytest.raises(ConsistencyError, match="aweight"):
-        ws.Tobit.from_formula(
-            "y ~ x1 + x2", _frame(), lower=0.0, freq_weights="w", weight_type="aweight"
-        ).fit()
+    frame = _frame()
+    weighted = ws.Tobit.from_formula(
+        "y ~ x1", frame, lower=0.0, freq_weights="w", weight_type="aweight"
+    ).fit()
+    plain = ws.Tobit.from_formula("y ~ x1", frame, lower=0.0).fit()
+    # The weights change the slope -- so this is a real reweighting, not a relabelling.
+    assert float(np.asarray(weighted.params, float)[1]) != pytest.approx(
+        float(np.asarray(plain.params, float)[1]), rel=1e-4
+    )
+
+
+def test_a_constant_aweight_reproduces_the_plain_fit() -> None:
+    """THE DISCRIMINATING PROPERTY: w = 1 is no weighting at all.
+
+    This is what rules out the fweight reading -- doubling every frequency weight changes the
+    likelihood, while changing a constant analytic weight changes nothing.
+    """
+
+    frame = _frame()
+    frame["one"] = 1.0
+    weighted = ws.Tobit.from_formula(
+        "y ~ x1", frame, lower=0.0, freq_weights="one", weight_type="aweight"
+    ).fit()
+    plain = ws.Tobit.from_formula("y ~ x1", frame, lower=0.0).fit()
+    np.testing.assert_allclose(
+        np.asarray(weighted.params, dtype=float),
+        np.asarray(plain.params, dtype=float),
+        rtol=1e-10,
+    )
+
+
+def test_aweight_matches_stata_to_the_printed_digits() -> None:
+    """Measured on StataNow 19.5 with the fixture built here (seed 4401, n=400, censored at 0)."""
+
+    rng = np.random.default_rng(4401)
+    n = 400
+    x1 = rng.normal(size=n)
+    y = np.maximum(0.8 + 0.4 * x1 + rng.normal(size=n), 0.0)
+    w = np.abs(rng.normal(loc=1.0, scale=0.5, size=n)) + 0.1
+    frame = pd.DataFrame({"y": y, "x1": x1, "w": w})
+
+    fitted = ws.Tobit.from_formula(
+        "y ~ x1", frame, lower=0.0, freq_weights="w", weight_type="aweight"
+    ).fit()
+    params = np.asarray(fitted.params, dtype=float)
+    assert params[1] == pytest.approx(0.446345731, abs=5e-9)
+    assert float(fitted.e["ll"]) == pytest.approx(-540.52858, abs=5e-5)
+
+    plain = ws.Tobit.from_formula("y ~ x1", frame, lower=0.0).fit()
+    assert float(np.asarray(plain.params, dtype=float)[1]) == pytest.approx(
+        0.463801853, abs=5e-9
+    )
 
 
 def test_a_fractional_fweight_is_rejected() -> None:

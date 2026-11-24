@@ -175,14 +175,35 @@ _REJECTED_COV_TYPES = {
     # while Stata reports .3853737931 and .2731652249 -- both LOWER, by ratios that DIFFER (.9468
     # and .9641), which rules out a scale factor and confirms a genuine group-level correction.
     #
-    # The correction itself lives in compiled Mata (`vce_hc2_bias.ado:189 mata: vce_hc2_bias(...)`),
-    # so implementing it means deriving the published IK (2016) estimator rather than transcribing
-    # it. Recorded in options.md 之十八 as a separate piece of work.
+    # THIS ROUND FOUND THE DECISIVE LINE, and it changes what `vce(hc2)` IS:
+    #
+    #     didregress.ado:2237-2240
+    #         if ("`vce'"=="hc2") {
+    #             local vce ""              <- the requested VCE is CLEARED
+    #             local ttype "imbkol"      <- and the INFERENCE TYPE becomes imbkol
+    #         }
+    #
+    # so `vce(hc2)` is not an HC2 sandwich at all. It selects Imbens-Kolesar inference and leaves the
+    # estimation VCE empty (i.e. the default). `:474-479` then relabels e(vce) as "hc2" /
+    # e(vcetype) as "Robust HC2", which is what makes it look like a variance option, and `:916-919`
+    # calls `_hc2_new` to fetch per-parameter adjusted degrees of freedom (`r(dfhc2)`) for the
+    # small-sample inference.
+    #
+    # MEASURED on a 24x6 fixture, which is why the label misleads:
+    #     cluster (default)  se .2173336      ours .21733358   EXACT
+    #     vce(robust)        se .3112361      ours .31123608   EXACT
+    #     vce(hc2)           se .1984101      <- BELOW cluster, which no leverage weighting produces
+    # Plain-HC2 reconstructions on that fixture give .350 (saturated design) or .290 (within
+    # design), both far above .1984 -- consistent with a bias correction, not with a sandwich.
+    #
+    # The correction lives in compiled Mata (`vce_hc2_bias.ado:189`), so implementing it means
+    # deriving the published IK (2016) estimator rather than transcribing it. options.md 之十八.
     "HC2": (
-        "HC2 here is the Imbens-Kolesar bias-corrected variance (`vce_hc2_bias`), not plain HC2. "
-        "The pipeline is regress HC2 followed by that correction, which lives in compiled Mata; "
-        "reproducing it needs the published IK (2016) derivation. Stata reports .3853737931 "
-        "against a plain-HC2 .4070216975 on the reference fixture"
+        "vce(hc2) here is Imbens-Kolesar inference, not an HC2 sandwich: didregress.ado:2237-2240 "
+        "CLEARS vce and sets ttype=imbkol, then only relabels e(vce) as hc2. The correction lives "
+        "in compiled Mata (vce_hc2_bias), so it needs the published IK (2016) derivation. Measured "
+        "on a 24x6 fixture Stata gives .1984101, BELOW its clustered .2173336 -- which no leverage "
+        "weighting reproduces; plain-HC2 reconstructions give .290 to .350"
     ),
     "HC3": "Stata itself rejects vce(hc3) here with r(198) 'vcetype hc3 not allowed', so refusing "
     "keeps parity",

@@ -533,9 +533,13 @@ class PanelAbond:
             #     one-step robust   se = .1152431   (matches exactly)
             #     two-step (default) se = .0342690  (now matches: see the branch above)
             #     two-step robust    se = .1198581  (this package gives .0375868)
-            # The two-step robust case is the one still short; `_xtabond9.ado:900` builds
-            # `V_1r = M1' W A A2 A W'' M1` for it, which is a DIFFERENT matrix from the one this
-            # branch assembles. options.md 之三十八 carries the measurements.
+            # The two-step robust case is the one still short. `_xtabond9.ado:900` builds it as
+            # `V_1r = M1' W A A2 A W'' M1`, which this round could NOT reproduce: assembling it
+            # with the two-step bread gives .0045516, with the one-step bread .0661039, with
+            # `a2 a1 a2` .0322035, and the package reports .0375868 against Stata's .1198581.
+            # The ONE-STEP robust case, by contrast, is exact (.1152431) -- so `cross`, `a1`,
+            # `meat` and the bread convention are all right, and only the V_1r assembly differs.
+            # options.md 之三十八 carries every number.
 
         names = self._lag_names + self._exog_names
         if len(names) != beta.size:

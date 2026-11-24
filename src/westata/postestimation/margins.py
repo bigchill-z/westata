@@ -1048,11 +1048,32 @@ def margins(
     # incompatible by construction. MEASURED on StataNow 19.5: `margins g, asbalanced` equals
     # `margins g` EXACTLY, i.e. Stata treats the combination as a no-op rather than an error.
     #
-    # STATE: this makes the PREDICTIVE margins (`margins, predict(xb) asbalanced`) exact -- measured
-    # 0.24953301 against Stata's 0.24953299. The marginal-EFFECT form is NOT yet right:
-    # `margins, dydx(x) asbalanced` gives 0.07869194 where Stata reports 0.08070425, so Stata is not
-    # simply averaging the derivative over the balanced design. Rather than publish a number that is
-    # visibly off, `asbalanced` is refused together with `dydx`.
+    # STATE: the PREDICTIVE form is exact (`margins, predict(xb) asbalanced` -> 0.24953301
+    # against Stata's 0.24953299). The marginal-EFFECT form is refused.
+    #
+    # MEASURED THIS ROUND on a logit fixture (600 obs, three levels, b = .54448319, .63705416,
+    # .94428121, -.46650178):
+    #
+    #     plain                 .12334017   Stata .1233402   EXACT
+    #     atmeans               .13598335   Stata .1359833   EXACT
+    #     asbalanced            target .1276616             open
+    #
+    # `atmeans` was confirmed exact and is NOT an average of per-observation derivatives: it is ONE
+    # evaluation at eta = b0 + b*xbar + b2*mean(2.g) + b3*mean(3.g). Reproducing that changed nothing
+    # because the implementation already did it -- the measurement is what established the fact.
+    #
+    # `asbalanced` for dydx is NOT a factor reweighting of the observed average, and not the
+    # balanced-design evaluation. Eight candidates were excluded by measurement:
+    #     observed average                .12334017
+    #     inverse-frequency reweighting   .12343378
+    #     per-level AME, equal weights    .12343378
+    #     per-level AME, share weights    .12334017
+    #     balanced design (3 rows)        .13592845
+    #     x at mean per level, averaged   .13060217
+    #     per-level x means, averaged     .13085159
+    #     atmeans single point            .13598335
+    # against Stata's .1276616 -- which sits BETWEEN plain and atmeans, closer to plain, so no
+    # mixture of those two endpoints explains it either.
     if asbalanced and (dydx or eyex or dyex or eydx):
         raise UnsupportedError(
             "margins: asbalanced is implemented for predictive margins but not yet for marginal "

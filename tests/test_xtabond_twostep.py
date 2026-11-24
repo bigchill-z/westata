@@ -120,6 +120,22 @@ def test_the_standard_error_gap_is_recorded_not_papered_over() -> None:
     assert two == pytest.approx(stata, rel=0.2)
 
 
+def test_the_docstring_states_the_known_gap() -> None:
+    """The limitation must be readable where a caller looks first, not only in the audit table."""
+
+    doc = ws.PanelAbond.fit.__doc__ or ""
+    assert "KNOWN GAP" in doc
+    assert "Windmeijer" in doc
+
+
+def test_the_docstring_records_both_sample_sizes() -> None:
+    """Both measurements belong there: one point could be a coincidence."""
+
+    doc = ws.PanelAbond.fit.__doc__ or ""
+    assert "N=40" in doc
+    assert "N=80" in doc
+
+
 def test_the_covariance_is_symmetric() -> None:
     fitted = _fit(twostep=True)
     covariance = np.asarray(fitted.cov_params(), dtype=float)

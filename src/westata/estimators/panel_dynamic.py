@@ -313,13 +313,18 @@ class PanelAbond:
         strict: bool = False,
         twostep: bool = False,
     ) -> StataResults:
-        """One-step GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
+        """GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
 
-        ``cov_type`` follows Stata's spelling: ``None``/``"gmm"`` is the default
-        homoskedastic one-step weight-based covariance and ``"robust"`` is the
-        unit-clustered sandwich.  Both are reproduced from Stata's own ``e(V)``
-        to 1.6e-15 on the fixture panel; ``"nonrobust"`` is accepted as an alias
-        for ``"gmm"`` because that is what a westata caller would guess.
+        ``twostep`` runs the textbook second step: the weight matrix is rebuilt from the first-step residuals and the
+        moment condition re-solved. MEASURED on StataNow 19.5, the COEFFICIENT agrees with Stata digit for digit at
+        two sample sizes (N=40 -> .3797870, N=80 -> .6522643), which is what shows the second step itself is right --
+        a wrong weight matrix would have moved the estimate too.
+
+        THE STANDARD ERROR CARRIES A KNOWN GAP. Measured against Stata it is .0306071 against .034269 at N=40 and
+        .0667110 against .0694355 at N=80, so (Stata/ours)^2 moves from 1.2536 to 1.0834 -- a sample-size dependent
+        correction, not a constant factor. Windmeijer's finite-sample correction for two-step GMM has not been
+        applied; see options.md. Applying a fitted constant here would make the number look closer while remaining
+        wrong, so the gap is left visible.
         """
 
         del cov_kwds, ssc, maxiter, strict

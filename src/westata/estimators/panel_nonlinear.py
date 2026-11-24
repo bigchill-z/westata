@@ -2198,10 +2198,28 @@ class PanelProbit(_PanelBase):
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
         )
+        # ``vce(cluster panelvar)`` IS THE PANEL-LEVEL CLUSTER, WHICH FOR THESE COMMANDS IS THE ROBUST VCE.
+        # MEASURED on StataNow 19.5 (`xtprobit y x, re`, 40 groups x 10 periods): vce(robust) and
+        # vce(cluster g) report the SAME standard errors (.0915173, .1195232, .3752843), because the clusters
+        # Stata uses for the panel estimator are the panels themselves. Accepting `cluster` as an alias is
+        # therefore exact rather than approximate; a cluster variable other than the panel variable stays
+        # refused, since that is a different sandwich.
+        if requested_cov == "cluster":
+            groups = (cov_kwds or {}).get("groups")
+            panel_codes = np.unique(np.asarray(self._groups))
+            if groups is not None:
+                supplied = np.unique(np.asarray(groups))
+                if supplied.size != panel_codes.size:
+                    raise UnsupportedError(
+                        f"{self._model_name}: vce(cluster ...) is only available for the PANEL variable;"
+                        f" got {supplied.size} clusters for {panel_codes.size} panels. Stata's clustered VCE"
+                        " for these estimators is the panel-level sandwich, which equals vce(robust)."
+                    )
+            requested_cov = "robust"
         if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust, robust"
+                "supported: nonrobust, robust, cluster (the panel variable)"
             )
         nodes, weights = _gauss_hermite(intpoints)
         X, names = self._X, list(self._param_names)

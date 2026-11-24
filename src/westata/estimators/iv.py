@@ -1483,6 +1483,13 @@ class IVGMM(IV2SLS):
                     "weight matrix as well as the covariance"
                 )
             return {"weight_type": "clustered", "clusters": clusters}
+        # ``wmatrix(unadjusted)`` ASKS FOR A DIFFERENT WEIGHT MATRIX, INDEPENDENTLY OF ``vce()``.
+        # MEASURED on StataNow 19.5 (`ivregress gmm y x (w = z1 z2)`, 400 rows): the default and
+        # `wmatrix(robust)` both give w = .5118673, while `wmatrix(unadjusted)` gives .5123169 -- so the
+        # option changes the ESTIMATE, not merely its covariance. linearmodels' weight_type="unadjusted"
+        # reproduces Stata's coefficients (.5123169 / .3424611 / 1.026884) to every printed digit.
+        if str(getattr(self, "_wmatrix", "") or "").lower() == "unadjusted":
+            return {"weight_type": "unadjusted"}
         return {}
 
     def _stata_two_step_covariance(self) -> np.ndarray:
@@ -1547,6 +1554,20 @@ class IVGMM(IV2SLS):
         test because the coefficients were already exact.
         """
 
+        # `wmatrix` is Stata's standalone option for the GMM weight matrix; it is not a VCE, so it travels
+        # separately from cov_type. `robust` is the default and needs no branch; `hac` is not implemented.
+        _wmatrix = str(kwargs.pop("wmatrix", "") or "").lower()
+        if _wmatrix == "hac":
+            raise UnsupportedError(
+                "ivregress gmm: wmatrix(hac) is not available. Stata computes a HAC moment covariance for the"
+                " weight matrix; this package uses it only as a variance estimator (vce(hac)). Use"
+                " wmatrix(robust), the default, or wmatrix(unadjusted)."
+            )
+        if _wmatrix not in ("", "robust", "unadjusted"):
+            raise ValueError(
+                f"ivregress gmm: unknown wmatrix {_wmatrix!r}; Stata offers robust (default), unadjusted and hac"
+            )
+        self._wmatrix = _wmatrix
         self._explicit_cov_type = cov_type is not None
         return super().fit(cov_type, cov_kwds, ssc, **kwargs)
 

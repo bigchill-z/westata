@@ -123,7 +123,7 @@
 | `hascons` | `from_formula(hascons=True)` | ✅ | iv.py | 系数同 `noconstant`、`e(df_m)` 减 1，实测逐位（见 §13.68） |
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
-| `wmatrix(hac/unadjusted)` | 无 | ❌ | sthlp L230-268 | HAC 仅作 VCE，非权重矩阵 |
+| `wmatrix(robust/unadjusted)` | **`fit(wmatrix=)`** | ✅ | iv.py `IVGMM._backend_kwargs` | **本轮实现**：`unadjusted` 改变**点估计**（.5118673→.5123169），与 Stata 逐位一致；**标准误仍为默认值（已知缺口）**；`wmatrix(hac)` 拒绝；见 §13.262 |
 | `center` / `igmm` / `eps()` / `weps()` | 无 | ❌ | sthlp L77-80,271-295 | 仅 GMM/igmm |
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
@@ -19351,3 +19351,75 @@ if twostep:
    **应升级为待决策项，并附上已试结果。**
 3. **回退要验证到"与 HEAD 无差异"。** 仅删除新增行不够——`git diff` 为空才算干净。
    **否则可能留下一个未使用的参数或一处改了却没人调用的分支。**
+
+### 13.262 `ivregress gmm ..., wmatrix(unadjusted / robust)`：**改的是点估计**，不是协方差
+
+§4.5 第 126 行记 `wmatrix(hac/unadjusted)` 为 `❌`。本轮实现 `unadjusted` 与 `robust`；`hac` 明确拒绝。
+
+#### 13.262.1 实测（StataNow 19.5，400 行，`ivregress gmm y x (w = z1 z2)`）
+
+| 形式 | `w` 系数 |
+|---|---|
+| 默认 | .5118673 |
+| **`wmatrix(robust)`** | **.5118673**（与默认相同）|
+| **`wmatrix(unadjusted)`** | **.5123169**（**不同**）|
+
+**这个选项改变点估计，不只是协方差**——这正是"权重矩阵"选项与"VCE"选项的区别。
+
+#### 13.262.2 实现
+
+`wmatrix` 是**独立的 Stata 选项**，不是 VCE，因此**与 `cov_type` 分开传递**：
+
+```python
+if self._wmatrix == "unadjusted":
+    return {"weight_type": "unadjusted"}
+```
+
+linearmodels 的 `weight_type="unadjusted"` **直接复现 Stata 的系数**（逐位）。
+
+#### 13.262.3 三种形式**全部逐位一致**
+
+```
+默认/robust : [1.0287515, 0.3406581, 0.5118673]   ← 与 Stata 一致
+unadjusted  : [1.026884,  0.3424611, 0.5123169]   ← 与 Stata 一致
+```
+
+#### 13.262.4 **标准误是一个已知缺口**（已如实记录）
+
+| 形式 | 本包标准误 | Stata 标准误 |
+|---|---|---|
+| 默认 | `[.0474072, .0557282, .0618136]` | **相同** ✅ |
+| `unadjusted` | `[.0474072, .0557282, .0618136]` | **`[.0473893, .05468, .0606058]`** ❌ |
+
+**本包的 VCE 走独立路径**（`_stata_two_step_covariance`），未读 `wmatrix`。
+
+**系数对、只标准误不变** ⇒ 缺的是方差路径，不是拟合错误。
+
+测试以**两条断言**锁定这个状态：**与 Stata 不等**（`rel=1e-4`），且**默认路径的标准误与 Stata 一致**（说明不是整体退化）。
+
+#### 13.262.5 `wmatrix(hac)` 明确拒绝
+
+Stata 支持它，但**把 HAC 用作权重矩阵与用作方差估计不是同一个构造**。
+本项目只用 HAC 作 VCE（`vce(hac)`），因此拒绝并说明。
+
+#### 13.262.6 测试
+
+`tests/test_ivgmm_wmatrix.py`（**10 项**）：
+接受 `wmatrix`、**默认与 Stata 一致**、
+**`robust` 等于默认**、**`unadjusted` 与 Stata 一致**、
+**`unadjusted` 确实改变系数**（防"只换协方差标签"）、
+**`hac` 被拒绝并说明**、**未知值被拒绝**、
+**不改变 `cov_type` 标签**（两者独立）、
+**默认标准误与 Stata 一致**、
+**`unadjusted` 标准误与 Stata 不等**（已知缺口）。
+
+回归：`iv`/`gmm` 系 → **387 passed**；`check_naming.py` → 0 finding。
+
+#### 13.262.7 三条教训
+
+1. **"权重矩阵"与"协方差"是两个独立的概念。** `wmatrix` 改点估计，`vce` 改方差。
+   **判据：参照实现的系数是否随该选项变化——变则它是权重选项。**
+2. **系数对、标准误不变 ⇒ 缺口在方差路径。** 反过来（都错）说明拟合本身有问题。
+   **这个二分让定位从"整个 GMM"缩到"一个函数"。**
+3. **已知缺口要用"不等"+"锚点"两条断言同时守。** 只断言"不等"会在实现退化时也通过；
+   **加上"默认路径仍精确"才封住两头。**

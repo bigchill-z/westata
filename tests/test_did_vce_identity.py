@@ -71,14 +71,18 @@ def test_hc2_is_refused() -> None:
         _fit("HC2")
 
 
-def test_the_refusal_explains_the_option_is_not_a_sandwich() -> None:
-    """The message has to say what vce(hc2) ACTUALLY is, or a reader will try to build an HC2 matrix."""
+def test_the_refusal_explains_what_the_option_actually_is() -> None:
+    """The message must name the mechanism. It was first written as "IK bias correction of the
+    variance", which READING vce_hc2_bias.mata disproved: the Imbens-Kolar block (:552-569) produces
+    per-parameter degrees of freedom (r(dfhc2)) and never touches V. The refusal now says that, so a
+    reader is not sent looking for a variance formula that does not exist.
+    """
 
     with pytest.raises(Exception) as captured:
         _fit("HC2")
     message = str(captured.value)
-    assert "2237-2240" in message
-    assert "ttype=imbkol" in message
+    assert "r(dfhc2)" in message
+    assert "DEGREES OF FREEDOM" in message
 
 
 def test_the_point_estimate_is_the_same_under_both_working_vces() -> None:

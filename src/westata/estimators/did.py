@@ -192,18 +192,39 @@ _REJECTED_COV_TYPES = {
     # MEASURED on a 24x6 fixture, which is why the label misleads:
     #     cluster (default)  se .2173336      ours .21733358   EXACT
     #     vce(robust)        se .3112361      ours .31123608   EXACT
-    #     vce(hc2)           se .1984101      <- BELOW cluster, which no leverage weighting produces
-    # Plain-HC2 reconstructions on that fixture give .350 (saturated design) or .290 (within
-    # design), both far above .1984 -- consistent with a bias correction, not with a sandwich.
+    #     vce(hc2)           se .1984101      <- BELOW cluster
     #
-    # The correction lives in compiled Mata (`vce_hc2_bias.ado:189`), so implementing it means
-    # deriving the published IK (2016) estimator rather than transcribing it. options.md 之十八.
+    # THE ROUTINE ITSELF IS READABLE AFTER ALL, and reading it corrects an earlier guess.
+    # `vce_hc2_bias.mata` is 655 lines of source; only `_abs_hat_correct` is compiled. It computes:
+    #     :386-421  Hatj = hat values (with the absorbed variable when one is present)
+    #     :420      Dj   = 1/sqrt(1 - h_j)
+    #     :427-431  Aj   = (rwj*uj*Dj) :* Qj ,  V = Aj'Aj
+    #     :499-501  V = Ri*V*Ri' ,  V = fc:*V
+    #     :578      st_matrix("r(V)", V)
+    #
+    # and the Imbens-Kolesar block at :552-569 computes `dfa[i]` -- a PER-PARAMETER DEGREE OF
+    # FREEDOM from the eigenvalues of G = diag(s2e*A) - s2e*(B*B') -- returned as `r(dfhc2)` and
+    # used by `_hc2_new` to give the coefficient table a t distribution. IT DOES NOT TOUCH V.
+    #
+    # So the earlier story ("the SE is IK-corrected, which is why it is below the clustered value")
+    # was wrong about the mechanism. `vce(hc2)` IS an HC2 sandwich; the IK piece is the df.
+    #
+    # WHAT REMAINS is that the HC2 sandwich on this fixture still does not reproduce .1984101: the
+    # within design with its own leverage gives .283-.296, and the saturated leverage gives
+    # .31123608 -- exactly the HC1 value, because a constant h makes 1/sqrt(1-h) cancel against the
+    # factor. The measured .1984101 has only 40.6% of HC1's VARIANCE, which no leverage weighting
+    # reaches, and that is consistent with `:2237-2240` leaving the ESTIMATION VCE empty: the matrix
+    # being adjusted is the default one, not HC1. Transcribing the rest needs the design `areg`
+    # actually used, which `_abs_hat_correct` (compiled) is part of.
+    #
+    # options.md 之十八 carries the measurements.
     "HC2": (
-        "vce(hc2) here is Imbens-Kolesar inference, not an HC2 sandwich: didregress.ado:2237-2240 "
-        "CLEARS vce and sets ttype=imbkol, then only relabels e(vce) as hc2. The correction lives "
-        "in compiled Mata (vce_hc2_bias), so it needs the published IK (2016) derivation. Measured "
-        "on a 24x6 fixture Stata gives .1984101, BELOW its clustered .2173336 -- which no leverage "
-        "weighting reproduces; plain-HC2 reconstructions give .290 to .350"
+        "vce(hc2) is an HC2 sandwich whose leverage includes the absorbed variable, and the"
+        " Imbens-Kolesar piece supplies only per-parameter DEGREES OF FREEDOM (r(dfhc2)), not a"
+        " variance correction -- read from vce_hc2_bias.mata:386-578. This adapter does not yet"
+        " reproduce the matrix: on a 24x6 fixture Stata gives .1984101, which is 40.6% of HC1's"
+        " variance and below the clustered .2173336, so the matrix being adjusted is the DEFAULT"
+        " VCE (didregress.ado:2237-2240 clears vce) rather than the robust one"
     ),
     "HC3": "Stata itself rejects vce(hc3) here with r(198) 'vcetype hc3 not allowed', so refusing "
     "keeps parity",

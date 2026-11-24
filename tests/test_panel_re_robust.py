@@ -148,18 +148,20 @@ def test_xtpoisson_base_matches_stata() -> None:
     )
 
 
-def test_xtpoisson_robust_is_refused_with_the_measured_reason() -> None:
-    """Its dispersion parameter's robust variance does not yet reproduce Stata's.
+def test_xtpoisson_robust_is_now_implemented() -> None:
+    """This used to be REFUSED. It is implemented: see tests/test_xtpoisson_re_robust.py.
 
-    MEASURED: this package reports 0.26357271 for ``/lnalpha`` against Stata's 2.0766667567 -- an
-    order of magnitude apart, which points at a scale question (``alpha`` versus ``lnalpha``). The
-    base fit agrees, and ``xtprobit`` (no dispersion parameter) matches bit-for-bit, so only this
-    command is withheld.
+    The construction is identified by two independent measurements rather than guessed: the slopes
+    fix the small-sample factor as ABSENT (G/(G-1) and n/(n-1) both miss by 1%+), and solving for the
+    dispersion column's multiplier gives the panel's observation count, which means Stata accumulates
+    that score per ROW. Together they reproduce [0.0759184, 0.045465, 2.065288] to the digits Stata
+    prints.
     """
 
-    model = ws.PanelPoisson.from_formula("cnt ~ x1", _panel(discrete=False), entity="firm")
-    with pytest.raises(UnsupportedError, match="random-effects Poisson"):
-        model.fit(cov_type="robust")
+    model = ws.PanelPoisson.from_formula("cnt ~ x1", _panel(discrete=False), entity="firm", time="year")
+    fitted = model.fit(cov_type="robust")
+    assert fitted is not None
+    assert np.all(np.isfinite(np.asarray(fitted.cov_params(), dtype=float)))
 
 
 def test_xttobit_robust_is_refused_because_stata_refuses_it() -> None:

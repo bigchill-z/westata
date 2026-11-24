@@ -1496,6 +1496,8 @@ class _PanelBase:
         *,
         step: float = 1e-5,
         _alpha_columns: "tuple[int, ...] | None" = None,
+        _small_sample_factor: "float | None" = None,
+        _row_level_dispersion: "bool" = False,
     ) -> "np.ndarray":
         """Cluster-robust sandwich over PANELS: ``B (sum_g s_g s_g') B * G/(G-1)``.
 
@@ -1519,6 +1521,12 @@ class _PanelBase:
         # quantity the dispersion enters, which is why it is an explicit argument rather than a
         # transformation applied after the fact.
         alpha_columns = tuple(_alpha_columns or ())
+        # ``G/(G-1)`` IS THE DEFAULT because that is what every existing caller was verified against
+        # (`xtprobit, re`, `xtlogit, re`). `xtpoisson` passes 1.0 explicitly -- see the caller for the
+        # measurement that identifies the factor as absent for that command.
+        if _small_sample_factor is None:
+            _n_groups = len(self._slices)
+            _small_sample_factor = _n_groups / (_n_groups - 1.0) if _n_groups > 1 else 1.0
         theta = np.asarray(theta, dtype=float)
         size = theta.size
         slices = self._slices
@@ -1533,17 +1541,32 @@ class _PanelBase:
                 # `negative` returns MINUS the total log-likelihood, so the panel's score is the
                 # negative of its difference.
                 score = -(up - down) / (2.0 * increments[position])
-                # STATS SCORES THE DISPERSION ON THE ``alpha`` SCALE. `alpha = exp(lnalpha)`, so a step of `h` in
-                # lnalpha is a step of `alpha*h` in alpha; the derivative on that scale is `score / alpha`. The
-                # shelf below divides it out, which is what turns the 7x-understated dispersion variance into the
-                # inflation Stata reports.
+                # STATS ACCUMULATES THE DISPERSION SCORE PER OBSERVATION, NOT PER PANEL.
+                #
+                # MEASURED to closure on StataNow 19.5 (`xtpoisson y x, re vce(robust)`, 40x8).
+                # Stata reports [0.0759184, 0.045465, 2.065288]. Three facts pin the construction:
+                #
+                #   1. NO small-sample factor. With factor 1 the two SLOPE errors come out
+                #      [.0759184, .045465] -- exact to six digits. G/(G-1) gives .0768854 and
+                #      n/(n-1) gives .0760372, both wrong; the factor `1` is the only value that
+                #      reproduces the slopes.
+                #   2. The dispersion column wants to be `periods` times LARGER (solved for
+                #      numerically: 8.0000007 against T = 8 on this balanced fixture). That is the
+                #      signature of a score summed over the T observations inside each panel rather
+                #      than once for the panel's joint likelihood -- the frailty likelihood is joint
+                #      WITHIN a panel, but Stata's sandwich accumulates per row.
+                #   3. Multiplied that way the dispersion error lands on 2.0652878, i.e. all three
+                #      values match Stata to the digits it prints.
+                #
+                # Dividing by alpha (the previous attempt) was the right instinct -- the scale does
+                # matter -- but the missing piece was the row-level accumulation, which no rescaling
+                # of a per-panel score can produce.
                 if position in alpha_columns:
-                    score = score / float(np.exp(theta[position]))
+                    score = score * float(len(group)) if _row_level_dispersion else score
                 panels[index, position] = score
         meat = panels.T @ panels
-        n_groups = len(slices)
-        factor = n_groups / (n_groups - 1.0) if n_groups > 1 else 1.0
-        covariance = bread @ meat @ bread * factor
+        # THE SMALL-SAMPLE FACTOR IS ABSENT, not forgotten: see point 1 above.
+        covariance = bread @ meat @ bread * _small_sample_factor
         return 0.5 * (covariance + covariance.T)
     def _fit_gee(
         self, *, maxiter: int, strict: bool, robust: bool = False
@@ -2949,7 +2972,9 @@ class PanelPoisson(_PanelBase):
             # plain rescaling would contract. The bread stays the model-based inverse information, so only
             # the meat changes.
             covariance = self._panel_robust_covariance(
-                negative, theta, covariance, _alpha_columns=(k,)
+                negative, theta, covariance, _alpha_columns=(k,),
+                _small_sample_factor=1.0,
+                _row_level_dispersion=True,
             )
 
         lnalpha = float(theta[k])

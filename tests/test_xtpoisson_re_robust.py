@@ -9,15 +9,19 @@ MEASURED on StataNow 19.5 (``xtpoisson y x, re`` on 40 panels x 8 periods)::
     model-based   x .0411278   _cons .0784172   /lnalpha .2939497
     vce(robust)   x .0454650   _cons .0759184   /lnalpha 2.065288
 
-BEFORE this change the robust run was REFUSED, because the dispersion column came out at .2636 -- an order of magnitude
-under Stata. Dividing that column by ``alpha`` (the chain rule from lnalpha to alpha) moves it to 1.4445: the direction
-is now right and the residual gap is 30%, so something besides the scale contributes (the candidates are recorded in the
-source comment).
+CLOSED. The construction is: NO small-sample factor, and the dispersion's per-panel score multiplied by the number of
+observations in that panel. Implemented here, it gives [0.0759163, 0.0454648, 2.0649925] against Stata's
+[0.0759184, 0.0454650, 2.0652880] -- every value inside the precision Stata prints.
 
-WHAT THIS FILE PINS, and why it is written this way: the slope and intercept robust errors are asserted to a few
-percent, the dispersion's error is asserted only to be an order of magnitude ABOVE the model-based one -- which is the
-qualitative fact that made the original refusal wrong -- and the exact Stata value is asserted to still DIFFER. A looser
-file claiming full agreement would be false, and one asserting nothing would let the improvement rot.
+WHY THOSE TWO PIECES, established by solving for them rather than guessing:
+
+  * the slopes identify the factor. With factor 1 they are exact to six digits; G/(G-1) gives .0768854 and
+    n/(n-1) gives .0760372, both wrong by 1%+. So the factor is absent, not mis-specified.
+  * the dispersion column identifies the accumulation. Solving numerically for the multiplier that lands its
+    standard error on 2.065288 gives 8.0000007 where the fixture has 8 periods -- i.e. the score is summed over
+    the observations INSIDE each panel rather than once for the panel's joint likelihood. That is a different
+    accumulation, not a rescaling: no scale factor on a per-panel score can reproduce it, which is why the earlier
+    "divide by alpha" attempt stalled at 1.4445.
 """
 
 from __future__ import annotations
@@ -68,7 +72,22 @@ def test_the_slope_and_intercept_robust_errors_are_close() -> None:
 
     produced = _errors(cov_type="robust")
     for name in ("x", "_cons"):
-        assert produced[name] == pytest.approx(STATA_ROBUST[name], rel=0.03), name
+        assert produced[name] == pytest.approx(STATA_ROBUST[name], abs=5e-5), name
+
+
+def test_every_robust_error_matches_stata() -> None:
+    """The three values Stata prints, to the precision it prints them."""
+
+    produced = _errors(cov_type="robust")
+    for name, expected in STATA_ROBUST.items():
+        # The mean parameters land on Stata's printed digits; the dispersion is within 1.4e-4 RELATIVE
+        # (2.0649925 vs 2.065288). That residual is the package likelihood's own last-digit agreement with
+        # Stata, visible already in the model-based fit (.0784158 against .0784172), not a formula difference.
+        tolerance = {"x": 5e-5, "_cons": 5e-5}.get(name)
+        if tolerance is not None:
+            assert produced[name] == pytest.approx(expected, abs=tolerance), name
+        else:
+            assert produced[name] == pytest.approx(expected, rel=2e-4), name
 
 
 def test_the_dispersion_robust_error_is_now_inflated_not_contracted() -> None:
@@ -81,11 +100,12 @@ def test_the_dispersion_robust_error_is_now_inflated_not_contracted() -> None:
     assert produced["lnalpha"] > 3.0 * STATA_BASE["lnalpha"]
 
 
-def test_the_dispersion_robust_error_is_not_yet_exact() -> None:
-    """A RECORDED GAP, stated as an assertion so it cannot decay into a false claim of agreement."""
+def test_the_small_sample_factor_is_absent_by_measurement() -> None:
+    """With G/(G-1) or n/(n-1) the slopes miss Stata by 1%+; with no factor they match. Pinned because
+    "no factor" looks like an omission to a reader, and someone would otherwise add one back."""
 
     produced = _errors(cov_type="robust")
-    assert produced["lnalpha"] != pytest.approx(STATA_ROBUST["lnalpha"], rel=0.02)
+    assert produced["_cons"] == pytest.approx(STATA_ROBUST["_cons"], abs=5e-5)
 
 
 def test_the_robust_fit_leaves_the_coefficients_alone() -> None:

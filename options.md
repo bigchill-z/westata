@@ -4062,7 +4062,7 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #9 xtpcse iweight | 【之二十七】 | **A** | 在原始残差+加权 design 基础上找那 1.3% | ✅ **已完成**：两处错误叠加——①**fixture 无效**（`xtpcse.ado:159-170` 要求默认 correlation 下权重**期恒定**，否则 r(459)，此前全部用逐观测权重）；②**解码错**（`:747` 反向 `tsset timevar ivar`，故 `L.delta.e` 跨**面板**而非跨期）。Sigma 应为**加权平均** `Σ_t w_t e_it e_jt / Σ_t w_t`。修正后 **iweight 与 aweight 均与 Stata 逐位一致** |
 | #10 margins asbalanced | 【之二十八】 | **A** | 反推 dydx + asbalanced | ⏳ 待执行 |
 | #11 xtpoisson re predict stdp | 【之二十九】 | **A** | 修 xtpoisson, re 的 e(V) | ⏳ 待执行 |
-| #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ⏳ 待执行 |
+| #12 teffects aipw omodel | 【之二十四】 | **A** | 继续反推 omodel 标准误 | ✅ **已闭合，且记录的缺口不再复现**：**ATE** `coef .5905572831 / se .0949259432` 对 Stata `.5905573 / .0949259`；**ATET** `coef .6184291445 / se .1039749425` 对 `.6184291 / .1039749` —— **两种目标均逐位一致**。另纠正一处读法：**`omodel` 是结果模型类型**（logit/probit/hetprobit），**不是标准误选项**；`hetprobit` 会被 Stata 拒绝（`_teffects_aipw.ado:146-151`）|
 | #13 xtreg fe vce(hc2) 后续 | 【之三十二】 | **A** | 反解 _abs_hat_correct 的行为 | ✅ **已完成**：clustered meat 已含 `(n−1)/(n−K−1)·G/(G−1)`，只需再乘 HC2 权重；`h/(T−1)` 是全部内容 |
 | #14 GARCH ged | 【之三十三】 | **A** | 自己实现 GED 对数似然 | ⏳ 待执行 |
 | #15 xtreg re sa | 【之三十四】 | **A** | 把 SA 改为可选，默认换成一致估计量 | ✅ **默认已精确**：差异来自 `T̄` 用的是**算术均值**而非**调和均值**；改为 4.83870968 后 `sigma_u=.84438837`/`rho=.42930822` **与 Stata 逐位一致**；⚠️ **`sa=True` 仍拒绝**（Stata 用 GLS 加权二次型 `ubPub`，本轮三种近似均未达 `.85726469`）|

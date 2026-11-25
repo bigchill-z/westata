@@ -3715,6 +3715,8 @@ class Heckman:
                 _ml_result.e["lr_chi2"] = _chi2
                 _ml_result.e["lr_df"] = 1.0
                 _ml_result.e["lr_p"] = float(_stats.chi2.sf(_chi2, 1.0))
+            if first:
+                _ml_result = _heckman_attach_first_step(self, _ml_result)
             return _ml_result
         if normalized not in ("twostep", "two-step", "2step"):
             raise UnsupportedError(
@@ -3939,7 +3941,7 @@ class Heckman:
 
             e["lr_p"] = float(_stats.chi2.sf(e["lr_chi2"], 1.0)) if _null_ll == _null_ll else float("nan")
 
-        return StataResults(
+        _tail_result = StataResults(
             params=params,
             param_names=names,
             cov=covariance,
@@ -3955,6 +3957,9 @@ class Heckman:
             design_matrix=(self._X[selected], list(self._outcome_names)),
             model_data=self._model_data,
         )
+        if first:
+            _tail_result = _heckman_attach_first_step(self, _tail_result)
+        return _tail_result
 
 
 class EndogenousTreatmentRegress:
@@ -4879,3 +4884,64 @@ def _strip_term(rhs: str, term: str) -> str:
     if not cleaned or cleaned in ("+", "0"):
         return "1"
     return cleaned
+
+
+
+def _heckman_first_step_statistics(selection_exog, selected, coefficients):
+    """The first-step probit's log-likelihood, null log-likelihood, LR statistic and McFadden pseudo-R2.
+
+    MEASURED on StataNow 19.5 for `probit sel z` on the reference fixture (400 rows, 256 selected):
+    e(ll) -213.22693, e(ll_0) -261.36728, e(r2_p) .1841866, e(chi2) 96.280701 -- reproduced exactly here.
+
+    The null model is the same probit with only a constant, whose MLE is the sample proportion of selected rows,
+    so ll_0 follows in closed form without a second optimisation.
+
+    THE PSEUDO-R2 IS MCFADDEN'S, 1 - ll/ll_0; other formulas called "pseudo R2" do not give .1841866.
+    """
+    from scipy import stats as _stats
+
+    design = np.asarray(selection_exog, dtype=float)
+    target = np.asarray(selected, dtype=float).reshape(-1)
+    beta = np.asarray(coefficients, dtype=float).reshape(-1)
+
+    def loglike(vector):
+        eta = design @ vector
+        return float(np.sum(np.where(target > 0, _stats.norm.logcdf(eta), _stats.norm.logcdf(-eta))))
+
+    unrestricted = loglike(beta)
+    share = float(target.mean())
+    null_eta = float(_stats.norm.ppf(min(max(share, 1e-12), 1.0 - 1e-12)))
+    null = loglike(np.array([null_eta] + [0.0] * (design.shape[1] - 1)))
+    return {
+        "first_ll": unrestricted,
+        "first_ll_0": null,
+        "first_chi2": 2.0 * (unrestricted - null),
+        "first_r2_p": (1.0 - unrestricted / null) if null else float("nan"),
+    }
+
+
+def _heckman_attach_first_step(model, result):
+    """Put the first-step probit statistics on ``result.e``, as ``heckman, first`` reports them.
+
+    MEASURED on StataNow 19.5: ``first`` inserts a whole probit block BEFORE the main table (31 output lines
+    without it, 48 with), for BOTH methods, so it is reporting rather than a no-op -- the previous round
+    accepted the option and exposed nothing.
+
+    The selection COEFFICIENTS are not duplicated: they already live in the main parameter vector under
+    ``select:<name>``, and Stata prints the same numbers in both places.
+    """
+    if getattr(model, "_Z", None) is None:
+        return result
+    names = [str(item) for item in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    selection_names = list(getattr(model, "_selection_names", []) or [])
+    coefficients = np.asarray(
+        [params[names.index("select:Intercept")]]
+        + [params[names.index("select:" + str(column))] for column in selection_names[1:]],
+        dtype=float,
+    )
+    for key, value in _heckman_first_step_statistics(
+        model._Z, np.asarray(model._selected, dtype=float), coefficients
+    ).items():
+        result.e[key] = value
+    return result

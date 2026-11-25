@@ -5034,6 +5034,7 @@ class GARCH:
         dist: str = "normal",
         mean: str = "Constant",
         noconstant: bool = False,
+        tarch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5044,6 +5045,20 @@ class GARCH:
         # package reports (omega, alpha, beta). A comparison must reorder -- reading the two positionally made an
         # ARCH parameter look like a GARCH parameter and produced a 29-point log-likelihood discrepancy that was
         # purely my misreading.
+        # `tarch(#)` IS STATS'S NAME FOR THE ASYMMETRY TERM, and it is the same model as `o=#`:
+        # MEASURED on StataNow 19.5 (600 rows, `arch y, arch(1) garch(1) tarch(1)`), e(b) carries FIVE
+        # coefficients -- _cons, L1.arch, L1.tarch, L1.garch, _cons -- where the symmetric model carries
+        # four. `o=` already implements exactly that term (the reported `gamma[1]` row), so the option is
+        # accepted here as its Stata spelling rather than as a second implementation.
+        if tarch is not None:
+            _tarch_order = int(tarch)
+            if _tarch_order < 1:
+                raise ValueError(f"arch: tarch() must be at least 1; got {tarch!r}")
+            if int(o) not in (0, _tarch_order):
+                raise ValueError(
+                    f"arch: tarch({_tarch_order}) and o({o}) name the same term; give one, not both"
+                )
+            o = _tarch_order
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)

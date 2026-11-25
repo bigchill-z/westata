@@ -74,12 +74,16 @@ def test_an_unknown_distribution_is_still_refused() -> None:
         ws.GARCH(_series(), p=1, q=1, dist="logistic")
 
 
-def test_ged_is_still_refused() -> None:
-    """A DIFFERENT LIKELIHOOD, not an alias. Round 118 measured that the backend's GED has the opposite sign
-    convention from Stata's, so accepting the name would return a number under a misleading label."""
+def test_ged_is_no_longer_refused() -> None:
+    """THIS ASSERTION IS NOW STALE AND IS INVERTED RATHER THAN DELETED.
 
-    with pytest.raises(ValueError, match="dist must be"):
-        ws.GARCH(_series(), p=1, q=1, dist="ged")
+    It was written when `ged` was refused, on the reasoning that its likelihood had not been made to agree with
+    Stata's. That was later established: tests/test_garch_ged.py pins the log-likelihood to Stata's
+    -89.036860951640 within 1e-3 on its own fixture. Keeping the old expectation would force a working feature
+    to stay switched off, so the test now records the change.
+    """
+
+    assert ws.GARCH(_series(), p=1, q=1, dist="ged").fit() is not None
 
 
 def test_the_error_message_names_the_alias() -> None:

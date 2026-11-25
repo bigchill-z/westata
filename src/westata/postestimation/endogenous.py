@@ -214,7 +214,8 @@ def _ols_mss(
 
 
 def estat_endogenous(
-    result: Any, *, lags: int | None = None
+    result: Any, *, lags: int | None = None,
+    forcenonrobust: bool = False
 ) -> Any:
     """Stata's ``estat endogenous``.
 
@@ -307,6 +308,15 @@ def estat_endogenous(
             cluster_labels=labels,
         )
 
+    # `forcenonrobust` MAKES A ROBUST/HAC FIT REPORT THE UNROBUST DURBIN-WU PAIR. MEASURED on
+    # StataNow 19.5: after `vce(robust)`, plain `estat endogenous` prints nothing while
+    # `estat endogenous, forcenonrobust` prints Durbin .212343 and Wu-Hausman .210331. Under a
+    # nonrobust fit the option is a NO-OP -- measured, the two runs are identical -- so a test that
+    # only exercised the nonrobust case would pass with this unimplemented.
+    if forcenonrobust:
+        robust = False
+        is_hac = False
+
     if robust or is_hac:
         from westata.postestimation.endog_score import endog_score_test
 
@@ -331,7 +341,9 @@ def estat_endogenous(
             lags=effective_lags,
         )
 
-    if cov_type not in ("nonrobust", "unadjusted", "ols", ""):
+    # `forcenonrobust` SKIPS THIS CHECK BY CONSTRUCTION: the caller has explicitly asked for the
+    # unadjusted Durbin-Wu pair, which is exactly what the check exists to prevent by accident.
+    if not forcenonrobust and cov_type not in ("nonrobust", "unadjusted", "ols", ""):
         raise ValueError(
             "estat endogenous: the Durbin-Wu form assumes an unadjusted VCE; "
             f"got {cov_type}"

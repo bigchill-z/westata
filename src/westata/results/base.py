@@ -953,12 +953,12 @@ class StataResults:
 
         return estat_weak_instrument_robust(self, ar=ar, clr=clr, betanull=betanull)
 
-    def estat_endogenous(self, *, lags: int | None = None) -> Any:
+    def estat_endogenous(self, *, lags: int | None = None, forcenonrobust: bool = False) -> Any:
         """Stata's ``estat endogenous`` -- Durbin-Wu endogeneity test."""
 
         from westata.postestimation.endogenous import estat_endogenous
 
-        return estat_endogenous(self, lags=lags)
+        return estat_endogenous(self, lags=lags, forcenonrobust=forcenonrobust)
 
     def estat_classification(
         self,

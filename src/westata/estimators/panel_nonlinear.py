@@ -3816,6 +3816,7 @@ class PanelRegressPA(_PanelBase):
         *,
         maxiter: int = 500,
         strict: bool = False,
+        level: float | None = None,
         **_: Any,
     ) -> StataResults:
         """Solve the estimating equations; ``cov_type="robust"`` asks for the cluster-robust sandwich.

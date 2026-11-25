@@ -57,6 +57,17 @@ class SuestResults:
     param_names: list[str]
     models: int
     n_observations: int
+
+    @property
+    def nobs(self) -> int:
+        """The observation count under the name `hausman` looks for.
+
+        `hausman` reads `nobs` on both sides to size its degrees of freedom; `suest` results carry the
+        same quantity as `n_observations`, so without this alias `hausman(consistent=suest(...), ...)`
+        raised AttributeError before reaching any statistics.
+        """
+
+        return int(self.n_observations)
     #: Residual degrees of freedom carried from the components, used by :meth:`test`.
     _df_resid: float = 1.0
     #: Confidence level for the printed interval, Stata's ``level(#)``. MEASURED on StataNow 19.5

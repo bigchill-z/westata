@@ -869,6 +869,7 @@ def hausman(
     alleqs: bool = False,
     df: int | None = None,
     df_override: int | None = None,
+    equations: str | Sequence[Any] | None = None,
 ) -> HausmanResults:
     """Hausman test of the efficient estimator's consistency (``[R] hausman``).
 
@@ -928,6 +929,27 @@ def hausman(
     ``-2.354`` into ``0``: a number Stata never prints.  ``df``, ``p`` and the
     warning match Stata either way.
     """
+
+    # `equations()` IS REFUSED RATHER THAN SILENTLY IGNORED, and the reason is measured.
+    #
+    # Stata's `equations(#c:#e)` pairs the #c-th equation of the ALWAYS-CONSISTENT model with the
+    # #e-th of the EFFICIENT one; `hausman.sthlp` gives `equations(1:1)`, `equations(1:1, 2:2)` and
+    # `equations(1:2)` as the spellings. It only has meaning when BOTH sides are multi-equation fits,
+    # i.e. `suest` results, and MEASURED on StataNow 19.5 that combination is not reachable here:
+    #
+    #     hausman c1 eff, equations(1:1)   ->  r(198) hausman cannot be used with vce(robust)
+    #
+    # because every `suest` result carries a robust VCE and `hausman` refuses those outright. Since
+    # the syntax cannot be exercised, accepting the argument and ignoring it would repeat the defect
+    # this project has already recorded four times -- an option that is accepted and does nothing.
+    if equations is not None:
+        raise ValueError(
+            "hausman: equations() is not implemented. It pairs equations by NUMBER across two "
+            "multi-equation fits, and that combination is unreachable in Stata too: every `suest` "
+            "result carries a robust VCE, which `hausman` refuses with r(198) 'hausman cannot be "
+            "used with vce(robust)'. Equation matching by NAME is what this implementation does and "
+            "is Stata's default when equations() is omitted."
+        )
 
     # THE ARGUMENT IS CAPTURED BEFORE THE LOCAL `df` SHADOWS IT. The body assigns `df` from the
     # difference matrix's rank, so a later `if df is not None` reads the COMPUTED value and the

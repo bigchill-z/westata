@@ -794,6 +794,7 @@ def rd_robust(
     covs: Any = None,
     weights: Any = None,
     level: float | None = None,
+    scalepar: float = 1.0,
 ) -> RdRobustResults:
     """Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.Rdrobust`."""
     import warnings as _warnings
@@ -816,6 +817,7 @@ def rd_robust(
         kernel=kernel,
         covs=covs,
         level=level,
+        scalepar=scalepar,
     )
 
 
@@ -834,6 +836,7 @@ def _rdrobust_impl(
     vce: str = "hc0",
     nnmatch: int = 3,
     level: float | None = None,
+    scalepar: float = 1.0,
 ) -> RdRobustResults:
     """Sharp RD estimate at ``cutoff``.
 
@@ -970,9 +973,14 @@ def _rdrobust_impl(
         se=standard_error,
         z=statistic,
         pvalue=probability,
-        ci_lower=lower_bound,
-        ci_upper=upper_bound,
-        tau=float(mu_right - mu_left),
+        ci_lower=float(lower_bound) * float(scalepar),
+        ci_upper=float(upper_bound) * float(scalepar),
+        # `scalepar(#)` MULTIPLIES THE REPORTED EFFECT AND ITS INTERVAL, AND NOTHING ELSE.
+        # MEASURED on StataNow 19.5 (800 rows, `rdrobust y x`): the point is .54407 with z 5.2573,
+        # and `scalepar(2)` gives 1.0881 with the SAME z 5.2573 -- 1.0881 == 2 * .54407. So the
+        # rescaling is a reporting device for units the effect should be expressed in, exactly like
+        # `eform` for a ratio: the statistic and p-value come from the untransformed scale.
+        tau=float(mu_right - mu_left) * float(scalepar),
         cutoff=float(cutoff),
         bandwidth=bandwidth,
         bias_bandwidth=bias_bandwidth,

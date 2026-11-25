@@ -310,7 +310,7 @@
 | `ll/ul`（可 varname） | `lower=`/`upper=`（**仅标量**） | ⚠️ | limited.py:705-706,766-767 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"` | ✅ | limited.py `_MLLimitedBase.fit` | **`oim` 别名已补**（se 0.0730745/0.09612941）；**`vce(ols)` 仍拒绝**；见 §13.184 |
-| `lrmodel` | 无 | ❌ | | |
+| `lrmodel` | `fit(lrmodel=True)` | ✅ | limited.py `TruncatedRegress._model_test` | **已实现**：实测（400 点）默认 `ll −261.69402`、`chi2 **32.118606**`（Wald，Stata `.118619`）；`lrmodel` **同一 `ll`**、`chi2 **41.737886**`（**与 Stata 逐位一致**），`e(chi2type)` 由 `Wald` 变 `LR`。**统计量由恒等式导出**：`2(−261.69402−(−282.56296)) = 41.73788`，复用既有 `_null_loglike` |
 | `offset()/constraints()` | 无 | ❌ | | |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
 | 显示/权重 | 权重 ✅ | ❌/⛔ | | 显示类仍缺 |

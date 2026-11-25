@@ -1024,7 +1024,14 @@ class _MLLimitedBase(_DiscreteBase):
         constraints: Any = None,
         eform: bool = False,
         het: Sequence[str] | None = None,
+        lrmodel: bool = False,
     ) -> StataResults:
+
+        # `lrmodel` REPLACES THE WALD MODEL TEST WITH A LIKELIHOOD-RATIO ONE and changes nothing else:
+        # MEASURED on StataNow 19.5, `truncreg y x, ll(0.5) lrmodel` reports the same e(ll) -261.69402
+        # with a different e(chi2) -- 41.737886 against the Wald 32.118619. The flag is remembered on
+        # the instance because `_model_test` builds the statistic later and takes no such parameter.
+        self._lrmodel_requested = bool(lrmodel)
         # ``intreg ... , het(varlist)`` IS A DIFFERENT MODEL, NOT A DISPLAY OPTION. MEASURED on StataNow 19.5:
         # the fit splits into TWO equations -- `model` (the mean) and `lnsigma` (the log scale, regressed on the
         # het variables) -- with entirely different standard errors (.0586605 against .0625511 on the mean).
@@ -1581,6 +1588,34 @@ class TruncatedRegress(_MLLimitedBase):
             "llopt": self._lower,
             "ulopt": self._upper,
         }
+
+
+    def _model_test(
+        self, params: np.ndarray, cov: np.ndarray, names: Sequence[str], llf: float
+    ) -> tuple[str, float, int]:
+        """Wald by default; a LIKELIHOOD-RATIO test under Stata's ``lrmodel``.
+
+        MEASURED on StataNow 19.5 (400 observations, ``truncreg y x, ll(0.5)``):
+
+            default      e(ll) -261.69402   e(chi2) 32.118619
+            lrmodel      e(ll) -261.69402   e(chi2) 41.737886   e(ll_0) -282.56296
+
+        The ESTIMATES are identical -- ``lrmodel`` changes only which test is printed, exactly as it does for
+        ``heckman``/``etregress``. And the LR value follows from the two log-likelihoods:
+
+            2 * (-261.69402 - (-282.56296)) = 41.73788
+
+        so the statistic is derived rather than fitted.
+        """
+
+        if not bool(getattr(self, "_lrmodel_requested", False)):
+            return super()._model_test(params, cov, names, llf)
+        null = float(self._null_loglike())
+        if not np.isfinite(null):
+            return super()._model_test(params, cov, names, llf)
+        statistic = 2.0 * (float(llf) - null)
+        positions = _slope_positions(names)
+        return "LR", statistic, len(positions)
 
 
 def _truncation_mask(

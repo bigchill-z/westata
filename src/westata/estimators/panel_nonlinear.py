@@ -1688,7 +1688,14 @@ class _PanelBase:
         def solve_beta(alpha: float, beta0: np.ndarray, rounds: int = 200) -> np.ndarray:
             beta = np.asarray(beta0, dtype=float).copy()
             for _ in range(rounds):
-                mu = _mean(X @ beta)
+                # `offset()` SHIFTS THE INDEX HERE TOO. `_fit_gee` builds its own predictor, so wiring only
+                # the random-effects likelihood would leave `xtprobit, pa offset(...)` silently ignoring the
+                # column -- worse than refusing it.
+                _gee_shift = getattr(self, "_panel_offset", None)
+                _gee_eta = X @ beta
+                if _gee_shift is not None:
+                    _gee_eta = _gee_eta + np.asarray(_gee_shift, dtype=float).reshape(-1)
+                mu = _mean(_gee_eta)
                 bread = np.zeros((k, k))
                 score = np.zeros(k)
                 for index, group in enumerate(slices):
@@ -1706,6 +1713,8 @@ class _PanelBase:
                         # probit mean converges to a point satisfying the wrong equations while
                         # looking like ordinary convergence.
                         _eta = np.asarray(X[group] @ beta, dtype=float)
+                        if getattr(self, "_panel_offset", None) is not None:
+                            _eta = _eta + np.asarray(self._panel_offset, dtype=float).reshape(-1)[group]
                         derivative = np.exp(-0.5 * _eta * _eta) / np.sqrt(2.0 * np.pi)
                     else:
                         derivative = sd**2
@@ -1725,7 +1734,15 @@ class _PanelBase:
         def estimate_alpha(beta: np.ndarray) -> float:
             """Method-of-moments exchangeable correlation from Pearson residuals."""
 
-            mu = _mean(X @ beta)
+            # THE OFFSET SHIFTS THIS PREDICTOR TOO. Leaving it out here left the Pearson
+            # residuals -- and therefore the working correlation -- computed from an index the
+            # estimate never used, which moved the pa fit to .3596792 against Stata's .3610443
+            # while every other piece was correct.
+            _alpha_shift = getattr(self, "_panel_offset", None)
+            _alpha_eta = X @ beta
+            if _alpha_shift is not None:
+                _alpha_eta = _alpha_eta + np.asarray(_alpha_shift, dtype=float).reshape(-1)
+            mu = _mean(_alpha_eta)
             sd = _sd(mu)
             residual = (y - mu) / sd
             # THE PEARSON RESIDUAL IS SCALED BY sqrt(phi). For families whose variance is a function
@@ -1811,6 +1828,8 @@ class _PanelBase:
                 _derivative = mg
             elif str(getattr(self, "_gee_link", "logit")).lower() == "probit":
                 _eta = np.asarray(X[group] @ beta, dtype=float)
+                if getattr(self, "_panel_offset", None) is not None:
+                    _eta = _eta + np.asarray(self._panel_offset, dtype=float).reshape(-1)[group]
                 _derivative = np.exp(-0.5 * _eta * _eta) / np.sqrt(2.0 * np.pi)
             else:
                 _derivative = sd**2
@@ -2344,6 +2363,7 @@ class PanelProbit(_PanelBase):
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        offset: Any = None,
     ) -> "PanelProbit":
         normalized = cls._check_method(method)
         y, X, names, groups, model_data = cls._build(formula, data, entity, subset)
@@ -2358,6 +2378,12 @@ class PanelProbit(_PanelBase):
         # The outcome NAME, for the coefficient header (`y | Coefficient ...`).
         # `_build` returns the values only, so the name is taken from the formula.
         built._depvar_name = formula.split("~", 1)[0].strip()
+        # `offset()` IS A KNOWN SHIFT, NOT A REGRESSOR: its coefficient is fixed at 1, so it is added to
+        # the linear index after `X @ beta` and never enters the parameter vector. MEASURED on StataNow
+        # 19.5: `xtprobit y x, re offset(off)` reports b .3698583 against .3820943 without it.
+        built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
+            None, offset, data, model_data, built._y.size, command="xtprobit"
+        )
         return built
 
     def fit(
@@ -2429,7 +2455,13 @@ class PanelProbit(_PanelBase):
             beta = theta[:k]
             lnsig2u = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             sigma_u = float(np.exp(0.5 * lnsig2u))
-            eta = (X @ beta)[rows][:, :, None]
+            # `offset()` SHIFTS THE INDEX AND CONSUMES NO PARAMETER -- its coefficient is fixed at 1, so
+            # it is added here rather than appended to X, and e(k) is unchanged.
+            _lin = X @ beta
+            _shift = getattr(self, "_panel_offset", None)
+            if _shift is not None:
+                _lin = _lin + np.asarray(_shift, dtype=float).reshape(-1)
+            eta = _lin[rows][:, :, None]
 
             def conditional(tau: np.ndarray) -> np.ndarray:
                 z = eta + np.asarray(tau)[:, None, :]

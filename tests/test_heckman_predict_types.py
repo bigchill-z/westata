@@ -117,16 +117,42 @@ def test_lambda_is_derived_from_athrho_and_lnsigma() -> None:
     assert np.isfinite(expected)
 
 
-def test_ycond_and_yexpected_are_recorded_as_open() -> None:
-    """THE UNFINISHED PIECE, asserted so it cannot be forgotten. Both fail on a dimension mismatch between the
-    outcome design and `beta`; the padding fix landed in `_predict_etregress` rather than here, and the two types
-    were left alone rather than half-fixed."""
+def test_ycond_and_yexpected_are_available() -> None:
+    """THE PIECE CLOSED THIS ROUND. Both failed with a matmul error because `outcome_positions` excluded only
+    `lambda` -- which is not a parameter at all -- and therefore swept the auxiliaries `/athrho` and `/lnsigma`
+    into `beta`, giving a four-entry coefficient vector against a two-column design."""
 
     frame, fitted = _fitted()
-    open_types = 0
     for kind in ("ycond", "yexpected"):
-        try:
-            ws.predict(fitted, exog=frame[["x"]], kind=kind)
-        except ValueError:
-            open_types += 1
-    assert open_types == 2
+        assert ws.predict(fitted, exog=frame[["x"]], kind=kind) is not None
+
+
+def test_ycond_and_yexpected_differ_on_unselected_rows() -> None:
+    """`heckman_postestimation.sthlp` defines ycond as E(y | observed) and yexpected as E(y*) counting an
+    unobserved case as 0. On SELECTED rows they coincide, so a test confined to them cannot tell the two apart;
+    this file's frame keeps the unselected rows for exactly that reason."""
+
+    frame, fitted = _fitted()
+    ycond = ws.predict(fitted, exog=frame[["x"]], kind="ycond")
+    yexpected = ws.predict(fitted, exog=frame[["x"]], kind="yexpected")
+    assert not np.allclose(ycond, yexpected, atol=1e-6)
+
+
+def test_the_twostep_predictions_match_stata_by_mean() -> None:
+    """MEASURED on StataNow 19.5 with `heckman ..., twostep` (mle fails to converge on this fixture, so the
+    comparison is made on the two-step estimator where both sides converge):
+
+        mills .66779119   psel .6332075   ycond 1.3676852   yexpected .76312443
+    """
+
+    frame, fitted = _fitted(method="twostep")
+    expected = {
+        "mills": 0.66779119,
+        "nshazard": 0.66779119,
+        "psel": 0.6332075,
+        "ycond": 1.3676852,
+        "yexpected": 0.76312443,
+    }
+    for kind, target in expected.items():
+        values = ws.predict(fitted, exog=frame[["x"]], kind=kind)
+        assert float(np.mean(values)) == pytest.approx(target, abs=1e-6), kind

@@ -944,10 +944,12 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     selection_positions = [
         index for index, name in enumerate(names) if name.startswith("select:")
     ]
+    # THE OUTCOME BLOCK IS THE ``y:`` PREFIX, not everything that is not `select:`.
+    # the auxiliaries ``/athrho`` and ``/lnsigma`` into `beta` as well, so a two-regressor model produced
+    # a FOUR-entry beta against a two-column design -- which is what the ycond/yexpected matmul error
+    # actually was. Excluding only `lambda` was not enough because lambda is not present in the first place.
     outcome_positions = [
-        index
-        for index, name in enumerate(names)
-        if not name.startswith("select:") and name.lower() != "lambda"
+        index for index, name in enumerate(names) if name.startswith("y:")
     ]
     # ``lambda`` IS A DERIVED QUANTITY, NOT AN ESTIMATED PARAMETER. `heckman` stores ``/athrho`` and
     # ``/lnsigma``; `e(lambda)` is computed from them. Requiring a parameter literally named `lambda`

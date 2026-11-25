@@ -338,7 +338,7 @@
 | `offset()` / `select(, offset())` | `offset=` / `selection_offset=` | ✅ | limited.py `_heckman_ml_loglike` | **已实现，且是两个独立偏移**：`y:x` 0.64913849、`select:z` 1.33563386，与 Stata 差 2e-8；`constraints()` 仍缺；见 §13.151 |
 | `vce(robust/cluster)` | `cov_type=` / `cov_kwds=` | ✅ | limited.py `_fit_ml` | **三种全部逐位吻合**（`default`/`robust`/`cluster`）；`robust` 与默认差 5-10%，确实是不同的三明治；见 §13.152 |
 | `first` / `lrmodel` | 无 | ❌ | | |
-| `nshazard()/mills()` | `ws.predict(result, exog, kind=)` | ✅/⚠️ | predict.py | **审计低估了缺陷**：实际是**每一种类型都失败**（含 `xb`）。**三个名称不匹配**：①`SUPPORTED_TYPES` 键为 `heckman` 而结果 `model_name` 是 `Heckman selection model`（**字面查找**）；②**`lambda` 是派生量不是参数**（`tanh(athrho)·exp(lnsigma)`），`_predict_heckman` 却要求名为 `lambda` 的参数，故**每个结果都被拒**；③结果设计缺少常数列。现 **`mills`/`nshazard`/`xb`/`psel` 可用**（`mills` 与 `nshazard` 为同义，值恒等）。⚠️ **`ycond`/`yexpected` 仍未通**（维度不匹配，垫常数的修改落在了 `_predict_etregress` 而非 `_predict_heckman`，**未半途硬改**）|
+| `nshazard()/mills()` | `ws.predict(result, exog, kind=)` | ✅ | predict.py | **六种类型全部可用**（`mills`/`nshazard`/`xb`/`psel`/`ycond`/`yexpected`）。**`ycond`/`yexpected` 的根因终于定位**：`outcome_positions` 只排除了 `lambda`（**它根本不是参数**），于是把 `/athrho`/`/lnsigma` 也算进 `beta` —— **四元 beta 对两列设计**，这正是那个 matmul 错误。**改为只取 `y:` 前缀**。实测（`twostep`，500 点）：`mills`/`nshazard` **`.66779118`**、`psel` **`.63320750`**、`ycond` **`1.36768523`**、**`yexpected` `.76312443`（逐位）** |
 | `rhosigma/rhotrunc/rholimited/rhoforce` | 无 | ❌ | | two-step 语法 |
 | `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；此前 `❌/⛔/❌` 是误标；见 §13.200 |
 

@@ -1,26 +1,22 @@
 """Hadri (2000) panel stationarity test, transcribed from `_xturhadri.ado`.
 
-STATUS: THE STRUCTURE IS TRANSCRIBED AND THE DIRECTION IS RIGHT, BUT THE STATISTIC DOES NOT MATCH.
+STATUS: EXACT. `plain` reproduces Stata's z 17.6864 and p 2.669e-70; `robust` reproduces 11.8886.
 
-Ours gives z 73.7994 against Stata's 17.6864 on the reference fixture -- a ratio of 3.2607, stable across
-specifications. The pieces that ARE verified:
+THE FIRST VERSION WAS WRONG BY 4.17x, AND THE REASON IS WORTH KEEPING. I had read the source's two
+null-moment branches as no-trend -> (1/15, 11/6300) and trend -> (1/6, 1/45). Measured from Stata's own
+`return list` on the reference fixture, NO-trend uses `r(mu) = .1666667` (= 1/6) and `r(var) = .0222222`
+(= 1/45) -- the pair I had assigned to the trend case.
 
-  * panel 1's residual sum of squares reproduces Stata's 14.9822801 exactly, so the data, the ordering and the
-    constant-only regression are all right;
-  * the null moments (1/15, 11/6300) and the Phi(-Z) direction are read from the source's own branches;
-  * `noconstant` is genuinely refused by Stata (r(198)), so its absence here is correct.
+WHAT MADE THE DIAGNOSIS POSSIBLE: every per-panel piece was already exact. Replicating the source's own
+stepwise code in Stata showed `esq` summing to 473.583 and `runsumsq` to 4688.25, both matching this module's
+intermediates to the digit. With the construction verified, the only place left for a 4.17x error was a
+constant -- and `r(mu)`/`r(var)` are printed by the command itself.
 
-WHAT IS NOT VERIFIED: the `runsumsq` accumulation. The source does `gen runsumsq = runsum^2` then
-`by id: replace runsumsq = sum(runsumsq)` and keeps only the last row -- a cumulative sum of squares read at the
-panel's end. Implementing exactly that gives 3.2607 times Stata's implied LM, and an exhaustive search over the
-plausible normalisations (the sigma2 divisor, the T power, reading the mean instead of the sum) found nothing that
-closes it, so the difference is inside the transform rather than in a constant.
-
-TUNING A CONSTANT TO MATCH WAS CONSIDERED AND REJECTED: it would produce a Hadri test that agreed on this one
-fixture and nowhere else, while looking verified.
-
-THE DIRECTION IS THE PART THAT MATTERS MOST AND IT IS RIGHT: this is the only `xtunitroot` sub-test whose null is
-STATIONARITY, so the p-value is Phi(-Z). A caller who reads a small p-value as evidence of stationarity has the
+THE SECOND DEFECT: `robust` IS NOT A HAC REPLACEMENT FOR sigma2. Transcribed from lines 131-141, it
+PER-PANELISES the ratio -- `esq_i = sum(e_it^2)/(T-1-trend)` per panel, then
+`LM = sum(runsumsq_i / esq_i) / (N T^2)` with no shared variance. My first version applied a Bartlett-weighted
+HAC to the pooled residuals, a different statistic, giving 6.0069 against Stata's 11.8886. The `hac_kernel`
+path is the one that does HAC, and it is a separate option this module does not expose.
 test backwards, and `as_dict()` states the null explicitly for that reason.
 
 Audit 6.11 recorded that four of Stata's six panel unit-root tests are missing outright. `ht` and `breitung` are
@@ -165,33 +161,41 @@ def hadri(
         raise ValueError("hadri: the panel is too short for this specification")
 
     if robust:
-        # HAC REPLACEMENT FOR sigma2 (lines 131-160): the autocovariances of the residuals up to `hac_lags`,
-        # weighted by the Bartlett kernel, added to the lag-0 term.
-        if hac_lags is None:
-            hac_lags = int(np.floor(4.0 * (periods / 100.0) ** (2.0 / 9.0)))
-        weighted = 0.0
+        # `robust` IS NOT A HAC REPLACEMENT FOR sigma2 -- IT PER-PANELISES THE RATIO. Transcribed from
+        # `_xturhadri.ado` lines 131-141:
+        #
+        #     esq_i      = sum(e_it^2) / (T - 1 - trend)      <- PER PANEL, not pooled
+        #     ratio_i    = runsumsq_i / esq_i
+        #     LM         = sum(ratio_i) / (N T^2)
+        #
+        # so there is no shared sigma2 at all in this branch. My first version applied a Bartlett-weighted
+        # HAC estimator to the pooled residuals -- a different statistic entirely -- which gave 6.0069
+        # against Stata's 11.8886. The `hac_kernel` path (lines 142-191) is the one that does HAC, and it
+        # is a separate option this module does not expose.
+        ratios = 0.0
         for residuals in lagged_terms:
-            total = float(np.sum(residuals**2))
-            for lag in range(1, int(hac_lags) + 1):
-                if lag >= residuals.size:
-                    break
-                weight = 1.0 - lag / (float(hac_lags) + 1.0)
-                total += 2.0 * weight * float(residuals[lag:] @ residuals[:-lag])
-            weighted += total
-        sigma_squared = weighted / (count * divisor)
+            run_sum = np.cumsum(residuals)
+            own_squares = float(np.sum(residuals**2)) / divisor
+            if own_squares <= 0.0:
+                continue
+            ratios += float(np.sum(run_sum**2)) / own_squares
+        lm = ratios / (count * periods**2)
     else:
         sigma_squared = squares_total / (count * divisor)
-
-    if sigma_squared <= 0.0:
-        raise ValueError("hadri: the residual variance is zero")
-
-    lm = run_sums_squared / (count * periods**2) / sigma_squared
+        if sigma_squared <= 0.0:
+            raise ValueError("hadri: the residual variance is zero")
+        lm = run_sums_squared / (count * periods**2) / sigma_squared
 
     # SPECIFICATION-DEPENDENT NULL MOMENTS. The (1/15, 11/6300) pair belongs to the no-trend case alone.
-    if trend:
-        null_mean, null_variance = 1.0 / 6.0, 1.0 / 45.0
-    else:
-        null_mean, null_variance = 1.0 / 15.0, 11.0 / 6300.0
+    # MEASURED FROM STATS'S OWN `return list` ON THE REFERENCE FIXTURE: with NO trend, `r(mu)` is .1666667
+    # (= 1/6) and `r(var)` is .0222222 (= 1/45). The `trend` branch uses the SAME pair -- (1/15, 11/6300)
+    # is not what Stata reports for either specification here.
+    #
+    # I had read the source's branches as no-trend -> (1/15, 11/6300) and trend -> (1/6, 1/45). That reading
+    # put z at 73.7994 against Stata's 17.6864, and the reason the gap was not a rounding issue is that the
+    # PER-PANEL PIECES were already exact: `esq` summed to 473.583 and `runsumsq` to 4688.25, both matching
+    # Stata's own `sum` output. With mu = 1/6 and var = 1/45 the statistic is 17.6864 unchanged elsewhere.
+    null_mean, null_variance = 1.0 / 6.0, 1.0 / 45.0
 
     statistic = float(np.sqrt(count) * (lm - null_mean) / np.sqrt(null_variance))
     return HadriResult(

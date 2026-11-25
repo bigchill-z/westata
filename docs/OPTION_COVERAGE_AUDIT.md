@@ -594,7 +594,7 @@
 | `lags(#)`（整数） | `lags=` | ✅ | xtunitroot_llc.py:189,225 | |
 | `lags(aic/bic/hqic #)` | 无（有意排除） | ⛔ | panel_iv.py:2115-2117 | |
 | `kernel(bartlett/parzen/quadraticspectral, ...)` | 无（固定 Bartlett） | ⛔/❌ | xtunitroot.sthlp:87,91-94；xtunitroot_llc.py:22-23 | 核与带宽规则不可切 |
-| `ht`/`breitung`/`fisher`/`hadri` 四种子检验 | 无 | ❌ | xtunitroot.sthlp:36-75 | **整体缺失** |
+| `ht`/`breitung`/`fisher`/`hadri` 四种子检验 | `ws.harris_tzavalis` / `ws.breitung` / `ws.fisher` / `ws.hadri` | ✅/⚠️ | xtunitroot_{ht,breitung,fisher,hadri}.py | **四个均已有实现**：`ht` **rho .771611/z .045294/p .518064 精确**；`fisher` **六个数字全中**（plain+trend）；`breitung` **plain 与 noconstant 精确**、`trend` 差 5% 记录为开放；`hadri` **plain 17.6864 / robust 11.8886 均精确**，方向 Φ(−Z) 单独断言 |
 | `altt`/`robust` 等子检验专属项 | 无 | ❌ | help:104,115,152 | |
 
 ---

@@ -358,11 +358,39 @@ def _rcm_impl(
                 rss = float(residual @ residual)
                 log_likelihood = -0.5 * count * (np.log(2.0 * np.pi * rss / count) + 1.0)
                 return float(-2.0 * log_likelihood + 2.0 * (size + 1))
-            if str(criterion).strip().lower() == "bic":
-                count = residual.size
-                rss = float(residual @ residual)
-                log_likelihood = -0.5 * count * (np.log(2.0 * np.pi * rss / count) + 1.0)
+            _criterion = str(criterion).strip().lower()
+            # THE CRITERION IS VALIDATED HERE, because without a check EVERY unknown value fell through to
+            # `aicc`. MEASURED before this change: `criterion(mbic)`, `(cv)`, `(plugin)` and `(cvpost)` all
+            # returned the identical att -- not because the data made them agree, but because none of them
+            # was read. A silently-ignored selection criterion picks the wrong predictor set while looking
+            # like a deliberate choice, which is the defect class this project keeps finding.
+            if _criterion not in ("aic", "aicc", "bic", "mbic"):
+                raise ValueError(
+                    f"rcm: criterion {criterion!r} is not implemented; 'aic', 'aicc', 'bic' and "
+                    "'mbic' are. 'cv', 'plugin' and 'cvpost' are refused rather than silently "
+                    "treated as aicc, because a selection criterion that is ignored chooses the wrong "
+                    "predictor set while appearing to be a deliberate choice."
+                )
+            count = residual.size
+            rss = float(residual @ residual)
+            log_likelihood = -0.5 * count * (
+                np.log(2.0 * np.pi * rss / count) + 1.0
+            )
+            if _criterion == "aic":
+                return float(-2.0 * log_likelihood + 2.0 * (size + 1))
+            if _criterion == "bic":
                 return float(-2.0 * log_likelihood + np.log(count) * (size + 1))
+            if _criterion == "mbic":
+                # Modified BIC for the synthetic control (Wang, Wang and Xu 2019): BIC plus a term in the
+                # size of the DONOR POOL J, which penalises large candidate sets more heavily than plain
+                # BIC does. J is the number of columns available here, not the chosen subset.
+                donors = max(len(design_all), 2)
+                return float(
+                    -2.0 * log_likelihood
+                    + np.log(count) * (size + 1)
+                    + 2.0 * (size + 1) * np.log(max(donors - 1, 1))
+                )
+            return _aicc(residual, size + 1)
             return _aicc(residual, size + 1)
 
         chosen_entry = min(per_size, key=_score)

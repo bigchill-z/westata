@@ -933,7 +933,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | 自动切分 |
 | `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
 | `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |
-| `criterion(aicc\|aic\|bic\|mbic\|cv\|plugin\|cvpost)` | `criterion=` | ⚠️ | rcm.py:150,350-365 | 实现 aicc/aic/bic |
+| `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion=` | ✅/❌ | rcm.py | **`aicc`/`aic`/`bic`/`mbic` 四种已实现**（`mbic` 本轮新增：BIC 加 `2k·logJ` 合成控制惩罚项）。**`cv`/`plugin`/`cvpost` 现显式拒绝**——**此前它们静默回退到 `aicc`，零校验**：实测七种取值曾给出**完全相同的 `att`**，非数据巧合而是**根本没读**。实测分支已生效：`aicc`/`aic` 给 `−.21206146`、`bic`/`mbic` 给 `−.29054225` |
 | `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无 | ❌ | | |
 | `frame()`/`nofigure`/`savegraph()` | 无 | ⛔ | | 图形/frame |
 

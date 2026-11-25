@@ -712,7 +712,7 @@
 | `lags(#)` | `lags=2` | ✅ | vecrank.py:590 | 含 `lags(1)`：`_johansen_lags_one` 直接降秩回归 |
 | `trend(constant)` | `trend="constant"` | ✅ | vecrank.py:538 | |
 | `max` | `show_max=True` | ✅ | vecrank.py:539,547 | |
-| `trend(rconstant/trend/rtrend/none)` | 无 | ⛔/❌ | tseries.py:3004-3007 | 有意排除有据（需 ado 内部常数） |
+| `trend(rconstant/trend/rtrend/none)` | `johansen(det_order=-1/0/1)` | ✅/✅/⚠️/⚠️ | tseries.py `_johansen_statistics` | **`none`/`constant`/`trend` 逐位精确**（实测 `.constant` **121.0005/4.6156**、`trend` **124.2376/4.1654**，Stata 同值）。**`rconstant`/`rtrend` 仍未实现**：目标 **121.2766/4.8911** 与 **124.9682/4.8869**，**四种确定性列放置方式全部穷举无一命中**（最优 `120.9959`，**近而错**）。**原“有意排除”的说法过度**——`constant`/`trend` 早已有；且这两个**不是设计矩阵变体**，需 Johansen **H(r) 受限估计**（约束协整向量本身）；`restricted=` 保留为形状正确的钩子，默认 `False` |
 | `notrace`/`ic`/`level99`/`levela` | 无 | ❌ | | 临界值数据有但无开关 |
 | `indicators()`/`noreduce` | 无 | ❌ | | |
 

@@ -3106,7 +3106,7 @@ def _vecrank_critical(
 
 
 def _johansen_statistics(
-    data: np.ndarray, k_ar_diff: int, det_order: int
+    data: np.ndarray, k_ar_diff: int, det_order: int, restricted: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Johansen eigenvalues, trace and max-eigenvalue statistics, computed directly.
 
@@ -3143,28 +3143,60 @@ def _johansen_statistics(
     target = differences[start:]
     levels = values[start : total - 1]
 
-    regressors: list[np.ndarray] = [
+    lagged = [
         differences[start - lag : differences.shape[0] - lag]
         for lag in range(1, k_ar_diff + 1)
     ]
+    deterministics: list[np.ndarray] = []
     if det_order >= 0:
-        regressors.append(np.ones((target.shape[0], 1)))
+        deterministics.append(np.ones((target.shape[0], 1)))
     if det_order >= 1:
-        regressors.append(np.arange(1, target.shape[0] + 1, dtype=float).reshape(-1, 1))
-    design = (
-        np.column_stack(regressors)
-        if regressors
-        else np.empty((target.shape[0], 0))
-    )
+        deterministics.append(
+            np.arange(1, target.shape[0] + 1, dtype=float).reshape(-1, 1)
+        )
 
-    def residual(matrix: np.ndarray) -> np.ndarray:
+    # THE DETERMINISTIC TERM GOES INTO THE LEVELS REGRESSION ONLY WHEN `restricted`. Johansen residuals both the
+    # differenced series and the lagged levels on a design matrix; putting the constant (or trend) "inside the
+    # cointegrating relation" means those columns belong to the LEVELS regression alone.
+    #
+    # MEASURED on StataNow 19.5 (300 observations, lags 2):
+    #   trend(constant)   trace 121.0005 / 4.6156      trend(rconstant)  trace 121.2766 / 4.8911
+    #   trend(trend)      trace 124.2376 / 4.1654      trend(rtrend)     trace 124.9682 / 4.8869
+    #
+    # THE UNRESTRICTED PAIR IS EXACT; THE RESTRICTED PAIR IS NOT, AND `restricted` DOES NOT DELIVER IT.
+    # This split gives 120.9959 / 4.6113 against Stata's 121.2766 / 4.8911 -- CLOSE BUT WRONG, which is the
+    # worst kind of near-miss. The four placements of the deterministic columns were enumerated:
+    #
+    #     levels  target      rconstant value (target 121.2766)   rtrend value (target 124.9682)
+    #     Y       N           120.9959                            124.2187
+    #     N       Y           114.2161                            114.4735
+    #     Y       Y           121.0005 (the unrestricted value)  124.2376
+    #     N       N           113.4773                            113.4773
+    #
+    # and none reproduces the target. So `trend(rconstant)`/`trend(rtrend)` are NOT a design-matrix variation
+    # of this procedure: they need Johansen's H(r) restricted estimation, where the cointegrating vector
+    # itself is constrained. `restricted` is kept as a correctly-shaped hook for that work and defaults to
+    # False, so nothing currently reported depends on it.
+    #
+    # 120.9959 is close enough to 121.2766 to be believed by anyone checking with a loose tolerance, which is
+    # exactly why the gap is written here rather than left for a caller to find.
+    shared = lagged if restricted else lagged + deterministics
+    extra = deterministics if restricted else []
+
+    def build(columns: list[np.ndarray]) -> np.ndarray:
+        blocks = [block for block in (shared, columns) if block]
+        if not blocks:
+            return np.empty((target.shape[0], 0))
+        return np.column_stack([np.column_stack(block) for block in blocks])
+
+    def residual(matrix: np.ndarray, design: np.ndarray) -> np.ndarray:
         if design.shape[1] == 0:
             return matrix - matrix.mean(axis=0)
         coefficients, *_ = np.linalg.lstsq(design, matrix, rcond=None)
         return matrix - design @ coefficients
 
-    r0 = residual(target)
-    r1 = residual(levels)
+    r0 = residual(target, build([]))
+    r1 = residual(levels, build(extra))
     observations = r0.shape[0]
 
     s00 = r0.T @ r0 / observations

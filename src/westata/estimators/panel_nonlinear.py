@@ -1713,6 +1713,19 @@ class _PanelBase:
             mu = _mean(X @ beta)
             sd = _sd(mu)
             residual = (y - mu) / sd
+            # THE PEARSON RESIDUAL IS SCALED BY sqrt(phi). For families whose variance is a function
+            # of mu, `sd` already carries the scale and phi is 1. For the GAUSSIAN family `sd` is the
+            # constant 1 (Var = phi does not depend on the mean), so leaving it there leaves the
+            # residual UNSCALED and the correlation estimator inconsistent.
+            #
+            # MEASURED on StataNow 19.5 (40x8 panel): scaling moves the fit from [.993836, .558496]
+            # to [.9937961, .5596229] -- Stata's e(b) to every digit -- and the correlation from
+            # .1944 to .1662. Without it the coefficients were 0.2% off, small enough to pass for
+            # convergence noise and not.
+            if _family == "gaussian":
+                _phi_moment = float(np.sum((y - mu) ** 2) / max(float(y.size), 1.0))
+                if _phi_moment > 0.0:
+                    residual = residual / np.sqrt(_phi_moment)
             numerator = 0.0
             denominator = 0.0
             for index, group in enumerate(slices):
@@ -1799,18 +1812,33 @@ class _PanelBase:
             )
             if nclust > 1.0:
                 sandwich = sandwich * (nclust / (nclust - 1.0))
-        chosen = sandwich if robust else bread
-
         # THE PEARSON DISPERSION. For the Gaussian family the variance is Var = phi, so phi is what
         # the model has to estimate; Stata reports it as e(phi) (measured .1.1696194 on a 40x8
         # panel). The other families fix phi at 1 because their variance is a function of the mean.
         if _family == "gaussian":
             _residual = y - _mean(X @ beta)
             _scale_sd = np.ones_like(_residual)
-            _dof = max(float(y.size) - float(k), 1.0)
+            # THE DIVISOR IS n, NOT n-k. MEASURED on StataNow 19.5 (40x8 panel), with
+            # sum(res^2) = 374.27 the three candidate divisors give
+            #     /(n-k)   = 1.1769755
+            #     /n       = 1.1696194   <- exactly Stata's e(phi)
+            #     /(n-k-1) = 1.1806884
+            # so phi is the AVERAGE squared residual, uncorrected for the fitted coefficients.
+            # Using n-k left phi 0.6% high and moved every standard error with it.
+            _dof = max(float(y.size), 1.0)
             phi = float(np.sum((_residual / _scale_sd) ** 2) / _dof)
         else:
             phi = 1.0
+
+        # THE MODEL-BASED VARIANCE CARRIES phi FOR THE GAUSSIAN FAMILY. Var = phi * R, so the inverse
+        # information is phi times the inverse of the R-scaled cross-product; the other families have
+        # phi = 1 and are unaffected. MEASURED on StataNow 19.5 (40x8 panel): without this the SEs are
+        # .0578361/.0822416 against Stata's .0625491/.0889435 -- both low by exactly sqrt(phi) = 1.0815,
+        # while the coefficients and e(phi) were already exact.
+        chosen = sandwich if robust else bread
+        if _family == "gaussian" and not robust:
+            chosen = chosen * phi
+
         # Stata's own macro spelling: 'conventional' for the model-based matrix, 'robust' for the
         # sandwich. The container used to say "model-based", which no Stata run ever prints.
         variance_label = "robust" if robust else "conventional"
@@ -3483,3 +3511,109 @@ class PanelNbRegress(_PanelBase):
                 raise ConvergenceError(message)
             warnings.warn(message, RuntimeWarning, stacklevel=2)
         return beta, converged, iterations
+
+
+class PanelRegressPA(_PanelBase):
+    """Population-averaged linear model (Stata ``xtreg, pa``).
+
+    ``xtreg y x, pa`` IS ``xtgee y x, family(gaussian) link(identity) corr(exchangeable)``. MEASURED on
+    StataNow 19.5 (40x8 panel) the two agree to every digit:
+
+        xtreg y x, pa                                                  x .5596229   se .0625491
+        xtgee y x, family(gaussian) link(identity) corr(exchangeable)   x .5596229   se .0625491
+        _cons                                                           .9937961      .0889435
+        e(phi)                                                          1.1696194
+
+    so `pa` is a Gaussian GEE with an ESTIMATED dispersion.
+
+    WHY NOT A FLAG ON ``PanelRegressRE``: the random-effects estimator quasi-demeans and reports a
+    likelihood, sigma_u/sigma_e and an r2 decomposition. The PA estimator solves estimating equations and
+    reports NONE of those, so a shared class would carry flags disabling most of its surface -- and a
+    caller reading e(ll) would get a number that does not mean what it looks like.
+
+    TWO DETAILS THAT ONLY SHOWED UP WHEN THE NUMBERS WERE COMPARED:
+
+    * ``phi`` is the AVERAGE squared residual (divisor n, not n-k). Measured: .11696194 by /n and
+      .11769755 by /(n-k), and Stata reports the former.
+    * the WORKING CORRELATION is estimated from Pearson residuals SCALED by sqrt(phi). For the other
+      families `sd` carries that scale; for the Gaussian one it is the constant 1, so without the scaling
+      the correlation was .1944 instead of .1662 and the coefficients were 0.2% off.
+    """
+
+    _stata_command = "xtreg, pa"
+    _model_name = "xtreg, pa"
+
+    #: Var = phi with an identity link -- the Gaussian working family.
+    _gee_family = "gaussian"
+
+    @classmethod
+    def from_formula(
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        entity: str,
+        time: str | None = None,
+        subset: Any = None,
+        weights: Any = None,
+        weight_type: str | None = None,
+    ) -> "PanelRegressPA":
+        """Build from ``"y ~ x1 + x2"`` with the same signature as the other ``xtreg`` models."""
+
+        if not isinstance(data, pd.DataFrame):
+            raise TypeError("data must be a pandas DataFrame")
+        if subset is not None:
+            data = data.loc[subset]
+        data = data.reset_index(drop=True)
+        if entity not in data.columns:
+            raise ConsistencyError(
+                f"xtreg, pa: entity {entity!r} is not a column in the data"
+            )
+        X, names, kept_index = build_design(formula, data)
+        lhs = formula.split("~", 1)[0].strip()
+        if lhs not in data.columns:
+            raise ConsistencyError(
+                f"xtreg, pa: the left-hand side must be a plain column name, got {lhs!r}"
+            )
+        y = data.loc[kept_index, lhs].to_numpy(dtype=float)
+        groups = data.loc[kept_index, entity].to_numpy()
+        model = cls(
+            y,
+            X,
+            groups,
+            param_names=names,
+            method="pa",
+            model_data=data.loc[kept_index].reset_index(drop=True),
+            weights=None if weights is None else np.asarray(weights, dtype=float)[kept_index],
+            weight_type=weight_type,
+        )
+        model._response_name = lhs
+        return model
+
+    def fit(
+        self,
+        cov_type: str | None = None,
+        cov_kwds: Mapping[str, Any] | None = None,
+        *,
+        maxiter: int = 500,
+        strict: bool = False,
+        **_: Any,
+    ) -> StataResults:
+        """Solve the estimating equations; ``cov_type="robust"`` asks for the cluster-robust sandwich.
+
+        There is NO likelihood to maximise -- that is what defines the population-averaged estimator, and
+        Stata stores e(ll)="." for the same reason.
+        """
+
+        requested = "nonrobust" if cov_type is None else str(cov_type).strip().lower()
+        if requested in ("oim", "nonrobust", "model"):
+            robust = False
+        elif requested in ("robust", "hc0", "hc1", "cluster"):
+            robust = True
+        else:
+            raise ValueError(
+                f"xtreg, pa: cov_type must be 'nonrobust' (Stata's default) or 'robust'; "
+                f"got {cov_type!r}"
+            )
+        return self._fit_gee(maxiter=int(maxiter), strict=bool(strict), robust=robust)
+

@@ -51,6 +51,7 @@ from westata.estimators.psmatch import PsmatchResults, TreatmentEffectsPsmatch, 
 from westata.estimators.nnmatch import NnmatchResults, TreatmentEffectsNnmatch, treatment_effects_nnmatch
 from westata.estimators.panel_dynamic import PanelAbond
 from westata.estimators.panel_nonlinear import (
+    PanelRegressPA,
     PanelLogit,
     PanelNbRegress,
     PanelPoisson,
@@ -197,6 +198,7 @@ __all__ = [
     "PanelRegressFE",
     "PanelRegressRE",
     "PanelRegressMLE",
+    "PanelRegressPA",
     "PanelRegressBE",
     "PanelRegressFD",
     "Logit",

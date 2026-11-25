@@ -353,11 +353,6 @@ def _rcm_impl(
                 [design_all[name] for name in choice] + [np.ones(pre_periods.size)]
             )
             residual = target_pre - design @ coefficients
-            if str(criterion).strip().lower() == "aic":
-                count = residual.size
-                rss = float(residual @ residual)
-                log_likelihood = -0.5 * count * (np.log(2.0 * np.pi * rss / count) + 1.0)
-                return float(-2.0 * log_likelihood + 2.0 * (size + 1))
             _criterion = str(criterion).strip().lower()
             # THE CRITERION IS VALIDATED HERE, because without a check EVERY unknown value fell through to
             # `aicc`. MEASURED before this change: `criterion(mbic)`, `(cv)`, `(plugin)` and `(cvpost)` all
@@ -390,7 +385,6 @@ def _rcm_impl(
                     + np.log(count) * (size + 1)
                     + 2.0 * (size + 1) * np.log(max(donors - 1, 1))
                 )
-            return _aicc(residual, size + 1)
             return _aicc(residual, size + 1)
 
         chosen_entry = min(per_size, key=_score)

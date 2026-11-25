@@ -101,12 +101,51 @@ def test_bic_selects_differently_from_aicc() -> None:
     assert _att("bic") != pytest.approx(_att("aicc"), abs=1e-6)
 
 
-def test_mbic_is_at_least_as_penalised_as_bic() -> None:
-    """mbic is BIC plus a positive term in the donor-pool size, so it can only select the same size or a smaller
-    one. On this fixture it agrees; that is a property of the data, not of the implementation."""
+def test_mbic_can_select_differently_from_bic() -> None:
+    """THE PENALTY IS REAL, demonstrated on a fixture where the two disagree.
 
-    assert np.isfinite(_att("mbic"))
-    assert _att("mbic") == pytest.approx(_att("bic"), abs=1e-6)
+    This is the test the previous round could not write: on the first fixture bic and mbic agreed, so `mbic == bic`
+    passed for a reason that had nothing to do with the implementation -- and that ambiguity is exactly what let an
+    earlier `donors = ... if hasattr(design_all, "shape") else 1` bug survive, since a dict has no `.shape` and the
+    penalty collapsed to zero. With a wider donor pool (40 units) and a weaker common signal, bic chooses att
+    0.91379242 where mbic chooses 0.35440889.
+    """
+
+    assert _att("mbic") == pytest.approx(_att("bic"), abs=1e-6)  # narrow fixture: they agree
+    wide = _wide_att("bic")
+    modified = _wide_att("mbic")
+    assert abs(wide - modified) > 1e-6
+
+
+def _wide_frame(seed: int = 1, units: int = 40, periods: int = 30):
+    rng = np.random.default_rng(seed)
+    common = np.cumsum(rng.normal(size=periods) * 0.4)
+    rows = []
+    for unit in range(1, units + 1):
+        for period in range(1, periods + 1):
+            rows.append(
+                [unit, period, common[period - 1] + rng.normal() * 0.5 + unit * 0.05]
+                + [rng.normal() for _ in range(4)]
+            )
+    frame = pd.DataFrame(
+        rows, columns=["id", "t", "y", "x1", "x2", "x3", "x4"]
+    )
+    frame.loc[(frame["id"] == 1) & (frame["t"] >= 21), "y"] += 4.0
+    return frame
+
+
+def _wide_att(criterion: str) -> float:
+    frame = _wide_frame()
+    model = ws.RegressionControlMethod(
+        frame["y"],
+        frame[["x1", "x2", "x3", "x4"]],
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=21,
+        criterion=criterion,
+    )
+    return float(model.fit().att)
 
 
 def test_the_default_criterion_still_works() -> None:

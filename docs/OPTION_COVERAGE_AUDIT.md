@@ -933,7 +933,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | 自动切分 |
 | `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
 | `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |
-| `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion=` | ✅/❌ | rcm.py | **`aicc`/`aic`/`bic`/`mbic` 四种已实现**（`mbic` 本轮新增：BIC 加 `2k·logJ` 合成控制惩罚项）。**`cv`/`plugin`/`cvpost` 现显式拒绝**——**此前它们静默回退到 `aicc`，零校验**：实测七种取值曾给出**完全相同的 `att`**，非数据巧合而是**根本没读**。实测分支已生效：`aicc`/`aic` 给 `−.21206146`、`bic`/`mbic` 给 `−.29054225` |
+| `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion=` | ✅/❌ | rcm.py | **`aicc`/`aic`/`bic`/`mbic` 四种已实现**（`mbic` 本轮新增：BIC 加 `2k·logJ` 合成控制惩罚项）。**`cv`/`plugin`/`cvpost` 现显式拒绝**——**此前它们静默回退到 `aicc`，零校验**：实测七种取值曾给出**完全相同的 `att`**，非数据巧合而是**根本没读**。实测分支已生效：`aicc`/`aic` 给 `−.21206146`、`bic`/`mbic` 给 `−.29054225`；**并已构造出 `bic`/`mbic` 分歧的 fixture**（40 供体、弱公共信号）：**`bic .91379242` 对 `mbic .35440889`**——证明惩罚项真实生效，而非按构造相等。**同轮清理**：移除校验**之前**的旧 `aic` 分支（曾绕过校验）与重复 `return` 死代码 |
 | `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无 | ❌ | | |
 | `frame()`/`nofigure`/`savegraph()` | 无 | ⛔ | | 图形/frame |
 

@@ -624,7 +624,7 @@
 | `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
 | `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"` | ⚠️ | tseries.py `_dist_key` + 失败信号 | **`gaussian` 已作为别名；`ged` 仍拒绝**；**已加失败信号**（`llf` 非有限抛 `ConvergenceError`、方差参数落零边界警告）；参数收敛仍待处理；见 §13.159/§13.160 |
-| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant/Zero） | ❌ | 见 §13.189 | **真缺口，本轮未实现**：模型已确证（手写递推 ll=-686.4726 对 Stata -686.4694），但 `arch` 包**无 ARCH-in-mean**，需自写似然+梯度+协方差 |
+| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant/Zero） | ❌ | 见 §13.189 | **仍缺，本轮已验证到「公式形态不对」而非「参数读错」**。实测目标值（800 点 GARCH(1,1)+archm）：`y:_cons .68195058`、`ARCHM:sigma2 .13380807`、`ARCH:arch .04756587`、`ARCH:garch .16882639`、`ARCH:_cons .60830441`、**`e(ll) −969.01219`**。**在 Stata 自身估计点上复算只得 −964.909**（差 **+4.10**，系统性），且**独立优化该似然得到 −964.758，比 Stata 更优**——**优化器能超过 Stata 说明这不是参数问题，是模型写错了**。已穷举递推残差定义与预样本、观测数变体，无一会降低到 −969 |
 | `noconstant`/其余（`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace`） | **`noconstant=`** | ✅/❌ | tseries.py `GARCH.__init__` | **`noconstant` 已实现**（映射到 `mean="Zero"`，4→3 个参数）；**注意三种参数顺序**（Stata `e(b)` 为 `(alpha,beta,omega)`，本包带常数为 `(mu,alpha,beta,omega)`）；见 §13.188 |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | 无 | ❌ | | |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |

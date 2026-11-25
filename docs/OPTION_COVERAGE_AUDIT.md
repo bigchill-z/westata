@@ -219,7 +219,7 @@
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
-| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
 
 ### 5.4 `NegativeBinomial` → `nbreg` (NB2) / `NegativeBinomialNB1` → `nbreg, dispersion(constant)`
@@ -243,7 +243,7 @@
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
-| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
 
 ### 5.6 `MultinomialLogit` → `mlogit`
@@ -270,7 +270,7 @@
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
 | `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
-| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | |
+| `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
 | `zip`（zinb 的 ZIP LR 检验） | `zip=True` | ✅ | counts.py `_attach_zip_test` | `zinb(...).fit(zip=True)`：`statistic` 0.48608743、`p` **0.242839**（边界修正），与 Stata 逐位吻合；见 §13.126 |
 
@@ -460,7 +460,7 @@
 | `vce(robust)`（pa） | `cov_type="robust"/"hc0"` | ✅ | panel_nonlinear.py:957-958 | |
 | `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:78-79,112-113,150 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | |
+| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
 | `or`/`nocnsreport` | **`fit(eform=True)`** / `nocnsreport` ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现**：四列两行与 Stata 逐位吻合（`x` 1.884899/.2434065）；**`z`与`p` 不变**；见 §13.203 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
@@ -477,7 +477,7 @@
 | `vce(robust/cluster)` | **`fit(cov_type=)`** | ✅ | panel_nonlinear.py | **`robust` 早已实现**；**本轮补上 `cluster`**（面板层聚类**等于** robust，实测逐位相同）；见 §13.268 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需非线性似然的重抽样器 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:60-62,81 | |
+| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:60-62,81 | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
 | `nocnsreport` | 无 | ❌ | help:72 | 纯显示 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1352 | |
@@ -494,7 +494,7 @@
 | `constraints()` | 无 | ❌ | | |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
 | `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:75-76,108-109 | |
-| `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 |
+| `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无 | ⚠️ | help:81 | |
 | `intpoints(#)` | `fit(intpoints=12)`（re 闭式忽略） | ⚠️ | panel_nonlinear.py:1707 | |
 | maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
@@ -511,7 +511,7 @@
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:65 | |
 | `irr` | `irr=` | ✅ | panel_nonlinear.py `_apply_panel_irr_display` | `x` IRR 1.63856175 对 Stata 1.638562；**`/lnalpha` 不进入 IRR 表**；见 §13.140 |
-| `lrmodel`/`nocnsreport`/`collinear` | 无 | ⛔ | | 纯显示 |
+| `lrmodel`/`nocnsreport`/`collinear` | 无 | ⛔ | | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `intpoints(#)` | `fit(intpoints=12)`（fe 忽略） | ⚠️ | panel_nonlinear.py:1980 | |
 
 ### 6.6 `xttobit` → PanelTobit
@@ -525,7 +525,7 @@
 | `vce(bootstrap/jackknife)` | 无 | ❌ | help:51 | |
 | `tobit`（pooled LR 检验） | `tobit=True` | ✅ | panel_nonlinear.py `_pooled_tobit_with_covariates` | `chibar2(01)` 65.503174 对 Stata 65.50；**p 为边界检验减半**；见 §13.142 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
-| `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 |
+| `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1535 | |
 | maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
 
@@ -613,7 +613,7 @@
 | `ar()`/`ma()`/`mar()`/`mma()`+indepvars（ARMAX） | 无 | ❌ | 无 exog 参数 | **ARMAX 全缺** |
 | `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**默认 `opg`** | ✅ | tseries.py `_VCE_ALIASES` | **三种均可用**；尺度行经 delta 换算后 `se(sigma)`=0.0469652 对 Stata 0.0469776；旧拼写 `nonrobust` 映射到 `opg`；见 §13.187 |
 | `condition`/`diffuse`/`p0()`/`state0()`/`savespace` | 无 | ❌ | | |
-| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `constraints()`/`level()`/`detail`/display/`nocnsreport`/`coeflegend`/`collinear` | ✅ `constraints=` / ✅ `level=` / ⛔ 显示类 | tseries.py `_arima_fixed_parameters` | **`constraints()` 已实现**（`ar.L1` 钉 0.5 精确、无标准误）；**`level=` 本就已存在**（此前标错）；见 §13.186 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:298 | |
 
 ### 7.2 `GARCH` → `arch`（`a/arch.sthlp`）

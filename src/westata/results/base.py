@@ -86,6 +86,61 @@ _DEPRECATED_ESTAT = {
 }
 
 
+def _mark_collinear_rows(text: str) -> str:
+    """Rewrite fully-degenerate coefficient rows as ``<name> |          0  (omitted)``.
+
+    MEASURED on StataNow 19.5 (``y = 1 + .5*x1 + e`` with ``x3 = x1 + x2`` in the design):
+
+                  x2 |          0  (omitted)
+
+    A dropped regressor has a zero coefficient AND a zero standard error AND a missing test statistic. The
+    renderer's equivalent row was ``0  0  .  .  0  0``, which reads as an estimate of exactly zero rather than as
+    a parameter the data could not identify -- the two mean very different things about the model.
+
+    THE TEST IS THE WHOLE ROW BEING DEGENERATE, not the coefficient being zero: a legitimately estimated
+    coefficient may be zero to the printed precision, and marking that "(omitted)" would hide a real estimate.
+    """
+
+    lines = text.split("\n")
+    output: list[str] = []
+    for line in lines:
+        if "|" in line and not line.startswith("-"):
+            name_field, _, values = line.partition("|")
+            tokens = values.split()
+            # coefficient, standard error, test statistic, p-value, and two interval bounds all
+            # collapse for an unidentified parameter.
+            if len(tokens) >= 2:
+                coefficient = tokens[0]
+                error = tokens[1]
+                rest = tokens[2:]
+                numeric_rest = [token for token in rest if token not in (".",)]
+                looks_degenerate = (
+                    _is_zero_token(coefficient)
+                    and _is_zero_token(error)
+                    # Every remaining statistic is either missing or zero.
+                    and all(_is_zero_token(token) for token in numeric_rest)
+                )
+                if looks_degenerate and name_field.strip():
+                    output.append(f"{name_field}|{'0':>11}  (omitted)")
+                    continue
+        output.append(line)
+    return "\n".join(output)
+
+
+def _is_zero_token(token: str) -> bool:
+    """Whether a printed cell represents exactly zero (``0``, ``0.0``, ``-.0``, ``0.000``)."""
+
+    text = str(token).strip()
+    if not text or text == ".":
+        return True
+    try:
+        return float(text) == 0.0
+    except ValueError:
+        return False
+
+
+
+
 def _apply_coeflegend(text: str, result: Any) -> str:
     """Rewrite a rendered table so the statistic columns become ``_b[name]`` legends.
 
@@ -1982,7 +2037,16 @@ class StataResults:
             return f"\n{renderer()}\n\n\n{_body}"
         if odds_ratio:
             return self._odds_ratio_summary(style)
-        body = render_summary(self, style, theta=theta)
+        # A COLLINEAR REGRESSOR PRINTS AS `<name> |  0  (omitted)` IN STATS, NOT AS A ROW OF ZEROS.
+        # MEASURED on StataNow 19.5 with `x3 = x1 + x2` in the design: Stata prints
+        #
+        #     x2 |          0  (omitted)
+        #
+        # while a zero coefficient with a zero standard error rendered as `0  0  .  .  0  0`, which
+        # reads as an ESTIMATE of zero rather than as a variable the fit could not identify. The row
+        # is rewritten here rather than in the ~3400-line renderer, for the same reason `coeflegend`
+        # is: one place, and it cannot disagree with itself.
+        body = _mark_collinear_rows(render_summary(self, style, theta=theta))
         # `coeflegend` REPLACES the statistic columns with `_b[name]` labels. Implemented as a
         # POST-PROCESS on the rendered table rather than a flag threaded through the ~3400-line
         # renderer: Stata's own output differs only in the columns after the name, and rewriting

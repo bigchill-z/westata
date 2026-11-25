@@ -338,16 +338,48 @@ def _predict_panel_components(result: Any, exog: Any, kind: str) -> Any:
     return effect + residuals
 
 
-def supported_types(model_name: str) -> tuple[str, ...]:
-    """Return the predict types available for ``model_name``."""
+def _normalised_model_key(model_name: str) -> "str | None":
+    """The ``SUPPORTED_TYPES`` key for a result's display name, or ``None`` if there is none.
 
-    try:
-        return SUPPORTED_TYPES[model_name]
-    except KeyError:
-        raise UnsupportedError(
-            f"predict: no prediction types registered for {model_name!r}; "
-            f"known models: {sorted(SUPPORTED_TYPES)}"
-        ) from None
+    ``Heckman selection model`` maps to ``heckman``; an exact key wins outright. Only the FIRST WORD is
+    tried as a fallback, because a display label always opens with the command word and a looser match
+    would let an unrelated model through.
+    """
+
+    key = str(model_name)
+    if key in SUPPORTED_TYPES:
+        return key
+    words = key.strip().lower().split()
+    if words and words[0] in SUPPORTED_TYPES:
+        return words[0]
+    return None
+
+
+def supported_types(model_name: str) -> tuple[str, ...]:
+    """Return the predict types available for ``model_name``.
+
+    THE LOOKUP NORMALISES, because the result's ``model_name`` is a DISPLAY STRING while the table is keyed on
+    Stata's command word. ``Heckman selection model`` against the key ``heckman`` raised 'no prediction types
+    registered' for EVERY type -- xb included -- even though all nine were in the table. A model whose
+    display name is longer than its command cannot be looked up literally.
+    """
+
+    key = str(model_name)
+    if key in SUPPORTED_TYPES:
+        return SUPPORTED_TYPES[key]
+    # The display label is `<Command word> ...`; take the leading word and try it case-insensitively.
+    words = key.strip().lower().split()
+    if words:
+        head = words[0]
+        if head in SUPPORTED_TYPES:
+            return SUPPORTED_TYPES[head]
+        for candidate in SUPPORTED_TYPES:
+            if candidate.replace(" ", "_") == head or candidate == " ".join(words[: len(candidate.split())]):
+                return SUPPORTED_TYPES[candidate]
+    raise UnsupportedError(
+        f"predict: no prediction types registered for {model_name!r}; "
+        f"known models: {sorted(SUPPORTED_TYPES)}"
+    )
 
 
 def model_predict_types(result: Any) -> tuple[str, ...] | None:
@@ -917,17 +949,41 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
         for index, name in enumerate(names)
         if not name.startswith("select:") and name.lower() != "lambda"
     ]
+    # ``lambda`` IS A DERIVED QUANTITY, NOT AN ESTIMATED PARAMETER. `heckman` stores ``/athrho`` and
+    # ``/lnsigma``; `e(lambda)` is computed from them. Requiring a parameter literally named `lambda`
+    # therefore rejected EVERY heckman result -- which is what happened, and the error message pointed
+    # at a parameter layout the model never had. An explicitly stored lambda is still honoured first,
+    # because the two-step estimator publishes one.
     lambda_position = next(
         (index for index, name in enumerate(names) if name.lower() == "lambda"), None
     )
-    if not selection_positions or not outcome_positions or lambda_position is None:
+    athrho_position = next(
+        (index for index, name in enumerate(names) if name.lstrip("/").lower() == "athrho"),
+        None,
+    )
+    lnsigma_position = next(
+        (index for index, name in enumerate(names) if name.lstrip("/").lower() == "lnsigma"),
+        None,
+    )
+    if not selection_positions or not outcome_positions or (
+        lambda_position is None
+        and (athrho_position is None or lnsigma_position is None)
+    ):
         raise UnsupportedError(
             "predict: this heckman result does not carry the usual "
-            "``y:``/``lambda``/``select:`` parameter layout"
+            "``y:``/``/athrho``/``/lnsigma``/``select:`` parameter layout"
         )
 
     params = np.asarray(result.params, dtype=float)
+    # THE OUTCOME DESIGN MUST CARRY THE CONSTANT, because `beta` includes it. Callers pass the plain
+    # regressor frame, so a one-column design against a two-parameter beta raised a matmul error inside
+    # ycond/yexpected. The constant is added here rather than demanded of the caller, matching how
+    # `_heckman_selection_design` supplies its own.
     design = np.asarray(exog, dtype=float)
+    if design.ndim == 1:
+        design = design.reshape(-1, 1)
+    if design.shape[1] == len(outcome_positions) - 1:
+        design = np.column_stack([np.ones(design.shape[0]), design])
     selection_design = _heckman_selection_design(result)
     if selection_design is None:
         raise UnsupportedError(
@@ -937,7 +993,13 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
 
     gamma = params[selection_positions]
     beta = params[outcome_positions]
-    lambda_coefficient = float(params[lambda_position])
+    if lambda_position is not None:
+        lambda_coefficient = float(params[lambda_position])
+    else:
+        # lambda = rho * sigma, with rho = tanh(athrho) and sigma = exp(lnsigma).
+        lambda_coefficient = float(
+            np.tanh(params[athrho_position]) * np.exp(params[lnsigma_position])
+        )
 
     linear_selection = selection_design @ gamma
     probability = _normal.norm.cdf(linear_selection)
@@ -1832,6 +1894,13 @@ def predict(
     """
 
     model_name = str(getattr(result, "model_name", ""))
+    # THE RESULT'S `model_name` IS A DISPLAY STRING, while every branch below compares it to a Stata
+    # COMMAND WORD. `Heckman selection model` never equals `heckman`, so every registered type -- xb
+    # included -- fell through to 'registered but has no implementation', which reads like a missing
+    # feature rather than a name mismatch. The key is normalised once, here.
+    _model_key = _normalised_model_key(model_name)
+    if _model_key is not None:
+        model_name = _model_key
     # ``kind=None`` means "whatever Stata would assume". Resolving it HERE as well as in
     # ``StataResults.predict`` keeps both entry points identical; that is the invariant the
     # two used to violate.

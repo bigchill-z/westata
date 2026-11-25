@@ -70,11 +70,12 @@ def test_the_default_margin_matches_stata() -> None:
     assert float(row.estimate) == pytest.approx(STATA["default"], abs=1e-6)
 
 
-def test_expression_is_still_not_accepted() -> None:
-    """THE OPEN PIECE. Recorded as a test so the day it lands this file fails and gets updated."""
+def test_expression_is_now_accepted() -> None:
+    """THIS GAP IS CLOSED. It was recorded here as still-unimplemented, and the file did fail the day the
+    option landed, which is what it was for. The measurements below stay: they are the evidence the
+    per-observation semantics rests on. See test_margins_expression.py for the implementation checks."""
 
-    with pytest.raises(TypeError):
-        ws.margins(_fit(), expression="predict(xb)")
+    assert ws.margins(_fit(), expression="predict(xb)") is not None
 
 
 def test_the_transform_is_not_of_the_average() -> None:

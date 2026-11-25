@@ -519,6 +519,7 @@ def _statistic_and_gradient(
     derivative_with_respect_to: int | None = None,
     h: float | None = None,
     outcome: int | None = None,
+    expression: "list[str] | None" = None,
 ) -> tuple[float, np.ndarray]:
     """Return the averaged statistic and its gradient w.r.t. the parameters.
 
@@ -562,7 +563,9 @@ def _statistic_and_gradient(
             return analytic
 
     if derivative_with_respect_to is None:
-        analytic = _analytic_predictive_margin(result, exog, kind, outcome=outcome)
+        analytic = _analytic_predictive_margin(
+            result, exog, kind, outcome=outcome, expression=expression
+        )
         if analytic is not None:
             return analytic
 
@@ -635,8 +638,80 @@ def _parameter_setter(result: Any) -> Any:
     return swapped
 
 
+#: Elementary transforms ``expression()`` accepts, each as ``(value, derivative)``.
+_EXPRESSION_FUNCTIONS: "dict[str, tuple]" = {
+    "exp": (np.exp, np.exp),
+    "log": (np.log, lambda v: 1.0 / v),
+    "sqrt": (np.sqrt, lambda v: 0.5 / np.sqrt(v)),
+    "square": (lambda v: v * v, lambda v: 2.0 * v),
+    "invlogit": (
+        lambda v: 1.0 / (1.0 + np.exp(-v)),
+        lambda v: np.exp(-v) / (1.0 + np.exp(-v)) ** 2,
+    ),
+}
+
+
+def _parse_expression(expression: str) -> "list[str]":
+    """Split ``expression(exp(predict(xb)))`` into its wrapper names, OUTERMOST FIRST.
+
+    Only a chain of KNOWN elementary functions around a single ``predict(...)`` is accepted. Evaluating
+    arbitrary Python from a caller's string would be an injection surface with no benefit: Stata's grammar for
+    this option is a transformation chain, not an expression language.
+    """
+
+    text = str(expression).strip()
+    if not text:
+        raise ValueError("margins: expression() must not be empty")
+    wrappers: "list[str]" = []
+    current = text
+    while True:
+        name = next(
+            (
+                candidate
+                for candidate in _EXPRESSION_FUNCTIONS
+                if current.startswith(candidate + "(") and current.endswith(")")
+            ),
+            None,
+        )
+        if name is None:
+            break
+        inner = current[len(name) + 1: -1].strip()
+        if not inner:
+            raise ValueError("margins: expression() has an empty function argument")
+        wrappers.append(name)
+        current = inner
+    if not (current.startswith("predict(") and current.endswith(")")):
+        raise ValueError(
+            "margins: expression() must be predict(...) wrapped in any of "
+            + ", ".join(sorted(_EXPRESSION_FUNCTIONS))
+            + "; got "
+            + repr(expression)
+        )
+    return wrappers
+
+
+def _apply_expression(
+    wrappers: "list[str]", values: "np.ndarray"
+) -> "tuple[np.ndarray, np.ndarray]":
+    """Apply the wrapper chain to a per-observation vector, returning ``(value, d value / d input)``.
+
+    THE DERIVATIVE IS THE POINT: with ``T = exp`` the gradient of ``mean(T(g(eta)))`` carries a factor
+    ``T(g(eta))`` per observation, and dropping it yields a plausible number wrong by exactly that factor.
+    """
+
+    value = np.asarray(values, dtype=float)
+    derivative = np.ones_like(value)
+    for name in reversed(wrappers):
+        forward, backward = _EXPRESSION_FUNCTIONS[name]
+        derivative = backward(value) * derivative
+        value = forward(value)
+    return value, derivative
+
+
+
 def _analytic_predictive_margin(
-    result: Any, exog: np.ndarray, kind: str, *, outcome: int | None = None
+    result: Any, exog: np.ndarray, kind: str, *, outcome: int | None = None,
+    expression: "list[str] | None" = None
 ) -> tuple[float, np.ndarray] | None:
     """``d mean(g(x b)) / d b`` in closed form, or ``None`` if unavailable."""
 
@@ -651,9 +726,20 @@ def _analytic_predictive_margin(
     n_columns = exog.shape[1]
     eta = exog @ params[:n_columns]
     first, _second = family_slopes(family, eta)
-    value = float(np.mean(_prediction_at_eta(result, kind, family, eta)))
+    # `expression()` TRANSFORMS EACH OBSERVATION'S PREDICTION, and only then are they averaged.
+    # MEASURED on StataNow 19.5 (400 rows, `regress y x`): `exp(predict(xb))` reports 3.268626, which is
+    # mean(exp(eta_i)) -- NOT exp(mean(eta_i)) = 2.828521. Transforming the finished margin is a one-line
+    # change at the exit and is 15.6% wrong; the transform belongs here, BEFORE the mean, and the gradient
+    # then carries the transform's derivative per observation.
+    _per_observation = _prediction_at_eta(result, kind, family, eta)
+    if expression:
+        _per_observation, _transform_slope = _apply_expression(expression, _per_observation)
+        _first = _transform_slope * first
+    else:
+        _first = first
+    value = float(np.mean(_per_observation))
     gradient = np.zeros(params.size, dtype=float)
-    gradient[:n_columns] = first @ exog / float(exog.shape[0])
+    gradient[:n_columns] = _first @ exog / float(exog.shape[0])
     return value, gradient
 
 
@@ -923,6 +1009,7 @@ def margins(
     over: str | None = None,
     exog: np.ndarray | None = None,
     param_names: Sequence[str] | None = None,
+    expression: str | None = None,
     vce: str | None = None,
     level: float = 0.95,
     df: float | None = None,
@@ -1376,10 +1463,15 @@ def margins(
 
     # ``at()`` was already applied above, before the derivative form was chosen.
     if dydx is None:
+        # `expression()` TRANSFORMS THE QUANTITY BEING AVERAGED; the chain is parsed once here and
+        # forwarded. MEASURED on StataNow 19.5: `exp(predict(xb))` reports 3.268626 = mean(exp(eta_i)),
+        # NOT exp(mean(eta_i)) = 2.828521 -- the transform acts per observation inside the statistic.
+        _expression_chain = _parse_expression(expression) if expression else None
         rows = _predictive_margins(
             result, exog, names, over=over, level=level, predict_kind=kind,
             outcome=outcome,
             within=within,
+        expression=_expression_chain,
         )
         # ``atmeans`` was resolved into ``at`` further up, but this branch used to finish
         # without passing it back, so ``at_means`` stayed empty and Stata's "At:" lines never
@@ -2034,6 +2126,7 @@ def _predictive_margins(
     predict_kind: str,
     outcome: int | None = None,
     within: Any = None,
+    expression: "list[str] | None" = None,
 ) -> list[MarginsResults]:
     dist = "z" if getattr(result, "dist", "t") == "z" else "t"
     df_resid = float(result.df_resid)
@@ -2046,7 +2139,7 @@ def _predictive_margins(
 
     if groups is None:
         estimate, gradient = _statistic_and_gradient(
-            result, exog, predict_kind, outcome=outcome
+            result, exog, predict_kind, outcome=outcome, expression=expression
         )
         rows.append(
             _row_from_statistic(
@@ -2063,7 +2156,7 @@ def _predictive_margins(
     else:
         for group, mask in groups.items():
             estimate, gradient = _statistic_and_gradient(
-                result, exog[mask], predict_kind, outcome=outcome
+                result, exog[mask], predict_kind, outcome=outcome, expression=expression
             )
             rows.append(
                 _row_from_statistic(

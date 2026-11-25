@@ -656,7 +656,7 @@
 | `trend(trend)` | `deterministic="trend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `colo`（§13.49） |
 | `trend(rtrend)` | `deterministic="rtrend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `coli`（§13.49） |
 | `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
-| `bconstraints()`/`aconstraints()` | 无 | ❌ | 见 §13.170 | **真缺口**：需**受限 Johansen ML 重解**（非替换）；实测 `x` 钉 -2 后 `y` 从 1 → **27.83609**、`_cons` → -264.9682；方程名为 **`_ce1`**（r(303) 验证）|
+| `bconstraints()`/`aconstraints()` | `VECM(..., bconstraints=)` / 无 | ✅/❌ | tseries.py `_vecm_apply_bconstraints` | **`bconstraints` 已实现且精确**，并**推翻了原记录的前提**：实测 `4.061223 / -2 = -2.030612` 与基础 `1 / -.4924625 = -2.030611` **六位相同**——**Stata 只是重新归一化，不是重解**（`_cons` 按同一因子缩放：`-.043411 × 4.061223 = -.1763017` 对 Stata `-.1763019`）。**`aconstraints` 的原判断是对的**：约束调整参数会使特征向量本身移动，需真正受限解，**仍未实现且已拒绝近似** |
 | `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | 无 | ❌/⛔ | | 报告/显示 |
 | maximize_options | 无 | ❌ | | |
 

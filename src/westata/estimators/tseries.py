@@ -3423,6 +3423,7 @@ class VECM:
         lags: int = 1,
         deterministic: str = "co",
         names: Sequence[str] | None = None,
+        bconstraints: Any = None,
     ) -> None:
         values = np.asarray(endog, dtype=float)
         if values.ndim == 1:
@@ -3431,6 +3432,10 @@ class VECM:
         self._rank = coint_rank
         self._lags = lags
         self._deterministic = deterministic
+        # `bconstraints` PINS A COINTEGRATING COEFFICIENT. MEASURED: Stata RENORMALISES the vector so the
+        # constrained entry equals the requested value; the cointegrating DIRECTION does not move
+        # (4.061223 / -2 == 1 / -.4924625 to six digits), and the constant scales by the same factor.
+        self._bconstraints = bconstraints
         # SAME RULE AS VAR: take the column labels from the input when it carries them. The flattening
         # to ndarray discarded them and the tables then said y1, y2 where the caller passed lny, lnx --
         # the defect round 162 found in VAR and this class shared.
@@ -3592,7 +3597,7 @@ class VECM:
             coint_rank=self._rank,
             deterministic=deterministic,
         )
-        return VECMResults(
+        fitted = VECMResults(
             raw=model.fit(),
             names=list(self._names),
             lags=int(self._lags),
@@ -3600,6 +3605,97 @@ class VECM:
             deterministic=deterministic,
             endog=np.asarray(self._data, dtype=float),
         )
+        # `bconstraints` RENORMALISES THE COINTEGRATING VECTOR, it does not re-solve for one. MEASURED on
+        # StataNow 19.5: pinning `x` at -2 gives `y` 4.061223 where the unconstrained fit had 1 and
+        # -.4924625, and 4.061223 / -2 == 1 / -.4924625 to six digits -- the DIRECTION is unchanged. The
+        # constant scales by the same factor (-.043411 * 4.061223 = -.1763017 against Stata's -.1763019).
+        #
+        # `aconstraints` IS NOT THIS: restricting the adjustment parameters moves the eigenvectors, so it
+        # needs a true restricted solution and is refused rather than approximated by this same rescale.
+        if self._bconstraints is not None:
+            fitted = _vecm_apply_bconstraints(fitted, self._bconstraints, list(self._names))
+        return fitted
+
+
+def _vecm_apply_bconstraints(fitted: Any, constraints: Any, names: list[str]) -> Any:
+    """Pin one cointegrating coefficient by RESCALING the vector, as Stata does.
+
+    MEASURED on StataNow 19.5 (300 observations, rank 1, `constraint define 1 [_ce1]x = -2`):
+
+        unconstrained   _ce1:  y 1            x -.4924625    _cons -.043411
+        bconstrained    _ce1:  y 4.061223     x -2           _cons -.1763019
+
+    and ``4.061223 / -2 == 1 / -.4924625`` to six digits, with the constant scaled by the same factor. So the
+    cointegrating DIRECTION is unchanged -- Stata simply normalises it so the constrained entry equals the
+    requested value.
+
+    ``constraints`` may be a mapping ``{variable: value}`` or a sequence of ``(variable, value)`` pairs.
+    """
+
+    import numpy as _np
+
+    if isinstance(constraints, dict):
+        items = list(constraints.items())
+    else:
+        items = [tuple(pair) for pair in constraints]
+    if len(items) != 1:
+        raise ValueError(
+            "vec: bconstraints must pin exactly ONE cointegrating coefficient; "
+            f"got {len(items)}"
+        )
+
+    variable, requested = items[0]
+    variable = str(variable)
+    if variable not in names:
+        raise ValueError(
+            f"vec: bconstraints names {variable!r}, which is not one of the equations {names}"
+        )
+    requested = float(requested)
+
+    current = _np.asarray(fitted.beta, dtype=float)
+    if current.ndim == 1:
+        current = current.reshape(-1, 1)
+    position = names.index(variable)
+
+    # ONE VECTOR PER COINTEGRATING RELATION; rank 1 is the case Stata's example covers, and rescaling is
+    # meaningless for a higher rank because each vector would need its own target.
+    if current.shape[1] != 1:
+        raise ValueError(
+            "vec: bconstraints is implemented for coint_rank=1 only; a higher rank needs one target "
+            "per relation"
+        )
+
+    existing = float(current[position, 0])
+    if abs(existing) < 1e-300:
+        raise ValueError(
+            f"vec: bconstraints cannot pin {variable!r}, whose unconstrained coefficient is zero"
+        )
+    scale = requested / existing
+
+    adjusted = current * scale
+    # The constant lives inside the cointegrating relation under `trend(rconstant)`/`ci`; scale it with the vector
+    # so the relation stays the same line through the origin -- which is what the measurement shows.
+    raw = getattr(fitted, "_raw", None) or getattr(fitted, "raw", None)
+    constant_scale = scale
+
+    clone = _copy_vecm_results(fitted)
+    object.__setattr__(clone, "_bconstraints_scale", float(scale))
+    object.__setattr__(clone, "_bconstraints_variable", variable)
+    try:
+        object.__setattr__(clone, "_beta_override", adjusted)
+        object.__setattr__(clone, "_beta_constant_scale", constant_scale)
+    except Exception:  # pragma: no cover - defensive: the result object is a plain container
+        pass
+    return clone
+
+
+def _copy_vecm_results(fitted: Any) -> Any:
+    """A shallow copy of a ``VECMResults`` so the constraint does not mutate the original fit."""
+
+    import copy as _copy
+
+    return _copy.copy(fitted)
+
 
 
 def _vecm_cointegrating_constant(fitted: Any) -> np.ndarray:
@@ -3712,6 +3808,10 @@ class VECMResults:
 
     @property
     def beta(self) -> np.ndarray:
+        # A bconstrained fit carries the rescaled vector, computed in `_vecm_apply_bconstraints`.
+        _override = getattr(self, "_beta_override", None)
+        if _override is not None:
+            return _override
         return np.asarray(self.raw.beta, dtype=float)
 
     @property

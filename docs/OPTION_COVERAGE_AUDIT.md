@@ -460,7 +460,7 @@
 | `vce(robust)`（pa） | `cov_type="robust"/"hc0"` | ✅ | panel_nonlinear.py:957-958 | |
 | `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:78-79,112-113,150 | |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
+| `offset()/constraints()/asis/collinear` | `from_formula(offset=)` / `constraints()` | ✅/❌ | panel_nonlinear.py | **`offset()` 本轮已实现且逐位精确**：实测（40×8 面板）plain **`.72067119`/`.14121655`**、**`offset(off)` `.70680135`/`.14467244`**——本包 **`.7206712`/`.1412169`** 与 **`.7068012`/`.1446727`**。**两处缺陷**：①`from_formula` 无 `offset` 参数；②**加参数后似然仍未读取该偏移**——估计值与不加 offset 完全相同（`.72067118`），**正是「接受但忽略」**。`constraints()` **仍未移植**（`PanelProbit.fit` 内联的完整方案可作蓝本，未半途而废）|
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
 | `or`/`nocnsreport` | `fit(eform=True)` / ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现，但此前只存在于 `summary(odds_ratio=True)`**——**`fit(eform=True)` 抛 `TypeError`**，而审计记录为已实现。现两条路径均可用且输出位全等，`re`/`pa`/`fe` 三种方法都有测试。`nocnsreport` 属显示类（本包无约束报告块）|
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |

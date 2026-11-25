@@ -2043,7 +2043,8 @@ class PanelLogit(_PanelBase):
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
-    ) -> "PanelLogit":
+        offset: Any = None,
+) -> "PanelLogit":
         """Build the model from a formula (Stata ``xtlogit y x1 x2, fe``).
 
         ``time`` is accepted for symmetry with ``xtset`` and is not used: none of
@@ -2055,6 +2056,12 @@ class PanelLogit(_PanelBase):
         built = cls(
             y, X, groups, param_names=_stata_names(list(names)), method=normalized,
             model_data=model_data, weights=weights, weight_type=weight_type,
+        )
+        # `xtlogit ..., offset()` SHIFTS THE LINEAR PREDICTOR BY A KNOWN AMOUNT. The resolver is
+        # shared with PanelProbit/xtpoisson/xtnbreg, which already accept it; PanelLogit was the one
+        # member of the family missing the option.
+        built._panel_offset, built._panel_offset_name = _resolve_panel_offset(
+            None, offset, data, model_data, built._y.size, command="xtlogit"
         )
         # Keep the variable NAMES: model_data stores coded group labels, so the xt
         # design block could not otherwise print "Group variable: <name>".
@@ -2291,7 +2298,14 @@ class PanelLogit(_PanelBase):
             beta = theta[:k]
             lnsig2u = float(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP))
             sigma_u = float(np.exp(0.5 * lnsig2u))
-            eta = (X @ beta)[rows][:, :, None]
+            # `offset()` ADDS A KNOWN SHIFT TO THE LINEAR PREDICTOR. Without this the option was
+            # accepted by from_formula and had NO effect on the fit -- measured before the fix:
+            # `xtlogit y x, re offset(off)` returned exactly the unshifted estimate.
+            _shift = getattr(self, "_panel_offset", None)
+            _linear = X @ beta
+            if _shift is not None:
+                _linear = _linear + np.asarray(_shift, dtype=float)
+            eta = _linear[rows][:, :, None]
 
             def conditional(tau: np.ndarray) -> np.ndarray:
                 # ``eta`` is (G, T, 1) and ``tau`` is (G, M); the sum broadcasts

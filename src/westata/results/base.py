@@ -86,6 +86,90 @@ _DEPRECATED_ESTAT = {
 }
 
 
+def _apply_coeflegend(text: str, result: Any) -> str:
+    """Rewrite a rendered table so the statistic columns become ``_b[name]`` legends.
+
+    MEASURED on StataNow 19.5 (``regress y x1 x2, coeflegend``):
+
+                   y | Coefficient  Legend
+        -------------+----------------------------------------------------------------
+                  x1 |   .4964179  _b[x1]
+                  x2 |  -.3825814  _b[x2]
+               _cons |    1.04945  _b[_cons]
+
+    The coefficient COLUMN is unchanged (same numbers, same width); everything from the standard-error
+    column onward is replaced by one legend field. Implemented as a post-process on the rendered text
+    because the alternative -- threading a flag through the ~3400-line Stata renderer -- would touch
+    every branch that builds a statistic column.
+
+    THE LEGEND NAMES COME FROM THE RENDERED ROW, not from ``param_names``: the table has already
+    folded ``Intercept`` into ``_cons`` and applied equation prefixes, so re-deriving them here would
+    reintroduce the naming problems the renderer already solved.
+    """
+
+    import re as _re
+
+    legend_by_label: dict[str, str] = {}
+    for name in getattr(result, "param_names", []):
+        text_name = str(name)
+        if text_name in ("Intercept",):
+            text_name = "_cons"
+        legend_by_label[text_name] = f"_b[{text_name}]"
+
+    lines = text.split("\n")
+    output: list[str] = []
+    in_table = False
+    header_done = False
+    for line in lines:
+        if "|" in line and "Coefficient" in line:
+            # Replace the statistic headers with a single "Legend" field. The coefficient header keeps
+            # its own width so the numbers below stay aligned.
+            head, _, rest = line.partition("|")
+            output.append(f"{head}| {'Coefficient':>10}  {'Legend'}")
+            header_done = True
+            in_table = False
+            continue
+        if header_done and line.startswith("-"):
+            # The rule under the header keeps its full width, as Stata's does.
+            output.append(line)
+            in_table = True
+            continue
+        if in_table and "|" in line:
+            name_field, _, values = line.partition("|")
+            stripped = name_field.strip()
+            # A bare group heading ("y            |") has no name; leave it and end this table block.
+            if not stripped:
+                output.append(line)
+                in_table = False
+                continue
+            coefficient = values.split()[0] if values.split() else ""
+            label = _coeflegend_label(stripped, legend_by_label)
+            if label is None:
+                output.append(line)
+                continue
+            output.append(f"{name_field}| {coefficient:>10}  {label}")
+            continue
+        if in_table and "|" not in line and line.strip() == "":
+            in_table = False
+        output.append(line)
+    return "\n".join(output)
+
+
+def _coeflegend_label(row_name: str, legend_by_label: dict[str, str]) -> "str | None":
+    """The ``_b[...]`` label for a rendered row, or ``None`` when the row is not a coefficient."""
+
+    candidate = row_name.strip()
+    if candidate in legend_by_label:
+        return legend_by_label[candidate]
+    # The table may print a TRUNCATED name (``_stata_abbreviated``); match on the prefix in that case.
+    for name, legend in legend_by_label.items():
+        if candidate and name.startswith(candidate):
+            return legend
+    return None
+
+
+
+
 class StataResults:
     """Estimation results with a statsmodels-compatible API.
 
@@ -1840,6 +1924,7 @@ class StataResults:
         odds_ratio: bool = False,
         first: bool = False,
         theta: bool = False,
+        coeflegend: bool = False,
     ) -> str:
         """Render a text summary.
 
@@ -1897,7 +1982,14 @@ class StataResults:
             return f"\n{renderer()}\n\n\n{_body}"
         if odds_ratio:
             return self._odds_ratio_summary(style)
-        return render_summary(self, style, theta=theta)
+        body = render_summary(self, style, theta=theta)
+        # `coeflegend` REPLACES the statistic columns with `_b[name]` labels. Implemented as a
+        # POST-PROCESS on the rendered table rather than a flag threaded through the ~3400-line
+        # renderer: Stata's own output differs only in the columns after the name, and rewriting
+        # them here keeps one place to get the column arithmetic right.
+        if coeflegend:
+            return _apply_coeflegend(body, self)
+        return body
 
     def ereturn_list(self) -> str:
         """Stata's ``ereturn list`` -- the four sections of one estimation result.

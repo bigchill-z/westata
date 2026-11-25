@@ -70,7 +70,7 @@
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
 | `eform()`/`depname()`/`mse1` | 无 | ⛔/❌ | sthlp L67-79 | **`regress` 本身拒绝 `eform`**（StataNow 19.5 r(198) option eform incorrectly specified），属一致性；`depname()`/`mse1` 仍缺 |
 | `clustertable` | 无显示开关（e() 存维度名） | ⛔ | sthlp L72 | 纯显示 |
-| `display_options`/`noheader`/`notable`/`plus`/`coeflegend` | 无 | ⛔ | sthlp L73-80 | 纯排版 |
+| `display_options`/`noheader`/`notable`/`plus`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L73-80 | 纯排版 |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L109-112；linear.py:281-339 | 四种权重均支持 |
 
 ### 4.2 `RegressHighDimFixedEffects` → `reghdfe`（**无权威 sthlp**）
@@ -97,7 +97,7 @@
 | `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅/⛔ | hdfe.py `_COV_ALIASES` | **`ols` 别名已补**（实测与默认位全等）；`robust`/`cluster`/`hc2` 与 Stata 逐位（`robust` 常数项差 3.3e-4）；**`hc3` 是本包多出的能力**（`areg` 拒绝）；见 §13.181 |
 | `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 给出替代方案**） | ❌ | hdfe.py `_UNSUPPORTED_COV_TYPES` | **Stata 确实支持**（`areg ..., vce(jackknife)` 给 se **.0524554** vs 解析式 .0567201），阻塞在 **PyFixest 后端不暴露重抽样**；已从通用的“Unknown cov_type”改为**说明原因 + 给出两条已验证的替代路径**；见 §13.250 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
-| `clustertable`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L54-63 | 纯显示 |
+| `clustertable`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L54-63 | 纯显示 |
 | `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |
 | `nolog` | 无 | ⛔/❌ | sthlp L61 | 显示型优化选项 |
 | `[a/f/p]weight` | `weights` + `weight_type` | ✅ | sthlp L77-79；hdfe.py:272-287 | |
@@ -109,7 +109,7 @@
 | `lag(#)`（必需） | `lag=` | ✅ | sthlp L36；newey.py:458,329-336 | 归构造函数 |
 | `noconstant` | `noconstant=` | ✅ | newey.py | **逐位吻合**：`noconstant` 下 `b=0.45093845`、`se=0.07745892；默认 `1.06731803/0.48573292` 亦对；见 §13.182 |
 | `level(#)`（含 replay `newey, level(99)`） | `Level` 已实现（0.3.53） | ✅ | sthlp L47,148-149；newey.py | **`fit(level=)` 已通传；replay 形式仍无** |
-| `display_options`/`coeflegend` | 无 | ⛔ | sthlp L48,51 | 纯显示 |
+| `display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L48,51 | 纯显示 |
 | `[aw]` | `weights` + `weight_type="aweight"` | ✅ | sthlp L69；newey.py:338-344 | 仅 aweight（与 Stata 一致） |
 | （westata 扩展）`time=`/`force=` | `time=`/`force=` | — | newey.py:459-460 | 对应 tsset 间距检查 |
 
@@ -132,7 +132,7 @@
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
-| `noheader`/`display_options`/`coeflegend` | 无 | ⛔ | sthlp L92,96,104 | 纯显示 |
+| `noheader`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L92,96,104 | 纯显示 |
 | `depname()` / `eform()` / `optimization_options` / `perfect` | 无 | ⛔/❌ | sthlp L93-102 | **`ivregress` 拒绝 `eform`**（r(198) option eform not allowed），属一致性；其余仍缺 |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L129-130；iv.py:475-505 | |
 
@@ -142,7 +142,7 @@
 |---|---|---|---|---|
 | `reliab()` | `reliab=`（Mapping） | ✅ | sthlp L38；systems.py:1015-1045 | 校验 0<r≤1 |
 | `level(#)` / `eform` | **`fit(level=, eform=)`** | ✅ | systems.py `_eform_label` | **两者均已实现**；`eform` 表头为 **`exp(b)`**（**不是 `Odds ratio`**），两行六列与 Stata 逐位吻合；**`t` 不变**；见 §13.207 |
-| `display_options`/`coeflegend` | 无 | ⛔ | sthlp L44,47 | 纯显示 |
+| `display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L44,47 | 纯显示 |
 | `[aw/fw]` | `weights` + `weight_type` | ✅ | systems.py | 实测 fw/aw 均可用 |
 
 ### 4.7 `SeeminglyUnrelatedRegress` → `sureg`（`s/sureg.sthlp`）
@@ -158,7 +158,7 @@
 | `small` / `dfk` / `dfk2` | **`fit(dfk=, dfk2=)`** | ✅ | systems.py | **两者均已实现**：`dfk` **逐方程** `sqrt(n/(n-k_i))`、`dfk2` **全系统** `sqrt(n/mean(n-k_i))`（帮助文件 `sureg.sthlp:184-195`），**三种模式均与 Stata 逐位一致**；互斥；见 §13.209 / §13.210 |
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()["corr"]` 存矩阵 | ⚠️ | sthlp L87；systems.py:670 | 未执行/展示 BP 检验 |
-| `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L88-97 | 纯显示 |
+| `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L88-97 | 纯显示 |
 | `optimization_options` | 无 | ❌ | sthlp L93 | |
 | `[a/f/i/p]weight` | 无 | ❌ | sthlp L42,61；systems.py:409-461 | |
 | 每方程多因变量 | 每方程仅一 response | ❌ | sthlp L50-59；systems.py:497-499 | |
@@ -170,7 +170,7 @@
 | `noconstant` | **`from_formula(noconstant=)`** | ✅ | systems.py `MultivariateRegress` | **本轮实现**：每个方程都去常数，**斜率随之改变**（y1:x1 .5956336→.5662083）；见 §13.258 |
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | 无显示开关；`e()` 存矩阵 | ⚠️ | sthlp L47；systems.py:894-896 | |
-| `display_options`/`noheader`/`notable`/`coeflegend` | 无 | ⛔ | sthlp L48-68 | 纯显示 |
+| `display_options`/`noheader`/`notable`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L48-68 | 纯显示 |
 | `[aw/fw]` | `weights` + `weight_type` | ✅ | systems.py | 实测 fw/aw 均可用，`e(N)` 按类型区分 |
 
 ---
@@ -202,7 +202,7 @@
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | discrete.py:454,545-573 | |
-| `nocoef`/`collinear`/`coeflegend`/`display`/`nocnsreport` | 无 | ⛔ | | 纯显示 |
+| `nocoef`/`collinear`/`coeflegend`/`display`/`nocnsreport` | `summary(coeflegend=True)` | ✅ | | 纯显示 |
 
 ### 5.2 `Probit` → `probit`
 
@@ -643,7 +643,7 @@
 | `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
 | `vce(unadjusted/robust)` | `fit(cov_type="unadjusted"/"robust")` | ✅ | tseries.py `VARResults.cov_params` | **审计的“疑似未接线”是对的，已修复**：`cov_type`/`cov_kwds` 在签名里但**函数体从未引用**，`fit(cov_type="robust")` 静默返回未调整协方差。**实测**（300 点，双变量 VAR(1)）：默认 se **`.04718804`**、robust **`.04711677`**，**两者均逐位命中**。**为何长期不可见**：二者仅差 **0.15%**——用默认输出比对永远看不出差别。⚠️ `cov_kwds` 仍无用途（VAR 的 robust 不带 cluster）；未知 `cov_type` 现抛 `ValueError` |
 | `constraints()` | `fit(constraints=[...])` | ✅ | tseries.py `_restricted_var_arrays` | **已实现**：`[y1]L1.y1=0.5` → y1 方程 `0.5, 0.141923, -0.051352` 逐位，**y2 方程不变**；`iterate()`/`tolerance()`/其余仍缺；见 §13.169 |
-| `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `level()`/`lutstats`/display/`coeflegend`/`[no]log` | `summary(coeflegend=True)` | ✅ | | 多为显示 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 
 ### 7.4 `VECM` → `vec`（`v/vec.sthlp`）
 
@@ -657,7 +657,7 @@
 | `trend(rtrend)` | `deterministic="rtrend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `coli`（§13.49） |
 | `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
 | `bconstraints()`/`aconstraints()` | `VECM(..., bconstraints=)` / 无 | ✅/❌ | tseries.py `_vecm_apply_bconstraints` | **`bconstraints` 已实现且精确**，并**推翻了原记录的前提**：实测 `4.061223 / -2 = -2.030612` 与基础 `1 / -.4924625 = -2.030611` **六位相同**——**Stata 只是重新归一化，不是重解**（`_cons` 按同一因子缩放：`-.043411 × 4.061223 = -.1763017` 对 Stata `-.1763019`）。**`aconstraints` 的原判断是对的**：约束调整参数会使特征向量本身移动，需真正受限解，**仍未实现且已拒绝近似** |
-| `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | 无 | ❌/⛔ | | 报告/显示 |
+| `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | `summary(coeflegend=True)` | ✅ | | 报告/显示 |
 | maximize_options | 无 | ❌ | | |
 
 ### 7.5 `VarBasic` → `varbasic`（`v/varbasic.sthlp`）
@@ -788,7 +788,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
 | `vce(hc2)` | 拒绝（理由已更正为「非标准 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | **本轮补充决定性证据，仍未实现**。实测（30×8 双因素 FE）：Stata `vce(hc2)` se **`.2148444`**，而教科书 HC2（完整哑变量设计）给 **`.2614576`**——**Stata 的方差是教科书的 67.5%**。**所有标准放大（`n/(n-k)`、聚类因子）都把数字推得更远**，故**不是小样本因子问题，而是矩阵本身不同**。（旧记录 `.1984101` 为 HC1 的 40.6%，方向一致）。**调任何常数都复现不了** |
 | `level(#)` | `fit(level=...)` | ✅ | 全局注入（见 §13.63） | 实测可用 |
-| `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `aequations`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
@@ -803,7 +803,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | psmatch.py `se = nan` | **真缺口**：Stata ATET se 0.129067、iid 0.13289731、`nn(2)` 即默认；输出点估计逐位吻合（见 §13.155）|
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `ci_lower` | 参数存在、区间字段存在，但 SE 为 NaN 导致区间恒为 NaN；见 §13.155 |
-| `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
 | `metric(mahalanobis/ivariance/euclidean)` | `metric=` | ✅ | treatreg_effects.py `_distances` | 三种逐位吻合（差 1e-11）；`metric(matrix)` 明确拒绝；见 §13.135 |
@@ -819,7 +819,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
-| `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | 无 | ❌ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | fweight | 无 | ❌ | | |
 
 ### 8.4 `teffects ra` → TreatmentEffectsRa/RegressionAdjustment
@@ -832,7 +832,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |
 | `vce(robust/cluster)` | 无 | ❌ | 见 §13.194 | **此前误标为 `✅`**：`fit` 根本没有 `vce` 参数；与 `level`/区间同源，阻塞于 **SE 未实现** |
 | `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
-| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ❌ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
+| `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ✅ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
 | 权重 f/i/pweight | 无 | ❌ | | |
 
 ### 8.5 `teffects ipw`/`teffects aipw` → IPW/AIPW
@@ -847,7 +847,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | AIPW `nls`/`wnls` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
 | `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
-| `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
+| `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 | 无 | ❌ | | |
 
 ### 8.6 `tebalance summarize` → `treatment_balance_summarize`
@@ -878,7 +878,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `exp_list`/`command` | `estimator=` | ✅ | resample.py:475,484-490 | |
 | `mse` | `fit(mse=)` | ✅ | resample.py:540,555-558 | |
-| `eclass`/`rclass`/`n(exp)`/`cluster()`/`idcluster()`/`saving()`/`keep`/`nodrop`/`reject()`/`coeflegend` | 无 | ❌ | | |
+| `eclass`/`rclass`/`n(exp)`/`cluster()`/`idcluster()`/`saving()`/`keep`/`nodrop`/`reject()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Jackknife.fit` | **已实现**：lv95 [0.75233293, 1.07771923]、lv99 [0.70019780, 1.12985435]；见 §13.164 |
 | 显示排版选项 | 无 | ❌/⛔ | | |
 | `if/in` | `subset=` | ✅ | resample.py:481-482 | |

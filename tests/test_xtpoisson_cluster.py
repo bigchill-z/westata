@@ -112,21 +112,21 @@ def test_the_point_estimate_does_not_move() -> None:
     assert np.allclose(plain, clustered, atol=0.0)
 
 
-def test_cluster_matches_stata_when_the_cluster_equals_the_panel() -> None:
+def test_cluster_equals_robust_when_the_cluster_is_the_panel() -> None:
     """MEASURED on StataNow 19.5: `vce(cluster id)` and `vce(robust)` give the SAME e(V) when the
-    cluster variable IS the panel (V[1,1] = .00301893 for both), because the score is summed over the
-    same sets.
+    cluster variable IS the panel, because the score is summed over the same sets.
 
-    THIS IMPLEMENTATION DOES NOT YET REPRODUCE THAT: cluster40 gives .0519594 where robust gives
-    .0549440, a variance ratio of .8943 -- NOT G/(G-1) = .975, so the cluster branch accumulates the
-    within-group score differently rather than merely rescaling it. Asserted as a DOCUMENTED difference
-    so that the day it is fixed, this test fails and points at the open item.
+    THE FIX THAT CLOSED THIS: the dispersion score is accumulated PER ROW, so a group's panel-level
+    score must be multiplied by the NUMBER OF OBSERVATIONS in the group. The cluster branch was
+    multiplying by the number of PANELS it spans, which gave /lnalpha a variance of .13129 against
+    Stata's 8.3787541 -- 64x too small, and invisible in the slopes because those are accumulated per
+    panel in both branches.
     """
 
     frame = _frame()
     clustered = _se(cov_type="cluster", cov_kwds={"groups": frame["id"]})
     robust = _se(cov_type="robust")
-    assert abs(clustered - robust) > 1e-4
+    assert clustered == pytest.approx(robust, abs=1e-9)
 
 
 def test_missing_groups_is_refused() -> None:
@@ -134,11 +134,23 @@ def test_missing_groups_is_refused() -> None:
         _se(cov_type="cluster")
 
 
-def test_the_level_is_recorded_as_open() -> None:
-    """Stata reports .0549448 for vce(cluster id) where this gives .0519594. Pinned at the MEASURED value so a
-    future change to the score accumulation shows up here rather than passing silently."""
+def test_the_covariance_matches_stata_element_by_element() -> None:
+    """MEASURED on StataNow 19.5 (40x8): e(V) = [.00301893, .00498545, 8.3787541] on the diagonal, for
+    BOTH vce(robust) and vce(cluster id) -- the cluster equals the panel here.
+
+    The third element is the DISPERSION variance and is the one that exposed the bug: it was .13129
+    before the per-row count fix, 64x too small, while the two slopes looked correct.
+    """
 
     frame = _frame()
-    assert _se(cov_type="cluster", cov_kwds={"groups": frame["id"]}) == pytest.approx(
-        0.0519594, abs=5e-6
+    fitted = ws.PanelPoisson.from_formula("cnt ~ x", frame, entity="id", time="t").fit(
+        cov_type="cluster", cov_kwds={"groups": frame["id"]}
     )
+    # THE PACKAGE ORDERS THE PARAMETERS (Intercept, x, lnalpha) while Stata prints (x, _cons,
+    # lnalpha), so the diagonal is read BY NAME. An earlier version of this test indexed the diagonal
+    # positionally and compared the intercept against x's variance.
+    names = [str(name) for name in fitted.param_names]
+    diagonal = np.diag(np.asarray(fitted.cov_params(), dtype=float))
+    assert diagonal[names.index("x")] == pytest.approx(0.00301893, abs=1e-6)
+    assert diagonal[names.index("_cons")] == pytest.approx(0.00498545, abs=1e-5)
+    assert diagonal[names.index("lnalpha")] == pytest.approx(8.3787541, abs=1e-2)

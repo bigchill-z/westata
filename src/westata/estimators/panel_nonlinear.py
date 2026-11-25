@@ -1621,7 +1621,25 @@ class _PanelBase:
                 # matter -- but the missing piece was the row-level accumulation, which no rescaling
                 # of a per-panel score can produce.
                 if position in alpha_columns:
-                    score = score * float(len(group)) if _row_level_dispersion else score
+                    # THE DISPERSION SCORE IS ACCUMULATED PER ROW, so a group's panel-level score must
+                    # be multiplied by the NUMBER OF OBSERVATIONS in the group -- not by the number of
+                    # PANELS it spans. With `vce(robust)` the two coincide (one row per panel in the
+                    # balanced fixture is false, but `group` was `self._slices`), and the cluster path
+                    # silently multiplied by the panel count instead, giving a /lnalpha variance of
+                    # .13129 where Stata reports 8.3787541 -- 64x too small, invisible in the slopes.
+                    if _row_level_dispersion:
+                        # `group` IS EITHER ROW POSITIONS (self._slices) OR PANEL ORDINALS
+                        # (_cluster_slices), so the observation count is taken differently for each.
+                        if getattr(self, "_cluster_slices", None) is not None:
+                            _row_count = int(
+                                sum(
+                                    len(self._slices[int(_p)])
+                                    for _p in np.atleast_1d(group)
+                                )
+                            )
+                        else:
+                            _row_count = int(np.atleast_1d(group).size)
+                        score = score * float(_row_count)
                 panels[index, position] = score
         meat = panels.T @ panels
         # THE SMALL-SAMPLE FACTOR IS ABSENT, not forgotten: see point 1 above.

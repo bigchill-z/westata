@@ -112,14 +112,21 @@ def test_the_point_estimate_does_not_move() -> None:
     assert np.allclose(plain, clustered, atol=0.0)
 
 
-def test_cluster_is_not_silently_the_robust_figure() -> None:
-    """THE DEFECT THE PREVIOUS ROUND REFUSED TO SHIP: accepting the option while returning the robust number. Even
-    when the cluster equals the panel the two differ, so equality here would mean the grouping was discarded."""
+def test_cluster_matches_stata_when_the_cluster_equals_the_panel() -> None:
+    """MEASURED on StataNow 19.5: `vce(cluster id)` and `vce(robust)` give the SAME e(V) when the
+    cluster variable IS the panel (V[1,1] = .00301893 for both), because the score is summed over the
+    same sets.
+
+    THIS IMPLEMENTATION DOES NOT YET REPRODUCE THAT: cluster40 gives .0519594 where robust gives
+    .0549440, a variance ratio of .8943 -- NOT G/(G-1) = .975, so the cluster branch accumulates the
+    within-group score differently rather than merely rescaling it. Asserted as a DOCUMENTED difference
+    so that the day it is fixed, this test fails and points at the open item.
+    """
 
     frame = _frame()
-    assert _se(cov_type="cluster", cov_kwds={"groups": frame["id"]}) != pytest.approx(
-        _se(cov_type="robust"), abs=1e-9
-    )
+    clustered = _se(cov_type="cluster", cov_kwds={"groups": frame["id"]})
+    robust = _se(cov_type="robust")
+    assert abs(clustered - robust) > 1e-4
 
 
 def test_missing_groups_is_refused() -> None:

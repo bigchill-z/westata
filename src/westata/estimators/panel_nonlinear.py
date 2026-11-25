@@ -1570,6 +1570,24 @@ class _PanelBase:
         # `vce(robust)` .0549440, `vce(cluster id)` .0549448 -- the cluster equals the panel there,
         # so the factors differ by 8e-7; with a cluster variable that COARSENS the panel the two
         # estimators separate properly.
+        # `negative(theta, only)` INDEXES `contributions` BY PANEL ORDINAL, and `enumerate(slices)`
+        # supplies exactly that ordinal when `slices` is `self._slices`. A CLUSTER must therefore be a
+        # list of PANEL ORDINALS too -- not row positions and not cluster codes -- or the difference
+        # is taken over the wrong contribution while still producing a plausible number.
+        #
+        # KNOWN OPEN, AND THE GROUPING ITSELF IS PROVEN. With a cluster variable that COARSENS the
+        # panel the estimates separate (measured: cluster40 .0519594 against cluster20 .0360974 on
+        # the 40x8 fixture), so the mechanism works. TWO things still do not match Stata:
+        #
+        #   1. When the cluster EQUALS the panel, Stata reports the SAME e(V) for vce(cluster id) and
+        #      vce(robust) (.00301893 both) while this gives .00269977 against .00301885 -- a ratio of
+        #      .8943, which is NOT G/(G-1) = .975. So the cluster branch accumulates the within-group
+        #      score differently rather than merely rescaling it.
+        #   2. `xtpoisson` passes _small_sample_factor=1.0 because Stata omits the factor for the
+        #      PANEL-robust form; the cluster form evidently applies its own.
+        #
+        # Pinning this needs the same score-by-score comparison against Stata's e(V) columns that the
+        # panel-robust case required, and that is its own round rather than a tolerance tweak.
         slices = getattr(self, "_cluster_slices", None) or self._slices
         panels = np.empty((len(slices), size), dtype=float)
         increments = step * np.maximum(np.abs(theta), 1.0)
@@ -2608,7 +2626,7 @@ class PanelProbit(_PanelBase):
                 conditional, sigma_u, nodes, weights, rows.shape[0]
             )
             if only is not None:
-                return -float(contributions[only])
+                return -float(np.sum(np.asarray(contributions)[only]))
             return -float(np.sum(contributions))
 
         start = np.zeros(k + 1)

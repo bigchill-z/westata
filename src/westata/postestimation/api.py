@@ -314,6 +314,7 @@ def test_as_stata(
     result: Any,
     *specs: Any,
     coef: bool = False,
+    mtest: str | None = None,
 ) -> WaldTest | dict[str, Any]:
     """Wald test of one or more linear hypotheses.
 
@@ -382,6 +383,53 @@ def test_as_stata(
     outcome = run_wald_test(
         params, cov, R, r, dist=dist, df_resid=df_resid, constraint=constraint
     )
+    # `mtest()` REPORTS EACH CONSTRAINT SEPARATELY with its p-value adjusted for multiplicity, plus the
+    # joint test. MEASURED on StataNow 19.5, `test x1 x2 x3, mtest(bonferroni)` prints one row per
+    # restriction and then an `All` row holding the joint test computed above.
+    #
+    # The restriction list is rebuilt here rather than reusing `specs`, because `specs` has already been
+    # collapsed for the JOINT test: `"x1 x2 x3"` is one spec there (it is one joint hypothesis) but three
+    # restrictions for `mtest`. Splitting a bare coefficient list on whitespace, and a comma list on commas,
+    # is the rule Stata applies.
+    if mtest is not None:
+        from westata.postestimation.mtest import MTEST_METHODS, adjust_pvalues
+
+        method = str(mtest).strip().lower()
+        if method not in MTEST_METHODS:
+            raise ValueError(
+                "test: mtest() accepts " + ", ".join(MTEST_METHODS) + "; got " + repr(mtest)
+            )
+        pieces = []
+        for spec in specs:
+            text = str(spec)
+            if "," in text:
+                pieces.extend(part.strip() for part in text.split(",") if part.strip())
+            elif "=" not in text and len(text.split()) > 1:
+                pieces.extend(text.split())
+            else:
+                pieces.append(text)
+        table = []
+        for position, piece in enumerate(pieces):
+            try:
+                single = test_as_stata(result, piece)
+            except Exception:
+                continue
+            table.append(
+                {
+                    "index": position + 1,
+                    "restriction": piece,
+                    "statistic": float(single.statistic),
+                    "pvalue": float(single.pvalue),
+                    "df": float(getattr(single, "df", 1.0)),
+                }
+            )
+        if table:
+            adjusted = adjust_pvalues([row["pvalue"] for row in table], method)
+            for row, value in zip(table, adjusted):
+                row["pvalue_adjusted"] = float(value)
+            outcome = {"joint": outcome, "rows": table, "method": method}
+
+
     if not coef:
         return outcome
 

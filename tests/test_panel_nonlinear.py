@@ -728,7 +728,7 @@ def test_every_model_reports_the_stata_contract(factory, label):
         (lambda: PanelLogit.from_formula("y ~ x1", binary_panel(n_firms=40, seed=9), entity="firm", method="between"), "xtlogit"),
         (lambda: PanelProbit.from_formula("y ~ x1", binary_panel(n_firms=40, seed=9), entity="firm", method="fe"), "xtprobit"),
         (lambda: PanelPoisson.from_formula("y ~ x1", count_panel(n_firms=40, seed=9), entity="firm", method="be"), "xtpoisson"),
-        (lambda: PanelNbRegress.from_formula("y ~ x1", count_panel(n_firms=40, seed=9), entity="firm", method="re"), "xtnbreg"),
+        (lambda: PanelNbRegress.from_formula("y ~ x1", count_panel(n_firms=40, seed=9), entity="firm", method="be"), "xtnbreg"),
         (lambda: PanelTobit.from_formula("y ~ x1", censored_panel(n_firms=40, seed=9), entity="firm", method="fe"), "xttobit"),
     ],
 )

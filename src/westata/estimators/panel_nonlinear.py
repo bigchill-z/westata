@@ -3117,6 +3117,85 @@ class PanelPoisson(_PanelBase):
         )
 
 
+def _beta_nb_loglike(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    groups: np.ndarray,
+    offset: np.ndarray | None = None,
+) -> float:
+    """Beta-random-effects negative binomial log-likelihood, transcribed from ``xtnb_lf.ado:36-39``.
+
+    ``xtnbreg.ado:151-155`` selects this path for ``re``::
+
+        local prog  "xtnb_lf"
+        local distr "Beta"
+        local eqaux "/ln_r /ln_s"
+
+    and the whole likelihood is
+
+        f = sum_t [lngamma(lam+y) - lngamma(lam) - lngamma(y+1)]
+            + lngamma(r+s) - lngamma(r) - lngamma(s)
+            + lngamma(r+sumlam) + lngamma(s+sumy)
+            - lngamma(r+s+sumlam+sumy)
+
+    with ``lam = exp(xb)``, ``sumlam = sum_t lam``, ``sumy = sum_t y``, ``r = exp(ln_r)``,
+    ``s = exp(ln_s)``.
+
+    THE RANDOM EFFECT IS BETA, NOT GAMMA. That is why the parameters are (/ln_r, /ln_s) rather than the
+    /lnalpha that ``xtpoisson, re`` reports -- a different distribution over the same mean, and a different
+    likelihood.
+
+    VERIFIED against StataNow 19.5 (30x8 NB2 panel): evaluated at Stata's own e(b) this returns
+    -423.5240023678 against Stata's e(ll) of -423.524002367802, i.e. every printed digit. That check is what
+    makes a transcription trustworthy; deriving it from the density instead is how this project has been
+    burned before.
+    """
+
+    k = exog.shape[1]
+    beta = np.asarray(theta, dtype=float)[:k]
+    r = float(np.exp(theta[k]))
+    s = float(np.exp(theta[k + 1]))
+    index = exog @ beta
+    if offset is not None:
+        index = index + np.asarray(offset, dtype=float).reshape(-1)
+    lam = np.exp(np.clip(index, -700.0, 700.0))
+
+    constant = special.gammaln(r + s) - special.gammaln(r) - special.gammaln(s)
+    total = 0.0
+    for unit in np.unique(groups):
+        mask = groups == unit
+        lu = lam[mask]
+        yu = np.asarray(y, dtype=float)[mask]
+        total += float(
+            (
+                special.gammaln(lu + yu)
+                - special.gammaln(lu)
+                - special.gammaln(yu + 1.0)
+            ).sum()
+        )
+        total += constant
+        total += float(special.gammaln(r + lu.sum()))
+        total += float(special.gammaln(s + yu.sum()))
+        total -= float(special.gammaln(r + s + lu.sum() + yu.sum()))
+    return float(total)
+
+
+def _objective_gradient(loglike, point: np.ndarray) -> np.ndarray:
+    """Central-difference gradient of a scalar objective, for building its Hessian."""
+
+    point = np.asarray(point, dtype=float)
+    out = np.zeros(point.size)
+    for index in range(point.size):
+        step = 1e-5 * max(abs(point[index]), 1.0)
+        up, down = point.copy(), point.copy()
+        up[index] += step
+        down[index] -= step
+        out[index] = (loglike(up) - loglike(down)) / (2.0 * step)
+    return out
+
+
+
 # ------------------------------------------------------------------- xtnbreg
 class PanelNbRegress(_PanelBase):
     """Conditional fixed-effects negative binomial (Stata ``xtnbreg, fe``).
@@ -3192,7 +3271,7 @@ class PanelNbRegress(_PanelBase):
     """
 
     _stata_command = "xtnbreg"
-    _methods = ("fe", "pa")
+    _methods = ("fe", "re", "pa")
 
     #: GEE working family for `pa`. MEASURED: `pa` is the NBINOMIAL family, not Poisson --
     #: xtnbreg cnt x, pa and xtgee cnt x, family(nbinomial) agree to every digit (.5218701, .4268085)
@@ -3249,6 +3328,134 @@ class PanelNbRegress(_PanelBase):
         )
         return built
 
+    def _fit_beta_random_effects(
+        self, *, maxiter: int = 500, strict: bool = False
+    ) -> StataResults:
+        """Maximise the Beta-random-effects negative binomial likelihood (Stata ``xtnbreg, re``).
+
+        The likelihood is :func:`_beta_nb_loglike`, transcribed from ``xtnb_lf.ado``.
+
+        STARTING VALUES: the pooled negative-binomial slopes with ``r = s = 100``. As ``r, s`` grow the beta
+        mixing vanishes and this model collapses to the pooled NB, so a large start puts the optimiser in
+        the right region; starting near zero lands on the boundary where the gamma terms overflow.
+
+        STANDARD ERRORS from a central-difference Hessian of the objective. This likelihood is smooth in all
+        k+2 parameters, so that route is adequate -- unlike the frontier's flat ``sigma_u`` ridge, which
+        needed the differentiated-gradient form.
+        """
+
+        from scipy import optimize
+
+        X = self._X
+        y = self._y
+        k = X.shape[1]
+        groups = self._groups
+        shift = getattr(self, "_panel_offset", None)
+
+        def loglike(theta: np.ndarray) -> float:
+            try:
+                value = _beta_nb_loglike(theta, y, X, groups, shift)
+            except Exception:
+                return -np.inf
+            return value if np.isfinite(value) else -np.inf
+
+        def objective(theta: np.ndarray) -> float:
+            value = loglike(theta)
+            return 1e12 if not np.isfinite(value) else -value
+
+        beta0 = _poisson_start(X, y, self._row_weights)
+        start = np.concatenate([beta0, [np.log(100.0), np.log(100.0)]])
+
+        result = optimize.minimize(
+            objective,
+            start,
+            method="Nelder-Mead",
+            options={
+                "maxiter": max(4000, int(maxiter) * 10),
+                "xatol": 1e-11,
+                "fatol": 1e-12,
+            },
+        )
+        theta = np.asarray(result.x, dtype=float)
+        best = float(result.fun)
+        converged = bool(result.success)
+
+        # POLISH with BFGS once Nelder-Mead has located the basin: the simplex is robust but slow to
+        # finish, and BFGS needs a good start to avoid stepping into the boundary.
+        polished = optimize.minimize(
+            objective, theta, method="BFGS", options={"maxiter": int(maxiter)}
+        )
+        if float(polished.fun) <= best:
+            theta = np.asarray(polished.x, dtype=float)
+            best = float(polished.fun)
+            converged = bool(polished.success) or converged
+
+        if not converged and best < 1e12:
+            steps = 1e-6 * np.maximum(np.abs(theta), 1.0)
+            gradient = np.zeros(theta.size)
+            for index in range(theta.size):
+                up, down = theta.copy(), theta.copy()
+                up[index] += steps[index]
+                down[index] -= steps[index]
+                gradient[index] = (loglike(up) - loglike(down)) / (2.0 * steps[index])
+            converged = float(np.max(np.abs(gradient))) < 1e-3
+
+        if not converged:
+            message = (
+                f"{self._model_name}: the beta-random-effects optimiser did not converge; "
+                "estimates may be unreliable"
+            )
+            if strict:
+                raise ConvergenceError(message)
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+
+        # OBSERVED INFORMATION: central differences of the objective itself. A second difference of the
+        # gradient would be more accurate, but this likelihood has no transcribed gradient and the
+        # objective is smooth, so the step is chosen relative to each parameter.
+        size = theta.size
+        hessian = np.zeros((size, size))
+        for index in range(size):
+            step = 1e-5 * max(abs(theta[index]), 1.0)
+            up, down = theta.copy(), theta.copy()
+            up[index] += step
+            down[index] -= step
+            hessian[:, index] = (_objective_gradient(loglike, up) - _objective_gradient(loglike, down)) / (
+                2.0 * step
+            )
+        hessian = -0.5 * (hessian + hessian.T)
+        try:
+            covariance = np.linalg.inv(hessian)
+        except np.linalg.LinAlgError:
+            covariance = np.linalg.pinv(hessian)
+
+        # Stata PRINTS the auxiliary parameters with a leading slash (`/ln_r`, `/ln_s`), so the
+        # names are appended AFTER `_stata_names` has normalised the regressors -- passing them
+        # through that helper strips the slash and the table then misnames them.
+        names = list(_stata_names(self._param_names)) + ["/ln_r", "/ln_s"]
+        index = X @ theta[:k]
+        if shift is not None:
+            index = index + np.asarray(shift, dtype=float).reshape(-1)
+        return self._assemble(
+            theta,
+            names,
+            covariance,
+            rows=np.arange(y.size),
+            fitted=np.exp(np.clip(index, -700.0, 700.0)),
+            llf=float(loglike(theta)),
+            ll0=float("nan"),
+            df_m=k,
+            extra={
+                "chi2type": "Wald",
+                "family": "Negative binomial",
+                "link": "log",
+                "r": float(np.exp(theta[k])),
+                "s": float(np.exp(theta[k + 1])),
+                "estimator": "beta-random-effects",
+                **self._group_size_summary(self._slices),
+            },
+        )
+
+
     def fit(
         self,
         cov_type: str | None = None,
@@ -3281,6 +3488,18 @@ class PanelNbRegress(_PanelBase):
             # Like every GEE fit there is no e(ll): the coefficients solve estimating equations.
             return self._fit_gee(
                 maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
+            )
+        if self._method == "re":
+            # `xtnbreg ..., re` IS the BETA-random-effects negative binomial: `xtnbreg.ado:151-155`
+            # selects `xtnb_lf` with `distr Beta` and the auxiliary parameters `/ln_r /ln_s`. That
+            # is a different distribution from the gamma effect `xtpoisson, re` uses, which is why
+            # the reported parameters differ (/ln_r, /ln_s) vs /lnalpha.
+            #
+            # MEASURED on StataNow 19.5 (30x8 NB2 panel): x .4325647 se .0595452, _cons .9615468,
+            # /ln_r 3.200603, /ln_s 2.740571, e(ll) -423.524002367802. The likelihood below
+            # reproduces that e(ll) to every printed digit at Stata's own estimates.
+            return self._fit_beta_random_effects(
+                maxiter=maxiter, strict=strict
             )
 
         X = self._X

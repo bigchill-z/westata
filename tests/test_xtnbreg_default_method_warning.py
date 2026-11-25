@@ -102,11 +102,13 @@ def test_explicit_fe_matches_stata() -> None:
     assert values[1] == pytest.approx(STATA_FE[1], rel=1e-5)
 
 
-def test_re_is_refused_with_a_clear_message() -> None:
-    """`re` stays unimplemented (options.md entry 26), and asking for it says so rather than falling back."""
+def test_re_is_no_longer_refused() -> None:
+    """This used to assert a REFUSAL. `re` is implemented; see test_xtnbreg_re.py for the numbers."""
 
-    with pytest.raises(UnsupportedError, match="re"):
-        _fit(method="re")
+    fitted = ws.PanelNbRegress.from_formula(
+        "y ~ x", _frame(), entity="g", method="re"
+    ).fit()
+    assert fitted is not None
 
 
 def test_re_would_have_had_four_parameters() -> None:
@@ -120,7 +122,7 @@ def test_the_class_declares_no_default_method() -> None:
 
     assert ws.PanelNbRegress._default_method is None
     # `pa` was added once the three facts in options.md 之二十六 were confirmed on a fresh fixture.
-    assert ws.PanelNbRegress._methods == ("fe", "pa")
+    assert ws.PanelNbRegress._methods == ("fe", "re", "pa")
 
 
 def test_the_signature_default_is_none() -> None:

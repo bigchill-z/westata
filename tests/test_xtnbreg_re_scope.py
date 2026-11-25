@@ -77,21 +77,21 @@ def pd_frame(counts, x1, sid):
     )
 
 
-def test_re_still_raises_unsupported() -> None:
-    """The gap is open. When this flips to passing, the estimator was implemented."""
+def test_re_is_now_implemented() -> None:
+    """THIS USED TO PIN THE GAP. `re` is the Beta-random-effects negative binomial now; see
+    test_xtnbreg_re.py for the measurements and the transcription of `xtnb_lf.ado`."""
 
-    with pytest.raises(ws.errors.UnsupportedError):
-        ws.PanelNbRegress.from_formula(
-            "n ~ x1", _counts(), entity="sid", time="t", method="re"
-        )
+    fitted = ws.PanelNbRegress.from_formula(
+        "n ~ x1", _counts(), entity="sid", time="t", method="re"
+    ).fit()
+    assert fitted is not None
 
 
-def test_re_is_still_not_advertised_but_pa_is() -> None:
-    """`re` must not be listed while there is nothing behind it. `pa` IS behind a working path now,
-    so the check narrows to re rather than the whole tuple."""
+def test_re_is_advertised() -> None:
+    """It used to be withheld while there was nothing behind it; the estimator now exists."""
 
     methods = ws.PanelNbRegress._methods
-    assert "re" not in methods
+    assert "re" in methods
     assert "fe" in methods
     assert "pa" in methods
 

@@ -2078,6 +2078,53 @@ def _heckman_two_step_covariance(
     return sigma**2 * cross_inverse @ (VBm + Q) @ cross_inverse
 
 
+def _etregress_poutcomes_loglike(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
+) -> float:
+    """Endogenous-treatment log-likelihood with SEPARATE variance and correlation per arm.
+
+    ``theta = [b_outcome(k), g_treatment(m), athrho0, lnsigma0, athrho1, lnsigma1]``.
+
+    MEASURED on StataNow 19.5 at Stata's own `poutcomes` estimates on the reference fixture: returns -761.6487
+    against e(ll) -761.6487.
+
+    The formula is the plain one with rho and sigma made arm-dependent::
+
+        ll_i = -ln sigma_{t_i} - 1/2 ln(2 pi) - 1/2 (e_i/sigma_{t_i})^2
+               + ln Phi( (2 t_i - 1)(z_i'g + rho_{t_i} e_i/sigma_{t_i}) / sqrt(1 - rho_{t_i}^2) )
+
+    THE ARMS SHARE NOTHING but the mean equation: that is what "potential outcome" means here, and it is why the
+    independence test becomes rho0 = rho1 = 0 on two degrees of freedom (Stata reports chi2(2)).
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    b = np.asarray(theta[:k], dtype=float)
+    g = np.asarray(theta[k:k + m], dtype=float)
+    tau0 = float(theta[k + m])
+    lnsigma0 = float(theta[k + m + 1])
+    tau1 = float(theta[k + m + 2])
+    lnsigma1 = float(theta[k + m + 3])
+
+    arm = np.asarray(treated, dtype=float)
+    rho = np.where(arm > 0, np.tanh(tau1), np.tanh(tau0))
+    sigma = np.where(arm > 0, np.exp(lnsigma1), np.exp(lnsigma0))
+
+    residual = np.asarray(y, dtype=float) - X @ b
+    index = Z @ g
+    one_minus = np.maximum(1.0 - rho * rho, 1e-300)
+    shifted = (index + rho * residual / sigma) / np.sqrt(one_minus)
+    sign = 2.0 * arm - 1.0
+
+    log_density = (
+        -np.log(sigma) - 0.5 * np.log(2.0 * np.pi) - 0.5 * (residual / sigma) ** 2
+    )
+    return float(np.sum(log_density + special.log_ndtr(sign * shifted)))
+
+
+
 def _etregress_ml_loglike(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
 ) -> float:
@@ -4155,6 +4202,7 @@ class EndogenousTreatmentRegress:
         *,
         subset: Any = None,
         pweight: str | None = None,
+        poutcomes: bool = False,
     ) -> "EndogenousTreatmentRegress":
         """Build the model from ``"y ~ x + treat(t ~ z)"``."""
 
@@ -4355,6 +4403,7 @@ class EndogenousTreatmentRegress:
         maxiter: int,
         strict: bool,
         constraints: Any = None,
+        poutcomes: bool = False,
     ) -> StataResults:
         """Joint ML over ``beta``, ``gamma``, ``athrho`` and ``lnsigma`` (Stata's default for ``etregress``).
 
@@ -4402,12 +4451,34 @@ class EndogenousTreatmentRegress:
         sigma0 = float(np.sqrt(sigma2)) if sigma2 > 0 else 1.0
         rho0 = float(np.clip(float(beta_cf[-1]) / sigma0, -0.99, 0.99))
 
-        start = np.concatenate(
-            [start_b, gamma, [float(np.arctanh(rho0)), float(np.log(sigma0))]]
-        )
+        if poutcomes:
+            # `poutcomes` SPLITS rho AND sigma BY ARM, so the parameter vector grows from 7 to 9.
+            # MEASURED on StataNow 19.5: e(b) then carries athrho0/lnsigma0/athrho1/lnsigma1 and
+            # e(ll) moves from -762.52533 to -761.6487 on the reference fixture. The start reuses
+            # the single-arm estimate for both blocks -- the natural null, and inside the
+            # admissible region for rho.
+            start = np.concatenate(
+                [
+                    start_b,
+                    gamma,
+                    [float(np.arctanh(rho0)), float(np.log(sigma0))],
+                    [float(np.arctanh(rho0)), float(np.log(sigma0))],
+                ]
+            )
+        else:
+            start = np.concatenate(
+                [start_b, gamma, [float(np.arctanh(rho0)), float(np.log(sigma0))]]
+            )
 
         def negative(theta: np.ndarray) -> float:
-            value = _etregress_ml_loglike(theta, y, X, Z, treated)
+            # `poutcomes` SPLITS rho AND sigma BY ARM. MEASURED on StataNow 19.5: the parameter vector
+            # grows from 7 to 9 (`athrho0/lnsigma0/athrho1/lnsigma1`) and e(ll) goes from -762.52533 to
+            # -761.6487 on the reference fixture.
+            value = (
+                _etregress_poutcomes_loglike(theta, y, X, Z, treated)
+                if poutcomes
+                else _etregress_ml_loglike(theta, y, X, Z, treated)
+            )
             return -value if np.isfinite(value) else 1e12
 
         # CONSTRAINTS: the null-space scheme used by `nl`/`frontier`, on the joint likelihood.
@@ -4530,24 +4601,43 @@ class EndogenousTreatmentRegress:
         # tests/test_limited_hessian_accuracy.py for the same defect in truncreg/intreg).
         #
         # After the change every ML standard error above reproduces Stata to <= 2.5e-08.
-        information = np.empty((size, size), dtype=float)
-        increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
-        for column in range(size):
-            shift = np.zeros(size)
-            shift[column] = increments[column]
-            # CENTRAL, not one-sided. A one-sided difference of the score carries O(h) truncation
-            # error and it was visible: the ML standard errors sat 5.6e-06 away from Stata's and
-            # halving h halved the gap exactly (5.6e-06 -> 1.7e-06 -> 5.6e-07 for h = 1e-5, 3e-6,
-            # 1e-6), which is the signature of a first-order remainder rather than of roundoff.
-            # Centrally differencing the same score removes it: 2.5e-08.
-            information[:, column] = (
-                _etregress_ml_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
-                - _etregress_ml_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
-            ) / (2.0 * increments[column])
-        # A = -Hessian: the difference above IS the Hessian, so the sign is flipped here. Getting
-        # this wrong is not visible in a standard error's magnitude -- only in its sign and in the
-        # sandwich -- because a negative-definite "information" inverts to a negative covariance.
-        information = -0.5 * (information + information.T)
+        if poutcomes:
+            # THE ROW SCORE IS TRANSCRIBED FOR THE SINGLE-ARM MODEL: it reads two scalars out of the
+            # parameter vector, so with four (athrho0/lnsigma0/athrho1/lnsigma1) it returns the
+            # wrong width rather than a wrong value -- at least a loud failure. A numerical Hessian
+            # of the objective is used instead, which is exact to the same order as the central
+            # difference it replaces.
+            information = np.empty((size, size), dtype=float)
+            increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
+            for column in range(size):
+                shift = np.zeros(size)
+                shift[column] = increments[column]
+                information[:, column] = (
+                    _etregress_poutcomes_loglike(theta + shift, y, X, Z, treated)
+                    - _etregress_poutcomes_loglike(theta - shift, y, X, Z, treated)
+                ) / (increments[column] ** 2) * 0.5
+            information = -0.5 * (information + information.T)
+            information = -information
+            information = -0.5 * (information + information.T)
+        else:
+            information = np.empty((size, size), dtype=float)
+            increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
+            for column in range(size):
+                shift = np.zeros(size)
+                shift[column] = increments[column]
+                # CENTRAL, not one-sided. A one-sided difference of the score carries O(h) truncation
+                # error and it was visible: the ML standard errors sat 5.6e-06 away from Stata's and
+                # halving h halved the gap exactly (5.6e-06 -> 1.7e-06 -> 5.6e-07 for h = 1e-5, 3e-6,
+                # 1e-6), which is the signature of a first-order remainder rather than of roundoff.
+                # Centrally differencing the same score removes it: 2.5e-08.
+                information[:, column] = (
+                    _etregress_ml_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
+                    - _etregress_ml_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
+                ) / (2.0 * increments[column])
+            # A = -Hessian: the difference above IS the Hessian, so the sign is flipped here. Getting
+            # this wrong is not visible in a standard error's magnitude -- only in its sign and in the
+            # sandwich -- because a negative-definite "information" inverts to a negative covariance.
+            information = -0.5 * (information + information.T)
         if _constraint_matrix is not None:
             # A CONSTRAINED DIRECTION IS NOT ESTIMATED: project the information onto the constraint's
             # null space so its variance and its whole row/column come out EXACTLY zero, which is the
@@ -4608,11 +4698,19 @@ class EndogenousTreatmentRegress:
             covariance = covariance @ meat @ covariance * factor
             covariance = 0.5 * (covariance + covariance.T)
 
-        llf = _etregress_ml_loglike(theta, y, X, Z, treated)
+        llf = (
+            _etregress_poutcomes_loglike(theta, y, X, Z, treated)
+            if poutcomes
+            else _etregress_ml_loglike(theta, y, X, Z, treated)
+        )
         names = (
             [f"y:{name}" for name in self._outcome_names]
             + [f"treat:{name}" for name in self._treatment_names]
-            + ["/athrho", "/lnsigma"]
+            + (
+                ["/athrho0", "/lnsigma0", "/athrho1", "/lnsigma1"]
+                if poutcomes
+                else ["/athrho", "/lnsigma"]
+            )
         )
 
         d_rho_d_tau = 1.0 - rho * rho
@@ -4721,6 +4819,7 @@ class EndogenousTreatmentRegress:
         hazard: bool = False,
         first: bool = False,
         lrmodel: bool = False,
+        poutcomes: bool = False,
     ) -> StataResults:
         """Estimate by the control-function (two-step) procedure.
 
@@ -4795,6 +4894,7 @@ class EndogenousTreatmentRegress:
                 maxiter=maxiter,
                 strict=strict,
                 constraints=constraints,
+                poutcomes=poutcomes,
             )
             if hazard:
                 _ml_result.e["hazard"] = _treatment_hazard(

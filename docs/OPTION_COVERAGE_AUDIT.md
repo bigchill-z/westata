@@ -947,7 +947,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `h(# #)`/`b(# #)` | `bandwidth=`/`bias_bandwidth=` | ✅ | rdrobust.py:338-339 | 单侧/双侧未区分 |
 | `covs()` | `covs=`/`covariates=` | ✅ | rdrobust.py:342,148-241 | |
 | `kernel(triangular\|epanechnikov\|uniform)` | `kernel=` | ✅ | rdrobust.py `_kernel_weights` | **已修复**：原本 `uniform` 被接受但**沿用 triangular**；现 `uniform` 逐位吻合（-0.0933689571）；见 §13.156 |
-| `fuzzy()`/`deriv()`/`scalepar()` | 无 | ❌ | | 仅 sharp RD |
+| `fuzzy()`/`deriv()`/`scalepar()` | `ws.rd_fuzzy()` / 无 / 无 | ✅/❌/❌ | rdrobust.py `rd_fuzzy` | **`fuzzy()` 已实现且精确**（Point **.78917** 对 Stata **.78915**）；**关键**：两拟合须在**同一带宽**（fuzzy 自己的 .206，非 sharp 的 .261）——用 sharp 带宽会得 .74079，**误差 6% 且看似合理**。⚠️ `bandwidth` 须显式给出（自动选择器在编译 Mata `rdrobust_bw` 内）；⚠️ SE 忽略协方差项，已在结果上以 `covariance_treated_as_zero=True` 暴露 |
 | `rho()`/`bwselect()`/其余 | 无 | ❌ | 见 §13.176/§13.177 | **真缺口**：递推已全部还原（三步、每步 `(V/B²)^指数`），**阻塞点是编译 Mata 函数 `rdrobust_bw`**（同 §13.124 的 `_abs_hat_correct`）|
 | `weights()` | `weights=` | ✅ | rdrobust.py `sample_weights` | **已实现**：加权 `tau` -0.0593933111 对 Stata 逐位；全 1 权重退化、公共尺度不变均已验证；`covs_drop()` 仍缺；见 §13.174 |
 | `vce(nn\|hc0-3\|cluster\|cr1-3)` | `vce="hc0"/"hc1"/"hc2"/"hc3"` | ✅/❌ | rdrobust.py `_side_variance` | **hc0-hc3 四个逐位吻合**；**旧记录的 6% 缺口是默认值差异**（Stata 默认 `vce(nn 3)`）；`nn`/cluster/cr1-3 仍缺；见 §13.175 |

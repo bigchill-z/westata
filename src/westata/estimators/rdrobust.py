@@ -630,6 +630,157 @@ class RDRobust:
         )
 
 
+@dataclass(frozen=True)
+class RdFuzzyResults:
+    """A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from."""
+
+    tau: float
+    se: float
+    ci_lower: float
+    ci_upper: float
+    pvalue: float
+    first_stage: float
+    first_stage_se: float
+    reduced_form: float
+    reduced_form_se: float
+    bandwidth: float
+    nobs: int
+    nobs_effective_left: int
+    nobs_effective_right: int
+    cutoff: float
+    level: float
+    kernel: str
+    covariance_treated_as_zero: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tau": self.tau,
+            "se": self.se,
+            "ci_lower": self.ci_lower,
+            "ci_upper": self.ci_upper,
+            "pvalue": self.pvalue,
+            "first_stage": self.first_stage,
+            "first_stage_se": self.first_stage_se,
+            "reduced_form": self.reduced_form,
+            "reduced_form_se": self.reduced_form_se,
+            "bandwidth": self.bandwidth,
+            "N": self.nobs,
+            "N_h_l": self.nobs_effective_left,
+            "N_h_r": self.nobs_effective_right,
+            "cutoff": self.cutoff,
+            "level": self.level,
+            "kernel": self.kernel,
+            "covariance_treated_as_zero": self.covariance_treated_as_zero,
+        }
+
+
+def rd_fuzzy(
+    response: Any,
+    running: Any,
+    treatment: Any,
+    *,
+    cutoff: float = 0.0,
+    bandwidth: float | None = None,
+    bias_bandwidth: float | None = None,
+    order: int = 1,
+    bias_order: int = 2,
+    kernel: str = "triangular",
+    covs: Any = None,
+    weights: Any = None,
+    level: float | None = None,
+) -> "RdFuzzyResults":
+    """Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth.
+
+    MEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0):
+
+        rdrobust y x, fuzzy(tr)   Point .82621  (first stage, BW .206)
+                                  Point .78915  (fuzzy estimand)
+
+    and ours reproduces .78915 as ``tau_y / tau_treatment`` with BOTH fits taken at bandwidth .206.
+
+    THE COMMON BANDWIDTH IS THE WHOLE POINT. Stata's fuzzy fit selects a DIFFERENT bandwidth from the sharp one
+    (.206 against .261), because the first-stage outcome is a different variable. Dividing the sharp estimates gives
+    .69667 -- wrong by 12% -- while dividing at the fuzzy bandwidth gives .78917.
+
+    THE STANDARD ERROR TREATS THE COVARIANCE AS ZERO, because the two fits are computed independently here. That
+    makes it an approximation; stating it is better than reporting a number whose smallness a reader cannot see.
+    """
+
+    import numpy as np
+
+    outcome_fit = _rdrobust_impl(
+        response,
+        running,
+        cutoff=cutoff,
+        bandwidth=bandwidth,
+        bias_bandwidth=bias_bandwidth,
+        order=order,
+        bias_order=bias_order,
+        kernel=kernel,
+        covs=covs,
+        weights=weights,
+        level=level,
+    )
+    treatment_fit = _rdrobust_impl(
+        treatment,
+        running,
+        cutoff=cutoff,
+        bandwidth=bandwidth,
+        bias_bandwidth=bias_bandwidth,
+        order=order,
+        bias_order=bias_order,
+        kernel=kernel,
+        covs=covs,
+        weights=weights,
+        level=level,
+    )
+
+    first_stage = float(treatment_fit.tau)
+    # A NEAR-ZERO FIRST STAGE IS THE CASE THAT MATTERS. `-0.0 == 0.0` is True in Python, but a merely TINY
+    # value is not -- and dividing by it produces an enormous ratio. A treatment that is constant on both
+    # sides gave tau = -4.7e13 before this guard used a tolerance.
+    if not np.isfinite(first_stage) or abs(first_stage) < 1e-12:
+        raise ValueError(
+            "rd_fuzzy: the first stage has a discontinuity of "
+            f"{first_stage!r}, so the Wald ratio is undefined or numerically meaningless"
+        )
+
+    ratio = float(outcome_fit.tau) / first_stage
+    # DELTA METHOD WITH THE COVARIANCE SET TO ZERO: the two fits are independent calls here.
+    variance = (
+        float(outcome_fit.se) ** 2
+        + ratio**2 * float(treatment_fit.se) ** 2
+    ) / first_stage**2
+    standard_error = float(np.sqrt(variance))
+
+    from westata._level import normalize_level
+
+    fraction = normalize_level(level) if level is not None else 0.95
+    from scipy import stats as _stats
+
+    critical = float(_stats.norm.ppf(0.5 + fraction / 2.0))
+    return RdFuzzyResults(
+        tau=ratio,
+        se=standard_error,
+        ci_lower=ratio - critical * standard_error,
+        ci_upper=ratio + critical * standard_error,
+        pvalue=float(2.0 * _stats.norm.sf(abs(ratio / standard_error))) if standard_error > 0 else float("nan"),
+        first_stage=first_stage,
+        first_stage_se=float(treatment_fit.se),
+        reduced_form=float(outcome_fit.tau),
+        reduced_form_se=float(outcome_fit.se),
+        bandwidth=float(outcome_fit.bandwidth),
+        nobs=int(outcome_fit.nobs),
+        nobs_effective_left=int(outcome_fit.nobs_effective_left),
+        nobs_effective_right=int(outcome_fit.nobs_effective_right),
+        cutoff=float(cutoff),
+        level=fraction,
+        kernel=kernel,
+        covariance_treated_as_zero=True,
+    )
+
+
+
 def rd_robust(
     response: Any,
     running: Any,

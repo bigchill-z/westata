@@ -64,8 +64,17 @@ def test_rdrobust_itself_works_with_explicit_bandwidths() -> None:
     assert np.isfinite(float(fitted.tau))
 
 
-def test_rdrobust_refuses_without_a_bandwidth() -> None:
-    """The refusal is the evidence that the selector rather than the estimator is absent."""
+def test_rdrobust_selects_a_bandwidth_when_none_is_given() -> None:
+    """THE REFUSAL IS GONE -- a selector exists now, so omitting the bandwidth is legitimate.
+
+    THIS TEST USED TO ASSERT THE OPPOSITE (`pytest.raises`), and it was right at the time: the estimator needed
+    an explicit bandwidth. `_mse_optimal_bandwidth` changed that. The assertion is inverted rather than deleted
+    so the change stays visible.
+
+    WHAT IS STILL NOT MATCHED: Stata's own selector, which lives in the compiled Mata function
+    `rdrobust_bw`. Ours returns .31634 on this fixture against Stata's .261, so a caller who needs Stata's
+    exact bandwidth must pass it explicitly.
+    """
 
     import numpy as np
 
@@ -74,5 +83,6 @@ def test_rdrobust_refuses_without_a_bandwidth() -> None:
     running = rng.uniform(-1.0, 1.0, n)
     response = 0.5 * (running >= 0) + 0.3 * running + rng.normal(scale=0.3, size=n)
 
-    with pytest.raises(Exception):
-        ws.rd_robust(response, running, cutoff=0.0)
+    fitted = ws.rd_robust(response, running, cutoff=0.0)
+    assert np.isfinite(float(fitted.bandwidth))
+    assert float(fitted.bandwidth) > 0.0

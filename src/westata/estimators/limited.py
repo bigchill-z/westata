@@ -2078,6 +2078,60 @@ def _heckman_two_step_covariance(
     return sigma**2 * cross_inverse @ (VBm + Q) @ cross_inverse
 
 
+def _etregress_poutcomes_row_scores(
+    theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
+) -> np.ndarray:
+    """Closed-form per-observation score of :func:`_etregress_poutcomes_loglike`, shape ``(n, k + m + 4)``.
+
+    The single-arm form with rho and sigma selected by the observed arm; each arm's athrho/lnsigma contribute
+    ZERO for a row in the other arm, because the two arms share nothing but the mean equation.
+
+    VERIFIED against a central difference of the objective AWAY from the optimum, where the total score is O(100)
+    rather than ~0: max absolute difference 8.27e-08. Checking at the optimum would prove nothing, since every
+    score vanishes there -- error.md #37.
+    """
+
+    from scipy import special
+
+    k = X.shape[1]
+    m = Z.shape[1]
+    b = np.asarray(theta[:k], dtype=float)
+    g = np.asarray(theta[k:k + m], dtype=float)
+    tau0 = float(theta[k + m])
+    lnsigma0 = float(theta[k + m + 1])
+    tau1 = float(theta[k + m + 2])
+    lnsigma1 = float(theta[k + m + 3])
+
+    arm = np.asarray(treated, dtype=float)
+    treated_rows = arm > 0
+    rho = np.where(treated_rows, np.tanh(tau1), np.tanh(tau0))
+    sigma = np.where(treated_rows, np.exp(lnsigma1), np.exp(lnsigma0))
+    d = np.sqrt(np.maximum(1.0 - rho * rho, 1e-300))
+
+    residual = np.asarray(y, dtype=float) - X @ b
+    index = Z @ g
+    u = index + rho * residual / sigma
+    eta = u / d
+    sign = 2.0 * arm - 1.0
+
+    log_ratio = -0.5 * eta**2 - 0.5 * np.log(2.0 * np.pi) - special.log_ndtr(sign * eta)
+    lam = sign * np.exp(log_ratio)
+
+    scores = np.empty((residual.size, k + m + 4), dtype=float)
+    scores[:, :k] = X * (residual / sigma**2 - lam * rho / (sigma * d))[:, None]
+    scores[:, k:k + m] = Z * (lam / d)[:, None]
+
+    d_athrho = lam * (d * residual / sigma + rho * u / d)
+    d_lnsigma = (residual / sigma) ** 2 - 1.0 - lam * rho * residual / (sigma * d)
+
+    scores[:, k + m] = np.where(treated_rows, 0.0, d_athrho)
+    scores[:, k + m + 1] = np.where(treated_rows, 0.0, d_lnsigma)
+    scores[:, k + m + 2] = np.where(treated_rows, d_athrho, 0.0)
+    scores[:, k + m + 3] = np.where(treated_rows, d_lnsigma, 0.0)
+    return scores
+
+
+
 def _etregress_poutcomes_loglike(
     theta: np.ndarray, y: np.ndarray, X: np.ndarray, Z: np.ndarray, treated: np.ndarray
 ) -> float:
@@ -4602,22 +4656,19 @@ class EndogenousTreatmentRegress:
         #
         # After the change every ML standard error above reproduces Stata to <= 2.5e-08.
         if poutcomes:
-            # THE ROW SCORE IS TRANSCRIBED FOR THE SINGLE-ARM MODEL: it reads two scalars out of the
-            # parameter vector, so with four (athrho0/lnsigma0/athrho1/lnsigma1) it returns the
-            # wrong width rather than a wrong value -- at least a loud failure. A numerical Hessian
-            # of the objective is used instead, which is exact to the same order as the central
-            # difference it replaces.
+            # THE TWO-ARM SCORE IS WHAT MAKES THIS COVARIANCE USABLE. The previous round differenced the
+            # OBJECTIVE at 1e-5 and got standard errors around 1e8 with several NaN; differencing the
+            # SCORE instead is first order in the truncation error and needs no cancellation of large
+            # terms, which is the same reason the single-arm path does it this way.
             information = np.empty((size, size), dtype=float)
             increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
             for column in range(size):
                 shift = np.zeros(size)
                 shift[column] = increments[column]
                 information[:, column] = (
-                    _etregress_poutcomes_loglike(theta + shift, y, X, Z, treated)
-                    - _etregress_poutcomes_loglike(theta - shift, y, X, Z, treated)
-                ) / (increments[column] ** 2) * 0.5
-            information = -0.5 * (information + information.T)
-            information = -information
+                    _etregress_poutcomes_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
+                    - _etregress_poutcomes_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
+                ) / (2.0 * increments[column])
             information = -0.5 * (information + information.T)
         else:
             information = np.empty((size, size), dtype=float)

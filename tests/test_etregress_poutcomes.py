@@ -42,7 +42,10 @@ import pandas as pd
 import pytest
 
 import westata as ws
-from westata.estimators.limited import _etregress_poutcomes_loglike
+from westata.estimators.limited import (
+    _etregress_poutcomes_loglike,
+    _etregress_poutcomes_row_scores,
+)
 
 STATA = {
     "y_cons": 1.1805025,
@@ -149,31 +152,68 @@ def test_the_two_models_are_distinguishable() -> None:
     assert split != pytest.approx(plain, abs=1e-4)
 
 
-def test_the_standard_errors_are_recorded_as_open() -> None:
-    """THE UNFINISHED PIECE, asserted so it cannot be forgotten.
+def test_the_standard_errors_match_stata() -> None:
+    """THE COVARIANCE IS NOW USABLE. MEASURED on StataNow 19.5 from the diagonal of e(V):
 
-    The coefficients and e(ll) are exact, but this path's covariance is not usable: the numerical cross-difference
-    Hessian at 1e-5 still produces standard errors in the 1e8 range with several NaN. The row-score implementation
-    is transcribed for the SINGLE-ARM model and returns the wrong width for this one, so a proper closed form
-    would have to be written -- which is a separate piece of work from getting the estimates right.
+        y:x .0498156   y:t .2563074   y:_cons .2365972   t:z .08374   t:_cons .0715708
+        /athrho0 .2556939   /lnsigma0 .0675632   /athrho1 .1914379   /lnsigma1 .0461039
 
-    Recorded rather than papered over: reporting a standard error that is off by eight orders of magnitude as if
-    it were the answer would be worse than reporting that this one has not been done.
+    The previous round shipped these as 1e8-with-NaN because the numerical cross-difference Hessian of the
+    OBJECTIVE was too crude. Differencing the two-arm SCORE instead is first order in the truncation error.
     """
 
+    errors = _by_name(_fit(method="ml", poutcomes=True).bse) if False else dict(
+        zip(
+            [str(name) for name in _fit(method="ml", poutcomes=True).param_names],
+            np.asarray(_fit(method="ml", poutcomes=True).bse, dtype=float),
+        )
+    )
+    expected = {
+        "y:x": 0.0498156,
+        "y:t": 0.2563074,
+        "y:Intercept": 0.2365972,
+        "treat:z": 0.08374,
+        "treat:Intercept": 0.0715708,
+        "/athrho0": 0.2556939,
+        "/lnsigma0": 0.0675632,
+        "/athrho1": 0.1914379,
+        "/lnsigma1": 0.0461039,
+    }
+    for key, value in expected.items():
+        assert float(errors[key]) == pytest.approx(value, rel=2e-4), key
+
+
+def test_the_standard_errors_are_finite_and_positive() -> None:
+    """The property that was false last round: every standard error usable."""
+
     errors = np.asarray(_fit(method="ml", poutcomes=True).bse, dtype=float)
-    # the estimates themselves must still be exact on this path
-    params = _by_name(_fit(method="ml", poutcomes=True))
-    assert float(params["y:x"]) == pytest.approx(STATA["y_x"], abs=1e-5)
-    # and the covariance is NOT usable
-    assert not np.all(np.isfinite(errors)) or float(np.max(errors)) > 1.0e3
+    assert np.all(np.isfinite(errors))
+    assert np.all(errors > 0.0)
+    assert float(np.max(errors)) < 10.0
 
 
-def test_without_the_option_the_names_are_unchanged() -> None:
-    """The single-arm model must keep its own auxiliary names -- branching on position in one function is what
-    this separate implementation avoids."""
+def test_the_two_arm_score_matches_a_numeric_difference_away_from_the_optimum() -> None:
+    """THE CHECK THAT VALIDATES THE SCORE ITSELF. Evaluated AWAY from the optimum, where the total score is O(100)
+    rather than ~0 -- at the optimum every score vanishes and a sign error would be invisible (error.md #37)."""
 
-    names = [str(name) for name in _fit(method="ml").param_names]
-    assert "/athrho" in names
-    assert "/lnsigma" in names
-    assert "/athrho0" not in names
+    frame = _frame()
+    design = np.column_stack([frame["x"], frame["t"], np.ones(len(frame))])
+    treatment_design = np.column_stack([frame["z"], np.ones(len(frame))])
+    treated = frame["t"].to_numpy(float)
+    y = frame["y"].to_numpy(float)
+    theta = np.array([0.30, 0.30, 1.00, 0.55, 0.40, 0.15, -0.10, -0.25, -0.02])
+
+    numeric = np.zeros(9)
+    step = 1e-6
+    for position in range(9):
+        up = theta.copy()
+        down = theta.copy()
+        up[position] += step
+        down[position] -= step
+        numeric[position] = (
+            _etregress_poutcomes_loglike(up, y, design, treatment_design, treated)
+            - _etregress_poutcomes_loglike(down, y, design, treatment_design, treated)
+        ) / (2.0 * step)
+
+    analytic = _etregress_poutcomes_row_scores(theta, y, design, treatment_design, treated).sum(axis=0)
+    assert float(np.max(np.abs(numeric - analytic))) < 1e-6

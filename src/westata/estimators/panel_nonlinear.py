@@ -2082,6 +2082,7 @@ class PanelLogit(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         eform: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         """Estimate the model.
 
@@ -2105,6 +2106,17 @@ class PanelLogit(_PanelBase):
         # reporting option rather than a different fit.
         _eform_requested = bool(eform)
 
+        # `constraints()` IS AVAILABLE FOR `re` ONLY, which is Stata's rule: the conditional `fe`
+        # likelihood has no separate scale parameter to constrain and `pa` answers r(198) "option
+        # constraints() not allowed". Refusing is better than accepting and ignoring -- the defect
+        # this project keeps finding.
+        if constraints is not None and self._method != "re":
+            raise UnsupportedError(
+                f"{self._model_name}: constraints() is not allowed with method='{self._method}'. "
+                "Stata answers r(198) for the population-averaged model and offers no conditional "
+                "likelihood to constrain, so only method='re' accepts it."
+            )
+
         requested = self._check_cov(cov_type, cov_kwds, ssc)
         if self._method == "fe":
             return _with_eform(self._fit_conditional(maxiter=maxiter, strict=strict), _eform_requested)
@@ -2119,6 +2131,7 @@ class PanelLogit(_PanelBase):
                 maxiter=maxiter,
                 strict=strict,
                 robust=requested != "nonrobust",
+                constraints=constraints,
             ),
             _eform_requested,
         )
@@ -2262,7 +2275,8 @@ class PanelLogit(_PanelBase):
 
     # ------------------------------------------------------------------- re
     def _fit_random(
-        self, *, intpoints: int, maxiter: int, strict: bool, robust: bool = False
+        self, *, intpoints: int, maxiter: int, strict: bool, robust: bool = False,
+        constraints: Any = None,
     ) -> StataResults:
         """Gaussian random effect, integrated by adaptive Gauss-Hermite.
 
@@ -2328,10 +2342,69 @@ class PanelLogit(_PanelBase):
 
         start = np.zeros(k + 1)
         start[:k] = _pooled_logit_fit(X, y, self._row_weights)
-        theta, converged, iterations = self._optimize(
-            negative, start, maxiter=maxiter, strict=strict, label="random-effects"
-        )
+        # CONSTRAINTS USE THE SHARED NULL-SPACE SCHEME, the same one `nl`/`frontier`/`etregress`
+        # and PanelProbit's own fitter use. The objective is optimised on the constrained surface
+        # rather than with a penalty, so the reported likelihood is the TRUE one at the optimum.
+        _constraint_matrix = None
+        _constraint_basis = None
+        if constraints is not None:
+            from westata.estimators._constraints import (
+                build_constraint,
+                null_space,
+                particular_solution,
+            )
+
+            # THE AUXILIARY PARAMETER IS PADDED, NOT PINNED: a constraint on a slope must still
+            # address /lnsig2u, so its column is zero and the matrix width matches the parameter
+            # count. Same contract as PanelProbit.
+            _matrix, _rhs = build_constraint(constraints, list(names) + ["/lnsig2u"])
+            if _matrix.shape[1] != int(start.size):
+                raise ConsistencyError(
+                    f"{self._model_name}: constraints() addresses {_matrix.shape[1]} "
+                    f"parameter(s) but the model has {int(start.size)}"
+                )
+            _constraint_matrix = _matrix
+            _constraint_basis = null_space(_matrix)
+            _particular = particular_solution(_matrix, _rhs)
+            if _constraint_basis.shape[1] == 0:
+                theta = np.asarray(_particular, dtype=float)
+                converged, iterations = True, 0
+            else:
+                _free = optimize.minimize(
+                    negative,
+                    np.asarray(start, dtype=float),
+                    method="BFGS",
+                    options={"maxiter": maxiter, "gtol": 1e-10},
+                )
+                _reduced = _constraint_basis.T @ (
+                    np.asarray(_free.x, dtype=float) - _particular
+                )
+
+                def _constrained(vector, _b=_constraint_basis, _o=_particular):
+                    return negative(_o + _b @ np.asarray(vector, dtype=float))
+
+                _outcome = optimize.minimize(
+                    _constrained,
+                    _reduced,
+                    method="BFGS",
+                    options={"maxiter": maxiter, "gtol": 1e-10},
+                )
+                theta = _particular + _constraint_basis @ np.asarray(_outcome.x, dtype=float)
+                converged, iterations = bool(_outcome.success), int(_outcome.nit)
+        else:
+            theta, converged, iterations = self._optimize(
+                negative, start, maxiter=maxiter, strict=strict, label="random-effects"
+            )
         covariance = _covariance(negative, theta, command="xtlogit, re")
+        # A CONSTRAINED DIRECTION IS NOT ESTIMATED, SO ITS VARIANCE IS EXACTLY ZERO. Projecting the
+        # whole covariance through the null space would also rotate the UNCONSTRAINED block (measured on
+        # PanelProbit: _cons came out with SE 13.75 against Stata's .072736), so only the constrained
+        # rows and columns are cleared. This is the same contract `nl` follows.
+        if _constraint_basis is not None and _constraint_basis.shape[1]:
+            covariance = np.array(covariance, dtype=float, copy=True)
+            for _row in np.flatnonzero(np.any(np.abs(_constraint_matrix) > 0.0, axis=0)):
+                covariance[_row, :] = 0.0
+                covariance[:, _row] = 0.0
         llf = -float(negative(theta))
 
         lnsig2u = float(theta[k])

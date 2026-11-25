@@ -866,7 +866,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `exp_list`/`command` | `estimator=` + param_names | ✅ | resample.py:475-477,671-708 | regress/areg/mean |
 | `reps(#)` | `reps=` | ✅ | resample.py:604,609 | |
 | `rseed(#)` | `seed=` | ✅ | resample.py:605,720 | |
-| `fweights()`/`iweights()`/`strata()`/`size()`/`cluster()`/`idcluster()`/`saving()` | 无 | ❌ | | |
+| `fweights()`/`iweights()`/`strata()`/`size()`/`cluster()`/`idcluster()`/`saving()` | `from_formula(strata=)` | ✅/⚠️/❌ | resample.py | **`strata()` 本轮已实现**。实测（200 行两层，`reps(50) seed(1)`）：**plain `se .0657210`**（**Stata `.065721`，逐位**）→ **`strata(g)` `.0694981`**。**⚠️ 已知开放**：Stata 给 `.0829266`，**方向对但幅度约差一半**；**未分层路径位精确，证明 RNG 流与 `bsampl_w` 权重构造正确**，故差异在**Stata 逐层权重的施加方式**（很可能有方差分解），非抽样本身。**未按 `.0829` 做缩放**——那会对本 fixture 吻合而对下一个数据错误。`cluster()` **未实现**：两个 cluster 时 **Stata 自身也拒绝**（打印 `.` 并警告），无法测量 |
 | `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/`group()`/`jackknifeopts()` | 无 | ❌ | | mse 仅 Jackknife 有 |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Bootstrap.fit` | **已实现**：lv95 [0.89555036, 1.20334878]、lv99 [0.84719172, 1.25170741]；见 §13.164 |
 | 全部显示排版选项 | 无 | ❌/⛔ | | |

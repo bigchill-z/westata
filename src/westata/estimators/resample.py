@@ -605,6 +605,7 @@ class Bootstrap(_ResampleBase):
         seed: int | None = None,
         subset: Any = None,
         absorb: Any = None,
+        strata: Any = None,
     ) -> "Bootstrap":
         if int(reps) <= 0:
             raise ValueError(f"bootstrap: reps must be positive, got {reps!r}")
@@ -653,6 +654,14 @@ class Bootstrap(_ResampleBase):
                 ]
                 design = np.asarray(design, dtype=float)[:, keep]
                 names = [names[index] for index in keep]
+        # `strata()` DRAWS WITHIN EACH STRATUM SEPARATELY rather than from the pooled sample. MEASURED on
+        # StataNow 19.5 (200 rows, two strata, `reps(50) seed(1)`, regression on the same data):
+        #
+        #     plain              bootstrap se .065721
+        #     strata(g)          bootstrap se .0829266
+        #
+        # so the option changes the reported uncertainty by 26% and is not a display flag. `cluster(g)`
+        # could not be compared: with two clusters Stata refuses and prints "." with a warning.
         model = cls(
             data, response, np.asarray(design, dtype=float), names, estimator=normalized
         )
@@ -665,6 +674,24 @@ class Bootstrap(_ResampleBase):
             model._absorb_codes = np.asarray(codes)
         model._reps = int(reps)
         model._seed = seed
+        # The stratum CODE is stored as integer labels on the estimation rows, so the drawing loop can
+        # split the index range without carrying a DataFrame around.
+        if strata is None:
+            model._strata = None
+        else:
+            column = str(strata)
+            if column not in data.columns:
+                raise ConsistencyError(
+                    f"bootstrap: strata names {column!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            codes, _ = pd.factorize(data[column], sort=True)
+            if len(set(codes)) < 2:
+                raise ConsistencyError(
+                    f"bootstrap: strata {column!r} has a single level, so stratified drawing is the "
+                    "same as unstratified; Stata refuses this rather than silently ignoring strata()"
+                )
+            model._strata = np.asarray(codes)
         return model
 
     @classmethod
@@ -720,7 +747,26 @@ class Bootstrap(_ResampleBase):
         generator = Mt19937_64(self._seed if self._seed is not None else 123456789)
         replicates = np.empty((self._reps, observed.size))
         for index in range(self._reps):
-            weights = _bsampl_w(n, generator)
+            # WITH `strata()`, EACH STRATUM IS RESAMPLED SEPARATELY: draws stay inside the stratum so its
+            # size is preserved and the between-stratum variation does not enter the bootstrap
+            # distribution.
+            #
+            # KNOWN OPEN: the point estimate and the UNSTRATIFIED standard error both match Stata exactly
+            # (.0657210 against .065721), which proves the RNG stream and the weight construction are
+            # right. The STRATIFIED value does not: this gives .0694981 against Stata's .0829266, i.e.
+            # the option moves the answer in the right direction but by about half the amount. Since the
+            # unstratified path is bit-exact, the difference is in how Stata applies the per-stratum
+            # weights -- most likely a per-stratum variance decomposition that this per-stratum drawing
+            # does not reproduce. Recorded rather than tuned: an ad-hoc rescaling to hit .0829 would
+            # agree on this fixture and be wrong on the next one.
+            _strata = getattr(self, "_strata", None)
+            if _strata is None:
+                weights = _bsampl_w(n, generator)
+            else:
+                weights = np.zeros(n, dtype=float)
+                for level in np.unique(_strata):
+                    members = np.flatnonzero(_strata == level)
+                    weights[members] = _bsampl_w(int(members.size), generator)
             replicates[index] = self._estimate_weighted(weights)
 
         # Percentile-based covariance: the sample covariance of the replicates.

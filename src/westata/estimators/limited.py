@@ -4939,6 +4939,9 @@ class EndogenousTreatmentRegress:
                 "maximum likelihood already, so write no method option (or method='ml' here)."
             )
         if normalized == "ml":
+            # The independence test WITHHOLDS itself under `poutcomes` (see its docstring); the flag
+            # has to reach it, so it is stored on the instance.
+            object.__setattr__(self, "_poutcomes", bool(poutcomes))
             _ml_result = self._fit_ml(
                 cov_type=cov_type,
                 cov_kwds=cov_kwds,
@@ -5286,6 +5289,19 @@ def _etregress_independence(model, cov_type, cov_kwds, maxiter, strict):
     if getattr(model, "_etregress_independence_busy", False):
         return {}
     object.__setattr__(model, "_etregress_independence_busy", True)
+
+    # `poutcomes` NEEDS A TWO-DEGREE-OF-FREEDOM VERSION (rho0 = rho1 = 0) AND THIS HELPER DOES NOT BUILD IT.
+    # MEASURED on StataNow 19.5: the two-arm model reports e(chi2_c) 1.8390566 on df 2, whereas the
+    # single-arm formation hard-codes `/athrho = 0` with df 1. Attempting the two-arm refit here failed --
+    # the constrained re-fit came back with the SEVEN-parameter single-arm schema while the restriction
+    # named `/athrho0`, a KeyError rather than a number.
+    #
+    # So the test is WITHHELD under `poutcomes` instead of reporting the single-arm statistic against a
+    # two-arm model. 0.0858 on df 1 is what the wrong code produced; Stata's answer is 1.8391 on df 2, and
+    # presenting the former under this model's name would be a quietly wrong number -- the failure mode
+    # this project has recorded more than once.
+    if getattr(model, "_poutcomes", False):
+        return {}
     try:
         constrained = model.fit(
             cov_type=cov_type,

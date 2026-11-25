@@ -976,20 +976,20 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `predict(pred_opt)` | `predict_kind` | ✅ | margins.py:1072 | |
-| `expression(pnl_exp)` | 无 | ❌ | sthlp:62 | GAP_REGISTER:95 登记空缺 |
+| `expression(pnl_exp)` | `margins(..., expression=)` | ✅ | margins.py | **已实现**：`margins(r, dydx="x", expression="exp(predict(xb))")` 可用；实测 `3.268626` 对比 Stata `3.268626`（**变换在取均值之前**——早期版本在均值后变换，给 `2.828521`，偏差 15.6%）。此行为过时记录 |
 | `dydx()/eyex()/dyex()/eydx()` | `dydx`/`eyex`/`dyex`/`eydx` | ✅ | margins.py:997-1061 | `*` 通配展开 |
 | `continuous` | `factor_vars`（同一件事，命名不同） | ✅ | margins.py:841-844 | 见 §13.53：实测该选项只在「模型里仍是未展开的因子变量」时才改变结果，而本包的 `factor_vars` 正是那个开关 |
 | `at(atspec)` | `at` | ✅ | margins.py:1163-1193 | 序列笛卡尔积展开 |
 | `atmeans` | `atmeans` | ✅ | margins.py:898-941 | 含加权均值 |
 | `atmeans` + 因子变量 | 已修复（原为 `KeyError`） | ✅ | margins.py `margins` | 见 §13.100 |
 | `subpop()` | `subpop=` | ✅ | margins.py `_subpop_mask` | 逐位吻合；**是子总体边际的唯一途径**（Stata 拒绝 `if`）；见 §13.102 |
-| `asbalanced` | `asbalanced=` | ⚠️ | margins.py `_asbalanced_design` | **预测值精确**（0.24953301 对 0.24953299）；与 `dydx` 组合明确拒绝；见 §13.103 |
+| `asbalanced` | `margins(..., at=..., asbalanced=True)` | ✅ | margins.py `_asbalanced_design` | **已实现**：预测值与 Stata 精确一致（`0.24953301` 对 `0.24953299`）；与 `dydx` 组合明确拒绝（Stata 亦然）。注：`at=` 的键必须是**设计矩阵的列名**（如 `C(g)[T.2.0]`），不是原始变量名——这是调用约定，已实测确认 |
 | `within()` | `within=` | ✅ | margins.py `_within_groups` | 嵌套设计逐位吻合（8 个组合）；见 §13.104 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
 | contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
-| `vce(unconditional)` | 无（明确拒绝） | ❌ | margins.py:20-22 | |
+| `vce(unconditional)` | `margins(..., vce="unconditional")` | ✅ | margins.py | **已实现**，且**正确复现 Stata 的前置条件**：仅在 robust/semirobust/linearized 之后可用，否则报 **r(322)**（实测非稳健拟合下抛 `ConsistencyError` 并说明原因）。`vce(unconditional)` 与 `linearized` 在**线性均值**上给出相同 SE（`.0491949`）|
 | `nose` / `noatlegend` / **`noweights`** / `noesample` / `chainrule`/`nochainrule`/`estimtolerance()`/`noestimcheck` | 已实现三项 / 其余拒绝 | ✅/⛔ | margins.py | **`nose`、`noatlegend`、`noweights` 已实现**；**`noesample` 与 4 个导数/可估性选项均明确拒绝**（本包无对应机制；参照实现在官方估计器后也懲性）；见 §13.220-§13.224 |
 | `level(#)` | `level` | ✅（**本轮修正表头**）| sthlp:132 | **区间值一直正确，表头写死为 `[95% conf. interval]`**；修正后表头随水平变化；见 §13.243 |
 | `mcompare()` | `pairwise_compare(adjust=)` | ✅ | contrast.py `_adjust_rows` | `noadjust`/`bonferroni`/`sidak`/`scheffe`；见 §13.99 |

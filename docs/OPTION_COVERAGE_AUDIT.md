@@ -377,7 +377,7 @@
 | 交互表达式 `(depvar:=sexp)` | `from_formula("y = {b0}+...")` | ✅ | nonlinear.py:974-1084 | |
 | `parameters()/nparameters()/variables()` | 从花括号/symbol 表推断 | ✅ | nonlinear.py:1066,1083 | |
 | `define()` | 无（内联表达式部分替代） | ❌ | | |
-| `lnsq(#)` | 无 | ❌ | | |
+| `lnsq(#)` | — | ❌ **误记** | 全量检索 | **`lnsq` 在 Stata 的 `.ado`/`.mata`/`.sthlp` 中**完全不存在**（本轮对 `ado` 目录全量检索确认），`nl.sthlp` 的选项表也没有它。**该行不是缺口**，不应继续追踪 |
 | `noconstant`/`hasconstant(name)` | `has_constant`（布尔自动推断） | ⚠️ | nonlinear.py:952,1066 | 不接收具体变量名 |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.58 |
 | `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | 无（拒绝，理由与 sthlp 矛盾） | ❌ | nonlinear.py:1165-1169 | **误判，见 §9** |

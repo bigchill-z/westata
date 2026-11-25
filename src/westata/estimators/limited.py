@@ -3613,6 +3613,8 @@ class Heckman:
         maxiter: int = 200,
         strict: bool = False,
         constraints: Any = None,
+        first: bool = False,
+        lrmodel: bool = False,
     ) -> StataResults:
         """Estimate by the two-step (Heckman 1979) procedure.
 
@@ -3678,13 +3680,42 @@ class Heckman:
             return self._fit_pweight_ml(maxiter, 1e-10)
 
         if normalized in ("ml", "mle", "maximumlikelihood"):
-            return self._fit_ml(
+            _ml_result = self._fit_ml(
                 cov_type=cov_type,
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
                 constraints=constraints,
             )
+            # `lrmodel` REPLACES THE WALD TEST OF rho = 0 WITH A LIKELIHOOD-RATIO ONE. MEASURED on
+            # StataNow 19.5: `heckman y x2, select(sel = z) first lrmodel` ends with
+            #
+            #     LR test of indep. eqns. (rho = 0): chi2(1) = 2.63   Prob > chi2 = 0.1046
+            #
+            # The constrained model is the same joint likelihood with rho held at 0 -- the
+            # independent-equations model -- so LR = 2*(ll - ll_rho0) on one degree of freedom.
+            #
+            # IT IS ATTACHED HERE, NOT IN THE SHARED TAIL, because the ML method RETURNS from this
+            # point and never reaches that tail. Wiring it there left the option accepted and inert,
+            # which is the failure mode this project has recorded before.
+            if lrmodel:
+                _null_result = self.fit(
+                    cov_type=cov_type,
+                    cov_kwds=cov_kwds,
+                    maxiter=maxiter,
+                    strict=strict,
+                    constraints=list(constraints or []) + ["/athrho = 0"],
+                    method="ml",
+                )
+                from scipy import stats as _stats
+
+                _full_ll = float((getattr(_ml_result, "e", {}) or {}).get("ll", float("nan")))
+                _null_ll = float((getattr(_null_result, "e", {}) or {}).get("ll", float("nan")))
+                _chi2 = 2.0 * (_full_ll - _null_ll)
+                _ml_result.e["lr_chi2"] = _chi2
+                _ml_result.e["lr_df"] = 1.0
+                _ml_result.e["lr_p"] = float(_stats.chi2.sf(_chi2, 1.0))
+            return _ml_result
         if normalized not in ("twostep", "two-step", "2step"):
             raise UnsupportedError(
                 f"heckman: method={method!r} is not implemented; use 'twostep' or 'ml'"
@@ -3874,6 +3905,39 @@ class Heckman:
             "k_dv": 1,
             "k_eq": 2,  # outcome + selection equations
         }
+
+        # `lrmodel` REPLACES THE WALD TEST OF rho = 0 WITH A LIKELIHOOD-RATIO ONE. MEASURED on StataNow 19.5:
+        # `heckman y x2, select(sel = z) first lrmodel` ends with
+        #
+        #     LR test of indep. eqns. (rho = 0): chi2(1) = 2.63   Prob > chi2 = 0.1046
+        #
+        # The constrained fit is the SAME joint likelihood with rho held at 0, i.e. the independent-equations
+        # model, so LR = 2*(ll_unrestricted - ll_rho_0) on one degree of freedom. It needs ML: `twostep` is not
+        # a likelihood fit, so there is no `e(ll)` to difference -- which is also why Stata prints this line
+        # only for the ML method.
+        if lrmodel:
+            if str(method).strip().lower() != "ml":
+                raise UnsupportedError(
+                    "heckman: lrmodel needs method='ml'; the two-step estimator is not a "
+                    "likelihood fit, so there is no log-likelihood to difference"
+                )
+            _null_fit = self.fit(
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+                ssc=ssc,
+                method=method,
+                maxiter=maxiter,
+                strict=strict,
+                constraints=list(constraints or []) + ["athrho = 0"],
+                level=level,
+            )
+            _null_ll = float((getattr(_null_fit, "e", {}) or {}).get("ll", float("nan")))
+            _full_ll = float(e.get("ll", float("nan")))
+            e["lr_chi2"] = 2.0 * (_full_ll - _null_ll)
+            e["lr_df"] = 1.0
+            from scipy import stats as _stats
+
+            e["lr_p"] = float(_stats.chi2.sf(e["lr_chi2"], 1.0)) if _null_ll == _null_ll else float("nan")
 
         return StataResults(
             params=params,

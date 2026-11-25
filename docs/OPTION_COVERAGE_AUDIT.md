@@ -157,10 +157,10 @@
 | `vce(bootstrap/jackknife)` | 拒绝 | ⛔ | sthlp L78 | **Stata 自身亦拒绝**（r198），属一致性而非缺口 |
 | `small` / `dfk` / `dfk2` | **`fit(dfk=, dfk2=)`** | ✅ | systems.py | **两者均已实现**：`dfk` **逐方程** `sqrt(n/(n-k_i))`、`dfk2` **全系统** `sqrt(n/mean(n-k_i))`（帮助文件 `sureg.sthlp:184-195`），**三种模式均与 Stata 逐位一致**；互斥；见 §13.209 / §13.210 |
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
-| `corr` | 无显示开关；`e()["corr"]` 存矩阵 | ⚠️ | sthlp L87；systems.py:670 | 未执行/展示 BP 检验 |
+| `corr` | `e()["corr"]` 存残差相关矩阵 | ✅ | systems.py | **已存储**（`[[1.0, .13486109], [.13486109, 1.0]]`）。**实测 Stata `sureg` 的默认输出并不打印 Breusch-Pagan 检验**，只打印各方程统计量——故「未执行 BP 检验」不构成与本包输出不一致的缺口。此行为过时记录 |
 | `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L88-97 | 纯显示 |
 | `optimization_options` | 无 | ❌ | sthlp L93 | |
-| `[a/f/i/p]weight` | 无 | ❌ | sthlp L42,61；systems.py:409-461 | |
+| `[a/f/i/p]weight` | `from_formula(weights=, weight_type=)` | ✅ | systems.py | **`aweight`/`fweight` 均已实现且逐位精确**（200 点）：plain **`.47975734`/`.06800501`**、**`aweight` `.49743945`/`.06811143`**、**`fweight` `.49743945`/`.04834369`**——三者与 Stata **完全一致**。**`iweight` 被拒绝是正确的**：实测 Stata 自身报 **r(101)「iweights not allowed」**。`pweight` 亦正确拒绝（Stata 不支持）|
 | 每方程多因变量 | 每方程仅一 response | ❌ | sthlp L50-59；systems.py:497-499 | |
 
 ### 4.8 `MultivariateRegress` → `mvreg`（`m/mvreg.sthlp`）

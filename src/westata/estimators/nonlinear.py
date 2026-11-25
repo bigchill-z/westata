@@ -1146,6 +1146,69 @@ def frontier_scores(
     return scores
 
 
+#: ``fron_tn2.ado:31`` -- the bound on ``|ln(sigma_s^2)|``.
+_TNORMAL_LN_SIGS2_BOUND = 20.0
+
+
+def frontier_tnormal_loglike(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
+) -> float:
+    """Normal/truncated-normal frontier log-likelihood, transcribed from ``fron_tn2.ado:46-52``.
+
+    ``theta = [beta, mu, ivl_gamma, ln_sigs2]`` in the order ``fron_tn2.ado:26-29`` reads them, which is also
+    the order Stata prints: ``x ... /mu /lnsigma2 /lgtgamma``.
+
+    WHY ``fron_tn2`` AND NOT ``fron_tn``. Stata ships a transformed and an untransformed implementation and
+    selects between them on an internal flag. They parameterise the location block differently -- ``zd`` against
+    ``mu`` -- and only one reproduces what Stata PRINTS. MEASURED at Stata's own estimates on the reference
+    fixture (500 rows), against ``e(ll) = -696.78823``:
+
+        fron_tn2, mu plain             -696.788233    matches
+        fron_tn with zd = mu           -696.932225    off by -.143995
+        fron_tn with zd = mu/sigmaS^2  -696.929710    off by -.141480
+        fron_tn with zd = mu/sigmaS    -696.930960    off by -.142730
+
+    so ``/mu`` is the truncated-normal MEAN ITSELF, not a scaled location.
+    """
+
+    n_exog = exog.shape[1]
+    beta = np.asarray(theta, dtype=float)[:n_exog]
+    mu = float(theta[n_exog])
+    ivl_gamma = float(theta[n_exog + 1])
+    ln_sigs2 = float(theta[n_exog + 2])
+
+    # fron_tn2.ado:32-34 -- the only clamp in this variant; fron_tn additionally floors zd, this one does not.
+    if abs(ln_sigs2) > _TNORMAL_LN_SIGS2_BOUND:
+        ln_sigs2 = math.copysign(_TNORMAL_LN_SIGS2_BOUND, ln_sigs2)
+
+    sign = 1.0 if not cost else -1.0
+    sigma_s = math.exp(0.5 * ln_sigs2)
+    sigs2 = sigma_s * sigma_s
+    gamma = math.exp(ivl_gamma) / (1.0 + math.exp(ivl_gamma))
+    sigma_u = math.sqrt(gamma * sigs2)
+    sigma_v = math.sqrt((1.0 - gamma) * sigs2)
+    lam = sigma_u / sigma_v
+
+    residual = np.asarray(y, dtype=float) - exog @ beta
+    z1 = mu / sigma_u
+    z2 = (mu / lam - sign * lam * residual) / sigma_s
+    z3 = (residual + sign * mu) / sigma_s
+
+    total = (
+        -0.5 * math.log(2.0 * math.pi)
+        - math.log(sigma_s)
+        - np.log(stats.norm.cdf(z1))
+        + np.log(stats.norm.cdf(z2))
+        - 0.5 * z3 * z3
+    )
+    return float(np.sum(total))
+
+
+
 def frontier_exponential_loglike(
     theta: np.ndarray,
     y: np.ndarray,
@@ -2283,14 +2346,14 @@ class Frontier:
             "hnormal": "halfnormal",
             "exponential": "exponential",
         }.get(str(self._distribution).strip().lower(), str(self._distribution).strip().lower())
-        if _distribution_key not in ("halfnormal", "exponential"):
+        if _distribution_key not in ("halfnormal", "exponential", "tnormal"):
             raise UnsupportedError(
                 f"frontier: distribution={self._distribution!r} is not implemented; "
-                "supported values are 'halfnormal' (Stata's 'hnormal') and 'exponential'. "
-                "Stata's third option, 'tnormal', is a different model: it adds a location "
-                "parameter for the inefficiency distribution."
+                "supported values are 'halfnormal' (Stata's 'hnormal'), 'exponential' "
+                "and 'tnormal'."
             )
         exponential = _distribution_key == "exponential"
+        tnormal = _distribution_key == "tnormal"
 
         # PWEIGHT: weighted maximum likelihood, with the VCE forced to robust -- Stata's convention
         # for sampling weights, and MEASURED here: `frontier y x, [pw=w] vce(robust)` returns the
@@ -2316,11 +2379,12 @@ class Frontier:
         has_constant = any(name == "Intercept" for name in self._param_names)
 
         def loglike(theta: np.ndarray) -> float:
-            base = (
-                frontier_exponential_loglike(theta, y, X, cost=cost)
-                if exponential
-                else frontier_loglike(theta, y, X, cost=cost)
-            )
+            if tnormal:
+                base = frontier_tnormal_loglike(theta, y, X, cost=cost)
+            elif exponential:
+                base = frontier_exponential_loglike(theta, y, X, cost=cost)
+            else:
+                base = frontier_loglike(theta, y, X, cost=cost)
             if _pweights is not None:
                 # sum_i w_i lnL_i, built from the row form so the weighting is explicit.
                 rows = frontier_loglike_obs(theta, y, X, cost=cost)
@@ -2350,13 +2414,42 @@ class Frontier:
             )
         else:
             # Split the OLS variance evenly between the two components.
-            start = np.concatenate([beta0, [math.log(variance0) - math.log(2.0)] * 2])
+            if tnormal:
+                # `fron_tn2.ado` parameterises the location block as `mu` itself and the scale as
+                # ln(sigma_s^2) with gamma = sigma_u^2/sigma_s^2. Start mu at zero (the half-normal
+                # case) and put the whole residual variance in sigma_s^2.
+                # ORDER IS [beta, mu, ivl_gamma, ln_sigs2] (`fron_tn2.ado:26-29`). Start mu at zero
+                # (the half-normal case), ivl_gamma far negative so gamma is near zero -- most of the
+                # variance is noise in a frontier fit -- and put the residual variance in
+                # ln(sigma_s^2). Starting ivl_gamma at 0 pins gamma at .5, which is far from the
+                # optimum and left all three auxiliary parameters unconverged.
+                start = np.concatenate(
+                    [beta0, [0.0, -3.0, math.log(variance0)]]
+                )
+            else:
+                # Split the OLS variance evenly between the two components.
+                start = np.concatenate([beta0, [math.log(variance0) - math.log(2.0)] * 2])
 
         def gradient_of_negative(theta: np.ndarray) -> np.ndarray:
             # Supplying the analytic gradient removes finite-difference noise from the step direction. On the
             # flat region where sigma_u is barely identified (lnsig2u near -3.8 with sigma_v near 1.1) that is
             # the difference between stopping at |grad| ~ 2e-5 and at ~1e-8: the surface itself is shallow, so
             # the step direction is all an optimiser has to work with.
+            if tnormal:
+                # No analytic gradient for this variant: central differences on the negative
+                # log-likelihood. The half-normal and exponential paths have analytic
+                # gradients transcribed from their ado files, so this is the one respect in
+                # which tnormal is slower rather than different.
+                _step = 1e-5
+                _values = np.asarray(theta, dtype=float)
+                _out = np.empty_like(_values)
+                for _position in range(_values.size):
+                    _up = _values.copy()
+                    _down = _values.copy()
+                    _up[_position] += _step
+                    _down[_position] -= _step
+                    _out[_position] = (negative(_up) - negative(_down)) / (2.0 * _step)
+                return _out
             if exponential:
                 return -frontier_exponential_gradient(theta, y, X, cost=cost)
             return -frontier_gradient(theta, y, X, cost=cost)
@@ -2549,9 +2642,15 @@ class Frontier:
 
             hessian = _numerical_hessian(weighted_negative, theta)
         else:
-            hessian = _numerical_hessian(
-                negative, theta, gradient=lambda point: -gradient_for(point, y, X, cost=cost)
-            )
+            if tnormal:
+                # The tnormal path has no analytic gradient (see `gradient_of_negative`), so the
+                # numerical Hessian must differentiate the objective itself rather than a
+                # gradient that returns four entries for a five-parameter model.
+                hessian = _numerical_hessian(negative, theta)
+            else:
+                hessian = _numerical_hessian(
+                    negative, theta, gradient=lambda point: -gradient_for(point, y, X, cost=cost)
+                )
         try:
             if _constraint_matrix is not None:
                 # A CONSTRAINED DIRECTION IS NOT ESTIMATED, so its variance is exactly zero and its
@@ -2702,7 +2801,11 @@ class Frontier:
 
         return StataResults(
             params=theta,
-            param_names=list(self._param_names) + ["/lnsig2v", "/lnsig2u"],
+            # `distribution(tnormal)` is parameterised DIFFERENTLY: `fron_tn2.ado` reports a location
+            # block (`/mu`), the total variance as `ln(sigma_s^2)`, and gamma as its inverse logit --
+            # not the half-normal pair `/lnsig2v` and `/lnsig2u`. Stata prints exactly these three.
+            param_names=list(self._param_names)
+            + (["/mu", "/lnsigma2", "/lgtgamma"] if tnormal else ["/lnsig2v", "/lnsig2u"]),
             cov=covariance,
             resid=residual,
             fittedvalues=X @ beta,
@@ -2730,6 +2833,8 @@ def _normalize_distribution(distribution: Any) -> str:
         return "halfnormal"
     if normalized == "exponential":
         return "exponential"
+    if normalized == "tnormal":
+        return "tnormal"
     raise UnsupportedError(
         f"frontier: distribution={distribution!r} is not implemented; supported values "
         "are 'halfnormal' (Stata's 'hnormal') and 'exponential'. Stata's third option, "

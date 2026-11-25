@@ -114,24 +114,13 @@ def test_the_alias_is_normalised(spelling: str) -> None:
     assert np.all(np.isfinite(np.asarray(result.params, dtype=float)))
 
 
-def test_tnormal_is_refused_as_a_different_model() -> None:
-    """Six coefficients against five: the truncated normal estimates a location parameter for the inefficiency
-    term, so it is a different likelihood rather than a flag."""
+def test_tnormal_is_now_accepted() -> None:
+    """THIS USED TO ASSERT A REFUSAL. `distribution(tnormal)` is implemented -- the likelihood is
+    transcribed from `fron_tn2.ado:46-52` and reproduces Stata's e(ll) exactly at Stata's own estimates;
+    see test_frontier_tnormal.py for the measurements and for why the auxiliary block is not identified."""
 
-    with pytest.raises(UnsupportedError, match="tnormal") as caught:
-        ws.Frontier.from_formula("y ~ x1 + x2", _frame(), distribution="tnormal")
-    message = str(caught.value)
-    assert "location parameter" in message or "different model" in message
-
-
-def test_the_refusal_does_not_claim_the_option_is_unknown() -> None:
-    """The message must distinguish "Stata has this and we do not" from "that is not an option"."""
-
-    with pytest.raises(UnsupportedError) as caught:
-        ws.Frontier.from_formula("y ~ x1 + x2", _frame(), distribution="tnormal")
-    message = str(caught.value)
-    assert "hnormal" in message  # names the spelling a caller may have meant
-
+    model = ws.Frontier.from_formula("y ~ x1 + x2", _frame(), distribution="tnormal")
+    assert model is not None
 
 def test_the_recorded_tnormal_target_has_one_more_coefficient() -> None:
     """Keeps the target on file for a future attempt, and states WHY it is a separate model."""

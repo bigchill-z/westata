@@ -4559,7 +4559,16 @@ class EndogenousTreatmentRegress:
                 constraints,
                 [f"y:{name}" for name in self._outcome_names]
                 + [f"treat:{name}" for name in self._treatment_names]
-                + ["/athrho", "/lnsigma"],
+                # THE AUXILIARY NAMES MUST MATCH THE MODEL BEING FITTED. Under `poutcomes` there are
+                # FOUR (athrho0/lnsigma0/athrho1/lnsigma1), not two -- hard-coding the single-arm pair
+                # is why a constraint naming `/athrho0` failed to resolve even though the unconstrained
+                # fit had nine parameters. `build_constraint` resolves against THIS list, so its length
+                # has to equal `start.size` or the shape check below fires.
+                + (
+                    ["/athrho0", "/lnsigma0", "/athrho1", "/lnsigma1"]
+                    if poutcomes
+                    else ["/athrho", "/lnsigma"]
+                ),
             )
             if _constraint_matrix.shape[1] != int(start.size):
                 raise ConsistencyError(
@@ -5290,39 +5299,41 @@ def _etregress_independence(model, cov_type, cov_kwds, maxiter, strict):
         return {}
     object.__setattr__(model, "_etregress_independence_busy", True)
 
-    # `poutcomes` NEEDS A TWO-DEGREE-OF-FREEDOM VERSION (rho0 = rho1 = 0) AND THIS HELPER DOES NOT BUILD IT.
-    # MEASURED on StataNow 19.5: the two-arm model reports e(chi2_c) 1.8390566 on df 2, whereas the
-    # single-arm formation hard-codes `/athrho = 0` with df 1. Attempting the two-arm refit here failed --
-    # the constrained re-fit came back with the SEVEN-parameter single-arm schema while the restriction
-    # named `/athrho0`, a KeyError rather than a number.
+    # THE NUMBER OF RESTRICTIONS COMES FROM THE MODEL, not from a constant: every parameter named
+    # `athrho*` is pinned to zero and the degrees of freedom are how many there were -- one for the
+    # single-arm model, two under `poutcomes`, where Stata reports `rho0 = rho1 = 0` on chi2(2).
     #
-    # So the test is WITHHELD under `poutcomes` instead of reporting the single-arm statistic against a
-    # two-arm model. 0.0858 on df 1 is what the wrong code produced; Stata's answer is 1.8391 on df 2, and
-    # presenting the former under this model's name would be a quietly wrong number -- the failure mode
-    # this project has recorded more than once.
-    if getattr(model, "_poutcomes", False):
-        return {}
+    # MEASURED on StataNow 19.5: single-arm e(chi2_c) .08577986 on df 1; `poutcomes` 1.8390566 on df 2.
+    # Hard-coding `/athrho = 0` with df 1 reported the single-arm statistic against a two-arm model --
+    # a quietly wrong number rather than a crash, which is why this now derives both from the names.
     try:
+        unrestricted = model.fit(
+            cov_type=cov_type, cov_kwds=cov_kwds, method="ml", maxiter=maxiter,
+            strict=strict, poutcomes=getattr(model, "_poutcomes", False),
+        )
+        names = [str(item) for item in unrestricted.param_names]
+        restrictions = [name for name in names if name.startswith("/athrho")]
+        if not restrictions:
+            return {}
         constrained = model.fit(
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             method="ml",
             maxiter=maxiter,
             strict=strict,
-            constraints=["/athrho = 0"],
-        )
-        unrestricted = model.fit(
-            cov_type=cov_type, cov_kwds=cov_kwds, method="ml", maxiter=maxiter, strict=strict
+            poutcomes=getattr(model, "_poutcomes", False),
+            constraints=[name + " = 0" for name in restrictions],
         )
     finally:
         object.__setattr__(model, "_etregress_independence_busy", False)
     ll_full = float((getattr(unrestricted, "e", {}) or {}).get("ll", float("nan")))
     ll_null = float((getattr(constrained, "e", {}) or {}).get("ll", float("nan")))
     statistic = 2.0 * (ll_full - ll_null)
+    degrees = float(len(restrictions))
     return {
         "chi2_c": statistic,
-        "df_c": 1.0,
-        "p_c": float(_stats.chi2.sf(statistic, 1.0)),
+        "df_c": degrees,
+        "p_c": float(_stats.chi2.sf(statistic, degrees)),
     }
 
 

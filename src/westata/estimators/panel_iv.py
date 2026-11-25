@@ -870,6 +870,7 @@ class PanelIVRegress:
         maxiter: int = 100,
         strict: bool = False,
         first: bool = False,
+        small: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -888,6 +889,18 @@ class PanelIVRegress:
         configure.
         """
 
+        # `small` IS ACCEPTED BECAUSE STATS ACCEPTS IT, AND IT CHANGES NOTHING HERE. MEASURED on
+        # StataNow 19.5 (30 x 8 panel):
+        #
+        #     xtivreg y w (x = z), re                 b .5578955  se .1011660   t 5.51
+        #     xtivreg y w (x = z), re small           b .5578955  se .1011660   t 5.51
+        #     xtivreg y w (x = z), fe small           same as fe
+        #     xtivreg y w (x = z), fe small vce(robust)  same as fe vce(robust)
+        #
+        # so it is a no-op in every specification -- the panel VCE already carries its small-sample
+        # adjustment. Refusing it would reject a command Stata runs; ignoring it silently would hide
+        # that the argument is unread.
+        _ = small
         canonical = _xtivreg_cov_type(cov_type)
         del ssc, maxiter, strict
 

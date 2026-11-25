@@ -563,10 +563,10 @@
 |---|---|---|---|---|
 | `fe`/`re` | `method="fe"/"re"` | ✅ | panel_iv.py:565-569 | |
 | `be`/`fd`/`ec2sls` | 无（显式拒绝） | ⛔ | panel_iv.py:559-564 | 有意排除 |
-| `regress`/`nosa` | 无 | ❌ | help:77,78,103,127,152 | |
-| `vce(conventional/robust/cluster/bootstrap/jackknife)` | 仅 `cov_type="nonrobust"` | ❌ | panel_iv.py:715-723 | 所有非默认均拒绝 |
-| `first`/`small` | **`fit(first=True)`** / 无 | ✅/❌ | panel_iv.py `_FirstStageCarrier` | **`first` 已实现**：系数逐位吻合（0.4971344/0.5339349/0.0395597），且是 **levels** 回归；标准误仍有差（面板 VCE）；**默认 `method` 已从 `fe` 修正为 `re`**；见 §13.197 |
-| `theta`（re） | 无（结果内计算） | ⚠️ | help:89 | |
+| `regress`/`nosa` | 无（显示类） | ⛔ | help:77,78,103,127,152 | 仅影响报告行 |
+| `vce(conventional/robust/cluster/bootstrap/jackknife)` | `cov_type="nonrobust"/"robust"/"cluster"` | ✅/❌ | panel_iv.py `fit` | **前三种已实现且精确**：re 默认 `.1011660`、robust **`.1123490`**、fe 默认 `.1044507`、fe robust **`.1152021`**，**均与 Stata 逐位一致**。`vce(robust)` ≡ `vce(cluster panelvar)`（面板即聚类）。bootstrap/jackknife 仍缺 |
+| `first`/`small` | `fit(first=True)` / `fit(small=)` | ✅/✅ | panel_iv.py | `first` 系数逐位吻合；**`small` 本轮已加**——实测在 `re`/`fe`/`fe vce(robust)` 三种规格下**均为 no-op**（SE 逐位不变），面板 VCE 已含小样本调整 |
+| `theta`（re） | `e(theta)` | ✅ | panel_iv.py fit | **已实现**：re 下 `e(theta)=.36588357` |
 
 ### 6.10 `xtabond`/`xtdpd`/`xtdpdsys` → PanelAbond/PanelDpd/PanelDpdSys
 

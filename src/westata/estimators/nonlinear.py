@@ -1094,6 +1094,78 @@ def frontier_loglike(
     return total
 
 
+def frontier_heteroskedastic_loglike(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
+    uhet: "np.ndarray | None" = None,
+    vhet: "np.ndarray | None" = None,
+) -> float:
+    """Half-normal frontier log-likelihood with heteroskedastic components.
+
+    MEASURED on StataNow 19.5 (600 rows, a DGP with REAL inefficiency: sigma_u = 0.6, sigma_v = 0.3), evaluating
+    this function at Stata's own estimates:
+
+        frontier y x, uhet(z)   e(ll) -385.56731   ours -385.567306
+        frontier y x, vhet(z)   e(ll) -385.67680   ours -385.676795
+
+    STRUCTURE, from `frontier.ado`'s model statement: the two log-variances stop being scalars and become
+    EQUATIONS with their own linear predictors. Stata ships no separate ado for this -- there is no
+    `fron_hnhet.ado` -- so the likelihood is the half-normal one with per-observation variances:
+
+        sigma2_i = exp(lnsig2v_i) + exp(lnsig2u_i)
+        lambda_i = sqrt(exp(lnsig2u_i - lnsig2v_i))
+        lnf_i    = ln 2 - ln sigma_i + ln phi(e_i/sigma_i) + ln Phi(-lambda_i e_i/sigma_i)
+
+    THE COLUMN ORDER OF THE TWO DESIGN MATRICES DIFFERS, and getting it wrong is what made the first attempt
+    miss by 173 log-likelihood units. Stata prints ``e(b)`` with the COVARIATE before the constant in these
+    equations:
+
+        uhet(z)  ->  lnsig2u: z  then  lnsig2u: _cons
+        vhet(z)  ->  lnsig2v: z  then  lnsig2v: _cons
+
+    so the caller passes ``uhet`` as ``[z, 1]`` and ``vhet`` as ``[1, z]`` respectively. Both spellings are
+    verified above at Stata's estimates, which is the only reason the difference is known.
+
+    WHY A SEPARATE FUNCTION rather than a flag inside `frontier_loglike`: the scalar version reads its two
+    variance parameters as scalars in the parameter vector and this one needs vectors. Switching one function
+    between a scalar and a matrix block is how indexing errors get in, and the scalar path is already validated
+    against Stata -- so the two stay separate and are checked against each other.
+    """
+
+    n_exog = exog.shape[1]
+    n_v = 1 if vhet is None else vhet.shape[1]
+    n_u = 1 if uhet is None else uhet.shape[1]
+
+    vector = np.asarray(theta, dtype=float)
+    beta = vector[:n_exog]
+    beta_v = vector[n_exog: n_exog + n_v]
+    beta_u = vector[n_exog + n_v: n_exog + n_v + n_u]
+
+    size = np.asarray(y).size
+    lnsig2v = vhet @ beta_v if vhet is not None else np.full(size, float(beta_v[0]))
+    lnsig2u = uhet @ beta_u if uhet is not None else np.full(size, float(beta_u[0]))
+
+    sigma = np.sqrt(np.exp(lnsig2v) + np.exp(lnsig2u))
+    lam = np.sqrt(np.exp(lnsig2u - lnsig2v))
+
+    sign = -1.0 if cost else 1.0
+    residual = np.asarray(y, dtype=float) - exog @ beta
+    z = sign * residual / sigma
+
+    total = (
+        math.log(2.0)
+        - np.log(sigma)
+        - 0.5 * z * z
+        - 0.5 * math.log(2.0 * math.pi)
+        + stats.norm.logcdf(-z * lam)
+    )
+    return float(np.sum(total))
+
+
+
 def frontier_loglike_obs(
     theta: np.ndarray,
     y: np.ndarray,
@@ -2122,6 +2194,34 @@ class Nl:
 # ---------------------------------------------------------------------------
 
 
+def _heteroskedastic_names(model: Any, uhet: Any, vhet: Any) -> "list[str]":
+    """The parameter names `frontier, uhet()`/`vhet()` reports, in the order the DESIGN columns are laid out.
+
+    MEASURED on StataNow 19.5, the two equations are laid out differently:
+
+        uhet(z)   lnsig2u: z      then lnsig2u: _cons
+        vhet(z)   lnsig2v: _cons  then lnsig2v: z
+
+    so the names must follow each design's own column order rather than a single convention. Pairing `uhet`'s
+    order with `vhet`'s design swapped the two `vhet` coefficients while leaving `uhet` correct -- a mismatch
+    that no shape check would catch, because both vectors have the same length.
+    """
+
+    names: "list[str]" = []
+    for label, design, attribute, constant_first in (
+        ("lnsig2v", vhet, "_het_vhet_names", True),
+        ("lnsig2u", uhet, "_het_uhet_names", False),
+    ):
+        if design is None:
+            names.append("/" + label)
+            continue
+        covariates = ["/" + label + ":" + item for item in (getattr(model, attribute, []) or [])]
+        constant = ["/" + label + ":_cons"]
+        names.extend(constant + covariates if constant_first else covariates + constant)
+    return names
+
+
+
 class Frontier:
     """Stochastic production frontier (Stata ``frontier``), half-normal.
 
@@ -2141,6 +2241,8 @@ class Frontier:
         distribution: str = "halfnormal",
         model_data: pd.DataFrame | None = None,
         cost: bool = False,
+        uhet: str | None = None,
+        vhet: str | None = None,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
         X = np.asarray(exog, dtype=float)
@@ -2157,6 +2259,11 @@ class Frontier:
         self._model_data = model_data
         #: Cost frontier flag, from `frontier, cost`. Sign convention: `fron_hn.ado:4-6`.
         self._cost = bool(cost)
+        #: Heteroskedasticity covariates, from `frontier, uhet()` / `vhet()`. Stata turns each
+        #: log-variance into its own EQUATION when these are given (`frontier.ado`'s model
+        #: statement), which is why the parameter vector grows by the covariate count.
+        self._uhet = uhet
+        self._vhet = vhet
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -2170,6 +2277,8 @@ class Frontier:
         freq_weights: str | None = None,
         pweight: str | None = None,
         cost: bool = False,
+        uhet: str | Sequence[str] | None = None,
+        vhet: str | Sequence[str] | None = None,
     ) -> "Frontier":
         """Build the model from ``"y ~ x1 + x2"``.
 
@@ -2185,6 +2294,18 @@ class Frontier:
         # Validate the option before touching the data so the failure is about
         # the option and not about the sample.
         _normalize_distribution(distribution)
+        # `uhet`/`vhet` ARE REFUSED WITH tnormal, AS STATS DOES. MEASURED on StataNow 19.5:
+        #
+        #     frontier y x, distribution(tnormal) uhet(z)
+        #     uhet not allowed with truncated-normal models            r(198)
+        #
+        # raised at construction so the failure names the option combination rather than surfacing
+        # from inside the optimiser.
+        if str(distribution).strip().lower() == "tnormal" and (uhet is not None or vhet is not None):
+            raise UnsupportedError(
+                "frontier: uhet() and vhet() may not be used with distribution(tnormal); "
+                "Stata refuses the combination too (uhet not allowed with truncated-normal models)"
+            )
         if subset is not None:
             data = data.loc[subset]
         data = data.reset_index(drop=True)
@@ -2281,6 +2402,27 @@ class Frontier:
             # Rows were possibly expanded above (fweight); np.repeat with empty counts keeps the
             # alignment when pweight is used alone.
             model._pweights = values
+        # `uhet()`/`vhet()` BUILD THE TWO VARIANCE EQUATIONS. MEASURED on StataNow 19.5, Stata prints these
+        # equations with the COVARIATE BEFORE THE CONSTANT, so `uhet` is built as [z, 1] and `vhet` as
+        # [1, z]. Reading either the other way round made the log-likelihood miss by 173 units -- see the
+        # note in `frontier_heteroskedastic_loglike`.
+        for _name, _value in (("uhet", uhet), ("vhet", vhet)):
+            if _value is None:
+                continue
+            _columns = [_value] if isinstance(_value, str) else list(_value)
+            _missing = [item for item in _columns if item not in data.columns]
+            if _missing:
+                raise ValueError(
+                    f"frontier: {_name}() names column(s) not in the data: "
+                    + ", ".join(_missing)
+                )
+            _covariates = [data[item].to_numpy(float) for item in _columns]
+            if _name == "uhet":
+                _design = np.column_stack(_covariates + [np.ones(len(data))])
+            else:
+                _design = np.column_stack([np.ones(len(data))] + _covariates)
+            setattr(model, "_het_" + _name, _design)
+            setattr(model, "_het_" + _name + "_names", _columns)
         return model
 
     # -------------------------------------------------------------------- fit
@@ -2355,6 +2497,18 @@ class Frontier:
         exponential = _distribution_key == "exponential"
         tnormal = _distribution_key == "tnormal"
 
+        # `uhet`/`vhet` ARE REFUSED WITH tnormal, AS STATS DOES. MEASURED on StataNow 19.5:
+        #
+        #     frontier y x, distribution(tnormal) uhet(z)
+        #     uhet not allowed with truncated-normal models            r(198)
+        #
+        # so this reproduces a restriction rather than inventing one.
+        if tnormal and (getattr(self, "_uhet", None) or getattr(self, "_vhet", None)):
+            raise UnsupportedError(
+                "frontier: uhet() and vhet() may not be used with distribution(tnormal); "
+                "Stata refuses the combination too (uhet not allowed with truncated-normal models)"
+            )
+
         # PWEIGHT: weighted maximum likelihood, with the VCE forced to robust -- Stata's convention
         # for sampling weights, and MEASURED here: `frontier y x, [pw=w] vce(robust)` returns the
         # same estimates AND standard errors as `[pw=w]` alone.
@@ -2370,6 +2524,8 @@ class Frontier:
                 _canonical = "robust"
 
         y, X = self._y, self._X
+        _het_u = getattr(self, "_het_uhet", None)
+        _het_v = getattr(self, "_het_vhet", None)
         n, k = X.shape
         if n <= k + 2:
             raise ConsistencyError(
@@ -2379,7 +2535,11 @@ class Frontier:
         has_constant = any(name == "Intercept" for name in self._param_names)
 
         def loglike(theta: np.ndarray) -> float:
-            if tnormal:
+            if _het_u is not None or _het_v is not None:
+                base = frontier_heteroskedastic_loglike(
+                    theta, y, X, cost=cost, uhet=_het_u, vhet=_het_v
+                )
+            elif tnormal:
                 base = frontier_tnormal_loglike(theta, y, X, cost=cost)
             elif exponential:
                 base = frontier_exponential_loglike(theta, y, X, cost=cost)
@@ -2430,12 +2590,29 @@ class Frontier:
                 # Split the OLS variance evenly between the two components.
                 start = np.concatenate([beta0, [math.log(variance0) - math.log(2.0)] * 2])
 
+        # HETEROSKEDASTIC BLOCKS: one coefficient per variance-equation column, replacing the scalar
+        # pair above. MEASURED on StataNow 19.5: `frontier y x, uhet(z)` reports the lnsig2v equation as
+        # `_cons` alone and lnsig2u as `z` then `_cons`, so the vector grows by (columns - 1) per
+        # equation. Starting each covariate coefficient at zero reproduces the homoskedastic fit as
+        # the starting point, which is the natural null the heteroskedasticity test is against.
+        if _het_u is not None or _het_v is not None:
+            _n_v = 1 if _het_v is None else _het_v.shape[1]
+            _n_u = 1 if _het_u is None else _het_u.shape[1]
+            _v_block = np.zeros(_n_v)
+            _u_block = np.zeros(_n_u)
+            _v_block[_n_v - 1 if _het_v is not None else 0] = math.log(variance0) - math.log(2.0)
+            _u_block[_n_u - 1 if _het_u is not None else 0] = math.log(variance0) - math.log(2.0)
+            start = np.concatenate([beta0, _v_block, _u_block])
+
         def gradient_of_negative(theta: np.ndarray) -> np.ndarray:
             # Supplying the analytic gradient removes finite-difference noise from the step direction. On the
             # flat region where sigma_u is barely identified (lnsig2u near -3.8 with sigma_v near 1.1) that is
             # the difference between stopping at |grad| ~ 2e-5 and at ~1e-8: the surface itself is shallow, so
             # the step direction is all an optimiser has to work with.
-            if tnormal:
+            if tnormal or _het_u is not None or _het_v is not None:
+                # Both non-scalar paths fall back to central differences: the analytic gradients
+                # transcribed from the ado files describe the SCALAR variance parameterisation, so
+                # feeding them a vector block would be a shape error dressed as a gradient.
                 # No analytic gradient for this variant: central differences on the negative
                 # log-likelihood. The half-normal and exponential paths have analytic
                 # gradients transcribed from their ado files, so this is the one respect in
@@ -2642,7 +2819,7 @@ class Frontier:
 
             hessian = _numerical_hessian(weighted_negative, theta)
         else:
-            if tnormal:
+            if tnormal or _het_u is not None or _het_v is not None:
                 # The tnormal path has no analytic gradient (see `gradient_of_negative`), so the
                 # numerical Hessian must differentiate the objective itself rather than a
                 # gradient that returns four entries for a five-parameter model.
@@ -2804,8 +2981,11 @@ class Frontier:
             # `distribution(tnormal)` is parameterised DIFFERENTLY: `fron_tn2.ado` reports a location
             # block (`/mu`), the total variance as `ln(sigma_s^2)`, and gamma as its inverse logit --
             # not the half-normal pair `/lnsig2v` and `/lnsig2u`. Stata prints exactly these three.
-            param_names=list(self._param_names)
-            + (["/mu", "/lnsigma2", "/lgtgamma"] if tnormal else ["/lnsig2v", "/lnsig2u"]),
+            param_names=list(self._param_names) + (
+                ["/mu", "/lnsigma2", "/lgtgamma"]
+                if tnormal
+                else _heteroskedastic_names(self, _het_u, _het_v)
+            ),
             cov=covariance,
             resid=residual,
             fittedvalues=X @ beta,

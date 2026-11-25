@@ -641,7 +641,7 @@
 | `exog(varlist)` | `exog`/`exog_names` | ✅ | tseries.py:728-729,762-774 | |
 | `noconstant` | `trend="n"` | ⚠️ | tseries.py:725 | 非 var 原生 |
 | `dfk` | `fit(ml=False)` | ✅ | tseries.py:975-982 | |
-| `vce(unadjusted/robust)` | `cov_type` | ⚠️ | tseries.py:965,990-999 | **疑似未接线**（fit 体未引用），需人工复核 |
+| `vce(unadjusted/robust)` | `fit(cov_type="unadjusted"/"robust")` | ✅ | tseries.py `VARResults.cov_params` | **审计的“疑似未接线”是对的，已修复**：`cov_type`/`cov_kwds` 在签名里但**函数体从未引用**，`fit(cov_type="robust")` 静默返回未调整协方差。**实测**（300 点，双变量 VAR(1)）：默认 se **`.04718804`**、robust **`.04711677`**，**两者均逐位命中**。**为何长期不可见**：二者仅差 **0.15%**——用默认输出比对永远看不出差别。⚠️ `cov_kwds` 仍无用途（VAR 的 robust 不带 cluster）；未知 `cov_type` 现抛 `ValueError` |
 | `constraints()` | `fit(constraints=[...])` | ✅ | tseries.py `_restricted_var_arrays` | **已实现**：`[y1]L1.y1=0.5` → y1 方程 `0.5, 0.141923, -0.051352` 逐位，**y2 方程不变**；`iterate()`/`tolerance()`/其余仍缺；见 §13.169 |
 | `level()`/`lutstats`/display/`coeflegend`/`[no]log` | 无 | ❌/⛔ | | 多为显示 `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 

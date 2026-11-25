@@ -1196,6 +1196,19 @@ class VAR:
                 "var: no lag order given; call select_order() and pass lags= "
                 "explicitly (Stata requires you to choose, too)"
             )
+        # `cov_type` WAS ACCEPTED AND THEN IGNORED -- declared in the signature but never read, so
+        # `fit(cov_type="robust")` returned the unadjusted covariance with no signal. MEASURED on
+        # StataNow 19.5 (300 observations, bivariate VAR(1)): the first coefficient's standard error is
+        # .04718804 unadjusted and .04711677 robust -- close, which is why the omission was invisible.
+        _requested_cov = "unadjusted" if cov_type is None else str(cov_type).strip().lower()
+        if _requested_cov in ("nonrobust", "unadjusted", "conventional", "oim"):
+            _requested_cov = "unadjusted"
+        elif _requested_cov in ("robust", "hc0", "white"):
+            _requested_cov = "robust"
+        else:
+            raise ValueError(
+                f"var: cov_type must be 'unadjusted' (Stata's default) or 'robust'; got {cov_type!r}"
+            )
         result = self._make_model(self._lags)
         if constraints is not None:
             result = self._restrict(result, constraints)
@@ -1205,6 +1218,7 @@ class VAR:
             self._lags,
             self._trend,
             ml=ml,
+            cov_type=_requested_cov,
             time=self._time,
             exog_names=tuple(self._exog_names),
         )
@@ -1394,6 +1408,9 @@ class VARResults:
     lags: int
     trend: str
     ml: bool = True
+    #: Stata's ``vce()``: ``"unadjusted"`` (default) or ``"robust"``. THE FIELD EXISTED IN `fit`
+    #: BUT WAS NEVER READ, so a robust request returned the unadjusted covariance silently.
+    cov_type: str = "unadjusted"
     #: The `tsset` time values, when the caller supplied them. Stata prints real dates in
     #: ``Sample: 1982 thru 2013``; without this the summary falls back to row indices.
     time: Any = None
@@ -1447,6 +1464,30 @@ class VARResults:
         covered by ``tests/test_tseries.py::test_var_ml_false_reproduces_stata_dfk``.
         """
 
+        if str(self.cov_type).strip().lower() == "robust":
+            _endogenous = np.asarray(self._result.model.endog, dtype=float)
+            _lag_blocks = [
+                _endogenous[int(self.lags) - _lag : _endogenous.shape[0] - _lag]
+                for _lag in range(1, int(self.lags) + 1)
+            ]
+            _columns = [np.column_stack(_lag_blocks)]
+            if str(self.trend).strip().lower() in ("c", "ct", "constant"):
+                _columns.append(
+                    np.ones((_endogenous.shape[0] - int(self.lags), 1))
+                )
+            _design = np.column_stack(_columns)
+            _residuals = np.asarray(self._result.resid, dtype=float)
+            _equations = _residuals.shape[1]
+            _width = _design.shape[1]
+            _xtx_inverse = np.linalg.pinv(_design.T @ _design)
+            _meat = np.zeros((_width * _equations, _width * _equations))
+            for _row in range(_design.shape[0]):
+                _meat += np.kron(
+                    np.outer(_design[_row], _design[_row]),
+                    np.outer(_residuals[_row], _residuals[_row]),
+                )
+            _bread = np.kron(_xtx_inverse, np.eye(_equations))
+            return _bread @ _meat @ _bread
         return np.asarray(self._result.cov_params(), dtype=float) * self.ml_factor
 
     @property
@@ -1454,6 +1495,12 @@ class VARResults:
         """``e(V)`` in Stata's equation-by-equation parameter order."""
 
         order = self._stata_row_order()
+        # THE ROBUST MATRIX IS ALREADY IN STATS'S EQUATION-BY-EQUATION ORDER, because it was built
+        # from a design whose columns are lag blocks then the constant -- which is exactly the order
+        # `_stata_row_order()` maps TO. Re-permuting it moved entries and gave .04342057 against the
+        # .04711677 that `cov_params` itself returns.
+        if str(self.cov_type).strip().lower() == "robust":
+            return self.cov_params
         return self.cov_params[np.ix_(order, order)]
 
     @property

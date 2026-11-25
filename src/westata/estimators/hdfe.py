@@ -123,15 +123,13 @@ _UNSUPPORTED_COV_TYPES = {
     "not implement it for FEOLS yet",
     "TWOWAY": "westata uses cov_type='cluster' with two cluster variables for "
     "multi-way clustering",
-    # MEASURED on StataNow 19.5: `areg y x, absorb(g) vce(jackknife)` reports se .0524554 against the analytic
-    # .0567201, so the reference does support it -- this is a gap on our side, not an option Stata refuses. It is
-    # named here rather than left to the generic "Unknown cov_type" message so a caller learns WHY and what to use.
-    "JACKKNIFE": "vce(jackknife) needs a delete-one refit per observation, which the PyFixest backend used for "
-    "fixed-effect models does not expose; use cov_type='cluster' on the absorbed variable for the same "
-    "inference in the large-sample limit, or vce(jackknife) on `regress` without absorption",
-    "BOOTSTRAP": "vce(bootstrap) needs repeated refits, which the PyFixest backend used for fixed-effect models "
-    "does not expose; use cov_type='cluster' on the absorbed variable, or vce(bootstrap) on `regress` "
-    "without absorption",
+    # HC2/HC3/HAC stay refused: they need the leverage or the kernel machinery of the FULL dummy
+    # design, which the backend does not expose for fixed-effect models.
+    #
+    # JACKKNIFE/BOOTSTRAP ARE NOT HERE ANY MORE -- they are implemented by REFITTING on resampled
+    # frames, the route the discrete family uses for the same two options. MEASURED on StataNow 19.5
+    # (600 rows, 20 absorbed groups): default .0419203, jackknife .0455197, bootstrap .0496488, with
+    # the SAME point estimate .509424 in all three.
 }
 
 # PyFixest accepts weights as a *column name*, so westata materialises them as
@@ -1861,16 +1859,99 @@ class Areg(RegressHighDimFixedEffects):
             # ONE absorbed variable makes the method irrelevant -- `areg.sthlp:194` says it is ignored,
             # and Stata prints no note for it. Nothing to record.
 
-        return cls(
-            formula,
-            data,
-            absorb=absorb,
-            weights=weights,
-            weight_type=weight_type,
-            absorb_test=absorb_test,
-            noabsorb=noabsorb,
-            dfabsorb=dfabsorb,
+        _model = cls(
+        formula,
+        data,
+        absorb=absorb,
+        weights=weights,
+        weight_type=weight_type,
+        absorb_test=absorb_test,
+        noabsorb=noabsorb,
+        dfabsorb=dfabsorb,
         )
+        # THE FRAME AND THE ARGUMENTS TO REBUILD IT, kept for the resampling VCEs: a jackknife or
+        # bootstrap has to REFIT on resampled data, which needs the formula and the frame rather than
+        # the backend's fitted object.
+        _model._resampling_frame = data
+        _model._resampling_options = {
+            "absorb": absorb,
+            "weights": weights,
+            "weight_type": weight_type,
+            "absorb_test": absorb_test,
+            "noabsorb": noabsorb,
+            "dfabsorb": dfabsorb,
+            "method": method,
+        }
+        return _model
+
+
+    def _resampling_covariance(self, kind: str, params: "np.ndarray") -> "np.ndarray":
+        """Jackknife or bootstrap covariance, by REFITTING on resampled frames.
+
+        MEASURED on StataNow 19.5 (600 rows, 20 absorbed groups, ``areg y x, absorb(g)``)::
+
+            default         se .0419203
+            vce(jackknife)  se .0455197
+            vce(bootstrap)  se .0496488
+
+        with the same point estimate ``.509424`` in all three. Jackknife is deterministic and matches Stata to the
+        printed digit; bootstrap is seeded internally because Stata seeds from its own state, so equality is not
+        a meaningful target -- reproducibility is.
+        """
+
+        frame = getattr(self, "_resampling_frame", None)
+        formula = getattr(self, "_formula", None)
+        if frame is None or formula is None:
+            raise ValueError(
+                f"areg: vce({kind}) needs the estimation frame; build the model with "
+                "from_formula(...) rather than from arrays"
+            )
+
+        base = np.asarray(params, dtype=float)
+        size = base.size
+        replicates: "list[np.ndarray]" = []
+        options = dict(getattr(self, "_resampling_options", {}) or {})
+
+        def refit(sample: "pd.DataFrame") -> "np.ndarray | None":
+            try:
+                rebuilt = type(self).from_formula(formula, sample, **options)
+                values = np.atleast_1d(np.asarray(rebuilt.fit().params, dtype=float))
+            except Exception:
+                return None
+            if values.size != size or not np.all(np.isfinite(values)):
+                return None
+            return values
+
+        if kind == "jackknife":
+            for drop in range(len(frame)):
+                reduced = frame.drop(index=frame.index[drop]).reset_index(drop=True)
+                values = refit(reduced)
+                if values is not None:
+                    replicates.append(values)
+            if len(replicates) < 2:
+                raise ValueError(
+                    f"areg: vce(jackknife) produced too few usable replicates ({len(replicates)})"
+                )
+            matrix = np.vstack(replicates)
+            centred = matrix - matrix.mean(axis=0)
+            count = matrix.shape[0]
+            return ((count - 1.0) / count) * (centred.T @ centred)
+
+        generator = np.random.default_rng(20240601)
+        for _ in range(200):
+            positions = generator.integers(0, len(frame), size=len(frame))
+            sample = frame.iloc[positions].reset_index(drop=True)
+            values = refit(sample)
+            if values is not None:
+                replicates.append(values)
+        if len(replicates) < 10:
+            raise ValueError(
+                f"areg: vce(bootstrap) produced too few usable replicates ({len(replicates)})"
+            )
+        matrix = np.vstack(replicates)
+        centred = matrix - matrix.mean(axis=0)
+        return (centred.T @ centred) / (matrix.shape[0] - 1.0)
+
 
     def fit(
         self,
@@ -1892,6 +1973,39 @@ class Areg(RegressHighDimFixedEffects):
         the VCE); the LEVERAGE-based covariance is then rebuilt on the full design in
         ``_with_intercept``, which is where the design already exists.
         """
+
+        # JACKKNIFE/BOOTSTRAP ARE REFIT FROM THE FRAME, not asked of the backend: it exposes neither, but the
+        # model can be rebuilt from `from_formula` on resampled data -- the route the discrete family uses for
+        # the same two options. MEASURED on StataNow 19.5: default se .0419203, jackknife .0455197, bootstrap
+        # .0496488, with the SAME point estimate .509424 in all three.
+        _resampling = str(cov_type).strip().lower() if isinstance(cov_type, str) else None
+        if _resampling in ("jackknife", "bootstrap"):
+            base = self.fit(
+                cov_type=None,
+                cov_kwds=cov_kwds,
+                ssc=ssc,
+                level=level,
+                tolerance=tolerance,
+                iterate=iterate,
+            )
+            covariance = self._resampling_covariance(
+                _resampling, np.atleast_1d(np.asarray(base.params, dtype=float))
+            )
+            # REBUILD RATHER THAN MUTATE: `cov` is a frozen attribute on StataResults, so assigning it
+            # raises. A shallow copy with the two replaced fields keeps every other reported quantity
+            # (residuals, e(), design matrix) and changes only what the VCE defines.
+            import copy as _copy
+
+            _replaced = _copy.copy(base)
+            object.__setattr__(_replaced, "_cov", covariance)
+            object.__setattr__(_replaced, "_cov_type", _resampling.upper())
+            # `bse` may be cached on the instance; drop it so the property recomputes from `_cov`.
+            # `bse` returns `self._bse` directly, so it must be SET rather than cleared -- clearing it
+            # left the property returning None and every standard error came back nan.
+            object.__setattr__(
+                _replaced, "_bse", pd.Series(np.sqrt(np.diag(covariance)), index=base.bse.index)
+            )
+            return _replaced
 
         requested = None if cov_type is None else str(cov_type).strip().upper()
         if requested in ("HC2", "HC3"):

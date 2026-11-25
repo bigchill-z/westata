@@ -2009,6 +2009,12 @@ class StataResults:
             also a no-op under ``style="statsmodels"``, which is not Stata's layout.
         """
 
+        # A `fit(eform=True)` FLAG REACHES THE TABLE HERE. Stata's `or` is a reporting option, so the
+        # estimator records the request on the result and this renderer applies it; without this the
+        # flag was stored and silently ignored, which is the same defect class as `var vce(robust)`.
+        if not odds_ratio and getattr(self, "_eform_requested", False):
+            odds_ratio = True
+
         if first:
             renderer = getattr(self, "first_stage", None)
             if renderer is None:

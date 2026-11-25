@@ -1972,6 +1972,14 @@ class _PanelBase:
 
 
 # ------------------------------------------------------------------- xtlogit
+def _with_eform(result: Any, requested: bool) -> Any:
+    """Record a `fit(eform=True)` request on the result so `summary()` can apply it."""
+
+    if requested:
+        object.__setattr__(result, "_eform_requested", True)
+    return result
+
+
 class PanelLogit(_PanelBase):
     """Panel logit (Stata ``xtlogit``), ``fe`` / ``re`` / ``pa``.
 
@@ -2061,6 +2069,7 @@ class PanelLogit(_PanelBase):
         intpoints: int = 12,
         maxiter: int = 500,
         strict: bool = False,
+        eform: bool = False,
     ) -> StataResults:
         """Estimate the model.
 
@@ -2078,18 +2087,28 @@ class PanelLogit(_PanelBase):
             Raise :class:`ConvergenceError` instead of warning on non-convergence.
         """
 
+        # `eform` (`or`) WAS REACHABLE ONLY VIA `summary(odds_ratio=True)`, so `fit(eform=True)` raised
+        # TypeError while audit 6.2 recorded the option as implemented. Both routes exist now: the flag
+        # is stored on the result and `summary()` applies it -- which is what Stata does, since `or` is a
+        # reporting option rather than a different fit.
+        _eform_requested = bool(eform)
+
         requested = self._check_cov(cov_type, cov_kwds, ssc)
         if self._method == "fe":
-            return self._fit_conditional(maxiter=maxiter, strict=strict)
+            return _with_eform(self._fit_conditional(maxiter=maxiter, strict=strict), _eform_requested)
         if self._method == "pa":
-            return self._fit_gee(
-                maxiter=maxiter, strict=strict, robust=requested != "nonrobust"
+            return _with_eform(
+                self._fit_gee(maxiter=maxiter, strict=strict, robust=requested != "nonrobust"),
+                _eform_requested,
             )
-        return self._fit_random(
-            intpoints=intpoints,
-            maxiter=maxiter,
-            strict=strict,
-            robust=requested != "nonrobust",
+        return _with_eform(
+            self._fit_random(
+                intpoints=intpoints,
+                maxiter=maxiter,
+                strict=strict,
+                robust=requested != "nonrobust",
+            ),
+            _eform_requested,
         )
 
     def _check_cov(

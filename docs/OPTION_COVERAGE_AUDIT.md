@@ -462,7 +462,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()/asis/collinear` | 无 | ❌ | help:73-75,96,141,165 | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
-| `or`/`nocnsreport` | **`fit(eform=True)`** / `nocnsreport` ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现**：四列两行与 Stata 逐位吻合（`x` 1.884899/.2434065）；**`z`与`p` 不变**；见 §13.203 |
+| `or`/`nocnsreport` | `fit(eform=True)` / ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现，但此前只存在于 `summary(odds_ratio=True)`**——**`fit(eform=True)` 抛 `TypeError`**，而审计记录为已实现。现两条路径均可用且输出位全等，`re`/`pa`/`fe` 三种方法都有测试。`nocnsreport` 属显示类（本包无约束报告块）|
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
 | `force`/`corr()`（pa）/`nmp`/`scale()` | 无 | ❌/⚠️ | help:146-154 | pa 相关结构固定 exchangeable GEE |
 | maximize_options | `fit(maxiter,strict)` | ⚠️ | panel_nonlinear.py:924-925 | |

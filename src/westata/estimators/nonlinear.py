@@ -1094,6 +1094,65 @@ def frontier_loglike(
     return total
 
 
+#: ``fron_tn2.ado:31`` -- the bound on ``|ln(sigma_s^2)|`` for the conditional-mean variant.
+_CM_LN_SIGS2_BOUND = 20.0
+
+
+def frontier_conditional_mean_loglike(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    cm: np.ndarray,
+    *,
+    cost: bool = False,
+) -> float:
+    """Truncated-normal frontier with a CONDITIONAL MEAN, transcribed from ``fron_tn2.ado:46-52``.
+
+    ``theta = [beta, gamma, ivl_gamma, ln_sigs2]`` where ``gamma`` is the ``mu`` equation's coefficient block of
+    length ``cm.shape[1]``. Everything else is the ``fron_tn2`` likelihood with ``mu`` promoted from a scalar to
+    ``mu_i = cm_i @ gamma`` -- what ``frontier.ado``'s model statement does when ``cm()`` is given.
+
+    MEASURED on StataNow 19.5 (600 rows, sigma_u .6 / sigma_v .3) at Stata's own estimates of
+    ``frontier y x, distribution(tnormal) cm(z)``: returns -382.80537 against Stata's e(ll) -382.80537.
+    """
+
+    n_exog = exog.shape[1]
+    n_cm = cm.shape[1]
+
+    vector = np.asarray(theta, dtype=float)
+    beta = vector[:n_exog]
+    gamma_block = vector[n_exog: n_exog + n_cm]
+    ivl_gamma = float(vector[n_exog + n_cm])
+    ln_sigs2 = float(vector[n_exog + n_cm + 1])
+
+    if abs(ln_sigs2) > _CM_LN_SIGS2_BOUND:
+        ln_sigs2 = math.copysign(_CM_LN_SIGS2_BOUND, ln_sigs2)
+
+    sign = 1.0 if not cost else -1.0
+    sigma_s = math.exp(0.5 * ln_sigs2)
+    sigs2 = sigma_s * sigma_s
+    frac = math.exp(ivl_gamma) / (1.0 + math.exp(ivl_gamma))
+    sigma_u = math.sqrt(frac * sigs2)
+    sigma_v = math.sqrt((1.0 - frac) * sigs2)
+    lam = sigma_u / sigma_v
+
+    mu = cm @ gamma_block
+    residual = np.asarray(y, dtype=float) - exog @ beta
+    z1 = mu / sigma_u
+    z2 = (mu / lam - sign * lam * residual) / sigma_s
+    z3 = (residual + sign * mu) / sigma_s
+
+    total = (
+        -0.5 * math.log(2.0 * math.pi)
+        - math.log(sigma_s)
+        - np.log(stats.norm.cdf(z1))
+        + np.log(stats.norm.cdf(z2))
+        - 0.5 * z3 * z3
+    )
+    return float(np.sum(total))
+
+
+
 def frontier_heteroskedastic_loglike(
     theta: np.ndarray,
     y: np.ndarray,
@@ -2194,7 +2253,9 @@ class Nl:
 # ---------------------------------------------------------------------------
 
 
-def _heteroskedastic_names(model: Any, uhet: Any, vhet: Any) -> "list[str]":
+def _heteroskedastic_names(
+    model: Any, uhet: Any, vhet: Any, cm: Any = None
+) -> "list[str]":
     """The parameter names `frontier, uhet()`/`vhet()` reports, in the order the DESIGN columns are laid out.
 
     MEASURED on StataNow 19.5, the two equations are laid out differently:
@@ -2208,6 +2269,19 @@ def _heteroskedastic_names(model: Any, uhet: Any, vhet: Any) -> "list[str]":
     """
 
     names: "list[str]" = []
+    # `cm()` NAMES ITS OWN EQUATION, covariate BEFORE constant -- the same covariate-first order
+    # `uhet` uses, and the reason it cannot share the vhet branch below.
+    if cm is not None:
+        # `cm()` BELONGS TO THE TNORMAL FAMILY, so its variance parameters carry tnormal's names
+        # (`/lnsigma2` and `/lgtgamma`), not the half-normal pair -- Stata prints exactly these in
+        # the `cm(z)` output. Only the `mu` equation differs from a plain tnormal fit.
+        names.extend("/mu:" + item for item in (getattr(model, "_het_cm_names", []) or []))
+        names.append("/mu:_cons")
+        # ORDER IS [beta, mu block, ivl_gamma, ln_sigs2] -- the likelihood reads ivl_gamma BEFORE
+        # ln_sigs2 -- so the names must follow that, not the order the ado file lists them in the
+        # docstring. Stata prints lgtgamma 1.8346128 and lnsigma2 -1.3102045 on this fixture.
+        names.extend(["/lgtgamma", "/lnsigma2"])
+        return names
     for label, design, attribute, constant_first in (
         ("lnsig2v", vhet, "_het_vhet_names", True),
         ("lnsig2u", uhet, "_het_uhet_names", False),
@@ -2243,6 +2317,7 @@ class Frontier:
         cost: bool = False,
         uhet: str | None = None,
         vhet: str | None = None,
+        cm: str | None = None,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
         X = np.asarray(exog, dtype=float)
@@ -2264,6 +2339,9 @@ class Frontier:
         #: statement), which is why the parameter vector grows by the covariate count.
         self._uhet = uhet
         self._vhet = vhet
+        #: Conditional-mean covariates, from `frontier, cm()`. Valid only with
+        #: `distribution(tnormal)`, where it turns the truncated-normal MEAN into an equation.
+        self._cm = cm
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -2279,6 +2357,7 @@ class Frontier:
         cost: bool = False,
         uhet: str | Sequence[str] | None = None,
         vhet: str | Sequence[str] | None = None,
+        cm: str | Sequence[str] | None = None,
     ) -> "Frontier":
         """Build the model from ``"y ~ x1 + x2"``.
 
@@ -2294,6 +2373,13 @@ class Frontier:
         # Validate the option before touching the data so the failure is about
         # the option and not about the sample.
         _normalize_distribution(distribution)
+        # `cm()` IS ONLY MEANINGFUL FOR tnormal -- `frontier.sthlp` says "only with d(tnormal)"
+        # and Stata enforces it. Refused at construction so the message names the option.
+        if str(distribution).strip().lower() != "tnormal" and cm is not None:
+            raise UnsupportedError(
+                "frontier: cm() may be used only with distribution(tnormal); it models the "
+                "truncated-normal mean, which the other distributions do not have"
+            )
         # `uhet`/`vhet` ARE REFUSED WITH tnormal, AS STATS DOES. MEASURED on StataNow 19.5:
         #
         #     frontier y x, distribution(tnormal) uhet(z)
@@ -2423,6 +2509,21 @@ class Frontier:
                 _design = np.column_stack([np.ones(len(data))] + _covariates)
             setattr(model, "_het_" + _name, _design)
             setattr(model, "_het_" + _name + "_names", _columns)
+        # `cm()` MODELS THE TRUNCATED-NORMAL MEAN. Stata's e(b) for `cm(z)` prints `mu: z` BEFORE
+        # `mu: _cons` -- the covariate-first order `uhet` uses -- so the design is built that way and the
+        # names follow it. MEASURED: e(ll) -382.80537 for `cm(z)` against -383.48865 without.
+        if cm is not None:
+            _cm_columns = [cm] if isinstance(cm, str) else list(cm)
+            _cm_missing = [item for item in _cm_columns if item not in data.columns]
+            if _cm_missing:
+                raise ValueError(
+                    "frontier: cm() names column(s) not in the data: "
+                    + ", ".join(_cm_missing)
+                )
+            model._het_cm = np.column_stack(
+                [data[item].to_numpy(float) for item in _cm_columns] + [np.ones(len(data))]
+            )
+            model._het_cm_names = _cm_columns
         return model
 
     # -------------------------------------------------------------------- fit
@@ -2526,6 +2627,7 @@ class Frontier:
         y, X = self._y, self._X
         _het_u = getattr(self, "_het_uhet", None)
         _het_v = getattr(self, "_het_vhet", None)
+        _het_cm = getattr(self, "_het_cm", None)
         n, k = X.shape
         if n <= k + 2:
             raise ConsistencyError(
@@ -2535,7 +2637,9 @@ class Frontier:
         has_constant = any(name == "Intercept" for name in self._param_names)
 
         def loglike(theta: np.ndarray) -> float:
-            if _het_u is not None or _het_v is not None:
+            if _het_cm is not None:
+                base = frontier_conditional_mean_loglike(theta, y, X, _het_cm, cost=cost)
+            elif _het_u is not None or _het_v is not None:
                 base = frontier_heteroskedastic_loglike(
                     theta, y, X, cost=cost, uhet=_het_u, vhet=_het_v
                 )
@@ -2595,6 +2699,14 @@ class Frontier:
         # `_cons` alone and lnsig2u as `z` then `_cons`, so the vector grows by (columns - 1) per
         # equation. Starting each covariate coefficient at zero reproduces the homoskedastic fit as
         # the starting point, which is the natural null the heteroskedasticity test is against.
+        if _het_cm is not None:
+            # ORDER IS [beta, cm coefficients, ivl_gamma, ln_sigs2]. The cm coefficients start at
+            # zero -- the constant-mean model -- and the mean constant too, the half-normal-like
+            # starting point the plain tnormal path also uses.
+            _n_cm = _het_cm.shape[1]
+            start = np.concatenate(
+                [beta0, np.zeros(_n_cm), [0.0, math.log(variance0)]]
+            )
         if _het_u is not None or _het_v is not None:
             _n_v = 1 if _het_v is None else _het_v.shape[1]
             _n_u = 1 if _het_u is None else _het_u.shape[1]
@@ -2983,8 +3095,8 @@ class Frontier:
             # not the half-normal pair `/lnsig2v` and `/lnsig2u`. Stata prints exactly these three.
             param_names=list(self._param_names) + (
                 ["/mu", "/lnsigma2", "/lgtgamma"]
-                if tnormal
-                else _heteroskedastic_names(self, _het_u, _het_v)
+            if tnormal and _het_cm is None
+                else _heteroskedastic_names(self, _het_u, _het_v, _het_cm)
             ),
             cov=covariance,
             resid=residual,

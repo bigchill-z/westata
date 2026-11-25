@@ -816,6 +816,7 @@ class Permute(_ResampleBase):
         reps: int = 200,
         seed: int | None = None,
         subset: Any = None,
+        strata: Any = None,
     ) -> "Permute":
         if int(reps) <= 0:
             raise ValueError(f"permute: reps must be positive, got {reps!r}")
@@ -836,6 +837,25 @@ class Permute(_ResampleBase):
         model._reps = int(reps)
         model._seed = seed
         model._permuted_name = permute
+        # `strata(varlist)` PERMUTES WITHIN EACH STRATUM, which `permute.sthlp` states directly:
+        # "specifies that the permutations be performed within each stratum defined by the values of
+        # varlist". Codes are stored on the estimation rows so the loop can split the index range.
+        if strata is None:
+            model._strata = None
+        else:
+            column = str(strata)
+            if column not in data.columns:
+                raise ConsistencyError(
+                    f"permute: strata names {column!r}, which is not in the data; columns are "
+                    f"{list(data.columns)}"
+                )
+            codes, _ = pd.factorize(data[column], sort=True)
+            if len(set(codes)) < 2:
+                raise ConsistencyError(
+                    f"permute: strata {column!r} has a single level, so permuting within it is the same "
+                    "as unstratified; refusing rather than silently ignoring strata()"
+                )
+            model._strata = np.asarray(codes)
         return model
 
     def fit(self) -> StataResults:
@@ -848,7 +868,18 @@ class Permute(_ResampleBase):
         column = self._X[:, target].copy()
         permuted = self._X.copy()
         for _ in range(self._reps):
-            permuted[:, target] = _stata_shuffle(generator, column)
+            # WITH `strata()`, THE SHUFFLE STAYS INSIDE EACH STRATUM: a stratum's values are permuted among
+            # that stratum's rows only, so the between-stratum assignment is preserved and the null
+            # distribution conditions on it. Without strata the whole column is shuffled as one block.
+            _strata = getattr(self, "_strata", None)
+            if _strata is None:
+                permuted[:, target] = _stata_shuffle(generator, column)
+            else:
+                for level in np.unique(_strata):
+                    members = np.flatnonzero(_strata == level)
+                    permuted[members, target] = _stata_shuffle(
+                        generator, column[members]
+                    )
             statistics = _ols(permuted, self._y)
             # Two-sided: at least as extreme in absolute value.
             if abs(statistics[target]) >= abs(observed[target]) - 1e-15:

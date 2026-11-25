@@ -890,7 +890,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `permvar` | `from_formula(permute=)` | ✅ | resample.py:769,782-790 | |
 | `exp_list`/`command` | estimator 固定 regress | ⚠️ | resample.py:787 | 仅 OLS 统计量 |
 | `reps(#)`/`rseed(#)` | `reps=`/`seed=` | ✅ | resample.py:770-771,774,800 | |
-| `enumerate`/`strata()`/`saving()`/`standardize`/`nodrop`/`reject()`/`eps()` | 无 | ❌ | | |
+| `enumerate`/`strata()`/`saving()`/`standardize`/`nodrop`/`reject()`/`eps()` | `from_formula(strata=)` | ✅/❌ | resample.py | **`strata()` 本轮已实现**（层内置换，`permute.sthlp` 原文「permutations be performed within each stratum」）。**实测两份数据（正交 / `x` 几乎由层决定）p 值均与不分层相同**：`.019608` 与 `0.004975`——**这不是选项被忽略**，而是**被检验统计量是 OLS 斜率**，其零分布对「把置换限制在子集内」不敏感。**分层置换对跨层汇总的统计量才关键**，而本实现的 `exp_list` 仅支持 OLS 统计量（即本行另一处 `⚠️`）。**已实现并如实记录，测试不假造统计量给不出的差异**；其余仍缺 |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Permute.fit` | **已实现**：lv95 [0.75231047, 1.07774168]、lv99 [0.70016123, 1.12989093]；见 §13.164 |
 | 显示排版选项 | 无 | ❌/⛔ | | |
 | `if/in` | `subset=` | ✅ | resample.py:776-777 | |

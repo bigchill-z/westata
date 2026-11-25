@@ -91,11 +91,11 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `absorb(varlist)`（必需） | `absorb=` | ✅ | sthlp L36；hdfe.py:1680-1710 | |
-| `absorb(, method)` 子选项 `halperin/cimmino` | 无 | ❌ | sthlp L185-195 | |
+| `absorb(, method)` 子选项 `halperin/cimmino` | `from_formula(method=)` | ✅ | hdfe.py | **已实现且校验**：`halperin`/`cimmino` 均接受、未知值抛 `ValueError` 并列出二者。**实测 Stata 语法是 `absorb(varlist, method)` 不加括号**（我最初写 `method(halperin)` 报 「option method() not allowed」——**用法错误非库缺陷**）。本包多吸收变量 `x = .50069596` 与 Stata **`.500696` 逐位一致**；两种 APM 方法与直接吸收**收敛到同一解**（符合文档「typically perform similarly」）|
 | `dfabsorb` | `dfabsorb=` | ✅ | hdfe.py `_absorbed_collinear_dof` | `df_r` 265→269、`se` 0.0300555306→0.0298312325，与 Stata 逐位；见 §13.130 |
 | `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
 | `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅/⛔ | hdfe.py `_COV_ALIASES` | **`ols` 别名已补**（实测与默认位全等）；`robust`/`cluster`/`hc2` 与 Stata 逐位（`robust` 常数项差 3.3e-4）；**`hc3` 是本包多出的能力**（`areg` 拒绝）；见 §13.181 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 给出替代方案**） | ❌ | hdfe.py `_UNSUPPORTED_COV_TYPES` | **Stata 确实支持**（`areg ..., vce(jackknife)` 给 se **.0524554** vs 解析式 .0567201），阻塞在 **PyFixest 后端不暴露重抽样**；已从通用的“Unknown cov_type”改为**说明原因 + 给出两条已验证的替代路径**；见 §13.250 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | hdfe.py | **两者均已实现**（`_UNSUPPORTED_COV_TYPES` 已不含它们，改用重抽）。实测（300 点，30 组）：默认 **`.4308617` / se `.0567201`**、**`jackknife` **`.4308617` / se `.0524554`**（**与 Stata `.0524554` 逐位一致**）**、`bootstrap` se `.0490999`；**三者点估计完全相同**（`.4308617`）|
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L54-63 | 纯显示 |
 | `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |

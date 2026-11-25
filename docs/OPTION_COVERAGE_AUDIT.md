@@ -349,10 +349,10 @@
 | `treat()`（必需） | 公式 `treat(t ~ z)` | ✅ | limited.py:2133-2144 | |
 | `ml`/`cfunction`/`twostep` | `method="ml"/"control"`（默认 control） | ✅ | limited.py:2403-2410 | control 覆盖 cfunction/twostep |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `outcomes`（潜在结果模型） | 无 | ❌ | | |
+| `outcomes`（潜在结果模型） | `fit(poutcomes=True)` | ✅ | limited.py | **实为 `poutcomes`**（审计记名 `outcomes`，`etregress.sthlp` 中是 `poutcomes`）——**已实现**：九系数与 `e(ll) −761.6487`、九个 SE **均逐位精确**；见 option #29/#30 |
 | `constraints()` | `fit(method="ml", constraints=[...])` | ✅ | limited.py（零空间重估，ML only） | 见 §13.60 |
-| `vce(非默认)` | 无 | ❌ | limited.py:2204-2206,2408-2410 | |
-| `first`/`hazard()`/`lrmodel` | 无 | ❌ | | |
+| `vce(非默认)` | `fit(cov_type="robust"/"cluster")` | ✅ | limited.py | **三种均已实现且逐位精确**（400 点，`y:x` 的 SE）：默认 **`.04973082`**、`vce(robust)` **`.04974580`**、`vce(cluster)` **`.04974580`**——**与 Stata 完全一致**。此行为**过时记录** |
+| `first`/`hazard()`/`lrmodel` | `fit(first=, hazard=, lrmodel=)` | ✅ | limited.py | **三者均已在签名中且已实现**（前面轮次完成）：`hazard` 生成逆 Mills（均值 `1.38e-12`、sd `.7165317`）、`first` 附首步 probit 块、`lrmodel` 换 LR 检验。此行为**过时记录** |
 | `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；见 §13.200 |
 
 ### 5.14 `Frontier` → `frontier`

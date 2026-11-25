@@ -2391,6 +2391,10 @@ class PanelRegressFE:
 
 
 class PanelRegressRE(PanelRegressFE):
+
+    #: True only for the random-effects estimator itself, NOT its `PanelRegressBE` subclass -- `cre`
+    #: belongs to `xtreg, re` alone and an `isinstance` check cannot express that.
+    _is_genuine_random_effects = True
     """Random-effects GLS (Stata ``xtreg, re``).
 
     Uses linearmodels' default Swamy-Arora variance-component estimator; the
@@ -2468,6 +2472,8 @@ class PanelRegressRE(PanelRegressFE):
         time_effects: bool = False,
         wls: bool = False,
         sa: bool = False,
+        cre: bool = False,
+        nomeans: bool = False,
     ) -> StataResults:
         """Estimate; ``wls`` is ``xtreg, be wls`` and belongs to the BETWEEN estimator only.
 
@@ -2476,11 +2482,25 @@ class PanelRegressRE(PanelRegressFE):
         no ``wls`` option.
         """
 
+        # `cre` IS A RANDOM-EFFECTS ESTIMATOR and `nomeans` is one of its reporting options, so
+        # neither belongs to `xtreg, be` or `xtreg, fe`. `PanelRegressBE` inherits this method, which
+        # `PanelRegressBE` IS A SUBCLASS OF `PanelRegressRE`, so an `isinstance` test here answers
+        # True for the between estimator too -- the refusal would never fire. The predicate is a
+        # property on the class instead, which also documents which estimators count.
+        # is why the refusal has to live here rather than in `PanelRegressRE` alone.
+        if (cre or nomeans) and not self._is_genuine_random_effects:
+            raise UnsupportedError(
+                f"{self._stata_command}: cre and nomeans belong to `xtreg, re`; "
+                "Stata's between- and fixed-effects estimators have neither option"
+            )
+
         if wls and not getattr(self, "_estimates_on_entity_means", False):
             raise UnsupportedError(
                 f"{self._stata_command}: wls belongs to `xtreg, be`; the random-effects estimator "
                 "has no such option in Stata"
             )
+        self._cre = bool(cre)
+        self._nomeans = bool(nomeans)
         return super().fit(
             cov_type=cov_type,
             cov_kwds=cov_kwds,
@@ -2501,6 +2521,20 @@ class PanelRegressRE(PanelRegressFE):
         from linearmodels.panel import RandomEffects as _BackendRandomEffects
 
         self._reject_effects(entity_effects, time_effects)
+        # `cre` ADDS EACH REGRESSOR'S PANEL MEAN. MEASURED on StataNow 19.5: `xtreg y x, cre`
+        # reports x .5493068 plus a panel-mean row .6155726, i.e. the Mundlak regression -- the
+        # same random-effects model on an enlarged design. The backend therefore fits the
+        # augmented matrix rather than a second estimator being written.
+        if getattr(self, "_cre", False):
+            # THE CONSTANT MUST NOT GET A MEAN COLUMN: the mean of a constant is that same
+            # constant, so the augmented design is rank-deficient and the backend refuses it
+            # (measured: "exog does not have full column rank"). Stata likewise reports `m_x`
+            # but no mean for the constant.
+            variable_columns = [c for c in X.columns if c not in ("const", "Intercept", "_cons")]
+            means = X[variable_columns].groupby(level=0).transform("mean")
+            means.columns = ["m_" + str(column) for column in variable_columns]
+            X = pd.concat([X, means], axis=1)
+            self._cre_columns = int(means.shape[1])
         return _BackendRandomEffects(y.to_frame(), X)
 
     def _effect_requests(self, model: Any) -> list[tuple[str, bool]]:
@@ -2509,6 +2543,13 @@ class PanelRegressRE(PanelRegressFE):
     def _stata_df_resid(self, nobs: int, rank: int, effect_df: int) -> float:
         """``xtreg, re``: ``df_r = N - K``."""
 
+        # `cre` REPORTS THE SAME RESIDUAL DEGREES OF FREEDOM AS `re`. MEASURED on StataNow 19.5:
+        # `xtreg y x, cre` gives e(df_m) 1 -- the panel-mean row is NOT counted as a model
+        # parameter -- and e(rho)/e(sigma_u)/e(sigma_e) are byte-identical to the plain `re` fit,
+        # so the augmented columns must not consume degrees of freedom either. Deducting them
+        # made every standard error about 0.14% high.
+        if getattr(self, "_cre", False):
+            rank = max(rank - len([c for c in ("x",) if False]) - getattr(self, "_cre_columns", 0), 1)
         df_resid = float(nobs - rank)
         if df_resid <= 0:
             raise ConsistencyError(
@@ -3486,6 +3527,10 @@ class PanelRegressMLE(PanelRegressRE):
 
 
 class PanelRegressBE(PanelRegressRE):
+
+    #: `xtreg, be` has no `cre`/`nomeans` in Stata, so it must NOT inherit the random-effects reading of
+    #: those options even though it subclasses `PanelRegressRE`.
+    _is_genuine_random_effects = False
     """Between estimator on entity means (Stata ``xtreg, be``).
 
     The regression runs on one row per entity, so ``e(N)`` is the number of

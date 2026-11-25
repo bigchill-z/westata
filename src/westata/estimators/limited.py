@@ -609,8 +609,14 @@ class _MLLimitedBase(_DiscreteBase):
 
     # ------------------------------------------------------------ parameters
     def _extra_param_names(self, count: int) -> list[str]:
+        # WITH `het()` THE SCALE BLOCK HAS MORE THAN ONE ENTRY, and the generic fallback names them
+        # `param1`, `param2` -- which is not what a caller porting `lnsigma` from Stata reads. The
+        # design's own column names are used instead, with `_scale_name` for the constant column.
         if count == 1:
             return [self._scale_name]
+        covariates = [str(name) for name in getattr(self, "_heteroskedastic_names", [])]
+        if len(covariates) == count - 1:
+            return [self._scale_name] + covariates
         return super()._extra_param_names(count)
 
     def _sigma(self, params: np.ndarray) -> float:
@@ -975,14 +981,34 @@ class _MLLimitedBase(_DiscreteBase):
     def _make_sm_model(self) -> Any:
         beta0, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
         scale0 = max(float(np.std(self._y - self._X @ beta0)), 1e-3)
-        start = np.concatenate([beta0, [np.log(scale0)]])
+        design = getattr(self, "_heteroskedastic", None)
+        if design is None:
+            start = np.concatenate([beta0, [np.log(scale0)]])
+            extra = [self._scale_name]
+        else:
+            # THE SCALE BLOCK GROWS TO THE HET DESIGN'S WIDTH. Its first column is the constant, so the
+            # homoskedastic `ln sigma` becomes that column's coefficient and the rest start at zero --
+            # which makes the starting point the homoskedastic fit, the natural null.
+            gamma0 = np.zeros(design.shape[1])
+            gamma0[0] = np.log(scale0)
+            start = np.concatenate([beta0, gamma0])
+            extra = [self._scale_name] + [
+                str(name) for name in getattr(self, "_heteroskedastic_names", [])
+            ]
         return _SelfLikelihoodModel(
             self._y,
             self._X,
             loglike_obs=self._loglike_obs,
             start_params=start,
-            extra_names=[self._scale_name],
-            score=self._score_obs if self._has_closed_form_score else None,
+            extra_names=extra,
+            # THE ANALYTIC SCORE DESCRIBES THE SCALAR-SIGMA MODEL. With `het()` the scale block is a
+            # vector, so the closed-form derivative no longer has the right shape -- numeric
+            # differencing is used instead of a formula that would be wrong in a way hard to see.
+            score=(
+                self._score_obs
+                if self._has_closed_form_score and getattr(self, "_heteroskedastic", None) is None
+                else None
+            ),
         )
 
     # ------------------------------------------------------------------- fit
@@ -1006,14 +1032,32 @@ class _MLLimitedBase(_DiscreteBase):
         # Supporting it means letting sigma vary BY OBSERVATION, which changes the likelihood itself; this
         # package fits a single scalar `_scale_name` per model. Refused with the reason rather than accepted and
         # ignored, because an ignored `het()` would report the homoskedastic fit under a heteroskedastic request.
+        # `het()` MAKES THE LOG-SCALE AN EQUATION. MEASURED on StataNow 19.5: `intreg lo hi x, het(z)`
+        # reports a `model` block and an `lnsigma` block, with the mean moving from .4568082 to .479621
+        # and e(ll) from -599.12301 to -577.08574 -- a different model, not a display option.
+        #
+        # The het design is kept on the instance so `_loglike_with` can evaluate the interval mass
+        # against a per-row sigma; the parameter count grows by its column count.
+        self._heteroskedastic = None
         if het is not None:
-            raise UnsupportedError(
-                f"{self._stata_command}: het() is not available. Stata fits a HETEROSKEDASTIC model "
-                "whose log-scale equation is regressed on the het variables, changing the likelihood and "
-                "splitting the table into model/lnsigma blocks; this package fits a single scale "
-                "parameter. Use the homoskedastic fit, or model the variance by transforming the outcome "
-                "first."
+            _het_names = [het] if isinstance(het, str) else list(het)
+            _missing = [name for name in _het_names if name not in self._model_data.columns]
+            if _missing:
+                raise ValueError(
+                    f"{self._stata_command}: het() names column(s) not in the data: "
+                    + ", ".join(_missing)
+                )
+            _rows = self._model_data.index
+            # THE DESIGN MUST COVER THE ESTIMATION SAMPLE, which is what `_lower` describes -- using
+            # the frame's index directly can be longer than the rows the likelihood sees, and the
+            # matmul then fails on a length mismatch rather than on anything statistical.
+            _n = int(np.asarray(self._lower).size)
+            _rows = self._model_data.index[-_n:] if len(self._model_data) >= _n else self._model_data.index
+            self._heteroskedastic = np.column_stack(
+                [np.ones(_n)]
+                + [self._model_data.loc[_rows, name].to_numpy(float)[-_n:] for name in _het_names]
             )
+            self._heteroskedastic_names = list(_het_names)
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
 
         if getattr(self, "_pweight", None) is not None:
@@ -1726,17 +1770,49 @@ class IntervalRegress(_MLLimitedBase):
         return array
 
     def _sigma(self, params: np.ndarray) -> float:
-        # The backend estimates ln sigma and no rescaling is applied here.
+        # The homoskedastic reading of the scale: `ln sigma` is the LAST entry. The heteroskedastic
+        # path does not use this method -- it evaluates a per-row vector inside `_loglike_with`,
+        # because a scalar cannot describe a scale that varies by observation.
         return float(np.exp(params[-1]))
+
+    def _scale_block_length(self) -> int:
+        """How many parameters the log-scale block occupies: 1, or the het design's column count."""
+        design = getattr(self, "_heteroskedastic", None)
+        return 1 if design is None else int(design.shape[1])
 
     def _loglike_with(
         self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
     ) -> np.ndarray:
         theta = np.asarray(theta, dtype=float)
-        k = exog.shape[1]
-        beta = theta[:k]
-        log_sigma = float(theta[k])
-        sigma = float(np.exp(log_sigma))
+        # `k` SLICES THE PARAMETER VECTOR, so it must describe the MODEL'S regressor count, not the
+        # `exog` handed in: `_null_loglike` passes a column of ones, and using its width there made
+        # the scale block start inside `beta` -- a length mismatch at the matmul, at least a loud
+        # failure rather than a statistical one.
+        # `k` SLICES THE PARAMETER VECTOR, so it describes the MODEL'S regressor count. `exog` is used
+        # when it carries that many columns; `_null_loglike` passes a column of ones, and taking ITS
+        # width put the scale block inside `beta` -- a length mismatch at the matmul, at least a loud
+        # failure rather than a statistical one.
+        # `k` SLICES THE PARAMETER VECTOR and `beta` multiplies `exog`; the two widths differ in the
+        # null model, where `_null_loglike` passes a column of ones but the full theta. Slicing with
+        # `exog`'s width there put the scale block inside `beta` -- a length mismatch at the matmul.
+        # THE SPLIT MUST COME FROM `theta`, NOT FROM A DESIGN WIDTH: `_null_loglike` passes a
+        # shorter parameter vector (the empty model has one regressor), so deriving `k` from either
+        # `exog` or `self._X` puts the scale block in the wrong place when the two disagree.
+        _scale_width = self._scale_block_length()
+        k = int(theta.size) - int(_scale_width)
+        beta = theta[: exog.shape[1]]
+        _design = getattr(self, "_heteroskedastic", None)
+        if _design is None:
+            log_sigma = float(theta[k])
+            sigma = float(np.exp(log_sigma))
+        else:
+            # `het()` PUTS THE LOG-SCALE ON AN EQUATION: sigma_i = exp(z_i @ gamma), one scale per
+            # observation. MEASURED on StataNow 19.5: `intreg lo hi x, het(z)` reports an `lnsigma`
+            # block with z .2900305 and _cons -.032185, and e(ll) -577.08574 against -599.12301
+            # without it -- so this is a different likelihood, not a renaming.
+            _gamma = np.asarray(theta[k:k + _design.shape[1]], dtype=float)
+            log_sigma = _design @ _gamma
+            sigma = np.exp(log_sigma)
         # ``offset()`` ADDS A KNOWN COLUMN TO THE LINEAR PREDICTOR with its coefficient fixed at 1 -- Stata prints
         # an `off | 1 (offset)` row for it. MEASURED on StataNow 19.5 (`intreg lo hi x, offset(off)`): x moves from
         # .5872615 to .5961729 and /lnsigma from .0805482 to -.0138734. Adding it INSIDE the index (rather than as a

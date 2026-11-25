@@ -9534,3 +9534,21 @@ assert fit(flag=None).stat == fit(flag=<参照默认>).stat   # 位全等
 
 本包此前在 `cov_type=None`（第 169 轮）上踩过同类坑：`str(None)` 变成 `"none"` 导致查表失败。
 **`None` 必须显式解析成默认值，不能靠后续逻辑"碰巧"处理。**
+
+
+## level 校验：声明了参数不等于校验了参数
+
+**症状**：`margins`/`lincom`/`nlcom`/`contrast`/`pairwise_compare`/`estat_effect_size` 都接受
+`level=0.015`，并产出**近零宽区间**——一个合法但荒谬的请求变成了看起来正常的表格。
+
+**根因**：`normalize_level` 早已实现 Stata 的 `[10, 99.99]` 范围检查，但这些入口**各自声明了 `level`**，
+于是 `add_level_option` 装饰器的“签名已有 `level` 就跳过包装”守卫让它们**完全绕过校验**。
+
+**这是同一个模式的第 4–6 处。** 前几轮已修过 `_DiscreteBase.fit`（§13.200.2）。守卫的条件
+（签名是否有该参数）与它保护的职责（校验该参数）**不一致**，就会留下这种空洞。
+
+**排查方法**（可复用）：用 AST 遍历所有函数，找出 `level` 在签名里但函数体不含
+`normalize_level(level)` 的，再按**是否为公开入口**过滤——内部辅助函数接收的是已校验的 fraction，不算缺口。
+
+**同类风险**：任何“装饰器注入选项 + 类自己也声明同名参数”的组合都有这个空洞。
+`add_level_option` 只是其中一例；若将来有 `add_eform_option`、`add_df_option`，须逐个确认。

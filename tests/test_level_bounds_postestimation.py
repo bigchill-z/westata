@@ -139,3 +139,60 @@ def test_the_estimator_path_is_unchanged() -> None:
         ws.Regress.from_formula("y ~ x", pd.DataFrame({"y": np.zeros(200), "x": np.zeros(200)})).fit(
             level=1.5
         )
+
+
+# ---------------------------------------------------------------- the same gap in three more entry points
+#
+# Found by scanning every function that DECLARES `level` and checking whether its body calls the shared helper:
+# 63 such functions, of which these three were public entry points rather than internal helpers receiving an
+# already-validated fraction. `contrast`/`pairwise_compare`/`estat_effect_size` each accepted level=0.015 and
+# produced a near-zero-width interval, exactly the defect 13.200 describes.
+#
+# THE PATTERN IS GENERAL: any option injected by a decorator AND declared by the class is skipped by that
+# decorator's "already has it" guard, so the class keeps full control of the value -- and of whether it is
+# validated at all.
+
+CONTRAST_INVALID = (1.5, 9.99, 100)
+CONTRAST_VALID = (10, 95, 99.99)
+
+
+def _factor_fit():
+    rng = np.random.default_rng(4401)
+    n = 200
+    groups = np.tile([1, 2, 3], 67)[:n].astype(float)
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + 0.3 * groups + rng.normal(size=n)
+    return ws.Regress.from_formula("y ~ x + C(g)", pd.DataFrame({"y": y, "x": x, "g": groups})).fit()
+
+
+@pytest.mark.parametrize("value", CONTRAST_VALID)
+def test_contrast_accepts_documented_levels(value: float) -> None:
+    assert ws.contrast(_factor_fit(), "C(g)", level=value) is not None
+
+
+@pytest.mark.parametrize("value", CONTRAST_INVALID)
+def test_contrast_refuses_levels_outside_the_range(value: float) -> None:
+    with pytest.raises(ValueError):
+        ws.contrast(_factor_fit(), "C(g)", level=value)
+
+
+@pytest.mark.parametrize("value", CONTRAST_VALID)
+def test_pairwise_compare_accepts_documented_levels(value: float) -> None:
+    assert ws.pairwise_compare(_factor_fit(), "C(g)", level=value) is not None
+
+
+@pytest.mark.parametrize("value", CONTRAST_INVALID)
+def test_pairwise_compare_refuses_levels_outside_the_range(value: float) -> None:
+    with pytest.raises(ValueError):
+        ws.pairwise_compare(_factor_fit(), "C(g)", level=value)
+
+
+@pytest.mark.parametrize("value", CONTRAST_VALID)
+def test_effect_size_accepts_documented_levels(value: float) -> None:
+    assert _fitted().estat_effect_size(level=value) is not None
+
+
+@pytest.mark.parametrize("value", CONTRAST_INVALID)
+def test_effect_size_refuses_levels_outside_the_range(value: float) -> None:
+    with pytest.raises(ValueError):
+        _fitted().estat_effect_size(level=value)

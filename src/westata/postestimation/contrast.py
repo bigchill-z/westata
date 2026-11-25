@@ -35,6 +35,8 @@ Authoritative reference: ``[R] contrast`` and ``[R] pwcompare``.
 
 from __future__ import annotations
 
+from westata._level import normalize_level
+
 import re
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
@@ -658,6 +660,12 @@ def contrast(
         ``"a"``, ``L`` rows for ``"g"``.
     """
 
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and
+    # level(100) answer r(198) "level() must be between 10 and 99.99 inclusive", while level(10)
+    # and level(99.99) are accepted. This entry point declared its own `level` and never called the
+    # shared check, so level=0.015 was accepted and produced a near-zero-width interval.
+    level = normalize_level(level)
+
     method_key = _normalize_method(method)
     factor = _resolve_factor(result, term)
     _require_complete_levels(factor, "contrast")
@@ -889,6 +897,12 @@ def pairwise_compare(
     list[LincomResult]
         ``L * (L - 1) / 2`` comparisons.
     """
+
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and
+    # level(100) answer r(198) "level() must be between 10 and 99.99 inclusive", while level(10)
+    # and level(99.99) are accepted. This entry point declared its own `level` and never called the
+    # shared check, so level=0.015 was accepted and produced a near-zero-width interval.
+    level = normalize_level(level)
 
     method = _check_adjust(adjust)
     factor = _resolve_factor(result, term)

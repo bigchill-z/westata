@@ -27,6 +27,8 @@ it from going as far negative on a null effect.
 
 from __future__ import annotations
 
+from westata._level import normalize_level
+
 from dataclasses import dataclass
 from typing import Any
 
@@ -184,6 +186,12 @@ def estat_effect_size(
     ``noconstant`` fit has no such decomposition, which is why Stata's own total is not
     consulted here.
     """
+
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and
+    # level(100) answer r(198) "level() must be between 10 and 99.99 inclusive", while level(10)
+    # and level(99.99) are accepted. This entry point declared its own `level` and never called the
+    # shared check, so level=0.015 was accepted and produced a near-zero-width interval.
+    level = normalize_level(level)
 
     if epsilon and omega:
         raise ValueError(

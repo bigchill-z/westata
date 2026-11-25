@@ -801,7 +801,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ate`/`atet` | `NearestNeighbourMatching(estimand=)` | ⚠️ | nnmatch.py:152-164 | 函数形式无 estimand；`atet` 为 `ate` 别名需核对 |
 | `nneighbor(#)` | `nneighbor=` | ✅ | nnmatch.py:91,200-202 | |
 | `estimand`（ATE/ATET） | `estimand=` 参数 | ✅ | nnmatch.py | 见 §13.65 |
-| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | psmatch.py `se = nan` | **真缺口**：Stata ATET se 0.129067、iid 0.13289731、`nn(2)` 即默认；输出点估计逐位吻合（见 §13.155）|
+| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | teffects_ra.py | **本轮取得完整目标值与三种失败构造**。实测（n=400）：`ra ate` **`.48053137` / se `.1142208`**、`ra atet` **`.47962258` / `.12407016`**；`psm ate` **`.59531971`/`.13169092`**、`psm atet` **`.64887578`/`.16025061`**。**点估计全部逐位命中**，缺口全在方差。**三种构造实测**：仅结果得分 `.1032300` → 加回归系数项 `.1037936` → 加处理概率项 `.1044420`，**仍差 8.5%**；**Stata 将结果与处理方程堆叠为联合 M 估计**，需二者交叉导数，**非逐方程影响函数相加**。**如实保留 NaN**：报 `.1044` 会低估计不确定性 8.5% 且无任何提示 |
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `ci_lower` | 参数存在、区间字段存在，但 SE 为 NaN 导致区间恒为 NaN；见 §13.155 |
 | `dmvariables`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
@@ -816,7 +816,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ate`/`atet` | `estimand="ate"`/`"atet"` | ✅ | psmatch.py | 两者都算、都存；实测 ATE 2.16854318 / ATET 2.07016393 逐位（见 §13.65） |
 | `tmodel(logit/probit/hetprobit)` | 无 | ❌ | | |
 | `nneighbor(#)` | `nneighbor=` | ✅ | psmatch.py:203,351-353 | |
-| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | options.md T3/T5 | |
+| `vce(robust[, nn(#)])`/`vce(iid)` | 无（SE 为 NaN） | ❌ | teffects_ra.py | **本轮取得完整目标值与三种失败构造**。实测（n=400）：`ra ate` **`.48053137` / se `.1142208`**、`ra atet` **`.47962258` / `.12407016`**；`psm ate` **`.59531971`/`.13169092`**、`psm atet` **`.64887578`/`.16025061`**。**点估计全部逐位命中**，缺口全在方差。**三种构造实测**：仅结果得分 `.1032300` → 加回归系数项 `.1037936` → 加处理概率项 `.1044420`，**仍差 8.5%**；**Stata 将结果与处理方程堆叠为联合 M 估计**，需二者交叉导数，**非逐方程影响函数相加**。**如实保留 NaN**：报 `.1044` 会低估计不确定性 8.5% 且无任何提示 |
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
 | `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |

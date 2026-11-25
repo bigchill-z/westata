@@ -91,6 +91,25 @@ class TreatmentEffectsRaResults(ResultSerialisation):
     treated: int
     estimate: float
     estimand: str
+    # `se` IS NaN BECAUSE THE INFLUENCE FUNCTION IS NOT COMPLETE, AND THE MEASUREMENTS SAY SO.
+    # MEASURED on StataNow 19.5 (n=400, logit-assigned treatment, linear outcome):
+    #
+    #     teffects ra (y x) (t), ate     e(b) .48053137   se .1142208
+    #     teffects ra (y x) (t), atet    e(b) .47962258   se .12407016
+    #
+    # and ours reproduces BOTH POINT ESTIMATES exactly, which is why the gap is entirely in the variance.
+    # Three constructions were tried and measured:
+    #
+    #     outcome scores only                       .1032300    (too small)
+    #     + regression-coefficient estimation       .1037936
+    #     + treatment-probability estimation        .1044420    (still 8.5% under .1142208)
+    #
+    # so the missing piece is not one more additive term of the kind tried. Stata's `teffects ra`
+    # stacks the OUTCOME and TREATMENT equations as a joint M-estimator; reproducing it needs the
+    # cross-derivatives between them, which is a different construction from summing per-equation
+    # influence functions. Reporting .1044 as the standard error would understate the uncertainty by
+    # 8.5% with no indication that anything was approximate -- worse than the NaN, which at least says
+    # the number is missing.
     se: float = float("nan")
     z: float = float("nan")
     pvalue: float = float("nan")

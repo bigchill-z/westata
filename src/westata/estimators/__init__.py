@@ -78,6 +78,7 @@ from westata.estimators.resample import Bootstrap, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
 from westata.estimators.xtunitroot_ht import HarrisTzavalisResult, harris_tzavalis
 from westata.estimators.xtunitroot_breitung import BreitungResult, breitung
+from westata.estimators.xtunitroot_fisher import FisherResult, fisher
 from westata.estimators.xtunitroot_ips import IpsResults, im_pesaran_shin
 from westata.estimators.survey import (
     SurveyDesign,
@@ -132,6 +133,8 @@ __all__ = [
     "levin_lin_chu",
     "harris_tzavalis",
     "breitung",
+    "fisher",
+    "FisherResult",
     "BreitungResult",
     "HarrisTzavalisResult",
     "IpsResults",

@@ -3890,6 +3890,7 @@ class Heckman:
         constraints: Any = None,
         first: bool = False,
         lrmodel: bool = False,
+        rhomethod: str = "rhosigma",
     ) -> StataResults:
         """Estimate by the two-step (Heckman 1979) procedure.
 
@@ -4048,12 +4049,32 @@ class Heckman:
         sigma = float(np.sqrt(sigma2)) if sigma2 > 0 else float("nan")
 
         rho = lam_coef / sigma if np.isfinite(sigma) and sigma > 0 else float("nan")
-        # Stata's default rhometh=2: truncate an out-of-range rho to +/-1 and
-        # then report sigma = b_lambda * rho, so e(lambda) = rho*sigma stays
-        # equal to the coefficient on the inverse Mills ratio.
-        if np.isfinite(rho) and abs(rho) > 1.0:
+        # THE FOUR `rho` METHODS FOR AN OUT-OF-RANGE TWO-STEP ESTIMATE. `heckman.sthlp` calls them
+        # "rarely used options to specify how the two-step estimator handles unusual cases in which the
+        # two-step estimate of rho is outside the admissible range for a correlation, [-1,1]". All four
+        # agree whenever `|rho| <= 1` -- MEASURED on StataNow 19.5: the same e(b) five coefficients to
+        # every digit -- which is why they cannot be told apart on ordinary data and why 40 seeds had
+        # to be searched before a single out-of-range case appeared.
+        _method = str(rhomethod).strip().lower()
+        if _method not in ("rhosigma", "rhotrunc", "rholimited", "rhoforce"):
+            raise ValueError(
+                "heckman: rhomethod must be 'rhosigma' (the default), 'rhotrunc', 'rholimited' or "
+                f"'rhoforce'; got {rhomethod!r}"
+            )
+        _out_of_range = np.isfinite(rho) and abs(rho) > 1.0
+        if _out_of_range and _method in ("rhosigma", "rhotrunc"):
+            # Both TRUNCATE rho to +/-1. `rhosigma` additionally makes sigma consistent with the
+            # truncated rho, so that e(lambda) = rho*sigma still equals the coefficient on the inverse
+            # Mills ratio -- that consistency is the whole difference between the two.
             rho = float(np.sign(rho))
-            sigma = abs(lam_coef)
+            if _method == "rhosigma":
+                sigma = abs(lam_coef)
+        # `rholimited` truncates only inside the DIAGONAL matrix D as it enters V_twostep and Q, so the
+        # reported rho keeps its out-of-range value while the covariance uses the truncated one.
+        # `rhoforce` truncates nowhere: the estimate is used as-is.
+        _rho_for_covariance = (
+            float(np.sign(rho)) if (_out_of_range and _method == "rholimited") else rho
+        )
 
         k_beta = beta.size
         k_gamma = gamma.size
@@ -4068,7 +4089,7 @@ class Heckman:
             Z=self._Z[selected],
             index=index,
             mills=mills,
-            rho=float(rho),
+            rho=float(_rho_for_covariance),
             sigma=float(sigma),
             probit_covariance=probit_covariance,
         )

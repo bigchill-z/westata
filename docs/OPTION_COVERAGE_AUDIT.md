@@ -339,7 +339,7 @@
 | `vce(robust/cluster)` | `cov_type=` / `cov_kwds=` | ✅ | limited.py `_fit_ml` | **三种全部逐位吻合**（`default`/`robust`/`cluster`）；`robust` 与默认差 5-10%，确实是不同的三明治；见 §13.152 |
 | `first` / `lrmodel` | 无 | ❌ | | |
 | `nshazard()/mills()` | `ws.predict(result, exog, kind=)` | ✅ | predict.py | **六种类型全部可用**（`mills`/`nshazard`/`xb`/`psel`/`ycond`/`yexpected`）。**`ycond`/`yexpected` 的根因终于定位**：`outcome_positions` 只排除了 `lambda`（**它根本不是参数**），于是把 `/athrho`/`/lnsigma` 也算进 `beta` —— **四元 beta 对两列设计**，这正是那个 matmul 错误。**改为只取 `y:` 前缀**。实测（`twostep`，500 点）：`mills`/`nshazard` **`.66779118`**、`psel` **`.63320750`**、`ycond` **`1.36768523`**、**`yexpected` `.76312443`（逐位）** |
-| `rhosigma/rhotrunc/rholimited/rhoforce` | 无 | ❌ | | two-step 语法 |
+| `rhosigma/rhotrunc/rholimited/rhoforce` | `fit(rhomethod=)` | ✅ | limited.py `Heckman.fit` | **四种均已实现**。**`rhosigma` 本就是硬编码行为**（Stata 默认），且实现正确；本轮补另三种。**实测无法在真实数据上区分**：Stata 四种方法 `e(b)` 五系数**逐位相同**；**40 个种子无越界 rho**，本包 400 个种子与“强选择效应”构造亦无——与文档 “rarely used” 一致。故测试钉住**可钉的部分**：四种均接受、未知值拒绝、**范围内逐位一致**、以及代码应实施的结构差异（`rhosigma` 的 sigma 一致性、`rholimited` 的**报告值 vs 协方差用值**分离）。**为不存在的 fixture 编造数值差异不如不写** |
 | `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；此前 `❌/⛔/❌` 是误标；见 §13.200 |
 
 ### 5.13 `EndogenousTreatmentRegress` → `etregress`

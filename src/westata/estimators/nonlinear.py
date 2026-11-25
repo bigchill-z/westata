@@ -1551,6 +1551,41 @@ def frontier_gradient(
 # ---------------------------------------------------------------------------
 
 
+#: How many passes `define()` substitution may take before declaring a cycle.
+_DEFINE_MAX_PASSES = 32
+
+
+def _expand_definitions(expression: str, definitions: "dict[str, str]") -> str:
+    """Replace every ``{name:}`` in ``expression`` by its ``define()`` body, iteratively.
+
+    MEASURED on StataNow 19.5: `define(g:exp({b2}*x))` with `{g:}` in the model gives coefficients identical to
+    writing `exp({b2}*x)` inline, so this is a notational device and a substitution is the faithful
+    implementation.
+
+    The pass loop exists because a definition may refer to another definition. A cap is needed too: without one,
+    `define(a:{b:}) define(b:{a:})` expands forever, and a hang is a worse failure than a message.
+    """
+
+    if not definitions:
+        return expression
+    resolved = dict(definitions)
+    current = expression
+    for _ in range(_DEFINE_MAX_PASSES):
+        previous = current
+        for name, body in resolved.items():
+            current = current.replace("{" + name + ":}", "(" + body + ")")
+        if current == previous:
+            return current
+    raise ValueError(
+        "nl: define() did not settle after "
+        + str(_DEFINE_MAX_PASSES)
+        + " passes; the definitions refer to each other in a cycle ("
+        + ", ".join(sorted(resolved))
+        + ")"
+    )
+
+
+
 class Nl:
     """Nonlinear least squares (Stata ``nl``).
 
@@ -1609,6 +1644,7 @@ class Nl:
         subset: Any = None,
         weights: Any = None,
         weight_type: str | None = None,
+        define: "dict[str, str] | None" = None,
     ) -> "Nl":
         """Build the model from ``"y = {b0} * exp(-{b1} * x)"``.
 
@@ -1640,6 +1676,13 @@ class Nl:
         lhs, rhs = formula.split("=", 1)
         lhs = lhs.strip()
         rhs = rhs.strip()
+        # `define()` IS A TEXT SUBSTITUTION, applied BEFORE the brace parser sees the expression.
+        # MEASURED on StataNow 19.5: `define(g:exp({b2}*x))` with `{g:}` gives coefficients identical
+        # to spelling `exp({b2}*x)` inline, so the option is notational and substitution is the
+        # faithful handling. It runs before brace translation because the BODIES carry braces of
+        # their own ({b2}), which must go through that same translation afterwards.
+        if define:
+            rhs = _expand_definitions(rhs, dict(define))
         if not lhs:
             raise ValueError("nl: the formula has no dependent variable before '='")
         if lhs not in data.columns:

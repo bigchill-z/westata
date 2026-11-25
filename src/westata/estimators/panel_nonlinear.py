@@ -3087,10 +3087,24 @@ class PanelPoisson(_PanelBase):
         _restriction = _panel_constraint(
             constraints, self._param_names, self._model_name
         )
+        # `vce(cluster var)` IS REFUSED RATHER THAN APPROXIMATED. MEASURED on StataNow 19.5 (40x8
+        # panel): `xtpoisson cnt x, re` gives se .0458394, `vce(robust)` .0549440 and
+        # `vce(cluster id)` .0549448 -- the cluster variable happens to equal the panel here, so the
+        # difference is only the 8e-7 factor. But `_panel_robust_covariance` asks the objective for one
+        # group's contribution BY PANEL INDEX (`negative(theta, only)`), so for a cluster variable that
+        # is NOT the panel it would difference the wrong rows and return a confidently wrong number.
+        # Making it correct needs the objective to accept an arbitrary observation index set, which is a
+        # refactor of every caller. Refusing keeps the gap visible; accepting and returning the robust
+        # figure would be the "accepted and ignored" defect this project keeps finding.
         if requested_cov not in ("nonrobust", "robust", "hc0"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust, robust"
+                    f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
+                    "supported: nonrobust, robust. vce(cluster var) is REFUSED rather than "
+                    "approximated: the sandwich asks the objective for one group's contribution by "
+                    "PANEL index, so a cluster variable that is not the panel would difference the "
+                    "wrong rows. Stata measures .0549448 for vce(cluster id) against .0549440 for "
+                    "vce(robust) on a 40x8 fixture."
             )
         if self._method == "fe":
             if requested_cov != "nonrobust":

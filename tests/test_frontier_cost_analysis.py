@@ -77,11 +77,14 @@ def _frame(seed: int = 4401, n: int = 400) -> "tuple[np.ndarray, np.ndarray]":
     return y, np.column_stack([np.ones(n), x])
 
 
-def test_cost_is_still_not_accepted() -> None:
-    """The gap is recorded, not papered over: `cost` is not a parameter yet."""
+def test_cost_is_now_accepted() -> None:
+    """THE GAP THIS FILE RECORDED IS CLOSED. `cost` is a real option now; the three defects that blocked
+    it are described in the module docstring and in tests/test_frontier_cost.py."""
 
-    with pytest.raises(TypeError):
-        ws.Frontier.from_formula("y ~ x", __import__("pandas").DataFrame({"y": [1.0], "x": [0.0]}), cost=True)
+    import pandas as pd
+
+    assert "cost" in __import__("inspect").signature(ws.Frontier.from_formula).parameters
+    assert ws.Frontier.from_formula("y ~ x", pd.DataFrame({"y": [1.0, 2.0], "x": [0.0, 1.0]}), cost=True) is not None
 
 
 def test_the_production_frontier_still_fits() -> None:

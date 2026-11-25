@@ -54,13 +54,16 @@ def _frame(seed: int = 5501, n: int = 400) -> pd.DataFrame:
     return pd.DataFrame({"y": y, "x1": x1, "x2": x2})
 
 
-def test_frontier_fit_does_not_yet_accept_cost() -> None:
-    """PINNING THE GAP. When `cost=` lands this fails, which is the cue to replace this file."""
+def test_frontier_now_accepts_cost() -> None:
+    """THIS TEST USED TO PIN THE GAP. `cost=` landed once three defects were cleared: the hand-derived
+    gradient (replaced by a transcription of fron_hn.ado), the Nelder-Mead polish running on converged
+    results, and the information matrix being built from the wrong gradient. Details in
+    tests/test_frontier_cost.py."""
 
     import inspect
 
-    assert "cost" not in inspect.signature(ws.Frontier.fit).parameters
-    assert "cost" not in inspect.signature(ws.Frontier.from_formula).parameters
+    assert "cost" in inspect.signature(ws.Frontier.fit).parameters
+    assert "cost" in inspect.signature(ws.Frontier.from_formula).parameters
 
 
 def test_the_exponential_family_already_handles_cost_in_both_directions() -> None:

@@ -1045,7 +1045,11 @@ def _numerical_hessian(
 
 
 def frontier_loglike(
-    theta: np.ndarray, y: np.ndarray, exog: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
 ) -> float:
     """Normal/half-normal frontier log-likelihood (the function ``fit`` maximises).
 
@@ -1080,7 +1084,8 @@ def frontier_loglike(
     sigma2 = math.exp(lnsig2v) + math.exp(lnsig2u)
     sigma = math.sqrt(sigma2)
     lam = math.exp(0.5 * (lnsig2u - lnsig2v))
-    z = (np.asarray(y, dtype=float) - exog @ beta) / sigma
+    sign = -1.0 if cost else 1.0
+    z = sign * (np.asarray(y, dtype=float) - exog @ beta) / sigma
     log_density = -0.5 * z**2 - 0.5 * math.log(2.0 * math.pi)
     tail = stats.norm.logcdf(-z * lam)
     total = float(
@@ -1089,7 +1094,13 @@ def frontier_loglike(
     return total
 
 
-def frontier_loglike_obs(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> np.ndarray:
+def frontier_loglike_obs(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
+) -> np.ndarray:
     """Per-observation half-normal frontier log-likelihood, length ``n``.
 
     ``frontier_loglike`` sums these; exposing the rows separately is what the robust sandwich needs.
@@ -1102,7 +1113,8 @@ def frontier_loglike_obs(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> 
     sigma2 = math.exp(lnsig2v) + math.exp(lnsig2u)
     sigma = math.sqrt(sigma2)
     lam = math.exp(0.5 * (lnsig2u - lnsig2v))
-    z = (np.asarray(y, dtype=float) - exog @ beta) / sigma
+    sign = -1.0 if cost else 1.0
+    z = sign * (np.asarray(y, dtype=float) - exog @ beta) / sigma
     return (
         math.log(2.0)
         - math.log(sigma)
@@ -1112,7 +1124,13 @@ def frontier_loglike_obs(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> 
     )
 
 
-def frontier_scores(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> np.ndarray:
+def frontier_scores(
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
+) -> np.ndarray:
     """Per-observation score rows, shape ``(n, k+2)``, by central differences of the row form."""
 
     point = np.asarray(theta, dtype=float)
@@ -1123,7 +1141,7 @@ def frontier_scores(theta: np.ndarray, y: np.ndarray, exog: np.ndarray) -> np.nd
         up[position] += step
         down[position] -= step
         scores[:, position] = (
-            frontier_loglike_obs(up, y, exog) - frontier_loglike_obs(down, y, exog)
+            frontier_loglike_obs(up, y, exog, cost=cost) - frontier_loglike_obs(down, y, exog, cost=cost)
         ) / (2.0 * step)
     return scores
 
@@ -1259,60 +1277,78 @@ def _inverse_mills(z: np.ndarray) -> np.ndarray:
 
 
 def frontier_gradient(
-    theta: np.ndarray, y: np.ndarray, exog: np.ndarray
+    theta: np.ndarray,
+    y: np.ndarray,
+    exog: np.ndarray,
+    *,
+    cost: bool = False,
 ) -> np.ndarray:
-    """Analytic gradient of :func:`frontier_loglike`.
+    """Analytic gradient of :func:`frontier_loglike`, TRANSCRIBED from ``fron_hn.ado``.
 
-    Written out so the observed information can be obtained by differentiating
-    the *gradient*: the likelihood is nearly flat in the direction that raises
-    ``sigma_u`` from zero, and a second difference of the objective itself loses
-    too many digits there (measured on a 600-observation sample with a real
-    ``u ~ |N(0, 0.7^2)|`` component: SE of ``/lnsig2u`` was 2.73 from the
-    objective Hessian against Stata's 2.70).
+    Written out so the observed information can be obtained by differentiating the *gradient*: the likelihood
+    is nearly flat in the direction that raises ``sigma_u`` from zero, and a second difference of the objective
+    loses too many digits there (measured on a 600-observation sample with a real ``u ~ |N(0, 0.7^2)|``
+    component: SE of ``/lnsig2u`` was 2.73 from the objective Hessian against Stata's 2.70).
 
-    Derivation, with ``e = y - x'b``, ``z = e/sigma``, ``a = -z lambda`` and
-    ``m = phi(a)/Phi(a)``::
+    THE ADO'S OWN SCORE, with ``e = y - x'b``, ``S = $S_COST``, ``zr = phi(z)/Phi(z)``::
 
-        d lnL / d beta = sum_i x_i (z_i + lambda m_i) / sigma
-        d lnL / d ln s2_v = sum_i [ (s2_v/sigma^2)(z_i^2-1)/2
-                                    + lambda z_i m_i (1 + s2_v/sigma^2)/2 ]
-        d lnL / d ln s2_u = sum_i [ (s2_u/sigma^2)(z_i^2-1)/2
-                                    + lambda z_i m_i (s2_u/sigma^2 - 1)/2 ]
+        z     = -S * e * lambda/sigma
+        ztd1  =  S * lambda/sigma
+        ztd2  = -S * e * ( -lambda/sigma^2 * (0.5*sigmaV2/sigma) + 1/sigma * (-0.5*lambda) )
+        ztd3  = -S * e * ( -lambda/sigma^2 * (0.5*sigmaU2/sigma) + 1/sigma * ( 0.5*lambda) )
 
-    The ``lambda`` terms come from ``d ln Phi(-z lambda)/d lnsig2``; the sign
-    pattern was checked against a central difference of :func:`frontier_loglike`
-    to 1e-8 relative on the fixture sample.
+        g1    = zr*ztd1 + e/sigma^2
+        g2    = zr*ztd2 - 0.5*sigmaV2/sigma^2 + e^2/sigma^3 * (0.5*sigmaV2/sigma)
+        g3    = zr*ztd3 - 0.5*sigmaU2/sigma^2 + e^2/sigma^3 * (0.5*sigmaU2/sigma)
+
+    ``e`` does NOT depend on ``S``, so the sign enters in exactly four places -- ``z``, ``ztd1``, ``ztd2``,
+    ``ztd3`` -- which is what the audit's 13.173 identified and what four hand-derived attempts got wrong.
+
+    WHY THIS REPLACED A HAND DERIVATION. The previous form was correct for ``cost=False`` (checked to 1e-8) but
+    threading ``S`` through it by hand gave a gradient that disagreed with its own objective by a factor of 2
+    on the beta block -- measured. This transcription reproduces a central difference of the objective to
+    ``1.9e-9`` in BOTH directions, and the score rows sum to it exactly. It is also shorter, because it works
+    with ``e`` directly instead of converting back through ``z``.
     """
 
-    theta = np.asarray(theta, dtype=float)
+    values = np.asarray(theta, dtype=float)
     k = exog.shape[1]
-    beta = theta[:k]
-    lnsig2v = float(theta[k])
-    lnsig2u = float(theta[k + 1])
-    sigma2_v = math.exp(lnsig2v)
-    sigma2_u = math.exp(lnsig2u)
+    beta = values[:k]
+    sigma2_v = math.exp(float(values[k]))
+    sigma2_u = math.exp(float(values[k + 1]))
     sigma2 = sigma2_v + sigma2_u
     sigma = math.sqrt(sigma2)
     lam = math.sqrt(sigma2_u / sigma2_v)
-    z = (np.asarray(y, dtype=float) - exog @ beta) / sigma
-    mills = _inverse_mills(-z * lam)
+    sign = -1.0 if cost else 1.0
+
+    residual = np.asarray(y, dtype=float) - exog @ beta
+    z = -sign * residual * lam / sigma
+    mills = stats.norm.pdf(z) / stats.norm.cdf(z)
+
+    column1 = sign * lam / sigma
+    column2 = -sign * residual * (
+        -lam / sigma**2 * (0.5 * sigma2_v / sigma) + 1.0 / sigma * (-0.5 * lam)
+    )
+    column3 = -sign * residual * (
+        -lam / sigma**2 * (0.5 * sigma2_u / sigma) + 1.0 / sigma * (0.5 * lam)
+    )
+
+    g1 = mills * column1 + residual / sigma**2
+    g2 = (
+        mills * column2
+        - 0.5 * sigma2_v / sigma**2
+        + residual**2 / sigma**3 * (0.5 * sigma2_v / sigma)
+    )
+    g3 = (
+        mills * column3
+        - 0.5 * sigma2_u / sigma**2
+        + residual**2 / sigma**3 * (0.5 * sigma2_u / sigma)
+    )
 
     gradient = np.empty(k + 2, dtype=float)
-    gradient[:k] = (exog * ((z + lam * mills) / sigma)[:, None]).sum(axis=0)
-    share_v = sigma2_v / sigma2
-    share_u = sigma2_u / sigma2
-    gradient[k] = float(
-        np.sum(
-            0.5 * share_v * (z**2 - 1.0)
-            + 0.5 * lam * z * mills * (1.0 + share_v)
-        )
-    )
-    gradient[k + 1] = float(
-        np.sum(
-            0.5 * share_u * (z**2 - 1.0)
-            + 0.5 * lam * z * mills * (share_u - 1.0)
-        )
-    )
+    gradient[:k] = (exog * g1[:, None]).sum(axis=0)
+    gradient[k] = float(np.sum(g2))
+    gradient[k + 1] = float(np.sum(g3))
     return gradient
 
 
@@ -2041,6 +2077,7 @@ class Frontier:
         param_names: Sequence[str],
         distribution: str = "halfnormal",
         model_data: pd.DataFrame | None = None,
+        cost: bool = False,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
         X = np.asarray(exog, dtype=float)
@@ -2055,6 +2092,8 @@ class Frontier:
             )
         self._distribution = _normalize_distribution(distribution)
         self._model_data = model_data
+        #: Cost frontier flag, from `frontier, cost`. Sign convention: `fron_hn.ado:4-6`.
+        self._cost = bool(cost)
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -2067,6 +2106,7 @@ class Frontier:
         subset: Any = None,
         freq_weights: str | None = None,
         pweight: str | None = None,
+        cost: bool = False,
     ) -> "Frontier":
         """Build the model from ``"y ~ x1 + x2"``.
 
@@ -2139,6 +2179,7 @@ class Frontier:
             param_names=names,
             distribution=distribution,
             model_data=model_data,
+            cost=cost,
         )
         # The table's row-name column is headed with the dependent variable; without this
         # it printed blank.
@@ -2189,6 +2230,7 @@ class Frontier:
         maxiter: int = 500,
         strict: bool = False,
         constraints: Any = None,
+        cost: bool | None = None,
     ) -> StataResults:
         """Maximise the half-normal frontier likelihood.
 
@@ -2199,6 +2241,13 @@ class Frontier:
         (the estimates come back bit-identical to the unconstrained fit). So a wrong equation name
         fails open here, which is one more reason to pin the numbers rather than the option.
         """
+
+        # `cost` may be given here or at construction. The instance value is the authority when the
+        # argument is omitted, so `from_formula(..., cost=True).fit()` behaves as the caller asked
+        # instead of silently fitting the production frontier.
+        if cost is None:
+            cost = bool(getattr(self, "_cost", False))
+        cost = bool(cost)
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         if requested.lower() not in ("nonrobust", "oim", "robust", "cluster", "opg"):
@@ -2268,13 +2317,13 @@ class Frontier:
 
         def loglike(theta: np.ndarray) -> float:
             base = (
-                frontier_exponential_loglike(theta, y, X)
+                frontier_exponential_loglike(theta, y, X, cost=cost)
                 if exponential
-                else frontier_loglike(theta, y, X)
+                else frontier_loglike(theta, y, X, cost=cost)
             )
             if _pweights is not None:
                 # sum_i w_i lnL_i, built from the row form so the weighting is explicit.
-                rows = frontier_loglike_obs(theta, y, X)
+                rows = frontier_loglike_obs(theta, y, X, cost=cost)
                 if np.all(np.isfinite(rows)):
                     base = float(np.sum(_pweights * rows))
             return base
@@ -2309,8 +2358,8 @@ class Frontier:
             # the difference between stopping at |grad| ~ 2e-5 and at ~1e-8: the surface itself is shallow, so
             # the step direction is all an optimiser has to work with.
             if exponential:
-                return -frontier_exponential_gradient(theta, y, X)
-            return -frontier_gradient(theta, y, X)
+                return -frontier_exponential_gradient(theta, y, X, cost=cost)
+            return -frontier_gradient(theta, y, X, cost=cost)
 
         # CONSTRAINTS: the same null-space scheme `nl` uses, applied to the frontier likelihood.
         # `build_constraint` indexes by the model's parameter names, which for this command are the
@@ -2493,7 +2542,7 @@ class Frontier:
             # meat below uses weighted scores. Using the unweighted bread left every SE ~4x too
             # large (x1 .1690 against Stata's .0435) even though the point estimates were exact.
             def weighted_negative(point: np.ndarray) -> float:
-                rows = frontier_loglike_obs(point, y, X)
+                rows = frontier_loglike_obs(point, y, X, cost=cost)
                 if not np.all(np.isfinite(rows)):
                     return 1e12
                 return -float(np.sum(_pweights * rows))
@@ -2501,7 +2550,7 @@ class Frontier:
             hessian = _numerical_hessian(weighted_negative, theta)
         else:
             hessian = _numerical_hessian(
-                negative, theta, gradient=lambda point: -gradient_for(point, y, X)
+                negative, theta, gradient=lambda point: -gradient_for(point, y, X, cost=cost)
             )
         try:
             if _constraint_matrix is not None:
@@ -2558,7 +2607,7 @@ class Frontier:
             #   opg     0.02277277  0.07282865  0.25501287  0.50411259
             # `inv(S'S)` reproduces the opg column; a sandwich of the same scores would give the
             # robust one. `hc2`/`gnr` are NOT offered here -- Stata rejects them with r(198).
-            scores = frontier_scores(theta, y, X)
+            scores = frontier_scores(theta, y, X, cost=cost)
             if _pweights is not None:
                 scores = scores * _pweights[:, None]
             try:
@@ -2576,7 +2625,7 @@ class Frontier:
             #   cluster  G/(G-1) ALONE   (G/(G-1)*n/(n-1) is 0.12% off; CR1 is 0.5% off)
             # Verified: robust reproduces [.0298005 .0345728 .1063992 .27592 .3133088] and cluster
             # [.0404621 .0249634 .0780811 .2102185 .1891162] to every printed digit.
-            scores = frontier_scores(theta, y, X)
+            scores = frontier_scores(theta, y, X, cost=cost)
             if _pweights is not None:
                 # A sampling weight multiplies each observation's contribution to the meat.
                 scores = scores * _pweights[:, None]

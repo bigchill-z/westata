@@ -3491,7 +3491,7 @@ class PanelNbRegress(_PanelBase):
         return built
 
     def _fit_beta_random_effects(
-        self, *, maxiter: int = 500, strict: bool = False
+        self, *, maxiter: int = 500, strict: bool = False, constraints: Any = None
     ) -> StataResults:
         """Maximise the Beta-random-effects negative binomial likelihood (Stata ``xtnbreg, re``).
 
@@ -3528,29 +3528,85 @@ class PanelNbRegress(_PanelBase):
         beta0 = _poisson_start(X, y, self._row_weights)
         start = np.concatenate([beta0, [np.log(100.0), np.log(100.0)]])
 
-        result = optimize.minimize(
-            objective,
-            start,
-            method="Nelder-Mead",
-            options={
-                "maxiter": max(4000, int(maxiter) * 10),
-                "xatol": 1e-11,
-                "fatol": 1e-12,
-            },
-        )
-        theta = np.asarray(result.x, dtype=float)
-        best = float(result.fun)
-        converged = bool(result.success)
+        # CONSTRAINTS USE THE SHARED NULL-SPACE SCHEME: theta = offset + B z, optimised over the free z.
+        # A penalty is NOT used -- it would change the objective, and the reported standard errors are
+        # the inverse Hessian of that objective.
+        #
+        # MEASURED on StataNow 19.5 with `constraint define 1 [cnt]x = 0.3`: `xtnbreg cnt x, re
+        # constraints(1)` accepts and reports e(ll) -348.40646. (`fe` raises r(430) 'convergence not
+        # achieved' and `pa` refuses with r(198); those are handled elsewhere.)
+        _constraint_matrix = None
+        if constraints is not None:
+            from westata.estimators._constraints import (
+                build_constraint,
+                null_space,
+                particular_solution,
+            )
 
-        # POLISH with BFGS once Nelder-Mead has located the basin: the simplex is robust but slow to
-        # finish, and BFGS needs a good start to avoid stepping into the boundary.
-        polished = optimize.minimize(
-            objective, theta, method="BFGS", options={"maxiter": int(maxiter)}
-        )
-        if float(polished.fun) <= best:
-            theta = np.asarray(polished.x, dtype=float)
-            best = float(polished.fun)
-            converged = bool(polished.success) or converged
+            # /ln_r AND /ln_s ARE PADDED, NOT PINNED: a constraint on a slope must not implicitly fix
+            # either mixing parameter, so both get zero columns and the width still matches theta.
+            _matrix, _rhs = build_constraint(
+                constraints, list(_stata_names(self._param_names)) + ["/ln_r", "/ln_s"]
+            )
+            if _matrix.shape[1] != int(start.size):
+                raise ConsistencyError(
+                    "xtnbreg: constraints() addresses "
+                    f"{_matrix.shape[1]} parameter(s) but the model has {start.size}"
+                )
+            _constraint_matrix = _matrix
+            _basis = null_space(_matrix)
+            _offset = particular_solution(_matrix, _rhs)
+            if _basis.shape[1] == 0:
+                theta = np.asarray(_offset, dtype=float)
+                best = float(objective(theta))
+                converged = True
+            else:
+                _free = optimize.minimize(
+                    objective, start, method="Nelder-Mead",
+                    options={"maxiter": max(4000, int(maxiter) * 10), "xatol": 1e-11, "fatol": 1e-12},
+                )
+                _reduced = _basis.T @ (np.asarray(_free.x, dtype=float) - _offset)
+
+                def _constrained(vector: np.ndarray, _b=_basis, _o=_offset) -> float:
+                    return objective(_o + _b @ np.asarray(vector, dtype=float))
+
+                _outcome = optimize.minimize(
+                    _constrained, _reduced, method="Nelder-Mead",
+                    options={"maxiter": max(4000, int(maxiter) * 10), "xatol": 1e-11, "fatol": 1e-12},
+                )
+                _polished = optimize.minimize(
+                    _constrained, np.asarray(_outcome.x, dtype=float), method="BFGS",
+                    options={"maxiter": int(maxiter)},
+                )
+                if float(_polished.fun) <= float(_outcome.fun):
+                    _outcome = _polished
+                theta = _offset + _basis @ np.asarray(_outcome.x, dtype=float)
+                best = float(_outcome.fun)
+                converged = bool(_outcome.success)
+        else:
+            result = optimize.minimize(
+                objective,
+                start,
+                method="Nelder-Mead",
+                options={
+                    "maxiter": max(4000, int(maxiter) * 10),
+                    "xatol": 1e-11,
+                    "fatol": 1e-12,
+                },
+            )
+            theta = np.asarray(result.x, dtype=float)
+            best = float(result.fun)
+            converged = bool(result.success)
+
+            # POLISH with BFGS once Nelder-Mead has located the basin: the simplex is robust but slow to
+            # finish, and BFGS needs a good start to avoid stepping into the boundary.
+            polished = optimize.minimize(
+                objective, theta, method="BFGS", options={"maxiter": int(maxiter)}
+            )
+            if float(polished.fun) <= best:
+                theta = np.asarray(polished.x, dtype=float)
+                best = float(polished.fun)
+                converged = bool(polished.success) or converged
 
         if not converged and best < 1e12:
             steps = 1e-6 * np.maximum(np.abs(theta), 1.0)
@@ -3629,6 +3685,7 @@ class PanelNbRegress(_PanelBase):
         strict: bool = False,
         irr: bool = False,
         level: float | None = None,
+        constraints: Any = None,
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
@@ -3648,6 +3705,16 @@ class PanelNbRegress(_PanelBase):
             #     xtgee cnt x, family(poisson) link(log) corr(exchangeable)    .4910949, .4357316
             # The first two agree to every digit, so the Poisson family must NOT be reused here.
             # Like every GEE fit there is no e(ll): the coefficients solve estimating equations.
+            # `pa` REFUSES constraints(), AS STATS DOES. MEASURED on StataNow 19.5:
+            #     xtnbreg cnt x, pa constraints(3)   ->   option constraints() not allowed   r(198)
+            # Like every GEE fit the coefficients solve estimating equations, so there is no
+            # likelihood for a constraint to restrict.
+            if constraints is not None:
+                raise UnsupportedError(
+                    f"{self._model_name}: constraints() is not allowed with method='pa'. "
+                    "Stata answers r(198) \"option constraints() not allowed\": the population-averaged "
+                    "estimator solves estimating equations, so there is no likelihood to restrict"
+                )
             return self._fit_gee(
                 maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
             )
@@ -3661,7 +3728,7 @@ class PanelNbRegress(_PanelBase):
             # /ln_r 3.200603, /ln_s 2.740571, e(ll) -423.524002367802. The likelihood below
             # reproduces that e(ll) to every printed digit at Stata's own estimates.
             return self._fit_beta_random_effects(
-                maxiter=maxiter, strict=strict
+                maxiter=maxiter, strict=strict, constraints=constraints
             )
 
         X = self._X

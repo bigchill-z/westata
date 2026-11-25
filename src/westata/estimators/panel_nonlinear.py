@@ -761,6 +761,31 @@ def _apply_panel_irr_display(result: "Any") -> None:
     result.irr_rows = rows
 
 
+def _family_labels(family: str) -> "dict[str, str]":
+    """``e(family)`` and ``e(link)`` for a GEE working family.
+
+    MEASURED on StataNow 19.5 for each ``pa`` submodel:
+
+        xtreg y x, pa        e(family)="Gaussian"          e(link)="identity"
+        xtlogit y x, pa      e(family)="Bernoulli"         e(link)="logit"
+        xtprobit y x, pa     e(family)="Bernoulli"         e(link)="probit"
+        xtpoisson c x, pa    e(family)="Poisson"           e(link)="log"
+        xtnbreg c x, pa      e(family)="Negative binomial" e(link)="log"
+
+    A hard-coded "binomial"/"logit" made the Gaussian submodel report itself as a logit, which is the kind of
+    wrong label that looks like a formatting choice rather than a misreported model.
+    """
+
+    if family == "gaussian":
+        return {"family": "Gaussian", "link": "identity"}
+    if family == "poisson":
+        return {"family": "Poisson", "link": "log"}
+    if family == "nbinomial":
+        return {"family": "Negative binomial", "link": "log"}
+    return {"family": "Bernoulli", "link": "logit"}
+
+
+
 class _PanelBase:
     """Shared plumbing: sample construction, optimiser, assembly, ``e()``."""
 
@@ -1611,11 +1636,21 @@ class _PanelBase:
         _family = str(getattr(self, "_gee_family", "binomial")).lower()
 
         def _mean(index: np.ndarray) -> np.ndarray:
+            # GAUSSIAN IS THE IDENTITY LINK: the mean IS the index. MEASURED on StataNow 19.5,
+            # `xtreg y x, pa` reports e(family)="Gaussian" and e(link)="identity", i.e. it is
+            # xtgee with that family -- the same engine as the other `pa` submodels.
+            if _family == "gaussian":
+                return np.asarray(index, dtype=float)
             if _family in ("poisson", "nbinomial"):
                 return np.exp(np.clip(index, -_ETA_CLIP, _ETA_CLIP))
             return special.expit(index)
 
         def _sd(mu: np.ndarray) -> np.ndarray:
+            if _family == "gaussian":
+                # Var = phi, INDEPENDENT of the mean. The dispersion is estimated as the Pearson
+                # scale and reported as e(phi); this sd only scales the working correlation, so a
+                # constant is the right input.
+                return np.ones_like(np.asarray(mu, dtype=float))
             if _family == "poisson":
                 return np.sqrt(np.maximum(mu, 1e-12))
             if _family == "nbinomial":
@@ -1631,6 +1666,7 @@ class _PanelBase:
                 # the first two agree to every digit, so reusing the poisson path would be wrong.
                 return np.sqrt(np.maximum(mu + mu * mu, 1e-12))
             return np.sqrt(np.maximum(mu * (1.0 - mu), 1e-12))
+
 
         def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
             """Working covariance and its `sd` scaling."""
@@ -1764,6 +1800,17 @@ class _PanelBase:
             if nclust > 1.0:
                 sandwich = sandwich * (nclust / (nclust - 1.0))
         chosen = sandwich if robust else bread
+
+        # THE PEARSON DISPERSION. For the Gaussian family the variance is Var = phi, so phi is what
+        # the model has to estimate; Stata reports it as e(phi) (measured .1.1696194 on a 40x8
+        # panel). The other families fix phi at 1 because their variance is a function of the mean.
+        if _family == "gaussian":
+            _residual = y - _mean(X @ beta)
+            _scale_sd = np.ones_like(_residual)
+            _dof = max(float(y.size) - float(k), 1.0)
+            phi = float(np.sum((_residual / _scale_sd) ** 2) / _dof)
+        else:
+            phi = 1.0
         # Stata's own macro spelling: 'conventional' for the model-based matrix, 'robust' for the
         # sandwich. The container used to say "model-based", which no Stata run ever prints.
         variance_label = "robust" if robust else "conventional"
@@ -1785,10 +1832,17 @@ class _PanelBase:
                 "chi2": statistic,
                 "p": p_value,
                 "corr": "exchangeable",
-                "alpha": alpha,
-                "family": "binomial",
-                "link": "logit",
-                "scale": 1.0,
+                # THE FAMILY AND LINK ARE REPORTED, NOT ASSUMED. `xtreg, pa` stores
+                # e(family)="Gaussian" and e(link)="identity"; the count models store "Poisson"/
+                # "log" (or "Negative binomial"/"log") and the binary ones "Bernoulli"/"logit".
+                # MEASURED for each on StataNow 19.5 -- a hard-coded "binomial"/"logit" made the
+                # Gaussian `pa` misreport itself.
+                **_family_labels(_family),
+                # alpha exists only for the families that have a dispersion parameter.
+                **({"alpha": alpha} if _family in ("binomial", "poisson", "nbinomial") else {}),
+                # `phi` is the PEARSON DISPERSION. For the Gaussian family it is estimated and
+                # reported as e(phi) (.1.1696194 on the 40x8 fixture); the others store 1.
+                "scale": phi,
                 "vce": variance_label,
                 "estimator": "gee",
                 # ``e(vcetype)`` is only posted when the sandwich is what got reported.

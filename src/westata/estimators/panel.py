@@ -594,6 +594,8 @@ class PanelRegressFE:
         time_effects: bool = False,
         wls: bool = False,
         sa: bool = False,
+        iterate: int | None = None,
+        tolerance: float | None = None,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -625,6 +627,30 @@ class PanelRegressFE:
             The panel is unusable as given (duplicate cells, missing columns,
             too few clusters, no residual degrees of freedom).
         """
+
+        # `iterate()`/`tolerance()` ARE ACCEPTED, VALIDATED, AND RECORDED AS IGNORED. MEASURED on
+        # StataNow 19.5 (`xtreg y x, fe iterate(1)` and `... tolerance(0.01)`):
+        #
+        #   note: an iterative algorithm is not required when a single variable is
+        #         absorbed; option iterate() ignored.
+        #
+        # and the coefficients and standard errors are BIT-IDENTICAL to the plain fit. With ONE
+        # absorbed dimension the within transformation is exact, so there is nothing for an
+        # alternating-projection iteration to do.
+        #
+        # Refusing them would reject a command Stata runs; ignoring them silently would hide that no
+        # decision was made. `Areg` already handles the same pair this way.
+        if iterate is not None:
+            if not isinstance(iterate, int) or isinstance(iterate, bool) or iterate < 1:
+                raise ValueError(
+                    f"{self._stata_command}: iterate must be a positive integer; got {iterate!r}"
+                )
+        if tolerance is not None:
+            _tolerance = float(tolerance)
+            if not 0.0 < _tolerance < 1.0:
+                raise ValueError(
+                    f"{self._stata_command}: tolerance must lie in (0, 1); got {tolerance!r}"
+                )
 
         y, X = self._design()
         self._kept_index = self._data.index
@@ -844,6 +870,16 @@ class PanelRegressFE:
         if omitted:
             results.omitted_columns = tuple(omitted)
             results.all_columns = tuple(original_columns)
+        # STATS PRINTS THIS NOTE FOR EITHER OPTION WHEN A SINGLE DIMENSION IS ABSORBED, and the
+        # estimates are unchanged -- MEASURED on StataNow 19.5, `xtreg y x, fe iterate(1)` and
+        # `... tolerance(0.01)` give x .5708099 se .0897072, bit-identical to the plain fit.
+        # Recording it is the whole observable difference, which is why the options are ACCEPTED
+        # rather than refused and not merely ignored.
+        if iterate is not None or tolerance is not None:
+            results._stata_notes = [
+                "note: an iterative algorithm is not required when a single variable is",
+                "      absorbed; option iterate() ignored.",
+            ]
         return results
 
     # -------------------------------------------------------------- internals

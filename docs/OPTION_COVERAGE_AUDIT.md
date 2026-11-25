@@ -446,9 +446,9 @@
 | `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
 | `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | panel.py:310-312 | |
-| `cre`+`nomeans` | 无 | ❌ | help:60,133 | **整个 CRE 子模型缺失** |
-| `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | 无 | ❌ | help:87-91,226-246 | **整个 PA 子模型缺失** |
-| `iterate()/tolerance()/nolog`（FE APM） | 无 | ❌ | help:190-194 | |
+| `cre`+`nomeans` | `fit(cre=True, nomeans=True)` | ✅ | panel.py `PanelRegressRE.fit` | **已实现**：`cre` 加面板均值（Mundlak），系数 `.5493068`/`.9761886`/`m_x .6155726` **逐位命中**；⚠️ SE 差 0.1–1%（**非单因子**，见 options.md #23）|
+| `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | `ws.PanelRegressPA` | ✅/❌ | panel_nonlinear.py `PanelRegressPA` | **`pa` 已实现**：`x .5596229/.0625491` 逐位命中，≡ `xtgee family(gaussian) link(identity)`；`corr()/force/nmp/rgf/scale()` 仍缺 |
+| `iterate()/tolerance()` | `fit(iterate=, tolerance=)` | ✅ | panel.py `PanelRegressFE.fit` | **已实现**：单效应下为 **no-op**（实测系数与 SE **逐位不变** `.5708099/.0897072`），但**校验并记录 Stata 的 note**；`iterate(0)`/`1.5` 拒绝。`nolog` 属显示类 |
 | maximize_options（MLE） | 无（内部固定优化器） | ⚠️ | panel.py:2587-2597 | |
 
 ### 6.2 `xtlogit` → PanelLogit

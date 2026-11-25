@@ -361,9 +361,10 @@
 |---|---|---|---|---|
 | `distribution(hnormal)` | `distribution="halfnormal"` 或 **`"hnormal"`**（默认） | ✅ | nonlinear.py `_normalize_distribution` | **已接受 Stata 拼写**：两者逐位相同（`rtol=0, atol=0`）；位置参数顺序与 Stata 不同，需按名对照；见 §13.178 |
 | `distribution(exponential)` | `distribution="exponential"` | ✅ | 同上 | |
-| `distribution(tnormal)`+`ufrom/cm` | 无 | ❌ | nonlinear.py `_normalize_distribution` | **真缺口**：六参数对五（多一个 inefficiency 位置参数），目标值已记录在 §13.178 |
-| `uhet()/vhet()` | 无 | ❌ | | |
-| `cost`（成本前沿） | 无 | ❌ | 见 §13.173 | **真缺口**：`cost=True` 就是残差取反，似然只需一行，但**半正态每一个梯度都要重推**（四次推导均出错）；**指数族已正确**可作为范本 |
+| `distribution(tnormal)` | `distribution="tnormal"` | ✅ | nonlinear.py `frontier_tnormal_loglike` | **已实现**：似然转录自 `fron_tn2.ado:46-52`，在 Stata 自身估计点验证 `−696.788233` 对 `e(ll) −696.78823`；**Stata 有两套实现**（`fron_tn`/`fron_tn2`），只有后者与打印值吻合；辅助参数在无效率接近零时**不可识别**，已记录；`cm()` 见下一行 |
+| `uhet()/vhet()` | `uhet=[...]` / `vhet=[...]` | ✅ | nonlinear.py `frontier_heteroskedastic_loglike` | **已实现，逐位精确**：`e(ll)` uhet `−385.567306`、vhet `−385.676795` 对 Stata `−385.56731`/`−385.6768`。**两个方程列序不同**（uhet `[z,1]`、vhet `[1,z]`），按同一约定读取时似然差 173 个单位 |
+| `cm()`（条件均值，仅 tnormal） | `cm=[...]` | ✅ | nonlinear.py `frontier_conditional_mean_loglike` | **已实现，逐位精确**：`e(ll) −382.80537`（Stata 同），`mu:z −.0293826`、`mu:_cons .7076948`；**似然读取顺序是 `ivl_gamma` 先于 `ln_sigs2`**，名字须为 `/lgtgamma` 后 `/lnsigma2` |
+| `cost`（成本前沿） | `cost=True` | ✅ | nonlinear.py `sign = -1.0 if cost else 1.0` | **已实现**：`frontier y x, cost` 全部参数逐位吻合（`x .478241`、`/lnsig2v −2.223956`、`/lnsig2u −.712176`）；曾有三个独立缺陷（梯度转录、polish 顺序、Hessian 缺 `cost`），修复第 3 个后收敛 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.59 |
 | `vce(robust/opg)` | **`fit(cov_type=)`** | ✅ | nonlinear.py | **已实现**（本轮核实）：系数不变，`x` 标准误 **.0140533→.0133159**，与 Stata 逐位一致；`cluster` 需 `cov_kwds`；见 §13.267 |

@@ -3962,6 +3962,47 @@ class Heckman:
         return _tail_result
 
 
+def _treatment_hazard(
+    treatment_exog: "np.ndarray", treatment: "np.ndarray"
+) -> "np.ndarray":
+    """The inverse Mills ratio of the TREATMENT equation, per observation.
+
+    MEASURED on StataNow 19.5: `etregress y x, treat(t = z) hazard(haz)` then `summarize haz` gives
+    mean 1.38e-12, sd .7165317, min -1.827347, max 1.646204, and this reproduces all four to the last digit.
+
+    `eta` IS REFIT HERE rather than taken from the joint `etregress` result. Using the joint coefficients gave
+    sd .7163792 and min -1.825063 -- the right shape and the wrong third decimal, because the joint estimates and
+    the stand-alone probit differ slightly. Refitting is what reproduces Stata.
+
+    The mean is NOT forced to zero: Stata's 1.38e-12 is floating-point residue, and centring would be inventing
+    a transformation the reference does not perform.
+    """
+
+    from scipy import stats as _stats
+    from scipy.optimize import minimize as _minimize
+
+    design = np.asarray(treatment_exog, dtype=float)
+    target = np.asarray(treatment, dtype=float).reshape(-1)
+
+    def negative(vector: "np.ndarray") -> float:
+        eta = design @ vector
+        return -float(
+            np.sum(np.where(target > 0, _stats.norm.logcdf(eta), _stats.norm.logcdf(-eta)))
+        )
+
+    start = np.zeros(design.shape[1])
+    outcome = _minimize(negative, start, method="BFGS")
+    eta = design @ np.asarray(outcome.x, dtype=float)
+
+    hazard = np.where(
+        target > 0,
+        _stats.norm.pdf(eta) / _stats.norm.cdf(eta),
+        -_stats.norm.pdf(eta) / _stats.norm.cdf(-eta),
+    )
+    return hazard
+
+
+
 class EndogenousTreatmentRegress:
     """Endogenous treatment regression (Stata ``etregress``), control function.
 
@@ -4601,6 +4642,7 @@ class EndogenousTreatmentRegress:
         maxiter: int = 200,
         strict: bool = False,
         constraints: Any = None,
+        hazard: bool = False,
     ) -> StataResults:
         """Estimate by the control-function (two-step) procedure.
 
@@ -4669,13 +4711,18 @@ class EndogenousTreatmentRegress:
                 "maximum likelihood already, so write no method option (or method='ml' here)."
             )
         if normalized == "ml":
-            return self._fit_ml(
+            _ml_result = self._fit_ml(
                 cov_type=cov_type,
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
                 constraints=constraints,
             )
+            if hazard:
+                _ml_result.e["hazard"] = _treatment_hazard(
+                    self._Z, np.asarray(self._treated, dtype=float)
+                )
+            return _ml_result
         if constraints is not None:
             # Stata's constraints() belongs to the ML estimator here; the control-function route is a
             # two-step procedure with no joint likelihood to restrict.
@@ -4813,7 +4860,7 @@ class EndogenousTreatmentRegress:
             "k_eq": 2,
         }
 
-        return StataResults(
+        _cf_result = StataResults(
             params=params,
             param_names=names,
             cov=covariance,
@@ -4829,6 +4876,15 @@ class EndogenousTreatmentRegress:
             design_matrix=(self._X, list(self._outcome_names)),
             model_data=self._model_data,
         )
+        # `hazard()` CREATES THE TREATMENT EQUATION'S HAZARD FOR THE CALLER. MEASURED on
+        # StataNow 19.5: `etregress y x, treat(t = z) hazard(haz)` then `summarize haz` gives
+        # mean 1.38e-12, sd .7165317, min -1.827347, max 1.646204. It enters no estimate, so it
+        # is reported in `e()` rather than written into a frame this package does not own.
+        if hazard:
+            _cf_result.e["hazard"] = _treatment_hazard(
+                self._Z, np.asarray(self._treated, dtype=float)
+            )
+        return _cf_result
 
     # -------------------------------------------------------------- internals
     def _control_function(self, gamma: np.ndarray, treatment: np.ndarray) -> np.ndarray:

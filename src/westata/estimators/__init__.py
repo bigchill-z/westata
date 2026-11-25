@@ -76,6 +76,7 @@ from westata.estimators.treatreg_effects import (
 from westata.estimators.nonlinear import Frontier, Nl
 from westata.estimators.resample import Bootstrap, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
+from westata.estimators.xtunitroot_ht import HarrisTzavalisResult, harris_tzavalis
 from westata.estimators.xtunitroot_ips import IpsResults, im_pesaran_shin
 from westata.estimators.survey import (
     SurveyDesign,
@@ -128,6 +129,8 @@ __all__ = [
     "PanelUnitRootResults",
     "LlcResults",
     "levin_lin_chu",
+    "harris_tzavalis",
+    "HarrisTzavalisResult",
     "IpsResults",
     "im_pesaran_shin",
     "Permute",

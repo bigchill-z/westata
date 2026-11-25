@@ -445,12 +445,27 @@ def test_as_stata(
     }
 
 
+#: Ratio labels Stata accepts on `lincom`/`nlcom`, each as the column header it prints. MEASURED on StataNow
+#: 19.5: every one reports the SAME exponentiated value (1.619579 for `lincom x` after `regress y x`), so they
+#: differ only in the word above the column -- which `LincomResults.eform_label` already renders.
+_RATIO_LABELS: "dict[str, str]" = {
+    "eform": "exp(b)",
+    "or": "Odds ratio",
+    "irr": "IRR",
+    "rr": "RRR",
+    "hr": "Haz. ratio",
+    "shr": "SHR",
+}
+
+
+
 def lincom_as_stata(
     result: Any,
     expression: str,
     *,
     level: float = 0.95,
     eform: bool = False,
+    ratio_label: str | None = None,
 ) -> Any:
     """Evaluate one linear combination (Stata ``lincom``).
 
@@ -461,6 +476,17 @@ def lincom_as_stata(
     ``4.9369115``.  The constant is added to the estimate and never enters
     :math:`L V L'`.
     """
+
+    # THE RATIO OPTIONS ARE HEADERS, NOT DIFFERENT ARITHMETIC. `or`/`irr`/`rr`/`hr`/`shr` all report the
+    # same exponentiated value as `eform` -- measured, 1.619579 for `lincom x` -- so they only choose the
+    # word above the column. `ratio_label` carries that word and implies the exponentiation.
+    _label = _RATIO_LABELS.get(str(ratio_label).strip().lower()) if ratio_label else None
+    if ratio_label and _label is None:
+        raise ValueError(
+            "lincom: ratio_label accepts " + ", ".join(sorted(_RATIO_LABELS)) + "; got " + repr(ratio_label)
+        )
+    if _label:
+        eform = True
 
     names = list(result.param_names)
     if "=" in expression:
@@ -555,6 +581,10 @@ def lincom_as_stata(
         df=df_value,
         expression=constraint,
         eform=eform,
+        # ONLY AN EXPLICIT RATIO LABEL IS FORCED HERE. With `eform` alone the summary decides the word
+        # from the MODEL -- `logit ..., eform` must print "Odds ratio", not "exp(b)". Forcing "exp(b)"
+        # made a logit's eform table misreport its own heading, which the existing tests caught.
+        **({"eform_label": _label} if _label else {}),
         label="(1)",
         # THE RESPONSE NAME MUST BE CARRIED ACROSS THE REBUILD. `unshifted` has it, but this branch constructs a
         # NEW LincomResults and dropped it -- so `lincom x, or` printed an empty left column where Stata prints the

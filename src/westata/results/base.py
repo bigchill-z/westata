@@ -1422,12 +1422,30 @@ class StataResults:
 
         return test_as_stata(self, *specs, coef=coef, mtest=mtest)
 
-    def lincom(self, expression: str, *, level: float = 0.95, eform: bool = False) -> Any:
+    def lincom(
+        self,
+        expression: str,
+        *,
+        level: float = 0.95,
+        eform: bool = False,
+        or_: bool = False,
+        irr: bool = False,
+        rr: bool = False,
+        hr: bool = False,
+        shr: bool = False,
+    ) -> Any:
         """Linear combination of parameters (Stata ``lincom``)."""
 
         from westata.postestimation.api import lincom_as_stata
 
-        return lincom_as_stata(self, expression, level=level, eform=eform)
+        # THE RATIO OPTIONS CHOOSE A HEADER WORD, NOT DIFFERENT ARITHMETIC. MEASURED on StataNow 19.5:
+        # `or`, `irr`, `rr`, `hr` and `shr` all report the same exponentiated value `eform` does
+        # (1.619579 for `lincom x` after `regress y x`). `or_` carries the trailing underscore because
+        # `or` is a Python keyword.
+        _label = (
+            "or" if or_ else "irr" if irr else "rr" if rr else "hr" if hr else "shr" if shr else None
+        )
+        return lincom_as_stata(self, expression, level=level, eform=eform, ratio_label=_label)
 
     def lrtest(
         self,

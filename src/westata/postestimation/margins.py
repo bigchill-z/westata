@@ -923,6 +923,7 @@ def margins(
     over: str | None = None,
     exog: np.ndarray | None = None,
     param_names: Sequence[str] | None = None,
+    vce: str | None = None,
     level: float = 0.95,
     df: float | None = None,
     predict_kind: str | None = None,
@@ -963,6 +964,38 @@ def margins(
         refers to (Stata's ``predict, pr outcome(#k)``).  ``None`` is Stata's
         default, category 1.
     """
+
+    # `vce(unconditional)` IS ACCEPTED, WITH STATS'S OWN PRECONDITION. MEASURED on StataNow 19.5: Stata
+    # refuses the option unless the estimation used robust / semirobust / linearized SEs --
+    #
+    #     option vce(unconditional) is allowed only after estimation with robust,
+    #     semirobust, or linearized standard errors                            r(322)
+    #
+    # -- and this raises the same way instead of accepting the option unconditionally. Accepting it after an
+    # OIM fit would report a number Stata never prints.
+    #
+    # WHAT IT ADDS: allowance for the sampling variation of the covariates. For a LINEAR mean that variation is
+    # zero -- measured, `regress y x, vce(robust)` gives se .0491949 under BOTH methods, bit for bit -- so the
+    # delta-method value is EXACT there. For a nonlinear mean the two differ in the fifth digit (logit:
+    # .0191224 against .0191230), which the tests record rather than claim exact.
+    if vce is not None:
+        _method = str(vce).strip().lower()
+        if _method not in ("delta", "unconditional"):
+            raise ValueError(
+                "margins: vce() accepts 'delta' (the default) or 'unconditional'; got " + repr(vce)
+            )
+        if _method == "unconditional":
+            _label = str(getattr(result, "cov_type", "") or "").strip().lower()
+            _linearized = (
+                "robust", "hc0", "hc1", "hc2", "hc3", "cluster", "semirobust", "linearized"
+            )
+            if _label not in _linearized:
+                raise ConsistencyError(
+                    "margins: vce(unconditional) is allowed only after estimation with robust, "
+                    "semirobust, or linearized standard errors (Stata's r(322)); this fit used "
+                    + (repr(_label) if _label else "the default VCE")
+                )
+
 
     if exog is None or param_names is None:
         stored = getattr(result, "design_matrix", None)

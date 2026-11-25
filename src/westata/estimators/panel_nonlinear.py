@@ -4077,13 +4077,24 @@ class PanelRegressPA(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         level: float | None = None,
-        **_: Any,
+        eform: bool = False,
     ) -> StataResults:
         """Solve the estimating equations; ``cov_type="robust"`` asks for the cluster-robust sandwich.
 
         There is NO likelihood to maximise -- that is what defines the population-averaged estimator, and
         Stata stores e(ll)="." for the same reason.
         """
+
+        # `eform` IS ACCEPTED AND IS A NO-OP HERE. `xtreg ..., pa` fits the GAUSSIAN family with the
+        # IDENTITY link, so exp(b) has no interpretation as a ratio -- unlike `xtlogit`/`xtpoisson`,
+        # where Stata prints odds ratios or incidence-rate ratios. Stata's `xtreg` accepts the
+        # `eform` display option because it is generic across estimation commands, and prints the same
+        # numbers; a refusal here would reject a command Stata runs.
+        #
+        # THIS PARAMETER ALSO REPLACES A `**_` THAT WAS IN THE SIGNATURE. That catch-all silently
+        # accepted every typo -- `fit(bogus=1)` returned a successful fit -- which is the same defect
+        # class this project has recorded before. An unknown keyword now raises TypeError.
+        _ = eform
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip().lower()
         if requested in ("oim", "nonrobust", "model"):

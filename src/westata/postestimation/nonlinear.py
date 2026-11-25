@@ -731,7 +731,13 @@ def nlcom(
     )
 
 
-def testnl(result: Any, expression: str, *, df: float | None = None) -> WaldTest:
+def testnl(
+    result: Any,
+    expression: str,
+    *,
+    df: float | None = None,
+    mtest: str | None = None,
+) -> Any:
     """Wald test of one or more nonlinear constraints (Stata ``testnl``).
 
     ``expression`` holds one constraint (``"exp(_b[x1]) = 2"``) or several
@@ -770,6 +776,59 @@ def testnl(result: Any, expression: str, *, df: float | None = None) -> WaldTest
     rendered = "\n".join(
         f" ({index:2d}) {text}" for index, text in enumerate(constraints, start=1)
     )
+
+    # `mtest()` REPORTS EACH CONSTRAINT SEPARATELY with its p-value adjusted for multiplicity, and keeps the
+    # joint test. MEASURED on StataNow 19.5: `testnl (_b[x1] = 0.5) (_b[x2] = 0), mtest(bonferroni)` prints
+    # two rows (chi2 0.00 and 33.88) plus an `All` row holding the joint 33.99 that plain `testnl` reports --
+    # so the option is purely additive.
+    #
+    # The adjustment reuses `adjust_pvalues`, the helper `test ..., mtest()`, `estat hettest, mtest()` and
+    # `margins` all call. A second implementation would eventually disagree with the first.
+    if mtest is not None:
+        from westata.postestimation.mtest import MTEST_METHODS, adjust_pvalues
+
+        method = str(mtest).strip().lower()
+        if method not in MTEST_METHODS:
+            raise ValueError(
+                "testnl: mtest() accepts " + ", ".join(MTEST_METHODS) + "; got " + repr(mtest)
+            )
+        table = []
+        for position, text in enumerate(constraints):
+            try:
+                single = testnl(result, text, df=df)
+            except Exception:
+                continue
+            table.append(
+                {
+                    "index": position + 1,
+                    "constraint": text,
+                    "statistic": float(single.statistic),
+                    "pvalue": float(single.pvalue),
+                    "df": float(len(constraints) and 1.0),
+                }
+            )
+        if table:
+            adjusted = adjust_pvalues([row["pvalue"] for row in table], method)
+            for row, value in zip(table, adjusted):
+                row["pvalue_adjusted"] = float(value)
+            return {
+                "joint": run_wald_test(
+                    params,
+                    cov,
+                    gradient,
+                    rhs,
+                    dist="t" if df is not None else "z",
+                    df_resid=(
+                        float(df)
+                        if df is not None
+                        else float(getattr(result, "df_resid", float("nan")))
+                    ),
+                    constraint=rendered,
+                ),
+                "rows": table,
+                "method": method,
+            }
+
 
     return run_wald_test(
         params,

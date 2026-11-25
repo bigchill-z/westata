@@ -230,7 +230,7 @@
 | `dispersion(constant)` | `NegativeBinomialNB1`（独立类） | ✅ | discrete.py:1411,1429 | |
 | `nolrtest` | **`fit(nolrtest=True)`** | ✅ | discrete.py / counts.py | **本轮实现**：只删表尾 `LR test of alpha=0` 行，**系数、标准误、alpha 行均不变**；见 §13.255 |
 | `vce(oim/robust/cluster)`（NB2） | 继承 `_DiscreteBase.fit` | ✅ | discrete.py | |
-| `vce(任意)`（NB1） | 无（明确拒绝） | ❌ | discrete.py:1450-1454 | 仅 nonrobust |
+| `vce(任意)`（NB1） | `fit(cov_type=)`：nonrobust / robust / cluster / HC0 / HC1 | ✅ | discrete.py `NegativeBinomialNB1` | **此行曾标 ❌，已过时**。实测三种 VCE 全部精确：oim `.04765`、robust `.0536682`、cluster `.0655981`（对 `x`）|
 | `gnbreg, lnalpha()` | 无 | ❌ | | 未映射 gnbreg |
 
 ### 5.5 `OrderedLogit` → `ologit` / `OrderedProbit` → `oprobit`

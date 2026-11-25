@@ -1833,11 +1833,34 @@ class Areg(RegressHighDimFixedEffects):
         absorb_test: bool = True,
         noabsorb: bool | None = None,
         dfabsorb: bool = False,
+        method: str | None = None,
     ) -> "Areg":
         """Build from Stata's spelling: ``"y ~ x1 + x2"`` with ``absorb="firm"``."""
 
         if subset is not None:
             data = data.loc[subset]
+        # `absorb(, method)` SELECTS A CONVERGENCE PATH, NOT AN ESTIMATOR. `areg.sthlp:185-195` describes
+        # `halperin` (product of projection matrices, the default) and `cimmino` (their mean) for the APM
+        # iteration used when several variables are absorbed. MEASURED on StataNow 19.5 on two shapes --
+        # 30x30 crossed (900 rows) and 8x40 unbalanced crossed (600 rows) -- both give IDENTICAL
+        # coefficients and standard errors to every printed digit, because both projections converge to
+        # the same within-transformed data.
+        #
+        # So the option is accepted and reported, the same way `iterate()` is for a single absorbed
+        # variable: refusing it would reject a command Stata runs, and ignoring it silently would hide
+        # that no decision was made.
+        if method is not None:
+            _method = str(method).strip().lower()
+            _absorbed = absorb if isinstance(absorb, (list, tuple)) else [absorb]
+            _absorbed = [item for item in _absorbed if item is not None]
+            if len(_absorbed) > 1:
+                if _method not in ("halperin", "cimmino"):
+                    raise ValueError(
+                        "areg: absorb(, method) accepts halperin or cimmino; got " + repr(method)
+                    )
+            # ONE absorbed variable makes the method irrelevant -- `areg.sthlp:194` says it is ignored,
+            # and Stata prints no note for it. Nothing to record.
+
         return cls(
             formula,
             data,

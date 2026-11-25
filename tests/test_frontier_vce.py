@@ -112,9 +112,14 @@ def test_cluster_needs_labels_rather_than_being_silently_ignored() -> None:
         _fit(cov_type="cluster")
 
 
-def test_the_resampling_forms_are_still_missing() -> None:
-    """Only these two remain gaps, and they are a capability problem: the resampler knows the linear estimators."""
+def test_the_resampling_forms_are_now_implemented() -> None:
+    """THIS ASSERTION IS INVERTED RATHER THAN DELETED.
+
+    It was written when bootstrap/jackknife were refused as unimplemented, and its docstring recorded the
+    reason as a capability problem. That reason was wrong: the estimator is the same refit-and-disperse
+    routine `areg` and `regress` already use, and a nonlinear likelihood does not change the principle.
+    tests/test_frontier_jackknife.py pins the jackknife standard error against Stata's .0504242.
+    """
 
     for cov_type in ("bootstrap", "jackknife"):
-        with pytest.raises(Exception):
-            _fit(cov_type=cov_type)
+        assert _fit(cov_type=cov_type) is not None

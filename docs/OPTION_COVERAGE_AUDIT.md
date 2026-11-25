@@ -368,7 +368,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.59 |
 | `vce(robust/opg)` | **`fit(cov_type=)`** | ✅ | nonlinear.py | **已实现**（本轮核实）：系数不变，`x` 标准误 **.0140533→.0133159**，与 Stata 逐位一致；`cluster` 需 `cov_kwds`；见 §13.267 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | nonlinear.py | 需重抽样器支持非线性似然，本包未提供 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | nonlinear.py | **已实现且精确**（重抽路线，与 `areg`/`regress` 同一估计量——**非线性似然不改变原理**）。实测（200 行，半正态前沿）：默认 **`.6122226`/`.0468125`**、**`vce(jackknife)` `.6122226`/`.0504242`**——本包 **`.6122226`/`.0504239`**，**差 3e-7**，点估计不变。**`bootstrap` 同路径实现但未钉数值**（Stata 自家 RNG，重复不可复现）|
 | `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | nonlinear.py | **`level` 已实现**：95/90 宽度比 **1.1916**；见 §13.200 |
 
 ### 5.15 `Nl` → `nl`

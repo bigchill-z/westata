@@ -317,6 +317,7 @@ def test_as_stata(
     *specs: Any,
     coef: bool = False,
     mtest: str | None = None,
+    df: int | None = None,
 ) -> WaldTest | dict[str, Any]:
     """Wald test of one or more linear hypotheses.
 
@@ -380,6 +381,16 @@ def test_as_stata(
 
     R, r = build_contrast(len(names), rows, rhs)
     dist, df_resid = _dist_and_df(result)
+    # `df(#)` OVERRIDES THE DENOMINATOR DEGREES OF FREEDOM WITHOUT TOUCHING THE STATISTIC.
+    # MEASURED on StataNow 19.5 (`regress y x1 x2` then `test x1 = 0`): the F statistic is 51.86
+    # whatever df is given -- only the tail changes. Default `F(1, 197)` p 0.0000; `df(1)` gives
+    # `F(1, 1)` p 0.0878; `df(10)` gives `F(1, 10)` p 0.0000. `testnl` already has the same
+    # parameter with the same semantics, so this closes the asymmetry between the two.
+    if df is not None:
+        _requested = int(df)
+        if _requested < 1:
+            raise ValueError(f"test: df must be at least 1; got {df!r}")
+        df_resid = float(_requested)
     constraint = describe_constraint(R, r, names, zero_rhs=bool(np.all(r == 0)))
 
     outcome = run_wald_test(

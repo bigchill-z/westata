@@ -1549,7 +1549,7 @@ class StataResults:
     # ------------------------------------------------------------------
     # Postestimation
     # ------------------------------------------------------------------
-    def test(self, *specs: Any, coef: bool = False, mtest: str | None = None) -> Any:
+    def test(self, *specs: Any, coef: bool = False, mtest: str | None = None, df: int | None = None) -> Any:
         """Wald test of linear hypotheses (Stata ``test``).
 
         See :meth:`westata.postestimation.tests.run_wald_test`; this thin
@@ -1559,7 +1559,7 @@ class StataResults:
 
         from westata.postestimation.api import test_as_stata
 
-        return test_as_stata(self, *specs, coef=coef, mtest=mtest)
+        return test_as_stata(self, *specs, coef=coef, mtest=mtest, df=df)
 
     def lincom(
         self,

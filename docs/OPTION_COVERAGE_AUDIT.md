@@ -472,12 +472,12 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `re` | `method="re"`（默认） | ✅ | panel_nonlinear.py:1318-1319 | |
-| `pa` 子模型全套 | 无 | ❌ | help:86-110 | **整个 PA 子模型缺失** |
+| `pa` 子模型全套 | `fit(method="pa")` | ✅ | panel_nonlinear.py | **已实现**：`_methods = ('re', 'pa')`；实测 `b .3610443`（Stata `.3610443`）。此行为过时记录 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1356-1360 | |
 | `vce(robust/cluster)` | **`fit(cov_type=)`** | ✅ | panel_nonlinear.py | **`robust` 早已实现**；**本轮补上 `cluster`**（面板层聚类**等于** robust，实测逐位相同）；见 §13.268 |
 | `vce(bootstrap/jackknife)` | 无 | ❌ | | 需非线性似然的重抽样器 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()/asis/collinear` | 无 | ❌ | help:60-62,81 | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
+| `offset()/constraints()/asis/collinear` | `from_formula(offset=)` / `fit(constraints=)` | ✅/❌ | panel_nonlinear.py | **`offset()` 与 `constraints()` 均已实现**：`from_formula` 接受 `offset=`，`fit` 接受 `constraints=`（`pa` 拒绝并复现 r(198)）。`asis`/`collinear` 属显示类。此行的 `offset`/`constraints` 部分为过时记录 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
 | `nocnsreport` | 无 | ❌ | help:72 | 纯显示 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1352 | |
@@ -1012,7 +1012,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|
 | `lincom` | `eform` ✅（**§13.231 修正**）、`level` ✅（**表头已修正**）、**`or` 表头 ✅** | `hr/shr/irr/rr` 标签变体、display ❌ | **`level(90)` 表头曾写死为 `[95%`**，已修正；见 §13.231 / §13.244 |
 | `nlcom` | `level` ✅；**`eform` 已修正**；**行标签 `_nl_1` ✅**；**`df=` ✅** | `iterate()`、`post`、display ❌；多表达式语法 ❌ | **`df(#)` 已实现**：**切换到 t 推断**（`df(1)` 区间 `[-.2142086, 1.944203]`），**统计量不变**；`lrtest`/`testnl`/`nlcom` 三者 `df()` 行为各不相同；见 §13.242 |
-| `test` | `coef` ✅、语法解析较完整 ✅ | `mtest`/`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum`/`df()` ❌ |
+| `test` | `test(..., coef=, mtest=, df=)` | ✅ | api.py `test_as_stata` | **`coef`/`mtest`/`df()` 均已实现**（`df()` 为本轮新增）。实测（200 点，`test x1 = 0`）：**`F` 恒为 `51.856751`**（Stata `51.86`），p 随 df 变化：默认 `.000000`、**`df(1)` `.087843`**（Stata `.0878`）、`df(10)` `.000029`。`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum` 仍缺 |
 | `testnl` | 多约束表达式 ✅、函数库 ✅；**`df=` ✅** | `mtest`/`iterate()`/`nosvyadjust` ❌ | **`df(#)` 已实现**：**切换到 F 分布**（`chi2(1)=2.62 p=.1054` → `F(1,10)=2.62 p=.1364`），**与 `lrtest, df()` 行为不同**；见 §13.241 |
 
 > 文档一致性：`nonlinear.py:31-39` 与 GAP_REGISTER 仍称 nlcom 用 t 分布，但代码 `:666` 已改为 z（与 Stata 一致），属陈旧描述（见 §10）。
@@ -15105,13 +15105,13 @@ Stata 的 G2SLS 第一阶段把**面板结构**代入 VCE，而共享渲染器�
 
 | 章节 | 原标记 | 实测 |
 |---|---|---|
-| §5.10 `truncreg` | `❌/⛔/❌` | `level` ✅ `eform` ✅ |
-| §5.11 `intreg` | `❌/⛔` | `eform` ✅ |
-| §5.12 `heckman` | `❌/⛔/❌` | `level` ✅ |
-| §5.13 `etregress` | `❌/⛔/❌` | `level` ✅ |
-| §5.14 `frontier` | `❌/⛔/❌` | `level` ✅ |
-| §5.18 `bsqreg` | `❌/⛔` | `level` ✅ |
-| §7.2 `GARCH` | `❌/⛔` | `level` ✅ |
+| §5.10 `truncreg`~~ | ~~`❌/⛔/❌` | `level` ✅ `eform` ✅ |
+| §5.11 `intreg`~~ | ~~`❌/⛔` | `eform` ✅ |
+| §5.12 `heckman`~~ | ~~`❌/⛔/❌` | `level` ✅ |
+| §5.13 `etregress`~~ | ~~`❌/⛔/❌` | `level` ✅ |
+| §5.14 `frontier`~~ | ~~`❌/⛔/❌` | `level` ✅ |
+| §5.18 `bsqreg`~~ | ~~`❌/⛔` | `level` ✅ |
+| §7.2 `GARCH`~~ | ~~`❌/⛔` | `level` ✅ |
 
 **`level` 确实改变区间**（不只是被接受），用 95%/90% 宽度比验证：
 

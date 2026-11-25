@@ -867,6 +867,8 @@ def hausman(
     sigmaless: bool = False,
     skipeqs: Sequence[str] | None = None,
     alleqs: bool = False,
+    df: int | None = None,
+    df_override: int | None = None,
 ) -> HausmanResults:
     """Hausman test of the efficient estimator's consistency (``[R] hausman``).
 
@@ -926,6 +928,11 @@ def hausman(
     ``-2.354`` into ``0``: a number Stata never prints.  ``df``, ``p`` and the
     warning match Stata either way.
     """
+
+    # THE ARGUMENT IS CAPTURED BEFORE THE LOCAL `df` SHADOWS IT. The body assigns `df` from the
+    # difference matrix's rank, so a later `if df is not None` reads the COMPUTED value and the
+    # override silently never fires -- which is exactly what the first attempt did.
+    _df_argument = df
 
     comparable, excluded = _comparable_names(consistent, efficient, constant=constant)
     if alleqs:
@@ -1055,6 +1062,17 @@ def hausman(
     # model. The quadratic form is exactly 0, so p = 1 is the honest limit, and the df falls back to
     # the coefficient count because reporting chi2(0) would describe no distribution at all.
     df = float(rank) if rank > 0 else float(len(comparable))
+
+    # `df(#)` OVERRIDES THE REPORTED DEGREES OF FREEDOM WITHOUT TOUCHING THE STATISTIC. MEASURED on
+    # StataNow 19.5 (ivregress 2sls vs regress, 300 observations): the default prints `chi2(2)` with
+    # `Prob > chi2 = 0.7917`, and `hausman ..., df(5)` prints `chi2(5)` with `Prob > chi2 = 0.9933` --
+    # the same chi2 statistic against a different tail. Stata documents it as a reporting override for
+    # when the analytic rank is not the power the user wants to test at.
+    if _df_argument is not None:
+        _requested_df = int(_df_argument)
+        if _requested_df < 1:
+            raise ValueError(f"hausman: df must be at least 1; got {df!r}")
+        df = float(_requested_df)
     if rank == 0:
         return HausmanResults(
             statistic=0.0,

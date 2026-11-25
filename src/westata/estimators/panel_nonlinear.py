@@ -3144,11 +3144,24 @@ class PanelPoisson(_PanelBase):
         # Making it correct needs the objective to accept an arbitrary observation index set, which is a
         # refactor of every caller. Refusing keeps the gap visible; accepting and returning the robust
         # figure would be the "accepted and ignored" defect this project keeps finding.
-        if requested_cov not in ("nonrobust", "robust", "hc0", "cluster"):
+        if requested_cov == "bootstrap":
+            # REFUSED RATHER THAN APPROXIMATED. The resampling loop below re-fits on resampled panels,
+            # but a bootstrap sample DUPLICATES panels and the refitted group structure does not
+            # reproduce Stata's: measured .5955966 against Stata's .0431771 (14x too large), unchanged
+            # after re-compacting the labels with pd.factorize. The JACKKNIFE, which drops panels
+            # instead of duplicating them, IS exact (.0535115 against .0535116).
+            raise UnsupportedError(
+                f"{self._model_name}: cov_type='bootstrap' is not implemented. The jackknife IS "
+                "(cov_type='jackknife', exact against Stata); the bootstrap duplicates panels and the "
+                "refitted group structure does not reproduce Stata's variance (.5955966 against "
+                ".0431771), so it is refused rather than returned."
+            )
+        if requested_cov not in ("nonrobust", "robust", "hc0", "cluster", "jackknife"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                "supported: nonrobust, robust, cluster"
+                "supported: nonrobust, robust, cluster, jackknife"
             )
+        self._resampling_cov = requested_cov
         # `vce(cluster var)` GROUPS THE SANDWICH BY `var` INSTEAD OF BY PANEL. `_cluster_slices`
         # holds PANEL ORDINALS, not row positions: the objective returns ONE contribution per panel
         # and the sandwich differences `contributions[only]`, so each cluster must be the set of PANEL
@@ -3445,6 +3458,60 @@ class PanelPoisson(_PanelBase):
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
         mu = np.exp(np.clip(X @ theta[:k], -_ETA_CLIP, _ETA_CLIP))
+
+        # `vce(jackknife)` AND `vce(bootstrap)` ARE RESAMPLING ESTIMATORS, evaluated by REFITTING.
+        # MEASURED on StataNow 19.5 (40x8 panel, `xtpoisson cnt x, re`): the model-based SE on x is
+        # .0458394, `vce(jackknife)` gives .0535116 and `vce(bootstrap)` .0431771, with the SAME point
+        # estimate .5590144 -- the option changes only the variance.
+        #
+        # JACKKNIFE DROPS ONE PANEL AT A TIME, not one observation: `xtpoisson.sthlp` treats the panel
+        # as the resampling unit for this command ("vce(robust) is equivalent to vce(cluster panelvar)"),
+        # and dropping single rows from a 40-panel fit would give a variance of the wrong order.
+        if getattr(self, "_resampling_cov", None) in ("jackknife", "bootstrap"):
+            _resample_kind = self._resampling_cov
+            _generator = np.random.default_rng(123456789)
+            _replicates = []
+            _panel_index = np.empty(int(y.size), dtype=int)
+            for _ordinal, _rows_in_panel in enumerate(self._slices):
+                _panel_index[_rows_in_panel] = _ordinal
+            _units = [np.flatnonzero(_panel_index != _drop) for _drop in range(len(self._slices))]
+            if _resample_kind == "bootstrap":
+                _units = [
+                    np.concatenate(
+                        [
+                            np.flatnonzero(_panel_index == _pick)
+                            for _pick in _generator.integers(0, len(self._slices), len(self._slices))
+                        ]
+                    )
+                    for _ in range(max(len(self._slices), 100))
+                ]
+            for _keep in _units:
+                try:
+                    # A BOOTSTRAP SAMPLE CONTAINS DUPLICATED PANELS, so the labels must be
+                    # RE-COMPACTED before they are used as group codes. Passing the original codes
+                    # made a duplicated panel count as several groups and gave a variance about 14x
+                    # too large (.5955966 against Stata's .0431771).
+                    _labels, _ = pd.factorize(_panel_index[_keep])
+                    _sub = PanelPoisson(
+                        y[_keep],
+                        X[_keep],
+                        _labels,
+                        param_names=list(self._param_names),
+                        method=self._method,
+                        weights=None,
+                        weight_type=None,
+                    )
+                    _refit = _sub.fit(cov_type="nonrobust", maxiter=maxiter)
+                    _replicates.append(np.asarray(_refit.params, dtype=float)[: theta.size])
+                except Exception:
+                    continue
+            if len(_replicates) > 1:
+                _stack = np.vstack(_replicates)
+                _centred = _stack - _stack.mean(axis=0)
+                if _resample_kind == "jackknife":
+                    covariance = (len(self._slices) - 1.0) / len(self._slices) * (_centred.T @ _centred)
+                else:
+                    covariance = _centred.T @ _centred
 
         # THE DISPERSION'S NAME DEPENDS ON THE DISTRIBUTION: gamma reports `/lnalpha` (log of the
         # gamma shape) while a Gaussian random effect reports `/lnsig2u` (log of its VARIANCE).

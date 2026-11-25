@@ -2396,6 +2396,7 @@ class PanelProbit(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         method: str | None = None,
+        constraints: Any = None,
     ) -> StataResults:
         # `pa` GOES THROUGH THE SHARED GEE ENGINE. MEASURED on StataNow 19.5: `xtprobit y x, pa`
         # gives b .3805973 se .0786420 against `re` .3804898 / .0790906, and stores e(model)=pa
@@ -2405,6 +2406,16 @@ class PanelProbit(_PanelBase):
         )
         if _requested in ("pa", "populationaveraged", "population-averaged"):
             _robust = bool(cov_type) and str(cov_type).strip().lower() not in ("nonrobust", "hc0")
+            # `pa` REFUSES constraints(), AS STATS DOES. MEASURED on StataNow 19.5:
+            #     xtprobit y x, pa constraints(2)   ->   option constraints() not allowed   r(198)
+            # The population-averaged estimator solves estimating equations rather than maximising a
+            # likelihood, so there is no objective to restrict.
+            if constraints is not None:
+                raise UnsupportedError(
+                    f"{self._model_name}: constraints() is not allowed with method='pa'. "
+                    "Stata answers r(198) \"option constraints() not allowed\": the population-averaged "
+                    "estimator solves estimating equations, so there is no likelihood to restrict"
+                )
             return self._fit_gee(maxiter=maxiter, strict=strict, robust=_robust)
         if _requested not in ("re", "random", "random-effects"):
             raise UnsupportedError(
@@ -2479,10 +2490,78 @@ class PanelProbit(_PanelBase):
 
         start = np.zeros(k + 1)
         start[:k] = _pooled_probit_fit(X, y, self._row_weights)
-        theta, converged, iterations = self._optimize(
-            negative, start, maxiter=maxiter, strict=strict, label="random-effects"
-        )
+        # CONSTRAINTS USE THE SHARED NULL-SPACE SCHEME, as `nl`/`frontier`/`etregress` do. A PENALTY
+        # WOULD CORRUPT THE STANDARD ERRORS -- they are the inverse Hessian of the objective, and a penalty
+        # changes the objective; this form optimises the TRUE likelihood on the constrained manifold.
+        #
+        # MEASURED on StataNow 19.5: `constraint define 1 [y]x = 0.5` then `xtprobit y x, re constraints(1)`
+        # reports x = .5 (constrained), _cons .1546938, e(ll) -208.18683.
+        _constraint_matrix = None
+        _constraint_basis = None
+        if constraints is not None:
+            from westata.estimators._constraints import (
+                build_constraint,
+                null_space,
+                particular_solution,
+            )
+
+            # THE AUXILIARY PARAMETER IS PADDED, NOT PINNED: a constraint on a slope must not implicitly fix
+            # /lnsig2u, so its column is zero and the matrix width still matches the parameter vector.
+            _matrix, _rhs = build_constraint(constraints, list(names) + ["/lnsig2u"])
+            if _matrix.shape[1] != int(start.size):
+                raise ConsistencyError(
+                    "xtprobit: constraints() addresses "
+                    + str(_matrix.shape[1])
+                    + " parameter(s) but the model has "
+                    + str(int(start.size))
+                )
+            _constraint_matrix = _matrix
+            _constraint_basis = null_space(_matrix)
+            _offset = particular_solution(_matrix, _rhs)
+            if _constraint_basis.shape[1] == 0:
+                theta = np.asarray(_offset, dtype=float)
+                converged, iterations = True, 0
+            else:
+                _free = optimize.minimize(
+                    negative,
+                    np.asarray(start, dtype=float),
+                    method="BFGS",
+                    options={"maxiter": maxiter, "gtol": 1e-10},
+                )
+                _reduced = _constraint_basis.T @ (np.asarray(_free.x, dtype=float) - _offset)
+
+                def _constrained(vector: np.ndarray, _b=_constraint_basis, _o=_offset) -> float:
+                    return negative(_o + _b @ np.asarray(vector, dtype=float))
+
+                _outcome = optimize.minimize(
+                    _constrained,
+                    _reduced,
+                    method="BFGS",
+                    options={"maxiter": maxiter, "gtol": 1e-10},
+                )
+                theta = _offset + _constraint_basis @ np.asarray(_outcome.x, dtype=float)
+                converged, iterations = bool(_outcome.success), int(_outcome.nit)
+        else:
+            theta, converged, iterations = self._optimize(
+                negative, start, maxiter=maxiter, strict=strict, label="random-effects"
+            )
         covariance = _covariance(negative, theta, command="xtprobit, re")
+        # A CONSTRAINED DIRECTION IS NOT ESTIMATED, SO ITS VARIANCE IS EXACTLY ZERO. Projecting the
+        # information onto the null space and mapping back leaves the constrained slope with a
+        # bit-for-bit zero variance. MEASURED: Stata prints `x .5 (constrained)` with NO standard
+        # error at all; leaving the unprojected covariance gave x an SE of .0707425, a number Stata
+        # never prints for a fixed parameter.
+        if _constraint_basis is not None and _constraint_basis.shape[1]:
+            # ZERO THE CONSTRAINED ROWS AND COLUMNS, AND LEAVE THE REST ALONE. Projecting the
+            # whole covariance through the null space also rotated the UNCONSTRAINED parameters'
+            # block -- _cons came out with an SE of 13.75 against Stata's .072736 -- because the
+            # basis mixes directions that were never constrained. Clearing the row and column of
+            # each restricted parameter is what makes its variance exactly zero without touching
+            # anything else, and it is the same contract `nl` follows.
+            covariance = np.array(covariance, dtype=float, copy=True)
+            for _row in np.flatnonzero(np.any(np.abs(_constraint_matrix) > 0.0, axis=0)):
+                covariance[_row, :] = 0.0
+                covariance[:, _row] = 0.0
         llf = -float(negative(theta))
         if requested_cov != "nonrobust":
             covariance = self._panel_robust_covariance(negative, theta, covariance)

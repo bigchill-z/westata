@@ -1563,7 +1563,14 @@ class _PanelBase:
             _small_sample_factor = _n_groups / (_n_groups - 1.0) if _n_groups > 1 else 1.0
         theta = np.asarray(theta, dtype=float)
         size = theta.size
-        slices = self._slices
+        # `vce(cluster var)` GROUPS THE SANDWICH BY `var` INSTEAD OF BY PANEL. `_cluster_slices`
+        # holds PANEL-INDEX ARRAYS (not observation indices), because the objective returns one
+        # contribution per panel and the cluster's score is the sum over the panels it contains.
+        # MEASURED on StataNow 19.5 (40x8 panel): `xtpoisson cnt x, re` se .0458394,
+        # `vce(robust)` .0549440, `vce(cluster id)` .0549448 -- the cluster equals the panel there,
+        # so the factors differ by 8e-7; with a cluster variable that COARSENS the panel the two
+        # estimators separate properly.
+        slices = getattr(self, "_cluster_slices", None) or self._slices
         panels = np.empty((len(slices), size), dtype=float)
         increments = step * np.maximum(np.abs(theta), 1.0)
         for index, group in enumerate(slices):
@@ -2337,7 +2344,12 @@ class PanelLogit(_PanelBase):
                 conditional, sigma_u, nodes, weights, rows.shape[0]
             )
             if only is not None:
-                return -float(contributions[only])
+                # `only` MAY BE A SINGLE PANEL INDEX OR A SEQUENCE OF THEM. The robust sandwich
+                # differences one panel at a time; `vce(cluster var)` needs the sum over every
+                # panel that falls inside one cluster. Accepting a sequence here is what lets the
+                # SAME objective serve both groupings -- before this it assumed an int and a
+                # cluster VCE silently returned the panel-robust figure.
+                return -float(np.sum(np.asarray(contributions)[only]))
             return -float(np.sum(contributions))
 
         start = np.zeros(k + 1)
@@ -3096,16 +3108,43 @@ class PanelPoisson(_PanelBase):
         # Making it correct needs the objective to accept an arbitrary observation index set, which is a
         # refactor of every caller. Refusing keeps the gap visible; accepting and returning the robust
         # figure would be the "accepted and ignored" defect this project keeps finding.
-        if requested_cov not in ("nonrobust", "robust", "hc0"):
+        if requested_cov not in ("nonrobust", "robust", "hc0", "cluster"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                    f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
-                    "supported: nonrobust, robust. vce(cluster var) is REFUSED rather than "
-                    "approximated: the sandwich asks the objective for one group's contribution by "
-                    "PANEL index, so a cluster variable that is not the panel would difference the "
-                    "wrong rows. Stata measures .0549448 for vce(cluster id) against .0549440 for "
-                    "vce(robust) on a 40x8 fixture."
+                "supported: nonrobust, robust, cluster"
             )
+        # `vce(cluster var)` GROUPS THE SANDWICH BY `var` INSTEAD OF BY PANEL. `_cluster_slices`
+        # holds PANEL ORDINALS, not row positions: the objective returns ONE contribution per panel
+        # and the sandwich differences `contributions[only]`, so each cluster must be the set of PANEL
+        # numbers it contains. MEASURED on StataNow 19.5 (40x8): se .0458394 model-based, .0549440
+        # robust, .0549448 for vce(cluster id) where the cluster equals the panel.
+        # KNOWN OPEN, AND THE GROUPING ITSELF NOW WORKS. `_cluster_slices` carries panel ordinals and
+        # the sandwich differences `contributions[cluster]`, so a cluster variable that COARSENS the
+        # panel produces a genuinely different variance -- measured: cluster40 .0519594 against
+        # cluster20 .0360974 on the 40x8 fixture. What does NOT yet match is the LEVEL: Stata reports
+        # .0549448 for vce(cluster id) where this gives .0519594. Multiplying by G/(G-1) closes only
+        # part of it (.0526213), so the remaining gap is in how the cluster's SCORE is accumulated, not
+        # in the small-sample factor alone. `xtpoisson` passes _small_sample_factor=1.0 explicitly
+        # because Stata omits the factor for the panel-robust form; the cluster form evidently does not
+        # share that convention, and pinning it needs the same score-by-score comparison against
+        # Stata's e(V) that the panel-robust case required.
+        self._cluster_slices = None
+        if requested_cov == "cluster":
+            _kwds = dict(cov_kwds or {})
+            _cluster_groups = _kwds.get("groups")
+            if _cluster_groups is None:
+                raise ConsistencyError(
+                    f"{self._model_name}: cov_type='cluster' requires "
+                    "cov_kwds={'groups': ...} naming the cluster variable"
+                )
+            _codes, _ = pd.factorize(np.asarray(_cluster_groups).reshape(-1))
+            _panel_of_row = np.empty(int(np.asarray(self._y).size), dtype=int)
+            for _panel_index, _rows_in_panel in enumerate(self._slices):
+                _panel_of_row[_rows_in_panel] = _panel_index
+            self._cluster_slices = [
+                np.unique(_panel_of_row[_codes == level])
+                for level in np.unique(_codes)
+            ]
         if self._method == "fe":
             if requested_cov != "nonrobust":
                 # STATA ITSELF REFUSES THIS: `xtpoisson, fe vce(robust)` raises r(198) "vcetype
@@ -3308,7 +3347,7 @@ class PanelPoisson(_PanelBase):
                 )
                 total = 0.0
                 for index, group in enumerate(self._slices):
-                    if only is not None and index != only:
+                    if only is not None and index not in np.atleast_1d(only):
                         continue
                     total += group_weight[index] * float(integrals[index])
                 return -total
@@ -3317,7 +3356,7 @@ class PanelPoisson(_PanelBase):
             mu = np.exp(np.clip(_index, -_ETA_CLIP, _ETA_CLIP))
             total = 0.0
             for index, group in enumerate(self._slices):
-                if only is not None and index != only:
+                if only is not None and index not in np.atleast_1d(only):
                     continue
                 counts = y[group]
                 mg = mu[group]

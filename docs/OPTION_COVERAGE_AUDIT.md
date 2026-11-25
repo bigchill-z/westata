@@ -493,7 +493,7 @@
 | `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_resolve_panel_offset` | `fe` 与 `re` **都**生效；见 §13.86 |
 | `constraints()` | `fit(constraints=)` | ✅ | limited.py | **已实现**（`IntervalRegress.fit` 签名含 `constraints`，走零空间投影方案）。此行为过时记录 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
-| `vce(cluster/bootstrap/jackknife)` | 无（**明确拒绝，附实测理由**） | ❌ | panel_nonlinear.py | **`vce(cluster var)` 本轮查清并有意保持拒绝**。实测 Stata（40×8）：默认 **`.0458394`**、`vce(robust)` **`.0549440`**、`vce(cluster id)` **`.0549448`**——本数据里 cluster 恰好等于 panel，差仅 `8e-7`。**但 `_panel_robust_covariance` 是按 PANEL 索引向目标函数索取单组贡献的**（`negative(theta, only)`），**若 cluster 变量不等于 panel，会差错行并给出一个自信的错误数字**。**修法需要目标函数接受任意观测索引集，那是牵动所有调用方的重构**。**接受它并返回 robust 的数字，正是本项目反复发现的「接受但忽略」——故保持拒绝并把理由写进错误消息** |
+| `vce(cluster/bootstrap/jackknife)` | `fit(cov_type="cluster", cov_kwds=)` | ✅/⚠️/❌ | panel_nonlinear.py | **`vce(cluster var)` 本轮已实现分组**——**根因是索引契约**：`negative(theta, only)` 的 `only` 是 **PANEL 序号**（目标函数每个 panel 返回一个贡献），指向行位置或 cluster 码会**差错的贡献**。两处改动：①`negative` 接受**序号序列**；②`_cluster_slices` **先把观测映射到 panel**，每个 cluster 是它包含的 panel 号集合。**已证明分组生效**（40×8，cluster 粗化为 20）：robust `.0549440`、cluster40 **`.0519594`**、cluster20 **`.0360974`**——**不同且方向正确**。**⚠️ 水平仍差**：Stata `vce(cluster id)` 报 `.0549448`，本包 `.0519594`；乘 `G/(G-1)` 只补到 `.0526213`，**余下差距在 cluster 得分的累加方式**，非仅小样本因子。`bootstrap`/`jackknife` 仍缺 |
 | `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无 | ⚠️ | help:81 | |
 | `intpoints(#)` | `fit(intpoints=12)`（re 闭式忽略） | ⚠️ | panel_nonlinear.py:1707 | |

@@ -786,7 +786,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `wildbootstrap(...)` | 无 | ❌ | | |
 | `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
-| `vce(hc2)` | 拒绝（理由已更正为「上游 pyfixest 无 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | Stata 支持（.1904031935 对 HC1 的 .2017768384）；见 §13.66 与 options.md 之十八 |
+| `vce(hc2)` | 拒绝（理由已更正为「非标准 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | **本轮补充决定性证据，仍未实现**。实测（30×8 双因素 FE）：Stata `vce(hc2)` se **`.2148444`**，而教科书 HC2（完整哑变量设计）给 **`.2614576`**——**Stata 的方差是教科书的 67.5%**。**所有标准放大（`n/(n-k)`、聚类因子）都把数字推得更远**，故**不是小样本因子问题，而是矩阵本身不同**。（旧记录 `.1984101` 为 HC1 的 40.6%，方向一致）。**调任何常数都复现不了** |
 | `level(#)` | `fit(level=...)` | ✅ | 全局注入（见 §13.63） | 实测可用 |
 | `aequations`/`display_options`/`coeflegend` | 无 | ❌/⛔ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |

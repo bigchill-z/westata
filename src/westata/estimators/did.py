@@ -225,6 +225,12 @@ _REJECTED_COV_TYPES = {
         " reproduce the matrix: on a 24x6 fixture Stata gives .1984101, which is 40.6% of HC1's"
         " variance and below the clustered .2173336, so the matrix being adjusted is the DEFAULT"
         " VCE (didregress.ado:2237-2240 clears vce) rather than the robust one"
+        ". A SEPARATE MEASUREMENT CONFIRMS THE DIRECTION: on a 30x8 two-way-fixed-effects fixture"
+        " Stata reports vce(hc2) se .2148444, while a textbook HC2 on the full dummy design gives"
+        " .2614576 -- Stata's VARIANCE is 67.5% of the textbook one. Every standard enlargement"
+        " (n/(n-k), the cluster factor) moves the number FURTHER from the target, so the gap is not a"
+        " small-sample factor applied to the right matrix; the matrix itself differs, which is why no"
+        " amount of rescaling reproduces it."
     ),
     "HC3": "Stata itself rejects vce(hc3) here with r(198) 'vcetype hc3 not allowed', so refusing "
     "keeps parity",

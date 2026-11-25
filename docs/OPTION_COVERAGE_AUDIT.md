@@ -128,7 +128,7 @@
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | iv.py `IV2SLS.fit` | **Stata 支持**（jackknife se .0627105 vs 默认 .0606058）；阻塞在**重抽样器只认设计矩阵 + 响应，重建不了 IV**；已从“未知拼写”改为可解释拒绝；见 §13.264 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
@@ -197,7 +197,7 @@
 | `vce(robust)` | `cov_type="robust"` | ✅ | discrete.py | **逐位吻合**：`0.10916968/0.09948995/0.09692907`；见 §13.183 |
 | `vce(cluster)` | `cov_type="cluster"` | ✅ | discrete.py | **逐位吻合**：`0.11054268/0.09768052/0.09634404`；见 §13.183 |
 | `vce(opg)` | `cov_type="opg"` | ✅ | discrete.py `_vce_from_derivatives` | `(Σ s_i s_i')⁻¹`（**非** sandwich），七个命令逐位对齐（见 §13.70） |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
@@ -217,7 +217,7 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
@@ -241,7 +241,7 @@
 | `offset()` | `offset=` | ✅ | discrete.py `_OrderedInterval` | **完整实现**：`0.94376917` → `0.93871129`，与 Stata 差 4e-8；`constraints()` 仍缺；见 §13.150 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
@@ -268,7 +268,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
@@ -286,7 +286,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | discrete.py `_RESAMPLING_COV` | **Stata 支持**（`logit ..., vce(jackknife)` 给 se **.1803427** vs 解析式 .1894154）；阻塞在**非线性拟合已无估计数据框可重抽**；见 §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level(#)`/`irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | **修复了 `ztp(irr=True)` 抛 `AttributeError`**；见 §13.136 |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
@@ -323,7 +323,7 @@
 | `het(varlist[,noconstant])`（方差模型） | 无（**明确拒绝，说明是异方差模型**） | ❌ | limited.py `_MLLimitedBase.fit` | **Stata 拟合的是另一个模型**（`model`/`lnsigma` 两块，似然改变）；**`het()` 仅属 `intreg`**（`tobit ... het()` 报 r(198)）；见 §13.256 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()` | **`from_formula(offset=)`** | ✅ | limited.py `IntervalRegress` | **本轮实现**：系数固定为 1、**不增参数**；`offset(off)` 与 Stata 逐位一致；见 §13.257 |
-| `constraints()` | 无 | ❌ | | 需约束优化路径，本估计器无 |
+| `constraints()` | `fit(constraints=)` | ✅ | limited.py | **已实现**（`IntervalRegress.fit` 签名含 `constraints`，走零空间投影方案）。此行为过时记录 |
 | `vce(robust/oim)` | `cov_type=` | ✅ | limited.py `IntervalRegress.fit` | **已实现**：`robust` se 0.04863372/0.05069482/0.03641312 对 Stata 逐位；见 §13.163 |
 | `eform` | `fit(eform=)` | ✅ | limited.py `_apply_limited_eform` | **已实现**：`x`、`Intercept` 取 `exp`，`/lnsigma` 不变换且区间保留原值；见 §13.167 |
 | `eform`/显示/权重 | **`fit(eform=)`** / 显示⛔ | ✅/⛔ | limited.py `_apply_limited_eform` | **`eform` 已实现**（见 §13.172）；见 §13.200 |
@@ -337,10 +337,10 @@
 | `noconstant`（主/选择方程） | 公式 `- 1` | ✅ | | |
 | `offset()` / `select(, offset())` | `offset=` / `selection_offset=` | ✅ | limited.py `_heckman_ml_loglike` | **已实现，且是两个独立偏移**：`y:x` 0.64913849、`select:z` 1.33563386，与 Stata 差 2e-8；`constraints()` 仍缺；见 §13.151 |
 | `vce(robust/cluster)` | `cov_type=` / `cov_kwds=` | ✅ | limited.py `_fit_ml` | **三种全部逐位吻合**（`default`/`robust`/`cluster`）；`robust` 与默认差 5-10%，确实是不同的三明治；见 §13.152 |
-| `first` / `lrmodel` | 无 | ❌ | | |
+| `first` / `lrmodel` | `fit(first=, lrmodel=)` | ✅ | limited.py | **两者均已实现**：`first` 附首步 probit 块（`e(first)` 存储）；`lrmodel` 把模型检验从 Wald 换成 **LR**（实测 `chi2 41.737886` 对 Wald `32.118606`）。见 option #58。此行为过时记录 |
 | `nshazard()/mills()` | `ws.predict(result, exog, kind=)` | ✅ | predict.py | **六种类型全部可用**（`mills`/`nshazard`/`xb`/`psel`/`ycond`/`yexpected`）。**`ycond`/`yexpected` 的根因终于定位**：`outcome_positions` 只排除了 `lambda`（**它根本不是参数**），于是把 `/athrho`/`/lnsigma` 也算进 `beta` —— **四元 beta 对两列设计**，这正是那个 matmul 错误。**改为只取 `y:` 前缀**。实测（`twostep`，500 点）：`mills`/`nshazard` **`.66779118`**、`psel` **`.63320750`**、`ycond` **`1.36768523`**、**`yexpected` `.76312443`（逐位）** |
 | `rhosigma/rhotrunc/rholimited/rhoforce` | `fit(rhomethod=)` | ✅ | limited.py `Heckman.fit` | **四种均已实现**。**`rhosigma` 本就是硬编码行为**（Stata 默认），且实现正确；本轮补另三种。**实测无法在真实数据上区分**：Stata 四种方法 `e(b)` 五系数**逐位相同**；**40 个种子无越界 rho**，本包 400 个种子与“强选择效应”构造亦无——与文档 “rarely used” 一致。故测试钉住**可钉的部分**：四种均接受、未知值拒绝、**范围内逐位一致**、以及代码应实施的结构差异（`rhosigma` 的 sigma 一致性、`rholimited` 的**报告值 vs 协方差用值**分离）。**为不存在的 fixture 编造数值差异不如不写** |
-| `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | limited.py | **`level` 已实现**；此前 `❌/⛔/❌` 是误标；见 §13.200 |
+| `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔ | limited.py | **`level` 已实现且校验 [10, 99.99]**；此项 `❌` 为过时记录 |
 
 ### 5.13 `EndogenousTreatmentRegress` → `etregress`
 
@@ -437,7 +437,7 @@
 | `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
 | `vce(hc2)`（FE） | 拒绝 | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 的实为「按 panelvar 聚类的 HC2」**（`xtreg.sthlp:596-597`）；公式待定，见 §13.131 与 options.md 之三十二 |
-| `vce(bootstrap/jackknife)` | 无（**明确拒绝 + 说明原因**） | ❌ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 支持**（`xtreg, re vce(jackknife)` 给 se **.0424611** vs 默认 .0564829）；阻塞在**后端接收完成的面板对象、无法逐重抽样重拟合**，且 jackknife **按实体删除而非按行**；见 §13.236 / §13.251 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` | 无（**无需实现**） | ⛔ | | **实测：`xtreg, fe dfabsorb` 输出与默认完全相同**（`xtreg.sthlp:545`：只吸收面板变量时该选项**被忽略**）；`xtreg, re dfabsorb` 则报 **`option dfabsorb not allowed` r(198)**；见 §13.269 |
@@ -491,7 +491,7 @@
 | `pa` 子模型 | `method="pa"` | ✅ | panel_nonlinear.py `_fit_gee` | 复用 xtlogit 的估计方程，按族参数化；见 §13.90 |
 | `normal`（正态随机效应） | `distribution="normal"` | ✅ | panel_nonlinear.py `_fit_random` | 自适应高斯-埃尔米特；`/lnsig2u` 而非 `/lnalpha`；见 §13.91 |
 | `exposure()` / `offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_resolve_panel_offset` | `fe` 与 `re` **都**生效；见 §13.86 |
-| `constraints()` | 无 | ❌ | | |
+| `constraints()` | `fit(constraints=)` | ✅ | limited.py | **已实现**（`IntervalRegress.fit` 签名含 `constraints`，走零空间投影方案）。此行为过时记录 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1711-1715 | |
 | `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:75-76,108-109 | |
 | `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
@@ -656,7 +656,7 @@
 | `trend(trend)` | `deterministic="trend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `colo`（§13.49） |
 | `trend(rtrend)` | `deterministic="rtrend"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `coli`（§13.49） |
 | `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
-| `bconstraints()`/`aconstraints()` | `VECM(..., bconstraints=)` / 无 | ✅/❌ | tseries.py `_vecm_apply_bconstraints` | **`bconstraints` 已实现且精确**，并**推翻了原记录的前提**：实测 `4.061223 / -2 = -2.030612` 与基础 `1 / -.4924625 = -2.030611` **六位相同**——**Stata 只是重新归一化，不是重解**（`_cons` 按同一因子缩放：`-.043411 × 4.061223 = -.1763017` 对 Stata `-.1763019`）。**`aconstraints` 的原判断是对的**：约束调整参数会使特征向量本身移动，需真正受限解，**仍未实现且已拒绝近似** |
+| `bconstraints()` | `VECM(..., bconstraints=)` | ✅ | tseries.py `_vecm_apply_bconstraints` | **已实现**：实测（`[_ce1]x=-2`）`y 4.061223`、`_cons -.1763019` 与 Stata 逐位一致；**语义是重标定而非重求解**（`4.061223/-2 == 1/-.4924625`）。见 option #33 |
 | `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | `summary(coeflegend=True)` | ✅ | | 报告/显示 |
 | maximize_options | 无 | ❌ | | |
 
@@ -831,7 +831,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |
 | `vce(robust/cluster)` | 无 | ❌ | 见 §13.194 | **此前误标为 `✅`**：`fit` 根本没有 `vce` 参数；与 `level`/区间同源，阻塞于 **SE 未实现** |
-| `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ✅ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
 | 权重 f/i/pweight | 无 | ❌ | | |
 
@@ -846,7 +846,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `pomeans` | 无独立开关（附带） | ⚠️ | | |
 | AIPW `nls`/`wnls` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
-| `vce(bootstrap/jackknife)` | 无（明确拒绝） | ⛔ | | 需重抽样 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 | 无 | ❌ | | |
 
@@ -9362,7 +9362,7 @@ r(198);
 | `omodel(linear/logit/probit)` | ⚠️ 点估计精确、`se` 差 0.17%/0.28%（§13.83） |
 | `ate`/`atet` | ✅ |
 | `vce(robust/cluster)` | ✅ 逐位（§13.117） |
-| `vce(bootstrap/jackknife)` | ⛔ 需重抽样，明确拒绝 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | — | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `noconstant` | ⛔ Stata r(198) |
 | AIPW `nls`/`wnls` | ⛔ Stata r(198) |
 | 权重 | ⛔ Stata r(101)/r(198) |

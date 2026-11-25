@@ -65,6 +65,8 @@ are then tested jointly.
 
 from __future__ import annotations
 
+from westata._level import normalize_level
+
 import ast
 import math
 from typing import Any, Callable, Sequence
@@ -629,6 +631,12 @@ def nlcom(
         ``e(df_r)``, or the normal for a ``z`` model); see the module docstring
         for the known deviation from Stata's printed ``z``.
     """
+
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99] AND THIS PATH WAS NOT CHECKING IT. MEASURED on
+    # StataNow 19.5: `lincom x, level(9.99)` answers r(198) "level() must be between 10 and 99.99
+    # inclusive"; here level=0.015 was accepted and produced a near-zero-width interval. The shared
+    # helper is used so the bound cannot drift from `margins`, which had the same gap.
+    level = normalize_level(level)
 
     if not isinstance(expression, str):
         raise TypeError(

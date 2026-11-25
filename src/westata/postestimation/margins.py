@@ -32,6 +32,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
+from westata._level import normalize_level
 from westata.errors import UnsupportedError, ConsistencyError
 from westata.postestimation.predict import (
     DEFAULT_PREDICT as _DEFAULT_PREDICT,
@@ -1065,6 +1066,16 @@ def margins(
     # zero -- measured, `regress y x, vce(robust)` gives se .0491949 under BOTH methods, bit for bit -- so the
     # delta-method value is EXACT there. For a nonlinear mean the two differ in the fifth digit (logit:
     # .0191224 against .0191230), which the tests record rather than claim exact.
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99], AND `margins` WAS NOT CHECKING IT. MEASURED on
+    # StataNow 19.5: `regress y x` then `margins, level(9.99)` answers r(198) "level() must be
+    # between 10 and 99.99 inclusive", while this package accepted level=0.015 and produced a
+    # near-zero-width interval (0.549508 to 0.552311) that looks like a finished result.
+    #
+    # `normalize_level` already implements the rule; `margins` simply never called it. The shared
+    # helper is used rather than a second range check, so the bound cannot drift between them.
+    if level is not None:
+        level = normalize_level(level)
+
     if vce is not None:
         _method = str(vce).strip().lower()
         if _method not in ("delta", "unconditional"):

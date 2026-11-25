@@ -16,6 +16,8 @@ is not a general expression parser, and anything it cannot parse raises
 
 from __future__ import annotations
 
+from westata._level import normalize_level
+
 import re
 from typing import Any, Sequence
 
@@ -476,6 +478,12 @@ def lincom_as_stata(
     ``4.9369115``.  The constant is added to the estimate and never enters
     :math:`L V L'`.
     """
+
+    # STATA REFUSES A LEVEL OUTSIDE [10, 99.99] AND THIS PATH WAS NOT CHECKING IT. MEASURED on
+    # StataNow 19.5: `lincom x, level(9.99)` answers r(198) "level() must be between 10 and 99.99
+    # inclusive"; here level=0.015 was accepted and produced a near-zero-width interval. The shared
+    # helper is used so the bound cannot drift from `margins`, which had the same gap.
+    level = normalize_level(level)
 
     # THE RATIO OPTIONS ARE HEADERS, NOT DIFFERENT ARITHMETIC. `or`/`irr`/`rr`/`hr`/`shr` all report the
     # same exponentiated value as `eform` -- measured, 1.619579 for `lincom x` -- so they only choose the

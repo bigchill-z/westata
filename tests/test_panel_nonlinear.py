@@ -439,11 +439,17 @@ def test_xtprobit_re_rho_uses_the_unit_variance_error(probit_result):
     )
 
 
-def test_xtprobit_rejects_fe_and_pa():
+def test_xtprobit_rejects_fe_but_not_pa():
+    """`fe` IS still refused -- there is no sufficient statistic for the probit -- but `pa` IS not.
+
+    MEASURED on StataNow 19.5: `xtprobit y x, pa` runs (b .3805973) and `xtprobit.sthlp` documents a whole
+    PA_options block, so the old assertion that both raise was asserting a fact about Stata that is false.
+    """
+
     frame = binary_panel(n_firms=30, n_years=5, seed=3)
-    for method in ("fe", "pa"):
-        with pytest.raises(UnsupportedError, match="xtprobit"):
-            PanelProbit.from_formula("y ~ x1", frame, entity="firm", method=method)
+    with pytest.raises(UnsupportedError, match="fe"):
+        PanelProbit.from_formula("y ~ x1", frame, entity="firm", method="fe").fit()
+    assert PanelProbit.from_formula("y ~ x1", frame, entity="firm", method="pa").fit() is not None
 
 
 # -------------------------------------------------------------- xtpoisson fe

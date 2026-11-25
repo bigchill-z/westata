@@ -761,7 +761,7 @@ def _apply_panel_irr_display(result: "Any") -> None:
     result.irr_rows = rows
 
 
-def _family_labels(family: str) -> "dict[str, str]":
+def _family_labels(family: str, link: str = "logit") -> "dict[str, str]":
     """``e(family)`` and ``e(link)`` for a GEE working family.
 
     MEASURED on StataNow 19.5 for each ``pa`` submodel:
@@ -782,6 +782,10 @@ def _family_labels(family: str) -> "dict[str, str]":
         return {"family": "Poisson", "link": "log"}
     if family == "nbinomial":
         return {"family": "Negative binomial", "link": "log"}
+    if str(link).strip().lower() == "probit":
+        # MEASURED on StataNow 19.5: `xtprobit y x, pa` stores e(link)="probit", `xtlogit y x, pa`
+        # "logit". Reporting logit for both would misreport the model rather than a formatting detail.
+        return {"family": "Bernoulli", "link": "probit"}
     return {"family": "Bernoulli", "link": "logit"}
 
 
@@ -1643,6 +1647,10 @@ class _PanelBase:
                 return np.asarray(index, dtype=float)
             if _family in ("poisson", "nbinomial"):
                 return np.exp(np.clip(index, -_ETA_CLIP, _ETA_CLIP))
+            # THE BINOMIAL FAMILY HAS TWO LINKS. MEASURED on StataNow 19.5: `xtlogit y x, pa` stores
+            # e(link)="logit" while `xtprobit y x, pa` stores e(link)="probit", from the same GEE engine.
+            if str(getattr(self, "_gee_link", "logit")).lower() == "probit":
+                return special.ndtr(index)
             return special.expit(index)
 
         def _sd(mu: np.ndarray) -> np.ndarray:
@@ -1692,6 +1700,13 @@ class _PanelBase:
                     # spelled out per family instead of inferred from the variance function.
                     if _family in ("poisson", "nbinomial"):
                         derivative = mg
+                    elif str(getattr(self, "_gee_link", "logit")).lower() == "probit":
+                        # dmu/dbeta IS phi(eta), NOT mu(1-mu). The ratio between them is near 1
+                        # around eta = 0 and grows in the tails, so a logit derivative under a
+                        # probit mean converges to a point satisfying the wrong equations while
+                        # looking like ordinary convergence.
+                        _eta = np.asarray(X[group] @ beta, dtype=float)
+                        derivative = np.exp(-0.5 * _eta * _eta) / np.sqrt(2.0 * np.pi)
                     else:
                         derivative = sd**2
                     design = X[group] * derivative[:, None]
@@ -1787,7 +1802,19 @@ class _PanelBase:
         for index, group in enumerate(slices):
             mg = mu[group]
             working, sd = correlation(group, mg, alpha)
-            design = X[group] * (sd**2)[:, None]
+            # dmu/dbeta AGAIN, AND IT IS NOT ALWAYS sd**2. The bread above already uses the
+            # per-family derivative; hard-coding sd**2 here would compute the covariance from a
+            # DIFFERENT score than the one that produced the estimate. For the probit link that
+            # put the standard error at .1317649 against Stata's .0786420 while the coefficient
+            # was exactly right -- the signature of a covariance built from the wrong derivative.
+            if _family in ("poisson", "nbinomial"):
+                _derivative = mg
+            elif str(getattr(self, "_gee_link", "logit")).lower() == "probit":
+                _eta = np.asarray(X[group] @ beta, dtype=float)
+                _derivative = np.exp(-0.5 * _eta * _eta) / np.sqrt(2.0 * np.pi)
+            else:
+                _derivative = sd**2
+            design = X[group] * _derivative[:, None]
             try:
                 inverse = np.linalg.inv(working)
             except np.linalg.LinAlgError:
@@ -1865,7 +1892,7 @@ class _PanelBase:
                 # "log" (or "Negative binomial"/"log") and the binary ones "Bernoulli"/"logit".
                 # MEASURED for each on StataNow 19.5 -- a hard-coded "binomial"/"logit" made the
                 # Gaussian `pa` misreport itself.
-                **_family_labels(_family),
+                **_family_labels(_family, str(getattr(self, "_gee_link", "logit"))),
                 # alpha exists only for the families that have a dispersion parameter.
                 **({"alpha": alpha} if _family in ("binomial", "poisson", "nbinomial") else {}),
                 # `phi` is the PEARSON DISPERSION. For the Gaussian family it is estimated and
@@ -2287,14 +2314,23 @@ class PanelProbit(_PanelBase):
     """Panel probit (Stata ``xtprobit``), random effects only.
 
     The same integral as ``xtlogit, re`` with ``Phi`` in place of ``Lambda``.
-    Stata offers no fixed-effects or population-averaged ``xtprobit`` in this
-    shape (there is no sufficient statistic to condition on for the probit), so
-    any other ``method`` raises :class:`~westata.errors.UnsupportedError`.
+    Stata offers no FIXED-EFFECTS ``xtprobit`` -- there is no sufficient statistic to
+    condition on for the probit -- so ``method='fe'`` raises UnsupportedError.
+    
+    THE POPULATION-AVERAGED MODEL IS A DIFFERENT MATTER, and this docstring used to deny
+    it. MEASURED on StataNow 19.5 (40 x 8 panel): ``xtprobit y x, pa`` runs and returns a
+    different fit from ``re`` (.3805973 against .3804898), and `xtprobit.sthlp` documents a
+    whole ``PA_options`` block. It is implemented through the shared GEE engine with the
+    probit link.
     """
 
     _stata_command = "xtprobit"
-    _methods = ("re",)
+    _methods = ("re", "pa")
     _default_method = "re"
+    #: The GEE link. `xtprobit, pa` is `xtgee, family(binomial) link(probit)`; MEASURED on
+    #: StataNow 19.5 from its stored e(link)="probit", against "logit" for `xtlogit, pa`.
+    _gee_link = "probit"
+    _gee_family = "binomial"
 
     @classmethod
     def from_formula(
@@ -2333,7 +2369,22 @@ class PanelProbit(_PanelBase):
         intpoints: int = 12,
         maxiter: int = 500,
         strict: bool = False,
+        method: str | None = None,
     ) -> StataResults:
+        # `pa` GOES THROUGH THE SHARED GEE ENGINE. MEASURED on StataNow 19.5: `xtprobit y x, pa`
+        # gives b .3805973 se .0786420 against `re` .3804898 / .0790906, and stores e(model)=pa
+        # with e(link)="probit".
+        _requested = (
+            str(method).strip().lower() if method is not None else str(self._method)
+        )
+        if _requested in ("pa", "populationaveraged", "population-averaged"):
+            _robust = bool(cov_type) and str(cov_type).strip().lower() not in ("nonrobust", "hc0")
+            return self._fit_gee(maxiter=maxiter, strict=strict, robust=_robust)
+        if _requested not in ("re", "random", "random-effects"):
+            raise UnsupportedError(
+                f"{self._model_name}: method={method!r} is not implemented; "
+                "supported: re (the default) and pa"
+            )
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
         )

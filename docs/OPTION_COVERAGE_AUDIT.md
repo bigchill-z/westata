@@ -504,7 +504,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `fe` / `irr` | `method="fe"` + **`fit(eform=True)`** | ✅ | panel_nonlinear.py / discrete.py | **`irr` 已正确**：表头 **`IRR`**、**`/lnalpha` 不被指数化**（修复前误为 1.1e-06）；默认 method 仍为 `fe` 且发出警告；见 §13.215 / §13.216 |
-| `re` | 无 | ❌ | help:57 | **RE 子模型缺失** |
+| `re` | `fit(method="re")` | ✅ | panel_nonlinear.py | **RE 子模型早已实现**（Beta 随机效应，`ln_r`/`ln_s`），`irr`/`eform` 本轮接通：**IRR 表头、`x 1.523666`、SE、区间均正确**。⚠️ 辅助参数行 `ln_r`/`ln_s` **仍会出现在表中**（`irr_rows` 已正确排除、渲染器未消费），Stata 的 IRR 表只有回归元行 |
 | `pa` 子模型全套 | 无 | ❌ | help:84-116 | **PA 子模型缺失** |
 | `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.55570150 对 Stata 0.55570108；`offset` 与 `exposure` 一致；`constraints()` 仍缺；见 §13.139 |

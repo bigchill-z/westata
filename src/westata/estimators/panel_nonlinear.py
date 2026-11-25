@@ -742,7 +742,12 @@ def _apply_panel_irr_display(result: "Any") -> None:
     rows: list[int] = []
     for index, name in enumerate(names):
         # `/lnalpha` (and any other slash-named auxiliary) is not shown in an IRR table.
-        if name.startswith("/"):
+        # AUXILIARY PARAMETERS ARE NOT EXPONENTIATED INTO THE IRR VIEW. `nbreg`/`xtnbreg`'s `/lnalpha`
+        # is the documented case, and the Beta random-effects spelling is `ln_r`/`ln_s` -- MEASURED on
+        # StataNow 19.5: `xtnbreg cnt x, re irr` prints ONLY the regressor rows, while `e(b)` still
+        # carries both mixing parameters. exp() of a log-dispersion is not a rate ratio, so printing it
+        # under an `IRR` header computes 9.87e+12 and calls it an incidence ratio.
+        if name.startswith("/") or name.startswith(("ln_r", "ln_s", "lnalpha", "lnsigma")):
             continue
         rows.append(index)
         ratio = float(np.exp(params[index]))
@@ -3510,7 +3515,7 @@ class PanelNbRegress(_PanelBase):
         return built
 
     def _fit_beta_random_effects(
-        self, *, maxiter: int = 500, strict: bool = False, constraints: Any = None
+        self, *, maxiter: int = 500, strict: bool = False, constraints: Any = None, irr: bool = False
     ) -> StataResults:
         """Maximise the Beta-random-effects negative binomial likelihood (Stata ``xtnbreg, re``).
 
@@ -3672,7 +3677,7 @@ class PanelNbRegress(_PanelBase):
         index = X @ theta[:k]
         if shift is not None:
             index = index + np.asarray(shift, dtype=float).reshape(-1)
-        return self._assemble(
+        final = self._assemble(
             theta,
             names,
             covariance,
@@ -3691,6 +3696,12 @@ class PanelNbRegress(_PanelBase):
                 **self._group_size_summary(self._slices),
             },
         )
+        # `irr` WAS ACCEPTED AND THEN IGNORED ON THIS PATH: `_apply_panel_irr_display` existed and was
+        # wired into the `fe` fitter only, so `xtnbreg ..., re irr` computed nothing at all. It stores
+        # `irr_b`/`irr_se`/`irr_ci`/`irr_rows`, which `summary()` now reads.
+        if irr:
+            _apply_panel_irr_display(final)
+        return final
 
 
     def fit(
@@ -3703,6 +3714,7 @@ class PanelNbRegress(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         irr: bool = False,
+        eform: bool = False,
         level: float | None = None,
         constraints: Any = None,
     ) -> StataResults:
@@ -3747,7 +3759,7 @@ class PanelNbRegress(_PanelBase):
             # /ln_r 3.200603, /ln_s 2.740571, e(ll) -423.524002367802. The likelihood below
             # reproduces that e(ll) to every printed digit at Stata's own estimates.
             return self._fit_beta_random_effects(
-                maxiter=maxiter, strict=strict, constraints=constraints
+                maxiter=maxiter, strict=strict, constraints=constraints, irr=(irr or eform)
             )
 
         X = self._X
@@ -3916,7 +3928,7 @@ class PanelNbRegress(_PanelBase):
         # MEASURED on StataNow 19.5 (`xtnbreg y x, fe irr`): the printed table shows IRR
         # 1.638562 for x (= exp 0.49381887) and 72.1355 for _cons (= exp 4.27854624),
         # with no /lnalpha row at all; `e(b)` itself is unchanged by the option.
-        if irr:
+        if irr or eform:
             _apply_panel_irr_display(final)
         if level is not None:
             # THIS WRITE SKIPS `StataResults`' OWN VALIDATION, because it happens after construction. It also

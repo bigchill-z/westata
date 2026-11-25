@@ -2014,6 +2014,13 @@ class StataResults:
         # flag was stored and silently ignored, which is the same defect class as `var vce(robust)`.
         if not odds_ratio and getattr(self, "_eform_requested", False):
             odds_ratio = True
+        # `xtnbreg ..., irr` PRECOMPUTES THE EXPONENTIATED VIEW AND DROPS `/lnalpha`. Its helper stores
+        # `irr_b`/`irr_se`/`irr_ci`/`irr_rows`, and NOTHING READ THEM -- so `fit(irr=True)` was accepted,
+        # computed the view, and rendered the plain table. MEASURED on StataNow 19.5: the IRR table shows
+        # `x 1.748935 .0801685` and NO `/lnalpha` row.
+        if not odds_ratio and getattr(self, "irr_rows", None):
+            self._irr_label = "IRR"
+            odds_ratio = True
 
         if first:
             renderer = getattr(self, "first_stage", None)

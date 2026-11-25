@@ -4257,7 +4257,10 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
     if isinstance(_eform_label, str) and _eform_label:
         _coef_header = f"{_eform_label:<{coef_w}}"
     elif _odds_ratio:
-        _coef_header = f"{'Odds ratio':<{coef_w}}"
+        # `xtnbreg ..., irr` CALLS THE COLUMN "IRR", not "Odds ratio": MEASURED on StataNow 19.5,
+        # the header reads `cnt |        IRR   Std. err. ...`. The label is set by the irr helper.
+        _label = str(getattr(result, "_irr_label", "") or "Odds ratio")
+        _coef_header = f"{_label:<{coef_w}}"
     elif _eform_label:
         _coef_header = f"{'exp(b)':<{coef_w}}"
     else:
@@ -5028,6 +5031,14 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             _row_is_cut = str(name).strip().startswith(("/cut", "/")) or str(bare).strip().startswith(
             ("cut", "/cut")
             )
+            # `xtnbreg ..., irr` OMITS THE DISPERSION ROW ENTIRELY. MEASURED on StataNow 19.5: the IRR
+            # table shows only the regressors while `e(b)` still carries `/lnalpha`. Printing it would
+            # put a dispersion parameter under a column labelled IRR, where exp(alpha) means nothing.
+            _irr_slots = getattr(result, "irr_rows", None)
+            if _irr_slots is not None and (
+                str(name).strip().startswith("/") or index not in tuple(_irr_slots)
+            ):
+                continue
             if (_odds_ratio or _eform_label) and not (
             bool(getattr(result, "_ordered_or_note", False)) and _row_is_cut
         ) and not (

@@ -1277,6 +1277,45 @@ def _restate(result: StataResults, df_model: float) -> StataResults:
 # ------------------------------------------------------------------ truncreg
 
 
+def _limit_vector(value: Any, size: int, default: float) -> np.ndarray:
+    """A truncation limit as a length-``size`` vector of floats.
+
+    ``None`` means an open limit; a scalar broadcasts; an array is taken as per-observation limits and its
+    length is checked, because a silent mismatch would pair each row with another row's truncation point.
+    """
+
+    if value is None:
+        return np.full(size, default, dtype=float)
+    array = np.asarray(value, dtype=float)
+    if array.ndim == 0:
+        return np.full(size, float(array), dtype=float)
+    flat = array.reshape(-1)
+    if flat.size != size:
+        raise ValueError(
+            f"truncreg: a per-observation truncation limit has {flat.size} entries "
+            f"but the estimation sample has {size}"
+        )
+    return flat
+
+
+def _resolve_limit_argument(value: Any, data: Any, index: Any, role: str) -> Any:
+    """Turn a ``ll()``/``ul()`` argument into a scalar or a per-observation vector.
+
+    A NUMBER (or ``None``) passes through; a STRING names a column, and the values are taken on the
+    estimation rows so they line up with ``y``. An unknown name is refused rather than ignored, because a
+    silently dropped limit would fit a different model.
+    """
+
+    if value is None or not isinstance(value, str):
+        return value
+    if value not in data.columns:
+        raise ConsistencyError(
+            f"truncreg: {role} names {value!r}, which is not in the data; columns are "
+            f"{list(data.columns)}"
+        )
+    return data.loc[index, value].to_numpy(dtype=float)
+
+
 class TruncatedRegress(_MLLimitedBase):
     """Truncated regression (Stata ``truncreg``).
 
@@ -1319,9 +1358,19 @@ class TruncatedRegress(_MLLimitedBase):
                 "truncreg: at least one truncation limit is required; with no "
                 "truncation use OLS (Stata: regress)"
             )
-        if lower is not None and upper is not None and not lower < upper:
+        # A PER-OBSERVATION LIMIT IS ALLOWED. Stata's `ll()`/`ul()` take a number OR a variable name; the
+        # vector form is handled by `_limit_vector` at likelihood time, so the only check needed here is
+        # that a SCALAR pair is ordered.
+        if (
+            lower is not None
+            and upper is not None
+            and np.ndim(lower) == 0
+            and np.ndim(upper) == 0
+            and not float(lower) < float(upper)
+        ):
             raise ConsistencyError(
-                f"truncreg: lower limit ({lower}) must be below upper limit ({upper})"
+                f"truncreg: lower limit ({float(lower)}) must be below upper limit "
+                f"({float(upper)})"
             )
 
         response = np.asarray(endog, dtype=float).reshape(-1)
@@ -1371,7 +1420,7 @@ class TruncatedRegress(_MLLimitedBase):
         formula: str,
         data: pd.DataFrame,
         *,
-        lower: float | None = None,
+        lower: Any = None,
         upper: float | None = None,
         subset: Any = None,
         pweight: str | None = None,
@@ -1401,6 +1450,13 @@ class TruncatedRegress(_MLLimitedBase):
         # ``_model_data`` must describe the estimation sample, which drops the
         # observations outside the truncation limits in ``__init__``.
         frame = data.loc[kept_index].reset_index(drop=True)
+        # `ll(varname)` / `ul(varname)`: A STRING NAMES A COLUMN, so the limits become PER-OBSERVATION.
+        # MEASURED on StataNow 19.5 (400 rows, per-row lower limits): x 5.2383305, _cons -12.75907,
+        # /sigma 2.9008899, e(ll) -207.60081 and e(N) 400 -- against 1.3120837 / -1.4796169 /
+        # 1.5593569 / -248.85799 / 337 for the scalar case. Stata keeps EVERY row in the variable form
+        # because the limit varies per observation, so nothing is dropped.
+        lower = _resolve_limit_argument(lower, data, kept_index, "lower")
+        upper = _resolve_limit_argument(upper, data, kept_index, "upper")
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
         mask = _truncation_mask(y, lower, upper)
         model._model_data = frame.loc[mask].reset_index(drop=True)
@@ -1464,8 +1520,10 @@ class TruncatedRegress(_MLLimitedBase):
             xb = xb + np.asarray(_shift, dtype=float).reshape(-1)
         residual = (endog - xb) / sigma
 
-        lower = -np.inf if self._lower is None else float(self._lower)
-        upper = np.inf if self._upper is None else float(self._upper)
+        # THE LIMITS MAY BE PER-OBSERVATION VECTORS. Stata's `ll()`/`ul()` take a number or a VARIABLE NAME;
+        # with a variable every row has its own truncation point, and coercing with `float()` raised.
+        lower = _limit_vector(self._lower, xb.size, -np.inf)
+        upper = _limit_vector(self._upper, xb.size, np.inf)
         z_lower = (lower - xb) / sigma
         z_upper = (upper - xb) / sigma
         lower_open = not np.isfinite(z_lower).any()
@@ -1516,12 +1574,17 @@ class TruncatedRegress(_MLLimitedBase):
             xb = xb + np.asarray(_shift, dtype=float).reshape(-1)
         residual = (np.asarray(endog, dtype=float) - xb) / sigma
 
-        lower = -np.inf if self._lower is None else float(self._lower)
-        upper = np.inf if self._upper is None else float(self._upper)
+        # THE LIMITS MAY BE PER-OBSERVATION ARRAYS. Stata's `ll()`/`ul()` take a NUMBER or a
+        # VARIABLE NAME; with a variable every row has its own truncation point, and coercing with
+        # `float()` -- which is what this did -- either raised or silently used one scalar. MEASURED on
+        # StataNow 19.5 (400 rows, per-row lower limits): the estimates differ completely from the
+        # scalar case (x 5.2383305 against 1.3120837, ll -207.60081 against -248.85799).
+        lower = _limit_vector(self._lower, xb.size, -np.inf)
+        upper = _limit_vector(self._upper, xb.size, np.inf)
         z_lower = (lower - xb) / sigma
         z_upper = (upper - xb) / sigma
-        lower_open = not np.isfinite(lower)
-        upper_open = not np.isfinite(upper)
+        lower_open = bool(np.all(~np.isfinite(lower)))
+        upper_open = bool(np.all(~np.isfinite(upper)))
 
         weight_upper = np.zeros_like(xb)
         weight_lower = np.zeros_like(xb)

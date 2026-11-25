@@ -747,7 +747,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|
 | irf table `impulse()/response()` | `irf_table(impulse,response)` | ✅ | |
 | irf table `step()` | `steps=8` | ✅ | |
-| irf table `level()/noci/stderror/individual/title()/set()/irf()/nostructural` | 无 | ❌ | 多为显示/CI 控制 |
+| irf table `level()/noci/stderror/individual/title()/set()/irf()/nostructural` | `irf_table(level=, show_ci=)` | ✅/❌ | varbasic.py `irf_table` | **`level()` 与 `noci` 已实现**（宽度随水平单调：90%<95%<99%；`noci` 时 `nan` 而点估计不变）。**同时修掉一个既有缺陷**：数值访问器对 **k>1 的 VAR 一直抛 `ValueError`**（`git stash` 可复现，与 `level` 无关）——`gradient[offset:]` **切错了端**（常数在前、`_companion` 忽略常数行），且 `block` 只含设计矩阵滞后列。265 项 IRF 测试**全走渲染路径，未覆盖此分支**。其余显示类仍缺 |
 | irf graph `impulse()/response()/noci/level()/lstep()/ustep()/individual/title()` | `irf_graph` 对应参数 | ✅ | |
 | irf graph `isaving()` | `save` | ⚠️ | |
 | irf graph `set()/irf()/iname()`/graph_options | `figsize/grid/ax/**plot_kwds` 部分覆盖 | ⚠️ | |

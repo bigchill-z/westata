@@ -9571,3 +9571,21 @@ assert fit(flag=None).stat == fit(flag=<参照默认>).stat   # 位全等
 
 **排除项记录**（均已穷举，无一成立）：递推残差用 `ε_{t-1}` / `y_{t-1}-μ` / `y_{t-1}-μ-δ√h`；
 预样本用 `var(y)` / `mean(y²)` / `ω/(1-α-β)`；观测数 drop 0/1/2/5/8。
+
+
+## 既有缺陷：`varbasic.irf_table` 在 bivariate 下 matmul 维度不符
+
+**现象**：`ws.irf_table(ws.varbasic(frame, ["y1","y2"], lags=2), steps=4)` 抛
+`ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0 ... (size 2 is different from 5)`。
+
+**证据**：`git stash` 掉本轮改动后**同样报错**——**与 `level()`/`noci` 无关，是既有问题**。
+
+**位置**：`varbasic.py` `_response_pair` 的
+`gradient[offset:] @ block @ gradient[offset:]`——`gradient` 的尾部长度与
+`_coefficient_covariance` 返回的块大小不一致。
+
+**影响**：**带置信区间的数值访问器（`IrfTable.responses`）对 k>1 的 VAR 不可用**。
+`VARResults.irf_table()` 走的是另一条渲染路径，不受影响（现有 265 项 IRF 测试全通过）。
+
+**为什么值得记**：这条路径**没有测试覆盖**——265 项 IRF 测试都走渲染路径。
+**没被测到的分支，即使一开始是对的，也会在后续重构中悄悄坏掉而无人发现。**

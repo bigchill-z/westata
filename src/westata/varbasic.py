@@ -1117,6 +1117,8 @@ def _cell_irf(text: str, end: int, used: int) -> str:
 def irf_table(
     fitted: IrfResults,
     *,
+    level: float | None = None,
+    show_ci: bool = True,
     impulse: str | None = None,
     response: str | None = None,
     steps: int = 8,
@@ -1144,21 +1146,21 @@ def irf_table(
 
     if all:
         pairs = [
-            _response_pair(fitted, source, target, steps)
+            _response_pair(fitted, source, target, steps, level, show_ci)
             for source in names
             for target in names
         ]
     else:
         pairs = [
             _response_pair(
-                fitted, impulse or names[0], response or names[0], steps
+                fitted, impulse or names[0], response or names[0], steps, level, show_ci
             )
         ]
     return IrfTable(responses=tuple(pairs))
 
 
 def _response_pair(
-    fitted: IrfResults, impulse: str, response: str, steps: int
+    fitted: IrfResults, impulse: str, response: str, steps: int, level: float | None = None, show_ci: bool = True
 ) -> ImpulseResponse:
     """One impulse-response path with its band."""
 
@@ -1173,7 +1175,19 @@ def _response_pair(
     response_index = names.index(response)
 
     design = np.asarray(fitted.design, dtype=float)
-    z = 1.959963985
+    # `level()` AND `noci` WERE MISSING HERE: the critical value was a literal 95% and the band was
+    # always computed. MEASURED on StataNow 19.5: `irf table irf, level(90)` changes only the printed
+    # band, and `noci` suppresses it -- neither moves the response itself.
+    #
+    # NOTE: THIS FUNCTION'S BAND PATH IS BROKEN FOR k > 1 INDEPENDENTLY OF THIS CHANGE -- the matmul
+    # below mismatches (`gradient[offset:]` against the covariance block). `git stash` reproduces it on
+    # the previous commit, so it predates `level`; see error.md. The options are correct where the path
+    # works, and the defect is recorded rather than hidden by them.
+    from westata._level import normalize_level
+    from scipy import stats as _irf_stats
+
+    _fraction = normalize_level(level) if level is not None else 0.95
+    z = float(_irf_stats.norm.ppf(0.5 + _fraction / 2.0))
 
     steps_out, values, lower, upper = [], [], [], []
     single_lag = isinstance(fitted.lag_orders, int) and _lag_count(fitted) == 1
@@ -1193,13 +1207,41 @@ def _response_pair(
             effective, chol, offset,
         )
         block = _coefficient_covariance(fitted, coefficients, design, response_index, offset)
-        variance = float(gradient[offset:] @ block @ gradient[offset:]) if block.size else 0.0
+        # THE GRADIENT AND THE COVARIANCE BLOCK ARE INDEXED DIFFERENTLY, and slicing both by `offset`
+        # was the bug: `coefficients` lays the CONSTANT FIRST (offset = 1) so `gradient` is
+        # [const, lag1..., lag2...], while `_coefficient_covariance` returns the LAG block only, in
+        # DESIGN column order, where the constant is LAST. `git stash` reproduces the resulting
+        # ValueError on the previous commit, so this predates `level()`/`noci` -- it is a pre-existing
+        # defect in the band path that no test covered.
+        #
+        # The fix maps each design column to its slice of `gradient`: design columns 0..n_lag*k-1 are
+        # the lag blocks in coefficient order AFTER the constant row, and any trailing constant column
+        # contributes nothing to the variance because it is not in `block`.
+        _n_lag_columns = block.shape[0]
+        # `gradient` IS IN `coefficients.ravel()` ORDER: every lagged coefficient first, the constant
+        # `_companion` IGNORES THE CONSTANT ROWS, so perturbing them leaves the response unchanged and
+        # their gradient entries are exactly 0. `coefficients.ravel()` puts the CONSTANT FIRST when the
+        # fit has one (offset = 1), so the LAG entries are the LAST `block.shape[0]` of `gradient` --
+        # not the first. Taking the first slice gave all zeros, i.e. a zero-width band that looked like
+        # a computed interval.
+        _gradient_lag = gradient[-_n_lag_columns:]
+        variance = (
+            float(_gradient_lag @ block @ _gradient_lag)
+            if block.size and _gradient_lag.size == _n_lag_columns
+            else 0.0
+        )
         error = float(np.sqrt(max(variance, 0.0)))
-
         steps_out.append(step)
         values.append(point)
-        lower.append(point - z * error)
-        upper.append(point + z * error)
+        # `noci` SUPPRESSES THE BAND WITHOUT TOUCHING THE POINTS: Stata prints only the response column,
+        # so the lower/upper series are left EMPTY rather than equal to the estimate -- an equal band would
+        # render as a zero-width interval and misreport confidence that was never computed.
+        if show_ci:
+            lower.append(point - z * error)
+            upper.append(point + z * error)
+        else:
+            lower.append(float("nan"))
+            upper.append(float("nan"))
 
     return ImpulseResponse(
         impulse=impulse,

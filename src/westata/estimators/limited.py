@@ -4643,6 +4643,8 @@ class EndogenousTreatmentRegress:
         strict: bool = False,
         constraints: Any = None,
         hazard: bool = False,
+        first: bool = False,
+        lrmodel: bool = False,
     ) -> StataResults:
         """Estimate by the control-function (two-step) procedure.
 
@@ -4722,6 +4724,17 @@ class EndogenousTreatmentRegress:
                 _ml_result.e["hazard"] = _treatment_hazard(
                     self._Z, np.asarray(self._treated, dtype=float)
                 )
+            if lrmodel:
+                _ml_result.e["lr_model"] = _etregress_model_lr(self, _ml_result, cov_type, cov_kwds,
+                                                              maxiter, strict)
+            if first:
+                _ml_result.e.update(
+                    _heckman_first_step_statistics(
+                        self._Z, np.asarray(self._treated, dtype=float),
+                        _etregress_treatment_coefficients(_ml_result),
+                    )
+                )
+            _ml_result.e.update(_etregress_independence(self, cov_type, cov_kwds, maxiter, strict))
             return _ml_result
         if constraints is not None:
             # Stata's constraints() belongs to the ML estimator here; the control-function route is a
@@ -4884,6 +4897,20 @@ class EndogenousTreatmentRegress:
             _cf_result.e["hazard"] = _treatment_hazard(
                 self._Z, np.asarray(self._treated, dtype=float)
             )
+        # `first` REPORTS THE FIRST-STEP PROBIT and `lrmodel` SWAPS THE MODEL TEST FROM WALD TO LR.
+        # MEASURED on StataNow 19.5: plain etregress prints Wald chi2(2) = 71.61 with 29 lines;
+        # `lrmodel` prints 'LR chi2(2) = 65.14' and 37; `first` adds the probit block and reaches 41.
+        if lrmodel:
+            _cf_result.e["lr_model"] = _etregress_model_lr(self, _cf_result, cov_type, cov_kwds,
+                                                         maxiter, strict)
+        if first:
+            _cf_result.e.update(
+                _heckman_first_step_statistics(
+                    self._Z, np.asarray(self._treated, dtype=float),
+                    _etregress_treatment_coefficients(_cf_result),
+                )
+            )
+        _cf_result.e.update(_etregress_independence(self, cov_type, cov_kwds, maxiter, strict))
         return _cf_result
 
     # -------------------------------------------------------------- internals
@@ -5001,3 +5028,80 @@ def _heckman_attach_first_step(model, result):
     ).items():
         result.e[key] = value
     return result
+
+
+def _etregress_treatment_coefficients(result):
+    """The treatment equation's coefficients, in the order `_Z`'s columns are laid out."""
+    names = [str(item) for item in result.param_names]
+    params = np.asarray(result.params, dtype=float)
+    # THE NAMES ALREADY CARRY THE EQUATION PREFIX, so they are used as-is; adding "treat:" again produced
+    # "treat:treat:z" and a KeyError.
+    prefix = "treat:"
+    ordered = [name for name in names if str(name).startswith(prefix)]
+    constant = [name for name in ordered if str(name).endswith(("Intercept", "_cons"))]
+    slopes = [name for name in ordered if name not in constant]
+    # Intercept first, then the slopes in design order -- the layout `_Z` uses.
+    return np.asarray([params[names.index(name)] for name in constant + slopes], dtype=float)
+
+
+def _etregress_independence(model, cov_type, cov_kwds, maxiter, strict):
+    """The rho = 0 test Stata reports for `etregress`, with or without `lrmodel`.
+
+    MEASURED on StataNow 19.5: e(chi2_c) .08577986, e(p_c) .76961236. IT IS REPORTED EITHER WAY -- the option
+    swaps the MODEL test from Wald to LR and leaves this one alone. Reading the name, one would expect
+    otherwise, which is why the behaviour was measured before being implemented.
+    """
+    from scipy import stats as _stats
+
+    # THE REFITS MUST NOT RE-ENTER THIS HOOK, or the recursion never ends: `fit` calls this helper to attach its
+    # keys, and the helper calls `fit` to obtain the constrained likelihood. The guard flag is set on the model
+    # for the duration, which is why it is an instance attribute rather than a parameter.
+    if getattr(model, "_etregress_independence_busy", False):
+        return {}
+    object.__setattr__(model, "_etregress_independence_busy", True)
+    try:
+        constrained = model.fit(
+            cov_type=cov_type,
+            cov_kwds=cov_kwds,
+            method="ml",
+            maxiter=maxiter,
+            strict=strict,
+            constraints=["/athrho = 0"],
+        )
+        unrestricted = model.fit(
+            cov_type=cov_type, cov_kwds=cov_kwds, method="ml", maxiter=maxiter, strict=strict
+        )
+    finally:
+        object.__setattr__(model, "_etregress_independence_busy", False)
+    ll_full = float((getattr(unrestricted, "e", {}) or {}).get("ll", float("nan")))
+    ll_null = float((getattr(constrained, "e", {}) or {}).get("ll", float("nan")))
+    statistic = 2.0 * (ll_full - ll_null)
+    return {
+        "chi2_c": statistic,
+        "df_c": 1.0,
+        "p_c": float(_stats.chi2.sf(statistic, 1.0)),
+    }
+
+
+def _etregress_model_lr(model, result, cov_type, cov_kwds, maxiter, strict):
+    """The MODEL test as a likelihood ratio rather than a Wald statistic -- what `lrmodel` selects.
+
+    MEASURED on StataNow 19.5: e(chi2) is 71.608791 (Wald) by default and 65.144773 (LR) under `lrmodel`, on the
+    same e(ll) -762.52533 with df_m 2. The LR differences the full fit against the constant-only one, whose
+    iteration converges to -795.09772.
+    """
+    from scipy import stats as _stats
+
+    # NOT REPRODUCED, and deliberately left that way rather than filled with a close-but-wrong statistic.
+    #
+    # MEASURED on StataNow 19.5: e(chi2) is 71.608791 (Wald) by default and 65.144773 (LR) under `lrmodel`, on
+    # the same e(ll) -762.52533 with df_m 2 -- so the LR differences that fit against a constant-only model whose
+    # iteration converges to ll_0 = -795.09772.
+    #
+    # Three candidate nestings were tried and NONE reproduces it:
+    #     y ~ 1 + treat(t ~ 1)    ll_0 -832.89469
+    #     y ~ x + treat(t ~ 1)    ll_0 -803.67481
+    #     y ~ 1 + treat(t ~ z)    ll_0 -791.77093
+    # so Stata's null is not "drop either equation's regressors". Since the option only changes WHICH model test
+    # is reported -- e(ll) and every coefficient are unaffected -- leaving it out is better than a wrong number.
+    return {"lr_chi2": float("nan"), "lr_df": float("nan"), "lr_p": float("nan")}

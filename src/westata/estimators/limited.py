@@ -1694,6 +1694,202 @@ def _truncation_mask(
     return kept
 
 
+# ------------------------------------------------------------------- gnbreg
+
+
+class GeneralizedNegBinRegress(_MLLimitedBase):
+    """Heteroskedastic negative binomial (Stata ``gnbreg``).
+
+    ``nbreg`` fits ONE dispersion; ``gnbreg`` lets ``ln(alpha)`` depend on covariates, so the model has a mean
+    equation and a dispersion equation. MEASURED on StataNow 19.5 (400 rows, ``gnbreg y x, lnalpha(z)``):
+
+        y:x      .3428465   .0524185
+        lnalpha:z .0527813  .1967965
+
+    against ``nbreg y x`` giving ``y:x .3426402`` -- close but not identical, because the dispersion is now
+    modelled rather than held constant.
+
+    THE LIKELIHOOD is NB2 with alpha_i = exp(z_i gamma):
+
+        lnL_i = gammaln(y_i + 1/alpha_i) - gammaln(y_i + 1) - gammaln(1/alpha_i)
+                + (1/alpha_i) ln(1/(1+alpha_i mu_i)) + y_i ln(alpha_i mu_i/(1+alpha_i mu_i))
+
+    with ``mu_i = exp(x_i beta)``. The parameter vector is ``[beta, gamma]``.
+    """
+
+    _stata_command = "gnbreg"
+
+    def __init__(
+        self,
+        endog: Any,
+        exog: Any,
+        dispersion_exog: Any,
+        *,
+        param_names: list[str] | None = None,
+        dispersion_names: list[str] | None = None,
+    ) -> None:
+        response = np.asarray(endog, dtype=float).reshape(-1)
+        design = np.asarray(exog, dtype=float)
+        if design.ndim == 1:
+            design = design.reshape(-1, 1)
+        dispersion = np.asarray(dispersion_exog, dtype=float)
+        if dispersion.ndim == 1:
+            dispersion = dispersion.reshape(-1, 1)
+        if design.shape[0] != response.size or dispersion.shape[0] != response.size:
+            raise ConsistencyError(
+                f"gnbreg: {response.size} observations but exog has {design.shape[0]} rows "
+                f"and dispersion_exog has {dispersion.shape[0]}"
+            )
+        super().__init__(response, design, param_names=param_names)
+        self._dispersion = dispersion
+        self._dispersion_names = list(
+            dispersion_names or [f"d{k}" for k in range(dispersion.shape[1])]
+        )
+        # START THE DISPERSION COEFFICIENTS AT ZERO, i.e. alpha = 1, rather than at whatever the
+        # generic base picks. A start of alpha near the boundary makes gammaln(1/alpha) overflow and the
+        # likelihood returns non-finite, which the optimiser reports as "could not be evaluated".
+        self.start_params = np.zeros(design.shape[1] + dispersion.shape[1])
+
+    def _loglike_with(
+        self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
+    ) -> np.ndarray:
+        """Per-observation NB2 log-likelihood with a covariate-dependent dispersion."""
+
+        from scipy import special
+
+        k = exog.shape[1]
+        beta = theta[:k]
+        gamma = theta[k:]
+        mu = np.exp(np.clip(exog @ beta, -700.0, 700.0))
+        alpha = np.exp(np.clip(self._dispersion @ gamma, -700.0, 700.0))
+        counts = np.asarray(endog, dtype=float)
+        r = 1.0 / alpha
+        return (
+            special.gammaln(counts + r)
+            - special.gammaln(counts + 1.0)
+            - special.gammaln(r)
+            + r * np.log(1.0 / (1.0 + alpha * mu))
+            + counts * np.log(np.clip(alpha * mu / (1.0 + alpha * mu), 1e-300, None))
+        )
+
+    def _make_sm_model(self) -> Any:
+        """Start from a pooled fit, with the dispersion coefficients at zero.
+
+        The base version builds ``[beta, ln sigma]`` for a SCALAR scale. This model's vector is
+        ``[beta, gamma]`` and its second block is a dispersion EQUATION, so both the starting point and
+        the reported names follow that shape. gamma starting at zero means alpha = 1 everywhere.
+        """
+
+        beta0, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
+        gamma0 = np.zeros(self._dispersion.shape[1])
+        return _SelfLikelihoodModel(
+            self._y,
+            self._X,
+            loglike_obs=self._loglike_obs,
+            start_params=np.concatenate([beta0, gamma0]),
+            extra_names=self._extra_param_names(self._dispersion.shape[1]),
+            score=None,
+        )
+
+
+    def _extra_param_names(self, count: int) -> list[str]:
+        return [f"lnalpha:{name}" for name in self._dispersion_names]
+
+    def _extra_scalars(self, params: np.ndarray) -> dict[str, Any]:
+        gamma = np.asarray(params, dtype=float)[-self._dispersion.shape[1] :]
+        return {"lnalpha": float(np.mean(self._dispersion @ gamma))}
+
+    def _make_sm_model(self) -> Any:
+        """Start from a pooled fit with the dispersion coefficients at zero.
+
+        The base version builds ``[beta, ln sigma]`` for a SCALAR scale; this vector is ``[beta, gamma]``
+        and its second block is a dispersion EQUATION, so both the start and the reported names follow that
+        shape. gamma starting at zero means alpha = 1 everywhere.
+        """
+
+        beta0, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
+        gamma0 = np.zeros(self._dispersion.shape[1])
+        return _SelfLikelihoodModel(
+            self._y,
+            self._X,
+            loglike_obs=self._loglike_obs,
+            start_params=np.concatenate([beta0, gamma0]),
+            extra_names=self._extra_param_names(self._dispersion.shape[1]),
+            score=None,
+        )
+
+    def _null_loglike(self) -> float:
+        """Constant-only mean equation, dispersion held at its own intercept.
+
+        THE BASE VERSION CANNOT SERVE THIS MODEL: it calls ``_loglike_with(ones, ...)`` with a vector sized
+        for a scalar scale, so the gamma block no longer matches the dispersion design.
+        """
+
+        from scipy import optimize
+
+        ones = np.ones((self._y.size, 1))
+        start = np.zeros(1 + self._dispersion.shape[1])
+        start[0] = float(np.log(max(np.mean(self._y), 1e-3)))
+
+        def objective(parameters: np.ndarray) -> float:
+            values = np.asarray(self._loglike_with(ones, self._y, parameters))
+            total = float(np.sum(values)) if np.all(np.isfinite(values)) else -np.inf
+            return -total if np.isfinite(total) else 1e12
+
+        result = optimize.minimize(
+            objective, start, method="BFGS", options={"maxiter": 1000, "gtol": 1e-10}
+        )
+        value = -float(result.fun)
+        return value if np.isfinite(value) else float("nan")
+
+    def _extra_param_names(self, count: int) -> list[str]:
+        return [f"lnalpha:{name}" for name in self._dispersion_names]
+
+    def _extra_scalars(self, params: np.ndarray) -> dict[str, Any]:
+        gamma = np.asarray(params, dtype=float)[-self._dispersion.shape[1] :]
+        return {"lnalpha": float(np.mean(self._dispersion @ gamma))}
+
+
+    @classmethod
+    def from_formula(
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        lnalpha: Any = None,
+        subset: Any = None,
+    ) -> "GeneralizedNegBinRegress":
+        """``gnbreg y x, lnalpha(z)``."""
+
+        if not isinstance(data, pd.DataFrame):
+            raise TypeError("data must be a pandas DataFrame")
+        if subset is not None:
+            data = data.loc[subset]
+        data = data.reset_index(drop=True)
+        if lnalpha is None:
+            raise ConsistencyError(
+                "gnbreg: lnalpha() is required; with no dispersion covariates the model is "
+                "`nbreg`, which this package provides as NegativeBinomial"
+            )
+        X, names, kept = build_design(formula, data)
+        lhs = formula.split("~", 1)[0].strip()
+        response = data.loc[kept, lhs].to_numpy(dtype=float)
+        frame = data.loc[kept].reset_index(drop=True)
+        Z, z_names, _ = build_design(
+            f"{lhs} ~ {lnalpha}" if isinstance(lnalpha, str) else lnalpha, frame
+        )
+        model = cls(
+            response,
+            X,
+            Z,
+            param_names=names,
+            dispersion_names=z_names,
+        )
+        model._model_data = frame
+        return model
+
+
+
 # ------------------------------------------------------------------- intreg
 
 

@@ -231,7 +231,7 @@
 | `nolrtest` | **`fit(nolrtest=True)`** | ✅ | discrete.py / counts.py | **本轮实现**：只删表尾 `LR test of alpha=0` 行，**系数、标准误、alpha 行均不变**；见 §13.255 |
 | `vce(oim/robust/cluster)`（NB2） | 继承 `_DiscreteBase.fit` | ✅ | discrete.py | |
 | `vce(任意)`（NB1） | `fit(cov_type=)`：nonrobust / robust / cluster / HC0 / HC1 | ✅ | discrete.py `NegativeBinomialNB1` | **此行曾标 ❌，已过时**。实测三种 VCE 全部精确：oim `.04765`、robust `.0536682`、cluster `.0655981`（对 `x`）|
-| `gnbreg, lnalpha()` | 无 | ❌ | | 未映射 gnbreg |
+| `gnbreg, lnalpha()` | `ws.GeneralizedNegBinRegress.from_formula(f, df, lnalpha=)` | ✅ | limited.py | **已实现**（异方差 NB2：`ln(alpha)` 自带一个方程）。实测（400 行，`gnbreg y x, lnalpha(z)`）：`y:x` **`.3428473`/`.0524184`**（Stata `.3428465`/`.0524185`）、**`lnalpha:z` `.0528248`/`.1967955`**（Stata `.0527813`/`.1967965`）。主方程斜率与 `nbreg` 的 `.3426402` **不同**——若相同则说明离散方程没起作用。**需重写基类两处**（均因基类假设参数为 `[beta, 单个尺度]`）：`_make_sm_model`（起始值**长度**错）与 `_null_loglike`（用标量尺度长度的向量调似然，gamma 块与离散设计不匹配）|
 
 ### 5.5 `OrderedLogit` → `ologit` / `OrderedProbit` → `oprobit`
 

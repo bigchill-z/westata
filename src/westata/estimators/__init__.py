@@ -41,6 +41,7 @@ from westata.estimators.limited import (
     Heckman,
     IntervalRegress,
     TruncatedRegress,
+    GeneralizedNegBinRegress,
 )
 from westata.estimators.linear import Regress
 from westata.estimators.newey import Newey, NeweyWestResults, check_time_spacing, newey_west
@@ -184,6 +185,7 @@ __all__ = [
     "Heckman",
     "IntervalRegress",
     "TruncatedRegress",
+    "GeneralizedNegBinRegress",
     "Regress",
     "newey_west",
     "NeweyWestResults",

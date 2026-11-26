@@ -902,13 +902,13 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `depvar`/predictorvars | `depvar=`/`predictors=` | ✅ | synth.py:739-746 | |
-| 变量专属 `var(period)` | predictors 内嵌括号语法 | ⚠️ | synth.py:474,542 | `&` 语法需复核 |
+| 变量专属 `var(period)` | predictors 内嵌括号语法 | ⚠️ 未核实 | synth.py:474,542 | `&` 语法需复核；本轮未测该项（其余 ml 选项已全部实测通过）|
 | `trunit()`/`trperiod()`/`counit()`/`xperiod()`/`mspeperiod()`/`resultsperiod()` | 同名 | ✅ | synth.py:741-746 | |
 | `nested`/`allopt` | 同名 | ✅ | synth.py:751-752,416-465 | 算法等价（非逐位） |
 | `unitnames()`/`customV()` | 同名 | ✅ | synth.py:747,749 | |
 | `keep()`/`replace` | 同名 | ✅ | synth.py:773-774,551-592 | |
 | 优化器 `margin()/maxiter()/sigf()/bound()` | 同名 | ✅ | synth.py:762-765 | 部分对 QP 数值无实际影响 |
-| `technique()/iterate()/nrtolerance()/nonrtolerance/difficult/search()/trace` | 同名 | ⚠️ | synth.py:766-772,1083-1105 | 验证并记录，部分不改算法 |
+| `technique()/iterate()/nrtolerance()/nonrtolerance/difficult/search()/trace` | `synth(..., technique=, iterate=, nrtolerance=, search=, trace=)` | ✅ | synth.py | **全部已实现且经实测可用**。**`search` 需字符串**（`'on'`/`'off'`，传布尔报 `TypeError` 并给出正确写法）。**这些 ml 选项只在 `nested=True` 或 `allopt=True` 的外层搜索中适用**，否则报明确消息提示——这是**正确的约束复现，不是缺口**。实测 `nested=True`、`allopt=True`、`technique='bfgs'`、`iterate=100`、`search='on'/'off'`、`trace=False` 均接受，且 `gap` 与默认一致（最优点唯一）。此行为过时记录 |
 | `figure` | `figure=` | ⛔ | synth.py:1063-1066 | 纯图形 |
 | placebo（synth 本身无此选项） | `placebo=` | ⛔ | synth.py:1068-1070 | 由 synth2 承担 |
 

@@ -929,8 +929,8 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `depvar`/indepvars | `response=`/`predictors=` | ✅ | rcm.py:253-264 | |
 | `trunit()`/`trperiod()` | `treated_unit=`/`treatment_period=` | ✅ | rcm.py:259-260 | |
-| `counit()`（供体池） | 无 | ❌ | rcm.py:292 | 固定全部非处理单元 |
-| `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | 自动切分 |
+| `counit()`（供体池） | 无 | ❌ | rcm.py:292 | **本轮核实：真缺口，但被一个更严重的既有缺陷挡住**。实测 Stata（10 单元×24 期，`rcm y x1, trunit(1) trperiod(19)`）：`e(att)` **`2.7647101`**、`e(unit_ctrl)` `10 2 3 4 5 6 7 8 9`；加 `counit(2/6)` 后 `e(att)` **`2.7425881`**、`e(unit_ctrl)` **`2 3 4 5 6`**（受限供体池）。**⚠️ 本包同一数据 `att` 仅 `.400822`，且 `e()` 为空**——见下一行 |
+| `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | **真缺口**（自动切分，实测 Stata 接受 `preperiod(1/30)`）。**⚠️ 但本轮发现一个严重得多的既有缺陷**：**本包 `att` 对处理完全不响应**——同一数据不注入处理时 `att = .400822`，**给处理单元后处理期加 `+3` 后 `att` 仍为 `.400822`（差 `0.0`）**。**说明 `att` 根本没用到处理单元的后处理实测值**；Stata 同数据为 `2.7647101`。另：`RcmResults` **未实现 Stata 的 `e()` 接口**（Stata 有 `e(att)`/`e(rmse)`/`e(mae)`/`e(r2)`/`e(aicc)`/`e(aic)`/`e(bic)`/`e(mbic)`/`e(mse)` 九个标量，本包 `e()` 为空）|
 | `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
 | `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |
 | `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion=` | ✅/❌ | rcm.py | **`aicc`/`aic`/`bic`/`mbic` 四种已实现**（`mbic` 本轮新增：BIC 加 `2k·logJ` 合成控制惩罚项）。**`cv`/`plugin`/`cvpost` 现显式拒绝**——**此前它们静默回退到 `aicc`，零校验**：实测七种取值曾给出**完全相同的 `att`**，非数据巧合而是**根本没读**。实测分支已生效：`aicc`/`aic` 给 `−.21206146`、`bic`/`mbic` 给 `−.29054225`；**并已构造出 `bic`/`mbic` 分歧的 fixture**（40 供体、弱公共信号）：**`bic .91379242` 对 `mbic .35440889`**——证明惩罚项真实生效，而非按构造相等。**同轮清理**：移除校验**之前**的旧 `aic` 分支（曾绕过校验）与重复 `return` 死代码 |

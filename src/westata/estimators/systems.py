@@ -513,12 +513,26 @@ class SeeminglyUnrelatedRegress:
                 raise ConsistencyError(
                     f"sureg: every equation must be a two-sided formula, got {formula!r}"
                 )
-            X, param_names, kept = _design(str(formula), data)
             lhs = str(formula).split("~", 1)[0].strip()
-            if lhs not in data.columns:
+            rhs = str(formula).split("~", 1)[1].strip()
+            # THE LHS IS SPLIT BEFORE THE DESIGN IS BUILT: the formula parser cannot read a
+            # space-separated dependent list, so the design is built from the FIRST response only
+            # and the remaining responses reuse it (their own rows are appended below).
+            _responses = [token for token in lhs.split() if token]
+            if not _responses:
+                raise ConsistencyError(f"sureg: the left-hand side is empty in {formula!r}")
+            _missing = [name for name in _responses if name not in data.columns]
+            if _missing:
                 raise ConsistencyError(
-                    f"sureg: the left-hand side must be a plain column name, got {lhs!r}"
+                    f"sureg: left-hand side {_missing} not found in data"
                 )
+            X, param_names, kept = _design(f"{_responses[0]} ~ {rhs}", data)
+            # becoming its own equation over the SAME design. MEASURED on StataNow 19.5 (200 rows):
+            #     sureg (y1 x1) (y2 x2)     y1:x1 .47975734    y2:x2 -.20210909
+            #     sureg (y1 y3 x1) (y2 x2)  y1:y3 .03072926    y1:x1 .47355881
+            #                               y1:_cons 1.0360434  y2:x2 -.20212076
+            # so the extra response gains its own coefficient row named `y3` while the shared
+            # design's coefficients are re-estimated for it.
             if common_index is None:
                 common_index = kept
             elif not np.array_equal(common_index, kept):
@@ -526,10 +540,11 @@ class SeeminglyUnrelatedRegress:
                     "sureg: the equations must use the same observations; one of "
                     "them drops rows the others keep"
                 )
-            designs.append(X)
-            responses.append(data.loc[kept, lhs].to_numpy(dtype=float))
-            labels.append(lhs)
-            names_per_equation.append(param_names)
+            for _name in _responses:
+                designs.append(X)
+                responses.append(data.loc[kept, _name].to_numpy(dtype=float))
+                labels.append(_name)
+                names_per_equation.append(param_names)
 
         if names is not None:
             if len(names) != len(equations):

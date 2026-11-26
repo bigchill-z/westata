@@ -579,7 +579,7 @@
 | `vce(gmm/robust)` | `cov_type="gmm"/"robust"` | ✅ | panel_dynamic.py:105-118 | |
 | `twostep` | **`fit(twostep=True)`** | ⚠️ | panel_dynamic.py `PanelAbond.fit` | **系数已验证**（N=40/N=80 两个样本均逐位一致）；**标准误已知偏小**，修正比随 N 变化（1.2536→1.0834），**两个点不足以定形式**，未做 **Windmeijer (2005)** 修正；**限制已写入 docstring 并由测试锁住**；见 §13.259 / §13.260；**待决策【之三十八】** |
 | `noconstant` | `fit(noconstant=True)` | ✅ | panel_dynamic.py | **已实现且逐位精确**。实测（60×8，n=360）：plain **`.51451699`/`.07408087`**、**`noconstant` `.51451699`/`.07397762`**。**因子**：plain/nocon = `1.001395692`，`sqrt(359/358) = 1.001395674`——**吻合到 2e-8**，其中 `358 = 360 − 2` 把滞后项与被抑制的截距**都算作已估参数**，即方差乘 `(n−2)/(n−1)`。**系数完全不变**（逐位相同）；**两步估计器不受影响**（`twostep` 与 `twostep noconstant` 均为 `.47786337`/`.06430624`）。**134 轮“估计器差 6%”是我自己的 fixture 错误**（用数组构造时漏了常数列），走 `from_formula("y ~ 1")` 本包与 Stata **完全一致**，估计器无缺陷 |
-| `inst()/maxldep()/maxlags()/pre()/endogenous()/artests()` | 无 | ❌ | help:38-55 | |
+| `inst()/maxldep()/maxlags()/pre()/endogenous()/artests()` | 部分（`maxldep` **明确拒绝**） | ❌ | panel_dynamic.py | **实测四个选项的效力**（60×8，`xtabond y, lags(1)`）：plain **`b .51451699` / `se .07408087` / `N 360`**；**`maxldep(2)` 改变估计 `b .50879716` / `se .08243786`（真实约束）**；**`maxlags(2)` 与 `artests(2)` 对系数与标准误无影响**（前者本包已无滞后工具变量上限，后者只影响检验）。**`maxldep` 未实现对**：三种宽度截断式（`min(width,maxldep)`、`width−(maxldep−1)`、混合）分别得 `.51406310`/`.46745699`，**均不匹配 `.50879716`**——**故限制不在逐行宽度上**，而在 Stata 按期计算可用滞后深度之处。**已改为显式拒绝**，避免「读入却丢弃」。`inst()`/`pre()`/`endogenous()` 未测量 |
 | xtdpd 专属 `dgmmiv()/lgmmiv()/iv()/div()/liv()/hascons/fodeviation` | 无 | ⛔ | xtdpd.sthlp:39-55；panel_dynamic.py:519-522 | PanelDpd 仅别名 |
 | xtdpdsys 系统 GMM 水平方程矩 | `system=True` 仅标记 | ⚠️ | panel_dynamic.py:525-534 | 只估计差分部分 |
 

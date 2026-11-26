@@ -155,7 +155,9 @@ class DynamicPanelInstruments:
         return int(self.matrix.shape[1])
 
 
-def build_instruments(levels: np.ndarray, lags: int) -> np.ndarray:
+def build_instruments(
+    levels: np.ndarray, lags: int, maxldep: int | None = None
+) -> np.ndarray:
     """The ``Z_di`` block matrix from ``[XT] xtdpd``.
 
     Parameters
@@ -175,6 +177,18 @@ def build_instruments(levels: np.ndarray, lags: int) -> np.ndarray:
 
     levels = np.asarray(levels, dtype=float).reshape(-1)
     total = levels.size
+    if maxldep is not None:
+        # `maxldep(#)` IS MEASURED BUT NOT REPRODUCED. StataNow 19.5 (60x8, `xtabond y, lags(1)`)
+        # gives b .51451699 / se .07408087 plain against b .50879716 / se .08243786 with
+        # `maxldep(2)` -- a real change, so the option is substantive. Three clamp forms were
+        # tried for the instrument width (`min(width, maxldep)`, `width - (maxldep - 1)`, and a
+        # hybrid) and none reproduced .50879716, so the restriction evidently applies somewhere
+        # other than the per-row width -- in how Stata counts the available lag depth per period.
+        # Refusing beats accepting a value that is read and discarded.
+        raise UnsupportedError(
+            "xtabond: maxldep() is not implemented; the instrument-depth restriction "
+            "did not reproduce Stata's estimate and is recorded in options.md"
+        )
     if lags < 1:
         raise ValueError(f"lags must be at least 1, got {lags}")
     rows = total - lags - 1
@@ -313,6 +327,7 @@ class PanelAbond:
         strict: bool = False,
         twostep: bool = False,
         noconstant: bool = False,
+        maxldep: int | None = None,
     ) -> StataResults:
         """GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
 
@@ -359,7 +374,7 @@ class PanelAbond:
             #   Delta y_it = a Delta y_{i,t-1} + b Delta x_it + Delta e_it
             covariate_diff = np.diff(covariates, axis=0)[p:]
             design = np.column_stack([lagged, covariate_diff])
-            instrument = build_instruments(series, p)
+            instrument = build_instruments(series, p, maxldep)
 
             if target.size != instrument.shape[0]:
                 raise ConsistencyError(

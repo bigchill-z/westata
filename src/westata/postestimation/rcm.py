@@ -151,6 +151,8 @@ class RegressionControlMethod:
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
         counit: Sequence[Any] | None = None,
+        preperiod: Sequence[float] | None = None,
+        postperiod: Sequence[float] | None = None,
     ) -> None:
         self.response = response
         self.predictors = predictors
@@ -163,6 +165,8 @@ class RegressionControlMethod:
         self.selected = selected
         self.max_predictors = max_predictors
         self.counit = counit
+        self.preperiod = preperiod
+        self.postperiod = postperiod
 
     @classmethod
     def from_variables(
@@ -180,6 +184,8 @@ class RegressionControlMethod:
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
         counit: Sequence[Any] | None = None,
+        preperiod: Sequence[float] | None = None,
+        postperiod: Sequence[float] | None = None,
     ) -> "RegressionControlMethod":
         """Build from a frame and column names."""
 
@@ -206,6 +212,8 @@ class RegressionControlMethod:
             selected=selected,
             max_predictors=max_predictors,
             counit=counit,
+            preperiod=preperiod,
+            postperiod=postperiod,
         )
 
     def fit(self) -> RcmResults:
@@ -223,6 +231,8 @@ class RegressionControlMethod:
             selected=self.selected,
             max_predictors=self.max_predictors,
             counit=self.counit,
+            preperiod=self.preperiod,
+            postperiod=self.postperiod,
         )
 
 
@@ -239,6 +249,8 @@ def rcm(
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
     counit: Sequence[Any] | None = None,
+    preperiod: Sequence[float] | None = None,
+    postperiod: Sequence[float] | None = None,
 ) -> RcmResults:
     """Fit Stata's ``rcm`` -- thin wrapper over :class:`westata.Rcm`."""
 
@@ -254,6 +266,8 @@ def rcm(
         selected=selected,
         max_predictors=max_predictors,
         counit=counit,
+        preperiod=preperiod,
+        postperiod=postperiod,
     )
 
 
@@ -270,6 +284,8 @@ def _rcm_impl(
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
     counit: Sequence[Any] | None = None,
+    preperiod: Sequence[float] | None = None,
+    postperiod: Sequence[float] | None = None,
 ) -> RcmResults:
     """Regression control method for one treated unit.
 
@@ -316,8 +332,48 @@ def _rcm_impl(
         raise ConsistencyError("rcm: the panel has no control units")
 
     unique_periods = np.array(sorted(set(periods.tolist())), dtype=float)
-    pre_periods = unique_periods[unique_periods < treatment_period]
-    post_periods = unique_periods[unique_periods >= treatment_period]
+    # `preperiod()`/`postperiod()` OVERRIDE THE PERIOD SPLIT, with synth2's contract: every
+    # requested period must exist in the grid, `preperiod` must lie entirely before
+    # `treatment_period`, and `postperiod`'s first element must equal it.
+    #
+    # MEASURED on StataNow 19.5 (10 x 24, treated unit 1 at period 19): plain e(att) .41161829;
+    # `preperiod(5/18)` gives .438214 -- a DIFFERENT estimate, because the regression fit that
+    # produces the counterfactual is estimated on the pre-period only.
+    # `postperiod(19/24)` gives .41161829, the SAME, which is consistent: the ATT is determined
+    # by the pre-period fit and the post-period averaging window, so changing the latter when it
+    # already starts at the treatment period changes nothing.
+    requested_pre = None if preperiod is None else [float(v) for v in preperiod]
+    requested_post = None if postperiod is None else [float(v) for v in postperiod]
+    if requested_pre is not None:
+        missing = [v for v in requested_pre if v not in set(unique_periods.tolist())]
+        if missing:
+            raise ConsistencyError(
+                f"rcm: preperiod names {missing}, which are not periods in the panel"
+            )
+        if any(v >= treatment_period for v in requested_pre):
+            raise ConsistencyError(
+                "rcm: every preperiod value must be strictly before trperiod()"
+            )
+    if requested_post is not None:
+        missing = [v for v in requested_post if v not in set(unique_periods.tolist())]
+        if missing:
+            raise ConsistencyError(
+                f"rcm: postperiod names {missing}, which are not periods in the panel"
+            )
+        if not requested_post or requested_post[0] != float(treatment_period):
+            raise ConsistencyError(
+                "rcm: postperiod's first element must equal trperiod()"
+            )
+    pre_periods = (
+        unique_periods[unique_periods < treatment_period]
+        if requested_pre is None
+        else np.array(sorted(requested_pre), dtype=float)
+    )
+    post_periods = (
+        unique_periods[unique_periods >= treatment_period]
+        if requested_post is None
+        else np.array(sorted(requested_post), dtype=float)
+    )
     if pre_periods.size < 2 or post_periods.size < 1:
         raise ConsistencyError(
             f"rcm: need at least two pre-periods and one post-period; found "

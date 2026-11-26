@@ -784,7 +784,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `tvar, continuous` | `continuous=` | ✅ | did.py `_check_treatment_indicator` | `b` 2.0364382347、`se` 0.0581547326 逐位；见 §13.129 |
 | `nointeract` | — | ⛔ | | **Stata 自身拒绝**：`option nointeract only valid with triple-differences model` r(198)（实测）|
 | `aggregate(standard\|dlang)` | 等价于默认 | ✅ | | **实测三者结果完全相同**（含协变量）：2.2033550030 / 0.1997606308；见 §13.129 |
-| `wildbootstrap(...)` | 无 | ❌ | | |
+| `wildbootstrap(...)` | 无（**明确拒绝**） | ❌ **真缺口** | did.py | **Stata 支持，且只影响方差**。实测（30×8）：`xtdidregress (y) (d), group(id) time(t)` **b `.35687127` / se `.09433486` / N 240**；加 `wildbootstrap` 后 **b 完全相同**，**但 `e(V)` 为空（0×0）**，即该选项让 `e(V)` 不再携带解析方差、改为按 `e(N)` 次重复抽样报告 p 值与区间。**故 `b` 侧无需改动，缺的是重抽样方差与野生自助区间** |
 | `vce(cluster)`（默认） | `fit(cov_type="cluster")` | ✅ | did.py:766-797 | |
 | `vce(robust)` | `cov_type="HC1"` | ✅ | did.py:135-166 | |
 | `vce(hc2)` | 拒绝（理由已更正为「非标准 HC2」） | ⚠️ | did.py `_REJECTED_COV_TYPES` | **本轮补充决定性证据，仍未实现**。实测（30×8 双因素 FE）：Stata `vce(hc2)` se **`.2148444`**，而教科书 HC2（完整哑变量设计）给 **`.2614576`**——**Stata 的方差是教科书的 67.5%**。**所有标准放大（`n/(n-k)`、聚类因子）都把数字推得更远**，故**不是小样本因子问题，而是矩阵本身不同**。（旧记录 `.1984101` 为 HC1 的 40.6%，方向一致）。**调任何常数都复现不了** |

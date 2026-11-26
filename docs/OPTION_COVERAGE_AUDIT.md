@@ -379,10 +379,10 @@
 | 交互表达式 `(depvar:=sexp)` | `from_formula("y = {b0}+...")` | ✅ | nonlinear.py:974-1084 | |
 | `parameters()/nparameters()/variables()` | 从花括号/symbol 表推断 | ✅ | nonlinear.py:1066,1083 | |
 | `define()` | 内联表达式（功能等价） | ⚠️ 语法糖 | | **实测：`define(b0 2) define(b1 0.5)` 与内联表达式的估计完全相同**（`b0 2.008463`、`b1 .5015823`，逐位）——**它是给参数起名的辅助语法，不改变模型**。本包内联已表达同一内容，**语法糖缺口而非功能缺口** |
-| `lnsq(#)` | — | ❌ **误记** | 全量检索 | **`lnsq` 在 Stata 的 `.ado`/`.mata`/`.sthlp` 中**完全不存在**（本轮对 `ado` 目录全量检索确认），`nl.sthlp` 的选项表也没有它。**该行不是缺口**，不应继续追踪 |
+| `lnsq(#)` | 无需实现 | ✅ **Stata 已移除该选项** | — | **实测 `nl (y = {a}*exp({b}*x)), lnsq(5)` 报 `r(198) option lnsq(5) not allowed`**。它属于**更早版本的 `nl`**，现代 `nl` 只接受 `vce()`/`nolog`/`trace`/`iterate`。**此审计行抄自已废弃的手册，无可实现内容** |
 | `noconstant`/`hasconstant(name)` | `has_constant`（布尔自动推断） | ⚠️ | nonlinear.py:952,1066 | 不接收具体变量名 |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.58 |
-| `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | 无（拒绝，理由与 sthlp 矛盾） | ❌ | nonlinear.py:1165-1169 | **误判，见 §9** |
+| `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | `fit(cov_type=)` | ✅/❌ | nonlinear.py | **5 个形式精确**。实测（200 行，`nl (y = {a}*exp({b}*x))`）：plain **`.0234962`**、**`robust` `.0234945`**、**`cluster x` `.0234945`**、**`hc2` `.0236748`**、**`gnr` `.0234962`**——**全部与 Stata 逐位一致**。**`gnr` 与 plain 完全相等是正确的**：Gauss-Newton 回归协方差对非线性最小二乘就是模型协方差。**`bootstrap`（Stata `.0268921`）与 `hac` 未实现，明确拒绝**。**`cluster` 首次测出 `.0215470` 是我分组不同**（Stata 的 `vce(cluster x)` 对连续变量等于每行一簇），用相同分组即复现 `.0234945` |
 | `level`/`leave`/`title()`/显示/优化 | `maxiter`/`strict` | ⚠️ | | |
 | 权重（四种） | `weights` + `weight_type` | ✅ | nonlinear.py | 实测四种全部可用；`iweight` 报权重总和（见 §13.62） |
 

@@ -124,6 +124,19 @@ def panel() -> pd.DataFrame:
 
 
 def _fit(frame: pd.DataFrame, column: str | None, **kwargs) -> ws.StataResults:
+    """Fit with the panel assumption EXPLICIT.
+
+    The reference values in ``STATA`` were measured under ``panels(heteroskedastic)``, which used to be this
+    package's default. It no longer is: Stata's ``xtgls`` defaults to ``panels(iid)``. MEASURED on StataNow 19.5:
+
+        xtgls y x                      b .63416867   se .07051082
+        xtgls y x, panels(iid)         b .63416867   se .07051082   (the SAME -- iid is the default)
+        xtgls y x, panels(heterosk.)   b .62868744   se .05911299
+
+    So every call here names the assumption, and the stored numbers keep the meaning they were measured with.
+    """
+
+    kwargs.setdefault("panels", "heteroskedastic")
     call = {"weights": frame[column], "weight_type": "aweight"} if column else {}
     return PanelGls.from_formula(
         "y ~ x", frame, entity="entity_", time="period_", **call, **kwargs
@@ -439,6 +452,7 @@ def test_the_weight_survives_the_entity_sort() -> None:
         entity="entity_",
         time="period_",
         weights=alternative["cw_keyed"],
+        panels="heteroskedastic",
         weight_type="aweight",
     ).fit()
 

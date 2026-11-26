@@ -381,7 +381,7 @@ def test_xtgls_heteroskedastic_matches_stata_not_ols() -> None:
     """
 
     frame = count_panel()
-    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year").fit()
+    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year", panels="heteroskedastic").fit()
     plain = ws.Regress.from_formula("y ~ x1", frame).fit()
 
     assert float(result.params["x1"]) == pytest.approx(0.6798471, abs=5e-7)
@@ -402,7 +402,7 @@ def test_xtgls_heteroskedastic_equals_ols_on_a_homoskedastic_panel() -> None:
     """
 
     frame = homoskedastic_panel()
-    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year").fit()
+    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year", panels="heteroskedastic").fit()
     plain = ws.Regress.from_formula("y ~ x1", frame).fit()
 
     np.testing.assert_allclose(
@@ -440,7 +440,7 @@ def test_xtgls_matches_the_manual_formula() -> None:
     beta_gls = np.linalg.solve(bread, rhs)
     cov_gls = np.linalg.inv(bread)
 
-    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year").fit()
+    result = PanelGls.from_formula("y ~ x1", frame, entity="firm", time="year", panels="heteroskedastic").fit()
     np.testing.assert_allclose(
         result.params[["x1", "Intercept"]].to_numpy(), beta_gls, rtol=1e-9, atol=0.0
     )
@@ -498,7 +498,7 @@ def test_xtgls_panels_correlated_runs_on_a_balanced_panel() -> None:
 
 
 def test_xtgls_reports_panel_counts() -> None:
-    result = PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year").fit()
+    result = PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year", panels="heteroskedastic").fit()
     assert result.e["N_g"] == N_CNT_FIRMS
     assert result.e["N_t"] == N_CNT_YEARS
     assert result.e["n_cf"] == 2
@@ -888,7 +888,7 @@ def test_xtunitroot_result_renders() -> None:
         lambda: PanelIVRegress.from_formula(
             "y ~ w + (endog = z)", iv_panel(), entity="firm", time="year", method="re"
         ).fit(),
-        lambda: PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year").fit(),
+        lambda: PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year", panels="heteroskedastic").fit(),
         lambda: PanelPcse.from_formula("y ~ x1", count_panel(), entity="firm", time="year").fit(),
     ],
     ids=["xtivreg_fe", "xtivreg_re", "xtgls", "xtpcse"],
@@ -921,7 +921,7 @@ def test_e_contains_the_standard_keys(build) -> None:
         lambda: PanelIVRegress.from_formula(
             "y ~ w + (endog = z)", iv_panel(), entity="firm", time="year", method="re"
         ).fit(),
-        lambda: PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year").fit(),
+        lambda: PanelGls.from_formula("y ~ x1", count_panel(), entity="firm", time="year", panels="heteroskedastic").fit(),
         lambda: PanelPcse.from_formula("y ~ x1", count_panel(), entity="firm", time="year").fit(),
     ],
     ids=["xtivreg_fe", "xtivreg_re", "xtgls", "xtpcse"],

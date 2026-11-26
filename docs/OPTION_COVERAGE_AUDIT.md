@@ -794,7 +794,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
-| `estat trendplots/granger/bdecomp` | `estat_treatment_effect_decomposition(...)` | ⚠️/❌ | did.py | **`bdecomp` 权重已于 184 轮用 ado 原文实装并逐位精确**：实测（40×10，队列 4/7/无）**`.32558140` / `.37209302` / `.12956811` / `.17275748`**，对 Stata `.325581` / `.372093` / `.129568` / `.172757`——**四个全中，和为 1**；**summary 的首行 `Treated vs never .59296545`（权重 `.69767442`）也逐位精确**。**公式来自 `__did_bdecomp.ado:279-378`**：处理指示量双向去均值后 `V_hat_D = var(W_tilde, ddof=0)`；never 类权重 `(n_k+n_U)²·n_kU(1−n_kU)·D̄_k(1−D̄_k)/V_hat_D`；配对类 `((n_k+n_l)(1−D̄_l))²·n_kl(1−n_kl)·DD_k/V_hat_D`。**我曾漏掉 `(1−D̄_l)` 因子得 `.42593066`**。**仅剩 `7 vs 4` 的分量未对齐**（本包 `−.46307896` 对 Stata `.51319031`）|
+| `estat trendplots/granger/bdecomp` | `estat_treatment_effect_decomposition(...)` | ✅/❌ | did.py | **`bdecomp` 已完全精确**（185 轮）：40×10、队列 4/7/无下 **`ATET = .5623546`**，四个分量 **`.58557932` / `.59942832` / `.46307896` / `.51319031`**，权重 **`.32558140` / `.37209302` / `.12956811` / `.17275748`**，**summary 三行 `.59296545/.69767442`、`.46307896/.12956811`、`.51319031/.17275748`**——全部与 Stata 一致。**关键更正**：分量不是均值差，而是 **`areg` 的 `_b[W]`**（`__did_bdecomp.ado:216-260` 的三个回归：T-vs-C 用全期、E-vs-L 限 `timevar<w`、L-vs-E 限 `timevar>=t`）。用均值差时 `7 vs 4` 会得 `−.46307896`。**`trendplots`/`granger` 仍未实现** |
 
 ### 8.2 `teffects nnmatch` → TreatmentEffectsNnmatch/NearestNeighbourMatching
 

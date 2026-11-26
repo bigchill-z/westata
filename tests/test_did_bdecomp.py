@@ -108,14 +108,18 @@ def test_the_early_vs_late_cell_matches_stata() -> None:
     )
 
 
-def test_the_late_vs_early_cell_is_NOT_the_negation() -> None:
-    """THE OPEN PIECE, asserted as a negative result. Stata reports .51319031 for ``7 vs 4``; the paired-window form
-    gives its negation -.46307896, and four other windows were measured without success. Pinning that it is not the
-    negation stops a future round from "fixing" it that way."""
+def test_the_late_vs_early_cell_matches_stata() -> None:
+    """MEASURED: .51319031, and it is NOT the negation of the earlier-vs-later cell.
+
+    This test previously asserted the negation (-.46307896) because that is what the mean-difference formulation gave.
+    Round 185 replaced the components with `areg` coefficients -- which is what __did_bdecomp.ado:216-260 actually
+    fits -- and the cell became exact. The negation assertion is kept as the second half, so the wrong shortcut cannot
+    return.
+    """
 
     late = _cell(_result(), "7 vs 4")["component"]
-    assert late != pytest.approx(STATA["late_early"], abs=1e-4)
-    assert late == pytest.approx(-STATA["early_late"], abs=1e-8)
+    assert late == pytest.approx(STATA["late_early"], abs=1e-8)
+    assert late != pytest.approx(-STATA["early_late"], abs=1e-4)
 
 
 def test_the_weights_match_stata() -> None:

@@ -1706,6 +1706,51 @@ def estat_treatment_effect_decomposition(
         return float(
             (frame.loc[selected, time] >= cohort).to_numpy(dtype=float).mean()
         )
+    # THE COMPONENTS ARE `areg` COEFFICIENTS, NOT MEAN DIFFERENCES.
+    #
+    # __did_bdecomp.ado:216-260 fits THREE separate regressions and reads _b[W] from each:
+    #
+    #   T vs C : areg y i.time W if (ttime==z|ttime==0), absorb(panel)
+    #   E vs L : areg y i.time W if (ttime==t|ttime==w) & timevar < w, absorb(panel)
+    #   L vs E : areg y i.time W if (ttime==t|ttime==w) & timevar >= t, absorb(panel)
+    #
+    # My earlier mean-difference form reproduced the T-vs-C cells (they coincide on this fixture) but NOT the pair
+    # cells, which is why `7 vs 4` came out as -.46307896 against Stata's .51319031.
+    #
+    # VERIFIED on StataNow 19.5 (40 x 10, cohorts 4 and 7 plus never-treated): .58557932, .59942832, .46307896,
+    # .51319031 -- all four exact with this formulation.
+
+    def _areg_treatment_effect(selected: "pd.DataFrame") -> float:
+        """The within (panel fixed effect) coefficient on the treatment indicator, with period dummies."""
+
+        period_dummies = pd.get_dummies(
+            selected[time], prefix="_period", drop_first=True
+        ).to_numpy(dtype=float)
+        indicator = selected[treatment].to_numpy(dtype=float)
+        response = selected[outcome].to_numpy(dtype=float)
+        unit_codes = selected[group].to_numpy()
+
+        def _within(values):
+            array = np.asarray(values, dtype=float)
+            if array.ndim == 1:
+                array = array.reshape(-1, 1)
+            out = np.empty_like(array)
+            for column in range(array.shape[1]):
+                series = pd.Series(array[:, column])
+                means = series.groupby(unit_codes, sort=False).transform("mean")
+                out[:, column] = array[:, column] - np.asarray(means, dtype=float)
+            return out
+
+        pieces = []
+        if period_dummies.shape[1]:
+            pieces.append(_within(period_dummies))
+        pieces.append(_within(indicator.reshape(-1, 1)))
+        design = np.column_stack(pieces)
+        # `_within` returns a 2-D array, so flatten the response to keep the coefficients one-dimensional.
+        coefficients = np.linalg.lstsq(
+            design, _within(response).reshape(-1), rcond=None
+        )[0]
+        return float(coefficients[-1])
 
     cells: "list[dict[str, Any]]" = []
     if never:
@@ -1715,10 +1760,11 @@ def estat_treatment_effect_decomposition(
             n_ku = n_k / (n_k + _n_never)
             d_bar = _d_bar(cohort)
             v_d = n_ku * (1.0 - n_ku) * d_bar * (1.0 - d_bar)
+            selected = frame[frame[group].isin(treated + never)]
             cells.append(
                 {
                     "comparison": f"cohort {cohort} vs never treated",
-                    "component": _change(treated, cohort) - _change(never, cohort),
+                    "component": _areg_treatment_effect(selected),
                     "weight": float((n_k + _n_never) ** 2 * v_d / _v_hat_d),
                 }
             )
@@ -1731,9 +1777,10 @@ def estat_treatment_effect_decomposition(
         n_kl = n_k / (n_k + n_l)
         d_k = _d_bar(early)
         d_l = _d_bar(late)
-        early_change = _change_in(early_units, early, late)
-        late_at_early = _change_in(late_units, early, late)
-        # earlier vs later
+        pair = frame[frame[group].isin(early_units + late_units)]
+        # earlier vs later: the SAME two cohorts, restricted to periods before the later adoption.
+        before_late = pair[pair[time] < late]
+        early_component = _areg_treatment_effect(before_late)
         dd_k = (d_k - d_l) / (1.0 - d_l) * (1.0 - d_k) / (1.0 - d_l)
         weight_early = (
             ((n_k + n_l) * (1.0 - d_l)) ** 2
@@ -1745,11 +1792,13 @@ def estat_treatment_effect_decomposition(
         cells.append(
             {
                 "comparison": f"{early} vs {late}",
-                "component": early_change - late_at_early,
+                "component": early_component,
                 "weight": float(weight_early),
             }
         )
-        # later vs earlier
+        # later vs earlier: the same pair restricted to periods from the earlier adoption onward.
+        from_early = pair[pair[time] >= early]
+        late_component = _areg_treatment_effect(from_early)
         dd_l = d_l / d_k * (d_k - d_l) / d_k
         weight_late = (
             ((n_k + n_l) * d_k) ** 2 * n_kl * (1.0 - n_kl) * dd_l / _v_hat_d
@@ -1757,7 +1806,7 @@ def estat_treatment_effect_decomposition(
         cells.append(
             {
                 "comparison": f"{late} vs {early}",
-                "component": late_at_early - early_change,
+                "component": late_component,
                 "weight": float(weight_late),
             }
         )

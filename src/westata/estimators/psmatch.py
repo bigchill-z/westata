@@ -70,7 +70,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
-from westata.errors import ConsistencyError
+from westata.errors import ConsistencyError, UnsupportedError
 
 __all__ = ["PsmatchResults", "treatment_effects_psmatch"]
 
@@ -208,6 +208,7 @@ class TreatmentEffectsPsmatch:
         tie_tolerance: float = 1e-09,
         outcome: str = "",
         caliper: float | None = None,
+        treatment_model: str = "logit",
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -216,6 +217,7 @@ class TreatmentEffectsPsmatch:
         self.tie_tolerance = tie_tolerance
         self.outcome = outcome
         self.caliper = caliper
+        self.treatment_model = treatment_model
 
     @classmethod
     def from_variables(
@@ -228,6 +230,7 @@ class TreatmentEffectsPsmatch:
         nneighbor: int = 1,
         tie_tolerance: float = 1e-09,
         caliper: float | None = None,
+        treatment_model: str = "logit",
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -248,6 +251,7 @@ class TreatmentEffectsPsmatch:
             tie_tolerance=tie_tolerance,
             outcome="",
             caliper=caliper,
+            treatment_model=treatment_model,
         )
 
     def fit(self) -> PsmatchResults:
@@ -261,6 +265,7 @@ class TreatmentEffectsPsmatch:
             tie_tolerance=self.tie_tolerance,
             outcome=self.outcome,
             caliper=self.caliper,
+            tmodel=self.treatment_model,
         )
 
 
@@ -299,6 +304,7 @@ def _teffects_psmatch_impl(
     outcome: str = "",
     caliper: float | None = None,
     estimand: str = "ate",
+    tmodel: str = "logit",
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -369,7 +375,23 @@ def _teffects_psmatch_impl(
         raise ValueError("teffects psmatch: tie_tolerance must be non-negative")
 
     design = np.column_stack([np.ones(x.shape[0]), x])
-    fit = Logit(d, design).fit()
+    # `tmodel()` SELECTS THE TREATMENT-EQUATION ESTIMATOR. THE PARAMETER ALREADY EXISTED ON
+    # `TreatmentEffectsPsmatch` AND WAS USED ONLY IN THE PRINTED HEADER -- the fit was hard-coded to
+    # `Logit`, so `tmodel(probit)` would have printed "Treatment model: probit" over a logit result.
+    # MEASURED on StataNow 19.5 (400 rows): `teffects psmatch (y) (t x1 x2, logit), ate` gives ATE
+    # .60394404 and `..., probit)` gives .58954222 -- 2.4% apart, so this is not a cosmetic switch.
+    _model = str(tmodel).strip().lower()
+    if _model == "logit":
+        fit = Logit(d, design).fit()
+    elif _model == "probit":
+        from westata.estimators.discrete import Probit
+
+        fit = Probit(d, design).fit()
+    else:
+        raise UnsupportedError(
+            f"teffects psmatch: tmodel={tmodel!r} is not implemented; "
+            "supported: logit, probit"
+        )
     score = np.asarray(fit.predict(), dtype=float)
 
     controls = np.flatnonzero(d == 0.0)

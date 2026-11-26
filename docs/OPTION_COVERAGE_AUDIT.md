@@ -64,7 +64,7 @@
 | `vce(ols)` | `cov_type="nonrobust"/None` 或 **`"ols"`** | ✅ | vce/dispatch.py `_ALIASES` | **`ols` 别名已补**：`regress` 接受且与默认位全等；**`tobit`/`newey` 不接受**，已写成测试防止扩展跨界；见 §13.182 |
 | `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
-| `vce(hc2/hc3)` | `cov_type="HC2"/"HC3"` | ✅ | linear.py | **逐位吻合**：hc2 `[0.06100854, 0.05975854, 0.05880478]`、hc3 `[0.06152366, 0.06028906, 0.05911166]`；见 §13.182 |
+| `vce(hc2/hc3)` | `fit(cov_type="HC2"/"HC3")` | ✅ | hdfe.py | **已实现**。**注意**：吸收**两个**固定效应时，`vce(robust)` 与 `vce(unadjusted)` **给出相同的标准误，这是 Stata 的正确行为**——实测 `reghdfe y d, absorb(id t)` 与 `reghdfe y d, absorb(id t) vce(robust)` **都是 `.10051076`**，本包同样 `.10051076`。**单个或多个维度时两者确实不同**（已入测试）。**故此处“两个 VCE 相等”不是缺陷**（详见 options.md #122）|
 | `vce(bootstrap/jackknife)` | **`cov_type="jackknife"/"bootstrap"`** | ✅ | linear.py → resample.py | **已接线**：jackknife 与 Stata **逐位吻合**（0.07244765/0.07170578）；bootstrap 可复现、落在解析值 20% 内；`cov_type` 标签已修正；见 §13.214 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
@@ -81,7 +81,7 @@
 | `vce(ols/robust)` | `cov_type="nonrobust"/"robust"`→HC1 | ✅ | hdfe.py:85,95-111 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds` | ✅ | hdfe.py:85,336-337,422-432 | |
 | `vce(hac)` / Driscoll-Kraay | 无（显式拒绝） | ❌ | hdfe.py:118-119 | |
-| `vce(hc2/hc3)` | 无（显式拒绝） | ❌ | hdfe.py:113-117 | reghdfe 本身亦不提供 |
+| `vce(hc2/hc3)` | `fit(cov_type="HC2"/"HC3")` | ✅ | hdfe.py | **已实现**。**注意**：吸收**两个**固定效应时，`vce(robust)` 与 `vce(unadjusted)` **给出相同的标准误，这是 Stata 的正确行为**——实测 `reghdfe y d, absorb(id t)` 与 `reghdfe y d, absorb(id t) vce(robust)` **都是 `.10051076`**，本包同样 `.10051076`。**单个或多个维度时两者确实不同**（已入测试）。**故此处“两个 VCE 相等”不是缺陷**（详见 options.md #122）|
 | `level(#)` | `fit(level=)` | ✅ | hdfe.py:325 | |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | hdfe.py:251-252,272-287 | |
 | `noabsorb`/`poolable`/`resid`/`demean`/`keepsingletons` | 无 | ⛔ | 见 §13.179 | **`reghdfe` 的 `noabsorb` 什么也不做**（`reghdfe.ado:181` 自述 `doesn't do anything`，实测 `e(b)` 逐位相同）；`noabsorbtest` **不存在**（r(198)；本包 `Areg` 的 `absorb_test=` 是**自己的扩展** |

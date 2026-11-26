@@ -663,6 +663,20 @@ class RegressHighDimFixedEffects:
             )
             if _after > 0 and _before > 0 and _after != _before:
                 cov = cov * (_before / _after)
+        # P Y F I X E S T ' S `HC1` EQUALS `hetero` HERE, AND SO DOES STATS'S `reghdfe`. Round 149 proposed
+        # applying (N-1)/(N-K) ourselves because the factor appeared to be missing; MEASURING STATS REFUTED
+        # THAT. On the same 30x8 panel:
+        #
+        #     reghdfe y d, absorb(id t)                  se .10051076
+        #     reghdfe y d, absorb(id t) vce(robust)      se .10051076   IDENTICAL
+        #
+        # so with two absorbed dimensions Stata's own reghdfe reports the SAME standard error for the
+        # unadjusted and the robust VCE, exactly as PyFixest does. The equality is the REFERENCE BEHAVIOUR,
+        # not a defect -- applying the factor here would have made this package disagree with Stata while
+        # looking more correct.
+        #
+        # Recorded because the wrong instinct is attractive: the two standard errors SHOULD generally
+        # differ, and a comment explaining why they do not belongs next to the code that returns them.
         if cov.shape != (len(names), len(names)):
             raise ConsistencyError(
                 "reghdfe: PyFixest returned a covariance matrix of shape "

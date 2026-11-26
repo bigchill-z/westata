@@ -793,7 +793,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
-| `estat trendplots/granger/bdecomp` | 无 | ❌ | 仅 ptrends 覆盖 | |
+| `estat trendplots/granger/bdecomp` | 无 | ❌ **真缺口** | did.py | **三个子命令都存在，且互斥的数据要求已实测**：**`estat granger` 与 `estat trendplots` 要求「处理时点不变」**（错开时点时报 `treatment assignment times vary; not allowed`），**`estat bdecomp` 则要求时点变化**（单一时点时报 `treatment times do not vary`）。**目标值**：`estat granger` 在单一时点数据（30×10，t>=5 处理）上给 **`F(3, 29) = 1.98`、`Prob > F = 0.1385`**；**`estat bdecomp`** 在错开时点数据（40×10，队列 4/7/无）上给 **`ATET .5623546`**，拆为 `Treated vs never .59296545`（权重 `.697674`）、`earlier vs later .46307896`（`.129568`）、`later vs earlier .51319031`（`.172757`），权重和为 1。**三者均未实现**；`granger` 需事件时间领先项的联合检验，`bdecomp` 需按队列两两配对 |
 
 ### 8.2 `teffects nnmatch` → TreatmentEffectsNnmatch/NearestNeighbourMatching
 

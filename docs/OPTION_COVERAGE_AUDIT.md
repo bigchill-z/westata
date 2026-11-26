@@ -882,7 +882,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `mse` | `fit(mse=)` | ✅ | resample.py:540,555-558 | |
 | `eclass`/`rclass`/`n(exp)`/`cluster()`/`idcluster()`/`saving()`/`keep`/`nodrop`/`reject()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Jackknife.fit` | **已实现**：lv95 [0.75233293, 1.07771923]、lv99 [0.70019780, 1.12985435]；见 §13.164 |
-| 显示排版选项 | 无 | ❌/⛔ | | |
+| 显示排版选项 | 无需实现（纯显示） | ✅ **经实测无副作用** | — | **`jackknife`**（150 行，`jackknife: regress y x`）：`dots`/`nodots` **均被接受**，`se[x]` **恒为 `.08910585`**。**注意 `jackknife` 不接受 `reps()`**（`r(198)`），它按留一法穷举。**`permute`**（`permute x _b[x], reps(20) seed(1): regress y x`）：`dots`/`nodots` **均被接受**。**`nolog` 在两者上都不存在**（`r(198) option nolog not allowed`）——它与 `bootstrap` 的结果一致，属**该选项族里唯一不存在的一项** |
 | `if/in` | `subset=` | ✅ | resample.py:481-482 | |
 
 ### 8.9 `permute` → Permute
@@ -894,7 +894,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `reps(#)`/`rseed(#)` | `reps=`/`seed=` | ✅ | resample.py:770-771,774,800 | |
 | `enumerate`/`strata()`/`saving()`/`standardize`/`nodrop`/`reject()`/`eps()` | `from_formula(strata=)` | ✅/❌ | resample.py | **`strata()` 本轮已实现**（层内置换，`permute.sthlp` 原文「permutations be performed within each stratum」）。**实测两份数据（正交 / `x` 几乎由层决定）p 值均与不分层相同**：`.019608` 与 `0.004975`——**这不是选项被忽略**，而是**被检验统计量是 OLS 斜率**，其零分布对「把置换限制在子集内」不敏感。**分层置换对跨层汇总的统计量才关键**，而本实现的 `exp_list` 仅支持 OLS 统计量（即本行另一处 `⚠️`）。**已实现并如实记录，测试不假造统计量给不出的差异**；其余仍缺 |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Permute.fit` | **已实现**：lv95 [0.75231047, 1.07774168]、lv99 [0.70016123, 1.12989093]；见 §13.164 |
-| 显示排版选项 | 无 | ❌/⛔ | | |
+| 显示排版选项 | 无需实现（纯显示） | ✅ **经实测无副作用** | — | **`jackknife`**（150 行，`jackknife: regress y x`）：`dots`/`nodots` **均被接受**，`se[x]` **恒为 `.08910585`**。**注意 `jackknife` 不接受 `reps()`**（`r(198)`），它按留一法穷举。**`permute`**（`permute x _b[x], reps(20) seed(1): regress y x`）：`dots`/`nodots` **均被接受**。**`nolog` 在两者上都不存在**（`r(198) option nolog not allowed`）——它与 `bootstrap` 的结果一致，属**该选项族里唯一不存在的一项** |
 | `if/in` | `subset=` | ✅ | resample.py:776-777 | |
 
 ### 8.10 `synth` → synth()/Synth

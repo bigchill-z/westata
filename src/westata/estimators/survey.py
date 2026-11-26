@@ -180,6 +180,8 @@ class SurveyDesign:
     weights: str | None = None
     fpc: str | None = None
     singleunit: str = "certainty"
+    poststrata: str | None = None
+    postweight: str | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -207,6 +209,8 @@ class SurveyDesign:
         weights: str | None = None,
         fpc: str | None = None,
         singleunit: str = "certainty",
+        poststrata: str | None = None,
+        postweight: str | None = None,
     ) -> "SurveyDesign":
         """Declare the design carried by ``frame``.
 
@@ -234,7 +238,13 @@ class SurveyDesign:
                 + ", ".join(missing)
             )
         return cls(
-            psu=psu, strata=strata, weights=weights, fpc=fpc, singleunit=strategy
+            psu=psu,
+            strata=strata,
+            weights=weights,
+            fpc=fpc,
+            singleunit=strategy,
+            poststrata=poststrata,
+            postweight=postweight,
         )
 
     # -------------------------------------------------------------- bind data
@@ -254,7 +264,49 @@ class SurveyDesign:
                 f"svyset: weight variable {self.weights!r} must be strictly "
                 "positive (Stata rejects zero and negative pweights)"
             )
-        return values
+        # POST-STRATIFICATION, applied here rather than at estimation time, because it is a WEIGHT adjustment.
+        #
+        # MEASURED on StataNow 19.5 (400 rows, 20 PSUs, 4 strata, two post-strata):
+        #
+        #     svyset psu [pw=w], strata(strata)                  mean 1.2937385  se .07235238
+        #     svyset ... poststrata(post) postweight(pw)         mean 1.2865394  se .05824172
+        #
+        # Both the point estimate and the standard error move, so this is not a display option. Within each
+        # post-stratum the weights are rescaled so they sum to the declared population size, which is what
+        # `postweight()` supplies -- A VARIABLE, not a list of numbers (a list is refused with "invalid name").
+        if self.poststrata is None:
+            return values
+        if self.poststrata not in frame.columns:
+            raise ConsistencyError(
+                f"svyset: poststrata variable {self.poststrata!r} is not a column"
+            )
+        if self.postweight is None:
+            raise ConsistencyError(
+                "svyset: poststrata() requires postweight(); Stata refuses the "
+                "pair split as well"
+            )
+        if self.postweight not in frame.columns:
+            raise ConsistencyError(
+                f"svyset: postweight variable {self.postweight!r} is not a column"
+            )
+        groups = pd.factorize(pd.Series(frame[self.poststrata].to_numpy()))[0]
+        targets = np.asarray(frame[self.postweight].to_numpy(), dtype=float)
+        adjusted = values.copy()
+        for code in np.unique(groups):
+            members = groups == code
+            target_values = np.unique(targets[members])
+            if target_values.size != 1:
+                raise ConsistencyError(
+                    f"svyset: postweight must be constant within poststratum {code}; "
+                    f"it holds {target_values.tolist()}"
+                )
+            total = float(values[members].sum())
+            if total <= 0.0:
+                raise ConsistencyError(
+                    f"svyset: poststratum {code} carries zero total weight"
+                )
+            adjusted[members] = values[members] * (float(target_values[0]) / total)
+        return adjusted
 
     def stratum_codes(self, frame: pd.DataFrame) -> np.ndarray:
         """Stratum code per observation; all zeros when no ``strata`` was declared."""

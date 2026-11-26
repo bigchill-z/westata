@@ -197,7 +197,7 @@
 | `vce(robust)` | `cov_type="robust"` | ✅ | discrete.py | **逐位吻合**：`0.10916968/0.09948995/0.09692907`；见 §13.183 |
 | `vce(cluster)` | `cov_type="cluster"` | ✅ | discrete.py | **逐位吻合**：`0.11054268/0.09768052/0.09634404`；见 §13.183 |
 | `vce(opg)` | `cov_type="opg"` | ✅ | discrete.py `_vce_from_derivatives` | `(Σ s_i s_i')⁻¹`（**非** sandwich），七个命令逐位对齐（见 §13.70） |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | discrete.py | **`vce(bootstrap/jackknife)` 已实现且逐位精确**。实测 `logit yb x`：oim **`.1707399`**（Stata `.17073995`）、**`jackknife` `.1722272`**（Stata **`.17222718`**）；`poisson yc x`：oim **`.0600540`**（Stata `.06005402`）、**`jackknife` `.0520304`**（Stata **`.05203039`**）。此行为过时记录 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
@@ -217,7 +217,7 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | discrete.py | **`vce(bootstrap/jackknife)` 已实现且逐位精确**。实测 `logit yb x`：oim **`.1707399`**（Stata `.17073995`）、**`jackknife` `.1722272`**（Stata **`.17222718`**）；`poisson yc x`：oim **`.0600540`**（Stata `.06005402`）、**`jackknife` `.0520304`**（Stata **`.05203039`**）。此行为过时记录 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |

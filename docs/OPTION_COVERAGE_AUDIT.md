@@ -827,7 +827,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `omodel(linear/logit/probit/...)` | 无（仅线性） | ❌ | teffects_ra.py:222-289 | |
+| `omodel(linear/logit/probit/...)` | 无需实现 | ✅ **Stata 无此选项** | — | **实测 `teffects ra (y x) (t), ate omodel(logit)` 报 `r(198) option omodel(logit) is not allowed`**；`omodel(probit)` 同。**也不属于 `teffects aipw`/`ipwra`**（均 `r(198)`）。`teffects` 的结局模型是用**块内语法**指定的（`(y x, logit)`），不是 `omodel()` 选项。**故此审计行抄错了手册或混淆了命令，无可实现内容** |
 | `noconstant` | `add_constant=False` | ✅ | teffects_ra.py:149,255 | |
 | `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |

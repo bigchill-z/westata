@@ -312,6 +312,7 @@ class PanelAbond:
         maxiter: int = 100,
         strict: bool = False,
         twostep: bool = False,
+        noconstant: bool = False,
     ) -> StataResults:
         """GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
 
@@ -524,6 +525,16 @@ class PanelAbond:
             # RECORDED as open rather than approximated -- options.md 之三十八 lists every variant
             # already excluded by measurement.
             covariance = bread if twostep else sigma2 * bread
+            # `noconstant` SHRINKS THE ONE-STEP STANDARD ERROR by sqrt((n-1)/n-2)). MEASURED on
+            # StataNow 19.5 (60x8, so n = 360): plain se .07408087, `noconstant` .07397762. The
+            # ratio is 1.001395692 against sqrt(359/358) = 1.001395674 -- agreement to 2e-8, and
+            # 358 = 360 - 2 is the residual df with BOTH the lag and the suppressed intercept
+            # counted. The coefficient is UNCHANGED (.51451699 both ways), and the two-step
+            # estimator is untouched (measured identical with and without the option).
+            if noconstant and not twostep:
+                _df = float(n_rows) - 2.0
+                if _df > 0:
+                    covariance = covariance * (_df / (_df + 1.0))
         else:
             # Stata's ``vce(robust)`` for the ONE-STEP estimator: the meat sums the per-unit
             # score blocks ``Z_i'e_i e_i'Z_i``.  There is no ``sigma2`` factor and no small

@@ -206,6 +206,7 @@ class Tobit:
         pweight: str | None = None,
         freq_weights: str | None = None,
         weight_type: str | None = None,
+        offset: Any = None,
     ) -> "Tobit":
         """Build the model from a formula (Stata ``tobit y x, ll(#) ul(#)``).
 
@@ -316,6 +317,25 @@ class Tobit:
         model._model_data = data.loc[kept_index].reset_index(drop=True)
         #: ``e(depvar)`` (``tobit.sthlp``), surfaced through StataResults.e.
         model._response_name = lhs
+        # `offset()` IS A KNOWN SHIFT IN THE LINEAR INDEX, not a regressor: its coefficient would be
+        # 1 by definition. MEASURED on StataNow 19.5 (250 rows, `tobit y x, ll(0.5)`): x .5637569
+        # plain and .6081879 with `offset(off)`. The values are taken on the ESTIMATION rows so they
+        # line up with the design matrix.
+        if offset is not None:
+            if isinstance(offset, str):
+                if offset not in data.columns:
+                    raise ConsistencyError(
+                        f"tobit: offset names {offset!r}, which is not in the data; columns are "
+                        f"{list(data.columns)}"
+                    )
+                model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)
+            else:
+                model._offset = np.asarray(offset, dtype=float).reshape(-1)
+            if model._offset.size != model._y.size:
+                raise ConsistencyError(
+                    f"tobit: offset has {model._offset.size} entries but the model has "
+                    f"{model._y.size} observations"
+                )
         return model
 
     # ------------------------------------------------------------ likelihood
@@ -655,6 +675,13 @@ class Tobit:
         # Parameterise sigma on the log scale so it stays positive.
         sigma = float(np.exp(theta[k]))
         xb = self._X @ beta
+        # `offset()` SHIFTS THE INDEX BY A KNOWN AMOUNT AND CONSUMES NO PARAMETER: its coefficient
+        # would be 1 by definition. MEASURED on StataNow 19.5 (250 rows, `tobit y x, ll(0.5)`):
+        # x .5637569 plain and .6081879 with `offset(off)`, so the shift is real and must enter the
+        # likelihood rather than being merely accepted.
+        _shift = getattr(self, "_offset", None)
+        if _shift is not None:
+            xb = xb + np.asarray(_shift, dtype=float).reshape(-1)
         left, right, uncensored = self._censoring()
         # ANALYTIC (PRECISION) WEIGHTS SCALE SIGMA PER OBSERVATION: `sigma_i = sigma/sqrt(w_i)`.
         # MEASURED to every printed digit on StataNow 19.5 -- see the `aweight` branch in

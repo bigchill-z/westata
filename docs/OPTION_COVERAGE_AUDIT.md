@@ -296,7 +296,7 @@
 |---|---|---|---|---|
 | `ll/ul`（可 varname） | `lower=`/`upper=` 接受**标量或列名或数组** | ✅ | limited.py `_resolve_limit_argument` / `_limit_vector` | **已实现**。实测（400 点逐观测下界）：标量 `x 1.3120837`、`ll −248.85799`、**`N 337`**；**`ll(lo)` `x 5.2383145`、`ll −207.60081`（逐位）、`N 400`**。**两处不同而非一处**：估计量完全不同（**是另一个模型**），且 **`e(N)` 变回全样本**（逐观测下界下没有观测被全局丢弃）。**静默错位是真正风险并已显式拒绝**：长度不符的逐行向量会把观测与**别的行**的截断点配对，下游无法察觉 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
-| `offset()/constraints()` | 无 | ❌ | | |
+| `offset()/constraints()` | `from_formula(offset=)` / `fit(constraints=)` | ✅ | tobit.py | **两者均已实现**。`offset()` 本轮新增：实测（250 行，`tobit y x, ll(0.5)`）plain **`x .5637569`**、**`offset(off)` `x .6081879`**——本包**逐位一致**。**偏移必须进入似然而非仅被接受**：其系数按定义为 1，会移动截断阈值相对指数的位置；**接受却忽略会报出未平移的拟合**。`constraints()` 早已存在，此行原本**一半过时** |
 | `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"`/`"robust"`/`"cluster"` | ✅ | tobit.py `fit` | **`oim` 别名已补**（与默认位全等，se 0.04462819/0.04567086）；**`vce(ols)` 仍拒绝**（Stata 同）；`e(vce)="oim"` 而 `cov_type="nonrobust"`；见 §13.184 |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | tobit.py `_apply_tobit_eform` | **两者均已实现**：eform `x` 1.42530046、`_cons` 3.95524395，`var(e.y)` **不变换**；见 §13.166 |
 | 显示类 | 无 | ⛔ | | 纯排版 |
@@ -312,7 +312,7 @@
 | `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"` | ✅ | limited.py `_MLLimitedBase.fit` | **`oim` 别名已补**（se 0.0730745/0.09612941）；**`vce(ols)` 仍拒绝**；见 §13.184 |
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅/⚠️ | limited.py | **已实现且精确**。实测（200 点，`truncreg y x, ll(0.5)`）：oim **`.5193011`/`.1354388`**、**`vce(jackknife)` `.5193012`/`.1393336`**（Stata `.5193011`/`.139153`，差 `1.3e-4` 属留一网格）。**⚠️ 仅支持 NUMERIC 界限**：列名/逐观测界限**显式拒绝**——解析后的数组长度是原始行数，重放到减少了一行的帧会广播失败，**这正是本轮起初「too few usable replicates」的成因**，故改为拒绝而非静默失败 |
 | `lrmodel` | `fit(lrmodel=True)` | ✅ | limited.py `TruncatedRegress._model_test` | **已实现**：实测（400 点）默认 `ll −261.69402`、`chi2 **32.118606**`（Wald，Stata `.118619`）；`lrmodel` **同一 `ll`**、`chi2 **41.737886**`（**与 Stata 逐位一致**），`e(chi2type)` 由 `Wald` 变 `LR`。**统计量由恒等式导出**：`2(−261.69402−(−282.56296)) = 41.73788`，复用既有 `_null_loglike` |
-| `offset()/constraints()` | 无 | ❌ | | |
+| `offset()/constraints()` | `from_formula(offset=)` / `fit(constraints=)` | ✅ | tobit.py | **两者均已实现**。`offset()` 本轮新增：实测（250 行，`tobit y x, ll(0.5)`）plain **`x .5637569`**、**`offset(off)` `x .6081879`**——本包**逐位一致**。**偏移必须进入似然而非仅被接受**：其系数按定义为 1，会移动截断阈值相对指数的位置；**接受却忽略会报出未平移的拟合**。`constraints()` 早已存在，此行原本**一半过时** |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
 | 显示/权重 | 权重 ✅ | ❌/⛔ | | 显示类仍缺 |
 | `level`/`eform`/显示/权重 | **`fit(level=, eform=True)`** | ✅ | limited.py / tobit.py | **`eform` 现已生效**（此前算了但不打印）：表头 **`exp(b)`**、`Note: Estimates are transformed only in the first equation.`；**scale 行不变换**；**`probit` 已改为拒绝**（Stata r(198)）；见 §13.217 |

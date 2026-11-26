@@ -1003,6 +1003,11 @@ class RobustRegress:
         state = self._iterate(X, y, tolerance=tolerance, maxiter=maxiter,
                              strict=strict)
         beta = state["beta"]
+        # `genwt()` EXPOSES THE FINAL BIWEIGHTS. `rreg.ado` writes them to a variable so the caller
+        # can see which observations the robust fit discounted -- MEASURED on StataNow 19.5 (200
+        # rows): they run from 0 to .99999961, i.e. some rows are discarded outright. The weights
+        # are already in `state`; this only keeps them where `fit` can publish them.
+        _final_weights = np.asarray(state.get("weights"), dtype=float)
         residual = state["residual"]
         weights = state["weights"]
         scale = state["scale"]
@@ -1102,6 +1107,9 @@ class RobustRegress:
             design_matrix=(self._X, list(self._param_names)),
             model_data=self._model_data,
         )
+        # THE FINAL BIWEIGHTS, AS `genwt()` RETURNS THEM. Kept on the result rather than counted as a
+        # parameter: they describe how each ROW was treated, not the fit's degrees of freedom.
+        object.__setattr__(results, "robust_weights", _final_weights)
         #: ``e(depvar)`` (``rreg.sthlp``).
         response = getattr(self, "_response_name", None)
         if response:
@@ -1380,6 +1388,11 @@ class RobustRegress:
             if strict:
                 raise ConvergenceError(message)
             warnings.warn(message, RuntimeWarning, stacklevel=2)
+        # THE FINAL BIWEIGHTS ARE THE `genwt()` OUTPUT. `rreg.ado` leaves them in a variable so the
+        # caller can see which observations the robust fit discounted -- MEASURED on StataNow 19.5
+        # (200 rows): the weights run from 0 to .99999961, i.e. some rows are discarded outright.
+        # Stored on the instance because the estimator returns only the coefficients.
+        self._robust_weights = np.asarray(weight, dtype=float)
         return beta
 
     # ---------------------------------------------------------- covariance

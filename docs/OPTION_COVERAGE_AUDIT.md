@@ -394,7 +394,7 @@
 | `vce(iid)`（默认）/`vce(robust)` | `cov_type="iid"/"robust"`→QREG_ROBUST | ✅ | quantile.py:373,381-382,470 | |
 | `denmethod(fitted/residual/kernel)` | 不适用 | ⛔ | §13.172 | **不是 `qreg` 的选项**：StataNow 19.5 对 `denmethod(fitted)` 报 r(198) `not allowed`，`vce(robust, denmethod(...))` 也报 `invalid vce() specification`；属 `sqreg`/`bsqreg` |
 | `bwidth(hsheather/bofinger/chamberlain)` | 不适用 | ⛔ | §13.172 | **不是 `qreg` 的选项**：`bwidth(bofinger)` 报 r(198)，`vce(robust, bwidth(...))` 也被拒；属 `sqreg`/`bsqreg` |
-| `wlsiter(#)` | 无 | ❌ | §13.172 | **真选项**，但本 fixture 上 `wlsiter(1)` 与 `(3)` 给出相同 `b`（仅影响起始 WLS 迭代），无可观测效果时无法验证 |
+| `wlsiter(#)` | 无（**明确拒绝**） | ⚠️ **Stata 中为空操作** | quantile.py | **实测 `qreg y x1 x2` 的 `wlsiter(5)` 与 `wlsiter(50)` 给出完全相同的 `b .52043085` / `se .09757298`**——它只用于给内点法搜索提供初值，**无法改变已收敛的答案**。**故有意不实现**：接受一个可证明无作用的选项，正是本项目反复发现的缺陷。理由已写入测试 |
 | `reps`（fit 中） | **已删除** | ✅ | quantile.py `fit` | **死参数已移除**：`grep reps` 只在签名中出现，从未被引用；现在传入会得 `TypeError`（见 §13.172）|
 | `level`/显示/优化 | `maxiter`/`strict` ⚠️ | | | |
 | 权重 | — | ⛔ | | **Stata 自身拒绝**：`teffects` 全族 `[aw=]`/`[fw=]`/`[iw=]`/`[pw=]` 均 r(101)/r(198) |
@@ -404,7 +404,7 @@
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `tune(#)` | `tune=` | ✅ | quantile.py:632,657 | |
-| `genwt(newvar)` | 无（内部计算不暴露） | ❌ | | |
+| `genwt(newvar)` | `fit().robust_weights` | ✅ | quantile.py | **已实现**（权重本就在 `_iterate` 的 state 里，只是从未发布）。实测（200 行，`rreg y x1 x2, genwt(rw)`）：`b[x1]` **`.553526`**（Stata `.55352638`）、**权重范围 `(0.0, .99999961)`**（Stata 同）。**零端有意义**：双权在残差超过调节常数后恰为 0，那些行在最终拟合中**不占权重**；**最大值是 `.99999961` 而非 1**，因为循环在最大变化低于 `tolerance` 时停止，**复现这个停止规则**才落在 Stata 的数上 |
 | `graph` | 无 | ⛔ | | 图形 |
 | `level`/`eform`/显示/优化 | `maxiter`/`tol`/`strict` ⚠️ | | | |
 | `vce` | 正确拒绝（rreg 确无 vce） | ✅ | quantile.py:709-730 | |

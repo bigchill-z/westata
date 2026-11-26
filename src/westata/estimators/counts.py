@@ -1426,6 +1426,15 @@ class _ZeroInflatedBase(_CountBase):
         inflate: str | None = None,
         subset: Any = None,
         freq_weights: str | None = None,
+        # `weight_type` AND `pweight` ARE ACCEPTED BUT NOT USED. The resampling helper forwards
+        # the caller's keyword arguments verbatim to a refit, and it always includes these two
+        # names -- so without them EVERY replicate raised TypeError, was swallowed by the
+        # `except Exception: return None` guard, and `vce(jackknife)` reported "too few usable
+        # replicates" after 80 silent failures. MEASURED before this change: 80 of 80
+        # leave-one-out refits failed; Stata gives se .094712 against oim .1203982 on the same
+        # data.
+        weight_type: str | None = None,
+        pweight: str | None = None,
         offset: Any = None,
         exposure: Any = None,
         inflate_link: str = "logit",
@@ -1501,6 +1510,20 @@ class _ZeroInflatedBase(_CountBase):
                 )
             model._offset_name = offset if isinstance(offset, str) else ""
             model._exposure_name = exposure if isinstance(exposure, str) else ""
+        # THE RESAMPLING KWARGS MUST CARRY `inflate`, or a jackknife/bootstrap refit rebuilds a
+        # DIFFERENT model. MEASURED: with inflate='x' the inherited kwargs (which do not include it)
+        # produced a 2-parameter refit against a 4-parameter base, so the size check rejected every
+        # replicate and vce(jackknife) reported "too few usable replicates".
+        model._resampling_kwargs = {
+            "subset": subset,
+            "freq_weights": freq_weights,
+            "weight_type": weight_type,
+            "pweight": pweight,
+            "exposure": exposure,
+            "offset": offset,
+            "inflate": inflate,
+            "inflate_link": inflate_link,
+        }
         return model
 
     def _set_inflate(

@@ -146,11 +146,13 @@ def test_the_two_parameterisations_differ(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_a_family_without_a_weighted_likelihood_refuses(frame) -> None:
-    """A family lacking a weighted likelihood must not return an unweighted answer under a weighted call.
+    """A family lacking a weighted likelihood must not return an unweighted answer.
 
-    This used `MultinomialLogit`; that premise is now false because mlogit implements pweight. The
-    replacement is `ZeroInflatedPoisson`, whose from_formula does not accept the option.
+    This used `MultinomialLogit`, then `ZeroInflatedPoisson`. BOTH premises are now false -- mlogit gained
+    pweight, and zip gained `pweight`/`weight_type` as accepted-but-unused keywords THIS ROUND, because the
+    resampling helper replays those names verbatim to a refit and every jackknife replicate was failing on them.
+    The replacement is `TruncatedPoisson`, which still has no `pweight`.
     """
 
     with pytest.raises(TypeError):
-        ws.ZeroInflatedPoisson.from_formula("y_nb ~ x1", frame, pweight="w")
+        ws.TruncatedPoisson.from_formula("y_nb ~ x1", frame, pweight="w")

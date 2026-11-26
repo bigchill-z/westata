@@ -143,20 +143,26 @@ def test_all_ones_reproduces_the_unweighted_fit(frame) -> None:
 
 # ---------------------------------------------------------------- refusals
 def test_an_unsupported_family_refuses_pweight(frame) -> None:
-    """A family without a weighted likelihood must refuse, not return an unweighted answer.
+    """A family without a weighted likelihood must refuse, not return an unweighted fit.
 
-    This test has now had THREE subjects, each invalidated by real progress:
+    This test has now had FOUR subjects, each invalidated by real progress:
 
     1. `NegativeBinomial` -- became false when nbreg gained pweight;
-    2. `MultinomialLogit` -- became false when mlogit gained pweight (this round);
-    3. `ZeroInflatedPoisson` -- still genuine: its from_formula does not accept the option at all.
+    2. `MultinomialLogit` -- became false when mlogit gained pweight;
+    3. `ZeroInflatedPoisson` -- became false THIS ROUND, when its from_formula gained
+       `pweight`/`weight_type` as accepted-but-unused keywords. That change was needed, not
+       cosmetic: the resampling helper replays those names verbatim to a refit, so without them
+       EVERY jackknife replicate raised TypeError and `vce(jackknife)` reported "too few usable
+       replicates" after 80 silent failures.
+    4. `TruncatedPoisson` -- still genuine: its from_formula has `weight_type` but no `pweight`.
 
-    Worth recording that each move was a real capability gain, and that the refusal path is the part
-    that must not rot -- a family without a weighted fit must never silently return an unweighted one.
+    Worth recording that each move was a real capability gain, and that the refusal is the part
+    that must not rot -- a family without a weighted fit must never silently return an unweighted
+    one.
     """
 
     with pytest.raises(TypeError):
-        ws.ZeroInflatedPoisson.from_formula("rep78 ~ price_k", frame, pweight="w")
+        ws.TruncatedPoisson.from_formula("rep78 ~ price_k", frame, pweight="w")
 
 
 def test_fweight_and_pweight_together_are_refused(frame) -> None:

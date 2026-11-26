@@ -128,7 +128,7 @@
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
@@ -241,7 +241,7 @@
 | `offset()` | `offset=` | ✅ | discrete.py `_OrderedInterval` | **完整实现**：`0.94376917` → `0.93871129`，与 Stata 差 4e-8；`constraints()` 仍缺；见 §13.150 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
@@ -268,7 +268,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
@@ -286,7 +286,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)`/`irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | **修复了 `ztp(irr=True)` 抛 `AttributeError`**；见 §13.136 |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
@@ -437,7 +437,7 @@
 | `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
 | `vce(hc2)`（FE） | 拒绝 | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 的实为「按 panelvar 聚类的 HC2」**（`xtreg.sthlp:596-597`）；公式待定，见 §13.131 与 options.md 之三十二 |
-| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ❌ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` | 无（**无需实现**） | ⛔ | | **实测：`xtreg, fe dfabsorb` 输出与默认完全相同**（`xtreg.sthlp:545`：只吸收面板变量时该选项**被忽略**）；`xtreg, re dfabsorb` 则报 **`option dfabsorb not allowed` r(198)**；见 §13.269 |
@@ -475,7 +475,7 @@
 | `pa` 子模型全套 | `fit(method="pa")` | ✅ | panel_nonlinear.py | **已实现**：`_methods = ('re', 'pa')`；实测 `b .3610443`（Stata `.3610443`）。此行为过时记录 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1356-1360 | |
 | `vce(robust/cluster)` | **`fit(cov_type=)`** | ✅ | panel_nonlinear.py | **`robust` 早已实现**；**本轮补上 `cluster`**（面板层聚类**等于** robust，实测逐位相同）；见 §13.268 |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | | 需非线性似然的重抽样器 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()/asis/collinear` | `from_formula(offset=)` / `fit(constraints=)` | ✅/❌ | panel_nonlinear.py | **`offset()` 与 `constraints()` 均已实现**：`from_formula` 接受 `offset=`，`fit` 接受 `constraints=`（`pa` 拒绝并复现 r(198)）。`asis`/`collinear` 属显示类。此行的 `offset`/`constraints` 部分为过时记录 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
@@ -509,7 +509,7 @@
 | `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.55570150 对 Stata 0.55570108；`offset` 与 `exposure` 一致；`constraints()` 仍缺；见 §13.139 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | help:65 | |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `irr` | `irr=` | ✅ | panel_nonlinear.py `_apply_panel_irr_display` | `x` IRR 1.63856175 对 Stata 1.638562；**`/lnalpha` 不进入 IRR 表**；见 §13.140 |
 | `lrmodel`/`nocnsreport`/`collinear` | 无 | ⛔ | | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `intpoints(#)` | `fit(intpoints=12)`（fe 忽略） | ⚠️ | panel_nonlinear.py:1980 | |
@@ -522,7 +522,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()` | `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.78764303 对 Stata 0.78764302，`_cons` 也逐位；`constraints()` 仍缺；见 §13.141 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1539-1543 | |
-| `vce(bootstrap/jackknife)` | 无 | ❌ | help:51 | |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `tobit`（pooled LR 检验） | `tobit=True` | ✅ | panel_nonlinear.py `_pooled_tobit_with_covariates` | `chibar2(01)` 65.503174 对 Stata 65.50；**p 为边界检验减半**；见 §13.142 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
 | `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅

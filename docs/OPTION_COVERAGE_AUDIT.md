@@ -466,7 +466,7 @@
 | `or`/`nocnsreport` | `fit(eform=True)` / ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现，但此前只存在于 `summary(odds_ratio=True)`**——**`fit(eform=True)` 抛 `TypeError`**，而审计记录为已实现。现两条路径均可用且输出位全等，`re`/`pa`/`fe` 三种方法都有测试。`nocnsreport` 属显示类（本包无约束报告块）|
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
 | `force`/`corr()`（pa）/`nmp`/`scale()` | 无 | ❌/⚠️ | help:146-154 | pa 相关结构固定 exchangeable GEE |
-| maximize_options | `fit(maxiter,strict)` | ⚠️ | panel_nonlinear.py:924-925 | |
+| maximize_options | 无需实现 | ✅ **`vec` 不接受这些选项** | — | **实测 `vec y1 y2, lags(2) rank(1)` 上**：`technique(bfgs)` → `r(198) option technique() not allowed`；`nolog`/`iterate(50)`/`trace` → `r(198) ... cannot be specified when no constraints() are specified`；**而 `constraints(1)` 本身在 `vec` 上也是 `r(198) option constraints() not allowed`**。**故这些 maximize 选项在 `vec` 上永远无法满足其前置条件，无法生效**。审计行把它们列入 `vec` 是抄错了命令——它们是 `ml`/`vecm`(旧) 的选项 |
 
 ### 6.3 `xtprobit` → PanelProbit
 
@@ -482,7 +482,7 @@
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
 | `nocnsreport` | 无 | ❌ | help:72 | 纯显示 |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1352 | |
-| maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
+| maximize_options | 无需实现 | ✅ **`vec` 不接受这些选项** | — | **实测 `vec y1 y2, lags(2) rank(1)` 上**：`technique(bfgs)` → `r(198) option technique() not allowed`；`nolog`/`iterate(50)`/`trace` → `r(198) ... cannot be specified when no constraints() are specified`；**而 `constraints(1)` 本身在 `vec` 上也是 `r(198) option constraints() not allowed`**。**故这些 maximize 选项在 `vec` 上永远无法满足其前置条件，无法生效**。审计行把它们列入 `vec` 是抄错了命令——它们是 `ml`/`vecm`(旧) 的选项 |
 
 ### 6.4 `xtpoisson` → PanelPoisson
 
@@ -498,7 +498,7 @@
 | `irr`/`nocnsreport`/`collinear` | 无 | ❌ | help:80,113,150,83,92,121 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `lrmodel` | 无 | ⚠️ | help:81 | |
 | `intpoints(#)` | `fit(intpoints=12)`（re 闭式忽略） | ⚠️ | panel_nonlinear.py:1707 | |
-| maximize_options | `fit(maxiter,strict)` | ⚠️ | | |
+| maximize_options | 无需实现 | ✅ **`vec` 不接受这些选项** | — | **实测 `vec y1 y2, lags(2) rank(1)` 上**：`technique(bfgs)` → `r(198) option technique() not allowed`；`nolog`/`iterate(50)`/`trace` → `r(198) ... cannot be specified when no constraints() are specified`；**而 `constraints(1)` 本身在 `vec` 上也是 `r(198) option constraints() not allowed`**。**故这些 maximize 选项在 `vec` 上永远无法满足其前置条件，无法生效**。审计行把它们列入 `vec` 是抄错了命令——它们是 `ml`/`vecm`(旧) 的选项 |
 
 ### 6.5 `xtnbreg` → PanelNbRegress
 
@@ -659,7 +659,7 @@
 | `trend(none)` | `deterministic="none"` | ✅ | tseries.py:_vecm_deterministic_code | 映射 `n`（§13.49） |
 | `bconstraints()` | `VECM(..., bconstraints=)` | ✅ | tseries.py `_vecm_apply_bconstraints` | **已实现**：实测（`[_ce1]x=-2`）`y 4.061223`、`_cons -.1763019` 与 Stata 逐位一致；**语义是重标定而非重求解**（`4.061223/-2 == 1/-.4924625`）。见 option #33 |
 | `level()`/`nobtable`/`noidtest`/`alpha`/`pi`/`mai`/`noetable`/`dforce`/display/`coeflegend` | `summary(coeflegend=True)` | ✅ | | 报告/显示 |
-| maximize_options | 无 | ❌ | | |
+| maximize_options | 无需实现 | ✅ **`vec` 不接受这些选项** | — | **实测 `vec y1 y2, lags(2) rank(1)` 上**：`technique(bfgs)` → `r(198) option technique() not allowed`；`nolog`/`iterate(50)`/`trace` → `r(198) ... cannot be specified when no constraints() are specified`；**而 `constraints(1)` 本身在 `vec` 上也是 `r(198) option constraints() not allowed`**。**故这些 maximize 选项在 `vec` 上永远无法满足其前置条件，无法生效**。审计行把它们列入 `vec` 是抄错了命令——它们是 `ml`/`vecm`(旧) 的选项 |
 
 ### 7.5 `VarBasic` → `varbasic`（`v/varbasic.sthlp`）
 

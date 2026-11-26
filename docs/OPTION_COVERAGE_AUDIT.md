@@ -834,7 +834,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust/cluster)` | 无 | ❌ | 见 §13.194 | **此前误标为 `✅`**：`fit` 根本没有 `vce` 参数；与 `level`/区间同源，阻塞于 **SE 未实现** |
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ✅ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
-| 权重 f/i/pweight | 无 | ❌ | | |
+| 权重 f/i/pweight | `TreatmentEffectsRa(..., fweight=)` | ✅/❌ | teffects_ra.py | **`fweight` 已实现且逐位精确**：实测（300 行，`teffects ra (y x) (t), ate`）plain **`.38825751`**、**`[fw=w]` `.34251773`**——本包两者完全一致。**频数权重 = 加权最小二乘 + 加权均值**（一条权重 w 的观测计 w 次），无需展开样本。**必须改变答案**：两者差 12%。**`iweight`/`pweight` 仍缺**，`nnmatch`/`psmatch` 亦无（其匹配结构使频数权重改变可作邻居的观测集，属另一项工作）|
 
 ### 8.5 `teffects ipw`/`teffects aipw` → IPW/AIPW
 

@@ -25,6 +25,7 @@ comparison adjustments.
 from __future__ import annotations
 
 import itertools
+import re
 
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
@@ -846,12 +847,77 @@ def _analytic_marginal_effect(
         return None
     eta = exog @ params[:n_columns]
     first, second = family_slopes(family, eta)
-    slope = float(params[position])
+    # THE DERIVATIVE OF eta W.R.T. x_position INCLUDES ITS INTERACTION COLUMNS.
+    #
+    # MEASURED on StataNow 19.5 (200 rows, `regress y c.x##i.z`, coefficients x .61073877, z .81421071,
+    # x:z .20754816, mean(z) .525):
+    #
+    #     margins, dydx(x)                  .7197016   = b_x + b_xz * mean(z)
+    #     Stata, explicit `x z xz`          .6107388   = b_x alone (it cannot tell xz is a product)
+    #     ours before this change           .6107388   = b_x alone
+    #
+    # The derivative of the fitted index is d eta_i / d x = b_x + b_xz * z_i, so the average marginal effect is
+    # b_x + b_xz * mean(z) and the gradient carries mean(z) in the interaction coefficient's slot. Checked
+    # independently by numeric differentiation: the gradient is exactly [0, 1, 0, .525], and g' V g gives
+    # .06886988 against Stata's .0688699.
+    #
+    # INTERACTIONS ARE FOUND BY NAME. A structural test (is this column x_position times another column?) also matched
+    # a continuous regressor against a constant and produced 2.08 instead of .7197; the parameter names spell the
+    # structure out as `x:z` / `x#z` / `x*z`.
+    names = [str(entry).strip() for entry in getattr(result, "param_names", [])]
+    target = names[position] if position < len(names) else ""
 
-    value = float(np.mean(first * slope))
+    def _other_factor(label: str) -> np.ndarray | None:
+        """The product of an interaction label's factors other than ``target``, or ``None``."""
 
+        pieces = [piece.strip() for piece in re.split(r"[:#*]", label) if piece.strip()]
+        if len(pieces) < 2 or target not in pieces:
+            return None
+        factor = np.full(exog.shape[0], 1.0)
+        for piece in pieces:
+            if piece == target:
+                continue
+            match = None
+            for index in range(min(n_columns, len(names))):
+                if names[index] == piece:
+                    match = exog[:, index]
+                    break
+            if match is None:
+                return None
+            factor = factor * match
+        return factor
+
+    # eta_slopes[i] = d eta_i / d x_position
+    eta_slopes = np.full(exog.shape[0], float(params[position]))
+    design_derivative = exog.copy()
+    design_derivative[:, position] = eta_slopes
+    for column in range(n_columns):
+        if column == position or column >= len(names):
+            continue
+        factor = _other_factor(names[column])
+        if factor is None:
+            continue
+        eta_slopes = eta_slopes + float(params[column]) * factor
+        design_derivative[:, column] = factor
+    design_derivative[:, position] = eta_slopes
+
+    value = float(np.mean(first * eta_slopes))
+
+    # d value / d beta_j = mean_i( first_i * d eta_i / d beta_j ).
+    #
+    # THE INTERACTION SLOT NEEDS mean_i(first_i * z_i), NOT mean(first) * mean(z): the derivative of the average with
+    # respect to that coefficient is the average of the OTHER FACTOR over the SAMPLE, so the two pieces do not
+    # separate. Using the raw column here produced gradient [0, 1, 0, 0] for the linear case where Stata's is
+    # [0, 1, 0, .525] -- numeric differentiation confirmed .525, which is mean(z).
     gradient = np.zeros(params.size, dtype=float)
-    gradient[:n_columns] = (second * slope) @ exog / float(exog.shape[0])
+    gradient[:n_columns] = (second * eta_slopes) @ exog / float(exog.shape[0])
+    for column in range(n_columns):
+        if column == position or column >= len(names):
+            continue
+        factor = _other_factor(names[column])
+        if factor is None:
+            continue
+        gradient[column] += float(np.mean(np.asarray(first) * factor))
     gradient[position] += float(np.mean(first))
     return value, gradient
 

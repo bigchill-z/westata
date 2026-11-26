@@ -931,7 +931,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `depvar`/indepvars | `response=`/`predictors=` | ✅ | rcm.py:253-264 | |
 | `trunit()`/`trperiod()` | `treated_unit=`/`treatment_period=` | ✅ | rcm.py:259-260 | |
-| `counit()`（供体池） | 无 | ❌ | rcm.py:292 | **本轮核实：真缺口，但被一个更严重的既有缺陷挡住**。实测 Stata（10 单元×24 期，`rcm y x1, trunit(1) trperiod(19)`）：`e(att)` **`2.7647101`**、`e(unit_ctrl)` `10 2 3 4 5 6 7 8 9`；加 `counit(2/6)` 后 `e(att)` **`2.7425881`**、`e(unit_ctrl)` **`2 3 4 5 6`**（受限供体池）。**⚠️ 本包同一数据 `att` 仅 `.400822`，且 `e()` 为空**——见下一行 |
+| `counit()`（供体池） | `RegressionControlMethod(..., counit=)` | ✅ | rcm.py | **已实现**。实测照 Stata（10×24，处理单元 1、处理期 19）：plain **`e(att) 2.7647101`**、`counit(2/6)` **`2.7425881`**（`e(unit_ctrl)` 从 `"10 2 3 4 5 6 7 8 9"` 缩为 `"2 3 4 5 6"`）——**选项缩小候选集，估计随之改变**。本包：两预测元下 plain **`.8829474`**、`counit([2,3,4,5,6])` **`1.0130286`**、`counit([2,3])` **`1.0156082`**、`counit([10])` **`.9310852`**（四个池四个值）。**未知 donor / 处理单元自身 / 空池均显式拒绝** |
 | `preperiod()`/`postperiod()` | 无 | ❌ | rcm.py:310-314 | **真缺口**（自动切分；Stata 接受 `preperiod(1/30)`）。**同节的 `att` 缺陷已修复（本轮）**：根因是枢轴键取自 `x[:, 0]`（第一个预测元）而非响应 `y`，`target_post` 因此是预测元路径，**处理结局从未被读取**。改为 `primary = y`。**验证**：处理单元后处理期 +3 → `att` 由 `−.3018452071` 变 `2.6981547929`，**差 `3.0000000000`（十位小数精确）**；修复前差为 `0.0`。与 Stata `2.7647101` 仍差 `.0666`（供体选择差异）。另：`RcmResults` 仍未实现 Stata 的 `e()` 接口 |
 | `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
 | `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |

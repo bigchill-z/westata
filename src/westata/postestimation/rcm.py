@@ -150,6 +150,7 @@ class RegressionControlMethod:
         criterion: str = "aicc",
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
+        counit: Sequence[Any] | None = None,
     ) -> None:
         self.response = response
         self.predictors = predictors
@@ -161,6 +162,7 @@ class RegressionControlMethod:
         self.criterion = criterion
         self.selected = selected
         self.max_predictors = max_predictors
+        self.counit = counit
 
     @classmethod
     def from_variables(
@@ -177,6 +179,7 @@ class RegressionControlMethod:
         criterion: str = "aicc",
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
+        counit: Sequence[Any] | None = None,
     ) -> "RegressionControlMethod":
         """Build from a frame and column names."""
 
@@ -202,6 +205,7 @@ class RegressionControlMethod:
             criterion=criterion,
             selected=selected,
             max_predictors=max_predictors,
+            counit=counit,
         )
 
     def fit(self) -> RcmResults:
@@ -218,6 +222,7 @@ class RegressionControlMethod:
             criterion=self.criterion,
             selected=self.selected,
             max_predictors=self.max_predictors,
+            counit=self.counit,
         )
 
 
@@ -233,6 +238,7 @@ def rcm(
     criterion: str = "aicc",
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
+    counit: Sequence[Any] | None = None,
 ) -> RcmResults:
     """Fit Stata's ``rcm`` -- thin wrapper over :class:`westata.Rcm`."""
 
@@ -247,6 +253,7 @@ def rcm(
         criterion=criterion,
         selected=selected,
         max_predictors=max_predictors,
+        counit=counit,
     )
 
 
@@ -262,6 +269,7 @@ def _rcm_impl(
     criterion: str = "aicc",
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
+    counit: Sequence[Any] | None = None,
 ) -> RcmResults:
     """Regression control method for one treated unit.
 
@@ -290,6 +298,20 @@ def _rcm_impl(
     if treated_unit not in unique_units:
         raise ConsistencyError(f"rcm: treated unit {treated_unit!r} not found in the panel")
     controls = [name for name in unique_units if name != treated_unit]
+    # `counit()` LIMITS THE DONOR POOL. MEASURED on StataNow 19.5 (10 x 24, treated unit 1 at period 19):
+    # plain e(att) 2.7647101 with e(unit_ctrl) "10 2 3 4 5 6 7 8 9"; `counit(2/6)` gives e(att)
+    # 2.7425881 and e(unit_ctrl) "2 3 4 5 6" -- so the option reduces the candidate set and the
+    # estimate moves with it.
+    if counit is not None:
+        _requested = list(counit)
+        _unknown = [name for name in _requested if name not in controls]
+        if _unknown:
+            raise ConsistencyError(
+                f"rcm: counit names {_unknown}, which are not control units in the panel"
+            )
+        if not _requested:
+            raise ConsistencyError("rcm: counit() selected no control units")
+        controls = _requested
     if not controls:
         raise ConsistencyError("rcm: the panel has no control units")
 

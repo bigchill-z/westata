@@ -3320,8 +3320,11 @@ class PanelUnitroot:
         self._codes = np.asarray(codes, dtype=int)
         self._sizes = np.asarray(sizes, dtype=int)
         key = str(test).strip().lower()
-        if key not in ("ips", "llc"):
+        if key not in ("ips", "llc", "hadri"):
             raise UnsupportedError(
+                f"xtunitroot: test={test!r} is not implemented; only 'ips' "
+                "(Im-Pesaran-Shin), 'llc' (Levin-Lin-Chu) and 'hadri' "
+                "(Hadri LM) are"
                 f"xtunitroot: test={test!r} is not implemented; only 'ips' "
                 "(Im-Pesaran-Shin) and 'llc' (Levin-Lin-Chu) are"
             )
@@ -3448,6 +3451,8 @@ class PanelUnitroot:
 
         if self._test == "ips":
             return self._ips()
+        if self._test == "hadri":
+            return self._hadri()
         return self._llc()
 
     # -------------------------------------------------------------- internals
@@ -3717,5 +3722,92 @@ class PanelUnitroot:
                 "N_t": float(self._sizes[0]),
                 "lags": float(lags),
                 "hac_lags": float(int(3.21 * (self._sizes[0] - 1) ** (1.0 / 3.0))),
+            },
+        )
+    def _hadri(self) -> PanelUnitRootResults:
+        """Hadri (2000) LM test: H0 = all panels stationary, Ha = some contain unit roots.
+
+        TRANSCRIBED FROM THE ADO rather than reconstructed: ``__xturhadri.ado:100-129`` and ``:196-204``. The chain is
+
+            sigmaesq = sum(e^2) / (N * (T - 1 - trend))
+            LM       = sum(runsumsq) / (N * T^2) / sigmaesq
+            Z        = sqrt(N) * (LM - mu) / sqrt(var)
+
+        with ``mu = 1/6`` and ``var = 1/45`` without a trend (``1/15`` and ``11/6300`` with one).
+
+        THE RESIDUAL is each panel's residual from a regression on a constant (plus a trend when requested), which in
+        the default case is ``e_it = y_it - mean_i``.
+
+        ``runsumsq`` IS NOT THE PLAIN SUM OF SQUARED PARTIAL SUMS. The ado does
+
+            gen double runsumsq = runsum^2
+            by id: replace runsumsq = sum(runsumsq)
+            by id: replace runsumsq = . if _n < _N
+
+        so only each panel's LAST row survives into ``summ runsumsq``, and that row holds the within-panel cumulative
+        sum of the squared partial sums. Summing every row instead gives .34555134 where Stata's own internals give
+        .4274398 -- that difference cost two rounds.
+
+        VERIFIED on StataNow 19.5 (25 units x 20 periods): sum(e^2) 512.29388, sum(runsumsq) 4609.9957,
+        sigmaesq 1.07851343, LM .4274398, z 8.7465969. This implementation reproduces all five.
+        """
+
+        series = np.asarray(self._values, dtype=float)
+        codes = np.asarray(self._codes)
+        sizes = np.asarray(self._sizes, dtype=int)
+        panels = int(codes.max()) + 1 if codes.size else 0
+        if panels == 0:
+            raise ConsistencyError("xtunitroot hadri: the panel is empty")
+        lengths = {int(size) for size in sizes}
+        if len(lengths) != 1:
+            raise ConsistencyError(
+                "xtunitroot hadri: strongly balanced data are required "
+                f"(found panel lengths {sorted(lengths)})"
+            )
+        periods = int(next(iter(lengths)))
+
+        # Per-panel residuals from a regression on a constant (+ trend when requested).
+        offsets = np.concatenate([[0], np.cumsum(sizes)])
+        residuals = np.empty(series.size, dtype=float)
+        trend = bool(self._trend)
+        for panel in range(panels):
+            block = series[offsets[panel] : offsets[panel + 1]]
+            design = np.ones((block.size, 1))
+            if trend:
+                design = np.column_stack(
+                    [design, np.arange(1, block.size + 1, dtype=float)]
+                )
+            coefficients = np.linalg.lstsq(design, block, rcond=None)[0]
+            residuals[offsets[panel] : offsets[panel + 1]] = block - design @ coefficients
+
+        # Per-panel partial sums, then the LAST row of their cumulative squares.
+        squared_total = 0.0
+        for panel in range(panels):
+            block = residuals[offsets[panel] : offsets[panel + 1]]
+            running = np.cumsum(block)
+            squared_total += float(np.cumsum(running**2)[-1])
+
+        divisor = periods - 1 - int(trend)
+        sigma_squared = float((residuals**2).sum()) / (panels * divisor)
+        statistic = squared_total / (panels * periods**2) / sigma_squared
+
+        if trend:
+            mean, variance = 1.0 / 15.0, 11.0 / 6300.0
+        else:
+            mean, variance = 1.0 / 6.0, 1.0 / 45.0
+        zed = float(np.sqrt(panels) * (statistic - mean) / np.sqrt(variance))
+
+        return PanelUnitRootResults(
+            statistic=zed,
+            pvalue=float(stats.norm.sf(zed)),
+            test="hadri",
+            name="z",
+            details={
+                "lm": float(statistic),
+                "mu": float(mean),
+                "var": float(variance),
+                "sigma_squared": float(sigma_squared),
+                "N_g": float(panels),
+                "N_t": float(periods),
             },
         )

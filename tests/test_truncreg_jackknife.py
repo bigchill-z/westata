@@ -102,11 +102,14 @@ def test_the_jackknife_error_differs_from_the_model_based_one() -> None:
 def test_a_column_name_limit_is_refused_rather_than_mis_sized() -> None:
     """KNOWN OPEN, ASSERTED SO IT CANNOT ROT INTO A SILENT FAILURE.
 
-    A COLUMN limit would work in principle -- it is re-read from each reduced frame -- but the capture
-    has to happen BEFORE `_resolve_limit_argument` turns the name into an array, and that plumbing is
-    not in place. Before this refusal the array was replayed onto a reduced frame, raised a broadcast
-    error inside the `except Exception` guard, and the jackknife reported "too few usable replicates"
-    with no indication that the LIMIT was the problem.
+    A column limit is resolved into an ARRAY of the ORIGINAL row count; replaying it onto a reduced
+    frame raises a broadcast error inside the `except Exception` guard, so every replicate was
+    discarded and the guard reported "too few usable replicates" with no hint that the LIMIT was the
+    cause.
+
+    I TRIED COLLAPSING a constant column to its scalar -- Stata gives the same .139153 for `ll(0.5)`
+    and `ll(lo)` -- and the refit STILL failed to converge on the reduced samples, so the column form
+    stays a stated gap rather than a silently wrong number. The numeric form is exact.
     """
 
     frame = _frame()

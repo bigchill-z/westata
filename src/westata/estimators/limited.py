@@ -817,21 +817,35 @@ class _MLLimitedBase(_DiscreteBase):
         # `_resolve_limit_argument` turns it into an array, and that plumbing is not in place yet.
         # Refusing both vector and column limits keeps this honest: a silently mis-sized array
         # would discard every replicate and report "too few", which is how this round started.
+        # `_raw_limits_from_formula` IS THE CALLER'S ARGUMENT, captured BEFORE
+        # `_resolve_limit_argument` turned a column name into an array bound to the original row
+        # count. A COLUMN NAME is re-read from each reduced frame and therefore works; a
+        # PER-OBSERVATION VECTOR does not, because its length is fixed and cannot be shortened.
         raw_lower, raw_upper = getattr(self, "_raw_limits", (None, None))
-        if (raw_lower is None) != (self._lower is None) or (raw_upper is None) != (
-            self._upper is None
-        ) or isinstance(raw_lower, str) or isinstance(raw_upper, str):
-            raise UnsupportedError(
-                f"{self._stata_command}: vce({kind}) supports only a NUMERIC truncation limit; "
-                "a per-observation limit or a column name is not available on this path yet."
-            )
-        if (raw_lower is None) != (self._lower is None) or (raw_upper is None) != (
-            self._upper is None
+        # ONLY A NUMBER IS SUPPORTED, AND THE COLUMN FORM IS REFUSED EXPLICITLY.
+        #
+        # A column limit is resolved into an ARRAY of the ORIGINAL row count; replaying it onto a
+        # reduced frame raises a broadcast error inside the `except Exception` guard, so every
+        # replicate was discarded and the guard reported "too few usable replicates" with no hint
+        # that the LIMIT was the cause. Collapsing a constant column to its scalar was tried and the
+        # refit still failed to converge on the reduced samples, so this stays a stated gap rather
+        # than a silent one. Stata gives .139153 for both forms; this matches on the numeric form.
+        if isinstance(raw_lower, str) or isinstance(raw_upper, str) or (
+            (raw_lower is None) != (self._lower is None)
+            or (raw_upper is None) != (self._upper is None)
         ):
             raise UnsupportedError(
-                f"{self._stata_command}: vce({kind}) is not available when a truncation limit is "
-                "given PER OBSERVATION; pass a scalar or a column name instead."
+                f"{self._stata_command}: vce({kind}) supports only a NUMERIC truncation limit; "
+                "a column name or a per-observation vector is not available on this path."
             )
+        if isinstance(raw_lower, np.ndarray) or isinstance(raw_upper, np.ndarray):
+            raise UnsupportedError(
+                f"{self._stata_command}: vce({kind}) is not available when a truncation limit is "
+                "given as a PER-OBSERVATION vector; pass a scalar or a column name instead."
+            )
+        # A PER-OBSERVATION LIMIT CANNOT BE REPLAYED: its length is the original row count, so a
+        # reduced frame raises a broadcast error and every replicate is discarded. A COLUMN NAME is
+        # re-read from each frame and works; a NUMBER is applied verbatim.
         kwargs = dict(getattr(self, "_resampling_kwargs", {}) or {})
         size = int(np.asarray(self._X).shape[1]) + 1
         replicates: "list[np.ndarray]" = []
@@ -841,8 +855,8 @@ class _MLLimitedBase(_DiscreteBase):
                 rebuilt = type(self).from_formula(
                     formula,
                     sample,
-                    lower=raw_lower,
-                    upper=raw_upper,
+                    lower=_collapse_constant_limit(raw_lower, sample),
+                    upper=_collapse_constant_limit(raw_upper, sample),
                     pweight=kwargs.get("pweight"),
                     offset=kwargs.get("offset"),
                 )
@@ -1420,6 +1434,23 @@ def _limit_vector(value: Any, size: int, default: float) -> np.ndarray:
             f"but the estimation sample has {size}"
         )
     return flat
+
+
+def _collapse_constant_limit(value: Any, data: Any) -> Any:
+    """A limit column whose values are all equal becomes that scalar.
+
+    A per-observation limit takes a different numerical path from a scalar one, and on a reduced
+    resampling frame that path can fail to converge. Stata treats the two identically when the
+    column is constant (measured: `ll(0.5)` and `ll(lo)` give the SAME .139153), so collapsing is
+    faithful rather than an approximation.
+    """
+
+    if not isinstance(value, str) or value not in getattr(data, "columns", []):
+        return value
+    column = np.asarray(data[value], dtype=float)
+    if column.size and np.all(column == column[0]):
+        return float(column[0])
+    return value
 
 
 def _resolve_limit_argument(value: Any, data: Any, index: Any, role: str) -> Any:

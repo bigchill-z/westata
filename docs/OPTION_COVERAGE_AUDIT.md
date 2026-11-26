@@ -161,7 +161,7 @@
 | `nocnsreport`/`display_options`/`noheader`/`notable`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L88-97 | 纯显示 |
 | `optimization_options` | 无 | ❌ | sthlp L93 | |
 | `[a/f/i/p]weight` | `from_formula(weights=, weight_type=)` | ✅ | systems.py | **`aweight`/`fweight` 均已实现且逐位精确**（200 点）：plain **`.47975734`/`.06800501`**、**`aweight` `.49743945`/`.06811143`**、**`fweight` `.49743945`/`.04834369`**——三者与 Stata **完全一致**。**`iweight` 被拒绝是正确的**：实测 Stata 自身报 **r(101)「iweights not allowed」**。`pweight` 亦正确拒绝（Stata 不支持）|
-| 每方程多因变量 | 每方程仅一 response | ❌ | sthlp L50-59；systems.py:497-499 | |
+| 每方程多因变量 | `from_formula(["y1 y3 ~ x1", ...])` | ✅ | systems.py | **已实现且逐位精确**——但**语义与名称相反**：`sureg (y1 y3 x1) (y2 x2)` 中 **`y3` 是回归元，不是第二个响应变量**。依据是实测 **`e(k_eq)=2`、`e(k)=5`**（我会错时会得 6 个参数）。实测（200 行）：**`y1:x1 .4735588`、`y1:y3 .0307293`、`y1:_cons 1.0360434`、`y2:x2 -.2021208`、`y2:_cons 2.0137074`**——与 Stata **`.47355881/.03072926/1.0360434/-.20212076/2.0137074` 全部吻合**（存储顺序不同，按名取）。**交叉验证**：OLS 的 `y1 ~ x1 + 1 + y3` 给 `[.48590979, 1.03564246, .03119579]`，**变量相同、数值略异**，正是 SUR 联合重估的特征 |
 
 ### 4.8 `MultivariateRegress` → `mvreg`（`m/mvreg.sthlp`）
 

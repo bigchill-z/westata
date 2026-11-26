@@ -515,24 +515,28 @@ class SeeminglyUnrelatedRegress:
                 )
             lhs = str(formula).split("~", 1)[0].strip()
             rhs = str(formula).split("~", 1)[1].strip()
-            # THE LHS IS SPLIT BEFORE THE DESIGN IS BUILT: the formula parser cannot read a
-            # space-separated dependent list, so the design is built from the FIRST response only
-            # and the remaining responses reuse it (their own rows are appended below).
-            _responses = [token for token in lhs.split() if token]
-            if not _responses:
+            # `sureg (y1 y3 x1) (y2 x2)`: THE EXTRA NAME IS A REGRESSOR, NOT A SECOND RESPONSE.
+            # MEASURED on StataNow 19.5 (200 rows, k_eq = 2, k = 5):
+            #     sureg (y1 y3 x1) (y2 x2)  ->  y1:y3 .03072926  y1:x1 .47355881
+            #                                  y1:_cons 1.0360434  y2:x2 -.20212076
+            # Ordinary least squares of y1 on (x1, const, y3) gives [.48590979, 1.03564246,
+            # .03119579] -- the same VARIABLES, slightly different values because SUR re-estimates
+            # them jointly. So `y1 y3 x1` means `regress y1 = x1 + y3`, i.e. the trailing names in
+            # the dependent block after the first are entered on the right-hand side.
+            _tokens = [token for token in lhs.split() if token]
+            if not _tokens:
                 raise ConsistencyError(f"sureg: the left-hand side is empty in {formula!r}")
-            _missing = [name for name in _responses if name not in data.columns]
+            _missing = [name for name in _tokens if name not in data.columns]
             if _missing:
                 raise ConsistencyError(
                     f"sureg: left-hand side {_missing} not found in data"
                 )
-            X, param_names, kept = _design(f"{_responses[0]} ~ {rhs}", data)
-            # becoming its own equation over the SAME design. MEASURED on StataNow 19.5 (200 rows):
-            #     sureg (y1 x1) (y2 x2)     y1:x1 .47975734    y2:x2 -.20210909
-            #     sureg (y1 y3 x1) (y2 x2)  y1:y3 .03072926    y1:x1 .47355881
-            #                               y1:_cons 1.0360434  y2:x2 -.20212076
-            # so the extra response gains its own coefficient row named `y3` while the shared
-            # design's coefficients are re-estimated for it.
+            _response = _tokens[0]
+            _extra_regressors = _tokens[1:]
+            _formula = f"{_response} ~ {rhs}"
+            if _extra_regressors:
+                _formula = f"{_response} ~ {rhs} + " + " + ".join(_extra_regressors)
+            X, param_names, kept = _design(_formula, data)
             if common_index is None:
                 common_index = kept
             elif not np.array_equal(common_index, kept):
@@ -540,11 +544,10 @@ class SeeminglyUnrelatedRegress:
                     "sureg: the equations must use the same observations; one of "
                     "them drops rows the others keep"
                 )
-            for _name in _responses:
-                designs.append(X)
-                responses.append(data.loc[kept, _name].to_numpy(dtype=float))
-                labels.append(_name)
-                names_per_equation.append(param_names)
+            designs.append(X)
+            responses.append(data.loc[kept, _response].to_numpy(dtype=float))
+            labels.append(_response)
+            names_per_equation.append(param_names)
 
         if names is not None:
             if len(names) != len(equations):

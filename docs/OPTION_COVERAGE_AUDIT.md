@@ -321,7 +321,7 @@
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `het(varlist[,noconstant])`（方差模型） | 无（**明确拒绝，说明是异方差模型**） | ❌ | limited.py `_MLLimitedBase.fit` | **Stata 拟合的是另一个模型**（`model`/`lnsigma` 两块，似然改变）；**`het()` 仅属 `intreg`**（`tobit ... het()` 报 r(198)）；见 §13.256 |
+| `het(varlist[,noconstant])`（方差模型） | `IntervalRegress.fit(het=[...])` | ✅ | limited.py | **已实现且逐位精确**。实测（300 行，`intreg lo hi x` 对 `intreg lo hi x, het(z)`）：plain **`x .5957286`/`.0625530`**；**`het(z)` `x .5970672`/`.0586611`、`z .2236425`/`.0447428`**——本包 `.5970672`/`.0586611`、`.2236425`/`.0447427`，**全部吻合**。**`het()` 确实更大**：`sigma_i = exp(z_i γ)`，参数 3→4、每个标准误都变。**该行原记「明确拒绝」是过时记录**——理由（是另一个模型）对，结论错 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()` | **`from_formula(offset=)`** | ✅ | limited.py `IntervalRegress` | **本轮实现**：系数固定为 1、**不增参数**；`offset(off)` 与 Stata 逐位一致；见 §13.257 |
 | `constraints()` | `fit(constraints=)` | ✅ | limited.py | **已实现**（`IntervalRegress.fit` 签名含 `constraints`，走零空间投影方案）。此行为过时记录 |

@@ -99,7 +99,7 @@ References
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -182,6 +182,7 @@ class SurveyDesign:
     singleunit: str = "certainty"
     poststrata: str | None = None
     postweight: str | None = None
+    subpop: str | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -211,6 +212,7 @@ class SurveyDesign:
         singleunit: str = "certainty",
         poststrata: str | None = None,
         postweight: str | None = None,
+        subpop: str | None = None,
     ) -> "SurveyDesign":
         """Declare the design carried by ``frame``.
 
@@ -245,6 +247,7 @@ class SurveyDesign:
             singleunit=strategy,
             poststrata=poststrata,
             postweight=postweight,
+            subpop=subpop,
         )
 
     # -------------------------------------------------------------- bind data
@@ -259,7 +262,9 @@ class SurveyDesign:
                 f"svyset: weight variable {self.weights!r} has missing or "
                 "infinite values"
             )
-        if np.any(values <= 0):
+        if np.any(values < 0) or (
+            np.any(values == 0) and self.weights != "__subpop_weight__"
+        ):
             raise ConsistencyError(
                 f"svyset: weight variable {self.weights!r} must be strictly "
                 "positive (Stata rejects zero and negative pweights)"
@@ -589,6 +594,41 @@ def _as_score_matrix(scores: Any, n_obs: int) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Shared estimation plumbing
 # ---------------------------------------------------------------------------
+def _subpopulation_mask(
+    sample: pd.DataFrame, design: SurveyDesign
+) -> "np.ndarray | None":
+    """The in-subpopulation mask, or ``None`` when no ``subpop`` was declared.
+
+    The rows have to stay: they carry the PSU and stratum identifiers, and dropping them would renumber the design.
+    MEASURED on StataNow 19.5 (400 rows, 20 PSUs, 7 of them entirely outside the subpopulation):
+
+        svy, subpop(sub): mean y    b 1.2631135   se .08330362
+        svy: mean y if sub==1       b 1.2631135   se .08545246
+
+    The `if` form removes those PSUs from the design and reports a DIFFERENT standard error from the same point
+    estimate. Keeping them with zero weight is what makes `subpop` reproduce .08330362.
+    """
+
+    if design.subpop is None:
+        return None
+    if design.subpop not in sample.columns:
+        raise ConsistencyError(
+            f"svy: subpopulation variable {design.subpop!r} is not a column"
+        )
+    flag = np.asarray(sample[design.subpop].to_numpy(), dtype=float)
+    if not np.all(np.isfinite(flag)):
+        raise ConsistencyError(
+            f"svy: subpopulation variable {design.subpop!r} has missing values"
+        )
+    mask = flag != 0.0
+    if not mask.any():
+        raise ConsistencyError(
+            f"svy: subpopulation {design.subpop!r} selects no observations"
+        )
+    return mask
+
+
+
 def _prepare_sample(
     frame: pd.DataFrame, design: SurveyDesign, columns: Sequence[str]
 ) -> tuple[pd.DataFrame, SurveyLayout]:
@@ -619,6 +659,24 @@ def _prepare_sample(
             "svy: no observations remain after listwise deletion of missing values"
         )
     sample = frame.loc[complete]
+    # `svy, subpop(v)`: the ESTIMATE uses only the subpopulation, but the VARIANCE keeps the full design.
+    #
+    # MEASURED on StataNow 19.5 (400 rows, 20 PSUs, 4 strata, 7 PSUs entirely outside the subpopulation):
+    #
+    #     svy, subpop(sub): mean y      b 1.2631135   se .08330362
+    #     svy: mean y if sub==1         b 1.2631135   se .08545246
+    #
+    # Same point estimate, DIFFERENT standard error. The `if` form drops the excluded PSUs from the design, which
+    # changes how many PSUs contribute in each stratum; `subpop` keeps every PSU in the design and lets the excluded
+    # ones contribute zero, so their stratum still counts as sampled. Zeroing the weights reproduces exactly that, and
+    # the rows have to stay for the PSU numbering to survive.
+    subpopulation_mask = _subpopulation_mask(sample, design)
+    if subpopulation_mask is not None:
+        sample = sample.copy()
+        zero_weights = design.weight_vector(sample).copy()
+        zero_weights[~subpopulation_mask] = 0.0
+        sample["__subpop_weight__"] = zero_weights
+        design = replace(design, weights="__subpop_weight__")
     return sample, design.layout(sample)
 
 

@@ -965,7 +965,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `singleunit(certainty\|missing\|scaling\|centered)` | `singleunit=` | ✅ | survey.py:125,182,128-141 | 仅 certainty 有对拍 |
 | `vce(linearized)`（默认） | 固定 linearized | ✅ | survey.py:643-648 | |
 | `vce(bootstrap\|brr\|jackknife\|sdr\|...)` | 无 | ❌ | | 无重复权数设计 |
-| `subpop()`/`poststrata()`/`postweight()`/`calibrate()`/`poststratify()` | `SurveyDesign.from_frame(..., poststrata=, postweight=)`；`subpop` **未实现** | ⚠️ | survey.py | **`poststrata()`/`postweight()` 已实现并逐位精确（195 轮）**：后分层把每个后分层的权重缩放到声明的人口规模。实测（400 行、20 PSU、4 层、2 个后分层）：无后分层 **`mean 1.2937385`**、有后分层 **`1.2865394`**——与 Stata 一致；SE 亦从 `.07235238` 变为 `.05824172`（故非显示选项）。**语法实测**：`postweight()` 收**变量名**（传数值列表报 `1 invalid name`）；`poststrata()` 缺 `postweight()` 时 Stata 报 `requires option postweight()`，本包同样拒绝。**`subpop()` 仍未实现**（目标值见 §8.14 早期行）|
+| `subpop()`/`poststrata()`/`postweight()`/`calibrate()`/`poststratify()` | `SurveyDesign.from_frame(..., subpop=, poststrata=, postweight=)` | ✅/⚠️ | survey.py | **`subpop()` 已于 196 轮实现并逐位精确**：400 行、20 PSU、4 层、7 个 PSU 完全在子样本外时 **`b 1.2631135`、`se .08330362`**，与 Stata 一致。**关键**：`subpop` **不是 `if` 筛选**——同一 fixture 下 `if sub==1` 的点估计相同但 SE 是 **`.08545246`**，因为 `if` 把被排除的 PSU 从设计中删掉了。实现方式：保留所有行（维持 PSU 编号）、把子样本外的权重置零。**`poststrata()`/`postweight()` 亦已实现（195 轮）**。**`calibrate()`/`poststratify()` 未测量** |
 | `svy, dof(#)`/`level(#)` | `fit(level=)` | ✅/⛔ | survey.py `_level` 装饰器 | **`level` 已实现**：lv95 [0.44585969, 0.60170334]、lv99 [0.41946230, 0.62810073]；`dof(#)` 仍缺；见 §13.165 |
 | `svy: mean/total/proportion/regress/logit` | 对应 Survey* 类 | ✅ | survey.py:677-1390 | |
 

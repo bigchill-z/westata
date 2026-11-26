@@ -442,7 +442,7 @@
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` | 无（**无需实现**） | ⛔ | | **实测：`xtreg, fe dfabsorb` 输出与默认完全相同**（`xtreg.sthlp:545`：只吸收面板变量时该选项**被忽略**）；`xtreg, re dfabsorb` 则报 **`option dfabsorb not allowed` r(198)**；见 §13.269 |
-| `nosigmau` / `nouitest` | 无 | ❌ | help:173-175 | 纯显示类，仅影响报告行 |
+| `nosigmau` / `nouitest` | 无需实现（**纯显示**） | ⚠️ | — | **二者不属于 `xtreg, re`**：实测 `xtreg y x, re nosigmau` 报 `r(198) option nosigmau not allowed`；**属于 `xtreg, fe`**。**对数值完全无影响**：实测（40×8，`xtreg y x, fe`）plain / `nosigmau` / `nouitest` 的 **`b` `.54930679`、`se` `.06441417`、`N` `320` 三者完全相同**——它们只抑制 `sigma_u` 行与 Hausman 检验行。**故有意不实现**：接受一个可证明无作用的选项正是本项目反复发现的缺陷（同 `qreg wlsiter()`）|
 | `sa`（RE/CRE） | 无参数 | ⚠️ | panel.py `_swamy_arora_sigma_u` | **本库默认已是 SA 公式**，而 Stata 默认是一致估计量（`xtreg.sthlp:353-357`）；非平衡面板 `sigma_u` 差 0.14%；见 §13.138 |
 | `theta`（RE） | 无参数（结果存 e(theta)） | ⚠️ | `_stores_theta=True` | 显示开关不可控 |
 | `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |

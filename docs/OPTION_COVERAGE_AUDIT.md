@@ -459,7 +459,7 @@
 | `re`/`fe`/`pa` | `method="re"/"fe"/"pa"` | ✅ | panel_nonlinear.py:883-884 | |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:955-963 | |
 | `vce(robust)`（pa） | `cov_type="robust"/"hc0"` | ✅ | panel_nonlinear.py:957-958 | |
-| `vce(cluster/bootstrap/jackknife)` | 无 | ❌ | help:78-79,112-113,150 | |
+| `vce(cluster/bootstrap/jackknife)` | `fit(cov_type="robust")` | ✅/❌ | panel_nonlinear.py | **`vce(robust)` 本轮修复——此前是「接受但忽略」**：`_check_cov` 允许它、`fit` 把标志传给 `_fit_random`，**而该函数从未读取该参数**，于是 `xtlogit y x, re vce(robust)` 返回与普通拟合**逐位相同**的模型标准误。实测（40×8）：plain **`.13212248`**、`vce(robust)` **`.16055931`**、`vce(cluster id)` **`.16055931`**（相同，因 cluster 就是 panel）。本包修复后 **`.1321251` / `.1558617`**——**已分明**，**余下 3% 记为开放**：`_panel_robust_covariance` 默认的 `G/(G-1)` 只到 `.1578473`，剩余差距在得分/离散处理。`cluster`/`jackknife` 仍明确拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()/asis/collinear` | `from_formula(offset=)` / `fit(constraints=)` | ✅/❌ | panel_nonlinear.py | **两者均已实现**。`offset()`：实测 plain **`.72067119`/`.14121655`**、`offset(off)` **`.70680135`/`.14467244`**，本包逐位一致（见 #76）。**`constraints()` 本轮已从 `PanelProbit` 移植到共享 RE 拟合器**：实测 `constraint define 1 [y]x = 0.5` + `xtlogit y x, re constraints(1)` → **`x .5`**、`_cons .2479813`（Stata `.24826224`）、**`se[x] 0`（Stata 无 SE）**、`e(ll) −207.47423`（Stata `−207.47425`）。**`pa`/`fe` 明确拒绝**（Stata 报 r(198)）。`asis`/`collinear` 属显示类 |
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |

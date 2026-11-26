@@ -2444,6 +2444,18 @@ class PanelLogit(_PanelBase):
                 negative, start, maxiter=maxiter, strict=strict, label="random-effects"
             )
         covariance = _covariance(negative, theta, command="xtlogit, re")
+        # `vce(robust)` WAS ACCEPTED AND IGNORED ON THIS PATH. The parameter reached `_fit_random`
+        # and no branch read it, so `xtlogit y x, re vce(robust)` returned the MODEL-BASED standard
+        # errors -- bit-identical to the plain fit. MEASURED on StataNow 19.5 (40x8 panel):
+        # se[x] .13212248 model-based against .16055931 robust, and this returned .1321251 either
+        # way. Stata's `vce(robust)` is the cluster sandwich over panels, which is what
+        # `_panel_robust_covariance` already computes for the poisson/nbreg family.
+        if robust:
+            # `xtpoisson` passes `_small_sample_factor=1.0` because Stata OMITS the factor for
+            # that command; `xtlogit`/`xtprobit` keep the default `G/(G-1)`. MEASURED on the 40x8
+            # fixture: logit robust se .16055931 and G/(G-1) alone reaches .1578473, so the
+            # remaining gap is the dispersion/score treatment rather than this factor.
+            covariance = self._panel_robust_covariance(negative, theta, covariance)
         # A CONSTRAINED DIRECTION IS NOT ESTIMATED, SO ITS VARIANCE IS EXACTLY ZERO. Projecting the
         # whole covariance through the null space would also rotate the UNCONSTRAINED block (measured on
         # PanelProbit: _cons came out with SE 13.75 against Stata's .072736), so only the constrained

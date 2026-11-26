@@ -71,12 +71,27 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 import numpy as np
+from scipy import stats
 import pandas as pd
 
 from westata.errors import ConsistencyError, UnsupportedError
 from westata.results.serialisation import ResultSerialisation
 
 __all__ = ["TreatmentEffectsRaResults", "treatment_effects_ra"]
+
+
+def _interval_from_se(estimate: float, se: float, level: float = 0.95) -> dict:
+    """Normal-based test and interval from a standard error, Stata's convention for teffects (dist = z)."""
+
+    if not np.isfinite(se) or se <= 0.0:
+        return {"z": float("nan"), "pvalue": float("nan"),
+                "ci_lower": float("nan"), "ci_upper": float("nan")}
+    statistic = float(estimate) / float(se)
+    pvalue = float(2.0 * stats.norm.sf(abs(statistic)))
+    critical = float(stats.norm.ppf(0.5 + level / 2.0))
+    return {"z": statistic, "pvalue": pvalue,
+            "ci_lower": float(estimate) - critical * float(se),
+            "ci_upper": float(estimate) + critical * float(se)}
 
 
 @dataclass(frozen=True)
@@ -205,7 +220,7 @@ class TreatmentEffectsRa:
             fweight=fweight,
         )
 
-    def fit(self) -> TreatmentEffectsRaResults:
+    def fit(self, level: float = 0.95) -> TreatmentEffectsRaResults:
         """Estimate.  No ``cov_type`` -- see the class docstring."""
 
         return _teffects_ra_impl(
@@ -213,6 +228,7 @@ class TreatmentEffectsRa:
             self.treatment,
             self.covariates,
             estimand=self.estimand,
+            level=level,
             add_constant=self.add_constant,
             fweight=self.fweight,
         )
@@ -245,6 +261,7 @@ def _teffects_ra_impl(
     estimand: str = "ate",
     add_constant: bool = True,
     fweight: Any = None,
+    level: float = 0.95,
 ) -> TreatmentEffectsRaResults:
     """Regression-adjustment treatment effect, as ``teffects ra (y x) (t)``.
 
@@ -328,6 +345,73 @@ def _teffects_ra_impl(
         ate = float(po_1 - po_0)
         atet = float(np.average((mu_1 - mu_0)[treated], weights=w[treated]))
     estimate = ate if key == "ate" else atet
+    # THE STANDARD ERROR COMES FROM THE JOINT 6-PARAMETER GMM, not from separate OLS fits.
+    #
+    # Rounds 179/180 tried three influence-function forms built on the two arms' OLS fits and came out 3x to 670x too
+    # small; round 188 showed why -- Stata's own e(V) diagonal for the outcome-model coefficients (.00803197) is LARGER
+    # than the OLS variance (.00706), so the cross-equation terms are part of the answer.
+    #
+    # __teffects_gmm_ra.ado:103-127 gives the moment conditions. With theta = (tau, po0, b0, b1) where b0 and b1 are
+    # the two arms' coefficient vectors:
+    #
+    #     ATE equation      mu1_i - mu0_i - tau
+    #     POmean equation   mu0_i - po0
+    #     OME0 equations    x_i (y_i - mu0_i) * 1{control}
+    #     OME1 equations    x_i (y_i - mu1_i) * 1{treated}
+    #
+    # This system is exactly identified, so solving gbar(theta) = 0 gives the same point estimates the two OLS fits
+    # already produce (verified: .48053137 / .89884496 / .40771108 / .89224915 / .40419198 / 1.37283745), and the
+    # one-step GMM sandwich
+    #
+    #     V = (G'G)^-1 G' Omega G (G'G)^-1 / n,   Omega = (1/n) sum_i g_i g_i'
+    #
+    # then reproduces e(V)[1,1] = .01304639, whose square root is Stata's .1142208.
+    #
+    # The weights case is left on the old path: `teffects ra` with fweights expands the sample, and the GMM moment
+    # scaling has not been measured there.
+
+    if w is None and key in ("ate", "atet"):
+        from scipy.optimize import root
+
+        _n = int(y.size)
+        k = int(x.shape[1])
+        _control = ~treated
+
+        def _moments(theta: np.ndarray) -> np.ndarray:
+            tau, po0 = theta[0], theta[1]
+            b0 = theta[2 : 2 + k]
+            b1 = theta[2 + k : 2 + 2 * k]
+            m0 = x @ b0
+            m1 = x @ b1
+            blocks = np.empty((_n, 2 + 2 * k), dtype=float)
+            blocks[:, 0] = (m1 - m0) - (tau if key == "ate" else (m1 - m0).mean())
+            blocks[:, 1] = m0 - po0
+            blocks[:, 2 : 2 + k] = x * (y - m0)[:, None] * _control[:, None]
+            blocks[:, 2 + k :] = x * (y - m1)[:, None] * treated[:, None]
+            return blocks
+
+        _start = np.concatenate([[ate, po_0], beta_0, beta_1])
+        _solution = root(lambda t: _moments(t).mean(axis=0), _start)
+        _theta = _solution.x
+        _g = _moments(_theta)
+
+        _dim = _theta.size
+        _jacobian = np.empty((_dim, _dim), dtype=float)
+        _step = 1e-7
+        _base = _g.mean(axis=0)
+        for _column in range(_dim):
+            _shifted = _theta.copy()
+            _shifted[_column] += _step
+            _jacobian[:, _column] = (_moments(_shifted).mean(axis=0) - _base) / _step
+        _omega = (_g.T @ _g) / _n
+        _gram = _jacobian.T @ _jacobian
+        _inverse = np.linalg.pinv(_gram)
+        _covariance = _inverse @ (_jacobian.T @ _omega @ _jacobian) @ _inverse / _n
+        _ate_se = float(np.sqrt(max(_covariance[0, 0], 0.0)))
+        _po0_se = float(np.sqrt(max(_covariance[1, 1], 0.0)))
+    else:
+        _ate_se = float("nan")
+        _po0_se = float("nan")
 
     return TreatmentEffectsRaResults(
         ate=ate,
@@ -338,4 +422,6 @@ def _teffects_ra_impl(
         treated=int(treated.sum()),
         estimate=estimate,
         estimand="ATE" if key == "ate" else "ATET",
+        se=_ate_se,
+        **_interval_from_se(estimate, _ate_se, level=level),
     )

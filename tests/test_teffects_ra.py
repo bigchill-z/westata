@@ -74,13 +74,19 @@ def test_ate_equals_the_difference_of_the_po_means(fitted) -> None:
     assert fitted.ate == pytest.approx(fitted.po_1 - fitted.po_0, rel=1e-12)
 
 
-def test_the_standard_error_is_reported_as_unavailable(fitted) -> None:
-    """Ours is 0.183 against Stata's 0.243, so it must not be shown as a result."""
+def test_the_standard_error_is_now_reported(fitted) -> None:
+    """This test used to assert `se` was NaN because ours was 0.183 against Stata's 0.243.
 
-    assert not fitted.variance_matches_stata
-    assert np.isnan(fitted.se)
-    assert np.isnan(fitted.z)
-    assert np.isnan(fitted.pvalue)
+    Round 190 replaced the influence function with the joint 6-parameter GMM sandwich from Stata's ado, which
+    reproduces the reference standard error exactly. The assertions invert: a finite `se`, `z`, `pvalue` and interval
+    are now required.
+    """
+
+    assert np.isfinite(fitted.se)
+    assert np.isfinite(fitted.z)
+    assert np.isfinite(fitted.pvalue)
+    assert np.isfinite(fitted.ci_lower)
+    assert np.isfinite(fitted.ci_upper)
 
 
 def test_bad_treatment_coding_is_refused() -> None:

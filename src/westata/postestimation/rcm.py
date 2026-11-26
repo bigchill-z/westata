@@ -302,7 +302,14 @@ def _rcm_impl(
             f"{pre_periods.size} and {post_periods.size}"
         )
 
-    primary = x[:, 0]
+    # THE PIVOT IS OVER THE RESPONSE, NOT OVER A PREDICTOR.
+    #
+    # This used `x[:, 0]`, the FIRST PREDICTOR, so `target_post` was a predictor series: `att` was then
+    # `mean(predictor_post - predicted)` where `predicted` came from a fit of the SAME predictor column.
+    # The consequence was measured and is what made this defect findable: shifting the treated unit's
+    # post-period OUTCOME by +3 left att EXACTLY unchanged (.400822 either way), because att never
+    # touched the outcome. Stata on the same data reports 2.7647101.
+    primary = y
     lookup: dict[tuple[Any, float], float] = {}
     for value, name, period in zip(primary, units.tolist(), periods.tolist()):
         lookup[(name, period)] = value

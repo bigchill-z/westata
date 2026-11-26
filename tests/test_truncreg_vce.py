@@ -141,8 +141,14 @@ def test_the_opg_ratio_is_genuinely_not_constant() -> None:
 
 
 def test_an_unknown_cov_type_is_rejected() -> None:
+    """`bootstrap` WAS THE STAND-IN HERE AND IS NOW IMPLEMENTED, so the subject moved to a value that
+    is genuinely unknown. Keeping the old spelling would have made the refusal test pass by checking
+    a capability that now exists -- the fourth time in this session a "must refuse" test has had to
+    move as the package grew.
+    """
+
     with pytest.raises(ValueError, match="cov_type"):
-        _fit("bootstrap")
+        _fit("nonsense")
 
 
 def test_cluster_needs_groups() -> None:

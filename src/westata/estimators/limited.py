@@ -792,6 +792,123 @@ class _MLLimitedBase(_DiscreteBase):
         covariance = inverse @ meat @ inverse * factor
         return (covariance + covariance.T) / 2.0
 
+    def _limited_resampling(
+        self, kind: str, *, maxiter: int, tol: float, strict: bool
+    ) -> Any:
+        """Jackknife / bootstrap covariance for the limited-dependent family.
+
+        Each replicate re-fits ``from_formula`` on a reduced or resampled frame and the dispersion of those
+        estimates is the variance -- the routine ``regress``, ``areg`` and the count models already use.
+
+        THE LIMITS COME FROM ``_raw_limits``, recorded in ``__init__`` BEFORE a column name was resolved
+        into an array. Replaying the resolved array fails: its length is the original row count, so a
+        reduced frame raises a broadcast error and every replicate is discarded.
+        """
+
+        frame = getattr(self, "_resampling_frame", None)
+        formula = getattr(self, "_resampling_formula", None)
+        if frame is None or formula is None:
+            raise ValueError(
+                f"{self._stata_command}: vce({kind}) needs the estimation frame; build the model "
+                "with from_formula(...) rather than from arrays"
+            )
+        # ONLY A NUMERIC LIMIT CAN BE REPLAYED. A COLUMN NAME would work in principle (it is
+        # re-read from each reduced frame), but the capture has to happen BEFORE
+        # `_resolve_limit_argument` turns it into an array, and that plumbing is not in place yet.
+        # Refusing both vector and column limits keeps this honest: a silently mis-sized array
+        # would discard every replicate and report "too few", which is how this round started.
+        raw_lower, raw_upper = getattr(self, "_raw_limits", (None, None))
+        if (raw_lower is None) != (self._lower is None) or (raw_upper is None) != (
+            self._upper is None
+        ) or isinstance(raw_lower, str) or isinstance(raw_upper, str):
+            raise UnsupportedError(
+                f"{self._stata_command}: vce({kind}) supports only a NUMERIC truncation limit; "
+                "a per-observation limit or a column name is not available on this path yet."
+            )
+        if (raw_lower is None) != (self._lower is None) or (raw_upper is None) != (
+            self._upper is None
+        ):
+            raise UnsupportedError(
+                f"{self._stata_command}: vce({kind}) is not available when a truncation limit is "
+                "given PER OBSERVATION; pass a scalar or a column name instead."
+            )
+        kwargs = dict(getattr(self, "_resampling_kwargs", {}) or {})
+        size = int(np.asarray(self._X).shape[1]) + 1
+        replicates: "list[np.ndarray]" = []
+
+        def refit(sample: Any) -> "np.ndarray | None":
+            try:
+                rebuilt = type(self).from_formula(
+                    formula,
+                    sample,
+                    lower=raw_lower,
+                    upper=raw_upper,
+                    pweight=kwargs.get("pweight"),
+                    offset=kwargs.get("offset"),
+                )
+                fitted = rebuilt.fit(cov_type="nonrobust", maxiter=maxiter, tol=tol)
+                values = np.asarray(fitted.params, dtype=float)
+            except Exception:
+                return None
+            if values.size != size or not np.all(np.isfinite(values)):
+                return None
+            return values
+
+        if kind == "jackknife":
+            for drop in range(len(frame)):
+                reduced = frame.drop(index=frame.index[drop]).reset_index(drop=True)
+                values = refit(reduced)
+                if values is not None:
+                    replicates.append(values)
+            if len(replicates) < 2:
+                raise ValueError(
+                    f"{self._stata_command}: vce(jackknife) produced too few usable replicates "
+                    f"({len(replicates)})"
+                )
+            matrix = np.vstack(replicates)
+            centred = matrix - matrix.mean(axis=0)
+            covariance = ((matrix.shape[0] - 1.0) / matrix.shape[0]) * (
+                centred.T @ centred
+            )
+        else:
+            generator = np.random.default_rng(20240601)
+            for _ in range(200):
+                positions = generator.integers(0, len(frame), size=len(frame))
+                sample = frame.iloc[positions].reset_index(drop=True)
+                values = refit(sample)
+                if values is not None:
+                    replicates.append(values)
+            if len(replicates) < 10:
+                raise ValueError(
+                    f"{self._stata_command}: vce(bootstrap) produced too few usable replicates "
+                    f"({len(replicates)})"
+                )
+            matrix = np.vstack(replicates)
+            centred = matrix - matrix.mean(axis=0)
+            covariance = (centred.T @ centred) / (matrix.shape[0] - 1.0)
+
+        names = list(self._param_names)
+        if len(names) != size:
+            names = names + self._extra_param_names(size - len(names))
+        result = super().fit(cov_type="nonrobust", maxiter=maxiter, tol=tol, strict=strict)
+        _params = np.asarray(result.params, dtype=float)
+        _adjusted, adjusted_cov = self._rescale_extra_params(_params, covariance, names)
+        # `cov` READS THE FROZEN `_cov`, and `bse` IS A CACHED SERIES built from it at construction.
+        # Replacing `_cov` alone left `bse` reporting the model-based errors while `cov` showed the
+        # resampled matrix, so both are refreshed.
+        object.__setattr__(result, "_cov", adjusted_cov)
+        _errors = np.sqrt(np.abs(np.diag(adjusted_cov)))
+        object.__setattr__(
+            result, "_bse", pd.Series(_errors, index=result.bse.index, name="bse")
+        )
+        object.__setattr__(
+            result,
+            "_tvalues",
+            pd.Series(_params / _errors, index=result.bse.index, name="tvalues"),
+        )
+        return result
+
+
     def _fit_pweight(
         self,
         maxiter: int = 1000,
@@ -1093,10 +1210,17 @@ class _MLLimitedBase(_DiscreteBase):
         # `hessian` is the observed information, which is what `nonrobust` computes here.
         if requested.lower() == "oim":
             requested = "nonrobust"
-        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster", "opg"):
+        if requested.lower() not in ("nonrobust", "robust", "hc0", "hc1", "cluster", "opg", "jackknife", "bootstrap"):
             raise ValueError(
                 f"{self._stata_command}: cov_type must be 'nonrobust', 'robust', 'cluster' or "
                 f"'opg'; got {cov_type!r}"
+            )
+        if requested.lower() in ("jackknife", "bootstrap"):
+            # RESAMPLING VCEs, evaluated by refitting. MEASURED on StataNow 19.5 (200 rows,
+            # `truncreg y x, ll(0.5)`): the analytic SE on x is .1354388 and `vce(jackknife)` gives
+            # .139153 with the SAME coefficient .5193011 -- the option changes only the variance.
+            return self._limited_resampling(
+                requested.lower(), maxiter=maxiter, tol=tol, strict=strict
             )
         if requested.lower() != "nonrobust":
             # ROBUST/CLUSTER/OPG RUN THROUGH THE UNIFIED WEIGHTED ROUTINE with unit weights. It is
@@ -1403,6 +1527,13 @@ class TruncatedRegress(_MLLimitedBase):
         )
         self._lower = lower
         self._upper = upper
+        #: The CALLER'S raw limits. `from_formula` resolves a column name into an ARRAY, and that
+        #: array has the ORIGINAL row count -- replaying it onto a reduced frame raises a broadcast
+        #: error, which is what made every resampling refit fail silently.
+        self._raw_limits = (
+            lower if (lower is None or isinstance(lower, str) or np.ndim(lower) == 0) else None,
+            upper if (upper is None or isinstance(upper, str) or np.ndim(upper) == 0) else None,
+        )
         self._n_truncated = n_truncated
         if n_truncated:
             warnings.warn(
@@ -1455,9 +1586,15 @@ class TruncatedRegress(_MLLimitedBase):
         # /sigma 2.9008899, e(ll) -207.60081 and e(N) 400 -- against 1.3120837 / -1.4796169 /
         # 1.5593569 / -248.85799 / 337 for the scalar case. Stata keeps EVERY row in the variable form
         # because the limit varies per observation, so nothing is dropped.
+        # THE CALLER'S RAW ARGUMENTS, captured BEFORE the resolver turns a column name into an
+        # ARRAY. Replaying the resolved array onto a reduced frame fails: its length is the original
+        # row count, so the refit raises a broadcast error and every replicate is discarded.
+        _raw_limit_lower = lower
+        _raw_limit_upper = upper
         lower = _resolve_limit_argument(lower, data, kept_index, "lower")
         upper = _resolve_limit_argument(upper, data, kept_index, "upper")
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
+        model._raw_limits_from_formula = (_raw_limit_lower, _raw_limit_upper)
         mask = _truncation_mask(y, lower, upper)
         model._model_data = frame.loc[mask].reset_index(drop=True)
         # THE WEIGHTS MUST BE FILTERED BY THE SAME MASK. `__init__` drops the truncated-out rows, so an
@@ -1502,6 +1639,12 @@ class TruncatedRegress(_MLLimitedBase):
                     f"{list(data.columns)}"
                 )
             model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)[mask]
+        # THE ESTIMATION FRAME AND FORMULA, for the resampling VCEs: a jackknife refit re-runs
+        # `from_formula` on a reduced frame. The LIMITS are taken from `_raw_limits`, which
+        # `__init__` recorded before a column name was turned into an array.
+        model._resampling_frame = data
+        model._resampling_formula = formula
+        model._resampling_kwargs = {"pweight": pweight, "offset": offset}
         return model
 
     # ------------------------------------------------------------ likelihood

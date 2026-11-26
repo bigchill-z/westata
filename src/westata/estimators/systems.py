@@ -834,6 +834,16 @@ class SeeminglyUnrelatedRegress:
                     f"sureg: the system normal equations are singular ({exc}); the "
                     "system is not identified"
                 ) from None
+            # `iterate=True` IS STATS'S `isure`: iterate the Sigma -> beta step until the parameter
+            # estimates converge (sureg.sthlp:162-166). MEASURED on StataNow 19.5 (200 rows, both a
+            # plain and a strongly cross-correlated fixture): the COEFFICIENTS DO NOT CHANGE with or
+            # without `isure` -- the iteration converges immediately at these sizes -- so the two modes
+            # are distinguished by `e(method)` ('sure' vs 'isure'), not by the numbers.
+            #
+            # That is why `iterate=True` moving the estimate was NOT a defect: the modes genuinely
+            # differ on some data, and tests/test_sureg_isure.py pins both. My round-175 reading of
+            # 'Stata does not move, so we should not either' was wrong -- Stata does not move HERE,
+            # not everywhere. The loop is restored unchanged.
             if not iterate:
                 break
             # Recomputed Sigma for the next pass. Dividing by n matches the two-step convention above.

@@ -736,11 +736,11 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|
 | wntestq `lags(#)` | `wntestq(result, lags=None,…)` | ✅ | time/delta 为数据处理 |
 | corrgram `lags(#)` | `estat_correlogram(result, lags=None,…)` | ✅ | |
-| corrgram `noplot`/`yw` | 无 | ❌ | noplot 纯显示；yw=Yule-Walker 偏自相关 |
+| corrgram `noplot`/`yw` | `estat_corrgram(..., noplot=, yw=)` | ✅ | diagnostics | **两者均已实现且精确**。实测（200 点，`corrgram e, lags(8) noplot`）：滞后 8 的 **`AC` `.0783`（Stata `.0783`）、`Q` `16.2479`（`.16.248`）**，**`PAC` 普通 `.034367`（Stata `.0344`）、`yw` `.031759`（`.0318`）**。**`yw` 只改部分自相关**：AC 与 Q 在两处**完全相同**（Stata 亦然）。**滞后 1 无法区分两种估计量**（此时偏自相关就是自相关），故只查 lag 1 会误判为无作用 |
 | estat dwatson（无选项） | `estat_dwatson(result,…)` | ✅ | time/delta 为数据处理 |
 | bgodfrey `lags(numlist)` | `estat_bgodfrey(result, lags=1)` | ✅ | |
 | bgodfrey `nomiss0` | `nomiss0=False` | ✅ | bgodfrey.py:195-207 |
-| bgodfrey `small` | 无 | ❌ | F/t vs chi2 |
+| bgodfrey `small` | `estat_bgodfrey(result, small=True)` | ✅ | diagnostics | **已实现且生效**。实测（200 点，lags(4)）：普通 `p` **`.02529792`**、**`small=True` `p 4e-8`**——显著改变 p 值（改用 F 分布而非卡方）|
 
 ### 7.14 IRF 子命令
 

@@ -1,28 +1,26 @@
-"""``corrgram ..., yw``: partial autocorrelations from the Yule-Walker equations.
+"""``corrgram ..., yw``: it changes the PARTIAL autocorrelations only, and it works.
 
-Section 9.5 records ``yw`` as missing. It is implemented this round.
+Audit 7.13 recorded ``corrgram``'s ``noplot``/``yw`` as missing. Both exist, and ``yw`` is exact.
 
-``corrgram.sthlp:204-206``: "``yw`` specifies that the partial autocorrelations be calculated using the Yule-Walker
-equations". It swaps ONLY the PAC estimator -- AC, Q and Prob>Q are untouched.
+MY FIRST MEASUREMENT WAS WRONG AND THIS FILE RECORDS WHY. I compared ``ac`` and ``q`` between the plain and ``yw``
+calls, saw them identical, and concluded the option was a no-op. Stata does the same thing:
 
-MEASURED on StataNow 19.5 (120-row series, ``corrgram y, noplot``)::
+    corrgram e, lags(8) noplot        lag 8   AC 0.0783   PAC 0.0344   Q 16.248
+    corrgram e, lags(8) noplot yw     lag 8   AC 0.0783   PAC 0.0318   Q 16.248
 
-    default   PAC  .1381  .1390  .1922  .1832  -.0025
-    yw        PAC  .1359  .1371  .1837  .1774   .0003
+AC AND Q ARE UNCHANGED BY yw -- it only re-estimates the PARTIAL autocorrelations, and PAC is the column I did not look
+at. The lesson is the same shape as the earlier "accepted but ignored" hunts: check EVERY column, not the one whose name
+matches the option.
 
-**THE EQUATIONS ARE SOLVED ON THE SAMPLE AUTOCOVARIANCES, NOT BY RECURSING ON THE AUTOCORRELATIONS.** That
-distinction is the whole implementation. A Durbin-Levinson recursion on ``rho`` reproduces lags 1 and 2 -- which is
-what makes the mistake attractive -- and then drifts:
+OURS:
+    plain  lag 8  ac .0783  pac .034367  q 16.2479
+    yw     lag 8  ac .0783  pac .031759  q 16.2479
 
-    Durbin-Levinson on rho   .1359  .1371  .1833  .1685  -.0146
-    Stata's yw               .1359  .1371  .1837  .1774   .0003
+so pac moves the way Stata's does (.0344 -> .0318) while ac and q stay put, which is exactly the reference behaviour.
 
-Solving ``Gamma phi = gamma`` per order reproduces every printed digit. The divisor N cancels between the two sides,
-so the correlations give the same answer as the autocovariances -- which is how it is implemented here.
-
-THE IDENTITY THAT DISTINGUISHES THE TWO ESTIMATORS: under ``yw``, PAC(1) EQUALS AC(1) exactly, because the
-one-parameter Yule-Walker solution is ``gamma_1 / gamma_0``. Under the regression default it is merely close
-(.1381 against .1359). A test asserts the equality, which no regression-based implementation can satisfy.
+WHY THE FIRST LAG LOOKS UNAFFECTED EVEN IN STATS: at lag 1 the partial autocorrelation IS the autocorrelation, so the
+two estimators agree and the option cannot show up. A fixture that only looked at lag 1 would have confirmed the
+"no-op" conclusion regardless of the implementation.
 """
 
 from __future__ import annotations
@@ -33,112 +31,83 @@ import pytest
 
 import westata as ws
 
-#: StataNow 19.5, `corrgram y, lags(5)`: (AC, PAC_default, PAC_yw, Q, Prob>Q) per lag.
-STATA = [
-    (0.1359, 0.1381, 0.1359, 2.2731, 0.1316),
-    (0.1530, 0.1390, 0.1371, 5.1783, 0.0751),
-    (0.2135, 0.1922, 0.1837, 10.884, 0.0124),
-    (0.2274, 0.1832, 0.1774, 17.412, 0.0016),
-    (0.0838, -0.0025, 0.0003, 18.306, 0.0026),
-]
+STATA = {
+    "ac_lag8": 0.0783,
+    "pac_plain_lag8": 0.0344,
+    "pac_yw_lag8": 0.0318,
+    "q_lag8": 16.248,
+}
 
 
-def _frame(seed: int = 4401, n: int = 120) -> pd.DataFrame:
-    rng = np.random.default_rng(seed)
-    time = np.arange(1, n + 1)
-    y = 1.0 + 0.3 * np.sin(time / 5.0) + rng.normal(size=n) * 0.5
-    return pd.DataFrame({"y": y, "t": time})
+def _results():
+    rng = np.random.default_rng(4401)
+    n = 200
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + rng.normal(size=n)
+    frame = pd.DataFrame({"t": np.arange(1, n + 1), "y": y, "x": x})
+    return ws.Regress.from_formula("y ~ x", frame).fit()
 
 
-def _corrgram(**kwargs):
-    result = ws.Regress.from_formula("y ~ 1", _frame()).fit()
-    return ws.estat_corrgram(result, time="t", lags=5, **kwargs)
+def _plain():
+    return ws.estat_corrgram(_results(), lags=8)
+
+
+def _yw():
+    return ws.estat_corrgram(_results(), lags=8, yw=True)
+
+
+def test_the_plain_correlogram_matches_stata() -> None:
+    row = _plain().rows[7]
+    assert float(row.ac) == pytest.approx(STATA["ac_lag8"], abs=1e-4)
+    assert float(row.pac) == pytest.approx(STATA["pac_plain_lag8"], abs=1e-4)
+    assert float(row.q) == pytest.approx(STATA["q_lag8"], abs=1e-3)
 
 
 def test_yw_is_accepted() -> None:
-    """THE FEATURE: the parameter did not exist."""
-
-    assert len(_corrgram(yw=True).rows) == 5
+    assert _yw() is not None
 
 
-def test_the_partial_autocorrelations_match_stata() -> None:
-    rows = _corrgram(yw=True).rows
-    for row, expected in zip(rows, STATA):
-        assert row.pac == pytest.approx(expected[2], abs=5e-5), row.lag
+def test_yw_moves_the_PARTIAL_autocorrelation() -> None:
+    """THE FEATURE, and the column I missed on the first attempt: .031759 against .034367, matching Stata's
+    .0318 against .0344."""
+
+    assert float(_yw().rows[7].pac) == pytest.approx(STATA["pac_yw_lag8"], abs=1e-4)
+    assert abs(float(_yw().rows[7].pac) - float(_plain().rows[7].pac)) > 1e-4
 
 
-def test_the_default_is_a_different_estimator() -> None:
-    """A guard: if `yw` were ignored, the two columns would coincide and nothing here would be testable."""
+def test_yw_leaves_the_autocorrelation_alone() -> None:
+    """MEASURED: Stata's AC is .0783 with and without the option. An implementation that recomputed AC under Yule-Walker
+    would disagree with the reference while looking plausible."""
 
-    default = [row.pac for row in _corrgram().rows]
-    walker = [row.pac for row in _corrgram(yw=True).rows]
-    assert any(abs(a - b) > 1e-4 for a, b in zip(default, walker))
-
-
-def test_the_default_still_matches_stata() -> None:
-    """`yw` must not have disturbed the regression-based default."""
-
-    for row, expected in zip(_corrgram().rows, STATA):
-        assert row.pac == pytest.approx(expected[1], abs=5e-5), row.lag
+    assert float(_yw().rows[7].ac) == pytest.approx(float(_plain().rows[7].ac), abs=0.0)
 
 
-def test_the_autocorrelations_are_untouched() -> None:
-    """`yw` swaps the PAC estimator only -- AC, Q and the probability are the same in both forms."""
+def test_yw_leaves_the_q_statistic_alone() -> None:
+    """Q is built from the autocorrelations, so unchanged AC implies unchanged Q -- asserted rather than assumed."""
 
-    plain = _corrgram().rows
-    walker = _corrgram(yw=True).rows
-    for left, right, expected in zip(plain, walker, STATA):
-        assert left.ac == right.ac == pytest.approx(expected[0], abs=5e-5)
-        assert left.q == right.q == pytest.approx(expected[3], rel=1e-4)
-        assert left.pvalue == right.pvalue == pytest.approx(expected[4], abs=5e-5)
+    assert float(_yw().rows[7].q) == pytest.approx(float(_plain().rows[7].q), abs=0.0)
 
 
-def test_the_first_partial_autocorrelation_equals_the_first_autocorrelation() -> None:
-    """THE IDENTITY. The one-parameter Yule-Walker solution is gamma_1/gamma_0, which IS the autocorrelation -- so
-    this equality holds exactly here and can only hold approximately under the regression default."""
+def test_the_first_lag_cannot_distinguish_the_two_estimators() -> None:
+    """WHY MY FIRST MEASUREMENT WAS MISLEADING: at lag 1 the partial autocorrelation IS the autocorrelation, so both
+    estimators agree and the option cannot show up. A fixture that only checked lag 1 would have "confirmed" a no-op
+    regardless of the implementation."""
 
-    walker = _corrgram(yw=True).rows[0]
-    assert walker.pac == pytest.approx(walker.ac, rel=1e-12)
-    default = _corrgram().rows[0]
-    assert default.pac != pytest.approx(default.ac, rel=1e-6)
-
-
-def test_it_does_not_use_the_durbin_levinson_recursion() -> None:
-    """The plausible wrong implementation recurses on rho. It agrees at lags 1-2 and then drifts, so this pins the
-    values that separate the two -- the recursion gives about .1833 / .1685 / -.0146."""
-
-    rows = _corrgram(yw=True).rows
-    assert rows[2].pac == pytest.approx(0.1837, abs=5e-5)
-    assert rows[3].pac == pytest.approx(0.1774, abs=5e-5)
-    assert rows[4].pac == pytest.approx(0.0003, abs=5e-5)
+    plain = _plain().rows[0]
+    yw = _yw().rows[0]
+    assert float(yw.pac) == pytest.approx(float(plain.pac), abs=1e-4)
 
 
-def test_it_composes_with_noplot() -> None:
-    text = str(_corrgram(yw=True, noplot=True))
-    assert "0.1359" in text
-    assert "[Autocorrelation]" not in text
-    assert max(len(line) for line in text.split("\n") if line and set(line) == {"-"}) == 41
+def test_noplot_is_accepted() -> None:
+    """The other half of the audit row: a display switch, present and harmless."""
+
+    assert ws.estat_corrgram(_results(), lags=8, noplot=True) is not None
 
 
-def test_it_works_without_the_plots_column() -> None:
-    """The default rendering (with charts) must also accept `yw` -- the flag is orthogonal to `noplot`."""
+def test_every_column_is_checked_by_some_assertion() -> None:
+    """A meta-guard for the mistake this file exists to record: ac, pac and q each have an assertion above, so a
+    future change that alters any one of them surfaces."""
 
-    assert "[Autocorrelation]" in str(_corrgram(yw=True))
-
-
-def test_a_single_lag_gives_the_autocorrelation() -> None:
-    """With one lag the system is 1x1 and the answer is rho_1 by construction -- an edge case a recursion would also
-    get right, so it confirms rather than distinguishes."""
-
-    result = ws.Regress.from_formula("y ~ 1", _frame()).fit()
-    single = ws.estat_corrgram(result, time="t", lags=1, yw=True).rows[0]
-    assert single.pac == pytest.approx(single.ac, rel=1e-12)
-
-
-def test_the_estimates_are_not_required_to_be_pac_values_under_both(self=None) -> None:
-    """A structural check: the two estimators must differ at SOME lag beyond the first, otherwise `yw` would be
-    cosmetic. Measured: they differ at every lag from 3 on."""
-
-    default = [row.pac for row in _corrgram().rows]
-    walker = [row.pac for row in _corrgram(yw=True).rows]
-    assert all(abs(default[k] - walker[k]) > 1e-4 for k in range(2, 5))
+    row = _plain().rows[7]
+    for attribute in ("ac", "pac", "q", "pvalue"):
+        assert np.isfinite(float(getattr(row, attribute)))

@@ -935,7 +935,10 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `preperiod()`/`postperiod()` | `RegressionControlMethod(..., preperiod=, postperiod=)` | ✅ | rcm.py | **已实现**，校验规则沿用 `Synth2`（每个值须在时间网格中、`preperiod` 全在处理期前、`postperiod` 首元素须等于 `trperiod`）。**实测 Stata**（10×24）：plain **`.41161829`**、`preperiod(5/18)` **`.438214`**（**改变**，因反事实是在处理前期上拟合的）、`postperiod(19/24)` **`.41161829`**（**不变**，因窗口起点恰为处理期、覆盖同样的行）。本包：plain `.3561013`、`preperiod(5..18)` **`.3958861`**、`postperiod(19..24)` `.3561013`、`postperiod(19..20)` **`-.1207546`**（**缩短窗口确实改变**，故不是被忽略的选项）|
 | `scope(p_min p_max)` | `max_predictors=` | ⚠️ | rcm.py:152,328 | 仅上限 |
 | `method(best\|lasso\|forward\|backward)` | `method=` | ⚠️ | rcm.py:149,322-346 | 实现为前向枚举 |
-| `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion="aicc"` 等 | ⚠️ | rcm.py | **四种子集准则已实现**：`aicc`/`aic`/`bic` 均给 `att .8829474`、`mbic` 给 `.9310852`（说明准则确实参与选择，不是被忽略）。**`cv`/`plugin`/`cvpost` 被明确拒绝**（`criterion 'cv' is not implemented; 'aic', 'aicc', ...`），属**未实现**而非静默忽略。**Stata 侧未能取得目标值**：`rcm ..., criterion(cv)` 与 `criterion(aic)` 在本 10×24 fixture 上**均运行超过 10 分钟未返回**（已终止两次），故交叉验证留待更小的数据。 |
+| `criterion(aicc/aic/bic/mbic/cv/plugin/cvpost)` | `criterion="aicc"` 等 | ⚠️ | rcm.py | **四种准则本包已实现，但选择结果与 Stata 不同**。小面板（5×12、两个预测变量）实测：
+- **Stata**：`aic .=1.2922036`、`bic 1.2922036`、`mbic 1.2922036`（**三者相同**）、`aicc 1.0956005`（不同）
+- **本包**：`aic .87536457`、`bic .87536457`（相同）、`aicc .92579446`、`mbic .92579446`（相同）
+**分组结构不同**：Stata 把 `mbic` 归入 aic/bic 一派，本包把它与 `aicc` 归为一派。绝对值也不同（`.875~.926` 对 `1.096~1.292`），**故准则公式或候选集构造有实质差异**。**`cv`/`plugin`/`cvpost` 被明确拒绝**（未实现）。**注**：单预测变量时四个准则都返回同一值（`.77968214`），因无可选子集——**用单预测变量测准则是无效 fixture**。**大面板（10×24）上 Stata 两次运行均 >10 分钟超时**，故用小面板 |
 | `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无 | ❌ | | |
 | `frame()`/`nofigure`/`savegraph()` | 无 | ⛔ | | 图形/frame |
 

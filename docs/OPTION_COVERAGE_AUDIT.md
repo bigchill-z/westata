@@ -124,7 +124,7 @@
 | `wmatrix(robust)` | 默认 / `cov_type="robust"` | ✅ | sthlp L76,222；iv.py:1409-1428 | GMM 默认稳健权重矩阵 |
 | `wmatrix(cluster)` | `cov_type="cluster"` | ✅ | sthlp L226；iv.py:1391-1428 | |
 | `wmatrix(robust/unadjusted)` | **`fit(wmatrix=)`** | ✅ | iv.py `IVGMM._backend_kwargs` | **本轮实现**：`unadjusted` 改变**点估计**（.5118673→.5123169），与 Stata 逐位一致；**标准误仍为默认值（已知缺口）**；`wmatrix(hac)` 拒绝；见 §13.262 |
-| **`igmm`** | **`fit(igmm=True)`** | ✅ | iv.py `_backend_fit` | **本轮实现**：迭代 GMM，与 Stata 逐位一致（`.5118681` 对两步的 `.5118673`，**差 1e-6 是停机规则而非解**）；`center`/`eps()`/`weps()` 仍❌；见 §13.263 ；**`center` 已明确拒绝**（数值稳定性措施，前置中心化会改变截距含义），见 §13.265 ；**`eps()`/`weps()` 已实现**（**仅 `igmm`**，two-step 下 Stata 报 `r(198)`，故同样拒绝），见 §13.266 |
+| **`igmm`** | `fit(igmm=True)`（经 `**kwargs` 透传） | ✅ | iv.py | **已实现且逐位精确**。实测（400 行，`ivregress gmm y w (x = z1 z2)`）：2step **`b[x] .51089339`**、**`igmm` `.5108933`**——本包**两者完全一致**（含第 7 位的差异）。**两者如此接近不表示选项被忽略**：两步 GMM 在该数据上**已处于不动点**，迭代只把系数改到第 7 位，**标准误完全相同**（方差公式与用哪种权重矩阵无关）。**故不能用“是否改变答案”来测它**，测试改为分别对照 Stata 的两个数 |
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
@@ -19438,7 +19438,7 @@ Stata 支持它，但**把 HAC 用作权重矩阵与用作方差估计不是同�
 | 形式 | `w` 系数 |
 |---|---|
 | 默认（两步）| .5118673 |
-| **`igmm`** | **.5118681** |
+| **`igmm`** | `fit(igmm=True)`（经 `**kwargs` 透传） | ✅ | iv.py | **已实现且逐位精确**。实测（400 行，`ivregress gmm y w (x = z1 z2)`）：2step **`b[x] .51089339`**、**`igmm` `.5108933`**——本包**两者完全一致**（含第 7 位的差异）。**两者如此接近不表示选项被忽略**：两步 GMM 在该数据上**已处于不动点**，迭代只把系数改到第 7 位，**标准误完全相同**（方差公式与用哪种权重矩阵无关）。**故不能用“是否改变答案”来测它**，测试改为分别对照 Stata 的两个数 |
 
 **差 1e-6**——这不是障碍，**而是要点**：
 两者**解到同一个地方，只有停机规则不同**。

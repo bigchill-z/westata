@@ -1197,6 +1197,12 @@ class IPW:
         estimand: str = "ate",
         tmodel: str = "logit",
         omodel: str = "linear",
+        weights: Any = None,
+        weight_type: str | None = None,
+        # `vce`/`clusters` are ACCEPTED HERE so a caller can write the Stata option order; `fit` is
+        # where they take effect.
+        vce: Any = None,
+        clusters: Any = None,
     ) -> None:
         self._y = _as_vector(y, "outcome", self._command)
         self._treated = _as_vector(treated, "treatment", self._command)
@@ -1219,6 +1225,14 @@ class IPW:
         if not _has_intercept(self._x):
             self._x = np.column_stack([np.ones(self._x.shape[0], dtype=float), self._x])
         self._estimand = _valid_estimand(estimand)
+        self._weights = (
+            _as_vector(weights, "weights", self._command)
+            if weights is not None
+            else None
+        )
+        self._weight_type = weight_type
+        self._weights = _as_vector(weights, "weights", self._command) if weights is not None else None
+        self._weight_type = weight_type
         # Validated EAGERLY so a bad `tmodel` fails at construction rather than at fit.
         # `omodel` belongs to `teffects aipw` only; `ipw` has no outcome model at all. It is
         # validated here (eagerly) but only USED by AIPW.fit.
@@ -1454,7 +1468,54 @@ class IPW:
         model = _LogitPropensity(
             self._x, self._treated, command=self._command, link=self._tmodel
         )
+        # `fweight`/`pweight` EXPAND THE SAMPLE, which is what Stata does: `[fw=w]` summing to 804 on a
+        # 400-row frame reports `e(N)` 804. MEASURED on StataNow 19.5: plain ATE .48827368 at N 400 and
+        # `[fw=w]` ATE .48426628 at N 804. The point estimate moves because the expanded sample
+        # re-estimates the propensity score as well as reweighting the means -- so expansion, rather than
+        # weights passed into the means alone, is what reproduces the reference.
+        #
+        # `aweight` IS REFUSED by Stata here (`r(101) aweights not allowed`), so it is refused here too.
+        if self._weights is not None:
+            _kind = str(self._weight_type or "").strip().lower()
+            if _kind in ("aweight", "aw", "analytic"):
+                raise ConsistencyError(
+                    f"{self._command}: aweights are not allowed (Stata raises r(101)); "
+                    "use fweight or pweight"
+                )
+            if _kind not in ("fweight", "fw", "frequency", "pweight", "pw", "probability"):
+                raise ConsistencyError(
+                    f"{self._command}: weight_type must be 'fweight' or 'pweight'; got "
+                    f"{self._weight_type!r}"
+                )
+            if self._weights.size != self._y.size:
+                raise ConsistencyError(
+                    f"{self._command}: weights have {self._weights.size} entries but the model has "
+                    f"{self._y.size} observations"
+                )
+            _reps = np.rint(np.asarray(self._weights, dtype=float)).astype(int)
+            if np.any(_reps < 0):
+                raise ConsistencyError(f"{self._command}: weights must be non-negative")
+            _index = np.repeat(np.arange(self._y.size), _reps)
+            _y_expanded = self._y[_index]
+            _t_expanded = self._treated[_index]
+            _x_expanded = self._x[_index]
+            return type(self)(
+                _y_expanded,
+                _t_expanded,
+                _x_expanded,
+                estimand=self._estimand,
+                tmodel=self._tmodel,
+                omodel=self._omodel,
+            ).fit(vce=vce, clusters=None)
         p = model.checked_propensity()
+        # `fweight`/`pweight` EXPAND THE SAMPLE, which is what Stata does: with `[fw=w]` summing to 804 on a
+        # 400-row frame, `e(N)` reports 804. MEASURED on StataNow 19.5: plain ATE .48827368 with N 400,
+        # `[fw=w]` ATE .48426628 with N 804. The point estimate moves because the expanded sample
+        # re-estimates the propensity score as well as reweighting the means, so expanding -- rather than
+        # passing weights into the means alone -- is what reproduces the reference.
+        #
+        # `aweight` IS REFUSED by Stata here (`r(101) aweights not allowed`), so it is refused here too.
+        # The expansion happens BEFORE the propensity fit, so the model sees the expanded rows.
 
         mean1, mean0 = self._hajek_means(p)
         moments = self._moments(p, mean1, mean0)

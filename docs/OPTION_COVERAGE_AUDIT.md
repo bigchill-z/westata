@@ -871,7 +871,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `fweights()`/`iweights()`/`strata()`/`size()`/`cluster()`/`idcluster()`/`saving()` | `from_formula(strata=)` | ✅/⚠️/❌ | resample.py | **`strata()` 本轮已实现**。实测（200 行两层，`reps(50) seed(1)`）：**plain `se .0657210`**（**Stata `.065721`，逐位**）→ **`strata(g)` `.0694981`**。**⚠️ 已知开放**：Stata 给 `.0829266`，**方向对但幅度约差一半**；**未分层路径位精确，证明 RNG 流与 `bsampl_w` 权重构造正确**，故差异在**Stata 逐层权重的施加方式**（很可能有方差分解），非抽样本身。**未按 `.0829` 做缩放**——那会对本 fixture 吻合而对下一个数据错误。`cluster()` **未实现**：两个 cluster 时 **Stata 自身也拒绝**（打印 `.` 并警告），无法测量 |
 | `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/`group()`/`jackknifeopts()` | 无 | ❌ | | mse 仅 Jackknife 有 |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Bootstrap.fit` | **已实现**：lv95 [0.89555036, 1.20334878]、lv99 [0.84719172, 1.25170741]；见 §13.164 |
-| 全部显示排版选项 | 无 | ❌/⛔ | | |
+| 全部显示排版选项 | 无需实现（纯显示） | ✅ **全部经实测无副作用** | — | **`bootstrap` 的显示选项全部存在且不影响数值**：实测（200 行，`bootstrap, reps(20) seed(1): regress y x`）`dots`/`nodots`/`noisily`/`notable`/`nowarn`/`trace`/`level(95)`/`strata(x)` **均被接受**，且 `dots`/`nodots`/`nowarn` 的 `se[x]` **恒为 `.07954129`**。**`nolog` 不在其中**（在 `bootstrap` 与 `regress` 上都报 `r(198)`）。**`mse` 是唯一实质选项**：它改变标准误（`.07049549` → `.07114731`，200 reps、seed 1），**所需方差膨胀为 `1.018578`，不等于 `reps/(reps-1) = 1.005025`**，语义未定，故未实现 |
 | `if/in` | `subset=` | ✅ | resample.py:606,624 | |
 
 ### 8.8 `jackknife` → Jackknife

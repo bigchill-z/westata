@@ -578,7 +578,7 @@
 | `lags(#)` | `lags=1` | ✅ | panel_dynamic.py:235,269 | |
 | `vce(gmm/robust)` | `cov_type="gmm"/"robust"` | ✅ | panel_dynamic.py:105-118 | |
 | `twostep` | **`fit(twostep=True)`** | ⚠️ | panel_dynamic.py `PanelAbond.fit` | **系数已验证**（N=40/N=80 两个样本均逐位一致）；**标准误已知偏小**，修正比随 N 变化（1.2536→1.0834），**两个点不足以定形式**，未做 **Windmeijer (2005)** 修正；**限制已写入 docstring 并由测试锁住**；见 §13.259 / §13.260；**待决策【之三十八】** |
-| `noconstant` | 无 | ❌ | help:37 | |
+| `noconstant` | 无（**本包模型本就无常数项**） | ⚠️ | — | **实测（60×8）`xtabond y, lags(1)` 与 `..., noconstant`：`b[L.y]` 完全相同 `.51451699`**，**只 SE 变**（`.07408087` → `.07397762`，−0.14%）；`twostep` 下**两者完全一致**（`.47786337`/`.06430624`）。**本包 `PanelAbond` 并不估计常数项**（`param_names=['L1.y']`），即**已是 noconstant 形式**，故 `b` 侧无需改；**SE 的 0.14% 差异尚未对上**。**更重要的发现**：本包 plain 的 `b .4841`/se `.1262` 与 Stata `.5145`/`.0741` **差距远大于该选项**，**说明估计器本身在无外生变量设定下与 Stata 不同**，属独立问题 |
 | `inst()/maxldep()/maxlags()/pre()/endogenous()/artests()` | 无 | ❌ | help:38-55 | |
 | xtdpd 专属 `dgmmiv()/lgmmiv()/iv()/div()/liv()/hascons/fodeviation` | 无 | ⛔ | xtdpd.sthlp:39-55；panel_dynamic.py:519-522 | PanelDpd 仅别名 |
 | xtdpdsys 系统 GMM 水平方程矩 | `system=True` 仅标记 | ⚠️ | panel_dynamic.py:525-534 | 只估计差分部分 |

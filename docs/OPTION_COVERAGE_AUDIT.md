@@ -629,7 +629,7 @@
 | `noconstant`/其余（`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace`） | **`noconstant=`** | ✅/❌ | tseries.py `GARCH.__init__` | **`noconstant` 已实现**（映射到 `mean="Zero"`，4→3 个参数）；**注意三种参数顺序**（Stata `e(b)` 为 `(alpha,beta,omega)`，本包带常数为 `(mu,alpha,beta,omega)`）；见 §13.188 |
 | 其余 ARCH 变体（tarch/narch/abarch/pgarch/aparch…） | `tarch=` / `o=` | ✅/❌ | tseries.py | **`tarch(#)` 已实现**（即 `o=#`，缺拼写非缺估计器）。**本轮测 `abarch` 与 `narch`，均无可用目标值**：`narch` 单独用 **r(430) 不收敛**、与 `arch` 组合 **被 Stata 拒绝**；`abarch` 单独用 **报 “flat log likelihood”**，与 `arch` 一起用则 **`e(ll)` 与纯 `arch` 模型完全相同**（`−3320.0294`）而系数不同——**这是退化解而非等价关系**，参数在该数据上不可识别。**`aarch` 与 `arch` 互斥**、**`sarch` 不存在**（r(198)）。**结论：这些变体需专门设计的数据才能验证，不宜在无目标值下实现** |
 | `arch0(...)` | `presample="stata"/"arch"` | ⚠️ | tseries.py:4373,4384-87 | 仅两种 |
-| `arma0()`/`condobs()` | 无 | ❌ | | |
+| `arma0()`/`condobs()` | `fit(condobs=)` / `arma0(zero)` **无需实现** | ✅/⚠️ | tseries.py | **按 `error.md #472` 对比 `e(b)` 全部字段**。实测（300 点模拟 GARCH(1,1)）：**`condobs(20)` 是真实的**——`e(N)` **`300 → 280`**、`e(b)` 首两项 `-.02768785/.05092764 → -.03495937/.03387688`（**每项都变**）；**已实现**，且 `e(N)`、残差、条件波动率**一致裁剪**（只裁数据不改 `nobs` 会让结果构造器报 `resid has 300 entries but nobs is 280`）。**`arma0(zero)` 在该模型上是空操作**——`e(N)` 与 `e(b)` 与默认**完全相同**，因为均值方程本就没有 ARMA 项，**故无需实现**（同 `qreg wlsiter()`）。**另有一处既有的 plain 拟合差异**（presample 约定与 OPG 协方差，类文档已详述）与本选项无关 |
 | `vce(opg/robust/oim)` | `cov_type="opg"/"oim"/"robust"`，**`None` 默认 `opg`** | ✅ | tseries.py `_COV_TYPES` | **三种逐位吻合**；**`None` 修复**：此前 `GARCH(s).fit()` 会报错（`str(None)`→`"none"` 查表落空），现与 `"opg"` 位全等；见 §13.185 |
 | `level()`/`detail`/display 等 | **`fit(level=)`** / 其余⛔ | ✅/⛔ | tseries.py | **`level` 已实现**：区间宽度随水平单调变化；见 §13.200 |
 | `maximize_options` | `maxiter` | ⚠️ | tseries.py:4371 | |

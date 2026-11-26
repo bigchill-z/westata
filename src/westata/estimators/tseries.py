@@ -5127,6 +5127,7 @@ class GARCH:
         presample: str = "stata",
         max_presample_iter: int = 5,
         constraints: "Mapping[str, float] | None" = None,
+        condobs: int | None = None,
     ) -> StataResults:
         """Estimate the model (Stata ``arch``).
 
@@ -5184,6 +5185,22 @@ class GARCH:
         fit_cov_type = "classic" if covariance == "OPG" else covariance
 
         data = self._y.to_numpy(dtype=float)
+        # `condobs(#)` CONDITIONS ON # OBSERVATIONS, i.e. it DROPS THE FIRST # AND REPORTS e(N) NET OF THEM.
+        # MEASURED on StataNow 19.5 (300 simulated GARCH(1,1) observations): the default reports N 300 and
+        # arch L1 .05092764, while `condobs(20)` reports N 280 and .03387688 -- every coefficient moves,
+        # because the first 20 returns no longer inform the likelihood. The complementary `arma0(zero)`
+        # was measured on the same fixture and changed NOTHING (N 300, identical e(b)), which is correct:
+        # the mean equation already has no ARMA terms, so asking for zero of them is a no-op rather than a
+        # missing feature.
+        if condobs is not None:
+            _skip = int(condobs)
+            if _skip < 0:
+                raise ValueError(f"arch: condobs must be non-negative; got {condobs}")
+            if _skip >= data.size:
+                raise ValueError(
+                    f"arch: condobs={condobs} drops every observation ({data.size} present)"
+                )
+            data = data[_skip:]
         backcast: float | None = None
         result = None
         for _ in range(max(1, int(max_presample_iter)) if mode == "stata" else 1):
@@ -5275,7 +5292,12 @@ class GARCH:
         # exactly the kind of silent mismatch this fix exists to remove.
         if _permutation is not None:
             cov = np.asarray(cov, dtype=float)[np.ix_(_permutation, _permutation)]
-        nobs = int(result.nobs)
+        # `e(N)` MUST REFLECT THE DROPPED OBSERVATIONS. MEASURED: `arch y, arch(1) garch(1) condobs(20)`
+        # reports N 280 on a 300-observation series, because the first 20 returns are conditioned on and
+        # no longer contribute to the likelihood. `arch`'s own `result.nobs` counts them, so the count is
+        # taken from the data this fit actually used.
+        nobs = int(result.nobs) - (0 if condobs is None else int(condobs))
+        _skip = 0 if condobs is None else int(condobs)
 
         def _pick(prefix: str) -> tuple[float, ...]:
             # arch names the parameters ``alpha[1]``, ``beta[1]``, ``gamma[1]``.
@@ -5377,8 +5399,8 @@ class GARCH:
             params=params,
             param_names=names,
             cov=cov,
-            resid=np.asarray(result.resid, dtype=float),
-            fittedvalues=np.asarray(result.conditional_volatility, dtype=float),
+            resid=np.asarray(result.resid, dtype=float)[_skip:],
+            fittedvalues=np.asarray(result.conditional_volatility, dtype=float)[_skip:],
             nobs=nobs,
             df_resid=float(nobs),
             df_model=float(e["df_m"]),

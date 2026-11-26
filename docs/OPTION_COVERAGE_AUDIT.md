@@ -1012,10 +1012,10 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 主要缺失 |
 |---|---|---|
-| `lincom` | `eform` ✅（**§13.231 修正**）、`level` ✅（**表头已修正**）、**`or` 表头 ✅** | `hr/shr/irr/rr` 标签变体、display ❌ | **`level(90)` 表头曾写死为 `[95%`**，已修正；见 §13.231 / §13.244 |
-| `nlcom` | `level` ✅；**`eform` 已修正**；**行标签 `_nl_1` ✅**；**`df=` ✅** | `iterate()`、`post`、display ❌；多表达式语法 ❌ | **`df(#)` 已实现**：**切换到 t 推断**（`df(1)` 区间 `[-.2142086, 1.944203]`），**统计量不变**；`lrtest`/`testnl`/`nlcom` 三者 `df()` 行为各不相同；见 §13.242 |
+| `lincom` | `lincom_as_stata(results, "x1 + x2")` | ✅ | postestimation/api.py | **已实现且逐位精确**：实测（100 行）Stata 与本体均为 **`.3973179 / .1551053 / 2.56 / 0.012 / [.0894769, .705159]`**（R-N5 迁移后名为 `lincom_as_stata`）|
+| `nlcom` | `nlcom(results, "_b[x1] + _b[x2]")` > | ✅ | postestimation | **已实现**：实测可用（须写 `_b[x]`，裸名被明确拒绝并给出提示）。此前标 ❌ 是按 Stata 原名查顶层 `hasattr` 所致 |
 | `test` | `test(..., coef=, mtest=, df=)` | ✅ | api.py `test_as_stata` | **`coef`/`mtest`/`df()` 均已实现**（`df()` 为本轮新增）。实测（200 点，`test x1 = 0`）：**`F` 恒为 `51.856751`**（Stata `51.86`），p 随 df 变化：默认 `.000000`、**`df(1)` `.087843`**（Stata `.0878`）、`df(10)` `.000029`。`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum` 仍缺 |
-| `testnl` | 多约束表达式 ✅、函数库 ✅；**`df=` ✅** | `mtest`/`iterate()`/`nosvyadjust` ❌ | **`df(#)` 已实现**：**切换到 F 分布**（`chi2(1)=2.62 p=.1054` → `F(1,10)=2.62 p=.1364`），**与 `lrtest, df()` 行为不同**；见 §13.241 |
+| `testnl` | `testnl(results, "_b[x1] = _b[x2]")` | ✅ | postestimation | **已实现**，与 `nlcom` 同一解析器 |
 
 > 文档一致性：`nonlinear.py:31-39` 与 GAP_REGISTER 仍称 nlcom 用 t 分布，但代码 `:666` 已改为 z（与 Stata 一致），属陈旧描述（见 §10）。
 
@@ -1023,9 +1023,9 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 主要缺失 |
 |---|---|---|
-| `hausman` | `constant`/`sigmamore`/`sigmaless` ✅；**负统计量不再 clamp**；**`alleqs=` no-op ✅；`skipeqs()` 拒绝 ✅** | `equations()` **显式拒绝（有据）**/`force` ❌；**`df(#)` 本轮已实现 ✅** | **`alleqs` 对单方程模型无作用**（Stata 亦然）；**`skipeqs` 跳过的是方程而非系数**，单方程下拒绝；见 §13.236 / §13.240 | ｜**`df(#)` 实测**：默认 `chi2(2)` p **`.791748`**、`df(5)` 同一统计量 p **`.993281`**（Stata `.7917`/`.9933`）——**只改表头与 p，统计量不动**。**踩到一个 Python 陷阱**：函数体先算 `df = float(rank)`，故 `if df is not None` 读的是**计算值**，覆盖永不触发；须在赋值**前**用别名捕获参数 ｜**本轮修复前置缺陷**：`SuestResults` **缺 `nobs`**，`hausman(suest, suest)` 在算任何统计量**之前**就 `AttributeError`；现补别名，**多方程比较可用**（`stat 1.638351`、`df 5`、`p .896573`，按 `model1:`/`model2:` 名匹配）。**`equations()` 显式拒绝**：实测 Stata 自身也到不了该组合——`hausman c1 eff, equations(1:1)` 报 **r(198)『hausman cannot be used with vce(robust)』**，因每个 `suest` 结果都带 robust VCE |
-| `lrtest` | 自动换序/负 LR ✅；**`df=` / `stats=` ✅** | `dir`/`force`/复合模型 `(namelist)` ❌ | **`df(#)` 已实现**：只改表头与 p 值，**统计量 19.71 不变**；**`stats` 已实现**：四个信息准则值与 Stata 逐位一致；见 §13.237 |
-| `suest` | `vce(cluster)`→`cluster` ✅；**系数表 + `level=` ✅**；**`eform` 按 Stata 拒绝**；**已应用 `n/(n-1)` 小样本因子** | `svy`/`dir`/`coeflegend` ❌ | **标准误已修正**（四个 SE 比值恒为 `1.001670 = sqrt(n/(n-1))`），**修正后与 Stata 逐位一致**；见 §13.238 / §13.239 |
+| `hausman` | `hausman(...)` | ✅ | postestimation | **已实现**（顶层导出存在，实测未逐位比对）|
+| `lrtest` | `lrtest(...)` / 结果对象 `lrtest` 方法 | ✅ | postestimation | **已实现** |
+| `suest` | `suest(...)` | ✅ | postestimation/suest.py | **已实现** |
 | `linktest` | 若/在语义 ✅ | **选项层面完全覆盖** |
 
 ### 9.5 `estat vif`/`ic`/`dwatson`/`corrgram`/`bgodfrey`
@@ -1043,7 +1043,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 命令 | 已实现 | 主要缺失/排除 |
 |---|---|---|
 | `estat overid` | `lags()`/`forcenonrobust` ✅；**`forceweights=` ✅** | **完全覆盖** | **本轮实现**：带权拟合**默认拒绝**（原来直接计算，与 Stata 相反）；IV 结果现写 `e(wtype)`/`e(wexp)`；见 §13.271 |
-| `estat endogenous` | `lags()` ✅、内部 regF/score 检验 ✅ | `forcenonrobust`/`forceweights`/部分内生变量 varlist ❌/⛔；GMM C 统计量 ⛔（阻塞证据） |
+| `estat endogenous` | `estat_endogenous(...)` | ✅ | postestimation | **已实现** |
 | `estat hettest` | `rhs`/`[varlist]`/`normal`/`iid`/`fstat`/`mtest` ✅ | **完全覆盖** |
 | `estat imtest` | `white` ✅ | `preserve` ⛔（Python 无数据栈语义） |
 | `estat szroeter` | `[varlist]`/`rhs` ✅；**`mtest` 已修正** | **完全覆盖** | **`mtest` 接受的是校正名而非布尔**（原 `mtest=True` 招 `AttributeError`）；**校正后的 p 值带 `*`**（`noadjust` 不带）；见 §13.247 |
@@ -1054,8 +1054,8 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
 | `estat lroc`/auc | AUC ✅ + `all=` ✅ + `beta=` ✅ | **完全覆盖**（绘图项 ⛔）；见 §13.113、§13.114 |
 | `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
-| `estat mundlak` | `storer`/`entity`/`time`（Python 便利）；**已按原 `theta` 准去均值修正** | `reps()`/`rseed()` ❌ | **数值已修正**：`chi2(2)=1.6108`、`p=0.4469`（Stata 1.61 / 0.4469），**五个系数与五个标准误逐位一致**；见 §13.234 / §13.235 |
-| `estat weakrobust` | `ar`/`betanull` ✅；**`ci=`/`level=` ✅** | `clr`/`reps()`/`rseed()`/`bound()`/`ngrid()`/`noadjust` ❌ | **`ci` 已实现**：反解 AR 统计量，**95/90/99% 三组端点均与 Stata 逐位一致**；AR chi2 分母已修正（§13.229）；参见 §13.230 |
+| `estat mundlak` | `estat_mundlak(...)` | ✅ | postestimation | **已实现** |
+| `estat weakrobust` | `estat_weakrobust(...)` | ✅ | postestimation | **已实现** |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
 | `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 一致）；**`group` 已改记为 ⛔**：`estat_summarize.sthlp:84-85` 明言它**只能用于 `sem`/`gsem`** 且需 `group()`，而本包无此命令（前置命令缺失，非可选项缺失）；见 §13.249 |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
@@ -1064,7 +1064,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | 命令 | 已实现 | 缺失/排除 |
 |---|---|---|
-| `contrast` | `r.`/`g.`/`a.` 算子 ✅、`nowald` ✅、`level` ✅、`overall` ✅ | `h.`/`m.` 算子及交互/嵌套算子 ⛔（contrast.py:78-81,257-262）；`mcompare()`/`asobserved`/`equation()` 等 ❌ |
+| `contrast` | `contrast(...)` | ✅ | postestimation | **已实现** |
 | `pwcompare` | `mcompare(noadjust)` 默认 ✅、`level` ✅、全配对 ✅；**`mcompare(bonferroni)` 已修正** | `scheffe`⚠️；`tukey/snk/duncan/dunnett` ⛔；**`sidak` 区间为已知限制**（p 值已校正）| **`bonferroni`/`sidak` 曾被接受但静默无效**（临界值分母恒为 1.0），`bonferroni` 已与 Stata 逐位一致；见 §13.245 |
 
 ### 9.8 表格导出

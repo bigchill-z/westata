@@ -176,6 +176,8 @@ class DFGLSResults:
     #: The series name Stata prints in the "Variable:" line. Empty for a bare array, in which case
     #: that line is omitted rather than inventing a name.
     variable: str = ""
+    #: True when the fixed ERS critical-value table was used (``dfgls, ers``).
+    ers: bool = False
 
     @property
     def best_lag(self) -> int:
@@ -395,6 +397,7 @@ def df_gls(
     maxlag: int | None = None,
     trend: bool = True,
     name: str = "",
+    ers: bool = False,
     **legacy: Any,
 ) -> DFGLSResults:
     """DF-GLS unit-root test, as ``dfgls varname [, maxlag(#) notrend]``.
@@ -463,6 +466,13 @@ def df_gls(
         # Stata's armse is sqrt(rss/nobs) -- no degrees-of-freedom correction (``dfgls.ado:217``).
         rmse = float(np.sqrt(rss / used))
         five, ten = _crit_t(used, lags) if trend else _crit_m(used, lags)
+        # `ers` SWAPS IN STATS'S FIXED ERS TABLE, WHICH DOES NOT VARY WITH THE LAG ORDER. MEASURED on
+        # StataNow 19.5 (200 random-walk observations): without the option the 5% bar moves with the
+        # lag (-2.799 at lag 14, -2.812 at lag 13), while with `ers` it is -2.930 at BOTH -- and the
+        # 10% bar likewise -2.640 at both. The test statistic itself is UNCHANGED (-2.587), so this is
+        # the same shape as `dfuller, drift`: the option selects a critical-value table, not a test.
+        if ers:
+            five, ten = -2.9300, -2.6400
         # ``dfgls.ado:224-238``. sldty2 is the sum of squared lagged detrended levels over the
         # SAME shared sample, and tau = b^2 * sldty2 / rmse^2.
         level = detrended[shared_start - 1 : detrended.size - 1]
@@ -485,4 +495,4 @@ def df_gls(
                 lag_pvalue=pvalue,
             )
         )
-    return DFGLSResults(cells=tuple(cells), trend=bool(trend), variable=str(name))
+    return DFGLSResults(cells=tuple(cells), trend=bool(trend), variable=str(name), ers=bool(ers))

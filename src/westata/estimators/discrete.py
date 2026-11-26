@@ -1479,11 +1479,21 @@ class _DiscreteBase:
         # both ways) but se_lnalpha 1.794458 against 17.14144 here, a ratio of 1/alpha = exp(2.2567)
         # = 9.55. The replicates themselves were CORRECT (their own jackknife SE is 1.7946).
         if getattr(self, "_backend_cov_skipped", False):
+            # THE BACKEND'S DISPERSION PARAMETER IS NOT ALWAYS ON THE SAME SCALE. `NegativeBinomial`
+            # (statsmodels) estimates ALPHA, so the reported parameter is ln(alpha); the zero-inflated
+            # models in counts.py carry `lnalpha` DIRECTLY. MEASURED: nbreg backend -2.2567 needs
+            # log() to become -2.2567's reported value ... no: it ESTIMATES alpha .1047 and reports
+            # ln(.1047) = -2.2567, while zinb's backend already stores -1.17697719.
+            #
+            # So the transform is applied only when the value could be an alpha, i.e. when it is
+            # POSITIVE and the class is the statsmodels-backed one. A blanket log() clamped zinb's
+            # legitimately negative lnalpha to 1e-300 and produced -690.78.
             params = np.asarray(backend_params, dtype=float).copy()
-            if "/lnalpha" in names:
-                params[names.index("/lnalpha")] = float(
-                    np.log(max(float(backend_params[names.index("/lnalpha")]), 1e-300))
-                )
+            if "/lnalpha" in names and getattr(self, "_dispersion_is_alpha", False):
+                _position = names.index("/lnalpha")
+                _value = float(backend_params[_position])
+                if _value > 0.0:
+                    params[_position] = float(np.log(_value))
         else:
             params, cov = self._rescale_extra_params(backend_params, cov, names)
 
@@ -3049,6 +3059,10 @@ class NegativeBinomial(_DiscreteBase):
     ``NegativeBinomial.fit`` default for this reason.
     """
 
+    #: statsmodels estimates ALPHA, so the reported dispersion is its log; the resampling path has to
+    #: convert it, while the zero-inflated models (which carry lnalpha directly) must not be touched.
+    _dispersion_is_alpha = True
+
 
     def _information(self, model: Any, params: np.ndarray) -> np.ndarray:
         """Analytic observed information for NB2, falling back to the numeric one.
@@ -3140,7 +3154,7 @@ class NegativeBinomial(_DiscreteBase):
         # Stata reports nbreg's dispersion as /lnalpha.
         if count == 1:
             return ["/lnalpha"]
-        return super()._extra_param_names(count)
+
 
     def _rescale_extra_params(
         self,

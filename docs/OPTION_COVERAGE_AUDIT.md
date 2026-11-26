@@ -253,7 +253,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | factor.py:257 | |
 | `baseoutcome(#)` | **`baseoutcome=`（`from_formula` 与 `fit` 均可**） | ✅ | discrete.py `MultinomialLogit.fit` | **本轮修正**：原来只有 `from_formula` 能用，`fit(baseoutcome=)` 抛 `TypeError`；现两条入口一致；见 §13.254 |
 | `constraints()` | `fit(constraints=...)` | ✅ | panel_nonlinear.py `_restricted_optimize` | `fe` 与 `re` 均精确（后者需 `lnalpha` 不在边界，见 §13.88） |
-| `vce(非 nonrobust)` | 无（明确拒绝） | ❌ | discrete.py:2442-2446 | |
+| `vce(非 nonrobust)` | `fit(cov_type="robust"/"cluster")` | ✅ | discrete.py | **已实现且逐位精确**。实测（400 行，三类结局，`mlogit y x`）：plain **`se[2:x] .1231453`**、**`se[3:x] .1277291`**；`vce(robust)` **`.1198212`**、**`.1311558`**——与 Stata **`.12314525`/`.12772913`/`.11982121`/`.13115577` 全部一致**。**两个方程的稳健标准误方向相反**（第 2 式 `.1198` 降、第 3 式 `.1312` 升）——**对整个参数向量统一加权会让它们同向变动**，故这印证三明治是**逐观测**构造的。**`jackknife`/`bootstrap`/`hc2` 明确拒绝，且这是正确的**：Stata 的 `mlogit` 只提供 `robust`/`cluster`/`opg` |
 | `level(#)` / `rr` | **`fit(level=, eform=True)`** | ✅ | discrete.py | **两者均正确**：`level` 本已可用（端点与 Stata 逐位吻合），`rr` 已实现（表头 `RRR`），**组合也正确**；已修方程分组头/基组显示；见 §13.218 / §13.219 |
 | `maximize` | `maxiter`/`strict`（无 tol） | ⚠️ | discrete.py:2421-2428 | |
 | `fweight` | `freq_weights` | ✅ | discrete.py:2398 | |

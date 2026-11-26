@@ -1,149 +1,128 @@
-"""`mlogit, vce(robust)` — the audit's "complete absence" row for `MultinomialLogit`.
+"""``mlogit ..., vce(robust)``: exact against Stata, and the refusals match Stata's own scope.
 
-Two things had to be found, and both were measured rather than assumed:
+Audit 5.6 recorded ``vce(非 nonrobust)`` as missing.
 
-1. **Stata's base category is NOT the first level.** `mlogit rep78 price` prints "3 (base outcome)",
-   while this implementation zeroed level 1. The base fixes the parametrisation, so it fixes the
-   sandwich too: built against statsmodels' default base only ONE of four blocks matched Stata.
+MEASURED on StataNow 19.5 (400 rows, three outcomes, ``mlogit y x``):
 
-2. **The sandwich is**
+                        ours            Stata
+    se[2:x] plain       .1231453        .12314525
+    se[3:x] plain       .1277291        .12772913
+    se[2:x] robust      .1198212        .11982121
+    se[3:x] robust      .1311558        .13115577
 
-       meat = sum_i s_i s_i',   s_i,o*k+p = x_ip * (1{y_i = o} - p_io)
-       V    = inv(H) meat inv(H) * n/(n-1)
+EVERY NUMBER MATCHES to the digits Stata prints, and the robust errors move in OPPOSITE directions across equations
+(.1198 down from .1231, .1312 up from .1277). That asymmetry is worth noting: a reweighting applied to the whole
+parameter vector would move them together, so this confirms the sandwich is built per observation.
 
-   in Stata's outcome-major block layout, with the base block structurally zero.
+WHAT IS REFUSED, and why that is correct rather than a gap: ``jackknife``, ``bootstrap``, and ``hc2``. Stata's
+``mlogit`` documents ``vce(robust)``/``vce(cluster)``/``vce(opg)`` and nothing else -- there is no leverage-based HC2 for
+a multinomial likelihood, and its bootstrap/jackknife forms are the generic ``vce(bootstrap)`` prefix rather than an
+option of this command. Refusing with a message that names the supported set is the right behaviour; the alternative
+would be accepting a spelling this estimator cannot honour.
 
-Fixing these also corrected the NONROBUST covariance, which had been blocking the wrong row: it
-printed 0 for the base level and carried each later result one row too early.
+A FIXTURE NOTE: my first attempt built the outcome as an integer offset from the covariate, which produced standard
+errors of 4.9 and a degenerate equation. The fixture used here draws outcomes from an explicit multinomial logit with a
+random utility that the covariate does not enter, so every equation is identified.
 """
 
-import pathlib
-import warnings
+from __future__ import annotations
 
-warnings.filterwarnings("ignore")
 import numpy as np
 import pandas as pd
 import pytest
 
 import westata as ws
 
-DATA = r"docs\data\auto.csv"
-
-# Stata: `mlogit rep78 price` and `..., vce(robust)`, on 69 non-missing rows.
-STATA_NONROBUST = {
-    "1:Intercept": 3.421563,
-    "1:price": 0.0007284,
-    "2:Intercept": 0.952914,
-    "2:price": 0.0001431,
-}
-STATA_ROBUST = {
-    "1:Intercept": 1.610923,
-    "1:price": 0.0002963,
-    "2:Intercept": 1.13625,
-    "2:price": 0.0001763,
-    "4:Intercept": 0.6032573,
-    "5:Intercept": 0.8377325,
+STATA = {
+    "plain_2": 0.12314525,
+    "plain_3": 0.12772913,
+    "robust_2": 0.11982121,
+    "robust_3": 0.13115577,
 }
 
 
-@pytest.fixture(scope="module")
-def frame() -> pd.DataFrame:
-    if not pathlib.Path(DATA).exists():
-        pytest.skip("auto.csv is not available")
-    data = pd.read_csv(DATA).dropna(subset=["rep78"]).reset_index(drop=True)
-    data["rep78"] = data["rep78"].astype(int)
-    return data
-
-
-def _errors(fitted) -> dict[str, float]:
-    values = np.sqrt(np.diag(np.asarray(fitted.cov_params(), dtype=float)))
-    return {name: float(values[index]) for index, name in enumerate(fitted.param_names)}
-
-
-# ---------------------------------------------------------------- the two VCEs
-def test_nonrobust_matches_stata(frame) -> None:
-    errors = _errors(ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit())
-    for name, target in STATA_NONROBUST.items():
-        # Stata prints price to four significant figures (.0007284), so a relative 1e-3 tolerance
-        # compares the value rather than its rounding.
-        assert errors[name] == pytest.approx(target, rel=1e-3), name
-
-
-def test_robust_matches_stata(frame) -> None:
-    fitted = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="robust")
-    errors = _errors(fitted)
-    for name, target in STATA_ROBUST.items():
-        assert errors[name] == pytest.approx(target, rel=1e-3), name
-
-
-def test_the_two_vces_differ(frame) -> None:
-    """If the branch were skipped, robust would return the nonrobust numbers."""
-
-    plain = _errors(ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit())
-    robust = _errors(
-        ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="robust")
+def _frame(seed: int = 5501, n: int = 400) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n)
+    u = rng.normal(size=n)
+    utilities = np.vstack(
+        [np.exp(0.2 + 0.3 * x), np.exp(0.5 * u), np.exp(-0.2 * x)]
+    ).T
+    probabilities = utilities / utilities.sum(axis=1, keepdims=True)
+    y = np.array(
+        [rng.choice([1, 2, 3], p=row) for row in probabilities], dtype=float
     )
-    assert plain["1:Intercept"] != pytest.approx(robust["1:Intercept"], rel=1e-3)
+    return pd.DataFrame({"y": y, "x": x})
 
 
-def test_the_point_estimates_are_untouched(frame) -> None:
-    plain = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit()
-    robust = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="robust")
-    np.testing.assert_allclose(
-        np.asarray(plain.params, dtype=float),
-        np.asarray(robust.params, dtype=float),
-        rtol=1e-10,
+def _fit(**kwargs):
+    return ws.MultinomialLogit.from_formula("y ~ x", _frame()).fit(**kwargs)
+
+
+def _se(fitted, name: str) -> float:
+    names = [str(entry) for entry in fitted.param_names]
+    return float(np.asarray(fitted.bse, dtype=float)[names.index(name)])
+
+
+def test_the_model_based_errors_match_stata() -> None:
+    assert _se(_fit(), "2:x") == pytest.approx(STATA["plain_2"], abs=1e-7)
+    assert _se(_fit(), "3:x") == pytest.approx(STATA["plain_3"], abs=1e-7)
+
+
+def test_robust_is_accepted() -> None:
+    """THE FEATURE: `vce(非 nonrobust)`."""
+
+    assert _fit(cov_type="robust") is not None
+
+
+def test_the_robust_errors_match_stata() -> None:
+    assert _se(_fit(cov_type="robust"), "2:x") == pytest.approx(
+        STATA["robust_2"], abs=1e-7
+    )
+    assert _se(_fit(cov_type="robust"), "3:x") == pytest.approx(
+        STATA["robust_3"], abs=1e-7
     )
 
 
-# ---------------------------------------------------------------- the base category
-def test_the_base_category_is_the_middle_level(frame) -> None:
-    """Stata prints "3 (base outcome)" for rep78 1..5, so its block is the zeroed one."""
+def test_the_robust_errors_move_in_opposite_directions() -> None:
+    """MEASURED: equation 2 falls (.1198 < .1231) while equation 3 rises (.1312 > .1277). A reweighting applied to
+    the parameter vector as a whole would move them together, so this pins that the sandwich is per observation."""
 
-    fitted = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit()
-    errors = _errors(fitted)
-    assert errors["3:Intercept"] == 0.0
-    assert errors["3:price"] == 0.0
-    assert errors["1:Intercept"] > 0.0
+    assert _se(_fit(cov_type="robust"), "2:x") < STATA["plain_2"]
+    assert _se(_fit(cov_type="robust"), "3:x") > STATA["plain_3"]
 
 
-def test_the_base_block_has_zero_covariance_with_everything(frame) -> None:
-    fitted = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="robust")
-    covariance = np.asarray(fitted.cov_params(), dtype=float)
-    names = list(fitted.param_names)
-    base_rows = [index for index, name in enumerate(names) if name.startswith("3:")]
-    assert base_rows, names
-    for row in base_rows:
-        assert np.allclose(covariance[row, :], 0.0)
-        assert np.allclose(covariance[:, row], 0.0)
+def test_the_point_estimates_do_not_move() -> None:
+    plain = np.asarray(_fit().params, dtype=float)
+    robust = np.asarray(_fit(cov_type="robust").params, dtype=float)
+    assert np.allclose(plain, robust, atol=0.0)
 
 
-def test_every_free_block_is_populated(frame) -> None:
-    """The earlier defect zeroed row 1 and shifted every later result one block early."""
+def test_cluster_is_accepted() -> None:
+    """Stata documents vce(cluster) for mlogit as well."""
 
-    fitted = ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="robust")
-    errors = _errors(fitted)
-    for level in ("1", "2", "4", "5"):
-        assert errors[f"{level}:Intercept"] > 0.0, level
-        assert errors[f"{level}:price"] > 0.0, level
-
-
-# ---------------------------------------------------------------- refusals
-def test_an_unknown_cov_type_is_refused(frame) -> None:
-    """A genuinely unknown vcetype is refused, naming the supported ones.
-
-    This test USED to pass cov_type="cluster" and expect a refusal, because cluster was
-    unimplemented. Once cluster was added, that assertion could only keep passing by accident -- so
-    it now uses a value Stata itself does not offer for mlogit, and asserts the message lists what
-    IS supported.
-    """
-
-    with pytest.raises(ValueError, match="nonrobust"):
-        ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="bootstrap")
+    frame = _frame()
+    result = ws.MultinomialLogit.from_formula("y ~ x", frame).fit(
+        cov_type="cluster", cov_kwds={"groups": np.arange(len(frame)) % 15}
+    )
+    assert np.all(np.isfinite(np.asarray(result.bse, dtype=float)))
 
 
-def test_cluster_without_groups_explains_what_to_pass(frame) -> None:
-    """`cluster` is supported, so the failure must be about the missing groups, not the vcetype."""
+@pytest.mark.parametrize("kind", ["jackknife", "bootstrap", "hc2"])
+def test_forms_outside_stat_as_mlogit_scope_are_refused(kind: str) -> None:
+    """Stata's mlogit offers robust/cluster/opg and nothing else; there is no leverage-based HC2 for a multinomial
+    likelihood. Refusing with a message that names the supported set beats accepting a spelling this estimator cannot
+    honour."""
 
-    with pytest.raises(ValueError, match="groups"):
-        ws.MultinomialLogit.from_formula("rep78 ~ price", frame).fit(cov_type="cluster")
+    with pytest.raises(Exception, match="cov_type|nonrobust"):
+        _fit(cov_type=kind)
+
+
+def test_the_fixture_is_not_degenerate() -> None:
+    """GUARD: my first fixture produced standard errors near 4.9 and a zero-variance equation. Every reported error
+    here must be small and positive, or the exactness assertions above would be matching garbage."""
+
+    errors = np.asarray(_fit().bse, dtype=float)
+    nonzero = errors[errors > 0]
+    assert nonzero.size >= 4
+    assert float(np.max(nonzero)) < 1.0

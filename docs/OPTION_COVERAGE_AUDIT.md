@@ -310,6 +310,7 @@
 | `ll/ul`（可 varname） | `lower=`/`upper=` 接受**标量或列名或数组** | ✅ | limited.py `_resolve_limit_argument` / `_limit_vector` | **已实现**。实测（400 点逐观测下界）：标量 `x 1.3120837`、`ll −248.85799`、**`N 337`**；**`ll(lo)` `x 5.2383145`、`ll −207.60081`（逐位）、`N 400`**。**两处不同而非一处**：估计量完全不同（**是另一个模型**），且 **`e(N)` 变回全样本**（逐观测下界下没有观测被全局丢弃）。**静默错位是真正风险并已显式拒绝**：长度不符的逐行向量会把观测与**别的行**的截断点配对，下游无法察觉 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"` | ✅ | limited.py `_MLLimitedBase.fit` | **`oim` 别名已补**（se 0.0730745/0.09612941）；**`vce(ols)` 仍拒绝**；见 §13.184 |
+| `vce(bootstrap/jackknife)` | 无（**明确拒绝**） | ❌ **真缺口** | limited.py `_MLLimitedBase.fit` | **Stata 支持**：实测（200 点，`truncreg y x, ll(0.5)`）oim se **`.1354388`**、**`vce(jackknife)` se `.139153`**，同一系数 `.5193011`。本包报 `cov_type must be 'nonrobust', 'robust', 'cluster' or 'opg'`。**无同类缩放风险**：`truncreg._rescale_extra_params` 只在拟合路径调用（`/sigma` 转换），不经过重抽样路径 |
 | `lrmodel` | `fit(lrmodel=True)` | ✅ | limited.py `TruncatedRegress._model_test` | **已实现**：实测（400 点）默认 `ll −261.69402`、`chi2 **32.118606**`（Wald，Stata `.118619`）；`lrmodel` **同一 `ll`**、`chi2 **41.737886**`（**与 Stata 逐位一致**），`e(chi2type)` 由 `Wald` 变 `LR`。**统计量由恒等式导出**：`2(−261.69402−(−282.56296)) = 41.73788`，复用既有 `_null_loglike` |
 | `offset()/constraints()` | 无 | ❌ | | |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |

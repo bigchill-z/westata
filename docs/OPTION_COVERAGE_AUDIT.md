@@ -715,7 +715,7 @@
 | `max` | `show_max=True` | ✅ | vecrank.py:539,547 | |
 | `trend(rconstant/trend/rtrend/none)` | `johansen(det_order=-1/0/1)` | ✅/✅/⚠️/⚠️ | tseries.py `_johansen_statistics` | **`none`/`constant`/`trend` 逐位精确**（实测 `.constant` **121.0005/4.6156**、`trend` **124.2376/4.1654**，Stata 同值）。**`rconstant`/`rtrend` 仍未实现**：目标 **121.2766/4.8911** 与 **124.9682/4.8869**，**四种确定性列放置方式全部穷举无一命中**（最优 `120.9959`，**近而错**）。**原“有意排除”的说法过度**——`constant`/`trend` 早已有；且这两个**不是设计矩阵变体**，需 Johansen **H(r) 受限估计**（约束协整向量本身）；`restricted=` 保留为形状正确的钩子，默认 `False` |
 | `notrace`/`ic`/`level99`/`levela` | 无 | ❌ | | 临界值数据有但无开关 |
-| `indicators()`/`noreduce` | 无 | ❌ | | |
+| `indicators()`/`noreduce` | `noreduce` 无需实现；`indicators()` 不存在 | ✅ | — | **`noreduce` 不改变任何所报数值**：实测两组数据（200 点双方程、120 点三方程），`vecrank` 加 `noreduce` 后 **`Params`/`LL`/`Eigenvalue`/`Trace`/临界值五列全部相同**，整表逐字一致——它只是求解器的中间步骤选项，不进入结果。**`indicators()` 不是 `vecrank` 的选项**（`r(198) option indicators not allowed`），`vec ... indicators` 同样 `r(198)`。**两个都无可实现内容** |
 
 ### 7.12 `var_granger`/`var_lmar`/`vec_lmar`/`var_wle`
 

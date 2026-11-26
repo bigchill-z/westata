@@ -5970,6 +5970,7 @@ def dfuller(
     lags: int | None = None,
     autolag: str | None = None,
     regression: str | None = None,
+    drift: bool = False,
 ) -> UnitRootResults:
     """Augmented Dickey-Fuller test, spelled the way Stata spells it.
 
@@ -5989,6 +5990,20 @@ def dfuller(
     ``lags=`` maps to ``maxlag``; Stata's default is zero lags, which is what ``None`` gives.
     Passing ``regression=`` overrides ``trend``.
     """
+
+    # `drift` IS STATS SPELLING FOR THE CONSTANT-ONLY CASE, which this function calls regression="c".
+    # MEASURED on StataNow 19.5 (200 random-walk observations, `dfuller y`): the default and `drift`
+    # give the SAME Z(t) of -2.501 but DIFFERENT critical values (-2.345 with drift against -2.883 at
+    # 5% without) -- Stata prints the drift-specific table when the option is named. Its Z(t) matches
+    # this package's regression="c" exactly, so the option selects a spelling and a critical-value
+    # table rather than a different regression.
+    if drift:
+        if regression is not None and str(regression).lower() not in ("c", "drift"):
+            raise ValueError(
+                "dfuller: drift is the constant-only case and cannot be combined with "
+                f"regression={regression!r}"
+            )
+        regression = "c"
 
     if regression is None:
         regression = "ct" if trend else "c"

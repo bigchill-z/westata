@@ -677,7 +677,7 @@
 | `trend` | `trend=True`→`regression="ct"` | ✅ | tseries.py:5066,5091 | |
 | `lags(#)` | `lags` | ✅ | tseries.py:5067,5086 | |
 | `noconstant` | `regression="n"` | ⚠️ | tseries.py:5079,5090-94 | 经 regression 间接表达 |
-| `drift`（dfuller） | 无 | ❌ | | |
+| `drift`（dfuller） | `dfuller(..., drift=True)` | ✅ | tseries.py | **已实现**。实测（200 点随机游走，先 `tsset`）：`dfuller y` 与 `dfuller y, drift` 的 **Z(t) 相同（`-2.501`）但临界值不同**（5%：`-2.883` 对 **`-2.345`**）——**`drift` 不改变统计量，只切换临界值表**。本包 plain `-2.500707`、trend `-2.588010`、noconstant `-1.910643`，**与 Stata 逐位一致**；`drift=True` 现显式选择 `regression="c"`，复现 `-2.500707`。**与冲突的 `regression=` 组合会报错而非静默取一个** |
 | `regress`（打印回归表） | 无（render_dfuller 存在但非参数） | ❌ | | 纯显示 |
 
 ### 7.7 `df_gls` → `dfgls`

@@ -808,7 +808,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `caliper(#)` | `caliper=` | ✅ | nnmatch.py:92,203-206 | |
 | `dtolerance(#)` | `tie_tolerance=` | ⚠️ | nnmatch.py:93 | 语义接近但非原义 |
 | `metric(mahalanobis/ivariance/euclidean)` | `metric=` | ✅ | treatreg_effects.py `_distances` | 三种逐位吻合（差 1e-11）；`metric(matrix)` 明确拒绝；见 §13.135 |
-| fweight | 无 | ❌ | | |
+| fweight | `TreatmentEffectsNnmatch(..., weights=, weight_type="fweight")` | ✅/❌ | nnmatch.py | **已实现且逐位精确**。实测（300 行，双协变量，权重和 606）：plain **ATET `.63771164` / N 300**；**`[fw=w]` `.62412572` / N 606**——本包两者完全一致。**点估计会变**：对匹配估计量而言原因是**展开后的行改变了哪些控制组可作邻居**，把权重穿进距离计算不会动邻居集合，会得到与 Stata 不同的数。**`pweight`/`aweight` 明确拒绝**（Stata 报 `r(101)`）——**注意与 `teffects ipw` 的不对称**：`ipw` 接受 `pweight`，`nnmatch` 不接受，这是参照本身的行为 |
 
 ### 8.3 `teffects psmatch` → TreatmentEffectsPsmatch
 
@@ -821,7 +821,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
 | `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
-| fweight | 无 | ❌ | | |
+| fweight | `TreatmentEffectsNnmatch(..., weights=, weight_type="fweight")` | ✅/❌ | nnmatch.py | **已实现且逐位精确**。实测（300 行，双协变量，权重和 606）：plain **ATET `.63771164` / N 300**；**`[fw=w]` `.62412572` / N 606**——本包两者完全一致。**点估计会变**：对匹配估计量而言原因是**展开后的行改变了哪些控制组可作邻居**，把权重穿进距离计算不会动邻居集合，会得到与 Stata 不同的数。**`pweight`/`aweight` 明确拒绝**（Stata 报 `r(101)`）——**注意与 `teffects ipw` 的不对称**：`ipw` 接受 `pweight`，`nnmatch` 不接受，这是参照本身的行为 |
 
 ### 8.4 `teffects ra` → TreatmentEffectsRa/RegressionAdjustment
 

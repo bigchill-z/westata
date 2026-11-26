@@ -97,6 +97,8 @@ class TreatmentEffectsNnmatch:
         nneighbor: int = 1,
         caliper: float | None = None,
         tie_tolerance: float = 1e-10,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -104,6 +106,8 @@ class TreatmentEffectsNnmatch:
         self.nneighbor = nneighbor
         self.caliper = caliper
         self.tie_tolerance = tie_tolerance
+        self.weights = weights
+        self.weight_type = weight_type
 
     @classmethod
     def from_variables(
@@ -139,6 +143,48 @@ class TreatmentEffectsNnmatch:
 
     def fit(self) -> NnmatchResults:
         """Estimate.  No ``cov_type`` -- see the class docstring."""
+
+        # `fweight` EXPANDS THE SAMPLE, which is what Stata does here: `[fw=w]` summing to 606 on a 300-row
+        # frame reports `e(N)` 606. MEASURED on StataNow 19.5: plain ATET .63771164 at N 300,
+        # `[fw=w]` ATET .62412572 at N 606 -- the point estimate moves because the expanded rows change
+        # which controls are eligible as neighbours, not merely their weight.
+        #
+        # `nnmatch` ACCEPTS ONLY fweight: `[pw=w]` and `[aw=w]` both raise r(101), unlike `teffects ipw`
+        # which accepts pweight. That asymmetry is the reference's, so it is reproduced rather than
+        # smoothed over.
+        if self.weights is not None:
+            _kind = str(self.weight_type or "").strip().lower()
+            if _kind in ("pweight", "pw", "probability", "aweight", "aw", "analytic"):
+                raise ConsistencyError(
+                    "teffects nnmatch: only fweight is allowed (Stata raises r(101) for pweight and "
+                    f"aweight); got {self.weight_type!r}"
+                )
+            if _kind not in ("fweight", "fw", "frequency"):
+                raise ConsistencyError(
+                    f"teffects nnmatch: weight_type must be 'fweight'; got {self.weight_type!r}"
+                )
+            _weights = np.asarray(self.weights, dtype=float).reshape(-1)
+            _y = np.asarray(self.response, dtype=float).reshape(-1)
+            if _weights.size != _y.size:
+                raise ConsistencyError(
+                    f"teffects nnmatch: weights have {_weights.size} entries but the model has "
+                    f"{_y.size} observations"
+                )
+            _reps = np.rint(_weights).astype(int)
+            if np.any(_reps < 0):
+                raise ConsistencyError("teffects nnmatch: weights must be non-negative")
+            _index = np.repeat(np.arange(_y.size), _reps)
+            _x = np.asarray(self.covariates, dtype=float)
+            if _x.ndim == 1:
+                _x = _x.reshape(-1, 1)
+            return _teffects_nnmatch_impl(
+                _y[_index],
+                np.asarray(self.treatment, dtype=float).reshape(-1)[_index],
+                _x[_index],
+                nneighbor=self.nneighbor,
+                caliper=self.caliper,
+                tie_tolerance=self.tie_tolerance,
+            )
 
         return _teffects_nnmatch_impl(
             self.response,

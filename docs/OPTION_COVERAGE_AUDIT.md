@@ -964,7 +964,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `singleunit(certainty\|missing\|scaling\|centered)` | `singleunit=` | ✅ | survey.py:125,182,128-141 | 仅 certainty 有对拍 |
 | `vce(linearized)`（默认） | 固定 linearized | ✅ | survey.py:643-648 | |
 | `vce(bootstrap\|brr\|jackknife\|sdr\|...)` | 无 | ❌ | | 无重复权数设计 |
-| `subpop()`/`poststrata()`/`postweight()`/`calibrate`/`msp` | 无 | ❌ | | |
+| `subpop()`/`poststrata()`/`postweight()`/`calibrate()`/`poststratify()` | 无（`subpop()` 未实现） | ❌ **真缺口** | survey | **`subpop()` 实测可用且有明确目标值**：`svyset psu [pw=w], strata(strata)` 后 `svy, subpop(sub): mean y` 得 **`.727051` / `.79541` / `.29029`**（均值/标准误/区间端）。**本包 `SurveyDesign` 尚无 `subpop` 入口**，`SurveyMean` 需 `params`/`layout`/`sample` 三个额外参数，属**未实现**而非过时记录。**`poststrata()`/`postweight()`/`calibrate()`/`poststratify()` 未测量**，留待后续 |
 | `svy, dof(#)`/`level(#)` | `fit(level=)` | ✅/⛔ | survey.py `_level` 装饰器 | **`level` 已实现**：lv95 [0.44585969, 0.60170334]、lv99 [0.41946230, 0.62810073]；`dof(#)` 仍缺；见 §13.165 |
 | `svy: mean/total/proportion/regress/logit` | 对应 Survey* 类 | ✅ | survey.py:677-1390 | |
 

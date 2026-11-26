@@ -120,11 +120,32 @@ def test_no_exog_reproduces_the_plain_fit() -> None:
     )
 
 
-def test_the_default_trend_is_still_n_and_that_is_deliberate() -> None:
-    """THE MISMATCH I FOUND AND DID NOT FLIP. Stata's plain `arima` includes a constant; this package's default fits
-    the noconstant model, and `test_arima_constraints.py` pins that with a docstring about a lost round. Changing the
-    default here broke 4 tests and 20 errors, so it was reverted -- recorded so the next reader does not "fix" it
-    either without owning the whole suite."""
+def test_the_default_trend_now_includes_the_constant() -> None:
+    """ROUND 157 RECORDED THIS MISMATCH AND DECLINED TO FLIP IT; round 158 owned the change.
 
-    assert "const" not in [str(name) for name in _fit().param_names]
-    assert "const" in [str(name) for name in _fit(trend="c").param_names]
+    Stata's plain `arima` includes a constant. This package used to default to trend="n" and therefore fitted
+    the noconstant model under a plain command. Flipping it here required migrating three test files and
+    teaching the default to depend on the differencing order -- which is why it was not done as a footnote to
+    an unrelated round.
+    """
+
+    assert "const" in [str(name) for name in _fit().param_names]
+    assert "const" not in [str(name) for name in _fit(trend="n").param_names]
+
+
+
+def test_a_differenced_model_does_not_get_a_constant() -> None:
+    """THE OTHER HALF OF THE DEFAULT, and the reason it cannot be a fixed string.
+
+    statsmodels RAISES when asked for a constant with d > 0 ("trend terms of lower order than d + D cannot be [included]"), because the differencing eliminates it. So a single fixed default cannot match Stata for both
+    differenced and undifferenced series; the default is resolved from the order instead.
+    """
+
+    rng = np.random.default_rng(4401)
+    errors = np.zeros(200)
+    for t in range(1, 200):
+        errors[t] = 0.6 * errors[t - 1] + rng.normal() * 0.5
+    integrated = np.cumsum(errors)
+    fitted = ws.ARIMA(integrated, order=(1, 1, 0)).fit()
+    assert "const" not in [str(name) for name in fitted.param_names]
+    assert "ar.L1" in [str(name) for name in fitted.param_names]

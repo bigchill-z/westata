@@ -34,13 +34,21 @@ def series():
     return pd.Series(np.cumsum(rng.normal(size=200)))
 
 
-def test_the_default_is_no_constant(series) -> None:
-    """Recorded because Stata's default is the opposite, which is what makes comparisons go wrong."""
+def test_the_default_is_a_constant_matching_stata(series) -> None:
+    """THE DEFAULT CHANGED IN ROUND 158: a plain call now includes the constant, as Stata does.
+
+    Previously this asserted the opposite; the two ranks below pin that the parameter count follows the trend,
+    which is what makes an information criterion comparable.
+    """
 
     fitted = ws.ARIMA(series, order=(2, 0, 0)).fit()
     assert "sigma2" in fitted.params.index
-    assert "const" not in fitted.params.index
-    assert int(fitted.e["rank"]) == 3
+    assert "const" in fitted.params.index
+    assert int(fitted.e["rank"]) == 4
+
+    without = ws.ARIMA(series, order=(2, 0, 0), trend="n").fit()
+    assert "const" not in without.params.index
+    assert int(without.e["rank"]) == 3
 
 
 def test_with_a_constant_it_matches_stata(series) -> None:

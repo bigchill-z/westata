@@ -138,11 +138,18 @@ def test_a_constraint_referencing_another_coefficient_is_refused() -> None:
         _fit(constraints=["ar.L1 = const"])
 
 
-def test_the_default_trend_has_no_constant_so_the_names_differ() -> None:
-    """Records the trap that cost a round: `trend='n'` gives ['ar.L1', 'sigma2'] while Stata's `arima` includes a
-    constant. A comparison that ignores this reads as "the constant disappeared"."""
+def test_the_default_trend_now_matches_stata_and_noconstant_is_opt_in() -> None:
+    """THE DEFAULT CHANGED IN ROUND 158.
 
-    without_constant = ws.ARIMA(_series(), order=(1, 0, 0)).fit()
+    It used to be trend="n", i.e. a plain `ARIMA(y, order=(1,0,0))` fitted the NOCONSTANT model while Stata's
+    plain `arima y, arima(1,0,0)` reports _cons 1.0326612 / ar .3672292. Two name sets that looked like a
+    missing constant were really this default.
+
+    The trap it recorded is still worth recording: compare NAME SETS explicitly, because a test that reads only
+    coefficients will line up the wrong rows.
+    """
+
+    default = ws.ARIMA(_series(), order=(1, 0, 0)).fit()
+    assert "const" in [str(n) for n in default.param_names]
+    without_constant = ws.ARIMA(_series(), order=(1, 0, 0), trend="n").fit()
     assert "const" not in [str(n) for n in without_constant.param_names]
-    with_constant = ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit()
-    assert "const" in [str(n) for n in with_constant.param_names]

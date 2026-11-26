@@ -356,7 +356,17 @@ class ARIMA:
         # `test_arima_constraints.py` pins it and its docstring records that a round was lost to
         # comparing the two name sets -- not something to flip at the end of another round.
         # Callers who want Stata's default pass trend="c".
-        trend: str = "n",
+        # STATS DEFAULT IS A CONSTANT, SO THIS DEFAULT IS TOO. MEASURED on StataNow 19.5 (200 rows):
+        #     arima y, arima(1,0,0)              -> _cons 1.0326612, ar .3672292, sigma2 1.0447268
+        #     arima y, arima(1,0,0) noconstant   -> ar .65576948, sigma1 .1499132
+        # so a plain call prints THREE rows. `trend="n"` is Stata's `noconstant` and must be asked for.
+        # This default used to be "n", which fitted the noconstant model under a plain command.
+        # `None` MEANS "STATS DEFAULT FOR THIS DIFFERENCING ORDER". Stata always includes a constant
+        # UNLESS the series is differenced: with `d = 0` a plain `arima y, arima(1,0,0)` reports
+        # _cons + ar + sigma2 (measured), while `d > 0` a constant would be eliminated by the
+        # differencing, so Stata omits it. statsmodels enforces the same rule and RAISES if asked for
+        # a constant with d > 0, which is why a single fixed default cannot express it.
+        trend: str | None = None,
         exog: Any = None,
     ) -> None:
         self._y = _as_series(endog)
@@ -407,6 +417,10 @@ class ARIMA:
                 f"got {cov_type!r}"
             )
 
+        # RESOLVE THE DEFAULT FROM THE DIFFERENCING ORDER: a constant when d = 0, none otherwise.
+        _trend = self._trend
+        if _trend is None:
+            _trend = "c" if int(self._order[1]) == 0 and int(self._seasonal_order[1]) == 0 else "n"
         _exog = getattr(self, "_exog", None)
         if _exog is not None:
             if _exog.ndim == 1:
@@ -421,7 +435,7 @@ class ARIMA:
             exog=_exog,
             order=self._order,
             seasonal_order=self._seasonal_order,
-            trend=self._trend,
+            trend=_trend,
         )
         # `constraints()`: Stata's `arima ..., constraints(1)` pins a coefficient and re-maximises the rest.
         # MEASURED on StataNow 19.5 (200 rows, ARIMA(1,0,0), `constraint 1 [ARMA]L1.ar = 0.5`): e(b) is

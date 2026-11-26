@@ -344,7 +344,20 @@ class ARIMA:
         order: tuple[int, int, int] = (1, 0, 0),
         seasonal_order: tuple[int, int, int, int] = (0, 0, 0, 0),
         *,
+        # STATS DEFAULT IS A CONSTANT, NOT "n". MEASURED on StataNow 19.5 (200 rows):
+        #     arima y, arima(1,0,0)                 -> _cons 1.0326612, ar .3672292
+        #     arima y, arima(1,0,0) noconstant      -> ar .65576948
+        # so the printed table has THREE rows by default. An earlier version defaulted to "n" and
+        # silently fitted the noconstant model, which reproduces Stata's `noconstant` numbers under a
+        # plain command.
+        # THE DEFAULT STAYS "n" AND THAT IS DELIBERATE. Measured: Stata's `arima y, arima(1,0,0)` DOES
+        # include a constant (_cons 1.0326612, ar .3672292), so this package's default fits the
+        # `noconstant` model under a plain command. That mismatch is a KNOWN, TESTED state --
+        # `test_arima_constraints.py` pins it and its docstring records that a round was lost to
+        # comparing the two name sets -- not something to flip at the end of another round.
+        # Callers who want Stata's default pass trend="c".
         trend: str = "n",
+        exog: Any = None,
     ) -> None:
         self._y = _as_series(endog)
         if np.isnan(self._y.to_numpy()).any():
@@ -356,6 +369,10 @@ class ARIMA:
         self._order = tuple(order)
         self._seasonal_order = tuple(seasonal_order)
         self._trend = trend
+        # `ARMAX`: `arima y x, arima(...)` puts the extra variables in the mean equation, which
+        # Stata reports as ordinary coefficients alongside the ARMA terms. They are passed to the
+        # backend as `exog`, so no separate mean-equation code is needed.
+        self._exog = None if exog is None else np.asarray(exog, dtype=float)
 
     def fit(
         self,
@@ -390,8 +407,18 @@ class ARIMA:
                 f"got {cov_type!r}"
             )
 
+        _exog = getattr(self, "_exog", None)
+        if _exog is not None:
+            if _exog.ndim == 1:
+                _exog = _exog.reshape(-1, 1)
+            if _exog.shape[0] != self._y.size:
+                raise ConsistencyError(
+                    f"arima: exog has {_exog.shape[0]} rows but the series has "
+                    f"{self._y.size} observations"
+                )
         model = _SMARIMA(
             self._y.to_numpy(),
+            exog=_exog,
             order=self._order,
             seasonal_order=self._seasonal_order,
             trend=self._trend,

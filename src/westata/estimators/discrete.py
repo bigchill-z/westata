@@ -1472,7 +1472,20 @@ class _DiscreteBase:
         if len(names) != backend_params.size:
             extras = self._extra_param_names(backend_params.size - len(names))
             names = names + extras
-        params, cov = self._rescale_extra_params(backend_params, cov, names)
+        # THE DELTA-METHOD RESCALING APPLIES ONLY TO THE BACKEND'S COVARIANCE. A resampling VCE
+        # (jackknife/bootstrap) is computed from REPLICATES OF THE REPORTED PARAMETERS, which are
+        # already on Stata's lnalpha scale -- so it must not be divided by alpha a second time.
+        # MEASURED on StataNow 19.5 (`nbreg yc x, vce(jackknife)`, 150 rows): se_x .086416 (exact
+        # both ways) but se_lnalpha 1.794458 against 17.14144 here, a ratio of 1/alpha = exp(2.2567)
+        # = 9.55. The replicates themselves were CORRECT (their own jackknife SE is 1.7946).
+        if getattr(self, "_backend_cov_skipped", False):
+            params = np.asarray(backend_params, dtype=float).copy()
+            if "/lnalpha" in names:
+                params[names.index("/lnalpha")] = float(
+                    np.log(max(float(backend_params[names.index("/lnalpha")]), 1e-300))
+                )
+        else:
+            params, cov = self._rescale_extra_params(backend_params, cov, names)
 
         if constraints is not None:
             # RESTRICTED RE-ESTIMATION. Stata's constraints() refits subject to Rb = r; it is not a

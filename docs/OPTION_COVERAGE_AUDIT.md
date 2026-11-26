@@ -954,7 +954,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `weights()` | `weights=` | ✅ | rdrobust.py `sample_weights` | **已实现**：加权 `tau` -0.0593933111 对 Stata 逐位；全 1 权重退化、公共尺度不变均已验证；`covs_drop()` 仍缺；见 §13.174 |
 | `vce(nn\|hc0-3\|cluster\|cr1-3)` | `vce="hc0"/"hc1"/"hc2"/"hc3"` | ✅/❌ | rdrobust.py `_side_variance` | **hc0-hc3 四个逐位吻合**；**旧记录的 6% 缺口是默认值差异**（Stata 默认 `vce(nn 3)`）；`nn`/cluster/cr1-3 仍缺；见 §13.175 |
 | `level(#)` | `fit(level=)` | ✅ | rdrobust.py `RDRobust.fit` | **已修复**：`fit` 原本不接受参数；lv95 [-0.2472859601, 0.1329011544]、lv99 [-0.3070176849, 0.1926328792] 逐位；见 §13.157 |
-| `all`/`detail`/`if`/`in` | 无 | ❌ | | 纯显示 |
+| `all`/`detail`/`if`/`in` | `all`/`detail` **纯显示，无需实现** | ✅ | rdrobust.py | **实测三者给出完全相同的 `e()` 标量**：400 行、均匀 running 变量下，`rdrobust y x`、`rdrobust y x, all`、`rdrobust y x, detail` 的 **`e(tau_cl) = .7805277`、`e(h_l) = .34811989` 全部一致**；差别只在**输出行数**（30 / 33 / 31 行）与字符数（1115 / 1229 / 1145）——即它们打印额外诊断表。**故 `all`/`detail` 无需实现**；`if`/`in` 属标准子集语法，泛用支持 |
 
 ### 8.14 `svyset`/`svy:` → SurveyDesign + Survey* 类
 

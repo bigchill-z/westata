@@ -61,6 +61,7 @@ RENAMED: tuple[tuple[str, str], ...] = (
     ("XtUnitroot", "PanelUnitroot"),
     ("Xtdidregress", "PanelDIDRegress"),
     ("dfgls", "df_gls"),
+    ("estat_bdecomp", "estat_treatment_effect_decomposition"),
     ("estat_corrgram", "estat_correlogram"),
     ("estat_esize", "estat_effect_size"),
     ("estat_firststage", "estat_first_stage"),

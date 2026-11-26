@@ -66,7 +66,7 @@ from westata.estimators.panel_iv import (
     PanelPcse,
     PanelUnitroot,
 )
-from westata.estimators.did import DIDRegress, PanelDIDRegress, estat_parallel_trends
+from westata.estimators.did import DIDRegress, estat_treatment_effect_decomposition, PanelDIDRegress, estat_treatment_effect_decomposition, estat_parallel_trends
 from westata.estimators.treatreg_effects import (
     AIPW,
     IPW,
@@ -156,6 +156,7 @@ __all__ = [
     "RegressionAdjustment",
     "PanelDIDRegress",
     "DIDRegress",
+    "estat_treatment_effect_decomposition",
     "Frontier",
     "Nl",
     "ManovaResults",

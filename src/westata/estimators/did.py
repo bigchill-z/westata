@@ -130,7 +130,11 @@ from westata.estimators.hdfe import RegressHighDimFixedEffects
 from westata.protocols import SSC
 from westata.results.base import StataResults
 
-__all__ = ["DIDRegress", "PanelDIDRegress"]
+__all__ = [
+    "DIDRegress",
+    "PanelDIDRegress",
+    "estat_treatment_effect_decomposition",
+]
 
 COV_TYPES = ("cluster", "HC1", "nonrobust")
 """Canonical ``cov_type`` values accepted by :meth:`Didregress.fit`.
@@ -1562,7 +1566,7 @@ def estat_parallel_trends(result: Any) -> dict[str, float]:
     }
 
 
-def estat_bdecomp(
+def estat_treatment_effect_decomposition(
     data: pd.DataFrame,
     outcome: str,
     treatment: str,

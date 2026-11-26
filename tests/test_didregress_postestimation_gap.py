@@ -37,7 +37,9 @@ POSTESTIMATION_ESTAT = (
     "estat_trendplots",
     "estat_granger",
     "estat_grangerplot",
-    "estat_bdecomp",
+    # "estat_bdecomp" MOVED OUT OF THIS GUARD: it landed as
+    # `estat_treatment_effect_decomposition` (the R-N5 rename), and
+    # `tests/test_did_bdecomp.py` now holds it to Stata's cells instead.
 )
 
 

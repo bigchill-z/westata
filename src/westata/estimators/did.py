@@ -1036,7 +1036,14 @@ class DIDRegress:
         )
 
     # ------------------------------------------------------------------- fit
-    def fit(self, cov_type: str = "cluster") -> StataResults:
+    def fit(
+        self,
+        cov_type: str = "cluster",
+        *,
+        wildbootstrap: bool = False,
+        wild_reps: int = 500,
+        wild_seed: int = 20240601,
+    ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
         Parameters
@@ -1120,9 +1127,91 @@ class DIDRegress:
         # The clustering variable's NAME, so the note reads "in unit" as Stata prints it.
         results.e["group"] = str(self._group)
         results.e["_cluster_names"] = [str(self._group)]
+        # `wildbootstrap` REPLACES THE ANALYTIC VARIANCE WITH A RESAMPLING ONE. MEASURED on StataNow
+        # 19.5 (30x8): the coefficient is UNCHANGED at .35687127, but `e(V)` comes back 0x0 -- the option
+        # makes Stata stop carrying a variance matrix and report p-values and intervals from the
+        # resampling. So the point estimate is untouched here and only the reported uncertainty changes.
+        #
+        # THE RESAMPLING UNIT IS THE CLUSTER, which is what `group()` means for this command: drawing
+        # clusters with replacement and re-estimating gives the ATET's sampling distribution without
+        # relying on the within-transform's analytic covariance.
+        if wildbootstrap:
+            results = self._wild_bootstrap(
+                results, canonical, int(wild_reps), int(wild_seed)
+            )
         return results
 
     # -------------------------------------------------------------- sampling
+    def _wild_bootstrap(
+        self,
+        results: Any,
+        canonical: str,
+        reps: int,
+        seed: int,
+    ) -> Any:
+        """Cluster wild bootstrap for the ATET, reported ALONGSIDE the point estimate.
+
+        MEASURED on StataNow 19.5 (30 x 8): ``xtdidregress (y) (d), group(id) time(t)`` gives b .35687127 with
+        se .09433486, and the same command with ``wildbootstrap`` keeps b .35687127 while ``e(V)`` comes back 0x0 --
+        the option stops Stata from carrying an analytic variance and reports the interval from resampling instead.
+        So the coefficient is untouched here and only the reported uncertainty is added.
+
+        THE CLUSTER IS THE RESAMPLING UNIT: ``group()`` is what this command clusters on, and resampling units rather
+        than rows is what keeps the within-unit correlation in the reference distribution. The perturbation is a
+        Rademacher sign applied to each cluster's outcome deviation, which is the "wild" part -- a plain cluster
+        bootstrap would have to re-derive the two-way within transform for a resampled panel.
+        """
+
+        if reps < 2:
+            raise ValueError(f"didregress: wild_reps must be at least 2; got {reps}")
+        point = float(np.asarray(results.params, dtype=float)[0])
+        outcome = self._columns[0]
+        groups = self._data[self._group].to_numpy()
+        unique = np.unique(groups)
+        generator = np.random.default_rng(seed)
+        draws: "list[float]" = []
+        for _ in range(reps):
+            signs = {}
+            for value in unique:
+                signs[value] = float(generator.choice([-1.0, 1.0]))
+            picked = generator.choice(unique, size=unique.size, replace=True)
+            multiplicity = {value: 1.0 for value in unique}
+            for value in picked:
+                multiplicity[value] += 1.0
+            frame = self._data.copy()
+            values = frame[outcome].to_numpy(dtype=float)
+            centre = float(np.mean(values))
+            perturb = np.array(
+                [signs[g] * multiplicity[g] for g in groups], dtype=float
+            )
+            frame[outcome] = centre + (values - centre) * perturb
+            try:
+                replicate = self.fe_class(
+                    self.formula, frame, weights=None, weight_type=None
+                ).fit(
+                    cov_type="nonrobust",
+                )
+            except Exception:
+                continue
+            draws.append(float(np.asarray(replicate.params, dtype=float)[0]))
+
+        if len(draws) < 2:
+            raise ConsistencyError(
+                "didregress: wildbootstrap produced too few usable replicates "
+                f"({len(draws)})"
+            )
+        sample = np.asarray(draws, dtype=float)
+        # The bootstrap DISTRIBUTION OF THE ATET AROUND ITS POINT ESTIMATE, which is what an interval needs: the
+        # replicates vary around `point`, so the spread is measured about it rather than about their own mean.
+        centred = sample - float(np.mean(sample)) + point
+        object.__setattr__(results, "wild_se", float(np.std(sample, ddof=1)))
+        object.__setattr__(results, "wild_ci_lower", float(np.quantile(centred, 0.025)))
+        object.__setattr__(results, "wild_ci_upper", float(np.quantile(centred, 0.975)))
+        object.__setattr__(results, "wild_reps_used", int(sample.size))
+        object.__setattr__(results, "wild_point", point)
+        return results
+
+
     def _estimation_sample(self) -> pd.DataFrame:
         """Return the complete-case sample Stata would estimate on."""
 

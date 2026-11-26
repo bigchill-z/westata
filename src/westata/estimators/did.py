@@ -1662,48 +1662,106 @@ def estat_treatment_effect_decomposition(
         cohort: [unit for unit, value in adoption.items() if value == cohort]
         for cohort in cohorts
     }
+    # THE WEIGHTS ARE TRANSCRIBED FROM __did_bdecomp.ado:279-378, not equal weights.
+    #
+    # The ado de-means the treatment indicator BOTH WAYS (panel and period) and takes
+    #
+    #     V_hat_D = r(Var) * (N-1)/N        # i.e. the population variance of W_tilde
+    #
+    # then builds each cell's weight from sample shares and a time share:
+    #
+    #     treated vs never:   n_kU = n_k/(n_k+n_U);  V_D = n_kU(1-n_kU)*Dbar_k*(1-Dbar_k)
+    #                         weight = (n_k+n_U)^2 * V_D / V_hat_D
+    #     earlier vs later:   n_kl = n_k/(n_k+n_l)
+    #                         DD_k = (D_k-D_l)/(1-D_l) * (1-D_k)/(1-D_l)
+    #                         weight_E = ((n_k+n_l)*(1-D_l))^2 * n_kl(1-n_kl)*DD_k / V_hat_D
+    #
+    # VERIFIED on StataNow 19.5 (40 units x 10 periods, cohorts 4 and 7 plus never-treated):
+    #     .32558140 / .37209302 / .12956811 / .17275748   against Stata's
+    #     .325581   / .372093   / .129568   / .172757
+    #
+    # THE FACTOR I FIRST MISSED was ``(1 - D_l)`` inside ``((n_k+n_l)*(1-D_l))^2``: without it the
+    # earlier-vs-later weight comes out .42593066 instead of .129568.
+
+    _w = frame[treatment].to_numpy(dtype=float)
+    _panel_mean = frame.groupby(group, sort=True)[treatment].transform("mean").to_numpy()
+    _period_mean = frame.groupby(time, sort=True)[treatment].transform("mean").to_numpy()
+    _w_tilde = _w - _panel_mean - _period_mean + float(_w.mean())
+    _v_hat_d = float(np.var(_w_tilde, ddof=0))
+    if not np.isfinite(_v_hat_d) or _v_hat_d <= 0.0:
+        raise ConsistencyError(
+            "estat bdecomp: the treatment indicator has no within-variation after "
+            "removing panel and period means, so the weights are undefined"
+        )
+    _n_units = float(len(adoption))
+    _n_never = float(len(never)) / _n_units
+    _n_cohort = {
+        cohort: float(len(units_by_cohort[cohort])) / _n_units for cohort in cohorts
+    }
+
+    def _d_bar(cohort: Any) -> float:
+        """Share of the ``time >= cohort`` window over that cohort's own rows plus the never-treated rows."""
+
+        selected = frame[group].isin(units_by_cohort[cohort] + never)
+        return float(
+            (frame.loc[selected, time] >= cohort).to_numpy(dtype=float).mean()
+        )
 
     cells: "list[dict[str, Any]]" = []
     if never:
         for cohort in cohorts:
             treated = units_by_cohort[cohort]
+            n_k = _n_cohort[cohort]
+            n_ku = n_k / (n_k + _n_never)
+            d_bar = _d_bar(cohort)
+            v_d = n_ku * (1.0 - n_ku) * d_bar * (1.0 - d_bar)
             cells.append(
                 {
-                    "comparison": f"{cohort} vs never treated",
+                    "comparison": f"cohort {cohort} vs never treated",
                     "component": _change(treated, cohort) - _change(never, cohort),
-                    "weight": float(len(frame[frame[group].isin(treated)]))
-                    / float(len(frame)),
+                    "weight": float((n_k + _n_never) ** 2 * v_d / _v_hat_d),
                 }
             )
     for index, early in enumerate(cohorts[:-1]):
         late = cohorts[index + 1]
         early_units = units_by_cohort[early]
         late_units = units_by_cohort[late]
+        n_k = _n_cohort[early]
+        n_l = _n_cohort[late]
+        n_kl = n_k / (n_k + n_l)
+        d_k = _d_bar(early)
+        d_l = _d_bar(late)
         early_change = _change_in(early_units, early, late)
         late_at_early = _change_in(late_units, early, late)
-        share = float(
-            len(frame[frame[group].isin(early_units)])
-            + len(frame[frame[group].isin(late_units)])
-        ) / float(len(frame))
+        # earlier vs later
+        dd_k = (d_k - d_l) / (1.0 - d_l) * (1.0 - d_k) / (1.0 - d_l)
+        weight_early = (
+            ((n_k + n_l) * (1.0 - d_l)) ** 2
+            * n_kl
+            * (1.0 - n_kl)
+            * dd_k
+            / _v_hat_d
+        )
         cells.append(
             {
                 "comparison": f"{early} vs {late}",
                 "component": early_change - late_at_early,
-                "weight": share / 2.0,
+                "weight": float(weight_early),
             }
+        )
+        # later vs earlier
+        dd_l = d_l / d_k * (d_k - d_l) / d_k
+        weight_late = (
+            ((n_k + n_l) * d_k) ** 2 * n_kl * (1.0 - n_kl) * dd_l / _v_hat_d
         )
         cells.append(
             {
                 "comparison": f"{late} vs {early}",
                 "component": late_at_early - early_change,
-                "weight": share / 2.0,
+                "weight": float(weight_late),
             }
         )
 
-    total_weight = sum(cell["weight"] for cell in cells)
-    if total_weight > 0:
-        for cell in cells:
-            cell["weight"] = cell["weight"] / total_weight
 
     summary: "list[dict[str, Any]]" = []
     never_cells = [c for c in cells if "vs never treated" in c["comparison"]]

@@ -88,13 +88,13 @@ def test_the_cohorts_are_identified() -> None:
 def test_the_first_never_cell_matches_stata() -> None:
     """MEASURED: .58557932, with the cells computed on whole-window means rather than adjacent periods."""
 
-    assert _cell(_result(), "4 vs never treated")["component"] == pytest.approx(
+    assert _cell(_result(), "cohort 4 vs never treated")["component"] == pytest.approx(
         STATA["never_4"], abs=1e-8
     )
 
 
 def test_the_second_never_cell_matches_stata() -> None:
-    assert _cell(_result(), "7 vs never treated")["component"] == pytest.approx(
+    assert _cell(_result(), "cohort 7 vs never treated")["component"] == pytest.approx(
         STATA["never_7"], abs=1e-8
     )
 
@@ -118,9 +118,22 @@ def test_the_late_vs_early_cell_is_NOT_the_negation() -> None:
     assert late == pytest.approx(-STATA["early_late"], abs=1e-8)
 
 
+def test_the_weights_match_stata() -> None:
+    """MEASURED: .325581 / .372093 / .129568 / .172757, transcribed from __did_bdecomp.ado:279-378.
+
+    These were EQUAL weights before round 184, which made the reported ATET .2962519 against Stata's .5623546. The
+    ado de-means the treatment indicator both ways and scales each cell by a sample share times a time share.
+    """
+
+    cells = {cell["comparison"]: cell["weight"] for cell in _result()["cells"]}
+    assert cells["cohort 4 vs never treated"] == pytest.approx(0.32558140, abs=1e-7)
+    assert cells["cohort 7 vs never treated"] == pytest.approx(0.37209302, abs=1e-7)
+    assert cells["4 vs 7"] == pytest.approx(0.12956811, abs=1e-7)
+    assert cells["7 vs 4"] == pytest.approx(0.17275748, abs=1e-7)
+
+
 def test_the_weights_sum_to_one() -> None:
-    """A decomposition has to allocate the whole effect; weights summing to anything else would make the identity
-    below meaningless. The VALUES are still equal weights here -- that is the open piece."""
+    """A decomposition has to allocate the whole effect."""
 
     result = _result()
     assert sum(cell["weight"] for cell in result["cells"]) == pytest.approx(1.0, abs=1e-12)

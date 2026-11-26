@@ -565,7 +565,7 @@
 | `fe`/`re` | `method="fe"/"re"` | ✅ | panel_iv.py:565-569 | |
 | `be`/`fd`/`ec2sls` | 无（显式拒绝） | ⛔ | panel_iv.py:559-564 | 有意排除 |
 | `regress`/`nosa` | 无（显示类） | ⛔ | help:77,78,103,127,152 | 仅影响报告行 |
-| `vce(conventional/robust/cluster/bootstrap/jackknife)` | `cov_type="nonrobust"/"robust"/"cluster"` | ✅/❌ | panel_iv.py `fit` | **前三种已实现且精确**：re 默认 `.1011660`、robust **`.1123490`**、fe 默认 `.1044507`、fe robust **`.1152021`**，**均与 Stata 逐位一致**。`vce(robust)` ≡ `vce(cluster panelvar)`（面板即聚类）。bootstrap/jackknife 仍缺 |
+| `vce(conventional/robust/cluster/bootstrap/jackknife)` | `fit(cov_type=)` | ✅/❌ | panel_iv.py | **前三种已实现且逐位精确**。实测（50×8，`xtivreg y w (x = z), fe`）：plain **`.34220011`/`.10103758`**、**`robust` `.09804086`**、**`cluster id` `.09804086`**——**本包三者全部一致**。**cluster 与 robust 相等是正确的**（聚在面板上就是面板稳健形式）。**`bootstrap`/`jackknife` 仍缺**（Stata 支持），明确拒绝。**另记**：本包自身估计器的工具变量语法不一致——`IVGMM` 用 `[x ~ z]`、`xtivreg` 用 `(x = z)`，报错信息会指出正确写法 |
 | `first`/`small` | `fit(first=True)` / `fit(small=)` | ✅/✅ | panel_iv.py | `first` 系数逐位吻合；**`small` 本轮已加**——实测在 `re`/`fe`/`fe vce(robust)` 三种规格下**均为 no-op**（SE 逐位不变），面板 VCE 已含小样本调整 |
 | `theta`（re） | `e(theta)` | ✅ | panel_iv.py fit | **已实现**：re 下 `e(theta)=.36588357` |
 

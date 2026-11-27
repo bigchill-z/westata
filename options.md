@@ -4290,3 +4290,11 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #191 manova noconstant 已实现 | 审计 §7.15 | — | 续未核实项 | **已实现且逐位精确**（120 行、3 组、2 响应）：plain `rank 6`/`df_r 117`/`k 6`，`noconstant` **`rank 4`/`df_r 118`/`k 4`**——与 Stata 一致；`N` 与 `df_m` 不变。**关键**：`rank` 减 2（每方程一个截距）但 **`df_r` 只加 1**——合并的多变量检验只释放一个自由度。我第一版按 `n_equations` 加 2 得 119，测试立即抓住。**`dropemptycells` 仍未实现**（空单元处理，未测量）。**踩坑一处**：`Manova` 与 `ManovaResults` 是两个对象，标志必须先传到结果类，`e` 属性才能读到——首版把它只设在估计器上，`e(rank)` 完全没变。manova 套件 77 项通过。 |
 | #192 manova dropemptycells 无可观测作用 | 审计 §7.15 | — | 续 #191 | **三种构造实测均对 `e()` 无影响**：①3 组 × 2 因子（组2 无 f2=2）→ plain 与 dropempty 的 `df_r 116`/`rank 8` 全同；②3×3 交互缺 (2,3) 单元 → 同样全同（`df_r 112`/`rank 16`）；③全设计缺单元（仅 (1,1) 与 (2,2) 有数据）→ **两者都报 `r(506) failure for model term`**，**dropempty 并不能修复该情形**；④单因子加 g#h 交互 → `rank 8`/`df_r 88` 亦全同。**输出行数与字符数完全相同（31 行 / 1967 字符）**。**故在本包支持的「单因子 manova」范围内它无可观测作用**——其真实用途需多因子设计，而本包不支持多因子（会明确报 UnsupportedError）。**该审计行已据此从 ⚠️ 更正为 ✅（无需实现）。** |
 | #193 irf_table 入口崩溃已修，区间带未实现 | 审计 §7.14 | — | 续未核实项 | **修复真实缺陷**：`ws.irf_table(VAR(...).fit())` 依次报 `AttributeError: 'VARResults' object has no attribute 'coefficients'` 与 `IndexError`。**根因**：模块级 helper 按 `IrfResults` 写（有 `.coefficients`），而 `VARResults` 只有 `params`/`names`/`lags`/`sigma_u`。**方法形式 `fit().irf_table()` 一直可用**。**修法**：委托而非复制。**形状关键发现**：本包输出与 **Stata 的 `noci` 形式逐位相同**（四列纯数值），**故 `noci` 已是默认行为，缺的是带区间的默认形式**（Stata 默认 `oirf/Lower/Upper`）。`orth_irfs[0,0,0] = .953922` 精确。**未接区间的原因**：`err_band_sz1()` 首位返回 `.95392209`（点估计）而非边界，直接接线会让区间退化成点值。`_response_pair` 那条 `IrfResults` 专用路径保留未删（供真正的 IrfResults 调用）。irf/var 套件 **1288 项通过**；两个检查器 0 待修。 |
+| #194 五个结果方法的签名已与模块级函数对齐 | 审计 §9.3 等 | — | 续 #193 的同类排查 | **按 `irf_table` 的线索系统性排查「一概念两实现」**：用 AST 扫出 217 个模块级公共函数、106 个顶层导出，再与 `StataResults` 的方法名取交集，**发现 5 处方法能吃到的参数比同名函数少**：
+- `estat_vce` 缺 `equation`/`block`/`diag`/`format`
+- `estat_weak_instrument_robust` 缺 `ci`/`level`
+- `predict` 缺 `nooffset`
+- `nlcom` 缺 `df`
+- `testnl` 缺 `df`/`mtest`
+**症状**：`result.estat_vce(equation=1)` 抛 `TypeError: got an unexpected keyword argument 'equation'`，而底层函数完整实现了该参数。**全部已补齐并接通。**
+**一个必须记下的错误**：我最初把 `ci`/`level` 声明成 `None`，而底层函数默认是 `False`/`0.95`，**传 None 进去导致 `float(None)`，一次性打断 20 个测试**。**参数「存在」不等于「默认值一致」**——新测试 `test_the_defaults_match_the_function` 逐参数比对默认值，正是为这个错误而写。同轮还修了 `block`（`None`→`False`）与 `mtest`（`False`→`None`）。postestimation 套件 **781 项通过**；两个检查器 0 待修。 |

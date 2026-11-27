@@ -781,7 +781,15 @@ class StataResults:
 
         return self._cov
 
-    def estat_vce(self, *, correlation: bool = False) -> Any:
+    def estat_vce(
+        self,
+        *,
+        correlation: bool = False,
+        equation: int | None = None,
+        block: bool = False,
+        diag: bool = False,
+        format: Any = None,
+    ) -> Any:
         """Stata's ``estat vce`` -- print the coefficient covariance matrix.
 
         ``correlation=True`` gives ``estat vce, correlation``.  Both are pure
@@ -796,7 +804,9 @@ class StataResults:
 
         from westata.postestimation.vce import estat_vce
 
-        return estat_vce(self, correlation=correlation)
+        return estat_vce(
+            self, correlation=correlation, equation=equation, block=block, diag=diag, format=format
+        )
 
     def estat_gof(self, *, y: Any = None, mu: Any = None, group: int | None = None) -> Any:
         """Stata's ``estat gof`` -- Poisson goodness-of-fit tests.
@@ -1079,6 +1089,8 @@ class StataResults:
         ar: bool | None = None,
         clr: bool | None = None,
         betanull: Any = None,
+        ci: bool = False,
+        level: float = 0.95,
     ) -> Any:
         """Stata's ``estat weakrobust`` -- inference robust to weak instruments.
 
@@ -1090,7 +1102,7 @@ class StataResults:
 
         from westata.postestimation.weakrobust import estat_weak_instrument_robust
 
-        return estat_weak_instrument_robust(self, ar=ar, clr=clr, betanull=betanull)
+        return estat_weak_instrument_robust(self, ar=ar, clr=clr, betanull=betanull, ci=ci, level=level)
 
     def estat_endogenous(self, *, lags: int | None = None, forcenonrobust: bool = False) -> Any:
         """Stata's ``estat endogenous`` -- Durbin-Wu endogeneity test."""
@@ -1707,19 +1719,23 @@ class StataResults:
 
         return pairwise_compare(self, term, level=level, adjust=adjust)
 
-    def nlcom(self, expression: str, *, level: float = 0.95, eform: bool = False) -> Any:
+    def nlcom(
+        self, expression: str, *, level: float = 0.95, eform: bool = False, df: float | None = None
+    ) -> Any:
         """Nonlinear combination of parameters (Stata `nlcom`)."""
 
         from westata.postestimation.nonlinear import nlcom
 
-        return nlcom(self, expression, level=level, eform=eform)
+        return nlcom(self, expression, level=level, eform=eform, df=df)
 
-    def testnl(self, expression: str) -> Any:
+    def testnl(
+        self, expression: str, *, df: float | None = None, mtest: bool | None = None
+    ) -> Any:
         """Nonlinear Wald test (Stata `testnl`)."""
 
         from westata.postestimation.nonlinear import testnl
 
-        return testnl(self, expression)
+        return testnl(self, expression, df=df, mtest=mtest)
 
     def margins(
         self,
@@ -1757,6 +1773,7 @@ class StataResults:
         upper: float | None = None,
         outcome: int | None = None,
         n: int | float | None = None,
+        nooffset: bool = False,
     ) -> Any:
         """Typed prediction (Stata ``predict, <type>``).
 
@@ -1827,13 +1844,13 @@ class StataResults:
                         # is what Stata's ``predict`` does. Without collapsing, a 24-row
                         # titanic fit returned 2201 values (v2 report, section 5.2).
                         _starts = np.concatenate(([0], np.cumsum(_repeats)[:-1]))
-                        _values = np.asarray(predict(self, exog, kind, lower=lower, upper=upper, outcome=outcome, n=n))
+                        _values = np.asarray(predict(self, exog, kind, lower=lower, upper=upper, outcome=outcome, nooffset=nooffset, n=n))
                         if _values.ndim == 1:
                             return _values[_starts]
                         return _values[_starts]
         else:
             exog = self._as_design_for_predict(exog)
-        return predict(self, exog, kind, lower=lower, upper=upper, outcome=outcome, n=n)
+        return predict(self, exog, kind, lower=lower, upper=upper, outcome=outcome, n=n, nooffset=nooffset)
 
     def _as_design_for_predict(self, exog: Any) -> Any:
         """Turn a caller-supplied ``exog`` into a design matrix, or explain why not.

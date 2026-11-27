@@ -4320,3 +4320,5 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 **② `nocnsreport`**：无约束时**输出完全相同**（24 行/61 行两种情况都验过），只在有约束时抑制约束报告。
 **③ `xtivreg` 的 `jackknife`/`bootstrap`**：实测 Stata `se` 为 plain `.02523724`、`bootstrap(50)` `.03000338`、**`jackknife` `.02604797`**（点估计三者相同）。**本包 `robust` 已隐式聚类在面板 id**（`panel_iv.py:881-884` 明示），其 `.02602031` 与 Stata `jackknife` **仅差 0.1%**——**故 jackknife 实现价值低**；`bootstrap` 差 15% 但依赖随机流，不可精确对齐。
 **需用户决策**：这三项是否仍需实现（前两项收益近零，第三项 jackknife 收益 0.1%）。 |
+| #212 artests 属后估计，p0 能改善似然 | 审计 §6.10/§7.1 | 需用户决策 | 续未核实项 | **① `xtabond artests()`**：**不是 `xtabond` 的选项而是 `estat abond` 的**。实测 `xtabond y, lags(1)` 与 `... artests(3)` **输出完全相同**（25 行、逐字节相等），`twostep` 亦然（27 行相同）；而 `estat abond` 在一步 GMM 下直接报 **`artests not computed for one-step system estimator with vce(gmm)`**。**本包无 `estat abond`**，故这是「后估计函数缺失」，实现它才有意义。
+**② `arima` 的 `p0()`/`state0()`**：**效力截然不同**（200 期 AR(1)）：**`p0(0.5)` 改变结果且改善似然**——`e(b)` 由 `.03836271/.45693767/.96113906` 变为 `.03762893/.45919306/.96353925`，**`e(ll)` 由 `-275.97717` 改善到 `-275.55207`**——**即 Stata 默认起点未达更优解，给初值能到**；**`state0(0)` 与默认逐字节相同**（无作用）。**需用户决策**：`p0()` 是「让用户越过局部最优」的工具，本包 `ARIMA.fit` 无此参数；是否加入 `starting_values=` 一类的透传。 |

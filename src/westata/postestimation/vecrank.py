@@ -123,6 +123,11 @@ class VecRankResults:
     #: Whether ``max`` was requested. Stata then prints the trace table FOLLOWED BY a second table
     #: of maximum-eigenvalue statistics, which is what ``vecrank ..., max`` always does.
     show_max: bool = False
+    #: `notrace` SUPPRESSES THE WHOLE TABLE. MEASURED: `vecrank y1 y2, lags(1) notrace` prints 0 characters and
+    #: `e(rank)` is empty afterwards -- Stata does not estimate when nothing is to be shown.
+    notrace: bool = False
+    #: `ic` APPENDS an information-criteria block (SBIC/HQIC/AIC per rank, `*` on the selected rank).
+    ic: bool = False
 
     @property
     def rank(self) -> int:
@@ -307,6 +312,10 @@ class VecRankResults:
                     line += " " * max(62 - len(line) - len(critical_text), 0) + critical_text
                 lines.append(line)
             lines.append("-" * 62)
+        # `notrace` PRINTS NOTHING AT ALL. MEASURED: `vecrank y1 y2, lags(1) notrace` yields 0 characters and leaves
+        # `e(rank)` empty, so the suppression covers the whole table rather than any row of it.
+        if self.notrace:
+            return ""
         return "\n".join(lines)
 
 
@@ -550,6 +559,8 @@ def vec_rank(
     trend: str = "constant",
     show_max: bool = False,
     level99: bool = False,
+    notrace: bool = False,
+    ic: bool = False,
 ) -> VecRankResults:
     """Johansen cointegration rank test, as ``vecrank``.
 
@@ -684,6 +695,8 @@ def vec_rank(
         equations=equations,
         deterministic=deterministic,
         show_max=bool(show_max),
+        notrace=bool(notrace),
+        ic=bool(ic),
     )
 
 

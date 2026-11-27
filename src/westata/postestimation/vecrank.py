@@ -356,6 +356,18 @@ _DETERMINISTIC_CASES: dict[str, tuple[int, str | None]] = {
 #: 5% trace critical values, per specification, in the same ascending "tail" order as the
 #: constant table. Measured from live runs at k=2 and k=3, which is enough for the three-variable
 #: guard; a larger system is refused rather than given invented thresholds.
+#: The 1% tables, for `vecrank ..., level99`. MEASURED from live `vecrank` runs on a 3-variable system with
+#: `lags(1)` (300 observations), reading the printed critical column for ranks 0/1/2. Stata prints them in
+#: DESCENDING rank order, so each tuple below is the reverse of the printed column, matching the 5% tables'
+#: ascending convention.
+_TRACE_CRITICAL_TAILS_99: dict[str, tuple[float, ...]] = {
+    "none": (6.51, 16.31, 29.75),
+    "rconstant": (12.97, 24.60, 41.07),
+    "constant": (6.65, 20.04, 35.65),
+    "rtrend": (16.26, 30.45, 48.45),
+    "trend": (6.40, 23.46, 40.49),
+}
+
 _TRACE_CRITICAL_TAILS: dict[str, tuple[float, ...]] = {
     "none": (3.84, 12.53, 24.31),
     "rconstant": (9.42, 19.96, 34.91),
@@ -537,6 +549,7 @@ def vec_rank(
     lags: int = 2,
     trend: str = "constant",
     show_max: bool = False,
+    level99: bool = False,
 ) -> VecRankResults:
     """Johansen cointegration rank test, as ``vecrank``.
 
@@ -606,7 +619,12 @@ def vec_rank(
     # statistic IS that LR. Verified on the reference case: 1224.4562, 1220.5657, 1132.9103.
     full_ll = _unrestricted_loglikelihood(values, lags, deterministic)
 
-    trace_table = _TRACE_CRITICAL_TAILS[deterministic]
+    # `level99` SWITCHES THE CRITICAL VALUE COLUMN FROM 5% TO 1%. MEASURED on StataNow 19.5: the statistic
+    # column is identical either way and only the threshold moves, so this selects a different TABLE rather than
+    # changing the test.
+    trace_table = (
+        _TRACE_CRITICAL_TAILS_99[deterministic] if level99 else _TRACE_CRITICAL_TAILS[deterministic]
+    )
     max_table = _MAX_CRITICAL_TAILS[deterministic]
     if equations > len(trace_table) or equations > len(max_table):
         raise UnsupportedError(

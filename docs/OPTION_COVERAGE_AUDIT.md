@@ -715,7 +715,7 @@
 | `trend(constant)` | `trend="constant"` | ✅ | vecrank.py:538 | |
 | `max` | `show_max=True` | ✅ | vecrank.py:539,547 | |
 | `trend(rconstant/trend/rtrend/none)` | `johansen(det_order=-1/0/1)` | ✅/✅/⚠️/⚠️ | tseries.py `_johansen_statistics` | **`none`/`constant`/`trend` 逐位精确**（实测 `.constant` **121.0005/4.6156**、`trend` **124.2376/4.1654**，Stata 同值）。**`rconstant`/`rtrend` 仍未实现**：目标 **121.2766/4.8911** 与 **124.9682/4.8869**，**四种确定性列放置方式全部穷举无一命中**（最优 `120.9959`，**近而错**）。**原“有意排除”的说法过度**——`constant`/`trend` 早已有；且这两个**不是设计矩阵变体**，需 Johansen **H(r) 受限估计**（约束协整向量本身）；`restricted=` 保留为形状正确的钩子，默认 `False` |
-| `notrace`/`ic`/`level99`/`levela` | 无 | ❌ | | 临界值数据有但无开关 |
+| `notrace`/`ic`/`level99`/`levela` | `vec_rank(..., level99=True)`；其余未实现 | ⚠️ | vecrank.py | **`level99` 已于 229 轮实现并逐位精确**：5% 临界值 `29.68/15.41/3.76`（rank 0-2），**1% 为 `35.65/20.04/6.65`**——与 Stata 完全相同；**统计量本身不变**（只有临界值列切换）。五个 trend 规格的 1% 表全部实测取得（`none 29.75/16.31/6.51`、`rconstant 41.07/24.60/12.97`、`rtrend 48.45/30.45/16.26`、`trend 40.49/23.46/6.40`）。**注意 `level99` 的行数与字符数与默认完全相同**（13 行/642 字符）——**只看输出大小会误判为无作用**，实际是换了整张表。**`notrace` 实测使输出变为 0 字符**（完全不打印）；**`ic` 增到 20 行/1089 字符**；**`levela` 为 12 行/715 字符**——三者均未实现 |
 | `indicators()`/`noreduce` | `noreduce` 无需实现；`indicators()` 不存在 | ✅ | — | **`noreduce` 不改变任何所报数值**：实测两组数据（200 点双方程、120 点三方程），`vecrank` 加 `noreduce` 后 **`Params`/`LL`/`Eigenvalue`/`Trace`/临界值五列全部相同**，整表逐字一致——它只是求解器的中间步骤选项，不进入结果。**`indicators()` 不是 `vecrank` 的选项**（`r(198) option indicators not allowed`），`vec ... indicators` 同样 `r(198)`。**两个都无可实现内容** |
 
 ### 7.12 `var_granger`/`var_lmar`/`vec_lmar`/`var_wle`

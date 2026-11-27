@@ -858,6 +858,7 @@ class Permute(_ResampleBase):
         subset: Any = None,
         strata: Any = None,
         enumerate: bool = False,
+        standardize: bool = False,
     ) -> "Permute":
         if int(reps) <= 0:
             raise ValueError(f"permute: reps must be positive, got {reps!r}")
@@ -878,6 +879,7 @@ class Permute(_ResampleBase):
         model._reps = int(reps)
         model._seed = seed
         model._enumerate = bool(enumerate)
+        model._standardize = bool(standardize)
         model._permuted_name = permute
         # `strata(varlist)` PERMUTES WITHIN EACH STRATUM, which `permute.sthlp` states directly:
         # "specifies that the permutations be performed within each stratum defined by the values of
@@ -907,6 +909,7 @@ class Permute(_ResampleBase):
 
         generator = Mt19937_64(self._seed if self._seed is not None else 123456789)
         count = 0
+        replicates: list[float] = []
         column = self._X[:, target].copy()
         permuted = self._X.copy()
         for _ in range(self._reps):
@@ -923,11 +926,30 @@ class Permute(_ResampleBase):
                         generator, column[members]
                     )
             statistics = _ols(permuted, self._y)
+            replicates.append(float(statistics[target]))
             # Two-sided: at least as extreme in absolute value.
             if abs(statistics[target]) >= abs(observed[target]) - 1e-15:
                 count += 1
 
         pvalue = (count + 1.0) / (self._reps + 1.0)
+
+        # `standardize` REPORTS THE STATISTIC ON THE PERMUTATION DISTRIBUTION'S SCALE.
+        #
+        # permute.sthlp: "standardize test statistic using permutation distribution mean and variance", i.e.
+        #
+        #     Tstd = (T - mean(T_perm)) / sd(T_perm)
+        #
+        # MEASURED on StataNow 19.5 (100 rows, `permute g _b[x], reps(50) rseed(7): regress y x`): the header column
+        # changes from `T(obs)` to `Tstd(obs)`, and the observed cell prints `.` -- with c=50 of n=50 the statistic never
+        # varied, sd was 0, and the standardization is undefined. The dot is Stata's own answer rather than a bug, so
+        # this yields nan and lets the renderer print it.
+        self._standardized_observed = float("nan")
+        if bool(getattr(self, "_standardize", False)) and len(replicates) > 1:
+            spread = float(np.std(np.asarray(replicates, dtype=float), ddof=1))
+            if spread > 0.0 and np.isfinite(spread):
+                self._standardized_observed = (
+                    float(observed[target]) - float(np.mean(replicates))
+                ) / spread
         _enumerated = bool(getattr(self, "_enumerate", False))
         _n_enumerated = 0
         if _enumerated:
@@ -980,6 +1002,10 @@ class Permute(_ResampleBase):
                 "seed": self._seed,
                 "pvalue_permuted": pvalue,
                 "permuted": self._permuted_name,
+                # `standardize` REPLACES the reported statistic with Tstd = (T - mean(T_perm)) / sd(T_perm),
+                # which is what Stata prints under the `Tstd(obs)` header; nan when the permutation
+                # distribution has no spread (Stata prints a dot there).
+                "standardized_permuted": getattr(self, "_standardized_observed", float("nan")),
                 "note": (
                     "The permuted p-value depends on the random stream, so only its "
                     "magnitude is comparable to Stata's."

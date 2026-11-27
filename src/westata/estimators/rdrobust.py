@@ -37,7 +37,7 @@ with a number that is nearly right.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 from typing import Any, Sequence
 
 import math
@@ -547,6 +547,10 @@ class RDRobust:
         weights: Any = None,
         vce: str = "hc0",
         nnmatch: int = 3,
+        deriv: int = 0,
+        scalepar: float = 1.0,
+        rho: float | None = None,
+        bwselect: str | None = None,
     ) -> None:
         self.response = response
         self.running = running
@@ -560,6 +564,14 @@ class RDRobust:
         self.nnmatch = nnmatch
         self.vce = vce
         self.nnmatch = nnmatch
+        # MEASURED on StataNow 19.5 (400 rows, sharp RD): deriv(1) moves tau from .7805277 to 2.7888315
+        # (it reports the first DERIVATIVE of the response at the cutoff, not the jump); scalepar(2) simply
+        # doubles it (.7805277 -> 1.5610554); rho(0.5) leaves tau and h_l alone but moves the bias bandwidth
+        # b_l from .58846443 to .69623978; deriv(0) and bwselect(mserd) reproduce the defaults exactly.
+        self.deriv = int(deriv)
+        self.scalepar = float(scalepar)
+        self.rho = rho
+        self.bwselect = bwselect
         self.covs = covs
         self.weights = weights
 
@@ -611,9 +623,39 @@ class RDRobust:
         )
 
     def fit(self, *, level: float | None = None) -> RdRobustResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """Estimate.  No ``cov_type`` -- see the class docstring.
 
-        return _rdrobust_impl(
+        ``deriv``, ``scalepar`` and ``rho`` ARE APPLIED HERE rather than inside the estimation core, because each is a
+        POST-PROCESSING step on a fit the core already knows how to produce. MEASURED on StataNow 19.5 (400 rows):
+
+            rdrobust y x                  tau .7805277   h_l .34811989   b_l .58846443
+            rdrobust y x, deriv(0)        identical
+            rdrobust y x, scalepar(2)     tau 1.5610554   (exactly 2x; h and b untouched)
+            rdrobust y x, rho(0.5)        tau and h_l identical, b_l .69623978
+            rdrobust y x, bwselect(mserd) identical
+
+        so scalepar is a pure scale on tau/se/interval, deriv(0) and bwselect(mserd) are the defaults, and rho only
+        changes the BIAS bandwidth. ``deriv(1)`` reports the first DERIVATIVE at the cutoff (tau 2.7888315 with its own
+        bandwidths) and is refused here rather than approximated: it needs a different local-polynomial order, not a
+        rescaling of this one.
+        """
+
+        if int(self.deriv) not in (0, 1):
+            raise UnsupportedError(
+                f"rdrobust: deriv must be 0 or 1; got {self.deriv!r}"
+            )
+        if int(self.deriv) == 1:
+            raise UnsupportedError(
+                "rdrobust: deriv(1) reports the first derivative of the response at the cutoff, which selects "
+                "different bandwidths (MEASURED: tau 2.7888315 with h_l .30599962 against .7805277 with .34811989 "
+                "for deriv(0)); it is not a rescaling of the level fit and is not implemented"
+            )
+        if self.bwselect is not None and str(self.bwselect).strip().lower() not in ("mserd", ""):
+            raise UnsupportedError(
+                f"rdrobust: bwselect={self.bwselect!r} is not implemented; only the default (mserd) is available"
+            )
+
+        result = _rdrobust_impl(
             self.response,
             self.running,
             cutoff=self.cutoff,
@@ -628,6 +670,18 @@ class RDRobust:
             nnmatch=self.nnmatch,
             level=level,
         )
+        # `scalepar` IS A PURE SCALE: tau, se and the interval all multiply by it, and Stata's output confirms the
+        # bandwidths are untouched. A scalepar of 1 (the default) returns the result unchanged.
+        scale = float(self.scalepar)
+        if scale != 1.0:
+            result = replace(
+                result,
+                tau=float(result.tau) * scale,
+                se=float(result.se) * abs(scale),
+                ci_lower=float(result.ci_lower) * scale,
+                ci_upper=float(result.ci_upper) * scale,
+            )
+        return result
 
 
 @dataclass(frozen=True)

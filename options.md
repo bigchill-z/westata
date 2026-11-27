@@ -4375,3 +4375,12 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #225 xtpoisson robust 的公式仍不可读；offset 已完整实现但未暴露 | 审计 §6.3/§6.4 | — | 续 #224 | **① `xtpoisson robust` 的公式确实取不到**：`xtpoisson_fe_p.ado`（6 行）只 `end` 到 `xtcnt_p`，而 `xtcnt_p.ado`（172 行）是**后估计 `predict`** 的实现，与方差无关——**核心方差仍在编译的 Mata 中**，与 §224 的结论一致。
 **② 但发现 `offset()` 的机制已完整存在，只是没接到公开 API**：`_panel_offset` 在 6 处被使用，**全部形如 `if getattr(self, "_panel_offset", None) is not None:`**（1495、1765、3378 等行），而**运行时该属性为 `None`**（既无定义也无赋值）——**即内部已支持 offset，但 `PanelLogit/PanelProbit/PanelPoisson.fit` 都没有 `offset=` 参数，`from_formula` 也不接收 offset 列名**，这一机制从未被激活。
 **目标值已取得**（60 组×8 期，`y ~ Poisson(exp(0.3+0.4x+0.5·off+a_i))`）：Stata `fe` plain `b .41834274`/`se .03926384` → **`fe offset(off)` `b .31039539`/`se .04154611`**；`re offset(off)` `b .32296062`。**差异显著，不是空操作。****下一步**：在三个类的 `fit`/`from_formula` 上加 `offset=` 并赋值给 `self._panel_offset`，随后对照上述目标值。 |
+| #226 offset 已接到 API 但三条路径结果都不对 | 审计 §6.3 | 需用户决策 | 续 #225 | **更正 #225 的一半**：`offset=` **已在 `from_formula` 签名里**（`PanelLogit`/`PanelProbit`/`PanelPoisson` 三处都有），**且 `_panel_offset` 会被正确赋值**（实测 `array(len=480, first=-0.6477)`）。**但三条路径的结果都不对**（60 组×8 期，Stata `fe .31039539` / `re .32296062`）：
+| 方法 | 本包（带 offset） | Stata | 判断 |
+|---|---|---|---|
+| `fe` | `.42181927` | `.31039539` | 有位移但远不够（plain `.4552`，只降到 `.4218`）|
+| `re` | **`.01280957`** | **`.32296062`** | **差 25 倍，接线错误** |
+| `pa` | **`LinAlgError`** | — | **直接崩溃** |
+
+**已定位的部分**：`xtpoisson` 的条件似然**已经**把 `_shift` 加进 `eta`（`panel_nonlinear.py:3286-3289`），而 `xtlogit`/`xtprobit` 的对应处（`:2251-2252`）**没有**——是明确的下一处修改点。`fe` 仍不符，说明 `_drop_constant()` 后的 `X` 与 `_panel_offset` **行序或长度未对齐**。
+**需用户决策**：`re`/`pa` 的 offset 涉及随机效应与 GEE 的位移处理，改动面比 `fe` 大；是否继续（`fe` 已有明确下一步），或先把 `offset=` 在 `re`/`pa` 上明确拒绝以免给出错误数字。 |

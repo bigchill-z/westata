@@ -4332,3 +4332,6 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 ②**有意设计**：`Synth` 的 `sigf`/`margin`/`bound` **确实不影响数值**，但代码有 `NUMERICALLY_INACTIVE_QP` 常量说明理由（Stata 的效果来自 C++ 内点法收敛，本包用 SLSQP/Powell 无对应物），**且结果对象带 `numerically_inactive=('sigf',)` 字段供调用者查证**——**这是诚实的降级，不是缺陷**。
 ③**个别需注意**：`technique` 被明确拒绝（`ValueError: synth: ml options ...`），行为清晰。
 **教训已写入 `error.md #481`**：静态扫描的产出必须逐项实测，否则会把 3 个真缺陷与 52 处正常代码一起改坏。 |
+| #217 irf_cgraph 经实测无缺陷，是我的度量方法错了 | 审计 §7.14 | — | 续未核实项 | **曾误判为「参数被忽略」**：用 `sum(len(ax.get_lines()) for ax in fig.get_axes())` 计数，`show_ci=True` 与 `False` 都得 **8**。**结论是错的**——`show_ci` 走的是 `axis.fill_between(...)`，**产生 `PolyCollection`，不出现在 `get_lines()` 里**。
+**正确判据与实测**：`len(ax.collections)` 在 `show_ci=True` 时为 **1**、`False` 时为 **0**；`level` 使置信带高度单调增（`0.90/0.95/0.99` → **`1.0374/1.0569/1.0996`**）。**故 `irf_cgraph` 的参数全部生效，审计行的 ✅ 是对的，❌ 只针对 `plot#opts`（现已确认经 `**plot_kwds` 透传）。**
+**教训已写入 `error.md #482`**：matplotlib 的 `Line2D`/`PolyCollection`/`PathCollection` 互不包含，**比对图形参数时应读数据而非数图元**；**「数出来一样」不等于「没生效」，先怀疑自己的度量**。 |

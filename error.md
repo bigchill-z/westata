@@ -9854,3 +9854,29 @@ Stata 在同一序列上**不收敛**（"flat log likelihood"），无从对照�
 
 **教训**：**静态扫描的产出必须逐项实测验证**，不能直接批量「修复」——
 否则会把 55 个中的 3 个真缺陷和 52 个正常代码一起改坏。
+
+## 482. 验证绘图参数时数错了图元：`fill_between` 不是 `Line2D`
+
+**场景**（第 241 轮）：我怀疑 `irf_cgraph` 的 `show_ci`/`level` 被忽略，依据是
+`sum(len(ax.get_lines()) for ax in fig.get_axes())` 在 `show_ci=True` 与 `False` 下**都等于 8**。
+
+**结论是错的**。`show_ci` 用的是 `axis.fill_between(...)`，它产生的是 **`PolyCollection`**，
+**不出现在 `ax.get_lines()` 里**。正确判据：
+
+```python
+len(ax.collections)      # fill_between 的结果
+```
+
+实测：`show_ci=True` → `collections=1`、`show_ci=False` → `collections=0`；**参数完全生效**。
+`level` 同理：置信带高度随 `0.90 → 0.95 → 0.99` 单调增（`1.0374 → 1.0569 → 1.0996`）。
+
+**教训**：
+- **matplotlib 的图元分类要先确认**：折线是 `Line2D`（`get_lines`），
+  填充带/阴影是 `PolyCollection`（`collections`），散点是 `PathCollection`，**三者互不包含**；
+- **比对图对象时，应当比对「可视化差异」而不是「某种图元的数量」**——
+  更稳的做法是直接读数据（如 `fill_between` 顶点的 y 范围）；
+- **「数出来一样」不等于「没生效」**，**先怀疑自己的度量方式**，再怀疑代码。
+  **这一轮我差点把一处正常代码判成缺陷。**
+
+**同源**：`error.md #475`（在说某选项无效前先 grep 全仓库）。
+这条补充：**在说某绘图参数无效前，先确认自己统计的是正确的图元类型**。

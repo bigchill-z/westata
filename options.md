@@ -4327,3 +4327,8 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 | #215 rdrobust 的 rho 同属「接受但忽略」，已一并拒绝 | 审计 §8.13 | — | 续 #214 | **与 `bias_bandwidth` 同源**：`rho` 同样被构造器存储、`_rdrobust_impl` 从未收到——实测 `rho` 取 `0.5`/`1.0`/`2.0` 均得同一 `tau .83146094`/`se .10619184`。**两者关系**：`rho` 的作用是**缩放偏置带宽**（Stata `rho(0.5)` 只把 `b_l .58846443` 移到 `.69623978`，`tau` 与 `h_l` 不变），**而本包没有偏置带宽步骤，故 `rho` 无可缩放对象**——这正是两者必须一并处理的理由。**均已改为明确拒绝并引用实测值。**
 **连带修正一个「把缺陷写成设计」的测试**：`test_rho_is_recorded_without_changing_the_estimate` 曾断言 `rho` 「被记录但不改变估计」，**把缺陷当成了预期行为**；已重写为断言拒绝，并在 docstring 说明原委。
 **另登记**：`notrace` 进 `STATA_NEGATIVE_OPTIONS`（`check_api_conventions` 从 1 → 0 待修）。rdrobust 套件 **501 项通过**；两个检查器均 0 待修。 |
+| #216 扫描出的其余 53 项经实测均为误报或有意设计 | 全包 | — | 续 #214/#215 | **AST 扫描「存储但未读取」得 55 项，逐个实测后只有 `bias_bandwidth` 与 `rho` 是真缺陷**（已修）。**其余三类**：
+①**误报**（20+ 项）：`Synth` 的 `unit`/`time`/`trunit`/`depvar` 等——**实际调用完全正常**，`getattr` 与下游函数消费了它们，静态正则看不到；`MultinomialLogit.exog` 是位置参数。
+②**有意设计**：`Synth` 的 `sigf`/`margin`/`bound` **确实不影响数值**，但代码有 `NUMERICALLY_INACTIVE_QP` 常量说明理由（Stata 的效果来自 C++ 内点法收敛，本包用 SLSQP/Powell 无对应物），**且结果对象带 `numerically_inactive=('sigf',)` 字段供调用者查证**——**这是诚实的降级，不是缺陷**。
+③**个别需注意**：`technique` 被明确拒绝（`ValueError: synth: ml options ...`），行为清晰。
+**教训已写入 `error.md #481`**：静态扫描的产出必须逐项实测，否则会把 3 个真缺陷与 52 处正常代码一起改坏。 |

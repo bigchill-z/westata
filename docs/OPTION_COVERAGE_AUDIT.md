@@ -701,7 +701,7 @@
 | `exog()` | `exog` | ✅ | varsoc.py:335 | |
 | `noconstant` | `constant=False` | ✅ | varsoc.py:336 | |
 | `level()` | `select_order(level=)` | ✅ | tseries.py `select_order` | **已实现**，与 **LR/df/p 三列**同时加入（LR 123.5005/7.5780/4.5614/0.9010 对 Stata 123.5/7.578/4.5614/.90104）；`constraints()` 为 **⛔**（Stata 明确拒绝约束滞后，`varsoc.sthlp:146-152`）；`lutstats`/`separator()` 仍缺；见 §13.171 |
-| 后估计 `estimates()` | 无 | ❌ | | 仅前估计版 |
+| 后估计 `estimates()` | 无后估计入口；预估形式 `var_select_order(...)` | ⚠️ | tseries.py | **不是「选项缺失」而是「后估计形式缺失」**，且**该选项本身在无约束 VAR 上不改变任何输出**。**实测（200 行、2 变量）**：`var y1 y2, lags(2)` 后 `varsoc y1 y2, maxlag(3)` 与 `varsoc y1 y2, maxlag(3) estimates(m2)`（已 `estimates store m2`）**输出逐行完全相同**——LL、LR、FPE、AIC、HQIC、SBIC 全部一致。**`estimates()` 的真实用途**是让后估计 `varsoc` 继承**已存估计的约束与外生项**；无约束纯 VAR 下无可继承。**后估计形式的语义已实测**：`var y1 y2, lags(2)` 后裸 `varsoc` 打印 5 行（lag 0-2）、`Sample: 3 thru 200`、`N=198`——**maxlag 与样本取自已拟合模型**，而非 `maxlag()` 参数。**未实现原因**：`VARResults` 不保留估计用的数据框（只存设计），实现后估计形式须改 `VARResults` 的 dataclass 签名以携带 frame——**为无输出差异的选项改动核心契约，不划算** |
 
 ### 7.10 `var_stable`/`vec_stable` → `varstable`/`vecstable`
 
@@ -940,7 +940,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 - **Stata**：`aic .=1.2922036`、`bic 1.2922036`、`mbic 1.2922036`（**三者相同**）、`aicc 1.0956005`（不同）
 - **本包**：`aic .87536457`、`bic .87536457`（相同）、`aicc .92579446`、`mbic .92579446`（相同）
 **分组结构不同**：Stata 把 `mbic` 归入 aic/bic 一派，本包把它与 `aicc` 归为一派。绝对值也不同（`.875~.926` 对 `1.096~1.292`），**故准则公式或候选集构造有实质差异**。**`cv`/`plugin`/`cvpost` 被明确拒绝**（未实现）。**注**：单预测变量时四个准则都返回同一值（`.77968214`），因无可选子集——**用单预测变量测准则是无效 fixture**。**大面板（10×24）上 Stata 两次运行均 >10 分钟超时**，故用小面板 |
-| `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无 | ❌ | | |
+| `estimate(ols\|lasso)`/`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` | 无；`method=`/`criterion=` 部分相关 | ⚠️ | rcm.py | **`estimate()` 未实现，且 `lasso` 分支在 Stata 侧未能取得基线**：`rcm y x1 x2, trunit(1) trperiod(19) estimate(lasso)` 在 10×24 的合成面板上**运行超过 20 分钟未返回**，已中止（`estimate(ols)` 与默认路径未单独取得）。**接口差异需注意**：本包 `rcm` 的 `method=`（默认 `"forward"`）与 `criterion=`（默认 `"aicc"`）**不是** Stata 的 `estimate()`——前者是预测子选择方向，后者是选择准则；`estimate(ols|lasso)` 指的是**反事实模型的估计方法**（OLS vs Lasso），是第三个维度。**`grid()`/`fold()`/`seed()`/`fill()`/`placebo()` 均未实现**（Lasso 调参与安慰剂推断的配套选项）|
 | `frame()`/`nofigure`/`savegraph()` | 无 | ⛔ | | 图形/frame |
 
 ### 8.13 `rdrobust` → rd_robust()/RDRobust

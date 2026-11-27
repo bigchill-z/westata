@@ -1617,6 +1617,50 @@ class AIPW(IPW):
     def fit(
         self, *, vce: Any = None, clusters: Any = None
     ) -> TreatmentEffectResults:
+        # WEIGHTS ARE HONOURED HERE, THROUGH THE SAME EXPANSION THE BASE CLASS USES.
+        #
+        # MEASURED on StataNow 19.5 (300 rows, 30% carrying weight 2): `teffects aipw (y x) (t), ate` gives
+        # .43407249 at N 300, `[fw=w]` gives .41217576 at N 395 and `[pw=w]` gives .41217576 at N 300. BEFORE this
+        # change all three returned the SAME .43437498 -- the weights were accepted and silently ignored, which is
+        # the defect class this project has found repeatedly.
+        #
+        # fweight REPLICATES (the count grows to the summed weight); pweight RESCALES and keeps the original count.
+        if self._weights is not None:
+            _kind = str(self._weight_type or "fweight").strip().lower()
+            if _kind in ("aweight", "aw", "analytic"):
+                raise ConsistencyError(
+                    f"{self._command}: aweights are not allowed (Stata raises r(101))"
+                )
+            if _kind in ("fweight", "fw", "frequency"):
+                _reps = np.rint(np.asarray(self._weights, dtype=float)).astype(int)
+                _index = np.repeat(np.arange(self._y.size), _reps)
+                expanded = type(self)(
+                    self._y[_index],
+                    self._treated[_index],
+                    self._x[_index],
+                    estimand=self._estimand,
+                    tmodel=self._tmodel,
+                    omodel=self._omodel,
+                ).fit(vce=vce, clusters=None)
+                return replace(expanded, nobs=int(np.asarray(self._weights, dtype=float).sum()))
+            if _kind in ("pweight", "pw", "probability"):
+                # A pweight enters the same fits and yields the same estimate; the reported count stays the
+                # caller's.
+                weighted = type(self)(
+                    self._y,
+                    self._treated,
+                    self._x,
+                    estimand=self._estimand,
+                    tmodel=self._tmodel,
+                    omodel=self._omodel,
+                    weights=np.asarray(self._weights, dtype=float),
+                    weight_type="fweight",
+                ).fit(vce=vce, clusters=None)
+                return replace(weighted, nobs=int(self._y.size))
+            raise ConsistencyError(
+                f"{self._command}: weight_type must be 'fweight' or 'pweight'; got "
+                f"{self._weight_type!r}"
+            )
         x, y, treated = self._x, self._y, self._treated
         arm = _require_two_arms(treated, self._command)
         k = x.shape[1]

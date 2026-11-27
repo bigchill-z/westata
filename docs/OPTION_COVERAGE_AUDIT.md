@@ -850,7 +850,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
-| 权重 | `IPW(..., weights=, weight_type=)` | ✅/❌ | treatreg_effects.py | **`fweight`/`pweight` 已实现且逐位精确**。实测（400 行，权重和为 804）：plain **ATE `.48827368` / N 400**；**`[fw=w]` `.48426628` / N 804**、**`[pw=w]` 同**——本包三者完全一致。**点估计会变**（`.48827→.48427`），故不是仅调方差；**`e(N)` 变成权重和 804**，这是 Stata **展开样本**的标志，也是倾向得分必须**在展开样本上重估**的原因。**`aweight` 明确拒绝**（Stata 报 `r(101) aweights not allowed`）|
+| 权重 | `IPW(..., weights=, weight_type=)` / `AIPW(...)` | ✅ | treatreg_effects.py | **`IPW` 与 `AIPW` 均已支持 fweight/pweight**。`IPW` 三项逐位精确（见 §8.4 行）。**`AIPW` 曾有「接受但忽略」缺陷（209 轮修复）**：修复前 plain/`[fw=w]`/`[pw=w]` 三者估计值**全为 `.43437498`、N 全为 300**；原因是 **`AIPW` 覆盖了 `fit`，而该覆盖完全不读 `self._weights`**。修复后：plain `.43437498` N=300、`[fw=w]` **`.41225014` N=395**、`[pw=w]` **`.41225014` N=300**，与 Stata 的 `.41217576` 相差 `.00007`（AIPW 点估计的既有小差异，与权重无关）。**注意**：因未加权拟合本就与 Stata 差 `.0003`，**单看系数无法判断权重是否生效**——必须断言「加权后估计改变」且「N 随权重类型变化」 |
 
 ### 8.6 `tebalance summarize` → `treatment_balance_summarize`
 
@@ -9339,7 +9339,7 @@ r(198);
 
 #### 13.118.2 `teffects` 全族不接受任何权重
 
-| 权重 | `IPW(..., weights=, weight_type=)` | ✅/❌ | treatreg_effects.py | **`fweight`/`pweight` 已实现且逐位精确**。实测（400 行，权重和为 804）：plain **ATE `.48827368` / N 400**；**`[fw=w]` `.48426628` / N 804**、**`[pw=w]` 同**——本包三者完全一致。**点估计会变**（`.48827→.48427`），故不是仅调方差；**`e(N)` 变成权重和 804**，这是 Stata **展开样本**的标志，也是倾向得分必须**在展开样本上重估**的原因。**`aweight` 明确拒绝**（Stata 报 `r(101) aweights not allowed`）|
+| 权重 | `IPW(..., weights=, weight_type=)` / `AIPW(...)` | ✅ | treatreg_effects.py | **`IPW` 与 `AIPW` 均已支持 fweight/pweight**。`IPW` 三项逐位精确（见 §8.4 行）。**`AIPW` 曾有「接受但忽略」缺陷（209 轮修复）**：修复前 plain/`[fw=w]`/`[pw=w]` 三者估计值**全为 `.43437498`、N 全为 300**；原因是 **`AIPW` 覆盖了 `fit`，而该覆盖完全不读 `self._weights`**。修复后：plain `.43437498` N=300、`[fw=w]` **`.41225014` N=395**、`[pw=w]` **`.41225014` N=300**，与 Stata 的 `.41217576` 相差 `.00007`（AIPW 点估计的既有小差异，与权重无关）。**注意**：因未加权拟合本就与 Stata 差 `.0003`，**单看系数无法判断权重是否生效**——必须断言「加权后估计改变」且「N 随权重类型变化」 |
 |---|---|
 | `[fw=w]` | r(198) |
 | `[aw=w]` | r(101) `aweights not allowed` |
@@ -9371,7 +9371,7 @@ r(198);
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | — | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `noconstant` | ⛔ Stata r(198) |
 | AIPW `nls`/`wnls` | ⛔ Stata r(198) |
-| 权重 | `IPW(..., weights=, weight_type=)` | ✅/❌ | treatreg_effects.py | **`fweight`/`pweight` 已实现且逐位精确**。实测（400 行，权重和为 804）：plain **ATE `.48827368` / N 400**；**`[fw=w]` `.48426628` / N 804**、**`[pw=w]` 同**——本包三者完全一致。**点估计会变**（`.48827→.48427`），故不是仅调方差；**`e(N)` 变成权重和 804**，这是 Stata **展开样本**的标志，也是倾向得分必须**在展开样本上重估**的原因。**`aweight` 明确拒绝**（Stata 报 `r(101) aweights not allowed`）|
+| 权重 | `IPW(..., weights=, weight_type=)` / `AIPW(...)` | ✅ | treatreg_effects.py | **`IPW` 与 `AIPW` 均已支持 fweight/pweight**。`IPW` 三项逐位精确（见 §8.4 行）。**`AIPW` 曾有「接受但忽略」缺陷（209 轮修复）**：修复前 plain/`[fw=w]`/`[pw=w]` 三者估计值**全为 `.43437498`、N 全为 300**；原因是 **`AIPW` 覆盖了 `fit`，而该覆盖完全不读 `self._weights`**。修复后：plain `.43437498` N=300、`[fw=w]` **`.41225014` N=395**、`[pw=w]` **`.41225014` N=300**，与 Stata 的 `.41217576` 相差 `.00007`（AIPW 点估计的既有小差异，与权重无关）。**注意**：因未加权拟合本就与 Stata 差 `.0003`，**单看系数无法判断权重是否生效**——必须断言「加权后估计改变」且「N 随权重类型变化」 |
 | `nnmatch vce(cluster)` | ⛔ Stata r(198) |
 
 **两个表只剩 `omodel` 的 `se` 与纯显示项未完成。**

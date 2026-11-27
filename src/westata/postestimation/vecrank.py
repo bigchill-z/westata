@@ -316,7 +316,80 @@ class VecRankResults:
         # `e(rank)` empty, so the suppression covers the whole table rather than any row of it.
         if self.notrace:
             return ""
+        if self.ic:
+            lines.extend(self._information_criteria_block())
         return "\n".join(lines)
+
+    def _information_criteria_block(self) -> "list[str]":
+        """``ic``'s criteria block, with Stata's selection markers.
+
+        TRANSCRIBED FROM ``__vecu.ado``, where three separate pieces combine:
+
+        1. ``MKic`` (line 1324) computes the values::
+
+               AIC  = (-2*LL + 2*k) / T
+               SBIC = (-2*LL + ln(T)*k) / T
+               HQIC = (-2*LL + 2*ln(ln(T))*k) / T
+
+        2. ``__vecu.ado:504-517`` picks the marked rank by walking ``i = 1..cvcols`` where **``cvcols`` counts the
+           TRACE STATISTICS, i.e. ``equations - 1``** -- so the last rank, which has no statistic, never competes. The
+           walk starts at 1 and updates only on a STRICTLY smaller value.
+
+        3. ``__vecu.ado:575-578`` stores ``k_cesbic = r_bic - 1`` and ``vecrank.ado:323-332`` places the star where
+           that equals the rank.
+
+        STEP 2 IS WHAT MAKES IT REPRODUCIBLE. MEASURED on the reference system
+        (``e(sbic) = 6.3408289 / 5.9331551 / 5.7584376``): comparing all three marks rank 2, but Stata marks rank 1
+        because ``cvcols = 2`` and the third SBIC is never reached. Both criteria land on 1, matching
+        ``e(k_cesbic)`` and ``e(k_cehqic)`` exactly -- which is how the bound was identified.
+        """
+
+        observations = float(self.nobs)
+        log_n = float(np.log(observations))
+        log_log_n = float(np.log(log_n))
+        criteria = []
+        for row in self.rows:
+            k = float(row.params)
+            base = -2.0 * float(row.loglikelihood)
+            criteria.append(
+                {
+                    "sbic": (base + log_n * k) / observations,
+                    "hqic": (base + 2.0 * log_log_n * k) / observations,
+                    "aic": (base + 2.0 * k) / observations,
+                }
+            )
+
+        def _marked(key: str) -> int:
+            bound = max(len(criteria) - 1, 1)
+            chosen = 1
+            smallest = criteria[0][key]
+            for position in range(2, bound + 1):
+                if criteria[position - 1][key] < smallest:
+                    smallest = criteria[position - 1][key]
+                    chosen = position
+            return chosen - 1
+
+        marked_sbic = _marked("sbic")
+        marked_hqic = _marked("hqic")
+        block = [
+            "-" * 74,
+            "Maximum",
+            f"{'rank':>7}{'Params':>8}{'LL':>13}{'Eigenvalue':>12}"
+            + f"{'SBIC':>12}{'HQIC':>12}{'AIC':>12}",
+        ]
+        for row, values in zip(self.rows, criteria):
+            line = f"{row.rank:>7}{int(row.params):>8}{row.loglikelihood:>13.5f}"
+            if np.isfinite(row.eigenvalue):
+                line += f"{row.eigenvalue:>12.5f}"
+            else:
+                line += " " * 12
+            line += f"{values['sbic']:>12.6f}" + ("*" if row.rank == marked_sbic else " ")
+            line += f"{values['hqic']:>12.6f}" + ("*" if row.rank == marked_hqic else " ")
+            line += f"{values['aic']:>12.6f}"
+            block.append(line.rstrip())
+        block.append("-" * 74)
+        block.append("* selected rank")
+        return block
 
 
 def _vecrank_significant(value: float, digits: int) -> str:

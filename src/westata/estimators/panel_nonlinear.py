@@ -1839,6 +1839,24 @@ class _PanelBase:
                 _phi_moment = float(np.sum((y - mu) ** 2) / max(float(y.size), 1.0))
                 if _phi_moment > 0.0:
                     residual = residual / np.sqrt(_phi_moment)
+            elif _family in ("poisson", "nbinomial"):
+                # THE PEARSON DISPERSION APPLIES TO THE COUNT FAMILIES TOO, AND THIS IS WHAT CLOSED THE 10% GAP IN
+                # `xtnbreg, pa`.
+                #
+                # MEASURED on StataNow 19.5 (60x8 panel, Poisson counts): Stata's `e(R)` matrix reports the working
+                # correlation directly, alpha = .37622851, while this estimator produced .21335753. Testing the
+                # candidate explanations against a FIXED beta:
+                #
+                #     Poisson residuals sd = sqrt(mu)                alpha = .63188031
+                #     NB residuals      sd = sqrt(mu + mu^2)         alpha = .21335753   (what the code did)
+                #     the same, divided by sqrt(phi) with phi = S/N  alpha = .37618090   (Stata: .37622851)
+                #
+                # so the missing piece was a dispersion divisor, and the denominator is N -- NOT N-k, which lands on
+                # .37461348, and not N-N_g or N_g, which are far off. The residual 5e-5 is the beta approximation in
+                # that check, not a formula difference.
+                _phi_moment = float(np.sum(residual**2) / max(float(y.size), 1.0))
+                if _phi_moment > 0.0:
+                    residual = residual / np.sqrt(_phi_moment)
             numerator = 0.0
             denominator = 0.0
             for index, group in enumerate(slices):

@@ -209,6 +209,7 @@ class TreatmentEffectsPsmatch:
         outcome: str = "",
         caliper: float | None = None,
         treatment_model: str = "logit",
+        fweight: Any = None,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -218,6 +219,7 @@ class TreatmentEffectsPsmatch:
         self.outcome = outcome
         self.caliper = caliper
         self.treatment_model = treatment_model
+        self.fweight = fweight
 
     @classmethod
     def from_variables(
@@ -231,6 +233,7 @@ class TreatmentEffectsPsmatch:
         tie_tolerance: float = 1e-09,
         caliper: float | None = None,
         treatment_model: str = "logit",
+        fweight: Any = None,
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -252,15 +255,47 @@ class TreatmentEffectsPsmatch:
             outcome="",
             caliper=caliper,
             treatment_model=treatment_model,
+            # `fweight=` here is a COLUMN NAME; the constructor takes the VALUES.
+            fweight=(
+                frame[str(fweight)].to_numpy(dtype=float) if fweight is not None else None
+            ),
         )
 
     def fit(self) -> PsmatchResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """Estimate.  No ``cov_type`` -- see the class docstring.
 
+        FREQUENCY WEIGHTS EXPAND THE SAMPLE. MEASURED on StataNow 19.5 (300 rows, 30% carrying weight 2):
+        `teffects psmatch (y) (t x), ate` gives .46835226 at N 300 and `[fw=w]` gives .45986913 at N 395. `[pw=w]` is
+        REFUSED by Stata here (r(101) pweights not allowed), so only fweight is accepted.
+        """
+
+        if self.fweight is None:
+            return _teffects_psmatch_impl(
+                self.response,
+                self.treatment,
+                self.covariates,
+                nneighbor=self.nneighbor,
+                tie_tolerance=self.tie_tolerance,
+                outcome=self.outcome,
+                caliper=self.caliper,
+                tmodel=self.treatment_model,
+            )
+        weights = np.asarray(self.fweight, dtype=float).reshape(-1)
+        if weights.size != np.asarray(self.response, dtype=float).size:
+            raise ConsistencyError(
+                f"teffects psmatch: the weight has {weights.size} entries but the model has "
+                f"{np.asarray(self.response, dtype=float).size} observations"
+            )
+        if np.any(weights < 0) or not np.all(np.isfinite(weights)):
+            raise ConsistencyError(
+                "teffects psmatch: frequency weights must be finite and non-negative"
+            )
+        reps = np.rint(weights).astype(int)
+        index = np.repeat(np.arange(reps.size), reps)
         return _teffects_psmatch_impl(
-            self.response,
-            self.treatment,
-            self.covariates,
+            np.asarray(self.response, dtype=float)[index],
+            np.asarray(self.treatment)[index],
+            np.asarray(self.covariates, dtype=float)[index],
             nneighbor=self.nneighbor,
             tie_tolerance=self.tie_tolerance,
             outcome=self.outcome,

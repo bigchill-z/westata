@@ -822,7 +822,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `level(#)` | `fit(level=)` 存在但**被 SE 阻塞** | ⚠️ | psmatch.py `se = nan` | **记录准确**：参数存在，但 `se` 为 NaN 使区间恒为 NaN；根因是 Abadie-Imbens 影响函数未实现（§13.155）|
 | `caliper(#)` | `caliper=` | ✅ | psmatch.py:206,319-321 | |
 | `pstolerance()`/`osample()`/`control()`/`tlevel()`/`generate()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
-| fweight | `TreatmentEffectsNnmatch(..., weights=, weight_type="fweight")` | ✅ | nnmatch.py | **已实现且逐位精确**：300 行下 **plain `atet .32579023`（N=300）**、**`[fw=w]` `atet .38899502`（N=384）**——与 Stata `teffects nnmatch (y x1 x2) (t) [fw=w], atet` 完全一致，**含 freqweight 的样本扩张（N 300→384）**。**语法实测**：`[fw=w]` 须写在 `(t)` 之后、`, atet` 之前；写到选项后会报 `options [ fw = w ] are not allowed`；`[pw=w]` 报 `pweights not allowed`（Stata 拒绝，本包同）|
+| fweight | `TreatmentEffectsPsmatch(..., fweight=)` / `from_variables(..., fweight="w")` | ✅ | psmatch.py | **211 轮已实现且逐位精确**（300 行，30% 权重 2）：plain **`ate .46835226`（N=300）**、**`[fw=w]` `.45986913`（N=395）**——与 Stata 完全一致，**含样本扩张**。**`[pw=w]` 被 Stata 拒绝**（`r(101) pweights not allowed`），故本包只收 `fweight=`，不提供会被拒的 `weight_type`。**`from_variables` 的 `fweight=` 是列名**（构造器收数值），已分别处理 |
 
 ### 8.4 `teffects ra` → TreatmentEffectsRa/RegressionAdjustment
 

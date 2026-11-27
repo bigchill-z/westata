@@ -1017,7 +1017,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 命令 | 已实现 | 主要缺失 |
 |---|---|---|
 | `lincom` | `lincom_as_stata(results, "x1 + x2")` | ✅ | postestimation/api.py | **已实现且逐位精确**：实测（100 行）Stata 与本体均为 **`.3973179 / .1551053 / 2.56 / 0.012 / [.0894769, .705159]`**（R-N5 迁移后名为 `lincom_as_stata`）|
-| `nlcom` | `nlcom(results, "_b[x1] + _b[x2]")` > | ✅ | postestimation | **已实现**：实测可用（须写 `_b[x]`，裸名被明确拒绝并给出提示）。此前标 ❌ 是按 Stata 原名查顶层 `hasattr` 所致 |
+| `nlcom` | `result.nlcom("_b[x1] + _b[x2]")` | ✅ | postestimation/nonlinear.py | **252 轮复核：完全可用且逐位精确**。实测（200 行，`y ~ x1 + x2`）：`nlcom _b[x1] + _b[x2]` → **Stata `_nl_1 = .7138365`/`se .0929127`/`z 7.68`/`ci [.5317309, .8959422]`，本包 `estimate .7138365` 完全相同**。返回 `LincomResults`，含 `estimate`/`std_err`/`pvalue`/`ci_lower`/`ci_upper`/`df`/`level`/`eform`/`expression` 全字段。**表达式须写 `_b[x]`**（裸名被明确拒绝并给出提示，见该行旧记录）。**`nlcom`/`lincom`/`testnl` 套件 167 项通过**——**此前标 ❌ 是过时标记** |
 | `test` | `test(..., coef=, mtest=, df=)` | ✅ | api.py `test_as_stata` | **`coef`/`mtest`/`df()` 均已实现**（`df()` 为本轮新增）。实测（200 点，`test x1 = 0`）：**`F` 恒为 `51.856751`**（Stata `51.86`），p 随 df 变化：默认 `.000000`、**`df(1)` `.087843`**（Stata `.0878`）、`df(10)` `.000029`。`accumulate`/`notest`/`common`/`constant`/`nosvyadjust`/`minimum` 仍缺 |
 | `testnl` | `testnl(results, "_b[x1] = _b[x2]")` | ✅ | postestimation | **已实现**，与 `nlcom` 同一解析器 |
 

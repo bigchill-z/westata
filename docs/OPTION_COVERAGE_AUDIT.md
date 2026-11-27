@@ -764,7 +764,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata | 状态 | 备注 |
 |---|---|---|---|
 | 单因子 Wilks' lambda | `Manova(...).fit()` | ✅ | |
-| `noconstant`/`dropemptycells` | `Manova.from_formula(..., noconstant=True)`；`dropemptycells` 未实现 | ⚠️ | systems.py | **`noconstant` 已于 216 轮实现并逐位精确**（120 行、3 组、2 个响应）：plain **`rank 6` / `df_r 117` / `k 6`**，`noconstant` **`rank 4` / `df_r 118` / `k 4`**——与 Stata 完全一致；`N`（120）与 `df_m`（2）**不受影响**。**关键细节**：`rank` 减 2（每方程一个截距），但 **`df_r` 只加 1**——合并的多变量检验只释放一个自由度，而不是每方程一个。**我第一版按 `n_equations` 加 2 得 119，测试立即抓住。****`dropemptycells` 未实现**（空单元处理，未测量）|
+| `noconstant`/`dropemptycells` | `Manova.from_formula(..., noconstant=True)`；`dropemptycells` **无可观测作用** | ✅ | systems.py | **`noconstant` 已实现并逐位精确**（120 行、3 组、2 响应）：plain `rank 6`/`df_r 117`/`k 6`，`noconstant` **`rank 4`/`df_r 118`/`k 4`**；`N` 与 `df_m` 不变。**`rank` 减 2 但 `df_r` 只加 1**（合并检验只释放一个自由度）。**`dropemptycells` 经三种构造实测对 `e()` 无影响**：①3 组×2 因子（组2 无 f2=2）—— plain 与 dropempty 的 `df_r`/`rank` 全同；②3×3 交互缺 (2,3) 单元——同样全同；③全设计缺单元——两者都报 `r(506) failure for model term`，**dropempty 并不能修复**。**输出行数与字符数亦完全相同（31 行/1967 字符）**。**故在本包支持的「单因子 manova」范围内它无可观测作用**（多因子本包不支持，无法触发其真实用途）|
 | 多因子/嵌套(`\|`)/协变量 | 显式 UnsupportedError | ⛔ | systems.py:52-53,1597-1600 |
 | Pillai/Hotelling/Roy 的 F 检验 | 仅属性 | ⚠️ | 属 manovatest 范畴，未渲染 |
 

@@ -4372,3 +4372,6 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 候选③**得分缺常数因子**——**排除**：所需放大倍数为 **27.44**（`var` 比），而 `n_groups = 60`、`√60 = 7.75`，**无任何自然来源**。
 **故结论是得分/面包的**结构**不对，需查 Stata 条件 Poisson 的 `vce(robust)` 定义**，而不是调系数。
 **另核实（§6.3）**：`xtprobit` 的 `constraints()` **已实现**（`PanelProbit.fit(constraints=)`），实测能进入求解器（报错是**语法**要求 `"x = 0.5"` 含 `=`，不是功能缺失）。`xtprobit` 不支持 `fe` 是**正确**的（该似然无充分统计量），支持 `re`/`pa`。 |
+| #225 xtpoisson robust 的公式仍不可读；offset 已完整实现但未暴露 | 审计 §6.3/§6.4 | — | 续 #224 | **① `xtpoisson robust` 的公式确实取不到**：`xtpoisson_fe_p.ado`（6 行）只 `end` 到 `xtcnt_p`，而 `xtcnt_p.ado`（172 行）是**后估计 `predict`** 的实现，与方差无关——**核心方差仍在编译的 Mata 中**，与 §224 的结论一致。
+**② 但发现 `offset()` 的机制已完整存在，只是没接到公开 API**：`_panel_offset` 在 6 处被使用，**全部形如 `if getattr(self, "_panel_offset", None) is not None:`**（1495、1765、3378 等行），而**运行时该属性为 `None`**（既无定义也无赋值）——**即内部已支持 offset，但 `PanelLogit/PanelProbit/PanelPoisson.fit` 都没有 `offset=` 参数，`from_formula` 也不接收 offset 列名**，这一机制从未被激活。
+**目标值已取得**（60 组×8 期，`y ~ Poisson(exp(0.3+0.4x+0.5·off+a_i))`）：Stata `fe` plain `b .41834274`/`se .03926384` → **`fe offset(off)` `b .31039539`/`se .04154611`**；`re offset(off)` `b .32296062`。**差异显著，不是空操作。****下一步**：在三个类的 `fit`/`from_formula` 上加 `offset=` 并赋值给 `self._panel_offset`，随后对照上述目标值。 |

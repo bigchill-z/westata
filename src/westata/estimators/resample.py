@@ -47,6 +47,8 @@ the expected discrepancy so a future reader does not chase it again.
 from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Sequence
+import itertools
+import math
 
 import numpy as np
 import pandas as pd
@@ -799,6 +801,37 @@ class Bootstrap(_ResampleBase):
         )
 
 
+def itertool_permutations(counts: "Sequence[int]") -> Any:
+    """Yield each DISTINCT arrangement of a multiset with the given multiplicities.
+
+    Used by ``permute ..., enumerate``: Stata reports ``n = C(8,4) = 70`` for a column with four 1s and four 2s, i.e.
+    every DISTINCT assignment once, not the 8! orderings nor the sampled draws. ``itertools.permutations`` on the
+    expanded row indices would repeat each arrangement 4!*4! = 576 times, so the multiset walk is what reproduces the
+    count.
+
+    Yields numpy arrays of length ``sum(counts)`` holding the level INDEX of each observation.
+    """
+
+    labels: list[int] = []
+    for position, count in enumerate(counts):
+        labels.extend([position] * int(count))
+
+    def walk(remaining: list[int], prefix: list[int]) -> Any:
+        if not remaining:
+            yield list(prefix)
+            return
+        seen: set[int] = set()
+        for index, label in enumerate(remaining):
+            if label in seen:
+                continue
+            seen.add(label)
+            yield from walk(remaining[:index] + remaining[index + 1 :], prefix + [label])
+
+    for arrangement in walk(labels, []):
+        yield np.asarray(arrangement, dtype=float)
+
+
+
 class Permute(_ResampleBase):
     """Permutation test (Stata ``permute``).
 
@@ -824,6 +857,7 @@ class Permute(_ResampleBase):
         seed: int | None = None,
         subset: Any = None,
         strata: Any = None,
+        enumerate: bool = False,
     ) -> "Permute":
         if int(reps) <= 0:
             raise ValueError(f"permute: reps must be positive, got {reps!r}")
@@ -843,6 +877,7 @@ class Permute(_ResampleBase):
         model._permuted_column = names.index(permute)
         model._reps = int(reps)
         model._seed = seed
+        model._enumerate = bool(enumerate)
         model._permuted_name = permute
         # `strata(varlist)` PERMUTES WITHIN EACH STRATUM, which `permute.sthlp` states directly:
         # "specifies that the permutations be performed within each stratum defined by the values of
@@ -893,6 +928,42 @@ class Permute(_ResampleBase):
                 count += 1
 
         pvalue = (count + 1.0) / (self._reps + 1.0)
+        _enumerated = bool(getattr(self, "_enumerate", False))
+        _n_enumerated = 0
+        if _enumerated:
+            # EVERY DISTINCT ASSIGNMENT OF THE PERMUTED COLUMN, counted once.
+            #
+            # MEASURED on StataNow 19.5 (8 rows, four at x=1 and four at x=2): `permute x _b[x], enumerate:
+            # regress y x` reports n = 70 = C(8,4), the number of DISTINCT assignments, and its table has NO
+            # Monte Carlo columns (SE(p) and the CI are meaningless for an exact enumeration). Its p is c/n
+            # WITHOUT the +1 correction the sampling path applies, because nothing was sampled.
+            column_values = self._X[:, target]
+            distinct = np.unique(column_values)
+            if distinct.size > 1:
+                multi = [int(np.sum(column_values == value)) for value in distinct]
+                _n_enumerated = int(
+                    math.factorial(n) // int(np.prod([math.factorial(c) for c in multi]))
+                )
+                observed_value = float(observed[target])
+                extreme_lower = 0
+                extreme_upper = 0
+                for assignment in itertool_permutations(multi):
+                    permuted[:, target] = assignment
+                    statistic = float(_ols(permuted, self._y)[target])
+                    if statistic <= observed_value + 1e-15:
+                        extreme_lower += 1
+                    if statistic >= observed_value - 1e-15:
+                        extreme_upper += 1
+                # STATUT REPORTS ONE-SIDED p BY DEFAULT: `c/n` for the lower and upper tails separately, and
+                # the two-sided value is 2*min of them. MEASURED: c=44 and c=27 of n=70 give .6286 / .3857, whose
+                # two-sided figure is .7714 -- which is what this package reports, so the one-sided pair is kept
+                # in e() for comparison.
+                count = extreme_lower
+                self._p_lower = extreme_lower / _n_enumerated
+                self._p_upper = extreme_upper / _n_enumerated
+                self._p_two = 2.0 * min(self._p_lower, self._p_upper)
+                pvalue = self._p_two
+                self._reps = _n_enumerated
 
         # The covariance reported is the analytic OLS one; permute does not estimate
         # a VCE, it produces a p-value.

@@ -1646,9 +1646,14 @@ class _PanelBase:
         covariance = bread @ meat @ bread * _small_sample_factor
         return 0.5 * (covariance + covariance.T)
     def _fit_gee(
-        self, *, maxiter: int, strict: bool, robust: bool = False
+        self,
+        *,
+        maxiter: int,
+        strict: bool,
+        robust: bool = False,
+        corr: str = "exchangeable",
     ) -> StataResults:
-        """Population-averaged GEE with an exchangeable working correlation.
+        """Population-averaged GEE with a chosen working correlation.
 
         ``xtlogit, pa`` *is* ``xtgee, family(binomial) link(logit)
         corr(exchangeable)``: the coefficients solve estimating equations rather
@@ -1685,6 +1690,17 @@ class _PanelBase:
         #   poisson/log     mu = exp(Xb),    Var = mu,        dmu/dbeta = mu
         # MEASURED on StataNow 19.5 (40x8 panel): `xtpoisson cnt x, pa` gives
         # b = 0.48495334, 0.3023096 with e(corr)="exchangeable" and NO e(ll).
+        # THE WORKING CORRELATION STRUCTURE. MEASURED on StataNow 19.5 (40x8 panel, `xtlogit y x, pa`) -- the levels do
+        # NOT collapse to one another, so this is a real option rather than a reporting label:
+        #
+        #     exchangeable (default)   b .86200472   se .14048977
+        #     corr(ar1)                b .86055768   se .14018879
+        #     corr(stationary)         b .86071933   se .14019544
+        #     corr(unstructured)       b .87478723   se .13520123
+        #
+        # `unstructured` needs n(n-1)/2 separate correlations while this engine estimates ONE alpha, so it is refused
+        # rather than approximated -- see `correlation` below.
+        self._gee_corr = str(corr).strip().lower()
         _family = str(getattr(self, "_gee_family", "binomial")).lower()
 
         def _mean(index: np.ndarray) -> np.ndarray:
@@ -1725,12 +1741,29 @@ class _PanelBase:
 
 
         def correlation(group: np.ndarray, mu: np.ndarray, alpha: float):
-            """Working covariance and its `sd` scaling."""
+            """Working covariance and its `sd` scaling, on the requested structure."""
 
             size = group.size
             sd = _sd(mu)
-            working = np.full((size, size), alpha)
-            np.fill_diagonal(working, 1.0)
+            structure = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower()
+            if structure == "unstructured":
+                # STATA FITS n(n-1)/2 SEPARATE CORRELATIONS FOR THIS STRUCTURE; this engine spends ONE alpha. A Toeplitz
+                # stand-in would hand back a variance that looks like an unstructured fit without being one, so the
+                # structure is refused -- a wrong variance that reads as computed is this project's worst failure mode.
+                raise UnsupportedError(
+                    f"{self._model_name}, pa: corr(unstructured) is not implemented -- it needs n(n-1)/2 "
+                    "correlation parameters and this GEE engine estimates a single alpha. Use exchangeable, "
+                    "ar1 or stationary."
+                )
+            if structure in ("ar1", "stationary"):
+                # LAG-DECAY: corr(i,j) = alpha**|i-j|. For `ar1` and `stationary` Stata's alpha is the lag-1
+                # correlation, which is exactly the base of this geometric sequence.
+                lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
+                working = np.power(float(alpha), lag)
+                np.fill_diagonal(working, 1.0)
+            else:
+                working = np.full((size, size), alpha)
+                np.fill_diagonal(working, 1.0)
             return working * np.outer(sd, sd), sd
 
         def solve_beta(alpha: float, beta0: np.ndarray, rounds: int = 200) -> np.ndarray:
@@ -2126,6 +2159,7 @@ class PanelLogit(_PanelBase):
         strict: bool = False,
         eform: bool = False,
         constraints: Any = None,
+        corr: str = "exchangeable",
     ) -> StataResults:
         """Estimate the model.
 
@@ -2165,7 +2199,7 @@ class PanelLogit(_PanelBase):
             return _with_eform(self._fit_conditional(maxiter=maxiter, strict=strict), _eform_requested)
         if self._method == "pa":
             return _with_eform(
-                self._fit_gee(maxiter=maxiter, strict=strict, robust=requested != "nonrobust"),
+                self._fit_gee(maxiter=maxiter, strict=strict, robust=requested != "nonrobust", corr=corr),
                 _eform_requested,
             )
         return _with_eform(
@@ -2568,6 +2602,7 @@ class PanelProbit(_PanelBase):
         strict: bool = False,
         method: str | None = None,
         constraints: Any = None,
+        corr: str = "exchangeable",
     ) -> StataResults:
         # `pa` GOES THROUGH THE SHARED GEE ENGINE. MEASURED on StataNow 19.5: `xtprobit y x, pa`
         # gives b .3805973 se .0786420 against `re` .3804898 / .0790906, and stores e(model)=pa
@@ -2587,7 +2622,7 @@ class PanelProbit(_PanelBase):
                     "Stata answers r(198) \"option constraints() not allowed\": the population-averaged "
                     "estimator solves estimating equations, so there is no likelihood to restrict"
                 )
-            return self._fit_gee(maxiter=maxiter, strict=strict, robust=_robust)
+            return self._fit_gee(maxiter=maxiter, strict=strict, robust=_robust, corr=corr)
         if _requested not in ("re", "random", "random-effects"):
             raise UnsupportedError(
                 f"{self._model_name}: method={method!r} is not implemented; "
@@ -3132,6 +3167,7 @@ class PanelPoisson(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         constraints: Any = None,
+        corr: str = "exchangeable",
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
@@ -3225,7 +3261,7 @@ class PanelPoisson(_PanelBase):
             # coefficients solve estimating equations, so there is NO e(ll). MEASURED on
             # StataNow 19.5: b = 0.48495334, 0.3023096 with e(corr)="exchangeable".
             return self._fit_gee(
-                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
+                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust", corr=corr
             )
         # `vce(robust)` IS IMPLEMENTED for the random-effects Poisson. The dispersion's score is taken on
         # the alpha scale inside `_panel_robust_covariance`, which is what reproduces Stata's INFLATED
@@ -3972,6 +4008,7 @@ class PanelNbRegress(_PanelBase):
         eform: bool = False,
         level: float | None = None,
         constraints: Any = None,
+        corr: str = "exchangeable",
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
@@ -4002,7 +4039,7 @@ class PanelNbRegress(_PanelBase):
                     "estimator solves estimating equations, so there is no likelihood to restrict"
                 )
             return self._fit_gee(
-                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust"
+                maxiter=maxiter, strict=strict, robust=requested_cov != "nonrobust", corr=corr
             )
         if self._method == "re":
             # `xtnbreg ..., re` IS the BETA-random-effects negative binomial: `xtnbreg.ado:151-155`
@@ -4333,6 +4370,7 @@ class PanelRegressPA(_PanelBase):
         strict: bool = False,
         level: float | None = None,
         eform: bool = False,
+        corr: str = "exchangeable",
     ) -> StataResults:
         """Solve the estimating equations; ``cov_type="robust"`` asks for the cluster-robust sandwich.
 
@@ -4361,5 +4399,5 @@ class PanelRegressPA(_PanelBase):
                 f"xtreg, pa: cov_type must be 'nonrobust' (Stata's default) or 'robust'; "
                 f"got {cov_type!r}"
             )
-        return self._fit_gee(maxiter=int(maxiter), strict=bool(strict), robust=robust)
+        return self._fit_gee(maxiter=int(maxiter), strict=bool(strict), robust=robust, corr=corr)
 

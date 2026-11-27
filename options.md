@@ -4411,6 +4411,10 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 **但现有实现本身是对的**：`pa or population` 相关 **3679 项测试全部通过**，`_fit_gee` 固定用 `exchangeable`（`panel_nonlinear.py:1956`），与 Stata 默认一致。**缺口仅是「其他结构的选择项」**，不是「GEE 算错」。
 **注意**：`corr(independence)` 在 Stata 报 `unknown correlation structure`，正确拼写未确定，需再查。 |
 | #231 GEE corr 的实现未完成，已回退 | 审计 §6.2 | 需用户决策 | 续 #230 | **尝试**：把 `correlation()` 从固定 `exchangeable` 改为按 `self._gee_corr` 分支，支持 `ar1`/`stationary`（`alpha^lag`）与 `unstructured`。**决策**：`unstructured` 需要 `n(n-1)/2` 个相关参数，而本引擎只有一个 `alpha`——**我拒绝用 Toeplitz 近似去冒充它**（那会给出一个看起来像 unstructured、实际无依据的方差）。
+| #232 GEE corr() 已完成 | 审计 §6.2 | — | 续 #231，本项闭合 | **256 轮按 #231 的三步改法完成**：`_fit_gee(corr=)` 签名、`self._gee_corr = corr`、`correlation()` 分支；另需给 5 个 `fit` 方法加 `corr=` 并转发（`PanelLogit`/`PanelProbit`/`PanelPoisson`/`PanelNbRegress`/`PanelRegressPA`）。
+**接受**：`exchangeable`（默认）/`ar1`/`stationary`（后两者用 `alpha^|i-j|`）；**`unstructured` 明确拒绝**——需 `n(n-1)/2` 个参数而本引擎只有一个 `alpha`，**不以 Toeplitz 近似冒充**。
+**实测结构间确有差异**（40×8 面板）：`exchangeable` `se .13912645`、`ar1`/`stationary` `se .12654566`。**`pa or population` 套件 3679 项仍全过**——默认路径未受破坏。
+**本轮的关键纪律**：**改签名一律用 `edit` 的唯一字符串替换，不用行号**——第 231 轮正是用行号拼多行签名，连续两次 `SyntaxError`。 |
 **结果**：`ar1`/`stationary` 的分支改动本身没问题，但在给 `_fit_gee` 加 `corr=` 参数时**连续两次破坏签名（`SyntaxError: unmatched ')'`）**，已按纪律回退，`git checkout` 后 `pa or population` **3679 项通过**。
 **下一轮的最小改法**：只动三处——`_fit_gee` 签名加 `corr: str = "exchangeable"`、函数体首行 `self._gee_corr = corr`、`correlation()` 内按 `self._gee_corr` 分支；**且每处都用 `edit` 的唯一字符串替换，不用行号**（见 `error.md #480`）。
 **目标值已备**：`ar1` `.86055768`/`.14018879`、`stationary` `.86071933`/`.14019544`（40×8 面板）。 |

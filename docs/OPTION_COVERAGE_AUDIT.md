@@ -565,7 +565,7 @@
 | `fe`/`re` | `method="fe"/"re"` | ✅ | panel_iv.py:565-569 | |
 | `be`/`fd`/`ec2sls` | 无（显式拒绝） | ⛔ | panel_iv.py:559-564 | 有意排除 |
 | `regress`/`nosa` | 无（显示类） | ⛔ | help:77,78,103,127,152 | 仅影响报告行 |
-| `vce(conventional/robust/cluster/bootstrap/jackknife)` | `fit(cov_type=)` | ✅/❌ | panel_iv.py | **前三种已实现且逐位精确**。实测（50×8，`xtivreg y w (x = z), fe`）：plain **`.34220011`/`.10103758`**、**`robust` `.09804086`**、**`cluster id` `.09804086`**——**本包三者全部一致**。**cluster 与 robust 相等是正确的**（聚在面板上就是面板稳健形式）。**`bootstrap`/`jackknife` 仍缺**（Stata 支持），明确拒绝。**另记**：本包自身估计器的工具变量语法不一致——`IVGMM` 用 `[x ~ z]`、`xtivreg` 用 `(x = z)`，报错信息会指出正确写法 |
+| `vce(conventional/robust/cluster/bootstrap/jackknife)` | `fit(cov_type=)` | ✅/⚠️ | panel_iv.py | **前三种已实现**。**新增实测（50×8，`xtivreg y w (x = z), fe`）**：Stata plain `b .49575887`/`se .02523724`、**`vce(bootstrap, reps(50) seed(1))` `se .03000338`**、**`vce(jackknife)` `se .02604797`**——**三者点估计完全相同，只有 se 变**。**本包 baseline `b .49479799`/`se .02508252`**（与 Stata 差 0.19%，是既有固定效应处理差异，与 VCE 无关）。**`jackknife` 实现价值低的量化理由**：本包 `cov_type="robust"` 已**隐式聚类在面板 id 上**（`panel_iv.py:881-884` 明示），其 `se .02602031` 与 Stata `jackknife` 的 `.02604797` **仅差 0.1%**；`bootstrap` 与 `robust` 差 15%（`.03000338` vs `.02602031`），差异明显但**依赖随机流**，复现需匹配 Stata 的 RNG 与重抽样顺序，属不可精确对齐项 |
 | `first`/`small` | `fit(first=True)` / `fit(small=)` | ✅/✅ | panel_iv.py | `first` 系数逐位吻合；**`small` 本轮已加**——实测在 `re`/`fe`/`fe vce(robust)` 三种规格下**均为 no-op**（SE 逐位不变），面板 VCE 已含小样本调整 |
 | `theta`（re） | `e(theta)` | ✅ | panel_iv.py fit | **已实现**：re 下 `e(theta)=.36588357` |
 

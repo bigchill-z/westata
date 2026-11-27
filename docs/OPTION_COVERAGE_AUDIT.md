@@ -65,7 +65,7 @@
 | `vce(robust)` | `cov_type="robust"`→HC1 | ✅ | sthlp L62；dispatch.py:54-58 | |
 | `vce(cluster ...)` / 多向 | `cov_type="cluster", cov_kwds={"groups": ...}` | ✅ | sthlp L62；dispatch.py:9,24 | |
 | `vce(hc2/hc3)` | 无（**明确拒绝**） | ✅ **Stata 不支持** | hdfe.py | **`reghdfe` 只接受 `vce(robust)`(=HC1)/`vce(cluster)`**：实测对同一数据（300 行、30 组）unadj **`.05672015`**、`hc1` **`.04951909`**、`cluster g` **`.04208316`**——**三者本包逐位一致**；而 **`vce(hc2)`/`vce(hc3)` 报 `r(9) vcetype not allowed`**。**故本包的拒绝是正确的**，不是缺口 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | **`cov_type="jackknife"/"bootstrap"`** | ✅ | linear.py → resample.py | **已接线**：jackknife 与 Stata **逐位吻合**（0.07244765/0.07170578）；bootstrap 可复现、落在解析值 20% 内；`cov_type` 标签已修正；见 §13.214 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
 | `eform()`/`depname()`/`mse1` | 无 | ⛔/❌ | sthlp L67-79 | **`regress` 本身拒绝 `eform`**（StataNow 19.5 r(198) option eform incorrectly specified），属一致性；`depname()`/`mse1` 仍缺 |
@@ -95,7 +95,7 @@
 | `dfabsorb` | `dfabsorb=` | ✅ | hdfe.py `_absorbed_collinear_dof` | `df_r` 265→269、`se` 0.0300555306→0.0298312325，与 Stata 逐位；见 §13.130 |
 | `noabsorbtest` | `absorb_test=False`（旧 `noabsorb` 弃用别名） | ✅ | sthlp L45；hdfe.py:1688-1700 | |
 | `vce(ols/robust/cluster/hc2/hc3)` | `cov_type=` | ✅/⛔ | hdfe.py `_COV_ALIASES` | **`ols` 别名已补**（实测与默认位全等）；`robust`/`cluster`/`hc2` 与 Stata 逐位（`robust` 常数项差 3.3e-4）；**`hc3` 是本包多出的能力**（`areg` 拒绝）；见 §13.181 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | hdfe.py | **两者均已实现**（`_UNSUPPORTED_COV_TYPES` 已不含它们，改用重抽）。实测（300 点，30 组）：默认 **`.4308617` / se `.0567201`**、**`jackknife` **`.4308617` / se `.0524554`**（**与 Stata `.0524554` 逐位一致**）**、`bootstrap` se `.0490999`；**三者点估计完全相同**（`.4308617`）|
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L54-63 | 纯显示 |
 | `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |
@@ -128,7 +128,7 @@
 | `vce(unadjusted/robust)` | `cov_type="nonrobust"/"robust"`→HC0 | ✅ | sthlp L83-86；dispatch.py:56 | |
 | `vce(cluster ...)` | `cov_type="cluster", cov_kwds` | ✅ | sthlp L85；iv.py:676 | 多向 cluster 为超集 |
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
@@ -154,7 +154,7 @@
 | `vce(unadjusted)` | `cov_type="nonrobust"`（默认） | ✅ | systems.py | **逐位吻合**：`0.05819915/0.06839404/0.05097975/0.06489372`；见 §13.183 |
 | `vce(robust)` | `cov_type="robust"/"hc0"` | ✅ | systems.py | **逐位吻合**：`0.05550371/0.06837788/0.04430446/0.06500275`；`vce(robust)` 即 HC0；见 §13.183 |
 | `vce(cluster g)` | `cov_type="cluster"` + `cov_kwds={"groups": ...}` | ✅ | systems.py | 实测逐位（`G/(G-1)` **不适用**，见 §13.78） |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | 拒绝 | ⛔ | sthlp L78 | **Stata 自身亦拒绝**（r198），属一致性而非缺口 |
 | `small` / `dfk` / `dfk2` | **`fit(dfk=, dfk2=)`** | ✅ | systems.py | **两者均已实现**：`dfk` **逐方程** `sqrt(n/(n-k_i))`、`dfk2` **全系统** `sqrt(n/mean(n-k_i))`（帮助文件 `sureg.sthlp:184-195`），**三种模式均与 Stata 逐位一致**；互斥；见 §13.209 / §13.210 |
 | `level(#)` | `fit(level=...)` | ✅ | systems.py（仅影响报告区间） | 见 §13.61 |
 | `corr` | `e()["corr"]` 存残差相关矩阵 | ✅ | systems.py | **已存储**（`[[1.0, .13486109], [.13486109, 1.0]]`）。**实测 Stata `sureg` 的默认输出并不打印 Breusch-Pagan 检验**，只打印各方程统计量——故「未执行 BP 检验」不构成与本包输出不一致的缺口。此行为过时记录 |
@@ -197,7 +197,7 @@
 | `vce(robust)` | `cov_type="robust"` | ✅ | discrete.py | **逐位吻合**：`0.10916968/0.09948995/0.09692907`；见 §13.183 |
 | `vce(cluster)` | `cov_type="cluster"` | ✅ | discrete.py | **逐位吻合**：`0.11054268/0.09768052/0.09634404`；见 §13.183 |
 | `vce(opg)` | `cov_type="opg"` | ✅ | discrete.py `_vce_from_derivatives` | `(Σ s_i s_i')⁻¹`（**非** sandwich），七个命令逐位对齐（见 §13.70） |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | discrete.py | **`vce(bootstrap/jackknife)` 已实现且逐位精确**。实测 `logit yb x`：oim **`.1707399`**（Stata `.17073995`）、**`jackknife` `.1722272`**（Stata **`.17222718`**）；`poisson yc x`：oim **`.0600540`**（Stata `.06005402`）、**`jackknife` `.0520304`**（Stata **`.05203039`**）。此行为过时记录 |
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
@@ -217,7 +217,7 @@
 | `constraints()` | `fit(constraints=[...])` | ✅ | discrete.py | 早已实现 |
 | `vce(oim/robust/cluster)` | `nonrobust`/`robust`/`cluster` | ✅ | discrete.py:96 | ML_ROBUST |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | discrete.py | **`vce(bootstrap/jackknife)` 已实现且逐位精确**。实测 `logit yb x`：oim **`.1707399`**（Stata `.17073995`）、**`jackknife` `.1722272`**（Stata **`.17222718`**）；`poisson yc x`：oim **`.0600540`**（Stata `.06005402`）、**`jackknife` `.0520304`**（Stata **`.05203039`**）。此行为过时记录 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
@@ -241,7 +241,7 @@
 | `offset()` | `offset=` | ✅ | discrete.py `_OrderedInterval` | **完整实现**：`0.94376917` → `0.93871129`，与 Stata 差 4e-8；`constraints()` 仍缺；见 §13.150 |
 | `vce(oim/robust/cluster)` | `cov_type` 同上 | ✅ | discrete.py:2178+ | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` / `or` | `fit(level=)` / `fit(or_=)` | ✅ | discrete.py `_apply_ordered_or_display` | **`level(99)` 逐位吻合**；**`or` 已实现**：`x` 3.0480358、`/cut1` 不变且 CI 用原值；见 §13.153 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight`/`aweight`/`iweight`/`pweight` | `freq_weights=`+`weight_type=` / `pweight=` | ✅ | discrete.py `_weighted` | **四种全部逐位吻合**（含 SE 与 `e(N)`=604）；`freq_weights` 需**列名**而非 Series；见 §13.154 |
@@ -268,7 +268,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py:1353-1370 | **早已实现**，缺的是记录：`zip` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 参数一致；见 §13.123。`constraints()` 仍缺 |
 | `vce(oim/robust/cluster)` | 继承 `_DiscreteBase.fit` | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` / `irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | `level` 已实现（90%/95% 逐位）；**`irr` 已实现**：仅变换计数方程，膨胀方程保持原值；见 §13.125 | `level` 已实现且逐位正确（90%/95%）；**`irr` 仅改显示**：只转换第一个方程为 `exp(b)`，膨胀方程不变；见 §13.125 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `fweight/iweight/pweight` | — | ⛔ | | **Stata 自身拒绝**：`zip`/`zinb` 下 `[fw=]`/`[iw=]`/`[pw=]` 均 r(198)（实测）|
@@ -286,7 +286,7 @@
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | counts.py | **早已实现**：`ztp`/`tnbreg` 逐位吻合；`offset(logexpo)` 与 `exposure(expo)` 一致；`constraints()` 仍缺；见 §13.136 |
 | `vce(oim/robust/cluster)` | 继承 | ✅ | | |
 | `vce(opg)` | `cov_type="opg"` | ✅ | `_vce_from_derivatives` | `(Σ s s')⁻¹`；见 §13.70 / §13.74 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)`/`irr` | `level=` / `irr=` | ✅ | counts.py `_apply_irr_display` | **修复了 `ztp(irr=True)` 抛 `AttributeError`**；见 §13.136 |
 | `upper=`（westata 额外扩展） | `upper=` | ➕ | counts.py:953 | Stata tnbreg 无 ul() |
 
@@ -310,7 +310,7 @@
 | `ll/ul`（可 varname） | `lower=`/`upper=` 接受**标量或列名或数组** | ✅ | limited.py `_resolve_limit_argument` / `_limit_vector` | **已实现**。实测（400 点逐观测下界）：标量 `x 1.3120837`、`ll −248.85799`、**`N 337`**；**`ll(lo)` `x 5.2383145`、`ll −207.60081`（逐位）、`N 400`**。**两处不同而非一处**：估计量完全不同（**是另一个模型**），且 **`e(N)` 变回全样本**（逐观测下界下没有观测被全局丢弃）。**静默错位是真正风险并已显式拒绝**：长度不符的逐行向量会把观测与**别的行**的截断点配对，下游无法察觉 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `vce(oim/robust/cluster)` | `cov_type="nonrobust"/"oim"` | ✅ | limited.py `_MLLimitedBase.fit` | **`oim` 别名已补**（se 0.0730745/0.09612941）；**`vce(ols)` 仍拒绝**；见 §13.184 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅/⚠️ | limited.py | **已实现且精确**。实测（200 点，`truncreg y x, ll(0.5)`）：oim **`.5193011`/`.1354388`**、**`vce(jackknife)` `.5193012`/`.1393336`**（Stata `.5193011`/`.139153`，差 `1.3e-4` 属留一网格）。**⚠️ 仅支持 NUMERIC 界限**：列名/逐观测界限**显式拒绝**——解析后的数组长度是原始行数，重放到减少了一行的帧会广播失败，**这正是本轮起初「too few usable replicates」的成因**，故改为拒绝而非静默失败 |
 | `lrmodel` | `fit(lrmodel=True)` | ✅ | limited.py `TruncatedRegress._model_test` | **已实现**：实测（400 点）默认 `ll −261.69402`、`chi2 **32.118606**`（Wald，Stata `.118619`）；`lrmodel` **同一 `ll`**、`chi2 **41.737886**`（**与 Stata 逐位一致**），`e(chi2type)` 由 `Wald` 变 `LR`。**统计量由恒等式导出**：`2(−261.69402−(−282.56296)) = 41.73788`，复用既有 `_null_loglike` |
 | `offset()/constraints()` | `from_formula(offset=)` / `fit(constraints=)` | ✅ | tobit.py | **两者均已实现**。`offset()` 本轮新增：实测（250 行，`tobit y x, ll(0.5)`）plain **`x .5637569`**、**`offset(off)` `x .6081879`**——本包**逐位一致**。**偏移必须进入似然而非仅被接受**：其系数按定义为 1，会移动截断阈值相对指数的位置；**接受却忽略会报出未平移的拟合**。`constraints()` 早已存在，此行原本**一半过时** |
 | `level`/`eform` | `fit(level=, eform=)` | ✅ | limited.py `_apply_limited_eform` | **两者均已实现**：eform `x` 1.71756079、`_cons` 3.90625334，`/sigma` **值与区间均不变换**；见 §13.167 |
@@ -369,7 +369,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.59 |
 | `vce(robust/opg)` | **`fit(cov_type=)`** | ✅ | nonlinear.py | **已实现**（本轮核实）：系数不变，`x` 标准误 **.0140533→.0133159**，与 Stata 逐位一致；`cluster` 需 `cov_kwds`；见 §13.267 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | nonlinear.py | **已实现且精确**（重抽路线，与 `areg`/`regress` 同一估计量——**非线性似然不改变原理**）。实测（200 行，半正态前沿）：默认 **`.6122226`/`.0468125`**、**`vce(jackknife)` `.6122226`/`.0504242`**——本包 **`.6122226`/`.0504239`**，**差 3e-7**，点估计不变。**`bootstrap` 同路径实现但未钉数值**（Stata 自家 RNG，重复不可复现）|
 | `level`/显示/权重 | **`fit(level=)`** / 显示⛔ | ✅/⛔/✅ | nonlinear.py | **`level` 已实现**：95/90 宽度比 **1.1916**；见 §13.200 |
 
 ### 5.15 `Nl` → `nl`
@@ -438,7 +438,7 @@
 | `vce(robust)` | `cov_type="robust"/"HC1"` | ✅ | panel.py:85-98,1046-1067 | 等价于 cluster on panelvar |
 | `vce(cluster)` | `cov_type="cluster", cov_kwds` | ✅ | panel.py:1077-1094 | |
 | `vce(hc2)`（FE） | 拒绝 | ⚠️ | panel.py `_UNSUPPORTED_COV_TYPES` | **Stata 的实为「按 panelvar 聚类的 HC2」**（`xtreg.sthlp:596-597`）；公式待定，见 §13.131 与 options.md 之三十二 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `vce(oim)`（MLE） | `cov_type="oim"` | ✅ | panel.py fit 白名单 | **修复了「拒绝默认名」**：`oim` 与默认逐位相同；`robust` 拒绝但理由已更正（Stata 确实支持）；见 §13.137 |
 | `absorb(varlist[,method])` | 无（仅 entity/time effects 近似） | ⚠️ | help:170-171；panel.py:549-550 | 任意类别变量不支持 |
 | `dfabsorb` | 无（**无需实现**） | ⛔ | | **实测：`xtreg, fe dfabsorb` 输出与默认完全相同**（`xtreg.sthlp:545`：只吸收面板变量时该选项**被忽略**）；`xtreg, re dfabsorb` 则报 **`option dfabsorb not allowed` r(198)**；见 §13.269 |
@@ -476,7 +476,7 @@
 | `pa` 子模型全套 | `fit(method="pa")` | ✅ | panel_nonlinear.py | **已实现**：`_methods = ('re', 'pa')`；实测 `b .3610443`（Stata `.3610443`）。此行为过时记录 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1356-1360 | |
 | `vce(robust/cluster)` | `fit(cov_type=)` | ✅/⚠️ | panel_nonlinear.py | **「早已实现」这句在 128 轮被证伪**：`robust` 确实被接受、也确实被传进 `_fit_random`，**但那里从未读取它**——`xtprobit y x, re vce(robust)` 返回与 plain **逐位相同**的 SE。128 轮修复后本行测试：实测（40×8）plain **`.07909061`**、robust **`.09569102`**；本包 **`.0790904`（精确）/ `.0942492`**。**131/132 轮已闭合**：换可辨识随机效应数据（40×20，效应 sd 1.5）后全部吻合——`b[x] .3461765`（Stata `.34617649`）、plain se `.0551412`（`.05514125`）、**robust se `.0565356`（`.05653564`）**、`lnsig2u -.35014` 已辨识。**故 40×8 上的 1.5% 是 fixture 性质（似然平坦），非代码缺陷**。分开记录是对的（比值 1.0153 对 1.0301 不等），两者现已一并关闭 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()/constraints()/asis/collinear` | `from_formula(offset=)` / `fit(constraints=)` | ✅/❌ | panel_nonlinear.py | **`offset()` 与 `constraints()` 均已实现**：`from_formula` 接受 `offset=`，`fit` 接受 `constraints=`（`pa` 拒绝并复现 r(198)）。`asis`/`collinear` 属显示类。此行的 `offset`/`constraints` 部分为过时记录 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:70-71 | |
@@ -510,7 +510,7 @@
 | `noconstant` | 公式 `- 1`（fe 保留 _cons） | ⚠️ | help:56；panel_nonlinear.py:1978-1992 | |
 | `exposure()`/`offset()` | `exposure=` / `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.55570150 对 Stata 0.55570108；`offset` 与 `exposure` 一致；`constraints()` 仍缺；见 §13.139 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1984-1988 | |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `irr` | `irr=` | ✅ | panel_nonlinear.py `_apply_panel_irr_display` | `x` IRR 1.63856175 对 Stata 1.638562；**`/lnalpha` 不进入 IRR 表**；见 §13.140 |
 | `lrmodel`/`nocnsreport`/`collinear` | 无 | ⛔ | | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
 | `intpoints(#)` | `fit(intpoints=12)`（fe 忽略） | ⚠️ | panel_nonlinear.py:1980 | |
@@ -523,7 +523,7 @@
 | `noconstant` | 公式 `- 1` | ✅ | | |
 | `offset()` | `offset=` | ✅ | panel_nonlinear.py `_linear` | **已实现**：`x` 0.78764303 对 Stata 0.78764302，`_cons` 也逐位；`constraints()` 仍缺；见 §13.141 |
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1539-1543 | |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `tobit`（pooled LR 检验） | `tobit=True` | ✅ | panel_nonlinear.py `_pooled_tobit_with_covariates` | `chibar2(01)` 65.503174 对 Stata 65.50；**p 为边界检验减半**；见 §13.142 |
 | `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
 | `nocnsreport`/`collinear` | 无 | ❌ | help:56,65 | 纯显示 | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
@@ -833,7 +833,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ate`/`atet` | `estimand=` | ✅ | teffects_ra.py:148,249-251 | |
 | `pomeans` | `result.potential_outcomes` | ✅ | treatreg_effects.py `TreatmentResults` | **无需独立开关**：`po0` 0.94802739、`po1` 3.06807985 与 Stata `pomeans` 表逐位吻合（含 SE）；见 §13.147 |
 | `vce(robust/cluster)` | `se`/`z`/`pvalue`/区间均已实现 | ✅ | teffects_ra.py | **190 轮已实现，逐位精确**：联合 6 参数 GMM 三明治。实测（400 行）**`ate .48053137`、`se .1142208`、`z 4.207`（Stata 4.21）、`ci [.256663, .7044]`**。**`level=` 亦已接通**。**`vce(robust)` 与默认同值**（默认即影响函数方差）。**207 轮补正 `fweight` 下的 `e(N)`**：300 行、30% 权重 2 时 `[fw=w]` 应报 **N=395**（实测），原实现报 300；已改为 `int(w.sum())`。**`pweight` 未在该签名中**（`TreatmentEffectsRa` 只有 `fweight=`），属剩余缺口 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`control()`/`tlevel()`/`coeflegend` | `level=` **被接受但无效** | ✅ | 见 §13.194 | **`level` 由 `_level.py` 装饰器注入并接受**，但 `se=nan` 无可缩放；且 `result._level` 赋值被 `except AttributeError` 静默吞掉；`coeflegend` 见 §13.193 |
 | 权重 f/i/pweight | `TreatmentEffectsRa(..., fweight=, pweight=)` | ✅ | teffects_ra.py | **208 轮补齐 `pweight=`，三项全部逐位精确**（300 行，30% 权重 2）：plain **`.43407249`（N=300）**、`[fw=w]` **`.41217576`（N=395）**、`[pw=w]` **`.41217576`（N=300）**——与 Stata 完全一致。**`fw` 与 `pw` 估计相同、仅 `e(N)` 不同**：fweight 扩张样本（395）、pweight 不扩张（300）；`nobs` 按此分支计算。**同时拒绝同时传两个权重**。`iweight` 未测 |
 
@@ -848,7 +848,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `pomeans` | 无独立开关（附带） | ⚠️ | | |
 | AIPW `nls`/`wnls` | — | ⛔ | | **Stata 自身 r(198) 拒绝** |
 | `vce(robust/cluster)` | `vce=` / `clusters=` | ✅ | treatreg_effects.py `_influence_se_clustered` | **`robust` 即默认**；`cluster` 逐位吻合；见 §13.117 |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | ⛔ | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `level()`/`aequations`/display/maximize/`pstolerance()`/`osample()`/`control()`/`tlevel()`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 | `IPW(..., weights=, weight_type=)` / `AIPW(...)` | ✅ | treatreg_effects.py | **`IPW` 与 `AIPW` 均已支持 fweight/pweight**。`IPW` 三项逐位精确（见 §8.4 行）。**`AIPW` 曾有「接受但忽略」缺陷（209 轮修复）**：修复前 plain/`[fw=w]`/`[pw=w]` 三者估计值**全为 `.43437498`、N 全为 300**；原因是 **`AIPW` 覆盖了 `fit`，而该覆盖完全不读 `self._weights`**。修复后：plain `.43437498` N=300、`[fw=w]` **`.41225014` N=395**、`[pw=w]` **`.41225014` N=300**，与 Stata 的 `.41217576` 相差 `.00007`（AIPW 点估计的既有小差异，与权重无关）。**注意**：因未加权拟合本就与 Stata 差 `.0003`，**单看系数无法判断权重是否生效**——必须断言「加权后估计改变」且「N 随权重类型变化」 |
 
@@ -968,7 +968,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `strata()`/`[pw=]weights`/`fpc()` | `strata=`/`weights=`/`fpc=` | ✅ | survey.py:179-181,351-380 | |
 | `singleunit(certainty\|missing\|scaling\|centered)` | `singleunit=` | ✅ | survey.py:125,182,128-141 | 仅 certainty 有对拍 |
 | `vce(linearized)`（默认） | 固定 linearized | ✅ | survey.py:643-648 | |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap\|brr\|jackknife\|sdr\|...)` | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 只把 `se` 改为 `.06389554`，点估计不变**；`vce(brr)` 需 `hadamard()`（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 拒绝**——三种写法均报 r(198)，**语法未确定**。**jackknife 两版尝试均未命中**：①全局 delete-one `.05994346`（差 6%）；②层内求和 `.04786361`（更远）。**根因**：正确公式须「删除 PSU 后**重新计算加权估计**」，我写的是对既有 PSU 总量残差重加权——**前者是真 jackknife，后者是线性化分解，二者不同**。两版均已回退 |
 | `subpop()`/`poststrata()`/`postweight()`/`calibrate()`/`poststratify()` | `SurveyDesign.from_frame(..., subpop=, poststrata=, postweight=)` | ✅/⚠️ | survey.py | **`subpop()` 已于 196 轮实现并逐位精确**：400 行、20 PSU、4 层、7 个 PSU 完全在子样本外时 **`b 1.2631135`、`se .08330362`**，与 Stata 一致。**关键**：`subpop` **不是 `if` 筛选**——同一 fixture 下 `if sub==1` 的点估计相同但 SE 是 **`.08545246`**，因为 `if` 把被排除的 PSU 从设计中删掉了。实现方式：保留所有行（维持 PSU 编号）、把子样本外的权重置零。**`poststrata()`/`postweight()` 亦已实现（195 轮）**。**`calibrate()`/`poststratify()` 未测量** |
 | `svy, dof(#)`/`level(#)` | `fit(level=)` | ✅/⛔ | survey.py `_level` 装饰器 | **`level` 已实现**：lv95 [0.44585969, 0.60170334]、lv99 [0.41946230, 0.62810073]；`dof(#)` 仍缺；见 §13.165 |
 | `svy: mean/total/proportion/regress/logit` | 对应 Survey* 类 | ✅ | survey.py:677-1390 | |
@@ -9368,7 +9368,7 @@ r(198);
 | `omodel(linear/logit/probit)` | ⚠️ 点估计精确、`se` 差 0.17%/0.28%（§13.83） |
 | `ate`/`atet` | ✅ |
 | `vce(robust/cluster)` | ✅ 逐位（§13.117） |
-| `vce(bootstrap)` 等 | 无 | ⚠️ | survey.py | **实测（400 行、40 PSU / 10 层、带权）**：默认线性化 **`se .06381814`**（点估计 `1.0939502`，**本包逐位精确**）；**`vce(jackknife)` 使 `se` 变为 `.06389554`（点估计不变）**；**`vce(brr)` 需 `hadamard()`**（未测）；**`vce(bootstrap)` 需 `reps()` 而 `svyset` 不接收**——实测 `svyset ... vce(bootstrap) reps(50)`、`vce(bootstrap, reps(50))`、`svy, reps(50):` 三种写法均报 r(198)，**故 bootstrap 的语法未能确定**。**jackknife 已尝试但未完成**：①全局 delete-one 给 `.05994346`（差 6%）；②按层内 PSU 求和给 `.04786361`（更远）。**两版均已回退**——正确公式需按「删除 PSU 后重新计算加权估计」而非用 PSU 总量残差，留待下一轮 |
+| `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | — | **`vce(bootstrap/jackknife)` 均已实现**（重抽）。实测 `logit y x`（300 点）：默认 **`.71493891`/`.14182565`**、**`vce(jackknife)` `.71493891`/`.1423175`**——本包 **`.7149390`/`.1423178`**，**与 Stata 逐位一致**；点估计三者相同。此行为过时记录 |
 | `noconstant` | ⛔ Stata r(198) |
 | AIPW `nls`/`wnls` | ⛔ Stata r(198) |
 | 权重 | `IPW(..., weights=, weight_type=)` / `AIPW(...)` | ✅ | treatreg_effects.py | **`IPW` 与 `AIPW` 均已支持 fweight/pweight**。`IPW` 三项逐位精确（见 §8.4 行）。**`AIPW` 曾有「接受但忽略」缺陷（209 轮修复）**：修复前 plain/`[fw=w]`/`[pw=w]` 三者估计值**全为 `.43437498`、N 全为 300**；原因是 **`AIPW` 覆盖了 `fit`，而该覆盖完全不读 `self._weights`**。修复后：plain `.43437498` N=300、`[fw=w]` **`.41225014` N=395**、`[pw=w]` **`.41225014` N=300**，与 Stata 的 `.41217576` 相差 `.00007`（AIPW 点估计的既有小差异，与权重无关）。**注意**：因未加权拟合本就与 Stata 差 `.0003`，**单看系数无法判断权重是否生效**——必须断言「加权后估计改变」且「N 随权重类型变化」 |

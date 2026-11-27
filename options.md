@@ -4455,3 +4455,6 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 
 **两种都不等于 Stata**，故 **Stata 的 α 不是这个矩估计的直接结果**。下一步应查 `xtnbreg, pa` 的 α 是否用了**不同的 Pearson 缩放**（如除以 `phi`）或**聚类调整**。
 **另确认**：`e(nbalpha)=1`（NB 离散度固定 1）与 `e(N)=480`/`e(N_g)=60` 均与预期一致，故偏差不在这些标量上。 |
+| #237 svy 三种语法的区别已测清；bootstrap 语法未查明 | 审计 §8.14 | 需用户决策 | 续 #236 | **① jackknife 三条路径都等于线性化**（40 PSU/10 层）：`svy: mean`、`svy jackknife: mean y`、`svy jackknife, mse:` 的 `se` **全为 `.0527905`**；`svyset ..., vce(jackknife)` 与 `vce(jackknife,mse)` 亦然。**本包线性化 `.0527905` 逐位相同**——**jackknife 与已实现在此设计下完全等价，不是数值缺口。**
+**② `vce(jackknife)` 确实不是 `svy:` 的选项**（`r(198) option vce() of mean is not allowed`），但它**是** `svyset` 的选项。**#199 的原始错误正是没区分这两层语法。**
+**③ `bootstrap`/`brr` 的正确语法未查明**：`svy bootstrap _b[y], reps(...)` 与 `svyset ..., vce(bootstrap, reps(...))` 两种写法**均被拒**（后者报 `invalid vcetype`）。**已停止猜测，未查明的写法不作假设**。`sdr` 未测。**需用户决策**：是否为 jackknife 加一个与线性化等价的入口（收益仅是语法对齐），或把 `bootstrap`/`brr` 的语法查清后再统一实现。 |

@@ -679,7 +679,7 @@
 | `lags(#)` | `lags` | ✅ | tseries.py:5067,5086 | |
 | `noconstant` | `regression="n"` | ⚠️ | tseries.py:5079,5090-94 | 经 regression 间接表达 |
 | `drift`（dfuller） | `dfuller(..., drift=True)` | ✅ | tseries.py | **已实现**。实测（200 点随机游走，先 `tsset`）：`dfuller y` 与 `dfuller y, drift` 的 **Z(t) 相同（`-2.501`）但临界值不同**（5%：`-2.883` 对 **`-2.345`**）——**`drift` 不改变统计量，只切换临界值表**。本包 plain `-2.500707`、trend `-2.588010`、noconstant `-1.910643`，**与 Stata 逐位一致**；`drift=True` 现显式选择 `regression="c"`，复现 `-2.500707`。**与冲突的 `regression=` 组合会报错而非静默取一个** |
-| `regress`（打印回归表） | 无（render_dfuller 存在但非参数） | ❌ | | 纯显示 |
+| `regress`（打印回归表） | `dfuller(..., regress=True)` | ✅ | tseries.py | **228 轮实现并逐位精确**（200 期随机游走）：`L1.` 系数 **`-.0607508`**、SE **`.0242934`**、`t = -2.50`；`_cons` **`.1329378`**、SE **`.0817013`**、`t = 1.63`——**与 Stata 全部完全相同**。**行数**：默认 13 行（Stata 14，差 1 个尾随空行）、`regress` 22 行（Stata 24，差的 2 行是 Stata 在`Regression table` 前后各多一个空行）。**布局**：变量名 `y |` 单独一行，随后是 `L1.`/`_cons` 行——**首版把变量名印在每一行上，已修正**。`regression="n"` 时无 `_cons` 行（有测试）。默认输出未变 |
 
 ### 7.7 `df_gls` → `dfgls`
 

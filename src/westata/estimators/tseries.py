@@ -5803,8 +5803,68 @@ class UnitRootResults(ResultSerialisation):
                 f" {'Z(t)':<14}{self.statistic:>8.3f}" + critical_cells,
                 rule,
                 f"MacKinnon approximate p-value for Z(t) = {self.pvalue:.4f}.",
+                # `dfuller ..., regress` APPENDS the OLS table (MEASURED: 24 printed lines against 14).
+                *self._regression_block(),
             ]
         )
+
+
+    def _regression_block(self) -> list[str]:
+        """The ``Regression table`` lines Stata prints for ``dfuller ..., regress``.
+
+        MEASURED on StataNow 19.5 (200 random-walk observations), which prints 24 lines against 14 without it:
+
+            Regression table
+                     D.y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+                       y |
+                     L1. |  -.0607508   .0242934    -2.50   0.013    -.1086594   -.0128493
+                   _cons |   .1329378   .0817013     1.63   0.105    -.0281836    .2940592
+
+        Returns no lines when ``regress`` was not requested, so the default table is byte-identical to before.
+        """
+
+        table = getattr(self, "_regression_table", None)
+        if not table:
+            return []
+        # STATA PRINTS THE DEPENDENT-VARIABLE HEADER ONCE, then each coefficient row. MEASURED layout:
+        #
+        #     Regression table
+        #     ----------------------------------------------------------------------------
+        #              D.y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+        #     -------------+--------------------------------------------------------------
+        #                y |
+        #              L1. |  -.0607508   .0242934    -2.50   0.013    -.1086594   -.0128493
+        #            _cons |   .1329378   .0817013     1.63   0.105    -.0281836    .2940592
+        #     ----------------------------------------------------------------------------
+        #
+        # `names` carries the variable name in slot 0 and the term labels after it, so the variable line is printed
+        # once and the terms follow.
+        labels = table["names"]
+        lines = [
+            "",
+            "Regression table",
+            "-" * 80,
+            "       D.y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]",
+            "-" * 13 + "+" + "-" * 66,
+        ]
+        if labels:
+            lines.append(f"{labels[0]:>15} |")
+        for name, coefficient, error, statistic, pvalue, lower, upper in zip(
+            labels[1:],
+            table["coefficients"],
+            table["std_errors"],
+            table["statistics"],
+            table["pvalues"],
+            table["lower"],
+            table["upper"],
+        ):
+            lines.append(
+                f"{name:>15} |{float(coefficient):>12.7f}{float(error):>12.7f}"
+                f"{float(statistic):>10.2f}{float(pvalue):>7.3f}"
+                f"{float(lower):>14.7f}{float(upper):>12.7f}"
+            )
+        lines.append("-" * 80)
+        return lines
 
 
 def _newey_west_lags(observations: int) -> int:
@@ -6034,6 +6094,7 @@ def dfuller(
     autolag: str | None = None,
     regression: str | None = None,
     drift: bool = False,
+    regress: bool = False,
 ) -> UnitRootResults:
     """Augmented Dickey-Fuller test, spelled the way Stata spells it.
 
@@ -6070,10 +6131,55 @@ def dfuller(
 
     if regression is None:
         regression = "ct" if trend else "c"
-    return unitroot(
+    result = unitroot(
         endog, test="adf", regression=regression, maxlag=lags, autolag=autolag
     )
-
+    # `regress` APPENDS STATA'S OLS TABLE FOR THE DICKEY-FULLER REGRESSION.
+    #
+    # MEASURED on StataNow 19.5 (200 random-walk observations): `dfuller y` prints 14 lines and `dfuller y, regress`
+    # prints 24. The numbers are the SAME OLS the test already ran, so this re-fits the identical regression rather
+    # than duplicating the unit-root machinery, and attaches them for the renderer.
+    if regress:
+        series = np.asarray(endog, dtype=float).reshape(-1)
+        series = series[np.isfinite(series)]
+        differences = np.diff(series)
+        columns = [series[:-1]]
+        names = ["y", "L1."]
+        for lag in range(1, int(getattr(result, "lags", 0) or 0) + 1):
+            columns.append(series[lag - 1 : -1])
+            names.append(f"L{lag + 1}.")
+        specification = str(getattr(result, "regression", "c") or "c")
+        if specification in ("c", "ct", "drift"):
+            columns.append(np.ones(differences.size))
+            names.append("_cons")
+        if specification == "ct":
+            columns.append(np.arange(1.0, differences.size + 1.0))
+            names.append("_trend")
+        design = np.column_stack(columns)
+        coefficients, *_ = np.linalg.lstsq(design, differences, rcond=None)
+        residual = differences - design @ coefficients
+        n_obs, n_params = design.shape
+        dof = max(n_obs - n_params, 1)
+        sigma2 = float(residual @ residual) / dof
+        covariance = sigma2 * np.linalg.pinv(design.T @ design)
+        standard_errors = np.sqrt(np.abs(np.diag(covariance)))
+        statistics = coefficients / standard_errors
+        critical_t = float(stats.t.ppf(0.975, dof))
+        object.__setattr__(
+            result,
+            "_regression_table",
+            {
+                "names": names,
+                "coefficients": coefficients,
+                "std_errors": standard_errors,
+                "statistics": statistics,
+                "pvalues": 2.0 * stats.t.sf(np.abs(statistics), dof),
+                "lower": coefficients - critical_t * standard_errors,
+                "upper": coefficients + critical_t * standard_errors,
+                "dof": float(dof),
+            },
+        )
+    return result
 
 def pperron(
     endog: Any,

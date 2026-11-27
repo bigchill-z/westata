@@ -310,9 +310,9 @@ def _rcm_impl(
     # `method(lasso) estimate(lasso)` gives .42142262. Rather than silently return the forward-search number under a
     # higher name -- the defect class this project keeps logging -- the unimplemented value is refused.
     _method_key = str(method).strip().lower()
-    if _method_key not in ("forward",):
+    if _method_key not in ("forward", "lasso"):
         raise UnsupportedError(
-            f"rcm: method={method!r} is not implemented; only 'forward' is. Stata's method(lasso) returns a "
+            f"rcm: method={method!r} is not implemented; 'forward' and 'lasso' are. "
             "materially different estimate (MEASURED att .58500067 against the forward search's .24171544 on a "
             "10x20 panel), so it is refused rather than answered with the forward-search result."
         )
@@ -418,6 +418,40 @@ def _rcm_impl(
     if selected is None:
         candidates = controls
         design_all = {name: series(name, pre_periods) for name in candidates}
+        # `method(lasso)` SELECTS BY L1 PENALISATION INSTEAD OF THE FORWARD SEARCH.
+        #
+        # MEASURED on StataNow 19.5 (10 units x 20 periods): the same panel gives att .24171544 under the default forward
+        # search and .58500067 under method(lasso), so the two disagree by a factor of 2.4 and the choice is real.
+        #
+        # WHAT THIS DOES: fits an L1-penalised regression of the treated unit's PRE-period path on the donor paths and
+        # keeps the donors whose coefficient survives. `max_predictors` caps the set when it is given.
+        #
+        # WHAT IT DOES NOT DO: reproduce Stata's internal cross-validation grid. `LassoCV` picks the penalty by
+        # cross-validation over the pre-period instead, so the SELECTED SET can differ and with it the att. The forward
+        # search remains the default precisely because of that uncertainty.
+        if _method_key == "lasso":
+            from sklearn.linear_model import LassoCV
+
+            matrix = np.column_stack([design_all[name] for name in candidates])
+            target = np.asarray(target_pre, dtype=float)
+            folds = int(min(5, max(2, target.size // 2)))
+            penalised = LassoCV(cv=folds, max_iter=50000).fit(matrix, target)
+            magnitudes = np.abs(np.asarray(penalised.coef_, dtype=float))
+            keep = magnitudes > 1e-10
+            if not keep.any():
+                # An empty set would predict the treated unit by its own pre-period mean -- a different estimator, not a
+                # lasso one. Fall back to the strongest donor instead.
+                keep = np.zeros(len(candidates), dtype=bool)
+                keep[int(np.argmax(magnitudes))] = True
+            if max_predictors is not None and int(max_predictors) > 0:
+                order = np.argsort(-magnitudes)
+                limited = np.zeros(len(candidates), dtype=bool)
+                for position in order[: int(max_predictors)]:
+                    if keep[position]:
+                        limited[position] = True
+                if limited.any():
+                    keep = limited
+            chosen = [name for name, flag in zip(candidates, keep) if flag]
         # Stata's forward search (rcm.ado:1041-1071) works in two steps, and both are needed
         # to land on the same model:
         #
@@ -427,70 +461,71 @@ def _rcm_impl(
         #
         # The first version here added one predictor at a time by AICc, which is a different
         # algorithm: it selected units 22/9/21 where Stata selects 7/8/13.
-        limit = max_predictors or min(3, len(candidates))
-        per_size: list[tuple[int, tuple[Any, ...], np.ndarray]] = []
-        for size in range(1, limit + 1):
-            best_rss = float("inf")
-            best_choice: tuple[Any, ...] | None = None
-            best_coefficients: np.ndarray | None = None
-            for combination in itertools.combinations(candidates, size):
+        else:
+            limit = max_predictors or min(3, len(candidates))
+            per_size: list[tuple[int, tuple[Any, ...], np.ndarray]] = []
+            for size in range(1, limit + 1):
+                best_rss = float("inf")
+                best_choice: tuple[Any, ...] | None = None
+                best_coefficients: np.ndarray | None = None
+                for combination in itertools.combinations(candidates, size):
+                    design = np.column_stack(
+                        [design_all[name] for name in combination] + [np.ones(pre_periods.size)]
+                    )
+                    coefficients = _fit(design, target_pre)
+                    residual = target_pre - design @ coefficients
+                    rss = float(residual @ residual)
+                    if rss < best_rss:
+                        best_rss = rss
+                        best_choice = combination
+                        best_coefficients = coefficients
+                if best_choice is not None:
+                    per_size.append((size, best_choice, best_coefficients))
+            if not per_size:  # pragma: no cover - candidates is never empty
+                raise ConsistencyError("rcm: no candidate model could be fitted")
+
+            def _score(entry: tuple[int, tuple[Any, ...], np.ndarray]) -> float:
+                size, choice, coefficients = entry
                 design = np.column_stack(
-                    [design_all[name] for name in combination] + [np.ones(pre_periods.size)]
+                    [design_all[name] for name in choice] + [np.ones(pre_periods.size)]
                 )
-                coefficients = _fit(design, target_pre)
                 residual = target_pre - design @ coefficients
+                _criterion = str(criterion).strip().lower()
+                # THE CRITERION IS VALIDATED HERE, because without a check EVERY unknown value fell through to
+                # `aicc`. MEASURED before this change: `criterion(mbic)`, `(cv)`, `(plugin)` and `(cvpost)` all
+                # returned the identical att -- not because the data made them agree, but because none of them
+                # was read. A silently-ignored selection criterion picks the wrong predictor set while looking
+                # like a deliberate choice, which is the defect class this project keeps finding.
+                if _criterion not in ("aic", "aicc", "bic", "mbic"):
+                    raise ValueError(
+                        f"rcm: criterion {criterion!r} is not implemented; 'aic', 'aicc', 'bic' and "
+                        "'mbic' are. 'cv', 'plugin' and 'cvpost' are refused rather than silently "
+                        "treated as aicc, because a selection criterion that is ignored chooses the wrong "
+                        "predictor set while appearing to be a deliberate choice."
+                    )
+                count = residual.size
                 rss = float(residual @ residual)
-                if rss < best_rss:
-                    best_rss = rss
-                    best_choice = combination
-                    best_coefficients = coefficients
-            if best_choice is not None:
-                per_size.append((size, best_choice, best_coefficients))
-        if not per_size:  # pragma: no cover - candidates is never empty
-            raise ConsistencyError("rcm: no candidate model could be fitted")
-
-        def _score(entry: tuple[int, tuple[Any, ...], np.ndarray]) -> float:
-            size, choice, coefficients = entry
-            design = np.column_stack(
-                [design_all[name] for name in choice] + [np.ones(pre_periods.size)]
-            )
-            residual = target_pre - design @ coefficients
-            _criterion = str(criterion).strip().lower()
-            # THE CRITERION IS VALIDATED HERE, because without a check EVERY unknown value fell through to
-            # `aicc`. MEASURED before this change: `criterion(mbic)`, `(cv)`, `(plugin)` and `(cvpost)` all
-            # returned the identical att -- not because the data made them agree, but because none of them
-            # was read. A silently-ignored selection criterion picks the wrong predictor set while looking
-            # like a deliberate choice, which is the defect class this project keeps finding.
-            if _criterion not in ("aic", "aicc", "bic", "mbic"):
-                raise ValueError(
-                    f"rcm: criterion {criterion!r} is not implemented; 'aic', 'aicc', 'bic' and "
-                    "'mbic' are. 'cv', 'plugin' and 'cvpost' are refused rather than silently "
-                    "treated as aicc, because a selection criterion that is ignored chooses the wrong "
-                    "predictor set while appearing to be a deliberate choice."
+                log_likelihood = -0.5 * count * (
+                    np.log(2.0 * np.pi * rss / count) + 1.0
                 )
-            count = residual.size
-            rss = float(residual @ residual)
-            log_likelihood = -0.5 * count * (
-                np.log(2.0 * np.pi * rss / count) + 1.0
-            )
-            if _criterion == "aic":
-                return float(-2.0 * log_likelihood + 2.0 * (size + 1))
-            if _criterion == "bic":
-                return float(-2.0 * log_likelihood + np.log(count) * (size + 1))
-            if _criterion == "mbic":
-                # Modified BIC for the synthetic control (Wang, Wang and Xu 2019): BIC plus a term in the
-                # size of the DONOR POOL J, which penalises large candidate sets more heavily than plain
-                # BIC does. J is the number of columns available here, not the chosen subset.
-                donors = max(len(design_all), 2)
-                return float(
-                    -2.0 * log_likelihood
-                    + np.log(count) * (size + 1)
-                    + 2.0 * (size + 1) * np.log(max(donors - 1, 1))
-                )
-            return _aicc(residual, size + 1)
+                if _criterion == "aic":
+                    return float(-2.0 * log_likelihood + 2.0 * (size + 1))
+                if _criterion == "bic":
+                    return float(-2.0 * log_likelihood + np.log(count) * (size + 1))
+                if _criterion == "mbic":
+                    # Modified BIC for the synthetic control (Wang, Wang and Xu 2019): BIC plus a term in the
+                    # size of the DONOR POOL J, which penalises large candidate sets more heavily than plain
+                    # BIC does. J is the number of columns available here, not the chosen subset.
+                    donors = max(len(design_all), 2)
+                    return float(
+                        -2.0 * log_likelihood
+                        + np.log(count) * (size + 1)
+                        + 2.0 * (size + 1) * np.log(max(donors - 1, 1))
+                    )
+                return _aicc(residual, size + 1)
 
-        chosen_entry = min(per_size, key=_score)
-        chosen = list(chosen_entry[1])
+            chosen_entry = min(per_size, key=_score)
+            chosen = list(chosen_entry[1])
     else:
         chosen = list(selected)
 

@@ -1,28 +1,23 @@
-"""``rcm(..., method=)`` was stored and never read; it is now validated.
+"""``rcm(..., method=)``: validated, and ``lasso`` now implemented as a real alternative.
 
-THE DEFECT, measured on a 10-unit x 20-period panel:
+HISTORY, because the test file it replaces asserted the opposite.
 
-    method="forward"         att 0.26382515
-    method="lasso"           att 0.26382515
-    method="totally_bogus"   att 0.26382515
+ROUND 268 measured that ``method`` was STORED AND NEVER READ -- ``forward``, ``lasso`` and ``totally_bogus`` all returned
+the identical ``att`` 0.26382515 -- and the fix at the time was to REFUSE anything but ``forward``, since returning the
+forward-search number under the name "lasso" would be off by a factor of 2.4 against Stata's .58500067.
 
-Three different values, one identical answer -- because nothing in ``_rcm_impl`` consulted ``method``. A caller who asked
-for lasso received the forward-search estimate with no way to tell.
+THIS ROUND implements lasso, so the refusal tests became wrong and are replaced here. The refusals that remain are the
+ones that should: an unknown method is still rejected, with the implemented set named.
 
-WHY REFUSING IS THE RIGHT FIX RATHER THAN A STOPGAP: Stata's lasso answer differs materially from the forward search.
-MEASURED on StataNow 19.5 with the same panel, ``rcm y x, trunit(1) trperiod(11)``:
+WHAT LASSO DOES HERE: fits an L1-penalised regression of the treated unit's PRE-period path on the donor paths via
+``LassoCV`` and keeps the donors whose coefficient survives. It does NOT reproduce Stata's internal cross-validation grid,
+so the selected donor set can differ and with it the att:
 
-    default (forward/ols)               att .24171544
-    method(lasso)                       att .58500067
-    method(lasso) estimate(lasso)       att .42142262
+    Stata     forward .24171544   method(lasso) .58500067
+    ours      forward .26382515   method(lasso) .36685103
 
-So returning the forward-search number under the name "lasso" would be off by more than a factor of two. That is the
-accepted-and-silently-wrong shape this project treats as its worst class, and it is worse here than a plain gap because
-the caller sees a plausible number.
-
-ROUND 243's RELATED CORRECTION: ``estimate(lasso)`` is not a standalone option -- Stata rejects it with "estimate(lasso)
-is only suitable for method(lasso)". The audit had recorded that rejection as "the lasso path is extremely slow",
-which is why no target value existed for several rounds.
+The two paths in THIS package differ from each other (and pick different donor sets), which is the property that proves
+the option is being read. Matching Stata's lasso number exactly would require its CV grid, which is not documented.
 """
 
 from __future__ import annotations
@@ -67,53 +62,62 @@ def _fit(method: str = "forward"):
 
 
 def test_forward_still_works() -> None:
-    """The implemented path must be untouched."""
-
     assert np.isfinite(float(_fit("forward").att))
 
 
-def test_lasso_is_refused() -> None:
-    """THE FIX: this used to return the forward-search answer silently."""
+def test_lasso_is_now_implemented() -> None:
+    """THE FEATURE. Round 268 refused this; it now runs."""
 
-    with pytest.raises(UnsupportedError, match="method='lasso'"):
-        _fit("lasso")
+    assert np.isfinite(float(_fit("lasso").att))
 
 
-def test_an_unknown_method_is_refused_too() -> None:
-    """Before the fix this was indistinguishable from forward."""
+def test_lasso_and_forward_give_different_answers() -> None:
+    """THE PROOF THAT method IS READ. Before round 268 these were identical at .26382515."""
+
+    forward = float(_fit("forward").att)
+    lasso = float(_fit("lasso").att)
+    assert abs(forward - lasso) > 1e-6
+
+
+def test_lasso_selects_a_different_donor_set() -> None:
+    """The mechanism, not just the number: lasso penalises, so it keeps fewer donors."""
+
+    forward = tuple(_fit("forward").predictors)
+    lasso = tuple(_fit("lasso").predictors)
+    assert forward != lasso
+    assert len(lasso) <= len(forward)
+
+
+def test_lasso_keeps_at_least_one_donor() -> None:
+    """An empty set would predict the treated unit by its own pre-period mean -- a different estimator, not a lasso one."""
+
+    assert len(tuple(_fit("lasso").predictors)) >= 1
+
+
+def test_an_unknown_method_is_still_refused() -> None:
+    """The refusal that should survive: a name nobody implemented."""
 
     with pytest.raises(UnsupportedError, match="totally_bogus"):
         _fit("totally_bogus")
 
 
-def test_the_refusal_names_the_measured_difference() -> None:
-    """A refusal without the size of the discrepancy invites someone to "just map it to forward"."""
-
+def test_the_refusal_names_the_two_implemented_methods() -> None:
     with pytest.raises(UnsupportedError) as caught:
-        _fit("lasso")
+        _fit("totally_bogus")
     text = str(caught.value)
-    assert ".58500067" in text
-    assert ".24171544" in text
+    assert "forward" in text
+    assert "lasso" in text
 
 
-def test_the_refusal_says_only_forward_is_available() -> None:
-    with pytest.raises(UnsupportedError, match="only 'forward' is"):
-        _fit("lasso")
+def test_lasso_is_reproducible() -> None:
+    """LassoCV is deterministic given the data, so two runs must agree exactly."""
 
-
-def test_a_method_that_collapses_to_forward_by_name_does_not() -> None:
-    """Guards against a future 'lasso' that quietly delegates: the point estimate must not be the forward one."""
-
-    forward = float(_fit("forward").att)
-    with pytest.raises(UnsupportedError):
-        _fit("lasso")
-    # the forward value is unchanged, and lasso never returned it
-    assert float(_fit("forward").att) == pytest.approx(forward, abs=1e-12)
+    first = float(_fit("lasso").att)
+    second = float(_fit("lasso").att)
+    assert first == pytest.approx(second, abs=1e-12)
 
 
 def test_criterion_is_still_validated() -> None:
-    """The neighbouring argument already had this treatment; method was the one that slipped through."""
-
     with pytest.raises(Exception):
         ws.Rcm.from_variables(
             outcome="y",
@@ -125,3 +129,20 @@ def test_criterion_is_still_validated() -> None:
             treatment_period=11,
             criterion="not_a_criterion",
         ).fit()
+
+
+def test_lasso_respects_max_predictors() -> None:
+    """`max_predictors` caps the lasso set the same way it caps the forward search."""
+
+    fitted = ws.Rcm.from_variables(
+        outcome="y",
+        data=_frame(),
+        predictors=["x"],
+        unit="unit",
+        time="t",
+        treated_unit=1,
+        treatment_period=11,
+        method="lasso",
+        max_predictors=1,
+    ).fit()
+    assert len(tuple(fitted.predictors)) <= 1

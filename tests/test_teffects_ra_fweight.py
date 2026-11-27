@@ -115,14 +115,24 @@ def test_unit_weights_reproduce_the_unweighted_fit() -> None:
     )
 
 
-def test_the_treated_count_is_unchanged_by_the_weight() -> None:
-    """`treated` counts OBSERVATIONS, not weighted repetitions -- Stata reports the row count the same way for
-    `[fw=]`, and changing it would make e(N) impossible to reconcile with the input data."""
+def test_the_treated_count_is_unchanged_but_nobs_expands() -> None:
+    """`treated` counts OBSERVATIONS, but `nobs` follows the frequency weight.
+
+    THIS TEST USED TO ASSERT THAT `nobs` WAS UNCHANGED, and that was wrong. MEASURED on StataNow 19.5 (300 rows, 30%
+    carrying weight 2): `teffects ra (y x) (t) [fw=w], ate` reports e(N) 395 while the plain fit reports 300. A
+    frequency weight REPLICATES observations, so the reported sample size grows; a pweight does not.
+
+    The comment this replaces claimed Stata reported the same count with and without `[fw=]`, which is the kind of
+    assertion that reads as a deliberate design choice while contradicting the reference.
+    """
 
     frame = _frame()
     plain = ws.TreatmentEffectsRa(frame["y"], frame["t"], frame[["x"]]).fit()
     weighted = ws.TreatmentEffectsRa(
         frame["y"], frame["t"], frame[["x"]], fweight=frame["w"]
     ).fit()
+    # The count of treated OBSERVATIONS is a property of the data, not of the weight.
     assert int(weighted.treated) == int(plain.treated)
-    assert int(weighted.nobs) == int(plain.nobs)
+    # e(N) is the EXPANDED count under a frequency weight.
+    assert int(weighted.nobs) == int(frame["w"].sum())
+    assert int(weighted.nobs) > int(plain.nobs)

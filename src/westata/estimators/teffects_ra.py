@@ -418,7 +418,10 @@ def _teffects_ra_impl(
         po_0=po_0,
         po_1=po_1,
         atet=atet,
-        nobs=int(y.size),
+        # A FREQUENCY WEIGHT CHANGES THE REPORTED COUNT. MEASURED on StataNow 19.5 (300 rows, 30% carrying
+        # weight 2): `teffects ra (y x) (t) [fw=w], ate` reports e(N) 395, not 300 -- the frequency weight
+        # expands the sample. A PWEIGHT does NOT: `[pw=w]` gives the same estimate at N 300.
+        nobs=int(w.sum()) if w is not None else int(y.size),
         treated=int(treated.sum()),
         estimate=estimate,
         estimand="ATE" if key == "ate" else "ATET",

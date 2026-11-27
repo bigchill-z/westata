@@ -133,10 +133,14 @@ def test_an_unsupported_bwselect_is_refused() -> None:
         _fit(bwselect="cerrd")
 
 
-def test_rho_is_recorded_without_changing_the_estimate() -> None:
-    """MEASURED: rho(0.5) leaves tau and h_l alone and only widens the bias bandwidth."""
+def test_rho_is_refused_rather_than_silently_ignored() -> None:
+    """MEASURED: `RDRobust(y, x, rho=<any value>).fit()` returned identical tau and se -- 0.5, 1.0 and 2.0 all gave
+    tau .83146094 / se .10619184, because the constructor stored `rho` and `_rdrobust_impl` never received it.
 
-    base = _fit()
-    with_rho = _fit(rho=0.5)
-    assert float(with_rho.tau) == pytest.approx(float(base.tau))
-    assert float(with_rho.bandwidth) == pytest.approx(float(base.bandwidth))
+    THIS TEST USED TO ASSERT THE OPPOSITE -- that rho was "recorded without changing the estimate", which described the
+    defect as if it were a design choice. Stata's rho(0.5) scales the BIAS bandwidth only, and this estimator has no
+    bias-bandwidth step, so there is nothing for rho to move and accepting it was the accepted-and-ignored shape.
+    """
+
+    with pytest.raises(Exception, match="rho"):
+        _fit(rho=0.5)

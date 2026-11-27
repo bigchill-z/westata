@@ -351,6 +351,7 @@ STATA_NEGATIVE_OPTIONS = {
     "noconstant",   # newey/xtunitroot, noconstant (newey.py:10 quotes the syntax line)
     "nowald",       # contrast, nowald            (contrast.py:436)
     "noweights",    # estat summarize, noweights
+    "notrace",      # vecrank, notrace -- suppresses the whole table (vecrank.py:628)
     "nofigure",     # synth2, nofigure -- graphics; westata refuses graphics outright
     "nonrtolerance",# synth, forwarded to mlopts; pairs with nrtolerance (synth.py:804-808)
     "customV",      # synth/synth2, Stata option `customV()` (synth2.ado:253-256)

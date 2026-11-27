@@ -640,8 +640,22 @@ class RDRobust:
         rescaling of this one.
         """
 
-        if int(self.deriv) not in (0, 1):
+        # `rho` IS ACCEPTED AND SILENTLY IGNORED, WHICH IS THE SAME DEFECT `bias_bandwidth` HAD.
+        #
+        # MEASURED: `RDRobust(y, x, rho=<anything>).fit()` returns identical tau AND se -- 0.5, 1.0 and 2.0 all give
+        # tau .83146094 / se .10619184. The constructor stores it and `_rdrobust_impl` never receives it.
+        #
+        # Stata's `rho(0.5)` moves ONLY the bias bandwidth: tau and h_l are unchanged while b_l goes from .58846443 to
+        # .69623978. Since this estimator has no bias-bandwidth step at all (bias_bandwidth now refuses for the same
+        # reason), there is nothing for rho to scale -- so it is refused rather than stored.
+        if self.rho is not None:
             raise UnsupportedError(
+                "rdrobust: rho is not implemented -- it scales the BIAS bandwidth, and this estimator has no bias-"
+                "bandwidth step (bias_bandwidth refuses for the same reason). MEASURED: Stata's rho(0.5) leaves tau "
+                "and h_l unchanged and moves b_l from .58846443 to .69623978, so the option could not affect this fit. "
+                "Omit it to use the default."
+            )
+        if int(self.deriv) not in (0, 1):            raise UnsupportedError(
                 f"rdrobust: deriv must be 0 or 1; got {self.deriv!r}"
             )
         if int(self.deriv) == 1:

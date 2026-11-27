@@ -101,3 +101,23 @@ def test_a_supplied_bandwidth_still_reproduces_stata() -> None:
     the removed `bias_bandwidth` argument was never contributing to."""
 
     assert float(_fit(bandwidth=0.34811989).tau) == pytest.approx(0.7805277, abs=1e-7)
+
+
+def test_rho_is_refused_for_the_same_reason() -> None:
+    """`rho` scales the BIAS bandwidth, and this estimator has no bias-bandwidth step, so it was
+    accepted-and-ignored in exactly the same way."""
+
+    with pytest.raises(Exception, match="rho"):
+        _fit(rho=0.5)
+
+
+def test_the_rho_refusal_names_the_measured_numbers() -> None:
+    with pytest.raises(Exception) as caught:
+        _fit(rho=0.5)
+    text = str(caught.value)
+    assert ".58846443" in text
+    assert ".69623978" in text
+
+
+def test_rho_of_absent_is_the_default() -> None:
+    assert np.isfinite(float(_fit(rho=None).tau))

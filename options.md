@@ -4506,3 +4506,15 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 | `method(lasso) estimate(lasso)` | **`.42142262`** |
 
 **本包侧**：`rcm` 已有 `method`/`criterion`/`selected`/`max_predictors` 参数，**但源码中 `lasso` 出现 0 次**，故 `method="lasso"` 确为未实现（与旧记录一致）。**需用户决策**：是否实现 lasso 选择路径（需引入惩罚回归，且三个 att 目标值已备）。 |
+| #244 rcm lasso 的实现位置已定位（三处改动） | 审计 §9.x | 需用户决策 | 续 #243 | **结构已摸清**（`src/westata/postestimation/rcm.py`，501 行）：
+- `_fit(design, target)`：**唯一的回归内核**，现在是 `np.linalg.lstsq`（OLS）；
+- `_rcm_impl` 内的 `_score(entry)`：**穷举候选预测子集**，按 `aic`/`aicc`/`bic`/`mbic` 打分选最优；
+- `criterion` 已有严格白名单校验（未知值明确拒绝，注释说明「静默忽略的选择准则会选错预测子集」）。
+
+**`method="lasso"` 的最小改法**：①给 `_fit` 加一个 L1 分支（坐标下降或 `sklearn` 的 `Lasso`）；②在 `_rcm_impl` 里当 `method` 为 `lasso` 时**跳过穷举**，直接用 lasso 系数非零者作为入选集合；③`method` 做白名单校验（现在只存不校验）。
+**目标值已备**（10 组×20 期）：默认 ols `.24171544`、**`method(lasso)` `.58500067`**、**`method(lasso) estimate(lasso)` `.42142262`**。
+**注意**：`estimate(lasso)` 是 `method(lasso)` 的配套项（独立使用会被 Stata 拒绝），**两者语义差别即 `.585` 与 `.421` 的差别，需分别实现**。 |
+| #245 rcm 的 method 已从「接受但忽略」改为「校验并拒绝」 | 审计 §9.x | — | 续 #244 | **修复真实缺陷**：`method` 原为**只存不读**——实测 `forward`/`lasso`/`totally_bogus` **三者返回完全相同的 `att .26382515`**。
+**现加白名单校验**：非 `forward` 明确拒绝，并在消息中给出实测差距（Stata `method(lasso)` `.58500067` 对 forward `.24171544`）——**不以 forward 的结果冒充 lasso**（差 2.4 倍，调用者看不出）。
+**顺带发现**：`criterion` 本就有严格白名单校验（未知值拒绝），**`method` 是漏掉的那一个**，两者相邻却待遇不同，这种不一致本身就是缺陷线索。
+**`method(lasso)` 仍未实现**，三处实现位置见 #244；新增 7 项测试，`rcm or synthetic` 套件 **60 项通过**，`check_naming` 0 finding。 |

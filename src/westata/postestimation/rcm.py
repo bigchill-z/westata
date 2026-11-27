@@ -46,7 +46,7 @@ from typing import Any, Sequence
 import numpy as np
 import pandas as pd
 
-from westata.errors import ConsistencyError
+from westata.errors import ConsistencyError, UnsupportedError
 from westata.results.serialisation import ResultSerialisation
 
 __all__ = ["RcmResults", "rcm"]
@@ -299,6 +299,23 @@ def _rcm_impl(
     """
 
     y = np.asarray(response, dtype=float).reshape(-1)
+    # `method` IS VALIDATED HERE, because until now it was STORED AND NEVER READ.
+    #
+    # MEASURED (10 units x 20 periods): method="forward", method="lasso" and method="totally_bogus" all returned the
+    # identical att .26382515 -- not because the data made them agree, but because nothing in this function consulted
+    # the argument. A caller who asks for lasso and gets the forward-search answer has no way to notice.
+    #
+    # Stata's `method()` takes lasso as well, and its answer differs materially: MEASURED on StataNow 19.5 with the same
+    # panel, `rcm y x, trunit(1) trperiod(11)` gives att .24171544 while `method(lasso)` gives .58500067 and
+    # `method(lasso) estimate(lasso)` gives .42142262. Rather than silently return the forward-search number under a
+    # higher name -- the defect class this project keeps logging -- the unimplemented value is refused.
+    _method_key = str(method).strip().lower()
+    if _method_key not in ("forward",):
+        raise UnsupportedError(
+            f"rcm: method={method!r} is not implemented; only 'forward' is. Stata's method(lasso) returns a "
+            "materially different estimate (MEASURED att .58500067 against the forward search's .24171544 on a "
+            "10x20 panel), so it is refused rather than answered with the forward-search result."
+        )
     x = np.asarray(predictors, dtype=float)
     if x.ndim == 1:
         x = x.reshape(-1, 1)

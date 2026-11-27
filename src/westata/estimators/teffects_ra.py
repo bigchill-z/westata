@@ -182,6 +182,7 @@ class TreatmentEffectsRa:
         estimand: str = "ate",
         add_constant: bool = True,
         fweight: Any = None,
+        pweight: Any = None,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -189,6 +190,7 @@ class TreatmentEffectsRa:
         self.estimand = estimand
         self.add_constant = add_constant
         self.fweight = fweight
+        self.pweight = pweight
     @classmethod
     def from_variables(
         cls,
@@ -200,6 +202,7 @@ class TreatmentEffectsRa:
         estimand: str = "ate",
         add_constant: bool = True,
         fweight: Any = None,
+        pweight: Any = None,
     ) -> "TreatmentEffectsRa":
         """Build from a frame and column names -- ``teffects ra (y x) (t)``."""
 
@@ -218,6 +221,7 @@ class TreatmentEffectsRa:
             estimand=estimand,
             add_constant=add_constant,
             fweight=fweight,
+            pweight=pweight,
         )
 
     def fit(self, level: float = 0.95) -> TreatmentEffectsRaResults:
@@ -231,6 +235,7 @@ class TreatmentEffectsRa:
             level=level,
             add_constant=self.add_constant,
             fweight=self.fweight,
+            pweight=self.pweight,
         )
 
 
@@ -261,6 +266,7 @@ def _teffects_ra_impl(
     estimand: str = "ate",
     add_constant: bool = True,
     fweight: Any = None,
+    pweight: Any = None,
     level: float = 0.95,
 ) -> TreatmentEffectsRaResults:
     """Regression-adjustment treatment effect, as ``teffects ra (y x) (t)``.
@@ -308,16 +314,34 @@ def _teffects_ra_impl(
     # squares and weighted means reproduce that exactly, which is what Stata does -- MEASURED on
     # StataNow 19.5 (300 rows, `teffects ra (y x) (t), ate`): ATE .38825751 unweighted and
     # .34251773 with `[fw=w]`, so the option genuinely changes the estimate.
+    # `fweight` IS A FREQUENCY WEIGHT: an observation with weight w counts w times, and the weighted squares and
+    # means reproduce that exactly.
+    #
+    # `pweight` GIVES THE SAME ESTIMATE AT THE ORIGINAL COUNT. MEASURED on StataNow 19.5 (300 rows, 30% carrying
+    # weight 2):
+    #
+    #     teffects ra (y x) (t), ate          .43407249   N 300
+    #     teffects ra (y x) (t) [fw=w], ate   .41217576   N 395
+    #     teffects ra (y x) (t) [pw=w], ate   .41217576   N 300
+    #
+    # so fw and pw move the estimate identically and differ ONLY in e(N). A pweight is a rescaled frequency weight,
+    # so it enters the SAME weighted fits; only the reported count differs, which `nobs` below tracks.
+    if fweight is not None and pweight is not None:
+        raise ConsistencyError(
+            "teffects ra: supply either fweight or pweight, not both"
+        )
     w = None if fweight is None else np.asarray(fweight, dtype=float).reshape(-1)
+    if pweight is not None:
+        w = np.asarray(pweight, dtype=float).reshape(-1)
     if w is not None:
         if w.size != y.size:
             raise ConsistencyError(
-                f"teffects ra: fweight has {w.size} entries but the model has {y.size} "
+                f"teffects ra: the weight has {w.size} entries but the model has {y.size} "
                 "observations"
             )
         if np.any(w < 0) or not np.all(np.isfinite(w)):
             raise ConsistencyError(
-                "teffects ra: frequency weights must be finite and non-negative"
+                "teffects ra: weights must be finite and non-negative"
             )
 
     def fit(mask: np.ndarray) -> np.ndarray:
@@ -421,7 +445,13 @@ def _teffects_ra_impl(
         # A FREQUENCY WEIGHT CHANGES THE REPORTED COUNT. MEASURED on StataNow 19.5 (300 rows, 30% carrying
         # weight 2): `teffects ra (y x) (t) [fw=w], ate` reports e(N) 395, not 300 -- the frequency weight
         # expands the sample. A PWEIGHT does NOT: `[pw=w]` gives the same estimate at N 300.
-        nobs=int(w.sum()) if w is not None else int(y.size),
+        # fweight expands the count; pweight does NOT. MEASURED: [fw=w] reports 395 and [pw=w] reports 300
+        # at the same estimate .41217576, so the count depends on WHICH weight was supplied.
+        nobs=(
+            int(y.size)
+            if pweight is not None
+            else (int(w.sum()) if w is not None else int(y.size))
+        ),
         treated=int(treated.sum()),
         estimate=estimate,
         estimand="ATE" if key == "ate" else "ATET",

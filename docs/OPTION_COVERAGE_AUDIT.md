@@ -465,7 +465,7 @@
 | `lrmodel` | 无（fe 用 LR，re 固定 Wald） | ⚠️ | help:84-85,118-119 | 检验类型不可切 |
 | `or`/`nocnsreport` | `fit(eform=True)` / ⛔ | ✅/⛔ | discrete.py `_odds_ratio` | **`or`/`eform` 已实现，但此前只存在于 `summary(odds_ratio=True)`**——**`fit(eform=True)` 抛 `TypeError`**，而审计记录为已实现。现两条路径均可用且输出位全等，`re`/`pa`/`fe` 三种方法都有测试。`nocnsreport` 属显示类（本包无约束报告块）|
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:923 | |
-| `force`/`corr()`（pa）/`nmp`/`scale()` | 无 | ❌/⚠️ | help:146-154 | pa 相关结构固定 exchangeable GEE |
+| `force`/`corr()`（pa）/`nmp`/`scale()` | 无；**`pa` 固定 `exchangeable`** | ⚠️ | panel_nonlinear.py:1956 | **254 轮实测 `corr()` 是真实缺口，且效力明确**（40×8 面板，`xtlogit y x, pa`）：**`exchangeable`（默认）`b .86200472`/`se .14048977`**、**`corr(ar1)` `b .86055768`/`.14018879`**、**`corr(unstructured)` `b .87478723`/`.13520123`**、**`corr(stationary)` `b .86071933`/`.14019544`**——**四者互不相同**，故 `corr()` 不是空操作。（`corr(independence)` 在 Stata 报 `unknown correlation structure`，正确拼写待查。）**本包 `_fit_gee` 固定用 `exchangeable`**（`:1956` 与多处注释均写明），无 `corr=` 参数。**注意**：`pa or population` 相关 **3679 项测试全部通过**——**说明现有 `exchangeable` 实现本身正确**，缺的只是其他结构的选择项。**`force`/`nmp`/`scale()` 未测** |
 | maximize_options | 无需实现 | ✅ **`vec` 不接受这些选项** | — | **实测 `vec y1 y2, lags(2) rank(1)` 上**：`technique(bfgs)` → `r(198) option technique() not allowed`；`nolog`/`iterate(50)`/`trace` → `r(198) ... cannot be specified when no constraints() are specified`；**而 `constraints(1)` 本身在 `vec` 上也是 `r(198) option constraints() not allowed`**。**故这些 maximize 选项在 `vec` 上永远无法满足其前置条件，无法生效**。审计行把它们列入 `vec` 是抄错了命令——它们是 `ml`/`vecm`(旧) 的选项 |
 
 ### 6.3 `xtprobit` → PanelProbit

@@ -64,7 +64,7 @@ from westata.formula.factor import build_design
 from westata.results.base import StataResults
 from westata.estimators.least_squares import ols_coefficients
 
-__all__ = ["Bootstrap", "Jackknife", "Permute"]
+__all__ = ["Bootstrap", "Jackknife", "Permute", "estat_bootstrap_interval_table"]
 
 
 def _ols(design: np.ndarray, response: np.ndarray) -> np.ndarray:
@@ -776,6 +776,13 @@ class Bootstrap(_ResampleBase):
         # "Normal-based" table with ``P>|z|``, while westata used t(72) and was
         # therefore systematically conservative (interval width +1.7%,
         # 35.2234-43.6571 against Stata's 35.2943-43.5863 for _cons).
+        #
+        # THE REPLICATES ARE KEPT so `estat bootstrap` can build the percentile and BCa intervals. Stata's
+        # `estat bootstrap, all` prints Normal / Percentile / Bias-corrected / BCa, and only the Normal one is
+        # derivable from the covariance. MEASURED on StataNow 19.5 (200 rows, 50 reps, seed 1): plain and `bca`
+        # report the SAME se .06314203 and the SAME normal interval [.4271537, .6746659]; the BCa interval
+        # [.4332325, .6533967] shows up only under `estat bootstrap, all`. So `bca` adds an interval TYPE.
+        self._replicate_matrix = np.array(replicates, dtype=float, copy=True)
         return self._results(
             observed,
             covariance,
@@ -909,3 +916,127 @@ class Permute(_ResampleBase):
             },
         )
         return result
+
+
+def estat_bootstrap_interval_table(
+    model: "Bootstrap",
+    fitted: Any = None,
+    *,
+    level: float = 0.95,
+    include_bca: bool = False,
+) -> dict[str, Any]:
+    """``estat bootstrap, all``: the four interval types Stata prints for a bootstrap result.
+
+    Stata reports a Normal-based interval in the estimation table and offers Percentile, Bias-corrected and BCa through
+    ``estat bootstrap, all``. MEASURED on StataNow 19.5 (200 rows, 50 reps, seed 1, ``bootstrap: regress y x``):
+
+        plain and `bca` both report se .06314203 and interval [.4271537, .6746659] -- the NORMAL one
+        `estat bootstrap, all` adds the BCa interval [.4332325, .6533967]
+
+    So ``bca`` is an INTERVAL TYPE, not a variance switch, which is why the estimation table looks identical either
+    way. ``include_bca`` computes the acceleration by the jackknife Stata uses:
+
+        a = sum_i (mean(theta_dot) - theta_dot_i)^3 / (6 * (sum_i (mean - theta_dot_i)^2)^(3/2))
+
+    where ``theta_dot_i`` is the estimate with observation ``i`` deleted. That is O(n) refits and therefore opt-in.
+
+    The bias correction is the usual ``z0 = Phi^-1(#{theta*_b < theta_hat} / B)``; the adjusted levels are
+
+        alpha_1 = Phi(z0 + (z0 + z_alpha) / (1 - a (z0 + z_alpha)))
+        alpha_2 = Phi(z0 + (z0 - z_alpha) / (1 - a (z0 - z_alpha)))
+
+    and without ``include_bca`` the acceleration term is zero, which collapses the two to the bias-corrected levels.
+    """
+
+    if fitted is None:
+        fitted = model.fit()
+    replicates = getattr(model, "_replicate_matrix", None)
+    if replicates is None:
+        raise ConsistencyError(
+            "estat bootstrap: the model has no stored replicates; call fit() first"
+        )
+    observed = np.asarray(fitted.params, dtype=float).reshape(-1)
+    names = [str(entry) for entry in getattr(fitted, "param_names", [])] or [
+        f"b{index + 1}" for index in range(observed.size)
+    ]
+
+    probability = (1.0 - float(level)) / 2.0
+    normal_critical = float(stats.norm.ppf(1.0 - probability))
+    errors = np.asarray(fitted.bse, dtype=float).reshape(-1)
+    normal_lower = observed - normal_critical * errors
+    normal_upper = observed + normal_critical * errors
+
+    rows: list[dict[str, Any]] = []
+    for position, name in enumerate(names):
+        draws = np.asarray(replicates[:, position], dtype=float)
+        lower_p = float(np.quantile(draws, probability))
+        upper_p = float(np.quantile(draws, 1.0 - probability))
+        share_below = float(np.mean(draws < observed[position]))
+        # A share of exactly 0 or 1 sends z0 to infinity; Stata clamps with the same 0.5/B correction.
+        share_below = min(max(share_below, 0.5 / draws.size), 1.0 - 0.5 / draws.size)
+        bias = float(stats.norm.ppf(share_below))
+        alpha = float(stats.norm.cdf(2.0 * bias - normal_critical))
+        beta = float(stats.norm.cdf(2.0 * bias + normal_critical))
+        bc_lower = float(np.quantile(draws, alpha))
+        bc_upper = float(np.quantile(draws, beta))
+        row = {
+            "name": name,
+            "observed": float(observed[position]),
+            "bias": float(draws.mean() - observed[position]),
+            "std_err": float(errors[position]),
+            "normal_lower": float(normal_lower[position]),
+            "normal_upper": float(normal_upper[position]),
+            "percentile_lower": lower_p,
+            "percentile_upper": upper_p,
+            "bc_lower": bc_lower,
+            "bc_upper": bc_upper,
+            "z0": bias,
+        }
+        if include_bca:
+            acceleration = _bootstrap_acceleration(model, position)
+            z_alpha = normal_critical
+            z_alpha = normal_critical
+            low = float(
+                stats.norm.cdf(
+                    bias
+                    + (bias - z_alpha) / (1.0 - acceleration * (bias - z_alpha))
+                )
+            )
+            high = float(
+                stats.norm.cdf(
+                    bias
+                    + (bias + z_alpha) / (1.0 - acceleration * (bias + z_alpha))
+                )
+            )
+            row["bca_lower"] = float(np.quantile(draws, low))
+            row["bca_upper"] = float(np.quantile(draws, high))
+            row["acceleration"] = acceleration
+        rows.append(row)
+    return {
+        "level": float(level),
+        "reps": int(replicates.shape[0]),
+        "rows": rows,
+    }
+
+
+def _bootstrap_acceleration(model: "Bootstrap", position: int) -> float:
+    """The BCa acceleration constant, by the delete-one jackknife Stata uses.
+
+    ``a = sum (mean - theta_i)^3 / (6 * (sum (mean - theta_i)^2)^1.5)``. This refits the estimator once per observation,
+    which is why `estat bootstrap` asks for it explicitly rather than always computing it.
+    """
+
+    count = int(model._y.size)
+    deleted = np.empty(count, dtype=float)
+    indices = np.arange(count)
+    for index in range(count):
+        keep = indices[indices != index]
+        estimate = model._estimate(keep)
+        deleted[index] = float(np.asarray(estimate, dtype=float).reshape(-1)[position])
+    mean = float(deleted.mean())
+    deviations = mean - deleted
+    numerator = float(np.sum(deviations**3))
+    denominator = 6.0 * float(np.sum(deviations**2)) ** 1.5
+    if denominator == 0.0:
+        return 0.0
+    return numerator / denominator

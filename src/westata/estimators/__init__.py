@@ -75,7 +75,7 @@ from westata.estimators.treatreg_effects import (
     TreatmentEffectResults,
 )
 from westata.estimators.nonlinear import Frontier, Nl
-from westata.estimators.resample import Bootstrap, Jackknife, Permute
+from westata.estimators.resample import Bootstrap, estat_bootstrap_interval_table, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
 from westata.estimators.xtunitroot_ht import HarrisTzavalisResult, harris_tzavalis
 from westata.estimators.xtunitroot_breitung import BreitungResult, breitung
@@ -142,6 +142,7 @@ __all__ = [
     "im_pesaran_shin",
     "Permute",
     "Bootstrap",
+    "estat_bootstrap_interval_table",
     "Jackknife",
     "SurveyLogit",
     "SurveyRegress",

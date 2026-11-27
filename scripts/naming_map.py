@@ -49,6 +49,7 @@ PREFIX_EXPANSIONS = {
 #: (R-N5).  Suffixes that are a person's name or a familiar acronym are exempt.
 ESTAT_SUFFIX_EXPANSIONS = {
     "bdecomp": "treatment_effect_decomposition",
+    "bootstrap": "bootstrap_interval_table",
     "ptrends": "parallel_trends",
     "esize": "effect_size",
     "firststage": "first_stage",
@@ -181,6 +182,7 @@ FUNCTION_RENAMES = [
     Rename("estat_overid", "estat_overidentification", "function"),
     Rename("estat_ovtest", "estat_omitted_variables_test", "function"),
     Rename("estat_bdecomp", "estat_treatment_effect_decomposition", "function"),
+    Rename("estat_bootstrap", "estat_bootstrap_interval_table", "function"),
     Rename("estat_corrgram", "estat_correlogram", "function"),
     Rename("estat_weakrobust", "estat_weak_instrument_robust", "function"),
 ]

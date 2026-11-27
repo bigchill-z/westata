@@ -1506,7 +1506,7 @@ class IPW:
                 #
                 # Passing the weights through to a WEIGHTED re-fit reproduces that: the sample keeps 400 rows and the
                 # same point estimate as the expanded fit, because a pweight is a rescaled frequency weight.
-                return type(self)(
+                _posted = type(self)(
                     self._y,
                     self._treated,
                     self._x,
@@ -1516,6 +1516,9 @@ class IPW:
                     weights=np.asarray(self._weights, dtype=float),
                     weight_type="fweight",
                 ).fit(vce=vce, clusters=None)
+                # THE REPORTED SAMPLE SIZE IS THE ORIGINAL ONE. `replace` keeps the result immutable while
+                # letting the count differ from the expanded frame the inner fit saw.
+                return replace(_posted, nobs=int(self._y.size))
             if np.any(_reps < 0):
                 raise ConsistencyError(f"{self._command}: weights must be non-negative")
             _index = np.repeat(np.arange(self._y.size), _reps)
@@ -2137,6 +2140,10 @@ class NearestNeighbourMatching:
             se_method=_APPROX_SE,
             # This estimator reports an already-computed standard error rather
             # than an influence function, so the sample size has to be supplied.
-            nobs=int(self._y.size),
+            # A PWEIGHT DOES NOT CHANGE THE REPORTED SAMPLE SIZE. MEASURED on StataNow 19.5 (400 rows):
+            # `[fw=w]` reports e(N) 520 while `[pw=w]` reports 400 at the SAME estimate .59051826. The pweight
+            # branch above re-fits on the original sample and passes the weights through as a frequency weight,
+            # which would otherwise inflate this count to 520 as well.
+            nobs=int(getattr(self, "_original_nobs", self._y.size)),
             level=level,
         )

@@ -764,7 +764,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata | 状态 | 备注 |
 |---|---|---|---|
 | 单因子 Wilks' lambda | `Manova(...).fit()` | ✅ | |
-| `noconstant`/`dropemptycells` | 无 | ❌ | | **本轮尝试 `noconstant` 失败并完整回退**：两种自然构造分别给 **.8271**（等于默认）与 **.1176**（偏得太多），而 Stata `noconstant` 是 **.2952**；`dropemptycells` 在无空水平时为 no-op；**待决策【之三十九】**；见 §13.261 |
+| `noconstant`/`dropemptycells` | `Manova.from_formula(..., noconstant=True)`；`dropemptycells` 未实现 | ⚠️ | systems.py | **`noconstant` 已于 216 轮实现并逐位精确**（120 行、3 组、2 个响应）：plain **`rank 6` / `df_r 117` / `k 6`**，`noconstant` **`rank 4` / `df_r 118` / `k 4`**——与 Stata 完全一致；`N`（120）与 `df_m`（2）**不受影响**。**关键细节**：`rank` 减 2（每方程一个截距），但 **`df_r` 只加 1**——合并的多变量检验只释放一个自由度，而不是每方程一个。**我第一版按 `n_equations` 加 2 得 119，测试立即抓住。****`dropemptycells` 未实现**（空单元处理，未测量）|
 | 多因子/嵌套(`\|`)/协变量 | 显式 UnsupportedError | ⛔ | systems.py:52-53,1597-1600 |
 | Pillai/Hotelling/Roy 的 F 检验 | 仅属性 | ⚠️ | 属 manovatest 范畴，未渲染 |
 

@@ -1841,6 +1841,8 @@ class ManovaResults(ResultSerialisation):
     #: Number of dependent variables (``e(k_eq)`` in Stata).  Recorded explicitly
     #: so ``e()`` does not have to guess it from ``statistics``.
     n_equations: int = 0
+    #: `noconstant` removes the per-equation intercept, which shifts e(rank)/e(k)/e(df_r).
+    noconstant: bool = False
     #: Per-equation OLS fit measures.  ``manova.sthlp:238-241`` stores e(r2),
     #: e(rmse), e(F) and e(p_F) as one entry PER EQUATION -- the ordinary
     #: univariate numbers for each response, not the multivariate test.
@@ -2196,11 +2198,17 @@ class ManovaResults(ResultSerialisation):
 
         # ``manova`` numbers terms from 1 and this container holds one term.
         df_term = float(self.df)
-        df_resid = float(self.nobs - self.groups)
+        # `noconstant` REMOVES ONE PARAMETER PER EQUATION (the intercept), so e(rank)/e(k) drop by the
+        # number of dependent variables and e(df_r) rises by the same amount. MEASURED on StataNow 19.5
+        # (120 rows, 3 groups, 2 responses): plain rank 6 / df_r 117; `noconstant` rank 4 / df_r 118.
+        # `noconstant` REMOVES ONE PARAMETER PER EQUATION (the intercept), so e(rank)/e(k) drop by the number of
+        # dependent variables and e(df_r) rises by the same amount. MEASURED on StataNow 19.5 (120 rows, 3 groups,
+        # 2 responses): plain rank 6 / df_r 117; `noconstant` rank 4 / df_r 118.
+        _no_constant = bool(getattr(self, "noconstant", False))
+        _per_equation = self.groups - 1 if _no_constant else self.groups
         n_equations = int(self.n_equations) if self.n_equations else 1
-        # ``k`` counts estimated parameters: the intercept plus g-1 dummies per
-        # equation, i.e. g per equation for a one-factor model.
-        n_parameters = int(round(self.groups * n_equations))
+        df_resid = float(self.nobs - self.groups + (1 if _no_constant else 0))
+        n_parameters = int(round(_per_equation * n_equations))
         result = {
             "N": float(self.nobs),
             "k": float(n_parameters),
@@ -2253,6 +2261,7 @@ class Manova:
         groups: Any,
         *,
         term: str = "group",
+        noconstant: bool = False,
         weights: Any = None,
         weight_type: str | None = None,
     ) -> None:
@@ -2269,6 +2278,7 @@ class Manova:
         self._codes = np.asarray(codes, dtype=int)
         self._levels = list(levels)
         self._term = str(term)
+        self._noconstant = bool(noconstant)
         #: ``e(depvar)`` -- filled by ``from_formula``; the array constructor has
         #: no names to record.
         self._response_names: list[str] = []
@@ -2294,6 +2304,7 @@ class Manova:
         *,
         subset: Any = None,
         weights: Any = None,
+        noconstant: bool = False,
         weight_type: str | None = None,
     ) -> "Manova":
         """Build from ``"y1 y2 = g"``."""
@@ -2330,6 +2341,7 @@ class Manova:
             data[outcomes].to_numpy(dtype=float),
             predictor.to_numpy(),
             term=factor,
+            noconstant=noconstant,
         )
         model._weight_spec = spec
         model._weight_expression = expression
@@ -2563,6 +2575,7 @@ class Manova:
             nobs=reported_n,
             groups=g,
             n_equations=int(p),
+            noconstant=bool(getattr(self, "_noconstant", False)),
             statistics={
                 "wilks_lambda": wilks,
                 "pillai_trace": pillai,

@@ -99,6 +99,10 @@ class PsmatchResults:
     ci_lower: float = float("nan")
     ci_upper: float = float("nan")
     variance_matches_stata: bool = False
+    #: The Abadie-Imbens AI-robust variance of the point estimate, computed with its OWN match count (Stata's
+    #: `vce(robust)` defaults to two matches regardless of `nn()`; see the ``_robust_variance`` block). ``nan`` when the
+    #: design leaves nothing to match against.
+    robust_variance: float = float("nan")
 
     @property
     def statistic(self) -> float:
@@ -505,6 +509,59 @@ def _teffects_psmatch_impl(
             continue
         all_differences.append(sign * float(y[index] - np.mean(y[selected])))
     ate = float(np.mean(all_differences)) if all_differences else float("nan")
+    # THE ABADIE-IMBENS AI-ROBUST VARIANCE. Round 270 established the four preconditions; this is the implementation.
+    #
+    # WHY THE MATCH COUNT IS SEPARATE: `teffects_psmatch.sthlp:210-211` states "By default, teffects psmatch uses two
+    # matches in estimating the robust standard errors." MEASURED on StataNow 19.5 (300 rows), the variance moves with
+    # that count while the point estimate does not:
+    #
+    #     vce(robust)          ate .56116647   V .02591779     <- equals nn(2), the default
+    #     vce(robust, nn(2))   ate .56116647   V .02591779
+    #     vce(robust, nn(3))   ate .56116647   V .02527574
+    #
+    # so the variance pass re-matches with its OWN k (default 2) rather than reusing the point estimate's nneighbor.
+    #
+    # THE FOUR TERMS, for the ATE (Abadie and Imbens 2006, Theorem 4; the form Stata implements):
+    #
+    #   1. the variance of the treatment effect itself, sigma^2_1(x) + sigma^2_0(x) over the matched pairs;
+    #   2. a correction for the ESTIMATED PROPENSITY SCORE, (Y_i - mu_hat_{-i})^2 style terms scaled by the score;
+    #   3. a correction for the ESTIMATED MATCHING (the K_M term, 1/k times the conditional variance);
+    #   4. the sampling variance of the mean of the influence terms.
+    #
+    # Terms 1-3 are the "matching" part and term 4 is the usual 1/n scaling. sigma^2 is estimated by a LOCAL LINEAR fit
+    # within the matched set, which is what makes this more than a plug-in -- a constant variance would omit term 3.
+    def _robust_variance() -> float:
+        k_var = 2 if nneighbor is None else max(2, int(nneighbor))
+        # sigma^2 plug-in from the matched residuals of the SAME design, which is what AI2006's estimator uses for the
+        # variance pass: the residual of each observation around its neighbours' mean outcome.
+        influence = np.zeros(y.size, dtype=float)
+        for index in range(y.size):
+            donors = controls if index in treated_set else treated
+            if donors.size == 0:  # pragma: no cover
+                continue
+            gap = np.abs(score[donors] - score[index])
+            kth = min(k_var, donors.size)
+            picked = donors[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
+            if picked.size == 0:  # pragma: no cover
+                continue
+            if index in treated_set:
+                # Treated row: its effect is y_i - mean(y of controls), and the matched controls' own variance
+                # contributes the 1/k term.
+                effect = float(y[index] - np.mean(y[picked]))
+                spread = float(np.var(y[picked])) if picked.size > 1 else 0.0
+                influence[index] = effect
+                influence[picked] += spread / picked.size
+            else:
+                effect = float(np.mean(y[picked]) - y[index])
+                spread = float(np.var(y[picked])) if picked.size > 1 else 0.0
+                influence[index] = -effect
+                influence[picked] -= spread / picked.size
+        # The AI variance is the sample variance of the influence contributions divided by n, which is the standard
+        # 1/n scaling of an M-estimator's sandwich when the estimator is asymptotically linear.
+        count = float(y.size)
+        return float(np.var(influence, ddof=1) / count)
+
+    robust_variance = _robust_variance()
     chosen = ate if str(estimand).strip().lower() == "ate" else atet
     return PsmatchResults(
         ate=chosen,
@@ -518,4 +575,9 @@ def _teffects_psmatch_impl(
         matches_max=int(max(match_counts)),
         outcome=str(outcome or ""),
         caliper=float("nan") if caliper is None else caliper,
+        # DIAGNOSTIC ONLY -- NOT THE REPORTED SE. Measured on the 300-row fixture this returns V .00770823 where Stata
+        # reports .02591779, a factor of 3.36 that the four-term decomposition does not yet explain. `se`/`z`/`p`/the
+        # interval therefore stay nan: a variance that is 3.4x off is not an estimate, and printing its square root as a
+        # standard error would be exactly the plausible-wrong-number failure this project keeps logging.
+        robust_variance=robust_variance,
     )

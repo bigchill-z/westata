@@ -4527,3 +4527,8 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 **现加白名单校验**：非 `forward` 明确拒绝，并在消息中给出实测差距（Stata `method(lasso)` `.58500067` 对 forward `.24171544`）——**不以 forward 的结果冒充 lasso**（差 2.4 倍，调用者看不出）。
 **顺带发现**：`criterion` 本就有严格白名单校验（未知值拒绝），**`method` 是漏掉的那一个**，两者相邻却待遇不同，这种不一致本身就是缺陷线索。
 **`method(lasso)` 仍未实现**，三处实现位置见 #244；新增 7 项测试，`rcm or synthetic` 套件 **60 项通过**，`check_naming` 0 finding。 |
+| #247 svy bootstrap 的完整前提已查明（需预生成重复权重） | 审计 §8.14 | 需用户决策 | 续 #237 | **此前两次尝试都失败，原因是没找到这条要求**：
+**① `svy bootstrap` 需要用户预先提供重复权重变量，并用 `svyset ... bsrweight()` 声明。**完整错误：**`svy bootstrap requires that the replicate weight variables were svyset using option bsrweight()`（r459）**。**② `reps()` 不是 `svy bootstrap` 的选项**（`option reps() not allowed`）；重复次数属于 `svyset ... vce(bootstrap)`，而 **`vce(bootstrap)` 本身可被 `svyset` 接受**。
+**③ 故 bootstrap 不是「一条命令算出方差」，而是两段式流程**：先造重复权重 → `svyset bsrweight()` → 再调 `svy bootstrap`。**本包 `SurveyDesign(psu, strata, weights, fpc, singleunit, poststrata, postweight, subpop)` 无此入口。**
+**已确认无需实现的一项**：`jackknife` 在 261 轮已实测与线性化**给出同一个数**（`.0527905`），本包线性化逐位相同——**故 jackknife 不是缺口**。`brr`/`sdr` 同样依赖预生成权重。
+**需用户决策**：是否实现两段式 bootstrap（需先造重复权重，工作量较大），或保持现状——**线性化路径已与 Stata 逐位一致，是实际可用且准确的默认**。 |

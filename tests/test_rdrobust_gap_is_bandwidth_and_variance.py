@@ -3,7 +3,7 @@
 Recorded because earlier notes described bandwidth selection as the single missing piece. Measured
 against a live Stata on a seeded 500-point sample (uniform running variable, true jump 0.5):
 
-    rdrobust(y, x, bandwidth=0.2808754677, bias_bandwidth=0.4908484209)
+    rdrobust(y, x, bandwidth=0.2808754677)
     tau = 0.7111570135          Stata tau_cl = 0.7111570135      identical
     se  = nan                   Stata se_tau_cl = 0.1099186153
 
@@ -41,7 +41,7 @@ def sample():
 def test_the_point_estimate_matches_stata_once_the_bandwidth_is_given(sample) -> None:
     response, running = sample
     fitted = ws.rd_robust(
-        response, running, cutoff=0.0, bandwidth=STATA_H, bias_bandwidth=STATA_B
+        response, running, cutoff=0.0, bandwidth=STATA_H
     )
     assert float(fitted.tau) == pytest.approx(STATA_TAU, abs=1e-9)
 
@@ -62,7 +62,7 @@ def test_the_standard_error_is_now_hc0(sample) -> None:
 
     response, running = sample
     fitted = ws.rd_robust(
-        response, running, cutoff=0.0, bandwidth=STATA_H, bias_bandwidth=STATA_B
+        response, running, cutoff=0.0, bandwidth=STATA_H
     )
     assert float(fitted.se) == pytest.approx(0.1075019935, abs=1e-9)
     assert float(fitted.z) == pytest.approx(6.6152914062, abs=1e-8)
@@ -260,7 +260,7 @@ def test_the_package_reports_hc0_while_stata_defaults_to_nn(sample) -> None:
 
     response, running = sample
     fitted = ws.rd_robust(
-        response, running, cutoff=0.0, bandwidth=STATA_H, bias_bandwidth=STATA_B
+        response, running, cutoff=0.0, bandwidth=STATA_H
     )
     assert float(fitted.se) == pytest.approx(0.1075019935, abs=1e-9)
     relative = abs(float(fitted.se) - 0.1099186153) / 0.1099186153
@@ -287,7 +287,7 @@ def test_any_nearest_neighbour_implementation_must_exceed_hc0(sample) -> None:
 
     response, running = sample
     fitted = ws.rd_robust(
-        response, running, cutoff=0.0, bandwidth=STATA_H, bias_bandwidth=STATA_B
+        response, running, cutoff=0.0, bandwidth=STATA_H
     )
     hc0 = float(fitted.se)
     nn_target = 0.1099186153

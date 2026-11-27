@@ -928,10 +928,27 @@ def _rdrobust_impl(
     bandwidth = float(bandwidth)
     if bandwidth <= 0.0:
         raise ValueError(f"rdrobust: bandwidth must be positive; got {bandwidth}")
-    if bias_bandwidth is None:
-        bias_bandwidth = float("nan")
-    else:
-        bias_bandwidth = float(bias_bandwidth)
+    # `bias_bandwidth` IS RECORDED BUT NOT APPLIED, AND SILENTLY ACCEPTING IT IS THE DEFECT.
+    #
+    # MEASURED: `RDRobust(y, x, bias_bandwidth=<anything>).fit()` returns the SAME tau AND se as the default, because
+    # the bias-correction step that would use it is not implemented -- the parameter is stored on the result and never
+    # read by the estimator. Passing 0.3, 0.5, 1.0 or h*1.8768 all give tau .84827228 / se .08894049.
+    #
+    # Stata's `rdrobust` DOES use it: on the reference fixture it reports `b_l .58846443` alongside `h_l .34811989`,
+    # and the ratio is not constant (b/h is 1.6904 at n=400 and 1.8768 at n=800), so it cannot be inferred from h.
+    #
+    # The formula lives in `lrdrobust.mlib` (`rdbwselect.ado:13-14` calls `mata describe rdrobust_bw()`), which is
+    # compiled. Until that step is implemented, a caller who supplies the option is TOLD rather than silently ignored:
+    # this project has recorded accepted-and-ignored options as its worst defect class (see error.md 477).
+    if bias_bandwidth is not None:
+        raise UnsupportedError(
+            "rdrobust: bias_bandwidth is not implemented -- this estimator fits the level polynomial only, so the "
+            "value could not affect the estimate and accepting it would be an accepted-and-ignored option. Stata "
+            "reports b_l .58846443 against h_l .34811989 on its reference fixture (ratio 1.69, and 1.88 at twice the "
+            "sample), so the bias bandwidth cannot be derived from `bandwidth` either. Omit the argument to use the "
+            "default fit."
+        )
+    bias_bandwidth = float("nan")
 
     distance = x - float(cutoff)
     right = distance >= 0.0

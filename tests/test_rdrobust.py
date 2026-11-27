@@ -134,7 +134,7 @@ def test_the_point_estimate_matches_stata_on_real_data() -> None:
 
     sample = frame[["diff", "border"]].dropna()
     result = ws.rd_robust(
-        sample["diff"], sample["border"], cutoff=30.0, bandwidth=5.0, bias_bandwidth=8.0
+        sample["diff"], sample["border"], cutoff=30.0, bandwidth=5.0
     )
     import pytest as _pytest
 
@@ -170,7 +170,7 @@ def test_the_variance_is_computed_on_a_second_dataset() -> None:
 
     sample = frame[["diff", "border"]].dropna()
     result = ws.rd_robust(
-        sample["diff"], sample["border"], cutoff=30.0, bandwidth=5.0, bias_bandwidth=8.0
+        sample["diff"], sample["border"], cutoff=30.0, bandwidth=5.0
     )
     assert _np.isfinite(result.se) and result.se > 0
     assert _np.isfinite(result.z)

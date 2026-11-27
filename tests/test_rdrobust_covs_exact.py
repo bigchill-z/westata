@@ -44,7 +44,6 @@ def test_the_covariate_adjusted_estimate_matches_stata(sample) -> None:
         running,
         cutoff=0.0,
         bandwidth=STATA_H,
-        bias_bandwidth=STATA_B,
         covs=np.column_stack([covariate]),
     )
     assert float(fitted.tau) == pytest.approx(STATA_TAU, abs=1e-8)
@@ -57,7 +56,6 @@ def test_the_covariate_coefficient_matches_stata(sample) -> None:
         running,
         cutoff=0.0,
         bandwidth=STATA_H,
-        bias_bandwidth=STATA_B,
         covs=np.column_stack([covariate]),
     )
     coefficients = np.asarray(fitted.coef_covs, dtype=float).ravel()
@@ -70,14 +68,13 @@ def test_adding_a_covariate_moves_the_estimate(sample) -> None:
 
     response, running, covariate = sample
     plain = ws.rd_robust(
-        response, running, cutoff=0.0, bandwidth=STATA_H, bias_bandwidth=STATA_B
+        response, running, cutoff=0.0, bandwidth=STATA_H
     )
     adjusted = ws.rd_robust(
         response,
         running,
         cutoff=0.0,
         bandwidth=STATA_H,
-        bias_bandwidth=STATA_B,
         covs=np.column_stack([covariate]),
     )
     assert float(plain.tau) != pytest.approx(float(adjusted.tau), rel=1e-9)

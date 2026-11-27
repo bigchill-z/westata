@@ -9880,3 +9880,32 @@ len(ax.collections)      # fill_between 的结果
 
 **同源**：`error.md #475`（在说某选项无效前先 grep 全仓库）。
 这条补充：**在说某绘图参数无效前，先确认自己统计的是正确的图元类型**。
+
+## 483. 代码注释里的「实测」也会过期或记错，必须以当前版本复测为准
+
+**场景**（第 245 轮，`xtpoisson, fe` 的 `vce(robust)`）：
+`panel_nonlinear.py:3211-3213` 的注释写着
+
+> STATA ITSELF REFUSES THIS: `xtpoisson, fe vce(robust)` raises r(198) "vcetype robust not allowed"
+> on StataNow 19.5 -- the conditional likelihood ... Refusing keeps parity instead of inventing ...
+
+**这段注释带有「StataNow 19.5」和具体错误码，读起来像是实测过的**，我此前一直照它行事。
+**本轮实测**：
+
+```
+xtpoisson y x, fe vce(robust)       ->  e(vce) = robust,  se .03294237   OK
+xtpoisson y x, fe vce(cluster id)   ->  r(198) option cluster not allowed
+xtpoisson y x, fe                   ->  e(vce) = oim,     se .03603293
+```
+
+**Stata 接受 `robust`，只拒绝 `cluster`。** 注释把「`cluster` 被拒」误记为「`robust` 被拒」，
+于是本包**主动拒绝了一个参照实现支持的选项**。
+
+**教训**：
+- **注释里的「实测」不是证据，只是二手陈述**；它可能（a）记错，(b) 对旧版本成立，(c) 张冠李戴；
+- **凡注释断言「参照实现拒绝 X」，若因此让本包也拒绝 X，必须有可复现的当前版本证据**；
+- **主动拒绝比不实现更糟**：调用者会以为参照也不支持，从而绕开而不是报告问题；
+- 排查顺序应是：**先跑参照 → 再看代码 → 最后看注释**。
+
+**同源**：`error.md #475`（在说某选项无效前先 grep 全仓库）。这条补充：
+**在因注释而拒绝一个选项前，先按注释说的命令复测一次**。

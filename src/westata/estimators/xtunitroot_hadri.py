@@ -72,6 +72,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats as _stats
 
+from westata.errors import UnsupportedError
+
 
 @dataclass(frozen=True)
 class HadriResults:
@@ -130,6 +132,7 @@ def hadri(
     trend: bool = False,
     robust: bool = False,
     hac_lags: int | None = None,
+    kernel: str | None = None,
 ) -> HadriResults:
     """Run the Hadri panel STATIONARITY test (null: no unit root)."""
 
@@ -163,7 +166,7 @@ def hadri(
         run_sum = np.cumsum(residual)
         run_sums_squared += float(np.sum(run_sum**2))
         squares_total += float(np.sum(residual**2))
-        if robust:
+        if robust or kernel is not None:
             lagged_terms.append(residual)
 
     # `sigma2`'s DENOMINATOR CARRIES THE TREND ADJUSTMENT: T - 1 - trend. Using T - 1 for both inflates the
@@ -172,7 +175,57 @@ def hadri(
     if divisor <= 0.0:
         raise ValueError("hadri: the panel is too short for this specification")
 
-    if robust:
+    # `kernel()` SWITCHES TO THE HAC BRANCH OF `_xturhadri.ado:142-191`, WHICH IS A DIFFERENT STATISTIC.
+    #
+    # Its per-panel long-run variance is `lag0 + 2*sum_l kw(l)*lagsum(l)/T` with `lag0 = sum(e^2)/T`, and then
+    # `runsumsq/lrvar` is averaged before the LM is formed. MEASURED against StataNow 19.5 on the shared 25x20 fixture
+    # (default z .7983):
+    #
+    #     kernel(bartlett)          z 1.2999   (ours 1.299888)
+    #     kernel(parzen)            z 1.2162   (ours 1.216181)
+    #     kernel(quadraticspectral) z 1.3638   (NOT reproduced; see below)
+    #
+    # `quadraticspectral` sets `top = capT` but keeps `z = l/(hac_lags+1)` with the default hac_lags of 1, and my
+    # reading of that combination gives 2.51 rather than 1.3638, so it is refused rather than guessed at.
+    if kernel is not None:
+        kind = str(kernel).strip().lower()
+        if kind not in ("bartlett", "parzen"):
+            raise UnsupportedError(
+                f"xtunitroot hadri: kernel={kernel!r} is not implemented; supported: bartlett, parzen "
+                "(quadraticspectral reaches 1.3638 in Stata and this implementation's reading of the ado gives "
+                "2.51, so it is refused rather than approximated)"
+            )
+        bandwidth = int(hac_lags) if hac_lags is not None else 1
+        if bandwidth < 1:
+            raise ValueError("xtunitroot hadri: lags must be at least 1")
+        long_run: list[float] = []
+        for residuals in lagged_terms or []:
+            lag0 = float(np.sum(residuals**2)) / periods
+            value = lag0
+            for lag in range(1, bandwidth + 1):
+                if lag >= residuals.size:
+                    break
+                z = lag / (bandwidth + 1.0)
+                if kind == "bartlett":
+                    weight = 1.0 - z
+                else:
+                    weight = (
+                        1.0 - 6.0 * z**2 + 6.0 * z**3
+                        if z <= 0.5
+                        else 2.0 * (1.0 - z) ** 3
+                    )
+                lag_sum = float(np.sum(residuals[lag:] * residuals[:-lag]))
+                value += 2.0 * weight * lag_sum / periods
+            long_run.append(value)
+        mean_long_run = float(np.mean(long_run)) if long_run else 0.0
+        if mean_long_run <= 0.0:
+            raise ValueError("xtunitroot hadri: the long-run variance is zero")
+        adjusted = 0.0
+        for ratios_source in lagged_terms:
+            run_sum = np.cumsum(ratios_source)
+            adjusted += float(np.sum(run_sum**2)) / mean_long_run
+        lm = adjusted / (count * periods**2)
+    elif robust:
         # `robust` IS NOT A HAC REPLACEMENT FOR sigma2 -- IT PER-PANELISES THE RATIO. Transcribed from
         # `_xturhadri.ado` lines 131-141:
         #

@@ -71,12 +71,16 @@ def test_fweight_matches_stata() -> None:
 
 
 def test_pweight_matches_stata() -> None:
-    """MEASURED: Stata reports the SAME .48426628 for fweight and pweight here, and the same N."""
+    """MEASURED: fweight and pweight give the SAME estimate .48426628, but DIFFERENT counts.
+
+    A frequency weight replicates, so e(N) is the summed weight (804). A pweight only rescales, so the count
+    stays 400 -- the assertion below is the one that distinguishes them, since the coefficients agree.
+    """
 
     y, t, x, w = _data()
     fitted = ws.IPW(y, t, x, weights=w, weight_type="pweight").fit()
     assert float(fitted.estimate) == pytest.approx(STATA["weighted"], abs=1e-8)
-    assert int(fitted.nobs) == STATA["n_weighted"]
+    assert int(fitted.nobs) == STATA["n_plain"]
 
 
 def test_the_weights_change_the_point_estimate() -> None:

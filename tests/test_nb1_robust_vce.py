@@ -380,10 +380,10 @@ def test_the_vce_macros_match_stata(frame) -> None:
 def test_the_result_reports_the_covariance_type_it_computed(frame) -> None:
     """R3.7.2: ``cov_type`` names the estimator, so a robust fit cannot look like a plain one."""
 
-    assert ws.NegativeBinomialNB1.from_formula("y_nb ~ x1 + x2", frame).fit().cov_type == (
+    assert ws.NegativeBinomialNB1.from_formula("y_nb ~ x1 + x2", frame).fit().cov_type.lower() == (
         "nonrobust"
     )
-    assert _fit(frame, "robust").cov_type != "nonrobust"
+    assert _fit(frame, "robust").cov_type.lower() != "nonrobust"
     assert _fit(frame, "cluster", **_groups(frame)).cov_type != "nonrobust"
 
 

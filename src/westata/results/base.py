@@ -1112,6 +1112,59 @@ class StataResults:
 
         return estat_classification(self, cutoff=cutoff, y=y, probabilities=probabilities)
 
+    def estat_bootstrap_interval_table(
+        self, *, level: float = 0.95, include_bca: bool = False
+    ) -> Any:
+        """Stata's ``estat bootstrap, all`` -- the four interval types for a bootstrap result.
+
+        The model has to be reachable from the result because the replicate matrix is far too large to carry in ``e()``;
+        :class:`westata.Bootstrap` stores it on the fitted result's model, and this method forwards to
+        :func:`westata.estimators.resample.estat_bootstrap_interval_table`.
+        """
+
+        from westata.estimators.resample import estat_bootstrap_interval_table
+
+        model = getattr(self, "_bootstrap_model", None)
+        if model is None:
+            raise ConsistencyError(
+                "estat bootstrap: this result carries no bootstrap replicates; "
+                "request it from a Bootstrap fit"
+            )
+        return estat_bootstrap_interval_table(
+            model, self, level=level, include_bca=include_bca
+        )
+
+    def estat_treatment_effect_decomposition(
+        self,
+        data: Any = None,
+        outcome: str | None = None,
+        treatment: str | None = None,
+        *,
+        group: str | None = None,
+        time: str | None = None,
+    ) -> Any:
+        """Stata's ``estat bdecomp`` -- the ATET decomposition into cohort 2x2 comparisons.
+
+        The decomposition needs the PANEL, which a result does not retain (``did`` keeps the coefficients, not the
+        observations), so the frame and its column names are passed in explicitly. See
+        :func:`westata.estimators.did.estat_treatment_effect_decomposition`.
+        """
+
+        from westata.estimators.did import estat_treatment_effect_decomposition
+
+        if data is None or outcome is None or treatment is None:
+            raise ConsistencyError(
+                "estat bdecomp: pass data=, outcome= and treatment=; the decomposition "
+                "needs the panel, which a didregress result does not retain"
+            )
+        return estat_treatment_effect_decomposition(
+            data,
+            outcome,
+            treatment,
+            group=group if group is not None else "group",
+            time=time if time is not None else "time",
+        )
+
     def estat_parallel_trends(self) -> dict[str, float]:
         """Stata's ``estat ptrends`` -- the parallel-trends test for DiD.
 

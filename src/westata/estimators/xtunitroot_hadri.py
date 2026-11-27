@@ -109,6 +109,18 @@ class HadriResult:
         }
 
 
+    #: R5.1: the house result surface names these to_dict/to_frame; as_dict is kept as the original spelling so
+    #: existing callers keep working.
+    to_dict = as_dict
+
+    def to_frame(self) -> Any:
+        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+        import pandas as pd
+
+        return pd.DataFrame([self.as_dict()])
+
+
+
 def hadri(
     data: pd.DataFrame,
     variable: str,
@@ -211,3 +223,90 @@ def hadri(
         trend=bool(trend),
         robust=bool(robust),
     )
+
+class Hadri:
+    """Class form of :func:`hadri` (R2.7).
+
+    The other ``xtunitroot`` sub-tests all expose ``<Class>.from_variables(...).fit()`` alongside the plain function;
+    ``hadri`` was added as a function only, which the API-conventions checker flags as an inconsistency rather than a
+    style preference.
+    """
+
+    def __init__(
+        self,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        robust: bool = False,
+        hac_lags: int | None = None,
+    ) -> None:
+        self.data = data
+        self.variable = variable
+        self.entity = entity
+        self.time = time
+        self.trend = trend
+        self.robust = robust
+        self.hac_lags = hac_lags
+
+    @classmethod
+    def from_variables(
+        cls,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        robust: bool = False,
+        hac_lags: int | None = None,
+    ) -> "Hadri":
+        """Name the panel columns explicitly."""
+
+        return cls(
+            data,
+            variable,
+            entity,
+            time,
+            trend=trend,
+            robust=robust,
+            hac_lags=hac_lags,
+        )
+
+    @classmethod
+    def from_formula(
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        entity: str,
+        time: str,
+        trend: bool = False,
+        robust: bool = False,
+        hac_lags: int | None = None,
+    ) -> "Hadri":
+        """The dependent variable comes from ``formula``; the right-hand side is unused (no covariates)."""
+
+        variable = formula.split("~", 1)[0].strip()
+        return cls(
+            data,
+            variable,
+            entity,
+            time,
+            trend=trend,
+            robust=robust,
+            hac_lags=hac_lags,
+        )
+
+    def fit(self) -> HadriResult:
+        return hadri(
+            self.data,
+            self.variable,
+            self.entity,
+            self.time,
+            trend=self.trend,
+            robust=self.robust,
+            hac_lags=self.hac_lags,
+        )

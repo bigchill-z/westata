@@ -969,7 +969,14 @@ class _MLLimitedBase(_DiscreteBase):
                 return 1e12
             return -float((weights * rows).sum())
 
-        start = np.zeros(predictors + 1)
+        # THE EXTRA BLOCK IS `_dispersion.shape[1]` WIDE, NOT ALWAYS ONE. `gnbreg` carries a dispersion
+        # EQUATION (an intercept plus one coefficient per covariate), so a hard-coded +1 left `theta` one
+        # element short and `_loglike_with` failed with a matmul shape error under `vce(robust)`.
+        # `getattr`: the estimators that carry a SCALAR scale (tobit, truncreg, intreg) have no
+        # `_dispersion` attribute at all, so a bare `self._dispersion` raised AttributeError there.
+        _dispersion = getattr(self, "_dispersion", None)
+        extra = _dispersion.shape[1] if _dispersion is not None else 1
+        start = np.zeros(predictors + extra)
         slopes, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
         start[:predictors] = slopes
         start[predictors] = np.log(max(float(np.std(self._y - self._X @ slopes)), 1e-8))
@@ -1933,7 +1940,14 @@ class GeneralizedNegBinRegress(_MLLimitedBase):
 
         k = exog.shape[1]
         beta = theta[:k]
-        gamma = theta[k:]
+        # THE DISPERSION BLOCK IS INDEXED BY ITS OWN WIDTH, NOT BY ``theta[k:]``.
+        #
+        # MEASURED: `gnbreg cnt x, lnalpha(z)` with `vce(robust)` raised "matmul: Input operand 1 has a mismatch in its
+        # core dimension 0" because `theta` carried k mean-equation parameters plus TWO dispersion coefficients
+        # (Intercept and z), while `theta[k:]` sliced only one of them and `_dispersion` has two columns.
+        _dispersion = getattr(self, "_dispersion", None)
+        _width = _dispersion.shape[1] if _dispersion is not None else max(theta.size - k, 1)
+        gamma = theta[k : k + _width]
         mu = np.exp(np.clip(exog @ beta, -700.0, 700.0))
         alpha = np.exp(np.clip(self._dispersion @ gamma, -700.0, 700.0))
         counts = np.asarray(endog, dtype=float)

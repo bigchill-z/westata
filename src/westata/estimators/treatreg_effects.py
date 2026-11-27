@@ -1482,7 +1482,7 @@ class IPW:
                     f"{self._command}: aweights are not allowed (Stata raises r(101)); "
                     "use fweight or pweight"
                 )
-            if _kind not in ("fweight", "fw", "frequency", "pweight", "pw", "probability"):
+            if _kind not in ("fweight", "fw", "frequency", "pweight", "pw", "probability", "iweight", "iw"):
                 raise ConsistencyError(
                     f"{self._command}: weight_type must be 'fweight' or 'pweight'; got "
                     f"{self._weight_type!r}"
@@ -1499,7 +1499,7 @@ class IPW:
             _is_frequency = _kind in ("fweight", "fw", "frequency")
             if _is_frequency:
                 _reps = np.rint(np.asarray(self._weights, dtype=float)).astype(int)
-            elif _kind in ("pweight", "pw", "probability"):
+            elif _kind in ("pweight", "pw", "probability", "iweight", "iw"):
                 # A PWEIGHT REWEIGHTS WITHOUT REPLICATING. MEASURED on StataNow 19.5 (400 rows): `[fw=w]` reports
                 # ATE .59051826 at N 520, while `[pw=w]` reports the SAME .59051826 at N 400. So both weight types
                 # move the estimate identically; only the frequency weight changes the observation count.
@@ -1643,7 +1643,7 @@ class AIPW(IPW):
                     omodel=self._omodel,
                 ).fit(vce=vce, clusters=None)
                 return replace(expanded, nobs=int(np.asarray(self._weights, dtype=float).sum()))
-            if _kind in ("pweight", "pw", "probability"):
+            if _kind in ("pweight", "pw", "probability", "iweight", "iw"):
                 # A pweight enters the same fits and yields the same estimate; the reported count stays the
                 # caller's.
                 weighted = type(self)(

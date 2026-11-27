@@ -104,7 +104,7 @@ def test_models_without_weight_support_refuse():
     """
 
     frame = _weighted_sample()
-    with pytest.raises(ConsistencyError, match="frequency weights"):
+    with pytest.raises(ConsistencyError, match="weights are not accepted|frequency weights"):
         ws.ZeroInflatedPoisson.from_formula("yc ~ x1 + x2", frame, freq_weights="w")
 
 

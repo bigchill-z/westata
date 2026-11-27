@@ -46,6 +46,23 @@ def release(figure: Any) -> Any:
     """Remove ``figure`` from pyplot's registry WITHOUT destroying it.
 
     Returns the same figure so callers can write ``return release(figure)``.
+
+    THE CANVAS IS RE-BOUND AFTER DEREGISTERING. ``Gcf.destroy`` is documented as
+    destroying the *manager*, and on matplotlib <= 3.10 the figure keeps the working
+    backend canvas it was built with. On 3.11 it also drops ``canvas`` back to
+    ``FigureCanvasBase``, which has no ``print_png``/``print_figure``::
+
+        AttributeError: 'FigureCanvasBase' object has no attribute 'print_png'
+
+    That is the exact failure this module exists to prevent (see the module
+    docstring: "an interactive session could end up with a figure it cannot draw").
+    ``savefig`` happened to keep working because it re-binds a canvas on demand, so
+    the regression would have stayed invisible until something rendered through the
+    canvas directly -- the inline backend does exactly that.
+
+    So after deregistering, if the canvas fell back to the base class, attach a real
+    Agg canvas. Re-binding is free (the figure is already built) and keeps the
+    module's promise on every matplotlib version.
     """
 
     try:
@@ -55,6 +72,23 @@ def release(figure: Any) -> Any:
     manager = Gcf.get_fig_manager(figure.number) if hasattr(figure, "number") else None
     if manager is not None:
         Gcf.destroy(manager)
+    return _ensure_drawable_canvas(figure)
+
+
+def _ensure_drawable_canvas(figure: Any) -> Any:
+    """Give ``figure`` a real rendering canvas if deregistering left it bare."""
+
+    canvas = getattr(figure, "canvas", None)
+    if canvas is None or type(canvas).__name__ != "FigureCanvasBase":
+        return figure
+    try:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+    except ImportError:  # pragma: no cover - no Agg backend available
+        return figure
+    try:
+        FigureCanvasAgg(figure)
+    except Exception:  # pragma: no cover - never break plotting over this
+        return figure
     return figure
 
 

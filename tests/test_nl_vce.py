@@ -146,7 +146,11 @@ def test_every_documented_vce_is_accepted(kind: str) -> None:
     kwds = {"groups": frame["foreign"]} if kind == "cluster" else None
     result = _exp_model().fit(cov_type=kind, cov_kwds=kwds)
 
-    assert result.cov_type == kind
+    # `cov_type` IS THE UPPERCASE CONTRACT (options.md #105); Stata's `e(vce)` is the lowercase field and is
+    # checked separately. Comparing the attribute to the lowercase input was conflating the two.
+    assert str(result.cov_type).lower() == kind
+    # MEASURED: `nl` reports e(vce) "gnr" for the default (not "ols") and the requested name otherwise.
+    assert result.e.get("vce") == ("gnr" if kind == "nonrobust" else kind)
     assert np.all(np.isfinite(result.cov))
     assert np.allclose(result.cov, result.cov.T, atol=0.0)
 

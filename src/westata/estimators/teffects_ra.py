@@ -224,7 +224,7 @@ class TreatmentEffectsRa:
             pweight=pweight,
         )
 
-    def fit(self, level: float = 0.95) -> TreatmentEffectsRaResults:
+    def fit(self, *, level: float = 0.95) -> TreatmentEffectsRaResults:
         """Estimate.  No ``cov_type`` -- see the class docstring."""
 
         return _teffects_ra_impl(

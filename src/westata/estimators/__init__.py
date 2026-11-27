@@ -46,7 +46,7 @@ from westata.estimators.limited import (
 from westata.estimators.linear import Regress
 from westata.estimators.newey import Newey, NeweyWestResults, check_time_spacing, newey_west
 from westata.estimators.prais import Prais, PraisResults, prais, prais_winsten
-from westata.estimators.rdrobust import RdFuzzyResults, RdRobustResults, RDRobust, rd_fuzzy, rd_robust
+from westata.estimators.rdrobust import RdFuzzy, RdFuzzyResults, RdRobustResults, RDRobust, rd_fuzzy, rd_robust
 from westata.estimators.teffects_ra import TreatmentEffectsRaResults, TreatmentEffectsRa, treatment_effects_ra
 from westata.estimators.psmatch import PsmatchResults, TreatmentEffectsPsmatch, treatment_effects_psmatch
 from westata.estimators.nnmatch import NnmatchResults, TreatmentEffectsNnmatch, treatment_effects_nnmatch
@@ -77,10 +77,11 @@ from westata.estimators.treatreg_effects import (
 from westata.estimators.nonlinear import Frontier, Nl
 from westata.estimators.resample import Bootstrap, estat_bootstrap_interval_table, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
-from westata.estimators.xtunitroot_ht import HarrisTzavalisResult, harris_tzavalis
-from westata.estimators.xtunitroot_breitung import BreitungResult, breitung
-from westata.estimators.xtunitroot_fisher import FisherResult, fisher
+from westata.estimators.xtunitroot_ht import HarrisTzavalis, HarrisTzavalisResult, harris_tzavalis
+from westata.estimators.xtunitroot_breitung import Breitung, BreitungResult, breitung
+from westata.estimators.xtunitroot_fisher import Fisher, FisherResult, fisher
 from westata.estimators.xtunitroot_ips import IpsResults, im_pesaran_shin
+from westata.estimators.xtunitroot_hadri import Hadri, HadriResult, hadri
 from westata.estimators.survey import (
     SurveyDesign,
     SurveyLogit,
@@ -136,9 +137,15 @@ __all__ = [
     "breitung",
     "fisher",
     "FisherResult",
+    "Fisher",
     "BreitungResult",
+    "Breitung",
     "HarrisTzavalisResult",
+    "HarrisTzavalis",
     "IpsResults",
+    "HadriResult",
+    "Hadri",
+    "hadri",
     "im_pesaran_shin",
     "Permute",
     "Bootstrap",
@@ -198,6 +205,7 @@ __all__ = [
     "rd_robust",
     "rd_fuzzy",
     "RdFuzzyResults",
+    "RdFuzzy",
     "TreatmentEffectsRaResults",
     "treatment_effects_ra",
     "PsmatchResults",

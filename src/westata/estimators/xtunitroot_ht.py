@@ -83,6 +83,17 @@ class HarrisTzavalisResult:
             "p": self.pvalue,
         }
 
+    #: R4.1: the house result surface names these to_dict/to_frame; as_dict stays as the original spelling.
+    to_dict = as_dict
+
+    def to_frame(self) -> Any:
+        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+
+        import pandas as pd
+
+        return pd.DataFrame([self.as_dict()])
+
+
 
 def harris_tzavalis(
     data: pd.DataFrame,
@@ -197,3 +208,65 @@ def harris_tzavalis(
         periods=int(round(period_count)),
         model=model,
     )
+
+class HarrisTzavalis:
+    """Class form of :func:`harris_tzavalis` (R2.7), matching the other ``xtunitroot`` sub-tests."""
+
+    def __init__(
+        self,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        constant: bool = True,
+        altt: bool = False,
+    ) -> None:
+        self.data = data
+        self.variable = variable
+        self.entity = entity
+        self.time = time
+        self.trend = trend
+        self.constant = constant
+        self.altt = altt
+
+    @classmethod
+    def from_variables(
+        cls,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        constant: bool = True,
+        altt: bool = False,
+    ) -> "HarrisTzavalis":
+        return cls(data, variable, entity, time, trend=trend, constant=constant, altt=altt)
+
+    @classmethod
+    def from_formula(
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        entity: str,
+        time: str,
+        trend: bool = False,
+        constant: bool = True,
+        altt: bool = False,
+    ) -> "HarrisTzavalis":
+        variable = formula.split("~", 1)[0].strip()
+        return cls(data, variable, entity, time, trend=trend, constant=constant, altt=altt)
+
+    def fit(self) -> HarrisTzavalisResult:
+        return harris_tzavalis(
+            self.data,
+            self.variable,
+            self.entity,
+            self.time,
+            trend=trend,
+            constant=constant,
+            altt=altt,
+        )

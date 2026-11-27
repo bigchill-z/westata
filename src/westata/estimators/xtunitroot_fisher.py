@@ -84,6 +84,17 @@ class FisherResult:
             "N_t": self.periods,
         }
 
+    #: R4.1: the house result surface names these to_dict/to_frame; as_dict stays as the original spelling.
+    to_dict = as_dict
+
+    def to_frame(self) -> Any:
+        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+
+        import pandas as pd
+
+        return pd.DataFrame([self.as_dict()])
+
+
 
 def fisher(
     data: pd.DataFrame,
@@ -157,3 +168,70 @@ def fisher(
         periods=int(round(float(np.mean(lengths)))) if lengths else 0,
         per_panel_pvalues=tuple(float(value) for value in pvalues),
     )
+
+class Fisher:
+    """Class form of :func:`fisher` (R2.7), matching the other ``xtunitroot`` sub-tests."""
+
+    def __init__(
+        self,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        noconstant: bool = False,
+        lags: int = 1,
+        method: str = "dfuller",
+    ) -> None:
+        self.data = data
+        self.variable = variable
+        self.entity = entity
+        self.time = time
+        self.trend = trend
+        self.noconstant = noconstant
+        self.lags = lags
+        self.method = method
+
+    @classmethod
+    def from_variables(
+        cls,
+        data: pd.DataFrame,
+        variable: str,
+        entity: str,
+        time: str,
+        *,
+        trend: bool = False,
+        noconstant: bool = False,
+        lags: int = 1,
+        method: str = "dfuller",
+    ) -> "Fisher":
+        return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags, method=method)
+
+    @classmethod
+    def from_formula(
+        cls,
+        formula: str,
+        data: pd.DataFrame,
+        *,
+        entity: str,
+        time: str,
+        trend: bool = False,
+        noconstant: bool = False,
+        lags: int = 1,
+        method: str = "dfuller",
+    ) -> "Fisher":
+        variable = formula.split("~", 1)[0].strip()
+        return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags, method=method)
+
+    def fit(self) -> FisherResult:
+        return fisher(
+            self.data,
+            self.variable,
+            self.entity,
+            self.time,
+            trend=trend,
+            noconstant=noconstant,
+            lags=lags,
+            method=method,
+        )

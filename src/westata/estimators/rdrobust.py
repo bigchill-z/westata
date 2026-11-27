@@ -610,7 +610,7 @@ class RDRobust:
             nnmatch=nnmatch,
         )
 
-    def fit(self, level: float | None = None) -> RdRobustResults:
+    def fit(self, *, level: float | None = None) -> RdRobustResults:
         """Estimate.  No ``cov_type`` -- see the class docstring."""
 
         return _rdrobust_impl(
@@ -994,3 +994,86 @@ def _rdrobust_impl(
         kernel="Triangular" if str(kernel).strip().lower() == "triangular" else "Uniform",
         coef_covs=covariate_coefficients,
     )
+
+class RdFuzzy:
+    """Class form of :func:`rd_fuzzy` (R2.7).
+
+    The plain function returns :class:`RdFuzzyResults`; the other RD entry points expose a class with
+    ``from_variables(...).fit()``, so this mirrors them rather than leaving fuzzy as the only function-only command.
+    """
+
+    def __init__(
+        self,
+        response: Any,
+        running: Any,
+        treatment: Any,
+        *,
+        cutoff: float = 0.0,
+        bandwidth: float | None = None,
+        bias_bandwidth: float | None = None,
+        order: int = 1,
+        bias_order: int = 2,
+        kernel: str = "triangular",
+        covs: Any = None,
+        weights: Any = None,
+        level: float = 0.95,
+    ) -> None:
+        self.response = response
+        self.running = running
+        self.treatment = treatment
+        self.cutoff = cutoff
+        self.bandwidth = bandwidth
+        self.bias_bandwidth = bias_bandwidth
+        self.order = order
+        self.bias_order = bias_order
+        self.kernel = kernel
+        self.covs = covs
+        self.weights = weights
+        self.level = level
+
+    @classmethod
+    def from_variables(
+        cls,
+        response: str,
+        running: str,
+        treatment: str,
+        data: Any,
+        *,
+        cutoff: float = 0.0,
+        bandwidth: float | None = None,
+        bias_bandwidth: float | None = None,
+        order: int = 1,
+        bias_order: int = 2,
+        kernel: str = "triangular",
+        level: float = 0.95,
+    ) -> "RdFuzzy":
+        """Build from a frame and column names."""
+
+        return cls(
+            data[response].to_numpy(dtype=float),
+            data[running].to_numpy(dtype=float),
+            data[treatment].to_numpy(dtype=float),
+            cutoff=cutoff,
+            bandwidth=bandwidth,
+            bias_bandwidth=bias_bandwidth,
+            order=order,
+            bias_order=bias_order,
+            kernel=kernel,
+            level=level,
+        )
+
+    def fit(self) -> RdFuzzyResults:
+        return rd_fuzzy(
+            self.response,
+            self.running,
+            self.treatment,
+            cutoff=self.cutoff,
+            bandwidth=self.bandwidth,
+            bias_bandwidth=self.bias_bandwidth,
+            order=self.order,
+            bias_order=self.bias_order,
+            kernel=self.kernel,
+            covs=self.covs,
+            weights=self.weights,
+            level=self.level,
+        )

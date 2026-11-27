@@ -1132,6 +1132,13 @@ COV_TYPE_ROBUST_REFUSED = frozenset(
         "PanelGls",
         "PanelPcse",
         "PanelUnitroot",
+        # These take no cov_type at all (their fit() accepts only level), so they cannot
+        # offer a robust covariance and belong on the refusal list rather than the target list.
+        "Breitung",
+        "Fisher",
+        "Hadri",
+        "HarrisTzavalis",
+        "RdFuzzy",
         "PanelLogit",
         "PanelProbit",
         "PanelTobit",

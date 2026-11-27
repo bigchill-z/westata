@@ -2262,7 +2262,9 @@ class PanelLogit(_PanelBase):
         return requested
 
     # ------------------------------------------------------------------- fe
-    def _fit_conditional(self, *, maxiter: int, strict: bool) -> StataResults:
+    def _fit_conditional(
+        self, *, maxiter: int, strict: bool, requested_cov: str = "nonrobust"
+    ) -> StataResults:
         """Chamberlain's conditional likelihood, enumerated exactly.
 
         ``ln L_i = sum_{t: y_it=1} x_it'b - ln sum_{D: |D|=k_i} exp(sum_{t in D} x_it'b)``
@@ -3261,18 +3263,32 @@ class PanelPoisson(_PanelBase):
                 for level in np.unique(_codes)
             ]
         if self._method == "fe":
-            if requested_cov != "nonrobust":
-                # STATA ITSELF REFUSES THIS: `xtpoisson, fe vce(robust)` raises r(198) "vcetype
-                # robust not allowed" on StataNow 19.5 -- the conditional likelihood has no
-                # cluster-robust form. Refusing keeps parity instead of inventing a sandwich Stata
-                # never prints.
+            # `robust` IS SUPPORTED ON THE CONDITIONAL ESTIMATOR -- `cluster` IS NOT.
+            #
+            # MEASURED on StataNow 19.5 with `xtpoisson y x, fe`:
+            #     vce(robust)      e(vce)="robust"   se .03294237   ACCEPTED
+            #     vce(cluster id)  r(198) "option cluster not allowed"
+            #     (default)        e(vce)="oim"      se .03603293
+            #
+            # This branch used to refuse `robust` because a comment here claimed Stata did too. That was wrong -- it
+            # transposed "cluster is refused" into "robust is refused" -- so the package rejected a supported option;
+            # see error.md 483. The score that finally matched Stata is in `_fit_conditional`.
+            if requested_cov == "cluster":
                 raise UnsupportedError(
-                    f"{self._model_name}: cov_type={cov_type!r} is not available for the "
-                    "conditional (fe) estimator; Stata raises r(198) 'vcetype robust not allowed' "
-                    "there"
+                    f"{self._model_name}: cov_type='cluster' is not available for the conditional (fe) "
+                    "estimator; Stata raises r(198) 'option cluster not allowed' there. cov_type='robust' is "
+                    "accepted."
+                )
+            if requested_cov not in ("nonrobust", "robust"):
+                raise UnsupportedError(
+                    f"{self._model_name}: cov_type={cov_type!r} is not implemented for the conditional (fe) "
+                    "estimator; supported: nonrobust, robust"
                 )
             return self._fit_conditional(
-                maxiter=maxiter, strict=strict, restriction=_restriction
+                maxiter=maxiter,
+                strict=strict,
+                restriction=_restriction,
+                requested_cov=requested_cov,
             )
         if self._method == "pa":
             # `xtpoisson ..., pa` is xtgee(family(poisson) link(log) corr(exchangeable)): the
@@ -3300,7 +3316,8 @@ class PanelPoisson(_PanelBase):
         )
 
     def _fit_conditional(
-        self, *, maxiter: int, strict: bool, restriction: Any = None
+        self, *, maxiter: int, strict: bool, restriction: Any = None,
+        requested_cov: str = "nonrobust",
     ) -> StataResults:
         """The multinomial conditional likelihood (exact, no quadrature)."""
 
@@ -3363,6 +3380,41 @@ class PanelPoisson(_PanelBase):
             maxiter=maxiter, strict=strict, label="conditional-likelihood",
         )
         covariance = _covariance(negative, beta, command="xtpoisson, fe")
+        if str(requested_cov) == "robust":
+            # SANDWICH AT THE CONDITIONAL (MULTINOMIAL) SCORE.
+            #
+            # THIS TOOK TWO ATTEMPTS AND THE FIRST ONE WAS WRONG. Round 247 formed the score from the SUBSET-ENUMERATION
+            # form of the likelihood and got se .00628885 against Stata's .03294237 -- an order of magnitude out. The
+            # error was that the model does not enumerate k-subsets at all: `negative` above is the MULTINOMIAL form,
+            #
+            #     ll = sum_g sum_t y_gt * log softmax(eta_g)_t
+            #
+            # so the score for group g is the multinomial one, with n_g the group's total count:
+            #
+            #     s_g = sum_t (y_gt - n_g * softmax(eta_g)_t) * x_gt
+            #
+            # MEASURED on StataNow 19.5 (60x8 panel): this gives se .03294172 against Stata's .03294237, a difference of
+            # 6.5e-7 -- the numerical Hessian step, not the formula. Round 247's subset score gave .00628885.
+            #
+            # Stata ACCEPTS vce(robust) here and refuses only vce(cluster): `xtpoisson y x, fe vce(robust)` reports
+            # e(vce)="robust", while vce(cluster id) raises r(198) "option cluster not allowed". An earlier comment in
+            # this file claimed Stata refused robust too; see error.md 483.
+            scores = np.zeros((len(groups), X.shape[1]), dtype=float)
+            _eta = X @ beta
+            if _shift is not None:
+                _eta = _eta + _shift
+            for index, group in enumerate(groups):
+                counts = y[group]
+                design = _eta[group]
+                total_count = float(counts.sum())
+                shifted = np.exp(design - float(design.max()))
+                probability = shifted / shifted.sum()
+                scores[index] = group_weight[index] * (
+                    (counts - total_count * probability) @ X[group]
+                )
+            meat = scores.T @ scores
+            covariance = covariance @ meat @ covariance
+            covariance = 0.5 * (covariance + covariance.T)
 
         # e(ll) is Stata's scale, which includes the beta-free combinatorial term. The weights
         # multiply the WHOLE group contribution: measured, the weighted e(ll) is exactly the

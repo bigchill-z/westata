@@ -181,11 +181,34 @@ def test_xttobit_robust_is_refused_because_stata_refuses_it() -> None:
         model.fit(cov_type="robust")
 
 
-def test_the_fe_form_of_xtpoisson_refuses_robust() -> None:
-    """Stata raises r(198) 'vcetype robust not allowed' for the conditional estimator."""
+def test_the_fe_form_of_xtpoisson_accepts_robust() -> None:
+    """THIS TEST USED TO ASSERT THE OPPOSITE, and the assertion was wrong.
+
+    It recorded that `xtpoisson, fe` refuses `vce(robust)` with r(198) "vcetype robust not allowed", and the package
+    dutifully refused it. MEASURED on StataNow 19.5:
+
+        xtpoisson y x, fe vce(robust)      e(vce)="robust"   se .03294237   ACCEPTED
+        xtpoisson y x, fe vce(cluster id)  r(198) "option cluster not allowed"
+        (default)                          e(vce)="oim"      se .03603293
+
+    So robust IS supported and only cluster is refused. The old assertion pinned a false premise in place; see
+    error.md 483 for how it was found and round 247 for the first, wrong attempt at the score.
+    """
 
     model = ws.PanelPoisson.from_formula(
         "cnt ~ x1", _panel(discrete=False), entity="firm", method="fe"
     )
-    with pytest.raises((UnsupportedError, Exception), match="conditional|not available"):
-        model.fit(cov_type="robust")
+    fitted = model.fit(cov_type="robust")
+    assert np.all(np.isfinite(np.asarray(fitted.bse, dtype=float)))
+
+
+def test_the_fe_form_of_xtpoisson_still_refuses_cluster() -> None:
+    """The refusal that IS real: Stata answers r(198) "option cluster not allowed"."""
+
+    model = ws.PanelPoisson.from_formula(
+        "cnt ~ x1", _panel(discrete=False), entity="firm", method="fe"
+    )
+    with pytest.raises(Exception, match="cluster"):
+        model.fit(
+            cov_type="cluster", cov_kwds={"groups": _panel(discrete=False)["firm"]}
+        )

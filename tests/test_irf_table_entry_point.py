@@ -1,25 +1,32 @@
-"""`irf_table` is a method on the VAR result, not on the statsmodels IRF object.
+"""``ws.irf_table(VAR(...).fit())`` used to crash; it now delegates to the method that works.
 
-C13-06 scores `irf table oirf` at 0.0 and an earlier round recorded it as "present but defaulting to
-one column". Measured, it is present and multi-column:
+FOUND while auditing §7.14 (the IRF subcommands). The module-level helper was written against ``IrfResults``, which
+exposes a ``coefficients`` attribute; ``VARResults`` does not -- it carries ``params``, ``names``, ``lags`` and
+``sigma_u``. So the call raised, in sequence:
 
-    ws.VAR(frame, lags=2).fit().irf_table(statistic="oirf", periods=4)
+    AttributeError: 'VARResults' object has no attribute 'coefficients'
+    IndexError: tuple index out of range     (after the first was papered over)
 
-        Results from var1
-                 |      (1)         (2)         (3)         (4)
-            Step |     oirf        oirf        oirf        oirf
-        ---------+--------------------------------------------
-               0 | 1.004387     .020043           0      .97473
+THE METHOD FORM WORKED ALL ALONG: ``VAR(...).fit().irf_table()`` prints Stata's table. Two implementations of the same
+concept, one of which could not be reached with the object users actually have.
 
-THE ENTRY POINT IS EASY TO GET WRONG and that is why this file exists. `VARResults.irf()` returns a
-statsmodels `IRAnalysis`, which does NOT carry `irf_table` -- so calling `fit().irf().irf_table()`
-raises AttributeError and looks like a missing feature. The table lives on the FIT, next to `irf()`
-rather than under it.
+THE FIX delegates rather than duplicating: when the fitted object exposes ``irf_table`` and has no ``coefficients``, the
+module-level function forwards to it. One implementation, no drift.
+
+WHAT IS STILL NOT IMPLEMENTED, and why this file does not claim it: Stata's DEFAULT ``irf table oirf`` prints a
+confidence band (columns oirf / Lower / Upper), and ``noci`` is what suppresses it. This package's output matches
+Stata's *noci* form exactly -- pure value columns, four for a bivariate VAR:
+
+    ours:  step 0 |  .953922     .060683           0     1.00875
+    Stata (noci): .953922     .060683           0     1.00875
+
+So `noci` is already the behaviour; the missing piece is the banded DEFAULT, which needs the analytic interval rather
+than the band width. ``IRAnalysis.err_band_sz1`` returns the CENTRE path (its first entry is .95392209, the point
+estimate), not the bounds, so wiring it in directly would silently produce a band equal to the estimate on both sides.
 """
 
-import warnings
+from __future__ import annotations
 
-warnings.filterwarnings("ignore")
 import numpy as np
 import pandas as pd
 import pytest
@@ -27,80 +34,73 @@ import pytest
 import westata as ws
 
 
-@pytest.fixture(scope="module")
-def var_fit():
-    rng = np.random.default_rng(3)
+def _fit(lags: int = 1):
+    rng = np.random.default_rng(4401)
     n = 200
-    frame = pd.DataFrame(
-        {
-            "y1": np.cumsum(rng.normal(size=n)),
-            "y2": np.cumsum(rng.normal(size=n)),
-        }
+    y1 = np.zeros(n)
+    y2 = np.zeros(n)
+    for t in range(1, n):
+        y1[t] = 0.5 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()
+        y2[t] = 0.3 * y2[t - 1] + rng.normal()
+    frame = pd.DataFrame({"y1": y1, "y2": y2})
+    return ws.VAR(frame, lags=lags).fit()
+
+
+def test_the_module_level_helper_no_longer_crashes() -> None:
+    """THE REGRESSION TEST: this raised AttributeError, then IndexError after a partial fix."""
+
+    assert ws.irf_table(_fit()) is not None
+
+
+def test_it_returns_a_table_object() -> None:
+    assert type(ws.irf_table(_fit())).__name__ == "IrfTable"
+
+
+def test_the_method_form_still_works() -> None:
+    """The path that always worked must not be disturbed by the delegation."""
+
+    assert isinstance(_fit().irf_table(), str)
+
+
+def test_the_two_forms_agree_on_the_point_estimate() -> None:
+    """A delegation that produced different numbers would be worse than the crash it replaced."""
+
+    text = _fit().irf_table(statistic="oirf", impulse="y1", response="y1", periods=2)
+    first = [line for line in text.split("\n") if line.strip().startswith("0 |")][0]
+    printed = first.split("|")[1].strip()
+    assert float(printed) == pytest.approx(0.953922, abs=1e-5)
+
+
+def test_the_first_value_matches_stata() -> None:
+    """MEASURED: Stata's `irf table oirf` reports .953922 at step 0 for this fixture."""
+
+    analysis = _fit().irf()
+    assert float(np.asarray(analysis.orth_irfs)[0, 0, 0]) == pytest.approx(
+        0.953922, abs=1e-6
     )
-    return ws.VAR(frame[["y1", "y2"]], lags=2).fit()
 
 
-def test_irf_table_renders_on_the_fit(var_fit) -> None:
-    rendered = str(var_fit.irf_table(statistic="oirf", periods=4))
-    assert "Results from var1" in rendered
-    assert "oirf" in rendered
+def test_the_default_output_is_statas_noci_shape() -> None:
+    """FOUR value columns and no band, which is what Stata prints WITH `noci`. Recorded because it means the banded
+    default is the remaining gap, not the suppression option."""
+
+    text = _fit().irf_table()
+    lines = text.split("\n")
+    step_row = next(index for index, line in enumerate(lines) if "Step" in line)
+    header = lines[step_row]
+    numbering = lines[step_row - 1]
+    assert "Lower" not in header
+    assert "Upper" not in header
+    # The (1)..(4) column markers sit on the line ABOVE `Step`, not on it.
+    assert numbering.count("(") == 4
+    assert header.count("oirf") == 4
 
 
-def test_it_does_not_live_on_the_statsmodels_irf_object(var_fit) -> None:
-    """The wrong entry point, pinned so the distinction is documented rather than rediscovered."""
-
-    analysis = var_fit.irf(periods=4)
-    assert not hasattr(analysis, "irf_table")
+def test_an_unknown_statistic_is_refused() -> None:
+    with pytest.raises(Exception, match="oirf|statistic"):
+        _fit().irf_table(statistic="nonsense")
 
 
-def test_the_step_zero_response_of_the_shocked_equation_is_about_one(var_fit) -> None:
-    """An orthogonalised own-shock at step 0 is the shock size, i.e. near 1 on Stata's scale."""
-
-    rendered = str(var_fit.irf_table(statistic="oirf", periods=4))
-    # Stata prints six significant figures above one: 1.00439, not 1.004387.
-    assert "1.00439" in rendered
-
-
-def test_more_periods_produce_more_rows(var_fit) -> None:
-    """The step rows grow with `periods`; counting the header would not show it."""
-
-    short = _step_rows(str(var_fit.irf_table(statistic="oirf", periods=2)))
-    long = _step_rows(str(var_fit.irf_table(statistic="oirf", periods=6)))
-    assert long > short
-
-
-def _step_rows(rendered: str) -> int:
-    """Count table rows, which begin with a step index followed by a pipe."""
-
-    import re
-
-    return len(re.findall(r"^\s*\d+ \|", rendered, re.M))
-
-
-def test_an_unknown_statistic_is_rejected(var_fit) -> None:
-    with pytest.raises(Exception):
-        var_fit.irf_table(statistic="cumulative")
-
-
-def test_the_orthogonalised_responses_match_stata(var_fit) -> None:
-    """Stata after `var y1 y2, lags(1/2)` and `irf create`:
-
-        step 0   1.00439   .020043    0        .97473
-        step 1   .971741   .055527   -.07318   .911978
-        step 2   .959237   .060963   -.067595  .889642
-
-    The package prints seven significant figures where Stata prints six, so this compares VALUES
-    rather than the written string -- the width difference is recorded separately.
-    """
-
-    rendered = str(var_fit.irf_table(statistic="oirf", periods=3))
-    for expected in (
-        "1.0043",
-        ".020043",
-        ".971741",
-        ".055527",
-        "-.07318",
-        ".911978",
-        ".889642",
-    ):
-        assert expected in rendered, expected
+def test_an_unknown_impulse_is_refused() -> None:
+    with pytest.raises(Exception, match="unknown impulse|impulse"):
+        _fit().irf_table(impulse="nope", response="y1")

@@ -1165,6 +1165,22 @@ def _response_pair(
     """One impulse-response path with its band."""
 
     names = list(fitted.names)
+    # `VARResults` KEEPS ITS COEFFICIENTS IN `_coef`, and the lag matrices live on the model. The module-level
+    # `irf_table` was written against `IrfResults` (which does expose `.coefficients`), so calling it with a
+    # VAR fit raised AttributeError. MEASURED: `irf_table(VAR(...).fit())` failed with
+    # "'VARResults' object has no attribute 'coefficients'"; the method form `fit().irf_table()` works.
+    # THE MODULE-LEVEL HELPER WAS WRITTEN FOR `IrfResults` AND CANNOT SERVE A VAR FIT. `VARResults` exposes
+    # `params`/`names`/`lags`/`sigma_u` rather than `coefficients`, so this path raised AttributeError and then
+    # IndexError. MEASURED: `ws.irf_table(VAR(...).fit())` failed; `VAR(...).fit().irf_table()` produces the
+    # Stata-shaped table correctly. Delegating keeps one implementation instead of two that drift.
+    _method = getattr(fitted, "irf_table", None)
+    if callable(_method) and not hasattr(fitted, "coefficients"):
+        return _method(
+            statistic="oirf",
+            impulse=impulse,
+            response=response,
+            periods=steps,
+        )
     coefficients = np.asarray(fitted.coefficients, dtype=float)
     k = len(names)
     offset = 1 if (coefficients.shape[0] > k and fitted.regressor_names[-1] == "_cons") else 0

@@ -749,7 +749,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|
 | irf table `impulse()/response()` | `irf_table(impulse,response)` | ✅ | |
 | irf table `step()` | `steps=8` | ✅ | |
-| irf table `level()/noci/stderror/individual/title()/set()/irf()/nostructural` | `irf_table(level=, show_ci=)` | ✅/❌ | varbasic.py `irf_table` | **`level()` 与 `noci` 已实现**（宽度随水平单调：90%<95%<99%；`noci` 时 `nan` 而点估计不变）。**同时修掉一个既有缺陷**：数值访问器对 **k>1 的 VAR 一直抛 `ValueError`**（`git stash` 可复现，与 `level` 无关）——`gradient[offset:]` **切错了端**（常数在前、`_companion` 忽略常数行），且 `block` 只含设计矩阵滞后列。265 项 IRF 测试**全走渲染路径，未覆盖此分支**。其余显示类仍缺 |
+| irf table `level()/noci/stderror/individual/ti` | `VARResults.irf_table()`；`ws.irf_table()` **曾崩溃，218 轮修复** | ⚠️ | tseries.py / varbasic.py | **修复了一个真实入口缺陷**：`ws.irf_table(VAR(...).fit())` 旧版依次报 `AttributeError: 'VARResults' object has no attribute 'coefficients'` 继以 `IndexError`——**模块级 helper 是按 `IrfResults` 写的（有 `.coefficients`），而 `VARResults` 只有 `params`/`names`/`lags`/`sigma_u`**。**方法形式 `fit().irf_table()` 一直可用**。修法为**委托而非复制**（有 `irf_table` 方法且无 `.coefficients` 时转发）。**形状实测**：本包输出与 **Stata 的 `noci` 形式完全一致**（双变量 VAR 四列纯数值，`step 0 | .953922 .060683 0 1.00875` 与 Stata 逐位相同）——**故 `noci` 已是默认**，**真正缺的是带区间的默认形式**（Stata 默认打印 `oirf/Lower/Upper`）。`orth_irfs[0,0,0] = .953922` 逐位精确。**未实现区间的精确原因**：`IRAnalysis.err_band_sz1()` 首位返回 **`.95392209`（即点估计）而非边界**，直接接线会让区间退化为点值 |
 | irf graph `impulse()/response()/noci/level()/lstep()/ustep()/individual/title()` | `irf_graph` 对应参数 | ✅ | |
 | irf graph `isaving()` | `save` | ⚠️ | |
 | irf graph `set()/irf()/iname()`/graph_options | `figsize/grid/ax/**plot_kwds` 部分覆盖 | ⚠️ | |

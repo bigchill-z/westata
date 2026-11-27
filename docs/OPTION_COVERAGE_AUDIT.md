@@ -794,7 +794,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
 | `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
-| `estat trendplots/granger/bdecomp` | `estat_treatment_effect_decomposition(...)` | ✅/❌ | did.py | **`bdecomp` 已完全精确**（185 轮）：40×10、队列 4/7/无下 **`ATET = .5623546`**，四个分量 **`.58557932` / `.59942832` / `.46307896` / `.51319031`**，权重 **`.32558140` / `.37209302` / `.12956811` / `.17275748`**，**summary 三行 `.59296545/.69767442`、`.46307896/.12956811`、`.51319031/.17275748`**——全部与 Stata 一致。**关键更正**：分量不是均值差，而是 **`areg` 的 `_b[W]`**（`__did_bdecomp.ado:216-260` 的三个回归：T-vs-C 用全期、E-vs-L 限 `timevar<w`、L-vs-E 限 `timevar>=t`）。用均值差时 `7 vs 4` 会得 `−.46307896`。**`trendplots`/`granger` 仍未实现** |
+| `estat trendplots/granger/bdecomp` | `estat_treatment_effect_decomposition(...)`；`estat_parallel_trends(...)` | ✅/⚠️ | did.py | **`bdecomp` 逐位精确**（分量是 `areg` 系数，见 §8.1 另一行）；**`ptrends` 已实现且与 Stata 对齐**（60 组/15 期/20 处理：`F(1,59) = 0.25`、`Prob > F = 0.6182`）。**`estat granger` 在 225 轮已按可读源码 `_did_test.ado:212-235` 实现但未精确**： placebo 为 `F_t = (timevar >= t) if treat==1 else 0`（`t` 遍历预处理期，`c>1` 跳过第一个），联合检验其系数为零。**实测目标 `F(6,59)=0.20`、`p=.9757`**；本包得到 `df 6`（**自由度正确**）、`df_resid 59`（**修正后正确**，最初误用 `n−k` 得 878），但 **`F .2546` 对 `.20`（差 27%）**——**聚类协方差的具体形式还未对上，已回退**。**`trendplots` 未实现**（绘图类，本包不出图） |
 
 ### 8.2 `teffects nnmatch` → TreatmentEffectsNnmatch/NearestNeighbourMatching
 

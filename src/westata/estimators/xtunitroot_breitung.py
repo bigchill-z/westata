@@ -46,7 +46,7 @@ from scipy import stats as _stats
 
 
 @dataclass(frozen=True)
-class BreitungResult:
+class BreitungResults:
     """What ``xtunitroot breitung`` reports."""
 
     statistic: float
@@ -93,7 +93,7 @@ def breitung(
     trend: bool = False,
     noconstant: bool = False,
     lags: int = 0,
-) -> BreitungResult:
+) -> BreitungResults:
     """Run the Breitung panel unit-root test."""
 
     frame = data[[entity, time, variable]].dropna().sort_values([entity, time])
@@ -226,7 +226,7 @@ def breitung(
         raise ValueError("breitung: the lagged series has no variation")
 
     statistic = total_s10 / float(np.sqrt(total_s11))
-    return BreitungResult(
+    return BreitungResults(
         statistic=float(statistic),
         pvalue=float(_stats.norm.cdf(statistic)),
         panels=int(len(panels)),
@@ -287,7 +287,7 @@ class Breitung:
         variable = formula.split("~", 1)[0].strip()
         return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags)
 
-    def fit(self) -> BreitungResult:
+    def fit(self) -> BreitungResults:
         return breitung(
             self.data,
             self.variable,

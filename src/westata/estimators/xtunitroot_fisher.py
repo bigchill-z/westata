@@ -50,7 +50,7 @@ from scipy import stats as _stats
 
 
 @dataclass(frozen=True)
-class FisherResult:
+class FisherResults:
     """The three combination statistics Stata prints."""
 
     inverse_chi_squared: float
@@ -106,7 +106,7 @@ def fisher(
     noconstant: bool = False,
     lags: int = 1,
     method: str = "dfuller",
-) -> FisherResult:
+) -> FisherResults:
     """Run the Fisher-type panel unit-root test.
 
     ``method`` selects the per-panel test: ``"dfuller"`` (the default, matching Stata's ``dfuller`` option) or
@@ -151,7 +151,7 @@ def fisher(
     logit = float(np.sqrt(scaling) * np.sum(np.log(clipped / (1.0 - clipped))))
     logit_df = int(5 * len(pvalues) + 4)
 
-    return FisherResult(
+    return FisherResults(
         inverse_chi_squared=chi_squared,
         inverse_chi_squared_pvalue=float(_stats.chi2.sf(chi_squared, chi_squared_df)),
         inverse_chi_squared_df=chi_squared_df,
@@ -224,7 +224,7 @@ class Fisher:
         variable = formula.split("~", 1)[0].strip()
         return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags, method=method)
 
-    def fit(self) -> FisherResult:
+    def fit(self) -> FisherResults:
         return fisher(
             self.data,
             self.variable,

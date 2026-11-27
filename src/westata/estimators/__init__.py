@@ -77,11 +77,11 @@ from westata.estimators.treatreg_effects import (
 from westata.estimators.nonlinear import Frontier, Nl
 from westata.estimators.resample import Bootstrap, estat_bootstrap_interval_table, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
-from westata.estimators.xtunitroot_ht import HarrisTzavalis, HarrisTzavalisResult, harris_tzavalis
-from westata.estimators.xtunitroot_breitung import Breitung, BreitungResult, breitung
-from westata.estimators.xtunitroot_fisher import Fisher, FisherResult, fisher
+from westata.estimators.xtunitroot_ht import HarrisTzavalis, HarrisTzavalisResults, harris_tzavalis
+from westata.estimators.xtunitroot_breitung import Breitung, BreitungResults, breitung
+from westata.estimators.xtunitroot_fisher import Fisher, FisherResults, fisher
 from westata.estimators.xtunitroot_ips import IpsResults, im_pesaran_shin
-from westata.estimators.xtunitroot_hadri import Hadri, HadriResult, hadri
+from westata.estimators.xtunitroot_hadri import Hadri, HadriResults, hadri
 from westata.estimators.survey import (
     SurveyDesign,
     SurveyLogit,
@@ -136,14 +136,14 @@ __all__ = [
     "harris_tzavalis",
     "breitung",
     "fisher",
-    "FisherResult",
+    "FisherResults",
     "Fisher",
-    "BreitungResult",
+    "BreitungResults",
     "Breitung",
-    "HarrisTzavalisResult",
+    "HarrisTzavalisResults",
     "HarrisTzavalis",
     "IpsResults",
-    "HadriResult",
+    "HadriResults",
     "Hadri",
     "hadri",
     "im_pesaran_shin",

@@ -1279,7 +1279,7 @@ class VAR:
         constraint, rhs = build_constraint(constraints, names)
         design, response = self._design_arrays()
         params, sigma = _restricted_var_arrays(design, response, constraint, rhs)
-        return _RestrictedVarResult(result, params, sigma, design, response)
+        return _RestrictedVarResults(result, params, sigma, design, response)
 
     def _qualified_param_names(self) -> list[str]:
         """One name per stacked parameter, qualified ``equation:term`` so the two equations never collide.
@@ -1389,7 +1389,7 @@ def _restricted_var_arrays(
 
 
 
-class _RestrictedVarResult:
+class _RestrictedVarResults:
     """A statsmodels VAR result with ``params``/``cov_params``/``sigma_u`` replaced by restricted values.
 
     Forwarding everything else is deliberate: ``VARResults`` reaches into ``_result`` for fourteen other

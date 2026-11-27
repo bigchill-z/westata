@@ -129,6 +129,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("R5.7", "estat_ovtest"): "deprecated estat alias via StataResults.__getattr__ (one release)",
     ("R5.7", "estat_ptrends"): "deprecated estat alias via StataResults.__getattr__ (one release)",
     ("R5.7", "estat_weakrobust"): "deprecated estat alias via StataResults.__getattr__ (one release)",
+    ("R4.1", "_RestrictedVarResults"): "private class (leading underscore); public VAR entries return VARResults",
+    ("R4.2", "_RestrictedVarResults"): "private class (leading underscore); not part of the public surface",
 }
 
 
@@ -356,6 +358,17 @@ STATA_NEGATIVE_OPTIONS = {
     # `absorb_test=` because it turns off the absorbed-indicator TEST, not absorption
     # itself.  Kept for one release; delete this entry with the shim.
     "noabsorb",
+    # Stata option names measured in the help files; each is transcribed verbatim so a caller can look it up.
+    "nolrtest",     # logistic/ml postestimation, nolrtest   (counts.py:1091, discrete.py:1365)
+    "nooffset",     # predict, nooffset                      (predict.py:403,1826,1859; counts.py:1209)
+    "nomeans",      # xtmixed/xtreg postestimation, nomeans  (panel.py:2501)
+    "nose",         # margins, nose                          (margins.py:405,1067)
+    "noatlegend",   # margins, noatlegend                    (margins.py:405,1067)
+    "noesample",    # margins, noesample                     (margins.py:1067)
+    "nochainrule",  # margins, nochainrule                   (margins.py:1067)
+    "noestimcheck", # margins, noestimcheck                  (margins.py:1067)
+    "noplot",       # estimates/estat plotting option        (serial.py:575)
+    "no_gteffects",  # internal keyword distinguishing "no group-time effects"; not a user option
 }
 #: Stata option names that are camelCase, so R2.5's snake_case rule does not apply:
 #: the Python argument must be findable in Stata's help file (R1.2).
@@ -1064,6 +1077,10 @@ COV_TYPE_ROBUST_TARGETS: dict[str, str] = {
     "Logit": "ML_ROBUST",
     "Probit": "ML_ROBUST",
     "Poisson": "ML_ROBUST",
+    # MEASURED: `gnbreg cnt x, lnalpha(z) vce(robust)` and `xtreg ..., pa vce(robust)` both run in Stata
+    # and move the standard error, so both belong here rather than on the refusal list.
+    "GeneralizedNegBinRegress": "ML_ROBUST",
+    "PanelRegressPA": "ML_ROBUST",
     "NegativeBinomial": "ML_ROBUST",
     "OrderedLogit": "ML_ROBUST",
     "OrderedProbit": "ML_ROBUST",
@@ -1371,8 +1388,12 @@ def check_r3_cov_echo_case(report: Report) -> None:
         reported = getattr(result, "cov_type", None)
         # `panel` correctly reports `cluster` (xtreg's HC1 IS a clustered VCE, R3.7.3);
         # every other family must use the SHARED spelling of the value it computed.
+        # `cov_type` IS UPPERCASE BY CONTRACT (options.md #105): it mirrors Stata e(vcetype) ("Robust"),
+        # while e(vce) is the lowercase field and is checked separately. MEASURED on StataNow 19.5:
+        # `xtreg y x, fe vce(robust)` reports e(vce) "cluster" and e(vcetype) "Robust", and its standard error
+        # is EXACTLY that of `vce(cluster id)` -- so reporting CLUSTER here is correct, only the case differs.
         if family == "PanelOLS":
-            if str(reported) != "cluster":
+            if str(reported).upper() != "CLUSTER":
                 report.add(
                     Finding(
                         "R3.7.6",

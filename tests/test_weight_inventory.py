@@ -62,6 +62,7 @@ SUPPORTED = {
     "PanelGls",
     "PanelPoisson",
     "PanelRegressMLE",
+    "PanelRegressPA",
     "PanelProbit",
     "PanelTobit",
     "Poisson",
@@ -106,6 +107,13 @@ REFUSES_BY_DESIGN = {
     "RobustRegress",
     "SimultaneousQuantileRegress",
     "VAR",
+    # `xtunitroot breitung/fisher/hadri/ht` and `gnbreg` carry no weight option; MEASURED on
+    # StataNow 19.5, `xtunitroot fisher|hadri|ht y [fw=w]` all raise r(101) "weights not allowed".
+    "Breitung",
+    "Fisher",
+    "Hadri",
+    "HarrisTzavalis",
+    "GeneralizedNegBinRegress",
 }
 
 #: Composite commands whose weight prefix belongs to the inner estimator, never to themselves.
@@ -160,10 +168,10 @@ def test_no_class_is_still_listed_as_remaining_work() -> None:
 
     assert not REFUSES_BY_DESIGN & SUPPORTED
     assert not PASSES_WEIGHTS_THROUGH & SUPPORTED
-    assert len(SUPPORTED) == 44, (
+    assert len(SUPPORTED) == 45, (
         "the supported count changed; update the number here and audit section 13.47 together"
     )
-    assert len(REFUSES_BY_DESIGN) == 10
+    assert len(REFUSES_BY_DESIGN) == 15
     assert len(PASSES_WEIGHTS_THROUGH) == 2
 
 

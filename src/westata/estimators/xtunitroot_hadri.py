@@ -74,7 +74,7 @@ from scipy import stats as _stats
 
 
 @dataclass(frozen=True)
-class HadriResult:
+class HadriResults:
     """What ``xtunitroot hadri`` reports.
 
     NOTE THE DIRECTION: the null is STATIONARITY. A small p-value means the panel HAS a unit root.
@@ -130,7 +130,7 @@ def hadri(
     trend: bool = False,
     robust: bool = False,
     hac_lags: int | None = None,
-) -> HadriResult:
+) -> HadriResults:
     """Run the Hadri panel STATIONARITY test (null: no unit root)."""
 
     frame = data[[entity, time, variable]].dropna().sort_values([entity, time])
@@ -210,7 +210,7 @@ def hadri(
     null_mean, null_variance = 1.0 / 6.0, 1.0 / 45.0
 
     statistic = float(np.sqrt(count) * (lm - null_mean) / np.sqrt(null_variance))
-    return HadriResult(
+    return HadriResults(
         statistic=statistic,
         # STATIONARITY IS THE NULL, so the p-value is Phi(-Z). Phi(Z) would reject for stationary panels and
         # accept unit-root ones while every printed number still looked plausible.
@@ -300,7 +300,7 @@ class Hadri:
             hac_lags=hac_lags,
         )
 
-    def fit(self) -> HadriResult:
+    def fit(self) -> HadriResults:
         return hadri(
             self.data,
             self.variable,

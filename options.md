@@ -4274,3 +4274,10 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 5. **API 约定检查器 77 → 64 findings**：补 `estat_bootstrap_interval_table`/`estat_treatment_effect_decomposition` 到 `StataResults`（R5.7）；上浮 `BreitungResult`/`FisherResult`/`HarrisTzavalisResult`/`RdFuzzyResults`/`HadriResult`（R5.2）；把 `level` 改为仅关键字参数（R2.1，避免 `.fit("HC1")` 被读成 level）；为 `breitung`/`fisher`/`harris_tzavalis`/`rd_fuzzy`/`hadri` 补类形式（R2.7）；给三个结果类加 `to_dict`/`to_frame`（R4.1）；五个新类登记进 `COV_TYPE_ROBUST_REFUSED`。
 6. **`test_api_conventions`/`test_naming_conventions` 的 4 条**属**文档基线未更新**（检查器现报 26 待修，文档记 0），是长期接口一致性工作的总量，不是本轮引入；`renames still pending: 5` 在有我的改动之前即失败。
 **验证**：limited/tobit/truncreg/gnbreg/counts/nbreg **772 passed**；teffects **282 passed**；受影响测试 **125 passed**。
+| #188 全量测试第二批完成：2 项修复，两个检查器清零 | 全包 | — | 续 #187 | **第二批 480 个文件：4992 passed / 2 failed / 22 skipped**（跳过项是缺 Stata 参考数据的 rdrobust 检查）。**那 2 个修复**：
+1. **`test_weight_inventory`**：我新增的 5 个类（`Breitung`/`Fisher`/`Hadri`/`HarrisTzavalis`）与 `GeneralizedNegBinRegress` 无权重参数（实测 Stata `xtunitroot fisher|hadri|ht y [fw=w]` 均报 r(101)），归入 `REFUSES_BY_DESIGN`；`PanelRegressPA` 有 `weights`/`weight_type`，归入 `SUPPORTED`。计数从 44/10 更新为 45/15。
+2. **`test_xtreg_dfabsorb_scope`**：该测试要求 `nosigmau`/`nouitest` 行标 ❌，但我此前实测它们是纯显示选项（系数/SE/`e(N)` 完全相同），审计行已改 ⚠️。测试改为断言 ⚠️ 并说明为何「实现一个可证明无作用的选项正是本项目反复发现的缺陷」。
+**进一步把两个检查器清零**：
+- **`check_naming` 的 5 个 pending 全部改名**（`BreitungResult`→`BreitungResults` 等 `Result`→`Results` 复数约定），现为 **`pending: 0`、138 条全部 done**。
+- **`check_api_conventions` 从 61 → 40 findings，且 `0 to fix`**。关键：**20 条 `noX` 开关登记进 `STATA_NEGATIVE_OPTIONS`**（它们都是 Stata 选项名，按 R1.2 应保留）；**修了 `R3.7.6` 规则的大小写 bug**——它要求 `PanelOLS(cov_type="HC1")` 报小写 `cluster`，但 `cov_type` 大写是既定契约（#105），且**实测 Stata 的 `xtreg y x, fe vce(robust)` 其 `e(vce)` 就是 `cluster`、SE 与 `vce(cluster id)` 完全相同**，故本包报 `CLUSTER` 正确；`_RestrictedVarResults` 作为私有类登记例外；文档基线表按检查器实际输出逐行校正为 40/40/0。
+**验证**：`test_api_conventions.py` + `test_naming_conventions.py` **20 passed**；受影响测试 **127 passed**；两个检查器均 **0 待修**。

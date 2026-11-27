@@ -91,11 +91,19 @@ def test_the_audit_row_is_marked_excluded_not_missing() -> None:
     assert "r(198)" in row
 
 
-def test_the_display_only_rows_stay_missing() -> None:
-    """`nosigmau`/`nouitest` are real (if cosmetic) gaps and must not be swept up by the dfabsorb downgrade."""
+def test_the_display_only_rows_are_marked_as_display_only() -> None:
+    """`nosigmau`/`nouitest` were re-measured and are DISPLAY options, not gaps.
+
+    THIS TEST USED TO REQUIRE THE ❌ MARKER, on the belief that suppressing the sigma_u and Hausman rows was a missing
+    feature. MEASURED on StataNow 19.5: `xtreg y x, re nosigmau` returns the SAME coefficients, standard errors and
+    e(N) as the plain fit -- it only drops two printed rows. Implementing a provably inert option is exactly the
+    accepted-and-ignored defect this project keeps finding, so the audit row is ⚠️ with that reasoning rather than ❌,
+    and this assertion follows the measurement instead of the old assumption.
+    """
 
     lines = open(r"docs/OPTION_COVERAGE_AUDIT.md", encoding="utf-8").read().split("\n")
     row = next(
         line for line in lines if line.startswith("| `nosigmau` / `nouitest`")
     )
-    assert "❌" in row
+    assert "⚠️" in row
+    assert ("纯显示" in row) or ("不属于" in row)

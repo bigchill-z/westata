@@ -51,7 +51,7 @@ from scipy import stats as _stats
 
 
 @dataclass(frozen=True)
-class HarrisTzavalisResult:
+class HarrisTzavalisResults:
     """What ``xtunitroot ht`` reports: the pooled coefficient, its null, and the normalised statistic."""
 
     statistic: float
@@ -104,7 +104,7 @@ def harris_tzavalis(
     trend: bool = False,
     constant: bool = True,
     altt: bool = False,
-) -> HarrisTzavalisResult:
+) -> HarrisTzavalisResults:
     """Run the Harris-Tzavalis panel unit-root test.
 
     Parameters
@@ -198,7 +198,7 @@ def harris_tzavalis(
         raise ValueError("harris_tzavalis: the panel is too short for this specification")
 
     statistic = (coefficient - null_mean) / float(np.sqrt(null_variance))
-    return HarrisTzavalisResult(
+    return HarrisTzavalisResults(
         statistic=float(statistic),
         pvalue=float(_stats.norm.cdf(statistic)),
         coefficient=float(coefficient),
@@ -260,7 +260,7 @@ class HarrisTzavalis:
         variable = formula.split("~", 1)[0].strip()
         return cls(data, variable, entity, time, trend=trend, constant=constant, altt=altt)
 
-    def fit(self) -> HarrisTzavalisResult:
+    def fit(self) -> HarrisTzavalisResults:
         return harris_tzavalis(
             self.data,
             self.variable,

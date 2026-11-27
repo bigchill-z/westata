@@ -9909,3 +9909,30 @@ xtpoisson y x, fe                   ->  e(vce) = oim,     se .03603293
 
 **同源**：`error.md #475`（在说某选项无效前先 grep 全仓库）。这条补充：
 **在因注释而拒绝一个选项前，先按注释说的命令复测一次**。
+
+## 484. `offset()` 的系数固定为 1，我的 fixture 给了 0.4，于是把正确的实现判成错 4 倍
+
+**场景**（第 250-251 轮，`xtlogit`/`xtprobit`/`xtpoisson` 的 `offset()`）：
+我自建 DGP 时写成 `y ~ Poisson(exp(0.3 + 0.4x + 0.5*off + a_i))`，
+**即把 `off` 当成一个系数为 0.5 的普通回归元**。实测本包 `.4218` 对 Stata `.3104`、`re` 差 25 倍，`
+`xtprobit, pa` 甚至 `LinAlgError`，我据此判定 **offset 实现有系统性错误**，并在解析处加了拒绝。
+
+**第 251 轮发现这是错的**：仓库里 `tests/test_xttobit_offset.py`、`tests/test_xtprobit_offset.py` 一直全过，
+且 `test_xtprobit_offset.py` 明确记录本包 `.3698582` 对 Stata `.3698583`。
+**读它的 fixture 才看到正确 DGP**：
+
+```python
+shift = rng.normal() * 0.3
+probability = 1/(1+exp(-(0.3 + 0.7*x + effects[unit] + shift)))   # shift 系数为 1
+```
+
+**`offset()` 的语义就是「系数固定为 1、不进参数向量」**——所以 fixture 里它的系数**必须**是 1。
+我给了 0.5，等于让参照与实现估计两个不同的模型，差距自然巨大。
+
+**教训**：
+- **写对照 fixture 前，先确认该选项的语义**：`offset`/`exposure` 是**已知位移**，不是普通回归元；
+- **判「实现有错」之前，先看仓库里有没有该功能的既有测试**——若是既有测试，它们通常已记录了正确的 DGP；
+  **`git stash` 后跑一遍既有测试**是最快的证伪手段（本轮正是这样发现 6 项 / 10 项原本全过）；
+- **「差距很大」更像 fixture 错，而不是实现错**：系数尺度差一个因子，结果就差同样的因子。
+
+**同源**：`error.md #482`（数错图元）。这条补充：**fixture 的 DGP 写错，比代码错更常见**。

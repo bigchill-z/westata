@@ -4384,3 +4384,7 @@ MANOVA 的假设矩阵在有/无截距两种模型下的标准定义，属于教
 
 **已定位的部分**：`xtpoisson` 的条件似然**已经**把 `_shift` 加进 `eta`（`panel_nonlinear.py:3286-3289`），而 `xtlogit`/`xtprobit` 的对应处（`:2251-2252`）**没有**——是明确的下一处修改点。`fe` 仍不符，说明 `_drop_constant()` 后的 `X` 与 `_panel_offset` **行序或长度未对齐**。
 **需用户决策**：`re`/`pa` 的 offset 涉及随机效应与 GEE 的位移处理，改动面比 `fe` 大；是否继续（`fe` 已有明确下一步），或先把 `offset=` 在 `re`/`pa` 上明确拒绝以免给出错误数字。 |
+| #227 撤回 #226：offset 实现是正确的，是我的 fixture 写错了 | 审计 §6.3 | — | 更正 #225/#226 | **#225 与 #226 的结论都错**。真相：**`offset()` 早已正确实现**，`tests/test_xttobit_offset.py`（6 项）与 `tests/test_xtprobit_offset.py`（10 项）**一直全过**，后者明确记录本包 `.3698582` 对 Stata `.3698583`。
+**我的错误**：自建 DGP 写成 `exp(0.3 + 0.4x + 0.5*off + a)`，**把 `off` 当成系数 0.5 的普通回归元**；**`offset()` 的语义是「系数固定为 1、不进参数向量」**，系数必须是 1。给了 0.5 等于让两边估计不同模型，差距自然巨大（`re` 差 25 倍、`pa` 崩溃都是这么来的）。
+**发现方式**：**`git stash` 后跑既有测试**——`test_xttobit_offset.py` 6 项、`test_xtprobit_offset.py` 10 项原本全过，一举证伪。回退后 `offset or panel_nonlinear` **245 项通过**。
+**教训写入 `error.md #484`**：①写对照 fixture 前先确认选项语义；②判「实现有错」前先跑仓库里该功能的既有测试；③**差距大得像「差一个因子」时，先怀疑 fixture**。 |

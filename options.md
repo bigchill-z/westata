@@ -4458,3 +4458,12 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 | #237 svy 三种语法的区别已测清；bootstrap 语法未查明 | 审计 §8.14 | 需用户决策 | 续 #236 | **① jackknife 三条路径都等于线性化**（40 PSU/10 层）：`svy: mean`、`svy jackknife: mean y`、`svy jackknife, mse:` 的 `se` **全为 `.0527905`**；`svyset ..., vce(jackknife)` 与 `vce(jackknife,mse)` 亦然。**本包线性化 `.0527905` 逐位相同**——**jackknife 与已实现在此设计下完全等价，不是数值缺口。**
 **② `vce(jackknife)` 确实不是 `svy:` 的选项**（`r(198) option vce() of mean is not allowed`），但它**是** `svyset` 的选项。**#199 的原始错误正是没区分这两层语法。**
 **③ `bootstrap`/`brr` 的正确语法未查明**：`svy bootstrap _b[y], reps(...)` 与 `svyset ..., vce(bootstrap, reps(...))` 两种写法**均被拒**（后者报 `invalid vcetype`）。**已停止猜测，未查明的写法不作假设**。`sdr` 未测。**需用户决策**：是否为 jackknife 加一个与线性化等价的入口（收益仅是语法对齐），或把 `bootstrap`/`brr` 的语法查清后再统一实现。 |
+| #238 GARCH 缺口已量化：Stata 允许负 alpha，本包停在边界 | 审计 §7.2 | 需用户决策 | 续未核实项 | **400 期白噪声、`arch y, arch(1) garch(1)` 的对照**：
+| | alpha | beta | omega | e(ll) |
+|---|---|---|---|---|
+| **Stata** | **`-.07146872`** | `.94756692` | `.12186607` | **`-557.73524`** |
+| **本包** | **`0.0`（边界）** | `.01977029` | `.95417259` | **`-562.17745`** |
+
+**似然差 4.44，且 Stata 的 alpha 确实是负数**——`arch` 库的 `GARCH.constraints()` 硬编码 `alpha[i] > 0`（源码注释逐字如此）与此不符。
+**但放宽约束并不解决问题**：我用子类重写 `constraints()` 只保留平稳性行，并从 `alpha0 = -0.07 / -0.20 / 0.00` 三个初值启动，**三者仍全部收敛到 `alpha = 0`、`ll = -562.03`**。**故 `-557.74` 不在本包这个参数化的可达解集内**，差异不在约束而在**模型规格**（Stata 的 `arch(1)`/`garch(1)` 可能对应不同的波动率方程形式）。
+**需用户决策**：是否需要查清 Stata `arch` 的波动率方程确切形式（这决定能否闭合）；`tarch`/`narch`/`abarch`/`pgarch`/`archm` 等变体同样依赖这一理解。 |

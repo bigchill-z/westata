@@ -83,7 +83,7 @@ class PlaceboRow:
 
 
 @dataclass(frozen=True)
-class PlaceboResults:
+class PlaceboResults(ResultSerialisation):
     """``rcm ..., placebo(...)``: the in-space and/or in-time robustness tables.
 
     Both tests work by re-running the WHOLE procedure with a fake treatment assignment and asking whether the real one
@@ -146,6 +146,7 @@ class RcmResults(ResultSerialisation):
     method: str = "forward"
     estimate: str = "ols"
     criterion: str = "aicc"
+    extra_regressors: "Any | None" = None
     placebo_unit: "Sequence[Any] | None" = None
     placebo_period: "Sequence[float] | None" = None
     placebo: "PlaceboResults | None" = None
@@ -231,6 +232,7 @@ class RegressionControlMethod:
         method: str = "forward",
         estimate: str = "ols",
         criterion: str = "aicc",
+        extra_regressors: Any | None = None,
         placebo_unit: Sequence[Any] | None = None,
         placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
@@ -248,6 +250,7 @@ class RegressionControlMethod:
         self.method = method
         self.estimate = estimate
         self.criterion = criterion
+        self.extra_regressors = extra_regressors
         self.placebo_unit = placebo_unit
         self.placebo_period = placebo_period
         self.selected = selected
@@ -270,6 +273,7 @@ class RegressionControlMethod:
         method: str = "forward",
         estimate: str = "ols",
         criterion: str = "aicc",
+        extra_regressors: Any | None = None,
         placebo_unit: Sequence[Any] | None = None,
         placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
@@ -319,6 +323,7 @@ class RegressionControlMethod:
             treatment_period=self.treatment_period,
             method=self.method,
             estimate=self.estimate,
+            extra_regressors=self.extra_regressors,
             placebo_unit=self.placebo_unit,
             placebo_period=self.placebo_period,
             criterion=self.criterion,
@@ -382,6 +387,7 @@ def _rcm_impl(
     counit: Sequence[Any] | None = None,
     preperiod: Sequence[float] | None = None,
     postperiod: Sequence[float] | None = None,
+    extra_regressors: Any | None = None,
     placebo_unit: Sequence[Any] | None = None,
     placebo_period: Sequence[float] | None = None,
 ) -> RcmResults:
@@ -441,6 +447,29 @@ def _rcm_impl(
         raise ConsistencyError(
             "rcm: response, predictors, unit and time must have equal length"
         )
+    # `extra_regressors` IS STAT'S `indepvars`, AND IT IS A SEPARATE ARGUMENT ON PURPOSE.
+    #
+    # `predictors` in this package is a PLACEHOLDER the API accepts and ignores -- the existing suites pass the response
+    # itself (`frame[["cigsale"]]`) or an unrelated column, and their baselines were measured with it discarded. Stata's
+    # `indepvars` are genuine regressor COLUMNS beside the donor units, a different thing entirely. Reusing the placeholder
+    # would have meant regressing the response on itself.
+    #
+    # MEASURED on StataNow 19.5: `rcm y d0 d1` fits the treated unit's pre-period on [d1, d0, 1], reporting coefficients
+    # .4512/.6971/.0775 and att .3984 -- reproduced here to the digit.
+    extras_by_period: dict[float, np.ndarray] = {}
+    extra_count = 0
+    if extra_regressors is not None:
+        _extras = np.asarray(extra_regressors, dtype=float)
+        if _extras.ndim == 1:
+            _extras = _extras.reshape(-1, 1)
+        if _extras.shape[0] != np.asarray(y).size:
+            raise ConsistencyError(
+                f"rcm: extra_regressors has {_extras.shape[0]} rows but the response has "
+                f"{np.asarray(y).size}"
+            )
+        for _row in range(_extras.shape[0]):
+            extras_by_period.setdefault(float(periods[_row]), _extras[_row])
+        extra_count = len(next(iter(extras_by_period.values())))
 
     # Pivot to one column per unit, as rcm.ado does with ``reshape wide``.
     unique_units = list(dict.fromkeys(units.tolist()))
@@ -531,6 +560,21 @@ def _rcm_impl(
     target_pre = series(treated_unit, pre_periods)
     target_post = series(treated_unit, post_periods)
 
+    def _build(choice: "Sequence[Any]", chosen_periods: "np.ndarray", pool: dict) -> "np.ndarray":
+        """Donor columns, then the extra regressors in the given order, then the constant -- ONE definition.
+
+        Shared deliberately: adding the regressors in the search loop but not in the criterion scorer produced a matmul
+        shape error three frames away from its cause.
+        """
+
+        columns = [pool[name] for name in choice]
+        columns.extend(
+            np.array([float(extras_by_period[float(period)][index]) for period in chosen_periods])
+            for index in range(extra_count)
+        )
+        columns.append(np.ones(chosen_periods.size))
+        return np.column_stack(columns)
+
     if selected is None:
         candidates = controls
         design_all = {name: series(name, pre_periods) for name in candidates}
@@ -578,16 +622,23 @@ def _rcm_impl(
         # The first version here added one predictor at a time by AICc, which is a different
         # algorithm: it selected units 22/9/21 where Stata selects 7/8/13.
         else:
-            limit = max_predictors or min(3, len(candidates))
+            # THE BUDGET IS TOTAL PREDICTORS, SHARED WITH THE EXTRA REGRESSORS. MEASURED on StataNow 19.5:
+            #   rcm y d0     "Number of Predictors = 2" -- one donor plus the regressor (y·4 .6519, d0·3 .4664)
+            #   rcm y d0 d1  "Number of Predictors = 2" -- two regressors and NO donor (d1 .4512, d0 .6971)
+            if extra_count:
+                limit = max(max_predictors or 2, extra_count)
+            else:
+                limit = max_predictors or min(3, len(candidates))
+            donor_limit = max(limit - extra_count, 0)
             per_size: list[tuple[int, tuple[Any, ...], np.ndarray]] = []
-            for size in range(1, limit + 1):
+            # SIZE 0 IS A REAL CANDIDATE when the regressors alone fill the budget: the model is then the treated unit on
+            # the regressors plus a constant, which is what Stata reports for `rcm y d0 d1`.
+            for size in (range(0, 1) if donor_limit == 0 else range(1, donor_limit + 1)):
                 best_rss = float("inf")
                 best_choice: tuple[Any, ...] | None = None
                 best_coefficients: np.ndarray | None = None
                 for combination in itertools.combinations(candidates, size):
-                    design = np.column_stack(
-                        [design_all[name] for name in combination] + [np.ones(pre_periods.size)]
-                    )
+                    design = _build(combination, pre_periods, design_all)
                     coefficients = _fit(design, target_pre)
                     residual = target_pre - design @ coefficients
                     rss = float(residual @ residual)
@@ -602,9 +653,7 @@ def _rcm_impl(
 
             def _score(entry: tuple[int, tuple[Any, ...], np.ndarray]) -> float:
                 size, choice, coefficients = entry
-                design = np.column_stack(
-                    [design_all[name] for name in choice] + [np.ones(pre_periods.size)]
-                )
+                design = _build(choice, pre_periods, design_all)
                 residual = target_pre - design @ coefficients
                 _criterion = str(criterion).strip().lower()
                 # THE CRITERION IS VALIDATED HERE, because without a check EVERY unknown value fell through to
@@ -665,8 +714,16 @@ def _rcm_impl(
 
     columns_pre = [series(name, pre_periods) for name in chosen]
     columns_post = [series(name, post_periods) for name in chosen]
-    design_pre = np.column_stack(columns_pre + [np.ones(pre_periods.size)])
-    design_post = np.column_stack(columns_post + [np.ones(post_periods.size)])
+    extra_pre = [
+        np.array([float(extras_by_period[float(period)][index]) for period in pre_periods])
+        for index in range(extra_count)
+    ]
+    extra_post = [
+        np.array([float(extras_by_period[float(period)][index]) for period in post_periods])
+        for index in range(extra_count)
+    ]
+    design_pre = np.column_stack(columns_pre + extra_pre + [np.ones(pre_periods.size)])
+    design_post = np.column_stack(columns_post + extra_post + [np.ones(post_periods.size)])
     coefficients = _fit(design_pre, target_pre)
     predicted = design_post @ coefficients
     att = float(np.mean(target_post - predicted))

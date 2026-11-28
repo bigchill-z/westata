@@ -395,3 +395,83 @@ def test_placebo_table_prints_the_stata_header() -> None:
     text = str(model.fit().placebo)
     assert "In-space placebo test results using fake treatment units" in text
     assert "Pre MSPE" in text and "Post MSPE" in text
+
+
+def _regressor_frame():
+    """A small panel with two candidate regressor columns and a known treated effect."""
+
+    rng = np.random.default_rng(200)
+    rows = []
+    for unit in range(5):
+        design = rng.normal(size=(12, 2))
+        weights = np.array([0.6, 0.4])
+        series = design @ weights + rng.normal(scale=0.1, size=12)
+        if unit == 0:
+            series[9:] += 0.8
+        for period in range(12):
+            row = {"id": unit + 1, "t": period + 1, "y": series[period]}
+            for j in range(2):
+                row[f"d{j}"] = design[period, j]
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_extra_regressors_reproduce_stat_as_fit() -> None:
+    """``extra_regressors=`` is Stata's ``indepvars`` -- regressor COLUMNS beside the donor units.
+
+    MEASURED on StataNow 19.5: ``rcm y d0 d1`` fits the treated unit's pre-period on [d1, d0, 1] and reports
+    coefficients .4512/.6971/.0775 with att .3984. With two regressors filling the default budget of two predictors there
+    is no room for a donor, so the model is the regressors plus a constant -- exactly what is asserted here.
+
+    IT IS A SEPARATE ARGUMENT FROM ``predictors`` ON PURPOSE: that one is a placeholder the API accepts and ignores, and
+    the existing suites pass the response itself through it. Reusing it would mean regressing the response on itself.
+    """
+
+    frame = _regressor_frame()
+    empty = np.empty((len(frame), 0))
+    fitted = ws.RegressionControlMethod(
+        frame["y"],
+        empty,
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=9,
+        extra_regressors=frame[["d0", "d1"]].to_numpy(),
+    ).fit()
+
+    assert float(fitted.att) == pytest.approx(0.3984, abs=5e-4)
+    coefficients = np.asarray(fitted.coefficients, dtype=float)
+    assert coefficients[0] == pytest.approx(0.6971, abs=5e-4)   # d0
+    assert coefficients[1] == pytest.approx(0.4512, abs=5e-4)   # d1
+    assert coefficients[2] == pytest.approx(0.0775, abs=5e-4)   # _cons
+
+
+def test_no_extra_regressors_leaves_the_fit_unchanged() -> None:
+    """Passing nothing must not disturb the donor-only path: MEASURED att .5944 on this frame."""
+
+    frame = _regressor_frame()
+    empty = np.empty((len(frame), 0))
+    base = dict(
+        unit=frame["id"], time=frame["t"], treated_unit=1, treatment_period=9
+    )
+    plain = ws.RegressionControlMethod(frame["y"], empty, **base).fit()
+    explicit = ws.RegressionControlMethod(
+        frame["y"], empty, extra_regressors=None, **base
+    ).fit()
+    assert float(plain.att) == pytest.approx(0.5944, abs=5e-4)
+    assert float(explicit.att) == pytest.approx(float(plain.att), abs=1e-12)
+
+
+def test_extra_regressors_must_match_the_response_length() -> None:
+    frame = _regressor_frame()
+    empty = np.empty((len(frame), 0))
+    with pytest.raises(Exception, match="extra_regressors"):
+        ws.RegressionControlMethod(
+            frame["y"],
+            empty,
+            unit=frame["id"],
+            time=frame["t"],
+            treated_unit=1,
+            treatment_period=9,
+            extra_regressors=frame[["d0"]].to_numpy()[:-1],
+        ).fit()

@@ -359,6 +359,8 @@ __all__ = [
     "SzroeterResults",
     "SuestResults",
     "RcmResults",
+    "PlaceboResults",
+    "PlaceboRow",
     "MundlakResults",
     "MoranResults",
     "LinkTestResults",
@@ -612,7 +614,7 @@ from westata.postestimation import MoranResults
 from westata.postestimation import MundlakResults
 from westata.estimators import PanelUnitRootResults
 from westata.postestimation import PwCompareTable
-from westata.postestimation import RcmResults
+from westata.postestimation import PlaceboResults, PlaceboRow, RcmResults
 from westata.postestimation import RegFResults
 from westata.postestimation import SuestResults
 from westata.postestimation import SzroeterResults

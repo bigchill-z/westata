@@ -23,7 +23,13 @@ from westata.postestimation.margins import MarginsResults, MarginsTable, margins
 from westata.postestimation.predict import SUPPORTED_TYPES, predict, supported_types
 from westata.postestimation.vargranger import VarGrangerResults, var_granger
 from westata.postestimation.ereturn import format_ereturn_list, standardized_coefficients
-from westata.postestimation.rcm import RegressionControlMethod, RcmResults, rcm
+from westata.postestimation.rcm import (
+    PlaceboResults,
+    PlaceboRow,
+    RegressionControlMethod,
+    RcmResults,
+    rcm,
+)
 from westata.postestimation.tebalance import (
     BalanceRow,
     BalanceSummary,
@@ -116,6 +122,8 @@ __all__ = [
     "SzroeterResults",
     "SuestResults",
     "RcmResults",
+    "PlaceboResults",
+    "PlaceboRow",
     "MundlakResults",
     "MoranResults",
     "LinkTestResults",

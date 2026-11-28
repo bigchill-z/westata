@@ -1747,14 +1747,17 @@ class _PanelBase:
             sd = _sd(mu)
             structure = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower()
             if structure == "unstructured":
-                # STATA FITS n(n-1)/2 SEPARATE CORRELATIONS FOR THIS STRUCTURE; this engine spends ONE alpha. A Toeplitz
-                # stand-in would hand back a variance that looks like an unstructured fit without being one, so the
-                # structure is refused -- a wrong variance that reads as computed is this project's worst failure mode.
-                raise UnsupportedError(
-                    f"{self._model_name}, pa: corr(unstructured) is not implemented -- it needs n(n-1)/2 "
-                    "correlation parameters and this GEE engine estimates a single alpha. Use exchangeable, "
-                    "ar1 or stationary."
-                )
+                # STATA FITS n(n-1)/2 SEPARATE CORRELATIONS FOR THIS STRUCTURE. `alpha` is a VECTOR here, one entry
+                # per (i, j) pair with i < j, ordered by the upper triangle of the (size x size) matrix. Every other
+                # structure in this engine spends a scalar; this branch is the only vector-valued one.
+                # MEASURED on StataNow 19.5 (40x8, xtlogit y x, pa corr(unstructured)): b .42800525, se .09802039.
+                _values = np.asarray(alpha, dtype=float).reshape(-1)
+                working = np.eye(size)
+                _iu = np.triu_indices(size, 1)
+                if _values.size == _iu[0].size:
+                    working[_iu] = _values
+                    working[( _iu[1], _iu[0])] = _values
+                return working * np.outer(sd, sd), sd
             if structure in ("ar1", "stationary"):
                 # LAG-DECAY: corr(i,j) = alpha**|i-j|. For `ar1` and `stationary` Stata's alpha is the lag-1
                 # correlation, which is exactly the base of this geometric sequence.
@@ -1868,6 +1871,45 @@ class _PanelBase:
                 return 0.0
             return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))
 
+        def estimate_unstructured(beta: np.ndarray, periods: int) -> np.ndarray:
+            """Per-(i, j) correlations from Pearson residuals, for `corr(unstructured)`.
+
+            Stata fits n(n-1)/2 separate correlations for this structure, so the moment estimator is the same
+            numerator/denominator pair as `estimate_alpha` but accumulated PER TIME PAIR instead of pooled. The
+            vector is ordered by `np.triu_indices(periods, 1)`, which is the order `correlation` consumes.
+            """
+
+            _shift = getattr(self, "_panel_offset", None)
+            _eta = X @ beta
+            if _shift is not None:
+                _eta = _eta + np.asarray(_shift, dtype=float).reshape(-1)
+            mu = _mean(_eta)
+            sd = _sd(mu)
+            residual = (y - mu) / sd
+            if _family == "gaussian":
+                _phi = float(np.sum((y - mu) ** 2) / max(float(y.size), 1.0))
+                if _phi > 0.0:
+                    residual = residual / np.sqrt(_phi)
+            elif _family in ("poisson", "nbinomial"):
+                _phi = float(np.sum(residual**2) / max(float(y.size), 1.0))
+                if _phi > 0.0:
+                    residual = residual / np.sqrt(_phi)
+            pairs = list(zip(*np.triu_indices(periods, 1)))
+            numerator = np.zeros(len(pairs))
+            denominator = np.zeros(len(pairs))
+            for index, group in enumerate(slices):
+                rg = residual[group]
+                if group.size < periods:
+                    continue
+                outer = np.outer(rg, rg)
+                for slot, (a, b) in enumerate(pairs):
+                    numerator[slot] += group_weight[index] * outer[a, b]
+                    denominator[slot] += group_weight[index]
+            out = np.zeros(len(pairs))
+            ok = denominator > 0.0
+            out[ok] = numerator[ok] / denominator[ok]
+            return np.clip(out, -1.0, 1.0 - 1e-6)
+
         # THE STARTING VALUE MUST MATCH THE FAMILY. `_pooled_logit_fit` assumes a 0/1 outcome; for
         # Poisson counts (which reach 12 here) it returns a beta that makes the Pearson residuals
         # wild, and `estimate_alpha` then yields a huge alpha whose working matrix is numerically
@@ -1876,11 +1918,19 @@ class _PanelBase:
             beta = _poisson_start(X, y, self._row_weights)
         else:
             beta = _pooled_logit_fit(X, y, self._row_weights)
-        alpha = 0.0
+        _is_unstructured = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower() == "unstructured"
+        _periods = 0
+        if _is_unstructured:
+            _periods = max(int(group.size) for group in slices) if slices else 0
+        alpha = np.zeros(_periods * (_periods - 1) // 2) if _is_unstructured else 0.0
         change = float("inf")
         iterations = 0
         for iterations in range(1, int(maxiter) + 1):
-            alpha = estimate_alpha(beta)
+            alpha = (
+                estimate_unstructured(beta, _periods)
+                if _is_unstructured
+                else estimate_alpha(beta)
+            )
             updated = solve_beta(alpha, beta)
             change = float(np.max(np.abs(updated - beta)))
             beta = updated

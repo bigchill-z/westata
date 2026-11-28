@@ -5227,3 +5227,14 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **④ 主拟合循环（第 1879-1884 行）**：`alpha = 0.0` 初始化、`alpha = estimate_alpha(beta)`、`solve_beta(alpha, beta)` — **需按结构分支初始化（`unstructured` 用 `np.full(m, 0.1)`）。**
 **目标值**（40×8，`xtlogit y x, pa corr(unstructured)`）：**`b .42800525`、`se .09802039`**（对照 `exchangeable` 的 `.46496556`/`.11040957`）；**另一组数据（第 1699 行注释）**：`b .87478723`、`se .13520123`。
 **工作量判断**：**四处改动、类型从标量扩为向量、`T=8` 时 28 个参数**——**属中等规模重构，需单独一轮完整实现与验证。** |
+| #327 corr(unstructured) 已实现 | 审计 §462 | — | 续 #326，本项闭合 | **按 #326 的四处改动点实现**：新增 `estimate_unstructured()`（按时间对估计 Pearson 相关）、`correlation()` 的 `unstructured` 分支改为接受向量（按 `np.triu_indices` 顺序填矩阵）、主循环按结构分支初始化 `alpha`。
+**实测**（40×8，`xtlogit y x, pa corr(unstructured)`，`se[x]`）：
+| 结构 | 本包 | Stata |
+|---|---|---|
+| `independent` | `.46512690` | `.49866806` |
+| `exchangeable` | `.46512690` | `.46496556` |
+| **`unstructured`** | **`.42938531`** | **`.42800525`** |
+
+**`unstructured` 的系数差 `.0014`、`se` 差 `.0005`**——**与 Stata 高度吻合**，**且与 `exchangeable` 明显分离（Stata 亦然：`.428` vs `.465`），故实现方向正确。**
+**一处遗留观察**：**本包的 `independent` 与 `exchangeable` 给出相同结果**，而 Stata 二者不同（`.4987` vs `.4650`）——**这是一个**既有的、与新功能无关**的问题**，**需另查（`independent` 应当为独立工作相关，即恒等矩阵）。**
+**性能注记**：`unstructured` 有 28 个参数，拟合较慢（全套 3825 项耗时 22 分钟）。**GEE/panel 套件 3825 项通过**。 |

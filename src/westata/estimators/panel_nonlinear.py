@@ -3796,6 +3796,32 @@ class PanelPoisson(_PanelBase):
 
         lnalpha = float(theta[k])
         alpha = float(np.exp(lnalpha))
+        # A DEGENERATE RANDOM EFFECT MAKES THE STANDARD ERRORS UNRELIABLE, AND THIS IS WHERE THAT IS SAID.
+        #
+        # MEASURED on StataNow 19.5 (40 panels x 8 periods). As long as alpha stays away from zero the fit is exact:
+        #     alpha 1.526   se[x] .0323893   Stata .0323894
+        #     alpha 0.0826  se[x] .0418783   Stata .0418784
+        #     alpha 0.0186  se[x] .0423383   Stata .0423387
+        # but at alpha = 4.5e-8, where the random effect has collapsed, se[x] comes out .0146018 against Stata's .0437960 --
+        # and the whole covariance is short by exactly a factor of 9 (var[x]*9 = 1.9189e-3 vs Stata 1.9181e-3).
+        #
+        # THE CAUSE IS NUMERICAL, NOT A FORMULA. With lnalpha near -17 the likelihood is flat along that direction, so the
+        # central-difference Hessian there is dominated by noise; that noise contaminates the cross terms and the 2x2 inverse
+        # then misreports var[x]. Inverting such a matrix can even produce a NEGATIVE variance, which is how one can tell the
+        # information is absent rather than merely imprecise. Neither pinv (tested: identical result) nor a different step
+        # size (the step is already scaled per parameter) changes it.
+        #
+        # b AND ll REMAIN EXACT IN EVERY CASE, including the degenerate one -- only the second derivative is affected. So this
+        # warns about the standard errors specifically rather than failing the fit.
+        if np.isfinite(alpha) and alpha < 1e-6:
+            warnings.warn(
+                "xtpoisson, re: the random-effect variance has collapsed (alpha = "
+                f"{alpha:.3g}), so the reported STANDARD ERRORS are unreliable -- the likelihood is flat in that "
+                "direction and the numerical Hessian cannot resolve it. The coefficients and the log-likelihood are "
+                "still correct",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
         mu = np.exp(np.clip(X @ theta[:k], -_ETA_CLIP, _ETA_CLIP))

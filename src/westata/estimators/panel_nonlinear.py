@@ -1784,14 +1784,21 @@ class _PanelBase:
                 _order = max(int(_par.size), 1)
                 _rho = np.zeros(_order + 1)
                 _rho[0] = 1.0
-                # Levinson-Durbin: build autocorrelations from partial autocorrelations.
+                # LEVINSON-DURBIN: from partial autocorrelations to autocorrelations. The recursion is
+                #     phi_k,k = par[k-1]
+                #     phi_k,j = phi_{k-1,j} - phi_k,k * phi_{k-1,k-j}      (j = 1 .. k-1)
+                #     rho_k   = sum_j phi_k,j * rho_{k-j}
+                # The earlier code applied the second line to _coeff without carrying _coeff forward correctly and
+                # then computed rho_k as a dot product with the wrong slice -- for order 1 it returned .00276 instead
+                # of the lag-1 partial autocorrelation itself, so ar1 and stationary built different matrices when
+                # they must agree at order 1.
                 _coeff = np.zeros(_order + 1)
                 for _k in range(1, _order + 1):
-                    _new = np.zeros(_k + 1)
-                    _new[1:_k] = _coeff[1:_k] - _par[_k - 1] * _coeff[_k - 1:0:-1]
-                    _new[_k] = _par[_k - 1]
-                    _coeff = _new
-                    _rho[_k] = float(np.dot(_par[:_k], _coeff[_k:0:-1]))
+                    _prev = _coeff.copy()
+                    _coeff[_k] = float(_par[_k - 1])
+                    for _j in range(1, _k):
+                        _coeff[_j] = _prev[_j] - _coeff[_k] * _prev[_k - _j]
+                    _rho[_k] = float(sum(_coeff[_j] * _rho[_k - _j] for _j in range(1, _k + 1)))
                 lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
                 working = np.ones((size, size))
                 for _lag in range(1, size):

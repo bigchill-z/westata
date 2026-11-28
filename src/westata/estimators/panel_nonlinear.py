@@ -1868,13 +1868,25 @@ class _PanelBase:
                 _phi_moment = float(np.sum(residual**2) / max(float(y.size), 1.0))
                 if _phi_moment > 0.0:
                     residual = residual / np.sqrt(_phi_moment)
+            # THE MOMENT ESTIMATOR MUST MATCH THE STRUCTURE. `exchangeable` pools every off-diagonal pair, which is
+            # the single alpha that structure needs. `ar1`/`stationary` use ONLY the lag-1 pairs, because for those
+            # structures alpha IS the lag-1 correlation and the higher lags are alpha**|i-j|. Reusing the pooled alpha
+            # here made ar1 and stationary return EXACTLY the exchangeable fit, which is what round 95 observed.
+            #
+            # MEASURED on one 40x8 fixture: pooled alpha .129317, lag-1 alpha .052545 -- a ratio of .41, so the two
+            # are not interchangeable and the defect changed the fit rather than nudging it.
+            _lag_one = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower() in ("ar1", "stationary")
             numerator = 0.0
             denominator = 0.0
             for index, group in enumerate(slices):
                 rg = residual[group]
-                outer = np.outer(rg, rg)
-                numerator += group_weight[index] * float(outer.sum() - np.trace(outer))
-                denominator += group_weight[index] * group.size * (group.size - 1)
+                if _lag_one:
+                    numerator += group_weight[index] * float(np.sum(rg[:-1] * rg[1:]))
+                    denominator += group_weight[index] * max(group.size - 1, 0)
+                else:
+                    outer = np.outer(rg, rg)
+                    numerator += group_weight[index] * float(outer.sum() - np.trace(outer))
+                    denominator += group_weight[index] * group.size * (group.size - 1)
             if denominator == 0.0:
                 return 0.0
             return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))

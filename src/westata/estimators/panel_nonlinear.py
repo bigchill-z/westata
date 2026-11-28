@@ -4598,7 +4598,10 @@ class PanelRegressPA(_PanelBase):
             groups,
             param_names=names,
             method="pa",
-            model_data=data.loc[kept_index].reset_index(drop=True),
+            # KEEP THE CALLER'S ROW LABELS. `kept_index` are POSITIONS, so .iloc is the accessor that matches how they
+            # were produced; the old .loc treated them as labels and then reset_index discarded whatever survived.
+            # Preserving them makes model_data.index name the estimation sample, which is what Stata's e(sample) marks.
+            model_data=data.iloc[np.asarray(kept_index, dtype=int)].copy(),
             weights=None if weights is None else np.asarray(weights, dtype=float)[kept_index],
             weight_type=weight_type,
         )

@@ -787,7 +787,9 @@ class PanelIVRegress:
             codes=codes,
             sizes=sizes,
             method=method,
-            model_data=frame.reset_index(drop=True),
+            # KEEP THE CALLER'S LABELS, as in linear.py: the reset was only ever needed for positional indexing, and
+            # discarding the labels broke the mapping from a residual back to its row -- the job Stata's e(sample) does.
+            model_data=frame.copy(),
         )
         # The panel header names the grouping variable ("Group variable: unit"); without
         # this the row printed blank.

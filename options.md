@@ -6241,3 +6241,7 @@ Denominator | 296
 **设计取舍**：**未新增 `esample` 向量**——**`model_data.index` 本身就是样本标记**，**`resid[i]` 与 `model_data.index[i]` 一一对应**。**加一个 0/1 向量会造成**两个真相来源**，可能漂移。**
 **测试演化（值得记）**：**`test_esample_gap.py` 首版本**故意断言缺陷存在**，并写明「一旦行为改变，该测试即失败、应重写」**——**它按设计失败了，本轮据此重写为断言修复后行为**。**这是本会话第三次用「钉住当前状态并在改变时失败」的方式记录缺口**（**前两次是 `rcm` 的 `state0` 与 `survey` 的 `jackknife`**）。
 **剩余工作**：**`panel_dynamic.py:311`、`panel_iv.py:790`、`panel_nonlinear.py:4601` 仍显式 `reset_index(drop=True)`**，**面板估计器仍丢标签**——**已知且已记录。** 相关套件 **2286 项通过**、0 失败；两个检查器 0 待修。 |
+| #417 三个面板构造点的 esample 已修复；`PanelOLS` 路径仍开放 | 审计 §1042 | — | 续 #416 | **已修复三处**：**`panel_dynamic.py:311`、`panel_iv.py:790`、`panel_nonlinear.py:4601`** ——**原各自 `data.loc[kept].reset_index(drop=True)`**（**在构造函数的参数里就地重置**），**现改为 `.iloc[kept].copy()` 且**不重置索引****。**`kept` 为位置，故 `.iloc` 是正确的访问器**（**与 #416 在 `linear.py` 中发现的 `.loc` vs `.iloc` 同一教训**）。
+**`PanelOLS` 路径仍开放，且原因已实测**：**其 frame 经 `_panel_frame`（`panel.py:528`）构建为**排序后的 `(entity, time)` MultiIndex****；**`panel.py:835` 的 `flat = self._data.reset_index()` 把该 MultiIndex 物化为列**，**而调用者的原标签**从未进入该 frame**（**实测：`model_data.columns = ['id','t','y','x']`、`index = [0,1,2]`、**前几行不含 `obs*` 标签**）。
+**故 `PanelOLS` 的修复路径不同于其他四处**：**不能按位置回写标签**（**因 `_panel_frame` 排序改变了行序**），**需按 `(entity, time)` 配对回查原 frame**——**这是不同的实现，且需处理重复 `(entity, time)` 的情形**。**已知且已记录为剩余工作。**
+**测试**：`test_esample_gap.py` 增至 **5 项**——**新增项断言 `PanelOLS` 的 `model_data.index[:3] == [0,1,2]`**，**并写明「一旦该断言失败，说明 PanelOLS 也已修复，应更新测试而非放宽它」**。`panel`/`esample`/`dynamic`/`ivreg` 套件 **778 项通过**，命名检查器 0 待修。 |

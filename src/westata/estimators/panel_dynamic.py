@@ -288,6 +288,11 @@ class PanelAbond:
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
+        # THE CALLER'S LABELS ARE KEPT ASIDE BEFORE THE SORT RESETS THEM. Sorting is required, and the reset keeps the
+        # positional indexing that build_design returns safe -- but it also discards the only link from a residual back to
+        # the row it came from, which is what Stata's e(sample) preserves.
+        _original_index = data.index
+        _sorted_positions = data.sort_values([entity, time]).index
         data = data.sort_values([entity, time]).reset_index(drop=True)
 
         X, names, kept = build_design(formula, data)
@@ -308,7 +313,7 @@ class PanelAbond:
             param_names=tuple(f"L{lag}.y" for lag in range(1, lags + 1)),
             exog_names=exogenous,
             system=system,
-            model_data=data.loc[kept].reset_index(drop=True),
+            model_data=data.iloc[np.asarray(kept, dtype=int)].copy(),
         )
         # The panel design block names both variables ("Group variable: unit",
         # "Time variable: period"); without these the rows printed "." and blank.

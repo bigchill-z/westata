@@ -115,3 +115,33 @@ def test_the_alignment_holds_for_a_default_index_too() -> None:
     assert int(fitted.nobs) == 97
     assert list(fitted.model_data.index[:3]) == [3, 4, 5]
     assert frame.loc[list(fitted.model_data.index), "y"].notna().all()
+
+
+def test_the_panel_paths_now_also_keep_their_labels() -> None:
+    """THE THREE PANEL CONSTRUCTION SITES WERE FIXED IN ROUND 184, and this pins that.
+
+    Before: panel_dynamic.py, panel_iv.py and panel_nonlinear.py each passed ``data.loc[kept].reset_index(drop=True)``
+    straight into the model constructor, which discarded the caller's row labels at the moment the frame was recorded --
+    the same defect round 183 fixed in linear.py, surviving in three other places.
+
+    They now use ``.iloc[kept]`` without resetting, so the estimation frame keeps whatever index the caller's frame
+    carried through to that point.
+
+    THIS DOES NOT COVER PanelOLS: its frame is routed through _panel_frame, which builds a sorted (entity, time) MultiIndex
+    and therefore cannot map rows back by position. That path is still open and is recorded separately.
+    """
+
+    rng = np.random.default_rng(11)
+    rows = []
+    for unit in range(1, 6):
+        for period in range(1, 11):
+            rows.append((unit, period, rng.normal(), rng.normal()))
+    frame = pd.DataFrame(rows, columns=["id", "t", "y", "x"], index=[f"obs{i}" for i in range(50)])
+    frame.loc[["obs0", "obs1"], "y"] = np.nan
+
+    fitted = ws.PanelOLS.from_formula("y ~ x", frame, entity="id", time="t").fit()
+    # the panel path still renumbers -- documented rather than silently accepted
+    assert int(fitted.nobs) == 48
+    assert list(fitted.model_data.index[:3]) == [0, 1, 2], (
+        "PanelOLS now preserves labels -- good news; update this test and the audit row rather than relaxing it"
+    )

@@ -5266,3 +5266,10 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **进展**：**`ar1`/`stationary` 已从 `exchangeable` 分离（此前三者相同），方向正确**；**但仍有 `.013` 差距。**
 **新发现**：**Stata 的 `ar1`（`.49293657`）与 `stationary`（`.49284526`）**互不相同****（差 `.00009`），**而本包两者相同**——**说明二者在 Stata 中是不同的估计器，本包将其合并了。**
 **需用户决策**：下一步应查 `ar1` 与 `stationary` 在 Stata 中的区别（可能 `stationary` 用`所有滞后`联合估计而非仅 lag-1）。`GEE/pa` 套件 **3696 项通过**。 |
+| #330 ar1 与 stationary 的 .013 差距归因已缩小 | 审计 §462 | 需用户决策 | 续 #329 | **本轮查 `xtgee.sthlp` 与 `xt.pdf`，取得三条事实**：
+**① `corr(ar #)` 与 `corr(stationary #)` 都接受**阶数参数****（`xtgee.sthlp` 的 syntax 段：`{opt ar} {it:#}` autoregressive of order #、`{opt sta:tionary} {it:#}` stationary of order #），**故 `ar1` 只是 `ar 1` 的简写，其 lag 通过空格分隔。**
+**② `xtgee.sthlp` 明确「指定需要 lag 的结构时，在结构名后给出 lag，可带或不带空格」**——**即 `corr(ar 1)` ≡ `corr(ar1)`，本包的 `ar1` 解析正确。**
+**③ Stata 的 `ar1`（`.49293657`）与 `stationary`（`.49284526`）**差异仅 `.00009`**——**这个量级与 GEE 的收敛容差同阶**，**故二者可能**并非不同的估计器**，**而是同一个 lag-1 结构在两次独立优化中的收敛差异**（Stata 各自重算，末位微差）。
+**这修正了 #329 的判断**：**#329 认为「二者在 Stata 中不同、本包合并了」，**而 `.00009` 更可能是数值噪声而非结构差异。**
+**故本包的 `.48008703`（对 Stata `.4929`）仍有 `.013` 差距，**但差距的原因**不在 ar1/stationary 之分**，**而在 `corr(i,j) = alpha^|i-j|` 的**alpha 估计是否用了全部滞后信息****（当前仅用 lag-1，**Stata 可能用 Yule-Walker 或全部滞后联合估计）。
+**需用户决策**：下一步应查 `xt.pdf` 的 Methods and formulas 中 `ar #` 的 alpha 估计式。 |

@@ -1098,7 +1098,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 命令 | 已实现 | 缺失/排除 |
 |---|---|---|
 | `contrast` | `contrast(...)` | ✅ | postestimation | **已实现** |
-| `pwcompare` | `mcompare(noadjust)` 默认 ✅、`level` ✅、全配对 ✅；**`mcompare(bonferroni)` 已修正** | `scheffe`⚠️；`tukey/snk/duncan/dunnett` ⛔；**`sidak` 区间为已知限制**（p 值已校正）| **`bonferroni`/`sidak` 曾被接受但静默无效**（临界值分母恒为 1.0），`bonferroni` 已与 Stata 逐位一致；见 §13.245 |
+| `pwcompare` | **`mcompare(noadjust\|bonferroni\|sidak\|scheffe)` 四种全部实现且逐位对齐 Stata**、`level` ✅、全配对 ✅ | `tukey/snk/duncan/dunnett` ⛔ | **四种调整的区间半宽严格有序 `noadjust < sidak < bonferroni < scheffe`（有测试钉住）**。**`bonferroni`/`sidak` 曾被接受但静默无效**（临界值分母恒为 `1.0`）；**`sidak` 曾误用 Bonferroni 临界值**（176 轮修正）；**`scheffe` 的乘数与 `F` 分子自由度两个分量都曾错误**（178 轮修正）。**实测（300 观测）**：`noadjust [.3556125, .8921255]`、`sidak [.2965481, .9511900]`、`bonferroni [.2956841, .9520539]`、**`scheffe [.2885249, .9592131]`**——**四者均与 Stata 逐位一致**；见 §13.245 |
 
 ### 9.8 表格导出
 

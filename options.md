@@ -6193,3 +6193,16 @@ In-space placebo test results using fake treatment units:
 **修正后**：**本包 `[.2885249, .9592131]` 与 Stata **逐位相同**；旧值 `[.1592351, 1.0885029]` **宽了 `38%`**。**
 **`m−1` 的意义**：**Scheffe 用**整个因子的 F 分布**（`m−1` 个分子自由度）比较，****这正是 Scheffe 方法区别于 Bonferroni 式校正的定义性构造**。
 **新增 2 项测试**：**① `scheffe` 区间与 Stata 逐位（`abs=5e-7`）**；**② **四种调整的区间半宽严格有序** `noadjust < sidak < bonferroni < scheffe`**——**这个**跨方法**不等式正是本套件此前缺的**：**#176 的 `sidak` 与 #178 的 `scheffe` 两个缺陷都躲过了既有测试，**因为那些测试只检查「区间与自己的 p 值一致」（**内部一致性**），而那在修前修后都成立**。`pwcompare`/`contrast`/`mtest` 套件 **218 项通过**，命名检查器 0 待修。 |
+| #412 contrast 已逐位对齐，且确认它不是普通 ANOVA 的 F | 审计 §9.7 | — | 续 #411 | **实测（StataNow 19.5，300 观测、`regress y x i.g`、`contrast g`）**：
+```
+Contrasts of marginal linear predictions
+
+Margins: asbalanced
+
+   g |  df 2   F 57.28   P>F 0.0000
+Denominator | 296
+```
+**本包输出**与之**逐项一致**（`Margins: asbalanced`、`F 57.28`、`P>F 0.0000`、`df 2`、`Denominator 296`）。
+**一个重要的数值区分（本轮发现）**：**`statsmodels` 的 `anova_lm` 对同一因子给 `F = 52.73`**，**而非 `57.28`**——**因为 `contrast` 用的是**边际预测**（`asbalanced`）而非模型系数的直接 Wald 检验**，**两者是**不同量****。**若以 ANOVA 值做对照会判为错误，且 `52.73` 与 `57.28` 相差 `8.6%`——**一个宽松的容差会把这个差别藏起来。**
+**§9.7 表格已更新**：**原行仍写着「`scheffe` ⚠️、`sidak` 区间为已知限制」，而这两项已在 #176/#178 修正**——**现行已改为「四种 `mcompare` 全部实现且逐位对齐」，并列出四组实测区间。**
+**新增 1 项测试**：`contrast` 输出含 `Margins: asbalanced`、`296`、`57.28`（**`57.28` 这个两位小数足以与 ANOVA 的 `52.73` 区分**）。`pwcompare`/`contrast`/`mtest` 套件 **219 项通过**，命名检查器 0 待修。 |

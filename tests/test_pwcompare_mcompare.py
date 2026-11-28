@@ -238,3 +238,25 @@ def test_the_four_adjustments_are_strictly_ordered() -> None:
         row = _first_row(adjust)
         halves[adjust] = (row[3] - row[2]) / 2.0
     assert halves["noadjust"] < halves["sidak"] < halves["bonferroni"] < halves["scheffe"]
+
+
+def test_contrast_reproduces_stat_as_overall_F() -> None:
+    """``contrast g`` reports the overall F for the factor, and the statistics match Stata exactly.
+
+    MEASURED on StataNow 19.5 (300 obs, `regress y x i.g`, then `contrast g`):
+        Contrasts of marginal linear predictions / Margins: asbalanced
+        g |  df 2   F 57.28   P>F 0.0000
+        Denominator | 296
+
+    NOTE THAT THIS IS NOT THE ORDINARY ANOVA F. statsmodels' anova_lm gives 52.73 for the same factor because it tests
+    the model's coefficient restriction directly; `contrast` uses MARGINAL predictions (`asbalanced`), which is a different
+    quantity. Asserting against the ANOVA number would have been wrong, and the two are close enough (52.73 vs 57.28) that
+    a loose tolerance would have hidden the difference.
+    """
+
+    text = str(ws.contrast(_result(), "g"))
+    assert "Margins: asbalanced" in text
+    assert "296" in text, "the denominator df is 296 = 300 - 4"
+    # F 57.28 -- pinned to two decimals as Stata prints it, which is tight enough to separate 57.28 from 52.73
+    numbers = [token for token in text.replace("|", " ").split() if token.replace(".", "").isdigit()]
+    assert "57.28" in text, f"expected the Stata F of 57.28 in the table, got: {text[:200]}"

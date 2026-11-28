@@ -6254,3 +6254,14 @@ Denominator | 296
 
 **故 `if e(sample)` 至此覆盖**全部已实现路径****：**`regress`（#416）+ 三个面板构造点（#417）+ `PanelOLS`（本轮）**。**实现方式统一为「`model_data.index` 即样本标记」，未新增 `esample` 向量**——**避免两个真相来源漂移。**
 **测试演化**：**`test_esample_gap.py` 的五项中，两项曾**故意断言缺陷存在**并在修复后按设计失败、**现已重写为断言修复**（**`regress` 路径与 `PanelOLS` 路径各一次**）。`panel`/`esample`/`estat`/`predict` 套件 **2149 项通过、0 失败**，命名检查器 0 待修。 |
+| #419 离散估计器（logit/probit/poisson）的 esample 已修复 | 审计 §1042 | — | 续 #418 | **发现**：**`discrete.py` 与 `linear.py` **完全同构**** ——**上游 `:963` 的 `data.reset_index(drop=True)`（为位置索引所需）+ 下游 `:1145` 的 `data.loc[kept_index].reset_index(drop=True)`**。**故用与 #416 相同的三段式修复**：**① 重置前存 `_original_index`**；**② 用 `.iloc[kept_positions]` 取行**；**③ 写回原标签**。
+**附带修复**：**`_source_data` 上的 `reset_index(drop=True)`（`subset` 路径，`:1150`）亦一并去掉**——**否则 `estat classification, all` 等走该帧的命令仍会丢标签**。
+**实测（100 行、标签 `o0..o99`、删三行响应）**：
+| 模型 | 修复前 `index[:3]` | 修复后 `index[:3]` |
+|---|---|---|
+| `logit` | `[0, 1, 2]` | **`['o3', 'o4', 'o5']`** |
+| `probit` | `[0, 1, 2]` | **`['o3', 'o4', 'o5']`** |
+| `poisson` | `[0, 1, 2]` | **`['o3', 'o4', 'o5']`** |
+
+**故 `if e(sample)` 现覆盖**三类主估计器**：**线性（`regress`）、面板（`PanelOLS` + 三个面板构造点）、**离散（`logit`/`probit`/`poisson`）**。**仍待**：**`limited.py`（`tobit`/`heckman`/`etregress`）、**`nonlinear.py`（`nl`）、`systems.py`（`sureg`/`reg3`）**——**其 `model_data` 来源已定位（`model_data=data` 直接透传），**需确认其上游是否也重置了索引。**
+**测试**：`test_esample_gap.py` 增至 **6 项**（**新增项对三个离散模型逐一断言**）。`logit`/`probit`/`poisson`/`discrete`/`estat`/`esample` 套件 **2175 项通过、0 失败**，两个检查器 0 待修。 |

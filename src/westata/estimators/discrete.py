@@ -960,6 +960,10 @@ class _DiscreteBase:
             # work at all.
             _source_data = data
             data = data.loc[subset]
+        # THE CALLER'S LABELS ARE KEPT ASIDE BEFORE THE RESET. Resetting is required for the positional indexing that
+        # build_design returns, but it renumbers the rows and destroys the link from a residual back to its source row --
+        # which is what Stata's e(sample) preserves. Used when the estimation frame is recorded below.
+        _original_index = data.index
         data = data.reset_index(drop=True)
 
         X, names, kept_index = build_design(formula, data)
@@ -1142,12 +1146,16 @@ class _DiscreteBase:
             model._weight_expression = f"= {freq_weights}"
         elif model._pweight is not None:
             model._weight_expression = f"= {pweight}"
-        model._model_data = data.loc[kept_index].reset_index(drop=True)
+        _kept_positions = np.asarray(kept_index, dtype=int)
+        _estimation_frame = data.iloc[_kept_positions].copy()
+        # PUT THE CALLER'S LABELS BACK so model_data.index names the estimation sample, matching what linear.py does.
+        _estimation_frame.index = _original_index[_kept_positions]
+        model._model_data = _estimation_frame
         # The UNFILTERED frame, for post-estimation that reaches outside the estimation sample
         # (`estat classification, all`). Set only when a `subset` was actually applied; otherwise the
         # two frames are the same object and keeping a second reference would be misleading.
         model._source_data = (
-            _source_data.reset_index(drop=True) if subset is not None else model._model_data
+            _source_data if subset is not None else model._model_data
         )
         #: ``e(depvar)``: ``logit.sthlp:264`` and ``poisson.sthlp:244`` both list
         #: "name of dependent variable".  Also recorded as ``response_name``,

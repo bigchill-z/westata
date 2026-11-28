@@ -150,3 +150,33 @@ def test_the_panel_path_now_also_keeps_its_labels() -> None:
     )
     assert "obs0" not in labels and "obs1" not in labels, "the dropped rows must not appear"
     assert set(labels).issubset(set(frame.index))
+
+
+def test_the_discrete_estimators_now_keep_their_labels() -> None:
+    """LOGIT, PROBIT AND POISSON HAD THE SAME DEFECT, in discrete.py rather than linear.py.
+
+    discrete.py:963 reset the caller's index before building the design, and discrete.py:1145 then recorded
+    data.loc[kept_index].reset_index(drop=True) as the estimation frame -- the identical two-line pattern round 183 fixed in
+    linear.py, which is why the same three-part fix applies: stash the original index, select with .iloc, write the labels
+    back.
+
+    MEASURED BEFORE: a 100-row frame labelled o0..o99 with three missing responses gave model_data.index [0, 1, 2] for all
+    three estimators.
+
+    MEASURED AFTER: nobs 97 and model_data.index ['o3', 'o4', 'o5'] for each of logit, probit and poisson.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    response = (rng.uniform(size=n) < 1.0 / (1.0 + np.exp(-x))).astype(float)
+    frame = pd.DataFrame({"y": response, "x": x}, index=[f"o{i}" for i in range(n)])
+    frame.loc[["o0", "o1", "o2"], "y"] = np.nan
+
+    for name in ("Logit", "Probit", "Poisson"):
+        fitted = getattr(ws, name).from_formula("y ~ x", frame).fit()
+        assert int(fitted.nobs) == 97, name
+        labels = list(fitted.model_data.index)
+        assert labels[:3] == ["o3", "o4", "o5"], f"{name} lost the caller's labels: {labels[:3]}"
+        assert "o0" not in labels and "o1" not in labels, name
+        assert set(labels).issubset(set(frame.index)), name

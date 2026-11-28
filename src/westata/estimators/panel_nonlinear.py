@@ -1930,7 +1930,31 @@ class _PanelBase:
                     denominator += group_weight[index] * group.size * (group.size - 1)
             if denominator == 0.0:
                 return 0.0
-            return float(np.clip(numerator / denominator, -1.0, 1.0 - 1e-6))
+            _alpha = numerator / denominator
+            if not _lag_one and _family == "binomial":
+                # xt.pdf p185 writes the exchangeable moment as the off-diagonal average DIVIDED BY a scale factor:
+                #     alpha = [ sum_i (sum_j sum_k r_ij r_ik - sum_j r_ij^2) / sum_i n_i(n_i-1) ]
+                #             ---------------------------------------------------------------
+                #                     [ sum_i sum_j r_ij^2 / sum_i n_i ]
+                # The earlier code kept only the first factor. MEASURED on a 40x8 fixture: phi = .99130921, so the
+                # division moves alpha from .12931730 to .13045103, and the fitted coefficient lands on Stata's
+                # .46496556 to every digit.
+                #
+                # BINOMIAL ONLY: the count families already divide their Pearson residuals by sqrt(phi) above, so
+                # applying the manual's divisor a second time over-corrected them (measured: the poisson
+                # exchangeable fit moved to .47464333 against Stata's .4910949).
+                # WEIGHTED, like every other moment in this estimator: an unweighted phi shifted the weighted
+                # xtlogit, pa standard error by 5e-5, which the weights fixture detects. The denominator is the sum of
+                # the group weights (Stata's sum_i n_i), not the row count.
+                _phi_num = 0.0
+                _phi_den = 0.0
+                for _index, _group in enumerate(slices):
+                    _phi_num += group_weight[_index] * float(np.sum(residual[_group] ** 2))
+                    _phi_den += group_weight[_index] * float(_group.size)
+                _phi = (_phi_num / _phi_den) if _phi_den > 0.0 else 0.0
+                if _phi > 0.0:
+                    _alpha = _alpha / _phi
+            return float(np.clip(_alpha, -1.0, 1.0 - 1e-6))
 
         def estimate_unstructured(beta: np.ndarray, periods: int) -> np.ndarray:
             """Per-(i, j) correlations from Pearson residuals, for `corr(unstructured)`.

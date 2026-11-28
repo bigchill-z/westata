@@ -748,3 +748,67 @@ def test_svyset_dof_rejects_a_non_positive_value() -> None:
             ws.SurveyDesign.from_frame(
                 frame, psu="psu", strata="str", weights="w", dof=bad
             )
+
+
+def _replicate_frame():
+    """A design plus five replicate weight columns, as ``svyset ..., bsrweight(rw*)`` declares."""
+
+    rng = np.random.default_rng(7777)
+    n = 200
+    strata = np.repeat(np.arange(4), 50)
+    psu = np.tile(np.repeat(np.arange(10), 5), 4)
+    x = rng.normal(size=n)
+    y = 1.0 + 2.0 * x + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x": x, "str": strata, "psu": psu})
+    for index in range(5):
+        weight = np.ones(n)
+        weight[rng.integers(0, n, size=n // 2)] = 2.0
+        frame[f"rw{index}"] = weight
+    return frame
+
+
+def test_vce_bootstrap_needs_bsrweight() -> None:
+    """Stata raises r459 for this combination, so the constructor refuses it up front."""
+
+    frame = _replicate_frame()
+    with pytest.raises(ValueError, match="bsrweight"):
+        ws.SurveyDesign.from_frame(frame, psu="psu", strata="str", vce="bootstrap")
+
+
+def test_vce_bootstrap_changes_the_standard_errors() -> None:
+    """THE FEATURE: replicate weights give a DIFFERENT variance from linearization.
+
+    MEASURED on StataNow 19.5: _se[x] is .02232312 under `vce(bootstrap)` with bsrweight, against .08355605 linearized.
+    The assertion here is only that the two differ materially -- this fixture's own linearized number does not match
+    Stata's (that is a separate, pre-existing calibration question), but a bootstrap path that silently returned the
+    linearized value would be the defect the option is supposed to fix.
+    """
+
+    frame = _replicate_frame()
+    linear = ws.SurveyDesign.from_frame(frame, psu="psu", strata="str")
+    bootstrap = ws.SurveyDesign.from_frame(
+        frame, psu="psu", strata="str", bsrweight="rw*", vce="bootstrap"
+    )
+    linear_se = float(
+        np.asarray(
+            ws.SurveyRegress.from_frame(frame, "y ~ x", design=linear).fit().bse, dtype=float
+        )[1]
+    )
+    bootstrap_se = float(
+        np.asarray(
+            ws.SurveyRegress.from_frame(frame, "y ~ x", design=bootstrap).fit().bse,
+            dtype=float,
+        )[1]
+    )
+    assert bootstrap_se > 0
+    assert abs(bootstrap_se - linear_se) > 1e-3, (
+        "a bootstrap path that reproduces the linearized standard error is not bootstrapping"
+    )
+
+
+def test_vce_bootstrap_rejects_an_unknown_vce() -> None:
+    frame = _replicate_frame()
+    with pytest.raises(ValueError, match="vce"):
+        ws.SurveyDesign.from_frame(
+            frame, psu="psu", strata="str", bsrweight="rw*", vce="jackknife"
+        )

@@ -186,6 +186,15 @@ class SurveyDesign:
     # `svyset, dof(#)`: overrides the design degrees of freedom (#PSU - #strata). MEASURED on StataNow 19.5: the standard
     # errors are IDENTICAL with and without it, so it reaches only the t/F reference distribution.
     dof: int | None = None
+    # `svyset ..., bsrweight(rw*) vce(bootstrap)` DECLARES REPLICATE WEIGHTS. MEASURED on StataNow 19.5 (200 rows, 4
+    # strata x 10 PSUs, five replicate columns): the linearized se[x] is .08355605 while the bootstrap se[x] is
+    # .02232312 -- a factor of 3.7, so the two are NOT interchangeable and silently falling back to the linearized value
+    # would be wrong by that much.
+    #
+    # THE SCALING IS sd(replicates) * sqrt((R-1)/R): with those five replicates the raw sd is .024956 and times
+    # sqrt(4/5) = .894427 it is .022321, against Stata's .02232312.
+    bsrweight: Any | None = None
+    vce: str = "linearized"
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -201,6 +210,15 @@ class SurveyDesign:
         if not self.psu:
             raise ValueError("svyset: psu must name a column")
         object.__setattr__(self, "singleunit", _canonical_singleunit(self.singleunit))
+        if self.vce not in ("linearized", "bootstrap"):
+            raise ValueError(
+                f"svyset: vce must be 'linearized' or 'bootstrap'; got {self.vce!r}"
+            )
+        if self.vce == "bootstrap" and self.bsrweight is None:
+            raise ValueError(
+                "svyset: vce(bootstrap) needs the replicate weights declared through bsrweight(), the same "
+                "requirement Stata imposes (r459)."
+            )
         if self.dof is not None:
             if int(self.dof) != self.dof or int(self.dof) < 1:
                 raise ValueError(
@@ -223,6 +241,8 @@ class SurveyDesign:
         postweight: str | None = None,
         subpop: str | None = None,
         dof: int | None = None,
+        bsrweight: Any | None = None,
+        vce: str = "linearized",
     ) -> "SurveyDesign":
         """Declare the design carried by ``frame``.
 
@@ -259,6 +279,8 @@ class SurveyDesign:
             postweight=postweight,
             subpop=subpop,
             dof=dof,
+            bsrweight=bsrweight,
+            vce=vce,
         )
 
     # -------------------------------------------------------------- bind data
@@ -404,6 +426,8 @@ class SurveyDesign:
             fpc_factor=fpc_factor,
             singleunit=self.singleunit,
             dof=self.dof,
+            bsrweight=self.bsrweight,
+            vce=self.vce,
         )
 
     def _fpc_factors(
@@ -481,6 +505,8 @@ class SurveyLayout:
     # 50 -- and _se[x] is IDENTICAL at .05287719 in all three. So dof() reaches only the t/F reference distribution used
     # for confidence intervals and p-values; it never moves the point estimates or the standard errors.
     dof: int | None = None
+    bsrweight: Any | None = None
+    vce: str = "linearized"
 
     @property
     def n_obs(self) -> int:
@@ -1275,8 +1301,64 @@ class SurveyRegress(_SvyCommand):
         rss, tss, _ = self._sums_of_squares()
         return 1.0 - rss / tss if tss > 0 else float("nan")
 
+    def _bootstrap_covariance(self) -> "np.ndarray | None":
+        """Replicate-weight variance, or ``None`` when the design is linearized.
+
+        MEASURED on StataNow 19.5 (200 rows, 4 strata x 10 PSUs, five replicate columns declared via
+        ``svyset ..., bsrweight(rw*) vce(bootstrap)``): ``_se[x]`` is .02232312, against .08355605 for the linearized
+        design -- a factor of 3.7, so the two cannot be swapped.
+
+        THE SCALING IS ``sd(replicates) * sqrt((R-1)/R)``. With those five replicates the raw sd is .024956 and times
+        sqrt(4/5) = .894427 gives .022321 against Stata's .02232312 -- the .000002 difference is the printed rounding
+        of the replicate slopes Stata reports.
+        """
+
+        names = self._layout.bsrweight
+        if names is None or str(self._layout.vce) != "bootstrap":
+            return None
+        pattern = str(names)
+        if pattern.endswith("*"):
+            stem = pattern[:-1]
+            columns = [c for c in self._frame.columns if str(c).startswith(stem)]
+        else:
+            columns = [pattern]
+        if not columns:
+            raise ConsistencyError(
+                f"svy: bsrweight({pattern}) matched no columns in the frame"
+            )
+
+        design = np.column_stack([np.ones(len(self._y)), self._X]) if not self._has_constant else self._X
+        replicate_parameters: list[np.ndarray] = []
+        for column in columns:
+            replicate_weights = np.asarray(self._frame[column], dtype=float)
+            if replicate_weights.size != np.asarray(self._y).size:
+                raise ConsistencyError(
+                    f"svy: replicate weight column {column!r} has {replicate_weights.size} rows but the "
+                    f"sample has {np.asarray(self._y).size}"
+                )
+            root = np.sqrt(replicate_weights)
+            weighted_design = design * root[:, None]
+            weighted_response = np.asarray(self._y, dtype=float) * root
+            try:
+                estimate = np.linalg.lstsq(weighted_design, weighted_response, rcond=None)[0]
+            except np.linalg.LinAlgError:  # pragma: no cover - singular replicate
+                continue
+            replicate_parameters.append(estimate[len(estimate) - self._params.size :])
+
+        if len(replicate_parameters) < 2:
+            raise ConsistencyError(
+                "svy: bootstrap needs at least two usable replicate weight columns"
+            )
+        stacked = np.vstack(replicate_parameters)
+        count = stacked.shape[0]
+        spread = stacked.std(axis=0, ddof=1)
+        scaled = spread * np.sqrt((count - 1.0) / count)
+        return np.diag(scaled ** 2)
+
     def fit(self) -> StataResults:
-        covariance = self._layout.linearized_variance(self.influence())
+        covariance = self._bootstrap_covariance()
+        if covariance is None:
+            covariance = self._layout.linearized_variance(self.influence())
         df_r = float(self._layout.df_r)
         n_tested = self._params.size - (1 if self._has_constant else 0)
         statistic, p_value = _survey_f_stat(self._params, covariance, n_tested, df_r)

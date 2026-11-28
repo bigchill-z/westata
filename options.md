@@ -6826,4 +6826,8 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **本包实测细节**：**`ra` 的 `fweight` 报 `nobs 405`（=Σw）、`pweight` 报 `200`**——**与 `logit`（#215）同一惯例**；**`psmatch` 的 `fweight` 报 `405`**；**`nnmatch` 的 `pweight` 报 `only fweight is allowed (Stata r...)`**——**错误信息准确引用了 Stata 的拒绝理由。**
 **审计行已同步更正**（**§400 从「全族拒绝」改为三个子命令的分项表 + 本包一致性**）。
 **两轮（#473–#474）的完整结论**：**`teffects` 的权重不是「不支持」，而是**按子命令分级支持**——**`ra` 支持两种、`psmatch`/`nnmatch` 各支持一种、三者均拒绝 `aweight`（与 Stata 相同）。****而本包在三个子命令上都与 Stata 一致。**
-**方法论**：**「Stata 拒绝 X」这类记录必须**按子命令/按取值**分项核实**——**一个「全族拒绝」的断言，实测后是「3 子命令 × 3 权重 = 9 个格子里的 5 个拒绝、4 个接受」。** **本轮无源码改动**——**功能本就正确，两轮的工作是把记录改对。** | 
+**方法论**：**「Stata 拒绝 X」这类记录必须**按子命令/按取值**分项核实**——**一个「全族拒绝」的断言，实测后是「3 子命令 × 3 权重 = 9 个格子里的 5 个拒绝、4 个接受」。** **本轮无源码改动**——**功能本就正确，两轮的工作是把记录改对。** |
+| #475 剩余「Stata 自身拒绝」记录核查：`zip`/`zinb` **准确**，`nointeract` **措辞需修正** | 审计 §274/§831 | — | 本轮 | **① `zip`/`zinb` 的权重拒绝——记录**准确****：**实测（StataNow 19.5，300 行）**：**`zip yz x, inflate(x)` 与 `zinb` 对 `[fw=]`/`[iw=]`/`[pw=]` **全部拒绝**，错误为 `option [ not allowed r(198)`**——**与 §274 记录的「三种权重均 r(198)」**完全一致**。**（**注意错误信息是「`option [` not allowed」，**即 Stata 在解析权重语法时就直接拒绝，而非估计阶段的限制**。）
+**② `nointeract`——记录**措辞不准确****：**§831 写着「`option nointeract only valid with triple-difference`」，**暗示 `didregress` 接受它但不适用于双重差分。** **而实测 `didregress (y x1) (tr), group(id) time(t) nointeract` **报 **`invalid 'nointeract' r(198)`****——**即该命令**根本不识别**这个选项，而非「条件受限」。****故记录应改为「`didregress` 不接受 `nointeract`（r198 invalid）；该选项属于 triple-difference 家族」**。
+**未完成的核实**：**`xthdidregress`（triple-difference）需要 `group()` 选项，本轮未补全，**故未能测到「`nointeract` 在**正确的命令**上是否接受」。** **这是下一轮的待办。**
+**方法论**：**「only valid with X」与「invalid option」是**两种不同的拒绝****——**前者说「语法对但语境错」，后者说「根本不认识」。** **而用户看到前者会尝试换命令，**看到后者才知道要用别的命令。** **记录时必须区分。** **本轮无源码改动。** | 

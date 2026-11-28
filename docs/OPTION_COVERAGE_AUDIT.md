@@ -777,7 +777,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | irf graph `isaving()` | `save` | ⚠️ | |
 | irf graph `set()/irf()/iname()`/graph_options | `figsize/grid/ax/**plot_kwds` 部分覆盖 | ⚠️ | |
 | irf cgraph `specs`/stat/`noci`/`level()`/`lstep()`/`ustep()` | `irf_cgraph(result, specs=, statistic=, level=, show_ci=, lstep=, ustep=)` | ✅ | irf_graph.py:1016 | **241 轮实测全部生效**（200 行双变量 VAR）：`show_ci=False` 使 **`fill_between` 的 `ax.collections` 由 `1` 变 `0`**；`level` `0.90/0.95/0.99` 使置信带高度单调增（**`1.0374 → 1.0569 → 1.0996`**）；`specs` 接受 `(impulse, response, stat-or-list)` 三元组，`stat` 可为列表共用一轴。**`plot#opts` 通过 `**plot_kwds` 透传给 `axis.plot`**（`linewidth`/`marker` 等），**`grid=`/`figsize=`/`title=` 亦已接通**。**曾误判**：用 `ax.get_lines()` 计数时 `show_ci` 前后都是 8，一度以为被忽略——**`fill_between` 产生的是 `PolyCollection`，不在 `get_lines` 里**（见 `error.md #482`）|
-| irf ograph `ci`/`level()`/`lstep()`/`ustep()` | `irf_ograph` 对应参数 | ✅ | cline_options ❌ |
+| irf ograph `ci`/`level()`/`lstep()`/`ustep()` | `irf_ograph` 对应参数 | ✅ | postestimation/irf_graph.py | **343 轮核实：四个选项均已实现且生效**。**`lstep`/`ustep` 实测**：默认 x 范围为 `(0, 12)`；**`lstep=3` → `(3, 12)`**、**`ustep=5` → `(0, 5)`**——**确实裁剪了报告步数**（源码 `_trim`，`irf_graph.py:312-345`）。**`level` 与 `ci` 实测**：`show_ci=False` 使 `ax.collections` 从 `1` 变 `0`（**置信带被移除**）；**`level` 通过 `norm.ppf(0.5 + level/2)` 计算临界值**（`irf_graph.py:413`），**`level=95/80/50` 均正常出图且图例标注 `"{level}% CI"`**（`:752`）。**故原 `cline_options ❌` 为过时记录，本行闭合**；`irf` 套件 **225 项通过**。
 | irf_series | `irf_series(result,…)` | ✅ | 数据访问器，无直接 Stata 子命令 |
 | 统计量 dm/cdm/sirf/csirf/sfevd | 主动拒绝 | ⛔ | irf_graph.py:88-90 |
 | **整体数值对齐** | — | ⚠️ | 残差协方差与 Stata 不同，**IRF 已知未完成**，见 STATA_ALIGNMENT_SUMMARY §第82/93轮 |

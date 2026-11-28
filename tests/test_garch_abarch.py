@@ -164,3 +164,43 @@ def test_narch_likelihood_is_close_to_stata() -> None:
 def test_narch_cannot_be_combined_with_the_absolute_value_terms() -> None:
     with pytest.raises(ValueError):
         ws.GARCH(_series(), p=0, q=0, narch=1, abarch=1)
+
+
+def test_narchk_uses_only_the_requested_lag() -> None:
+    """`narchk(2)` is NOT a sum over both lags -- it uses the second lag alone.
+
+    THIS IS THE FINDING THAT CLOSED IT (round 46). The manual says "lags of the term", which reads like a sum, and a
+    sum over both lags is off by 0.65 against Stata's predicted series. Regressing the series against shifted forms
+    shows the exact form is sigma2_t = omega + a*(e_{t-2} - kappa)^2, with a median absolute difference of zero.
+
+    Stata reports mu .01090922, narch .035696, narch_k -1.3880329, _cons .70541269, ll -522.42824."""
+
+    fitted = ws.GARCH(_series(), p=0, q=0, narchk=2).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "narch", "kappa"]
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    assert values["kappa"] == pytest.approx(-1.3880329, abs=5e-2)
+
+
+def test_narchk_likelihood_is_close_to_stata() -> None:
+    """MEASURED: ours -522.34466 against Stata -522.42824."""
+
+    assert float(ws.GARCH(_series(), p=0, q=0, narchk=2).fit().llf) == pytest.approx(
+        -522.42824, abs=0.15
+    )
+
+
+def test_narchk_one_lag_equals_narch_one_lag() -> None:
+    """With a single lag there is no difference between using "the 1st lag" and "all lags":
+
+    MEASURED: narchk(1) and narch(1) give the same likelihood and the same four coefficients to eight digits, so the
+    two options coincide there and only n >= 2 distinguishes them.
+    """
+
+    one = ws.GARCH(_series(), p=0, q=0, narchk=1).fit()
+    other = ws.GARCH(_series(), p=0, q=0, narch=1).fit()
+    assert float(one.llf) == pytest.approx(float(other.llf), abs=1e-6)
+
+
+def test_narchk_cannot_be_combined_with_narch() -> None:
+    with pytest.raises(ValueError):
+        ws.GARCH(_series(), p=0, q=0, narchk=1, narch=1)

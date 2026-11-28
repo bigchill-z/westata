@@ -5034,6 +5034,20 @@ def _variance_level_drive(kind: str, innovation: float, kappa: float) -> float:
     return innovation**2
 
 
+def _lagged_innovation(residual: "np.ndarray", index: int, order: int) -> float:
+    """The innovation ``order`` periods back, or 0.0 inside the presample.
+
+    `narchk(#)` USES ONLY THE `#`-TH LAG, NOT A SUM OVER LAGS. That is the finding that closed it (round 46): a
+    lag-2-only recursion matches Stata's predicted series to zero median difference, while summing both lags is off by
+    0.65. The manual's wording ("lags of the term") suggested a sum; the predicted series says otherwise.
+    """
+
+    position = index - order
+    if position < 0:
+        return 0.0
+    return float(residual[position])
+
+
 class GARCH:
     """GARCH / EGARCH volatility model (Stata ``arch``).
 
@@ -5112,6 +5126,7 @@ class GARCH:
         abarch: int | None = None,
         atarch: int | None = None,
         narch: int | None = None,
+        narchk: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5193,6 +5208,24 @@ class GARCH:
             self._narch = _narch_order
         else:
             self._narch = None
+        # `narchk(#)` SHARES THE narch MACHINERY -- same kappa, same variance level -- and differs only in using the
+        # #-th lag alone rather than summing. Confirmed in round 46 by matching Stata's predicted series exactly.
+        if narchk is not None:
+            _narchk_order = int(narchk)
+            if _narchk_order < 1:
+                raise ValueError(f"arch: narchk() must be at least 1; got {narchk!r}")
+            if self._narch is not None or self._abarch is not None:
+                raise ValueError(
+                    "arch: narchk() cannot be combined with narch()/abarch()/atarch(); give one."
+                )
+            if int(p) != 0 or int(q) != 0 or int(o) != 0:
+                raise UnsupportedError(
+                    "arch: narchk() cannot be combined with arch()/garch()/tarch() here."
+                )
+            self._narch = _narchk_order
+            self._narchk_order = _narchk_order
+        else:
+            self._narchk_order = None
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5312,8 +5345,15 @@ class GARCH:
             if _is_narch:
                 # VARIANCE-LEVEL, TWO PARAMETERS: sigma2_t = omega + a*(e - kappa)^2. Verified against Stata's predicted
                 # series to 2.3e-8 (round 42).
+                _order = getattr(self, "_narchk_order", None)
                 for t in range(1, count):
-                    sigma2[t] = omega + ab * _variance_level_drive("narch", residual[t - 1], kappa)
+                    if _order is None:
+                        innovation = residual[t - 1]
+                    else:
+                        # narchk uses ONLY the _order-th lag; inside the presample the drive is zero, which leaves
+                        # sigma2_t = omega -- that is what Stata does, and the predicted series shows it.
+                        innovation = _lagged_innovation(residual, t, _order)
+                    sigma2[t] = omega + ab * _variance_level_drive("narch", innovation, kappa)
                     if sigma2[t] <= 0.0:
                         return 1e10
             else:

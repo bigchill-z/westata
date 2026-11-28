@@ -393,6 +393,7 @@ class ARIMA:
         maxiter: int = 500,
         strict: bool = False,
         constraints: Any = None,
+        diffuse: bool = False,
     ) -> StataResults:
         from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
 

@@ -2859,6 +2859,7 @@ class PanelProbit(_PanelBase):
         method: str | None = None,
         constraints: Any = None,
         corr: str = "exchangeable",
+        lrmodel: bool = False,
     ) -> StataResults:
         # `pa` GOES THROUGH THE SHARED GEE ENGINE. MEASURED on StataNow 19.5: `xtprobit y x, pa`
         # gives b .3805973 se .0786420 against `re` .3804898 / .0790906, and stores e(model)=pa
@@ -3034,6 +3035,20 @@ class PanelProbit(_PanelBase):
         rho = float(sigma_u**2 / (sigma_u**2 + 1.0))
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
+        # ``lrmodel`` SWAPS THE WALD TEST FOR A LIKELIHOOD-RATIO TEST against the intercept-only model under the same
+        # random-effects structure. MEASURED on StataNow 19.5 (40 panels x 8 periods): the default gives e(chi2)
+        # 70.327760 with e(ll) -175.748728, `lrmodel` gives 88.607333 with the SAME e(ll), and `xtprobit yb` alone
+        # gives -220.052394 -- and 2*(-175.748728 - (-220.052394)) = 88.607332, matching to six decimals.
+        _chi2type = "Wald"
+        if lrmodel:
+            _ll_null = self._intercept_only_loglik()
+            if _ll_null is not None and np.isfinite(_ll_null):
+                statistic = float(2.0 * (llf - _ll_null))
+                _df = len(positions)
+                p_value = (
+                    float(stats.chi2.sf(statistic, _df)) if _df > 0 else float("nan")
+                )
+                _chi2type = "LR"
 
         return self._assemble(
             theta,
@@ -3045,7 +3060,7 @@ class PanelProbit(_PanelBase):
             ll0=_pooled_probit_loglike(X, y, self._row_weights),
             df_m=len(positions),
             extra={
-                "chi2type": "Wald",
+                "chi2type": _chi2type,
                 "chi2": statistic,
                 "p": p_value,
                 "sigma_u": sigma_u,

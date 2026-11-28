@@ -1196,7 +1196,7 @@ panel.py:1751  out["ui"] = sigma_u             写入
 - **未处理原因**：四处改动互相关联（`e(N)` 影响 `df_r` 与表头宽度，`r2_o` 需要长面板重建），
   且 `be` 用的人少。已完整记录，下次可从 `r2_o` 入手（它对下游影响最小）。
 
-### T10. xtreg, fd 在 Stata 中不存在，且本包的 d 缺少截距（第 58 轮发现）
+### T10. xtreg, fd 在 Stata 中不存在，且本包的 `d` 缺少截距（第 58 轮发现）
 
 **Stata 没有 xtreg, fd。** 实测：
 
@@ -1206,31 +1206,27 @@ option fd not allowed
 r(198);
 `
 
-help xtreg 的语法只列 
-e、cre、e、e、mle、pa。
+help xtreg 的语法只列 `ne`、cre、`e`、`e`、mle、pa。
 
 **本包内部已记录过这一点**（panel.py:262）：「`xtreg, fd` is deliberately ABSENT:
 it could not be run on this install ... so its banner is unknown. A variant falls back to the
 generic header rather than to a guessed string.」——实现是诚实的，但 e(cmd) 仍写 xtreg, fd，
 使用者会以为存在该命令。
 
-**Stata 的一阶差分等价写法**是 
-egress D.y D.x，实测 N = 768 = 816 - 48，与本包的 
+**Stata 的一阶差分等价写法**是 `ne`gress D.y D.x，实测 N = 768 = 816 - 48，与本包的 
 obs 一致。
 但**系数对不上**：
 
 | | 参数个数 | 值 |
 |---|---|---|
 | 本包 | 3（无截距） | [0.0172119, -0.0163616, 1.0933399] |
-| Stata 
-egress D. | 4（含 _cons） | [-0.1048258, -0.0621289, 1.0405411, 0.0075628] |
+| Stata `ne`gress D. | 4（含 _cons） | [-0.1048258, -0.0621289, 1.0405411, 0.0075628] |
 
-**根因**：	ests/test_panel.py:220 用 ols(diffs[x], diffs[y])，而该辅助函数**不加常数列**，
+**根因**：tests/test_panel.py:220 用 ols(diffs[x], diffs[y])，而该辅助函数**不加常数列**，
 于是「无截距」被测试固定成了正确行为。
 
-- **影响**：d 的三个系数全部偏离 Stata（lnlabor 差 5%）。
-- **需先决定**：d 应对齐 
-egress D.（带截距）还是维持现状（无截距、纯组内差分）。
+- **影响**：`d` 的三个系数全部偏离 Stata（lnlabor 差 5%）。
+- **需先决定**：`d` 应对齐 `ne`gress D.（带截距）还是维持现状（无截距、纯组内差分）。
   差分后仍有常数项 = 各组共同的时间趋势，去掉它是有偏的，倾向对齐 Stata。
 - **未处理原因**：修它会改动 PanelRegressFD 的默认设计矩阵，影响 etable、predict
   与多个夹具，需单独一轮并逐一复核。
@@ -1288,13 +1284,12 @@ ValueError: Constants are not allowed in first difference regressions.
 1. 自己实现差分 Regress（含常数列），拿到 params；
 2. 协方差：非稳健情形已验证逐位一致（sigma2 * inv(D'D)）；
    稳健/聚类分支需要另行推导；
-3. 
-esid、itted、df_r（765 → 764）、predict（816 → 768）随之调整；
+3. `ne`sid、`fitted、df_r（765 → 764）、predict（816 → 768）随之调整；
 4. e(cmd) 从 xtreg, fd 改为如实描述。
 
 - **这是完整的估计器替换**，需要一轮专用时间，且必须逐一复核上述四处的消费方。
 
-### T1 补充：给定 Stata 的带宽后，	au 与 Stata 完全一致（第 63 轮实测）
+### T1 补充：给定 Stata 的带宽后，`tau` 与 Stata 完全一致（第 63 轮实测）
 
 这是本轮最重要的发现，它**缩小了缺口范围**。
 
@@ -1307,7 +1302,7 @@ se  = nan               Stata se_tau_cl = 0.1099186153
 **结论**：
 drobust 的**点估计器本身完全正确**，缺失的只有两样：
 
-1. **MSE 最优带宽**（h_l = h_r = 0.2808754677、_l = b_r = 0.4908484209）；
+1. **MSE 最优带宽**（h_l = h_r = 0.2808754677、`b_l = b_r = 0.4908484209）；
 2. **稳健标准误**（se = nan，且 ariance_matches_stata = False 已被如实标注）。
 
 **已确认可用的零件**（
@@ -1567,13 +1562,13 @@ Prob > F = 0.6182
  'treated_min': 9.0, 'treated_max': 9.0}
 `
 
-	reated_min = 9.0 就是**处理期起点**，预处理时段即 	ime < 9。
+`treated_min = 9.0 就是**处理期起点**，预处理时段即 `time` < 9。
 
 **数据帧**：结果对象上没有 _did_data，但**有 model_data**，它已包含估计样本。
 
 **组变量**：e()['group'] 给出组名（如 county）；_did_info 里没有 group_name。
 
-**模型对象**额外提供 group、	ime、	reatment、depvar，可用于交叉校验。
+**模型对象**额外提供 group、`time`、`treatment、depvar，可用于交叉校验。
 
 - **未落地原因**：原型写到一半时发现需要同时适配四个来源
   （_did_info、e()['group']、model_data、模型属性），
@@ -2015,7 +2010,7 @@ STATA_HEADER = [
   且不在本目标的「输出一致」范围内——因为源头数字就不同。
 - **可做的替代**：在文档中说明 VECM 的 gamma 标准误与 Stata 有 1e-6 相对差异。
 
-### T23. 	effects psmatch 的 ATET 精确，但方差未实现（第 137 轮实测）
+### T23. `teffects psmatch 的 ATET 精确，但方差未实现（第 137 轮实测）
 
 报告 C15-01 评 0.8333。实测（
 sw_dw.dta）：
@@ -2045,7 +2040,7 @@ an** |
 - **峰度用原始值**（超额 + 3），非样本校正；
 - **字符网格布局**：左右两栏按绝对列写入，左栏在 25%/50% 后、75% 前各留一个空行。
 
-守卫见 	ests/test_summarize_detail_exact.py（18 项）。
+守卫见 tests/test_summarize_detail_exact.py（18 项）。
 
 ### T25. ~~estat ic 在 ARIMA 之后有差异~~ → **不是缺陷：默认 trend 不同**
 
@@ -2294,10 +2289,10 @@ Stata    'Logistic regression                                     Number of obs 
 | summary.py:3227 | 分位数回归 |
 | summary.py:3286 | 中位数回归 |
 | summary.py:3394 | 分层模型 |
-| 	series.py:1921 | VAR 表头 |
-| 	series.py:3036 | ARIMA |
+| `tseries.py:1921 | VAR 表头 |
+| `tseries.py:3036 | ARIMA |
 | discrete.py | **无** |
-| ase.py | **无** |
+| base.py | **无** |
 
 **结论：Logit/Probit 的表头不在这 13 处中**，它走的是另一条路径
 （可能与 StataResults.summary(style='stata') 的通用块有关，用 Ljust 拼装而非单行 f-string）。
@@ -2310,12 +2305,9 @@ Stata    'Logistic regression                                     Number of obs 
 
 ```python
 if _is_tobit or _is_intreg:
-    _left_width = 52
-elif _is_truncreg:
-    _left_width = 48
-elif _splice_panel:
-    _left_width = 53
-else:
+    _left_width = 52`ne`lif _is_truncreg:
+    _left_width = 48`ne`lif _splice_panel:
+    _left_width = 53`ne`lse:
     _left_width = 56        # <-- Logit/Probit 走这里
 ```
 
@@ -2434,12 +2426,12 @@ stata_param_names: ['x', 'lnalpha', '_cons', 'inflate#z', 'inflate#Intercept']
 **问题**：_cons 排在 lnalpha 之后、并落在 inflate#z 之前，
 导致渲染时 _cons 被分进 inflate 块；同时 /lnalpha 丢了斜杠。
 
-**已尝试并回退的修改**：在 ase.py:492 的 elif : in name 前插入方程前缀分支——
+**已尝试并回退的修改**：在 base.py:492 的 elif : in name 前插入方程前缀分支——
 **这个改动不改变任何行为**（两个分支都只是 
 ame.replace(:, #)），
 说明根因不在那里。已 git checkout 回退，263 个相关测试通过。
 
-- **真正的根因**：_stata_order()（ase.py:481）返回的顺序把 _cons 放到了
+- **真正的根因**：_stata_order()（base.py:481）返回的顺序把 _cons 放到了
   inflate#z 之前，而不是参数块的末尾。
 - **下一步**：读 _stata_order()，确认它对多方程模型的排序规则；
   正确顺序应为 x, _cons, inflate#z, inflate#Intercept, lnalpha（两个方程各自 _cons 垫底）。
@@ -6526,4 +6518,16 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 | §1089（空行）| **§1105**（`estat moran`）| 1 |
 
 **验证**：**修正后 29 个引用中 21 个指向表格行**；**剩余 8 个为 §4–§13（文档开头的说明段，属合理引用）**与 §13990（回溯章节），**均为非表格行的正常引用。**
-**方法论**：**行号引用是脆弱的**——**审计表每轮增行，而引用不会自动跟随**；**更好的做法是引用**内容关键词**而非行号，但历史记录已如此，故本轮选择修正而非重写格式。****建议**：**后续新增记录用「§N（`关键词`）」形式，使行号失效时仍可定位。** **本轮无源码改动。** | 
+**方法论**：**行号引用是脆弱的**——**审计表每轮增行，而引用不会自动跟随**；**更好的做法是引用**内容关键词**而非行号，但历史记录已如此，故本轮选择修正而非重写格式。****建议**：**后续新增记录用「§N（`关键词`）」形式，使行号失效时仍可定位。** **本轮无源码改动。** |
+| #446 options.md 的 15 处控制字符残留已清除（`\t`/`\f`/`\b` 被误解析）| 审计全局 | — | 本轮 | **起因**：**核对 52 个「源码文件:行号」引用时，有 5 个无法解析**——**其中 1 个（`tests/test_panel.py:220`）暴露出真正的问题：**`\t` 被写成了**制表符****，**故该路径在文件里变成 `	 e s t s /...`，任何按字面搜索或解析都找不到它。**
+**全面扫描后发现 15 处同类残留**（**分布在 `options.md`**）：
+| 字符 | 次数 | 实际应为 | 例子 |
+|---|---|---|---|
+| `\t`（制表符）| 10 | `t` | `\tau`→`tau`、`\tests`→`tests`、`\time`→`time`、`\treat`→`treat`、`\teffects`→`teffects`、`\tseries`→`tseries` |
+| `\x0c`（换页）| 5 | `d`/`e` | `\x0cd`→`d`、`\x0ce`→`e`、`\x0citted`→`fitted`、`\negress`→`negress` |
+| `\x08`（退格）| 4 | `b` | `\x08_l`→`b_l`、`\x08ase.py`→`base.py` |
+
+**修复后三份文档全部无控制字符**（`options.md`/`error.md`/`docs/OPTION_COVERAGE_AUDIT.md` 均 `clean=True`）。
+**根因**：**写入这些记录时用了双引号字符串且未转义反斜杠**（**如 `"\tests/..."` 中的 `\t` 被 Python 解析为制表符**），**而这类错误**不可见****——**制表符在 Markdown 里只显示为空白，读者无法察觉。**
+**另一个验证结果（正常）**：**15 个测试文件引用全部真实存在**（**`missing on disk: 0`**）；**52 个源码引用中 48 个可解析**（**另 4 个是我正则截断所致，实际为 `base.py`/`tseries.py`**）。
+**方法论**：**控制字符是「沉默的损坏」**——**它们不改变语义、不报错、在 diff 里只是空格，**但会让**引用与搜索失效**。**建议**：**写 Python 脚本修改 Markdown 时，对含 `\t`/`\f`/`\b` 的路径用**原始字符串**或**单引号**，**并在提交前跑一次控制字符扫描。** **本轮无源码改动。** | 

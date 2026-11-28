@@ -6265,3 +6265,14 @@ Denominator | 296
 
 **故 `if e(sample)` 现覆盖**三类主估计器**：**线性（`regress`）、面板（`PanelOLS` + 三个面板构造点）、**离散（`logit`/`probit`/`poisson`）**。**仍待**：**`limited.py`（`tobit`/`heckman`/`etregress`）、**`nonlinear.py`（`nl`）、`systems.py`（`sureg`/`reg3`）**——**其 `model_data` 来源已定位（`model_data=data` 直接透传），**需确认其上游是否也重置了索引。**
 **测试**：`test_esample_gap.py` 增至 **6 项**（**新增项对三个离散模型逐一断言**）。`logit`/`probit`/`poisson`/`discrete`/`estat`/`esample` 套件 **2175 项通过、0 失败**，两个检查器 0 待修。 |
+| #420 systems.py 的 esample 已修复（sureg/reg3 路径） | 审计 §1042 | — | 续 #419 | **定位**：**`systems.py:418` 的 `_subset()` 末尾 `return data.reset_index(drop=True)`**——**与 `linear.py`/`discrete.py` 同一类「为位置索引归一化后丢弃标签」。**
+**修复**：**去掉 `reset_index`**（**设计矩阵仍按位置构建，拟合结果不变；只有记录下来的估计帧的索引变了**）。
+**实测（60 行、两方程、标签 `o0..o59`、无缺失）**：
+| 时点 | `nobs` | `model_data.shape` | `index[:3]` |
+|---|---|---|---|
+| 修复前 | `120` | `(60, 4)` | `[0, 1, 2]` |
+| **修复后** | `120` | `(60, 4)` | **`['o0','o1','o2']`** |
+
+**一个与 `PanelOLS` 相反的要点**：**`sureg` 的 `nobs = 120`（60 观测 × 2 方程），但 `model_data` 是 `(60, 4)`**——**每观测一行、两方程的变量作列**，**故此处**可按位置回写**；**而 `PanelOLS` 因排序改变了行序**，**必须按 `(entity,time)` 连接。** **同一个「恢复标签」的目标，两种不同的实现。**
+**仍待**：**`limited.py`（`tobit`/`heckman`/`etregress`）与 `nonlinear.py`（`nl`）**——**二者各有 3–5 处 `reset_index`，且含 `frame.loc[mask].reset_index()`、**`data.loc[kept].reset_index(drop=True).iloc[rows].reset_index(...)` 等复合变体**（`nonlinear.py:2517`），**需逐处判断其语义，不能批量替换。**
+**测试**：`test_esample_gap.py` 增至 **7 项**（**新增项同时断言 `nobs=120`、`shape=(60,4)` 与标签**，**把「按观测行而非堆叠」这个形状事实也钉住**）。`sureg`/`reg3`/`systems`/`esample`/`estat` 套件 **1305 项通过、0 失败**，命名检查器 0 待修。 |

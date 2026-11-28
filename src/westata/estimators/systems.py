@@ -411,11 +411,21 @@ def _require_outcomes(formula: str, data: pd.DataFrame, command: str) -> tuple[l
 
 
 def _subset(data: Any, subset: Any) -> pd.DataFrame:
+    """``data`` filtered to ``subset``, WITHOUT discarding the caller's row labels.
+
+    THE RESET HERE USED TO END THE FUNCTION. It normalised the index for the positional indexing that build_design returns,
+    but it also renumbered the rows and destroyed the link from a residual back to its source row -- the same loss
+    linear.py and discrete.py had. MEASURED on a 60-row frame labelled o0..o59, `sureg` recorded model_data.index as
+    [0, 1, 2] with no o* labels anywhere.
+
+    The design matrices are built from POSITIONS either way, so nothing about the fits changes; only the index of the
+    recorded estimation frame does.
+    """
     if not isinstance(data, pd.DataFrame):
         raise TypeError("data must be a pandas DataFrame")
     if subset is not None:
         data = data.loc[subset]
-    return data.reset_index(drop=True)
+    return data
 
 
 # ----------------------------------------------------------------------- sureg

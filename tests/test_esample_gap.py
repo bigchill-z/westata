@@ -180,3 +180,35 @@ def test_the_discrete_estimators_now_keep_their_labels() -> None:
         assert labels[:3] == ["o3", "o4", "o5"], f"{name} lost the caller's labels: {labels[:3]}"
         assert "o0" not in labels and "o1" not in labels, name
         assert set(labels).issubset(set(frame.index)), name
+
+
+def test_sureg_now_keeps_the_callers_labels() -> None:
+    """SYSTEMS ESTIMATORS HAD THE SAME LOSS, via systems.py:_subset.
+
+    That helper ended with data.reset_index(drop=True) -- the same normalise-then-discard that linear.py and discrete.py
+    did. MEASURED on a 60-row frame labelled o0..o59: sureg recorded model_data.index [0, 1, 2] with no o* labels.
+
+    NOTE THE SHAPE: sureg reports nobs 120 for a 60-observation, two-equation system, but its model_data is (60, 4) -- one
+    row per OBSERVATION, with both equations' variables as columns. So a positional restoration is valid here, unlike
+    PanelOLS where sorting had already reordered the rows.
+
+    MEASURED AFTER: model_data.index starts ['o0', 'o1', 'o2'].
+    """
+
+    rng = np.random.default_rng(11)
+    n = 60
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    y1 = 1.0 + 0.5 * x1 + rng.normal(size=n)
+    y2 = 2.0 + 0.3 * x2 + rng.normal(size=n)
+    frame = pd.DataFrame(
+        {"y1": y1, "y2": y2, "x1": x1, "x2": x2}, index=[f"o{i}" for i in range(n)]
+    )
+
+    fitted = ws.Sureg.from_formula(["y1 ~ x1", "y2 ~ x2"], frame).fit()
+
+    assert int(fitted.nobs) == 120, "60 observations x 2 equations"
+    assert fitted.model_data.shape == (60, 4), "one row per observation, not stacked"
+    labels = list(fitted.model_data.index)
+    assert labels[:3] == ["o0", "o1", "o2"], f"sureg lost the caller's labels: {labels[:3]}"
+    assert set(labels) == set(frame.index)

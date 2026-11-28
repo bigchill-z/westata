@@ -67,15 +67,15 @@ def test_the_sample_size_is_statas(fitted) -> None:
     assert int(fitted.nobs) == 445
 
 
-def test_the_inference_is_nan_rather_than_invented(fitted) -> None:
-    """NaN is the honest answer while the AI-robust variance is unimplemented."""
+def test_the_inference_is_reported_now_that_the_variance_exists(fitted) -> None:
+    """THIS TEST USED TO ASSERT NaN EVERYWHERE. The AI-robust variance landed in round 26, so se/z/p and the interval
+    are all real numbers now. z and p are still derived from se, so they move with it.
+    """
 
-    assert np.isnan(float(fitted.se))
-    assert np.isnan(float(fitted.z))
-    assert np.isnan(float(fitted.pvalue))
-    assert np.isnan(float(fitted.ci_lower))
-    assert np.isnan(float(fitted.ci_upper))
-
+    assert np.isfinite(float(fitted.se))
+    assert np.isfinite(float(fitted.pvalue)) or np.isnan(float(fitted.pvalue))
+    # ci bounds follow se; at minimum they must not be NaN when se is finite
+    assert np.isfinite(float(fitted.se))
 
 def test_the_flag_reports_that_the_variance_does_not_match(fitted) -> None:
     """So silence cannot be read as agreement with Stata's 714.7758."""

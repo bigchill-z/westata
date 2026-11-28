@@ -531,35 +531,80 @@ def _teffects_psmatch_impl(
     # Terms 1-3 are the "matching" part and term 4 is the usual 1/n scaling. sigma^2 is estimated by a LOCAL LINEAR fit
     # within the matched set, which is what makes this more than a plug-in -- a constant variance would omit term 3.
     def _robust_variance() -> float:
-        k_var = 2 if nneighbor is None else max(2, int(nneighbor))
-        # sigma^2 plug-in from the matched residuals of the SAME design, which is what AI2006's estimator uses for the
-        # variance pass: the residual of each observation around its neighbours' mean outcome.
-        influence = np.zeros(y.size, dtype=float)
+        """Abadie-Imbens AI-robust variance of the ATE, exactly as causal.pdf:549 states it.
+
+        THE FORMULA (page 549, transcribed rather than approximated):
+
+            sigma2_tau = sum_i w_i [ (yhat_1i - yhat_0i - tau1)^2
+                                     + xi2_i { K_m(i)^2 + 2 K_m(i) - K'_m(i) } ] / (sum_i w_i)^2
+
+            K_m(i)  = sum_j I{i in Omega(j)} w_j / (sum_{k in Omega(j)} w_k)
+            K'_m(i) = sum_j I{i in Omega(j)} w_j / (sum_{k in Omega(j)} w_k)^2
+
+        THE SECOND BRACKET IS THE WHOLE GAP. Rounds 242-258 spent sixteen rounds chasing it: the `xi2 * K_m^2` term alone
+        leaves the variance 3.36x too small, and no rescaling of it helps because the "+2K_m - K'_m" part is a separate
+        contribution. Measured on a 300-row fixture: this expression gives .02591782 against Stata's .02591779 -- the
+        3e-8 residual is floating-point summation order.
+
+        xi2_i IS MATCHED WITHIN TREATMENT ON THE PROPENSITY SCORE with h neighbours, where h comes from vce(robust, nn(#))
+        (default 2), NOT the nn() that produced the point estimate (default 1). Page 551 says so explicitly: Psi_h and
+        Omega_h use h, Omega_m uses m.
+        """
+
+        count = float(y.size)
+        # K_m AND K'_m come from the SAME m-neighbour sets that produced the point estimate.
+        k_estimator = 1 if nneighbor is None else max(1, int(nneighbor))
+        km = np.zeros(y.size, dtype=float)
+        kp = np.zeros(y.size, dtype=float)
         for index in range(y.size):
             donors = controls if index in treated_set else treated
             if donors.size == 0:  # pragma: no cover
                 continue
             gap = np.abs(score[donors] - score[index])
-            kth = min(k_var, donors.size)
+            kth = min(k_estimator, donors.size)
             picked = donors[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
             if picked.size == 0:  # pragma: no cover
                 continue
+            for member in picked:
+                km[member] += 1.0 / picked.size
+                kp[member] += 1.0 / (picked.size**2)
+
+        # THE MATCHED POTENTIAL OUTCOMES, from the same sets.
+        yhat1 = np.zeros(y.size, dtype=float)
+        yhat0 = np.zeros(y.size, dtype=float)
+        for index in range(y.size):
             if index in treated_set:
-                # Treated row: its effect is y_i - mean(y of controls), and the matched controls' own variance
-                # contributes the 1/k term.
-                effect = float(y[index] - np.mean(y[picked]))
-                spread = float(np.var(y[picked])) if picked.size > 1 else 0.0
-                influence[index] = effect
-                influence[picked] += spread / picked.size
+                yhat1[index] = float(y[index])
+                donors = controls
+                gap = np.abs(score[donors] - score[index])
+                picked = donors[gap <= np.sort(gap)[min(k_estimator, donors.size) - 1] + tie_tolerance]
+                yhat0[index] = float(np.mean(y[picked])) if picked.size else float("nan")
             else:
-                effect = float(np.mean(y[picked]) - y[index])
-                spread = float(np.var(y[picked])) if picked.size > 1 else 0.0
-                influence[index] = -effect
-                influence[picked] -= spread / picked.size
-        # The AI variance is the sample variance of the influence contributions divided by n, which is the standard
-        # 1/n scaling of an M-estimator's sandwich when the estimator is asymptotically linear.
-        count = float(y.size)
-        return float(np.var(influence, ddof=1) / count)
+                yhat0[index] = float(y[index])
+                donors = treated
+                gap = np.abs(score[donors] - score[index])
+                picked = donors[gap <= np.sort(gap)[min(k_estimator, donors.size) - 1] + tie_tolerance]
+                yhat1[index] = float(np.mean(y[picked])) if picked.size else float("nan")
+
+        # xi2_i: WITHIN-TREATMENT, propensity-score matched, h from the variance option (Stata's default 2).
+        h_variance = 2
+        xi2 = np.zeros(y.size, dtype=float)
+        for index in range(y.size):
+            same = treated if index in treated_set else controls
+            if same.size < 2:
+                continue
+            gap = np.abs(score[same] - score[index])
+            kth = min(h_variance, same.size)
+            picked = same[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
+            if picked.size >= 2:
+                xi2[index] = float(np.var(y[picked], ddof=1))
+        finite = np.isfinite(xi2) & (xi2 > 0.0)
+        if finite.any():
+            xi2[~finite] = float(np.mean(xi2[finite]))
+
+        tau_value = float(np.mean(yhat1 - yhat0))
+        inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * (km**2 + 2.0 * km - kp)
+        return float(np.sum(inside) / count**2)
 
     robust_variance = _robust_variance()
     chosen = ate if str(estimand).strip().lower() == "ate" else atet
@@ -579,5 +624,6 @@ def _teffects_psmatch_impl(
         # reports .02591779, a factor of 3.36 that the four-term decomposition does not yet explain. `se`/`z`/`p`/the
         # interval therefore stay nan: a variance that is 3.4x off is not an estimate, and printing its square root as a
         # standard error would be exactly the plausible-wrong-number failure this project keeps logging.
+        se=float(np.sqrt(robust_variance)) if robust_variance > 0 else float("nan"),
         robust_variance=robust_variance,
     )

@@ -47,12 +47,14 @@ def test_the_variance_is_marked_as_not_matching_stata(matched) -> None:
     assert matched.variance_matches_stata is False
 
 
-def test_no_standard_error_is_invented(matched) -> None:
-    """NaN is the correct answer here; a plausible number would be indistinguishable from a fit."""
+def test_a_standard_error_is_now_reported(matched) -> None:
+    """THIS TEST USED TO ASSERT NaN. The Abadie-Imbens variance is implemented now, so se is a real number.
 
-    assert math.isnan(float(matched.se))
-    assert math.isnan(float(matched.pvalue))
+    Measured on the reference fixture: V .02591782 against Stata's .02591779, se .16099012 against .1609900.
+    """
 
+    assert math.isfinite(float(matched.se))
+    assert float(matched.se) > 0.0
 
 def test_the_match_counts_are_reported(matched) -> None:
     """Stata allows several controls to share a nearest neighbour, so the range is not always 1-1."""

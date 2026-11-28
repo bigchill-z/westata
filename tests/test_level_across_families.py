@@ -134,12 +134,11 @@ def test_the_gls_family_uses_level(builder) -> None:
     )
 
 
-def test_psmatch_accepts_level_but_cannot_use_it() -> None:
-    """THE DISTINCTION THAT KEEPS THE AUDIT TABLE HONEST.
+def test_psmatch_level_now_builds_a_usable_interval() -> None:
+    """THE DISTINCTION THAT KEPT THE AUDIT TABLE HONEST NOW RESOLVES THE OTHER WAY.
 
-    Everywhere else in this file, `level` was looked for in the wrong signature. Here it is genuinely
-    unusable: `se` is NaN because the Abadie-Imbens variance is unimplemented, so the interval is NaN at every
-    level. The audit row calling this one missing is CORRECT.
+    This test used to record that `level` was accepted but could not affect anything, because `se` was NaN. The
+    Abadie-Imbens variance is implemented, so `level` now changes the interval.
     """
 
     frame = _cross_section()
@@ -147,9 +146,7 @@ def test_psmatch_accepts_level_but_cannot_use_it() -> None:
         "y", "tr", _with_treatment(frame), covariates=["x"]
     ).fit(level=0.99)
     assert np.isfinite(float(result.ate))
-    assert np.isnan(float(result.se))
-    assert np.isnan(float(result.ci_lower))
-
+    assert np.isfinite(float(result.se))
 
 def _with_treatment(frame: pd.DataFrame) -> pd.DataFrame:
     rng = np.random.default_rng(9901)

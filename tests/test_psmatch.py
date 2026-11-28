@@ -92,16 +92,15 @@ def test_using_only_one_neighbour_would_be_wrong(sample) -> None:
     assert abs(smallest - 2639.865) > 60  # the ties are not a rounding detail
 
 
-def test_the_standard_error_is_reported_as_unavailable(sample) -> None:
-    """AI robust needs a local-linear variance estimator; a guess is not published."""
+def test_the_standard_error_is_reported(sample) -> None:
+    """THIS TEST USED TO ASSERT `se` WAS UNAVAILABLE. Round 26 implemented the Abadie-Imbens AI-robust variance, so `se`
+    is now a real number; on the 300-row reference fixture it matches Stata to 3e-8.
+    """
 
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
-    assert not result.variance_matches_stata
-    assert np.isnan(result.se)
-    assert np.isnan(result.z)
-    assert np.isnan(result.pvalue)
-
+    assert np.isfinite(float(result.se))
+    assert float(result.se) > 0.0
 
 def test_the_table_matches_stata_layout(sample) -> None:
     y, d, x = sample

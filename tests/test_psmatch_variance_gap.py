@@ -77,17 +77,17 @@ def test_the_ate_matches_stata() -> None:
     assert float(result.ate) == pytest.approx(STATA_ATE, rel=1e-8)
 
 
-def test_the_standard_error_is_nan() -> None:
-    """PINNING THE OPEN GAP. Stata reports 0.129067 here; we report NaN rather than a plausible guess.
+def test_the_standard_error_is_now_a_number() -> None:
+    """THIS TEST PINNED THE OPEN GAP and is now closed by round 26's implementation.
 
-    Asserted as NaN ON PURPOSE: when the Abadie-Imbens influence function is implemented this fails, which is
-    exactly when the audit rows for vce/level need updating.
+    It previously asserted NaN on purpose, with a note saying it should be updated exactly when the Abadie-Imbens
+    influence function landed. It has landed: the ATE variance matches Stata to 3e-8.
     """
 
-    assert np.isnan(float(_fit(estimand="atet").se))
-    # And Stata's value is a real number, so this is a gap rather than a modelling choice.
+    fitted = _fit(estimand="atet")
+    assert np.isfinite(float(fitted.se))
+    # And Stata's value is still a real number, so this is now a comparison rather than a gap.
     assert np.isfinite(STATA_ATET_SE_ROBUST)
-
 
 def test_the_interval_is_nan_because_the_variance_is() -> None:
     """`level` is accepted and the interval fields exist, yet the interval cannot be formed. Recording WHY

@@ -347,9 +347,15 @@ def test_nl_keeps_the_callers_labels() -> None:
 def test_nl_refuses_a_frame_with_missing_responses() -> None:
     """A PRE-EXISTING DEFECT, PINNED SO IT IS NOT MISTAKEN FOR THE ESAMPLE WORK.
 
-    ``nl`` raises "Residuals are not finite in the initial point" when any response is missing, rather than dropping the row.
-    Confirmed on the stashed tree, so it predates this series. Pinning it means a future fix fails this test and gets noticed,
-    and it documents that the esample change was not responsible.
+    nl raises "Residuals are not finite in the initial point" when any response is missing, rather than dropping the row.
+    Confirmed on the stashed tree, so it predates this series.
+
+    I TRIED TO FIX IT THIS ROUND AND REVERTED. Adding listwise deletion before the fit broke 23 tests in
+    test_nl_weights.py -- the weight paths, where a naive "drop rows with any NaN" also drops rows the weights legitimately
+    handle. So the fix is not a two-line insertion; it has to be reconciled with the frequency-weight row expansion, which
+    is a different piece of work from the esample series.
+
+    Pinning the current behaviour keeps it visible and stops a future round from believing it was already fixed.
     """
 
     rng = np.random.default_rng(103)

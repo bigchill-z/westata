@@ -432,3 +432,37 @@ def test_predict_covers_the_whole_frame_like_stata() -> None:
     assert predicted[0] == pytest.approx(1.029083, abs=1e-6)
     assert predicted[1] == pytest.approx(1.704625, abs=1e-6)
     assert predicted[2] == pytest.approx(1.635812, abs=1e-6)
+
+
+def test_residuals_line_up_with_the_estimation_frame() -> None:
+    """THE WHOLE POINT OF THE SERIES, TESTED END TO END: resid[i] must belong to model_data.index[i].
+
+    MEASURED: a 100-row frame labelled o0..o99 with two missing responses gives nobs 98, len(resid) 98 and len(model_data) 98,
+    and resid[0] equals y['o2'] - fittedvalues[0] exactly. Before the esample series that last check was impossible, because
+    model_data.index was [0, 1, 2] and 'o2' did not appear anywhere in it.
+
+    THIS IS THE ASSERTION THE EARLIER ROUNDS IMPLIED BUT NEVER MADE. Rounds 183-190 each checked that model_data.index carried
+    the caller's labels; this checks that the ARRAY BESIDE IT is indexed the same way. A frame with right labels and
+    misaligned residuals would have passed every one of those tests.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+    frame.loc[["o0", "o1"], "y"] = np.nan
+
+    fitted = ws.Regress.from_formula("y ~ x", frame).fit()
+
+    assert int(fitted.nobs) == len(fitted.resid) == len(fitted.model_data) == 98
+    first = fitted.model_data.index[0]
+    assert first == "o2", "the first retained row is the third of the caller's frame"
+    expected = float(frame.loc[first, "y"]) - float(fitted.fittedvalues[0])
+    assert float(fitted.resid[0]) == pytest.approx(expected, abs=1e-12)
+
+    # and every residual must satisfy the same relation, not just the first
+    for position, label in enumerate(fitted.model_data.index):
+        observed = float(frame.loc[label, "y"])
+        rebuilt = observed - float(fitted.fittedvalues[position])
+        assert float(fitted.resid[position]) == pytest.approx(rebuilt, abs=1e-12), label

@@ -397,7 +397,15 @@
 | `wlsiter(#)` | 无（**明确拒绝**） | ⚠️ **Stata 中为空操作** | quantile.py | **实测 `qreg y x1 x2` 的 `wlsiter(5)` 与 `wlsiter(50)` 给出完全相同的 `b .52043085` / `se .09757298`**——它只用于给内点法搜索提供初值，**无法改变已收敛的答案**。**故有意不实现**：接受一个可证明无作用的选项，正是本项目反复发现的缺陷。理由已写入测试 |
 | `reps`（fit 中） | **已删除** | ✅ | quantile.py `fit` | **死参数已移除**：`grep reps` 只在签名中出现，从未被引用；现在传入会得 `TypeError`（见 §13.172）|
 | `level`/显示/优化 | `maxiter`/`strict` ⚠️ | | | |
-| 权重 | — | ⛔ | | **Stata 自身拒绝**：`teffects` 全族 `[aw=]`/`[fw=]`/`[iw=]`/`[pw=]` 均 r(101)/r(198) |
+| 权重 | **`fweight`/`pweight` 按子命令**（见下）| ✅/⛔ | teffects.py 三个类的 `__init__` | **原记录「Stata 全族拒绝 `aw`/`fw`/`iw`/`pw`」**不准确**，本轮实测更正。**
+**Stata 实测（StataNow 19.5，200 行）**：
+| 子命令 | `[aw=]` | `[fw=]` | `[pw=]` |
+|---|---|---|---|
+| `teffects ra` | **拒绝**（r101）| **接受** | **接受** |
+| `teffects psmatch` | 拒绝 | **接受** | 拒绝（r101）|
+| `teffects nnmatch` | 拒绝 | **接受** | 拒绝（r101）|
+
+**本包**与上表**完全一致**：**`TeffectsRa` 接受 `fweight=`/`pweight=`**（**实测 `fweight` 报 `nobs 405`=Σw、`pweight` 报 `200`**）；**`TeffectsPsmatch` 仅 `fweight=`**（`pweight` 抛 `TypeError`）；**`TeffectsNnmatch` 经 `weights=`/`weight_type=` 且 `pweight` 被明确拒绝**（`only fweight is allowed (Stata r...`）。**故「权重」这一项**已实现**，只有 `aweight` 被拒——**而 Stata 同样拒绝 `aweight`**，属一致性。****错误根源**：**把一个选项的拒绝泛化为「全族四种权重均拒绝」（与 §596「有意排除」同类）。**
 
 ### 5.17 `RobustRegress` → `rreg`
 

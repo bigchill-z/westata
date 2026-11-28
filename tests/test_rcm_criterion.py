@@ -291,3 +291,107 @@ def test_estimate_rejects_an_unknown_value() -> None:
             treatment_period=41,
             estimate="totally_bogus",
         ).fit()
+
+
+def _placebo_frame():
+    """A panel where unit 1 is treated from period 9 with a real effect, and units 2-4 are not."""
+
+    rng = np.random.default_rng(200)
+    rows = []
+    for unit in range(5):
+        design = rng.normal(size=(12, 2))
+        weights = np.array([0.6, 0.4])
+        series = design @ weights + rng.normal(scale=0.1, size=12)
+        if unit == 0:
+            series[9:] += 0.8
+        for period in range(12):
+            row = {"id": unit + 1, "t": period + 1, "y": series[period]}
+            for j in range(2):
+                row[f"d{j}"] = design[period, j]
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_placebo_in_space_appears_and_has_a_real_ratio() -> None:
+    """``rcm ..., placebo(unit(#))``: the in-space robustness table.
+
+    MEASURED on StataNow 19.5, the table reports four columns per row and starts with the real treated unit:
+        In-space placebo test results using fake treatment units:
+         Unit |  Pre MSPE  Post MSPE   Post/Pre MSPE    Pre MSPE of Fake Unit/
+                                                     Pre MSPE of Treated Unit
+
+    THE ASSERTION THAT MATTERS IS THAT THE RATIO IS NOT 1.0 FOR A FAKE UNIT. An earlier implementation filled both MSPE
+    columns from the post-period prediction, which makes every ratio exactly 1.0 -- a table that looks right and says
+    nothing. That bug was caught by reading the fake row, not by the table rendering.
+    """
+
+    frame = _placebo_frame()
+    model = ws.RegressionControlMethod(
+        frame["y"],
+        frame[["d0", "d1"]],
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=9,
+        placebo_unit=[2],
+    )
+    results = model.fit()
+    assert results.placebo is not None
+    rows = results.placebo.in_space
+    assert len(rows) == 2, "the real unit is row 1, exactly as Stata prints it"
+    assert rows[0].label == "1"
+    assert rows[0].relative_pre == pytest.approx(1.0)
+    fake = rows[1]
+    assert fake.label == "2"
+    assert fake.pre_mspe > 0 and fake.post_mspe > 0
+    assert fake.ratio() != pytest.approx(1.0), (
+        "a fake unit whose pre and post MSPE are identical means the wrong series was used for one of them"
+    )
+
+
+def test_placebo_is_absent_unless_requested() -> None:
+    frame = _placebo_frame()
+    model = ws.RegressionControlMethod(
+        frame["y"],
+        frame[["d0", "d1"]],
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=9,
+    )
+    assert model.fit().placebo is None
+
+
+def test_placebo_in_time_runs() -> None:
+    """``placebo(period(#))`` re-runs the fit with a fake treatment DATE on the real unit."""
+
+    frame = _placebo_frame()
+    model = ws.RegressionControlMethod(
+        frame["y"],
+        frame[["d0", "d1"]],
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=9,
+        placebo_period=[6],
+    )
+    results = model.fit()
+    assert results.placebo is not None
+    assert len(results.placebo.in_time) == 1
+    assert results.placebo.in_time[0].label == 6.0
+
+
+def test_placebo_table_prints_the_stata_header() -> None:
+    frame = _placebo_frame()
+    model = ws.RegressionControlMethod(
+        frame["y"],
+        frame[["d0", "d1"]],
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=9,
+        placebo_unit=[2],
+    )
+    text = str(model.fit().placebo)
+    assert "In-space placebo test results using fake treatment units" in text
+    assert "Pre MSPE" in text and "Post MSPE" in text

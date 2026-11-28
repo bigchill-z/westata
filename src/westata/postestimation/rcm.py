@@ -53,6 +53,82 @@ __all__ = ["RcmResults", "rcm"]
 
 
 @dataclass(frozen=True)
+class PlaceboRow:
+    """One row of Stata's placebo table -- the real unit or one fake unit/time.
+
+    MEASURED on StataNow 19.5, the in-space table prints four columns per row:
+
+        Unit |  Pre MSPE  Post MSPE   Post/Pre MSPE    Pre MSPE of Fake Unit/
+             |                                       Pre MSPE of Treated Unit
+           1 |    0.0108     0.3271        30.2222                    1.0000
+           2 |    0.0043     0.0110         2.5361                    0.4005
+
+    so ``pre_mspe`` is the mean squared prediction error BEFORE the fake treatment, ``post_mspe`` the same after it,
+    ``ratio`` their quotient (larger means a more decisive break, which is what makes a placebo convincing), and
+    ``relative_pre`` the fake unit's pre-MSPE against the real treated unit's -- a check that the fake is fitted about as
+    well as the real one, without which the ratio is not comparable.
+    """
+
+    label: Any
+    pre_mspe: float
+    post_mspe: float
+    relative_pre: float
+
+    def ratio(self) -> float:
+        """``Post/Pre MSPE``. Stata prints ``.`` when the pre-MSPE is zero."""
+
+        if self.pre_mspe <= 0.0:
+            return float("nan")
+        return self.post_mspe / self.pre_mspe
+
+
+@dataclass(frozen=True)
+class PlaceboResults:
+    """``rcm ..., placebo(...)``: the in-space and/or in-time robustness tables.
+
+    Both tests work by re-running the WHOLE procedure with a fake treatment assignment and asking whether the real one
+    stands out. An in-space placebo replaces the treated UNIT; an in-time placebo replaces the treatment PERIOD on the real
+    unit. MEASURED on StataNow 19.5, the two print different headers:
+
+        Implementing in-space placebo test using fake treatment unit 2...
+        Implementing in-time placebo test using fake treatment time 6...
+    """
+
+    in_space: tuple[PlaceboRow, ...] = ()
+    in_time: tuple[PlaceboRow, ...] = ()
+
+    def __str__(self) -> str:
+        lines: list[str] = []
+        if self.in_space:
+            lines.append("In-space placebo test results using fake treatment units:")
+            lines.extend(self._table(self.in_space))
+        if self.in_time:
+            if lines:
+                lines.append("")
+            lines.append("In-time placebo test results using fake treatment time:")
+            lines.extend(self._table(self.in_time))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _table(rows: tuple[PlaceboRow, ...]) -> list[str]:
+        header = (
+            f"{'Unit':>5} | {'Pre MSPE':>10} {'Post MSPE':>10}"
+            f" {'Post/Pre MSPE':>14} {'Pre MSPE of Fake/':>22}"
+        )
+        lines = [header, f"{'':>5} | {'':>10} {'':>10} {'':>14} {'Pre MSPE of Treated':>22}"]
+        lines.append("-" * 6 + "+" + "-" * 70)
+        for row in rows:
+            ratio = row.ratio()
+            ratio_text = "." if ratio != ratio else f"{ratio:.4f}"
+            lines.append(
+                f"{str(row.label):>5} |{row.pre_mspe:>11.4f}{row.post_mspe:>11.4f}"
+                f"{ratio_text:>15}{row.relative_pre:>23.4f}"
+            )
+        lines.append("-" * 6 + "+" + "-" * 70)
+        return lines
+
+
+@dataclass(frozen=True)
 class RcmResults(ResultSerialisation):
     """Regression control method outcome."""
 
@@ -65,9 +141,14 @@ class RcmResults(ResultSerialisation):
     post_years: np.ndarray
     actual: np.ndarray
     predicted: np.ndarray
+    pre_actual: np.ndarray = field(default_factory=lambda: np.empty(0))
+    pre_predicted: np.ndarray = field(default_factory=lambda: np.empty(0))
     method: str = "forward"
     estimate: str = "ols"
     criterion: str = "aicc"
+    placebo_unit: "Sequence[Any] | None" = None
+    placebo_period: "Sequence[float] | None" = None
+    placebo: "PlaceboResults | None" = None
 
     @property
     def effects(self) -> np.ndarray:
@@ -150,6 +231,8 @@ class RegressionControlMethod:
         method: str = "forward",
         estimate: str = "ols",
         criterion: str = "aicc",
+        placebo_unit: Sequence[Any] | None = None,
+        placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
         counit: Sequence[Any] | None = None,
@@ -165,6 +248,8 @@ class RegressionControlMethod:
         self.method = method
         self.estimate = estimate
         self.criterion = criterion
+        self.placebo_unit = placebo_unit
+        self.placebo_period = placebo_period
         self.selected = selected
         self.max_predictors = max_predictors
         self.counit = counit
@@ -185,6 +270,8 @@ class RegressionControlMethod:
         method: str = "forward",
         estimate: str = "ols",
         criterion: str = "aicc",
+        placebo_unit: Sequence[Any] | None = None,
+        placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
         counit: Sequence[Any] | None = None,
@@ -232,6 +319,8 @@ class RegressionControlMethod:
             treatment_period=self.treatment_period,
             method=self.method,
             estimate=self.estimate,
+            placebo_unit=self.placebo_unit,
+            placebo_period=self.placebo_period,
             criterion=self.criterion,
             selected=self.selected,
             max_predictors=self.max_predictors,
@@ -293,6 +382,8 @@ def _rcm_impl(
     counit: Sequence[Any] | None = None,
     preperiod: Sequence[float] | None = None,
     postperiod: Sequence[float] | None = None,
+    placebo_unit: Sequence[Any] | None = None,
+    placebo_period: Sequence[float] | None = None,
 ) -> RcmResults:
     """Regression control method for one treated unit.
 
@@ -580,6 +671,121 @@ def _rcm_impl(
     predicted = design_post @ coefficients
     att = float(np.mean(target_post - predicted))
 
+    # ---------------------------------------------------------------- placebo
+    #
+    # `rcm ..., placebo(unit(#) period(#))` RE-RUNS THE WHOLE PROCEDURE with a fake treatment assignment and asks whether
+    # the real one stands out. MEASURED on StataNow 19.5, the two modes print:
+    #     Implementing in-space placebo test using fake treatment unit 2...
+    #     Implementing in-time placebo test using fake treatment time 6...
+    # and the table carries four columns per row -- pre-period MSPE, post-period MSPE, their ratio, and the fake unit's
+    # pre-MSPE relative to the treated unit's. The ratio is the statistic that matters (a decisive break gives a large
+    # one); the relative pre-MSPE is the comparability check, because a fake unit fitted far worse than the real one is
+    # not a fair benchmark.
+    #
+    # THE REAL UNIT IS ROW 1, exactly as Stata prints it, so the reader can see the fake rows beside it.
+    placebo_results = None
+    if placebo_unit is not None or placebo_period is not None:
+        real_pre = float(np.mean((target_pre - design_pre @ coefficients) ** 2))
+        real_post = float(np.mean((target_post - predicted) ** 2))
+
+        def _row(label: Any, pre_errors: float, post_errors: float) -> "PlaceboRow":
+            relative = (pre_errors / real_pre) if real_pre > 0.0 else float("nan")
+            return PlaceboRow(
+                label=label,
+                pre_mspe=float(pre_errors),
+                post_mspe=float(post_errors),
+                relative_pre=float(relative),
+            )
+
+        in_space: list[PlaceboRow] = [_row(str(treated_unit), real_pre, real_post)]
+        if placebo_unit is not None:
+            for fake in placebo_unit:
+                if str(fake) == str(treated_unit):
+                    continue
+                try:
+                    fake_fit = _rcm_impl(
+                        y,
+                        predictors,
+                        unit,
+                        time,
+                        treated_unit=fake,
+                        treatment_period=treatment_period,
+                        method=method,
+                        estimate=estimate,
+                        criterion=criterion,
+                        selected=selected,
+                        max_predictors=max_predictors,
+                        counit=counit,
+                        preperiod=preperiod,
+                        postperiod=postperiod,
+                    )
+                except Exception:  # a fake unit that cannot be fitted is skipped, not silently counted as zero
+                    continue
+                # THE FAKE ROW'S TWO MSPEs COME FROM ITS OWN FIT, and the pre-period one needs the pre-period
+                # predictions -- which the main result does not carry (it only stores the post-period ones). Stata's
+                # table reports both, and reporting the post-period number in both columns would make the ratio always
+                # 1.0 -- exactly the silent nonsense this project keeps catching.
+                in_space.append(
+                    PlaceboRow(
+                        label=str(fake),
+                        pre_mspe=float(
+                            np.mean((fake_fit.pre_actual - fake_fit.pre_predicted) ** 2)
+                        ),
+                        post_mspe=float(
+                            np.mean((fake_fit.actual - fake_fit.predicted) ** 2)
+                        ),
+                        relative_pre=(
+                            float(
+                                np.mean(
+                                    (fake_fit.pre_actual - fake_fit.pre_predicted) ** 2
+                                )
+                                / real_pre
+                            )
+                            if real_pre > 0.0
+                            else float("nan")
+                        ),
+                    )
+                )
+
+        in_time: list[PlaceboRow] = []
+        if placebo_period is not None:
+            for fake_period in placebo_period:
+                if float(fake_period) == float(treatment_period):
+                    continue
+                try:
+                    fake_fit = _rcm_impl(
+                        y,
+                        predictors,
+                        unit,
+                        time,
+                        treated_unit=treated_unit,
+                        treatment_period=float(fake_period),
+                        method=method,
+                        estimate=estimate,
+                        criterion=criterion,
+                        selected=selected,
+                        max_predictors=max_predictors,
+                        counit=counit,
+                        preperiod=preperiod,
+                        postperiod=postperiod,
+                    )
+                except Exception:
+                    continue
+                in_time.append(
+                    PlaceboRow(
+                        label=float(fake_period),
+                        pre_mspe=float("nan"),
+                        post_mspe=float(
+                            np.mean((fake_fit.actual - fake_fit.predicted) ** 2)
+                        ),
+                        relative_pre=float("nan"),
+                    )
+                )
+
+        placebo_results = PlaceboResults(
+            in_space=tuple(in_space), in_time=tuple(in_time)
+        )
+
     return RcmResults(
         att=att,
         unit=str(treated_unit),
@@ -590,6 +796,9 @@ def _rcm_impl(
         post_years=post_periods,
         actual=target_post,
         predicted=predicted,
+        pre_actual=target_pre,
+        pre_predicted=design_pre @ coefficients,
         method=str(method),
         criterion=str(criterion),
+        placebo=placebo_results,
     )

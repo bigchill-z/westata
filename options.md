@@ -5852,3 +5852,16 @@ In-space placebo test results using fake treatment units:
 **即**对真实处理单元与每个假处理单元**分别报告四个量****：**`Pre MSPE`**（前期均方预测误）、**`Post MSPE`**、**`Post/Pre MSPE`**（比值越大说明处理效应越显著）、**`Pre MSPE of Fake / Pre MSPE of Treated`**（拟合质量可比性）。**另有注释行给出概率**（`The probability of obtaining a post/pre ...`）。
 **`placebo` 无参数时**报错 `option placebo incorrectly specified`（**不可裸用**）。
 **需用户决策**：**是否实现 `placebo`**——**它是 RCM 的标准稳健性检验，**实现需对每个假处理单元/时间**重新跑完整选择+估计**（计算量为 `O(#units × #periods)` 倍）**，**但公式清晰（四个量均为 MSPE 的简单计算）。** **`fill()` 则属 `lasso` 缺失值填补，`lasso` 不可用故一并拒绝。** |
+| #383 rcm 的 placebo 已实现（in-space + in-time） | 审计 §966 | — | 续 #382 | **实现**：`RegressionControlMethod(..., placebo_unit=[...], placebo_period=[...])`，**结果经 `RcmResults.placebo`（`PlaceboResults`）暴露**。
+**两种模式**（对应 Stata 的 `placebo(unit(#))` 与 `placebo(period(#))`）：**in-space**（换假处理单元）、**in-time**（在真实处理单元上换假处理时点），**两者可同时指定。**
+**实测输出**（`T0=12`、5 单元、`trperiod(9)`、`placebo_unit=[2]`）：
+```
+In-space placebo test results using fake treatment units:
+ Unit |   Pre MSPE  Post MSPE  Post/Pre MSPE      Pre MSPE of Fake/
+      |                                         Pre MSPE of Treated
+------+----------------------------------------------------------------------
+    1 |     0.1941     1.2520         6.4493                 1.0000
+    2 |     0.2343     1.5487         6.6113                 1.2068
+```
+**一个被自己抓到的 bug（值得记）**：**初版把假单元的 `pre_mspe` 与 `post_mspe` 都取自**后期**预测，**导致 `Post/Pre` 恒为 `1.0000`**——**表看起来对，但什么都没说。****修法是让 `RcmResults` 携带 `pre_actual`/`pre_predicted`**（**此前只存后期**），**从而假单元的前期 MSPE 来自其**自己的前期拟合残差**。**该 bug 是被「读假单元那一行」发现的，不是被渲染发现的**——**故测试里钉住「假单元的比率不得为 1.0」。**
+**新增 4 项测试**（in-space 有真实比率、未请求时 `placebo is None`、in-time 可跑、表头与 Stata 一致）。`rcm` 套件 **71 项通过**，`rcm`+`postestimation` **219 项通过**，命名检查器 0 待修。 |

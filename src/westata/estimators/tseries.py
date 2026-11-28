@@ -5001,6 +5001,21 @@ def _vecrank_level_column(level: float) -> int:
         ) from None
 
 
+def _drive(kind: str, innovation: float) -> float:
+    """The |e| driver for the absolute-value ARCH variants.
+
+    Both variants were settled the same way: pull Stata's `predict ..., variance` series and diff it element by element
+    (rounds 38-41). Both reproduce t = 1..399 to 1e-8, so the recursion is not in doubt.
+
+        abarch:  omega + a*|e|
+        atarch:  omega + a*|e|*(e > 0)      <- only positive innovations drive the term
+    """
+
+    if kind == "atarch":
+        return abs(innovation) if innovation > 0.0 else 0.0
+    return abs(innovation)
+
+
 class GARCH:
     """GARCH / EGARCH volatility model (Stata ``arch``).
 
@@ -5077,6 +5092,7 @@ class GARCH:
         noconstant: bool = False,
         tarch: int | None = None,
         abarch: int | None = None,
+        atarch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5130,7 +5146,13 @@ class GARCH:
                     "those combinations (r430 for abarch+sdgarch), and this branch implements the abarch-only model that "
                     "was verified against Stata. Omitting the others is required, not a limitation to work around."
                 )
-        self._abarch = None if abarch is None else int(abarch)
+        if abarch is not None and atarch is not None:
+            raise ValueError(
+                "arch: abarch() and atarch() are different terms; give one, not both"
+            )
+        _absolute = abarch if abarch is not None else atarch
+        self._abarch = None if _absolute is None else int(_absolute)
+        self._abarch_kind = "abarch" if abarch is not None else "atarch"
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5243,7 +5265,7 @@ class GARCH:
             if sigma2[0] <= 0.0:
                 return 1e10
             for t in range(1, count):
-                level = omega + ab * abs(residual[t - 1])
+                level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
                 if level <= 0.0:
                     return 1e10
                 sigma2[t] = level * level
@@ -5280,7 +5302,7 @@ class GARCH:
         sigma2 = np.empty(count, dtype=float)
         sigma2[0] = float(np.mean(residual**2))
         for t in range(1, count):
-            level = omega + ab * abs(residual[t - 1])
+            level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
             sigma2[t] = level * level
         llf = -float(best.fun)
 
@@ -5314,7 +5336,7 @@ class GARCH:
             covariance = np.linalg.pinv(hessian)
         standard_errors = np.sqrt(np.abs(np.diag(covariance)))
 
-        names = ["mu", "omega", "abarch"]
+        names = ["mu", "omega", self._abarch_kind]
         fitted_sigma = np.sqrt(np.maximum(sigma2, 1e-12))
         e: dict[str, Any] = {
             "N": count,
@@ -5330,7 +5352,8 @@ class GARCH:
             "vce": "opg",
             "vcetype": "OPG",
             "archi": float(sigma2[0]),
-            "abarch": (ab,),
+            "abarch": (ab,) if self._abarch_kind == "abarch" else (),
+            "atarch": (ab,) if self._abarch_kind == "atarch" else (),
             "alpha": (),
             "beta": (),
             "gamma": (),

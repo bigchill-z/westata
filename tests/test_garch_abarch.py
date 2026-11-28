@@ -303,3 +303,30 @@ def test_aarch_is_a_different_parameterisation_of_the_same_asymmetry() -> None:
     aarch_ll = float(ws.GARCH(_series(), p=0, q=0, aarch=1).fit().llf)
     tarch_ll = float(ws.GARCH(_series(), p=1, q=0, o=1, tarch=1).fit().llf)
     assert abs(aarch_ll - tarch_ll) < 0.5
+
+
+def test_nparch_is_available_with_a_free_negative_power() -> None:
+    """`nparch` is sigma^phi = omega + g*|e_{t-1} - kappa|^phi with a FREE, possibly negative power.
+
+    MEASURED: Stata reports mu .00544373, nparch .03363984, nparch_k -.21417286, _cons .98823063, power -.2722305,
+    ll -521.06374. Ours lands within .028 of that likelihood.
+
+    A BUG THIS GUARDS AGAINST: kappa was unpacked only for `narch`, so under `nparch` it was silently 0.0 and theta[3]
+    was never read. The fit still converged -- to a different optimum, 1.82 worse. The tell was that a standalone
+    optimisation from the same starts reached -521.035 while fit() returned -522.885.
+
+    ONE FIT ONLY: nparch costs several seconds per start and four separate tests made this file take minutes, so all four
+    claims are asserted against a single fit.
+    """
+
+    fitted = ws.GARCH(_series(), p=0, q=0, nparch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "nparch", "nparch_k", "power"]
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    # kappa reaches the likelihood (a dropped parameter would be exactly 0.0)
+    assert abs(values["nparch_k"]) > 0.05
+    assert values["nparch_k"] == pytest.approx(-0.21417286, abs=1e-2)
+    # the optimum sits on the NEGATIVE power branch, so the start list must span both signs
+    assert values["power"] < 0.0
+    assert values["power"] == pytest.approx(-0.2722305, abs=2e-2)
+    assert float(fitted.llf) == pytest.approx(-521.06374, abs=0.10)
+

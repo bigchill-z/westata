@@ -5427,7 +5427,7 @@ class GARCH:
             mu = float(theta[0])
             omega = float(theta[1])
             ab = float(theta[2])
-            kappa = float(theta[3]) if _is_narch else 0.0
+            kappa = float(theta[3]) if (_is_narch or _is_nparch) else 0.0
             phi = float(theta[3]) if _is_parch else 0.0
             pg = float(theta[3]) if _is_pgarch else 0.0
             phi_pg = float(theta[4]) if _is_pgarch else 0.0
@@ -5571,7 +5571,7 @@ class GARCH:
         theta = np.asarray(best.x, dtype=float)
         n_par = 5 if (_is_pgarch or _is_nparch) else (4 if (_is_narch or _is_parch or _is_aarch) else 3)
         mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
-        kappa = float(theta[3]) if _is_narch else 0.0
+        kappa = float(theta[3]) if (_is_narch or _is_nparch) else 0.0
         phi = float(theta[3]) if _is_parch else 0.0
         pg = float(theta[3]) if _is_pgarch else 0.0
         phi_pg = float(theta[4]) if _is_pgarch else 0.0

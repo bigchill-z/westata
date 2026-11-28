@@ -395,3 +395,40 @@ def test_estat_summarize_reads_the_sample_from_the_result() -> None:
         "estat summarize must derive the sample from the result; a divergence means it fell back to a caller-supplied frame"
     )
     assert "98" in implicit, "the observation count must reflect the estimation sample, not the frame"
+
+
+def test_predict_covers_the_whole_frame_like_stata() -> None:
+    """PREDICT IS NOT SCOPED TO e(sample), AND THAT IS CORRECT -- Stata does the same thing.
+
+    MEASURED on StataNow 19.5 (100 rows, two missing responses, regress y x then predict yhat):
+        . list y yhat in 1/3
+             y       yhat
+        1.   .   1.029083
+        2.   .   1.704625
+        3.  1.9202402   1.635812
+    so yhat is FILLED even where the response is missing -- predict evaluates the fitted equation on every row with usable
+    regressors, and e(sample) separately records which rows entered the estimate.
+
+    THIS PACKAGE MATCHES: predict on the full frame returns 100 values whose first three are 1.029083 / 1.704625 / 1.635812,
+    identical to Stata's.
+
+    THE TEST EXISTS TO STOP A PLAUSIBLE WRONG "FIX". After the esample series it would be tempting to have predict return only
+    the estimation sample, or to write NaN where the response is missing -- both would look tidier and both would disagree with
+    Stata. Asserting the full-frame length and the first three values pins the behaviour that was measured.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+    frame.loc[["o0", "o1"], "y"] = np.nan
+
+    fitted = ws.Regress.from_formula("y ~ x", frame).fit()
+    predicted = np.asarray(fitted.predict(frame), dtype=float)
+
+    assert int(fitted.nobs) == 98, "the ESTIMATE drops the two rows"
+    assert len(predicted) == 100, "but PREDICT fills every row, as Stata does"
+    assert predicted[0] == pytest.approx(1.029083, abs=1e-6)
+    assert predicted[1] == pytest.approx(1.704625, abs=1e-6)
+    assert predicted[2] == pytest.approx(1.635812, abs=1e-6)

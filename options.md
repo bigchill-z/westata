@@ -6686,4 +6686,15 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **关键验证（本轮最有价值的一步）**：**反解空模型 `ll = −522.132210 − 53.118826/2 = −548.691623`**，**而**直接拟合 `xttobit yc`** 得 `−548.6916229`**——**吻合到八位**。**这是区分「算出了一个数」与「算对了」的唯一方法**——**尤其在本例中基线本身与 Stata 差 12.13 的情况下**。
 **独立的既有差异（已单列，非本轮引入）**：**Stata `e(ll) = −510.000866`，本包 `−522.132210`，差 `12.13`**。**故测试断言的是**LR 关系**与 `chi2type`，而非 Stata 的绝对值**——**若断言绝对值，会把一个既有的似然缺陷**误记为本轮 `lrmodel` 的失败**。**
 **`PanelPoisson`（§528）仍待**：**其 `chi2` 基线在 `alpha→0` 时有缺陷（#453–#458 已加告警），**故 `lrmodel` 应等该缺陷处理后再加。**
-**新增测试 `tests/test_xttobit_lrmodel.py` 4 项**（**默认 Wald、`lrmodel` LR 且与 Wald 不同、**反解 `ll_null` 与直接拟合一致、`e(ll)` 不变**）。`tobit`/`lrmodel`/`panel` 套件 **812 项通过**，命名检查器 0 待修。 | 
+**新增测试 `tests/test_xttobit_lrmodel.py` 4 项**（**默认 Wald、`lrmodel` LR 且与 Wald 不同、**反解 `ll_null` 与直接拟合一致、`e(ll)` 不变**）。`tobit`/`lrmodel`/`panel` 套件 **812 项通过**，命名检查器 0 待修。 |
+| #462 `PanelPoisson` 的 `lrmodel` **未实现**（`fit` 委托 `_fit_random`，三层结构），已回退 | 审计 §528 | **需用户决策** | 续 #461 | **本轮尝试结果**：**`lrmodel` 在 `PanelPoisson` 上**静默无效**（仍返回 Wald `274.88450`），已**回退**。**
+**已确认的正确部分（保留供后续）**：
+**① 健康基线的 `chi2` 是精确的**：**`alpha = 1.5261` 时本包 `274.88450`、Stata `274.8830`**（**差 `6e-4`**）；**`e(ll)` **逐位一致**（`-568.057109`）**——**故 `lrmodel` 在健康情形下**可以**正确工作。**
+**② `_intercept_only_loglik()` 在 `PanelPoisson` 上**可用**：**实测返回 `-710.274918982907`**（**四个所需属性均存在**）。**
+**③ 公式已实测确认**：**`2 × (−508.636769 + 529.129128) = 40.984718`**，与 Stata `lrmodel` 的 `40.984718` **逐位相同**。**
+**本轮失败的结构原因**：**`PanelPoisson.fit`（`3505`）只是一个**126 行的调度方法**，**真正的 RE 计算在 `_fit_random`（约 `3700+`）中**——**而 `lrmodel` 参数属于 `fit`，**需经实例属性传给 `_fit_random`。** **我三次尝试插入 `self._lrmodel_request = bool(lrmodel)`，**三次都插到了**错误的方法**（**`_fit_conditional` 的 docstring 之后两次、`PanelTobit.fit` 一次**），**因为 `'''        constraints: Any = None,
+        corr: str = "exchangeable",
+    ) -> StataResults:'''` 这个签名锚点在文件中**不唯一****（**`PanelPoisson.fit` 与 `PanelTobit.fit` 的参数列表相同**）。**
+**正确做法（下一轮）**：**用 `inspect.getsource(ws.PanelPoisson.fit)` 确认插入点**，或**直接在 `fit` 的 `return self._fit_random(...)` 调用处**把标志作为**参数**传入**（**而非实例属性**）——**后者更干净，因为 `_fit_random` 已有 4 个参数。**
+**教训（可复用）**：**在多类共用的文件里，按签名文本替换会命中错误的类**——**必须用 `inspect.getsource` 或行号定位，而非文本匹配。**
+**已回退**：`git checkout` 恢复，**`poisson`/`lrmodel` 套件 314 项通过**。**`lrmodel` 的其余三个类（`PanelLogit`/`PanelProbit`/`PanelTobit`）不受影响。** | 

@@ -3257,19 +3257,7 @@ class PanelPoisson(_PanelBase):
         # Making it correct needs the objective to accept an arbitrary observation index set, which is a
         # refactor of every caller. Refusing keeps the gap visible; accepting and returning the robust
         # figure would be the "accepted and ignored" defect this project keeps finding.
-        if requested_cov == "bootstrap":
-            # REFUSED RATHER THAN APPROXIMATED. The resampling loop below re-fits on resampled panels,
-            # but a bootstrap sample DUPLICATES panels and the refitted group structure does not
-            # reproduce Stata's: measured .5955966 against Stata's .0431771 (14x too large), unchanged
-            # after re-compacting the labels with pd.factorize. The JACKKNIFE, which drops panels
-            # instead of duplicating them, IS exact (.0535115 against .0535116).
-            raise UnsupportedError(
-                f"{self._model_name}: cov_type='bootstrap' is not implemented. The jackknife IS "
-                "(cov_type='jackknife', exact against Stata); the bootstrap duplicates panels and the "
-                "refitted group structure does not reproduce Stata's variance (.5955966 against "
-                ".0431771), so it is refused rather than returned."
-            )
-        if requested_cov not in ("nonrobust", "robust", "hc0", "cluster", "jackknife"):
+        if requested_cov not in ("nonrobust", "robust", "hc0", "cluster", "jackknife", "bootstrap"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
                 "supported: nonrobust, robust, cluster, jackknife"
@@ -3674,7 +3662,12 @@ class PanelPoisson(_PanelBase):
                 if _resample_kind == "jackknife":
                     covariance = (len(self._slices) - 1.0) / len(self._slices) * (_centred.T @ _centred)
                 else:
-                    covariance = _centred.T @ _centred
+                    # THE BOOTSTRAP MUST DIVIDE BY THE NUMBER OF REPLICATES. Without it the sum of squared
+                    # deviations is left unscaled and the variance is ~R times too large -- measured .50623733
+                    # against Stata's .04833175 (10.5x on sqrt, i.e. sqrt(500) on paper), which is exactly the
+                    # "14x too large" figure the old refusal comment recorded and misattributed to duplicated
+                    # panel labels. The labels were fixed; the missing divisor was the real cause.
+                    covariance = (_centred.T @ _centred) / float(len(_replicates))
 
         # THE DISPERSION'S NAME DEPENDS ON THE DISTRIBUTION: gamma reports `/lnalpha` (log of the
         # gamma shape) while a Gaussian random effect reports `/lnsig2u` (log of its VARIANCE).

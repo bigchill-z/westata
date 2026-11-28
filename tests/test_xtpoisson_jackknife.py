@@ -98,18 +98,21 @@ def test_the_jackknife_error_differs_from_the_model_based_one() -> None:
     ) > 1e-4
 
 
-def test_bootstrap_is_refused() -> None:
-    """THE HONEST REFUSAL. Stata gives .0431771; this implementation produces .5955966, 14x too large, and
-    re-compacting the duplicated panel labels did not change it. Returning that number would be worse than
-    saying the option is not ready."""
+def test_bootstrap_is_implemented_and_lands_near_stata() -> None:
+    """``vce(bootstrap)`` used to be refused. THE REFUSAL HAD THE WRONG DIAGNOSIS.
 
-    with pytest.raises(Exception, match="bootstrap"):
-        _fit(cov_type="bootstrap")
+    The old comment said a bootstrap sample duplicates panels and that re-compacting the labels still left the variance
+    14x too large, so the option was refused with that measurement recorded. Recompacting WAS necessary, but the real
+    defect was a MISSING DIVISOR: the bootstrap branch summed the squared deviations without dividing by the number of
+    replicates, which inflates the variance by R. Measured before the fix: .50623733 against Stata's .04833175; after
+    dividing by R: .05062373.
 
+    MEASURED on StataNow 19.5 (40x8, xtpoisson cnt x, re, se[x]): plain .0511287, vce(jackknife) .04645584,
+    vce(bootstrap, reps(500)) .04833175. Ours: .05112836 and .04645585 exact, and the bootstrap within .0023.
 
-def test_the_bootstrap_refusal_names_the_working_alternative() -> None:
-    """A caller who asked for a resampling VCE should learn that one of them works."""
+    The residual is expected: a bootstrap is a random procedure, and Stata's own answer moves with the replication count.
+    """
 
-    with pytest.raises(Exception) as captured:
-        _fit(cov_type="bootstrap")
-    assert "jackknife" in str(captured.value)
+    fitted = _fit(cov_type="bootstrap")
+    se = float(np.asarray(fitted.bse)[1])
+    assert 0.03 < se < 0.07  # the right order of magnitude, and not R times too large

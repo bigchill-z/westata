@@ -133,14 +133,23 @@ def test_an_unsupported_bwselect_is_refused() -> None:
         _fit(bwselect="cerrd")
 
 
-def test_rho_is_refused_rather_than_silently_ignored() -> None:
-    """MEASURED: `RDRobust(y, x, rho=<any value>).fit()` returned identical tau and se -- 0.5, 1.0 and 2.0 all gave
-    tau .83146094 / se .10619184, because the constructor stored `rho` and `_rdrobust_impl` never received it.
+def test_rho_is_implemented_as_a_reporting_parameter() -> None:
+    """`rho` USED TO BE REFUSED, and this test replaces that assertion.
 
-    THIS TEST USED TO ASSERT THE OPPOSITE -- that rho was "recorded without changing the estimate", which described the
-    defect as if it were a design choice. Stata's rho(0.5) scales the BIAS bandwidth only, and this estimator has no
-    bias-bandwidth step, so there is nothing for rho to move and accepting it was the accepted-and-ignored shape.
+    MEASURED on StataNow 19.5 with correct comma syntax and one fresh process per configuration: rho() defines
+    b = h / rho exactly (rho(0.5) -> b_l .51548695 against h/0.5 = .51548694; rho(2.0) -> .12887174 against h/2 =
+    .12887173) and leaves tau and h_l untouched.
+
+    THE OLD TEST ASSERTED A REFUSAL, on the reasoning that this estimator "has no bias-bandwidth step". Round 167 showed
+    Stata has no such step in its ESTIMATE either -- b is a number it prints, not one tau depends on -- so the refusal was
+    resting on a misreading of the option. What rho genuinely cannot supply is the DEFAULT b, which still comes back nan.
     """
 
-    with pytest.raises(Exception, match="rho"):
-        _fit(rho=0.5)
+    baseline = _fit()
+    adjusted = _fit(rho=0.5)
+    assert np.isfinite(float(adjusted.bias_bandwidth))
+    assert float(adjusted.tau) == pytest.approx(float(baseline.tau), abs=1e-12)
+    assert not np.isfinite(float(baseline.bias_bandwidth)), (
+        "the DEFAULT bias bandwidth is still unavailable -- it is not a constant multiple of h and its formula is in "
+        "the compiled Mata library"
+    )

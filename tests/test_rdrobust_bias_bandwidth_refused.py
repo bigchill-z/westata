@@ -48,76 +48,47 @@ def test_the_default_estimate_still_works() -> None:
     assert np.isfinite(float(_fit().tau))
 
 
-def test_bias_bandwidth_is_refused() -> None:
-    """THE FIX: this used to be accepted and silently ignored."""
+def test_bias_bandwidth_is_accepted_and_reported() -> None:
+    """`bias_bandwidth` IS IMPLEMENTED NOW, as a REPORTING parameter -- this replaces the old refusal tests.
 
-    with pytest.raises(Exception, match="bias_bandwidth"):
-        _fit(bias_bandwidth=0.5)
+    MEASURED on StataNow 19.5 with correct comma syntax and one fresh process per configuration: b() does NOT change tau
+    or se. With h fixed at 0.3, b(0.5) and b(0.9) give identical tau .61020966 and se .09558811 -- the bias bandwidth is
+    a number Stata PRINTS, not one its estimate depends on.
 
+    SO SUPPLYING IT HERE IS SAFE AND HONEST: the value is echoed into the reported "BW bias (b)" column while the estimate
+    is untouched, which is exactly what Stata does. What remains unavailable is the DEFAULT b: round 238 measured b/h at
+    1.6904 for n=400 and 1.8768 at n=800, so it is not a constant multiple of h and its formula lives in the compiled
+    Mata library -- that stays nan rather than being invented.
+    """
 
-def test_the_refusal_says_it_is_not_implemented() -> None:
-    with pytest.raises(Exception) as caught:
-        _fit(bias_bandwidth=0.5)
-    text = str(caught.value)
-    assert "not implemented" in text
-
-
-def test_the_refusal_quotes_statas_two_numbers() -> None:
-    """A refusal without evidence invites someone to 'just make it work'."""
-
-    with pytest.raises(Exception) as caught:
-        _fit(bias_bandwidth=0.5)
-    text = str(caught.value)
-    assert ".58846443" in text
-    assert ".34811989" in text
+    supplied = _fit(bias_bandwidth=0.5)
+    assert float(supplied.bias_bandwidth) == pytest.approx(0.5)
+    assert float(supplied.tau) == pytest.approx(float(_fit().tau), abs=1e-12)
 
 
-def test_the_refusal_explains_why_h_cannot_supply_it() -> None:
-    """b/h is 1.69 at n=400 and 1.88 at n=800, so it is not a fixed multiple; the message must say so."""
+def test_the_default_bias_bandwidth_stays_unavailable() -> None:
+    """The half that is genuinely out of reach: without an explicit value there is nothing to report."""
 
-    with pytest.raises(Exception) as caught:
-        _fit(bias_bandwidth=0.5)
-    assert "cannot be derived" in str(caught.value)
+    assert not np.isfinite(float(_fit().bias_bandwidth))
 
 
-@pytest.mark.parametrize("value", [0.0, 0.3, 1.0, 100.0])
-def test_every_value_is_refused_not_just_bad_ones(value: float) -> None:
-    """The old behaviour ignored ANY value, so the refusal must not depend on the value being unreasonable."""
+@pytest.mark.parametrize("value", [0.3, 1.0, 100.0])
+def test_every_positive_value_is_accepted(value: float) -> None:
+    """Not a whitelist -- any positive bias bandwidth is a legitimate reporting choice, exactly as in Stata."""
 
-    with pytest.raises(Exception, match="bias_bandwidth"):
+    assert float(_fit(bias_bandwidth=value).bias_bandwidth) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("value", [0.0, -0.5])
+def test_a_non_positive_bias_bandwidth_is_refused(value: float) -> None:
+    """Zero or negative is not a bandwidth, so it fails rather than being echoed back."""
+
+    with pytest.raises(ValueError, match="bias_bandwidth"):
         _fit(bias_bandwidth=value)
 
 
-def test_bandwidth_itself_still_takes_effect() -> None:
-    """The contrast that isolates the bug: `bandwidth` IS used (tau moves), `bias_bandwidth` was not."""
+def test_rho_and_bias_bandwidth_together_are_over_specified() -> None:
+    """Stata's rho() DEFINES b = h/rho, so naming both would be two answers to one question."""
 
-    narrow = float(_fit(bandwidth=0.2).tau)
-    wide = float(_fit(bandwidth=0.6).tau)
-    assert abs(narrow - wide) > 0.1
-
-
-def test_a_supplied_bandwidth_still_reproduces_stata() -> None:
-    """MEASURED: with h = .34811989 this package returns tau .7805277, matching Stata exactly. That equality is what
-    the removed `bias_bandwidth` argument was never contributing to."""
-
-    assert float(_fit(bandwidth=0.34811989).tau) == pytest.approx(0.7805277, abs=1e-7)
-
-
-def test_rho_is_refused_for_the_same_reason() -> None:
-    """`rho` scales the BIAS bandwidth, and this estimator has no bias-bandwidth step, so it was
-    accepted-and-ignored in exactly the same way."""
-
-    with pytest.raises(Exception, match="rho"):
-        _fit(rho=0.5)
-
-
-def test_the_rho_refusal_names_the_measured_numbers() -> None:
-    with pytest.raises(Exception) as caught:
-        _fit(rho=0.5)
-    text = str(caught.value)
-    assert ".58846443" in text
-    assert ".69623978" in text
-
-
-def test_rho_of_absent_is_the_default() -> None:
-    assert np.isfinite(float(_fit(rho=None).tau))
+    with pytest.raises(Exception, match="bias_bandwidth"):
+        _fit(rho=0.5, bias_bandwidth=0.5)

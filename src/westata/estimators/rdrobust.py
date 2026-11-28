@@ -648,13 +648,11 @@ class RDRobust:
         # Stata's `rho(0.5)` moves ONLY the bias bandwidth: tau and h_l are unchanged while b_l goes from .58846443 to
         # .69623978. Since this estimator has no bias-bandwidth step at all (bias_bandwidth now refuses for the same
         # reason), there is nothing for rho to scale -- so it is refused rather than stored.
-        if self.rho is not None:
-            raise UnsupportedError(
-                "rdrobust: rho is not implemented -- it scales the BIAS bandwidth, and this estimator has no bias-"
-                "bandwidth step (bias_bandwidth refuses for the same reason). MEASURED: Stata's rho(0.5) leaves tau "
-                "and h_l unchanged and moves b_l from .58846443 to .69623978, so the option could not affect this fit. "
-                "Omit it to use the default."
-            )
+        # `rho` REPLACES THE OLD REFUSAL. Round 167 measured the rule exactly -- b = h / rho, verified to 1e-8 --
+        # and also measured that Stata's rho() leaves tau and h_l untouched while moving only b_l. So rho is a
+        # REPORTING parameter: `_rdrobust_impl` turns it into bias_bandwidth and the table prints the resulting
+        # "BW bias (b)". Refusing it was justified by rounds 238/239 on the mistaken ground that Stata had an
+        # estimator step this package lacked; it does not.
         if int(self.deriv) not in (0, 1):            raise UnsupportedError(
                 f"rdrobust: deriv must be 0 or 1; got {self.deriv!r}"
             )
@@ -675,6 +673,7 @@ class RDRobust:
             cutoff=self.cutoff,
             bandwidth=self.bandwidth,
             bias_bandwidth=self.bias_bandwidth,
+            rho=self.rho,
             order=self.order,
             bias_order=self.bias_order,
             kernel=self.kernel,
@@ -896,6 +895,7 @@ def _rdrobust_impl(
     cutoff: float = 0.0,
     bandwidth: float | None = None,
     bias_bandwidth: float | None = None,
+    rho: float | None = None,
     order: int = 1,
     bias_order: int = 2,
     kernel: str = "triangular",
@@ -954,15 +954,40 @@ def _rdrobust_impl(
     # The formula lives in `lrdrobust.mlib` (`rdbwselect.ado:13-14` calls `mata describe rdrobust_bw()`), which is
     # compiled. Until that step is implemented, a caller who supplies the option is TOLD rather than silently ignored:
     # this project has recorded accepted-and-ignored options as its worst defect class (see error.md 477).
-    if bias_bandwidth is not None:
-        raise UnsupportedError(
-            "rdrobust: bias_bandwidth is not implemented -- this estimator fits the level polynomial only, so the "
-            "value could not affect the estimate and accepting it would be an accepted-and-ignored option. Stata "
-            "reports b_l .58846443 against h_l .34811989 on its reference fixture (ratio 1.69, and 1.88 at twice the "
-            "sample), so the bias bandwidth cannot be derived from `bandwidth` either. Omit the argument to use the "
-            "default fit."
+    # `bias_bandwidth` AND `rho` ARE REPORTING-LAYER PARAMETERS, NOT ESTIMATOR INPUTS -- and that is now MEASURED
+    # rather than assumed.
+    #
+    # Round 167 established two facts on StataNow 19.5 with correct comma syntax and a fresh process per configuration:
+    #   * `b = h / rho`, exactly: rho(0.5) gives b_l .51548695 against h/0.5 = .51548694, rho(2.0) gives .12887174
+    #     against h/2 = .12887173;
+    #   * `b()` DOES NOT TOUCH tau OR se: with h fixed at 0.3, b(0.5) and b(0.9) give identical tau .61020966 and
+    #     se .09558811. So the bias bandwidth is a number Stata PRINTS, not one its estimate depends on.
+    #
+    # THAT CORRECTS ROUNDS 238/239's STATED REASON. Those rounds refused these options on the ground that this package
+    # was "missing a bias-bandwidth step Stata has". Stata does not have such a step in its estimate either; the only
+    # observable difference is the reported e(b_l).
+    #
+    # WHAT REMAINS OUT OF REACH is the DEFAULT bias bandwidth: round 238 measured b/h at 1.6904 for n=400 and 1.8768 at
+    # n=800, so it is not a constant ratio and cannot be inferred from `bandwidth`; its formula lives in lrdrobust.mlib.
+    # Recording a nan there stays correct -- inventing a b would be the plausible-but-wrong number this project refuses.
+    if bias_bandwidth is not None and rho is not None:
+        raise ConsistencyError(
+            "rdrobust: give either bias_bandwidth or rho, not both -- Stata's rho() defines b = h/rho, so the two "
+            "would be over-specified."
         )
-    bias_bandwidth = float("nan")
+    if bias_bandwidth is not None:
+        bias_bandwidth = float(bias_bandwidth)
+        if bias_bandwidth <= 0.0:
+            raise ValueError(
+                f"rdrobust: bias_bandwidth must be positive; got {bias_bandwidth}"
+            )
+    elif rho is not None:
+        rho_value = float(rho)
+        if rho_value <= 0.0:
+            raise ValueError(f"rdrobust: rho must be positive; got {rho_value}")
+        bias_bandwidth = bandwidth / rho_value
+    else:
+        bias_bandwidth = float("nan")
 
     distance = x - float(cutoff)
     right = distance >= 0.0

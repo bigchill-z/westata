@@ -152,3 +152,28 @@ def test_sidak_interval_agrees_with_its_own_p_value() -> None:
     upper = float(adjusted.ci_upper)
     assert (lower + upper) / 2.0 == pytest.approx(estimate, abs=1e-9)
     assert (upper - lower) / 2.0 / error > 1.96
+
+
+def test_sidak_interval_is_narrower_than_bonferroni() -> None:
+    """SIDAK IS SLIGHTLY LESS CONSERVATIVE THAN BONFERRONI, so its interval must be NARROWER.
+
+    THIS IS THE ASSERTION THAT WAS MISSING, and its absence let a real defect through: the sidak branch used
+    Bonferroni's alpha/(2m) critical value, so `sidak` printed Bonferroni's interval under Sidak's p-value -- a table
+    contradicting itself, which this file has already logged once for bonferroni itself.
+
+    MEASURED critical values at level .95 with m = 3: Bonferroni 2.39397980, Sidak 2.38773789. Sidak is smaller, so its
+    half-width is smaller, and that inequality is what the closed forms require -- it holds for every m > 1.
+    """
+
+    bonferroni = ws.pairwise_compare(_result(), "g", adjust="bonferroni")[0]
+    sidak = ws.pairwise_compare(_result(), "g", adjust="sidak")[0]
+    bonferroni_half = (float(bonferroni.ci_upper) - float(bonferroni.ci_lower)) / 2.0
+    sidak_half = (float(sidak.ci_upper) - float(sidak.ci_lower)) / 2.0
+    assert sidak_half < bonferroni_half, (
+        "Sidak must give a narrower interval than Bonferroni; if it does not, the sidak branch is reusing "
+        "Bonferroni's critical value"
+    )
+    # and it must still be wider than doing nothing
+    plain = ws.pairwise_compare(_result(), "g", adjust="noadjust")[0]
+    plain_half = (float(plain.ci_upper) - float(plain.ci_lower)) / 2.0
+    assert sidak_half > plain_half

@@ -6170,3 +6170,8 @@ In-space placebo test results using fake treatment units:
 **实现**：**`RegressionControlMethod(..., scope=(p_min, p_max))`**——**`_scope_low` 决定 size 循环的起点**（`range(max(1, _scope_low), donor_limit+1)`）；**`p_min < 1` 或 `p_max < p_min` 抛 `ConsistencyError`。**
 **与 `indepvars` 的交互**：**有 `extra_regressors` 时 `donor_limit = 0`**（#392 已确认 Stata 不搜供体），**故 `scope` 在那条路径上不改变 donor 数，仅影响上限校验。**
 **新增 2 项测试**：**① 下界强制把选中数从 1 提到 2 且 `att` 改变**（**断言在**选中数**上，因 fixture 与 Stata 不同，`att` 绝对值不符但结构一致**）；**② 非法区间（`p_min<1`、`p_max<p_min`）被拒绝。** `rcm` 套件 **77 项通过**，两个检查器 0 待修。 |
+| #409 pwcompare 的 sidak 区间已修正（此前误用 Bonferroni 临界值） | 审计 §1025 | — | 本轮闭合 | **缺陷**：**`sidak` 分支使用 `α/(2m)` 的临界值**（**即 Bonferroni 的**），**故 `sidak` 在 Sidak 的 p 值下**打印 Bonferroni 的区间**——**表与自己矛盾**，**与本文件此前为 `bonferroni` 记录的缺陷同类。**
+**正确闭式**：**`t' = (1 − (1−α)^(1/m)) / 2`，其中 `α = 1 − level`**。**实测（`level=.95`、`m=3`）**：**Bonferroni `2.39397980` vs Sidak `2.38773789`**——**Sidak 更小 → 区间更窄**，**这是理论方向（Sidak 较 Bonferroni 略不保守）。**
+**过程中的一次自我纠错**：**首版误写 `(1 − level)^(1/m)`（用了 1−level 而非 α）**，**给临界值 `.4795` 而非 `2.3877`，被既有测试 `test_sidak_interval_agrees_with_its_own_p_value` 立刻捕获**（**该测试比对区间半宽与标准误之比，`.4795` 使比值 < 1.96**）。**已在注释中记下这个具体数字对比。**
+**旧注释的误解已澄清**：**它称 Stata 的 `sidak` 区间「与任何闭式都不符」**——**但该区间半宽与 Bonferroni 的**逐位相同**（比 `1.00000008`）**，**故那两行 Stata 输出很可能来自不同模型**，**不能用作 `sidak` 的对照。**
+**新增 1 项测试（关键）**：**`sidak` 区间须**窄于** `bonferroni` 且**宽于** `noadjust`**——**这个不等式断言此前缺失，正是缺陷得以存在的原因**。`contrast`/`pwcompare`/`mtest` 套件 **215 项通过**，命名检查器 0 待修。 |

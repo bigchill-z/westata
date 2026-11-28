@@ -1022,7 +1022,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `within()` | `within=` | ✅ | margins.py `_within_groups` | 嵌套设计逐位吻合（8 个组合）；见 §13.104 |
 | `over(varlist)` | `over` | ✅ | margins.py:819 | 仅单变量 |
 | `grand` | 默认无 marginlist | ✅ | sthlp:80 | |
-| contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ⚠️ | 见 §9.7 | 覆盖有限 |
+| contrast/pwcompare 系列 | 独立函数 `contrast`/`pairwise_compare` | ✅/⚠️ | contrast.py | **`contrast` 已实现**；**`pwcompare` 的 `mcompare(noadjust|bonferroni|sidak)` 三者均已实现**，**本轮修正 `sidak` 的区间**：**此前 `sidak` 分支误用 Bonferroni 的 `α/(2m)` 临界值**（**导致 `sidak` 在 Sidak 的 p 值下打印 Bonferroni 的区间**——**同 `bonferroni` 当初的缺陷同类**）。**正确闭式**：**`t' = (1 − (1−α)^(1/m)) / 2`**，α = `1 − level`；**实测 `level=.95`、`m=3` 时 Bonferroni 临界 `2.39397980`、Sidak `2.38773789`**——**Sidak 更小，故区间**更窄**，这是理论要求的方向。****旧注释称「Stata 的 `sidak` 区间 `[-.2965481, .95119]` 与任何闭式都不符」**——**但该区间半宽与 Bonferroni 的**逐位相同**，**故那两行 Stata 输出很可能来自不同模型，不可直接比较。****`scheffe` 仍为 ⚠️**（**F 尾形式**）；**`tukey`/`snk`/`duncan`/`dunnett` ⛔ 未实现**。**新增 1 项测试**（`sidak` 区间须窄于 `bonferroni`、宽于 `noadjust`）——**该断言此前缺失，正是缺陷得以存在的原因**。`contrast`/`pwcompare`/`mtest` 套件 **215 项通过**
 | `vce(delta)` | 默认 delta 法 | ✅ | margins.py:757 | |
 | `vce(unconditional)` | `margins(..., vce="unconditional")` | ✅ | margins.py | **已实现**，且**正确复现 Stata 的前置条件**：仅在 robust/semirobust/linearized 之后可用，否则报 **r(322)**（实测非稳健拟合下抛 `ConsistencyError` 并说明原因）。`vce(unconditional)` 与 `linearized` 在**线性均值**上给出相同 SE（`.0491949`）|
 | `nose` / `noatlegend` / **`noweights`** / `noesample` / `chainrule`/`nochainrule`/`estimtolerance()`/`noestimcheck` | 已实现三项 / 其余拒绝 | ✅/⛔ | margins.py | **`nose`、`noatlegend`、`noweights` 已实现**；**`noesample` 与 4 个导数/可估性选项均明确拒绝**（本包无对应机制；参照实现在官方估计器后也懲性）；见 §13.220-§13.224 |

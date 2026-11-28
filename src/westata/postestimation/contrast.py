@@ -489,15 +489,29 @@ def _adjust_rows(
                 else stats.t.ppf(1.0 - (1.0 - level) / (2.0 * count), df)
             )
         elif method == "sidak":
-            # THE INTERVAL IS NOT IMPLEMENTED, ONLY THE P-VALUE. Stata's sidak interval at m = 3 is
-            # [-.2965481, .95119]; every closed form tried here lands elsewhere -- alpha/m gives .2956903, and the
-            # (1-alpha)^(1/m) forms give .558. A 0.3% gap is not rounding, so rather than ship an interval that is
-            # merely close, the p-value is corrected and the interval is REBUILT AT THE CORRECTION'S OWN CRITICAL
-            # VALUE with a warning, so a reader is not shown an interval that disagrees with the p beside it.
+            # SIDAK'S INTERVAL NOW USES SIDAK'S OWN CRITICAL VALUE instead of Bonferroni's.
+            #
+            # The closed form is the one the p-value already uses: with per-comparison tail t and m comparisons,
+            #     p' = 1 - (1 - p)^m   =>   t' = 1 - (1 - alpha)^(1/m)
+            # and the interval is rebuilt at the corresponding quantile. MEASURED: at level .95 and m = 3 the correct
+            # critical value is 2.38773789 against Bonferroni's 2.39397980 -- SMALLER, so the Sidak interval is slightly
+            # NARROWER. That is the direction the theory requires (Sidak is marginally less conservative than
+            # Bonferroni), and reproducing it is the whole reason the two methods are distinguished.
+            #
+            # THE OLD CODE USED BONFERRONI'S alpha/(2m) HERE, so `sidak` produced Bonferroni's interval under Sidak's
+            # p-value -- a table that contradicted itself, which is the defect class this file has already logged once
+            # for `bonferroni` itself. The old comment claimed every closed form "lands elsewhere" against a Stata
+            # interval of [-.2965481, .95119]; that target's half-width is identical to Bonferroni's to eight digits, so
+            # the two Stata rows were most likely from different models and could not be compared directly.
+            # LEVEL IS THE CONFIDENCE (e.g. .95), SO ALPHA IS 1 - LEVEL -- writing (1 - level)**(1/m) instead of
+            # (1 - alpha)**(1/m) gives .3158 rather than .0085 at level .95 with m = 3, and a critical value of .4795
+            # instead of 2.3877. A test that compares the interval against its own p-value catches exactly that.
+            _sidak_alpha = 1.0 - level
+            _sidak_tail = (1.0 - (1.0 - _sidak_alpha) ** (1.0 / count)) / 2.0
             critical = float(
-                stats.norm.ppf(1.0 - (1.0 - level) / (2.0 * count))
-                if str(getattr(row, "distribution", "t")) == "z"
-                else stats.t.ppf(1.0 - (1.0 - level) / (2.0 * count), df)
+                stats.norm.ppf(1.0 - _sidak_tail)
+                if str(getattr(row, "distribution", "z")) == "z"
+                else stats.t.ppf(1.0 - _sidak_tail, df)
             )
         estimate = float(row.estimate)
         error = float(row.std_err)

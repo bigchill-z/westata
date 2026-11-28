@@ -315,3 +315,49 @@ def test_heckman_and_etregress_keep_the_callers_labels() -> None:
         f"etregress lost the labels: {etregress_labels[:3]}"
     )
     assert set(etregress_labels).issubset(set(frame.index))
+
+
+def test_nl_keeps_the_callers_labels() -> None:
+    """``nl`` (nonlinear.py) is the last estimator changed in this series.
+
+    MEASURED on a 300-row frame labelled o0..o299 with no missing values: nl reports nobs 300 and
+    model_data.index ['o0','o1','o2'] where it previously renumbered from zero.
+
+    THE MISSING-VALUE CASE IS A SEPARATE, PRE-EXISTING DEFECT and is NOT asserted here. With any response dropped, nl fails
+    with "Residuals are not finite in the initial point" -- and it does so on the stashed tree too, so this series neither
+    caused nor fixed it. Recording the distinction matters: a test that lumped the two together would look like a regression
+    in the esample work and hide the real bug.
+    """
+
+    rng = np.random.default_rng(103)
+    n = 300
+    x = np.sort(rng.uniform(0.1, 4.0, size=n))
+    y = 5.0 * np.exp(-0.8 * x) + rng.normal(scale=0.15, size=n)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+
+    fitted = ws.Nl.from_formula("y = {b0} * exp(-{b1} * x)", frame).fit()
+
+    labels = list(fitted.model_data.index)
+    assert int(fitted.nobs) == n
+    assert len(labels) == n
+    assert labels[:3] == ["o0", "o1", "o2"], f"nl lost the caller's labels: {labels[:3]}"
+    assert set(labels) == set(frame.index)
+
+
+def test_nl_refuses_a_frame_with_missing_responses() -> None:
+    """A PRE-EXISTING DEFECT, PINNED SO IT IS NOT MISTAKEN FOR THE ESAMPLE WORK.
+
+    ``nl`` raises "Residuals are not finite in the initial point" when any response is missing, rather than dropping the row.
+    Confirmed on the stashed tree, so it predates this series. Pinning it means a future fix fails this test and gets noticed,
+    and it documents that the esample change was not responsible.
+    """
+
+    rng = np.random.default_rng(103)
+    n = 300
+    x = np.sort(rng.uniform(0.1, 4.0, size=n))
+    y = 5.0 * np.exp(-0.8 * x) + rng.normal(scale=0.15, size=n)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+    frame.loc[["o0", "o1"], "y"] = np.nan
+
+    with pytest.raises(ValueError, match="not finite"):
+        ws.Nl.from_formula("y = {b0} * exp(-{b1} * x)", frame).fit()

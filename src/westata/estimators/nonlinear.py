@@ -1645,7 +1645,9 @@ class Nl:
         model_data: pd.DataFrame | None = None,
     ) -> None:
         self._y = np.asarray(endog, dtype=float).reshape(-1)
-        self._frame = frame.reset_index(drop=True)
+        # NO reset_index: the frame's own row labels are what make residuals traceable back to source rows, which is
+        # what Stata's e(sample) preserves.
+        self._frame = frame
         self._parameter_names = list(parameter_names)
         self._predictor = predictor
         self._has_constant = bool(has_constant)
@@ -1691,7 +1693,7 @@ class Nl:
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
-        data = data.reset_index(drop=True)
+        # Labels kept, as in the other from_formula paths: `kept` below are LABELS, so .loc stays correct.
 
         if "=" not in formula:
             raise ValueError(
@@ -2470,7 +2472,7 @@ class Frontier:
             )
         if subset is not None:
             data = data.loc[subset]
-        data = data.reset_index(drop=True)
+        # Labels kept (see the nl path above): `kept` are LABELS, so .loc stays.
 
         if "~" not in formula:
             raise ValueError(
@@ -2514,10 +2516,10 @@ class Frontier:
                 )
             X = X[rows]
             response = data.loc[kept, lhs].to_numpy(dtype=float)[rows]
-            model_data = data.loc[kept].reset_index(drop=True).iloc[rows].reset_index(drop=True)
+            model_data = data.loc[kept].copy().iloc[rows].reset_index(drop=True)
         else:
             response = data.loc[kept, lhs].to_numpy(dtype=float)
-            model_data = data.loc[kept].reset_index(drop=True)
+            model_data = data.loc[kept].copy()
 
         model = cls(
             response,

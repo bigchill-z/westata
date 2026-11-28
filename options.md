@@ -6830,4 +6830,10 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 | #475 剩余「Stata 自身拒绝」记录核查：`zip`/`zinb` **准确**，`nointeract` **措辞需修正** | 审计 §274/§831 | — | 本轮 | **① `zip`/`zinb` 的权重拒绝——记录**准确****：**实测（StataNow 19.5，300 行）**：**`zip yz x, inflate(x)` 与 `zinb` 对 `[fw=]`/`[iw=]`/`[pw=]` **全部拒绝**，错误为 `option [ not allowed r(198)`**——**与 §274 记录的「三种权重均 r(198)」**完全一致**。**（**注意错误信息是「`option [` not allowed」，**即 Stata 在解析权重语法时就直接拒绝，而非估计阶段的限制**。）
 **② `nointeract`——记录**措辞不准确****：**§831 写着「`option nointeract only valid with triple-difference`」，**暗示 `didregress` 接受它但不适用于双重差分。** **而实测 `didregress (y x1) (tr), group(id) time(t) nointeract` **报 **`invalid 'nointeract' r(198)`****——**即该命令**根本不识别**这个选项，而非「条件受限」。****故记录应改为「`didregress` 不接受 `nointeract`（r198 invalid）；该选项属于 triple-difference 家族」**。
 **未完成的核实**：**`xthdidregress`（triple-difference）需要 `group()` 选项，本轮未补全，**故未能测到「`nointeract` 在**正确的命令**上是否接受」。** **这是下一轮的待办。**
-**方法论**：**「only valid with X」与「invalid option」是**两种不同的拒绝****——**前者说「语法对但语境错」，后者说「根本不认识」。** **而用户看到前者会尝试换命令，**看到后者才知道要用别的命令。** **记录时必须区分。** **本轮无源码改动。** | 
+**方法论**：**「only valid with X」与「invalid option」是**两种不同的拒绝****——**前者说「语法对但语境错」，后者说「根本不认识」。** **而用户看到前者会尝试换命令，**看到后者才知道要用别的命令。** **记录时必须区分。** **本轮无源码改动。** |
+| #476 **撤回 #475 对 `nointeract` 的「更正」**——原记录准确 | 审计 §831 | — | 续 #475 | **#475 声称「§831 的措辞不准确，`didregress` 报 `invalid 'nointeract'` 而非 `only valid with`」——**该结论错误，本轮撤回。**
+**错误原因**：**#475 那次测试的 `didregress` 调用本身有缺陷**（**因变量/处理变量设置导致 `model is not identified`**），**而 Stata 在**模型识别**阶段就失败，`nointeract` 的校验**根本没被执行**——**故我看到的 `invalid 'nointeract'` 是一个**更早的错误**掩盖后的产物。**
+**本轮完整实测（修正调用后）**：**`didregress (y x) (tw), group(id) time(t) nointeract`** **给出完整信息 **`option nointeract only valid with triple-differences model` `r(198)`****——**与 §831 的原文**逐字一致**。** **故 §831 **无需修改**。**
+**另一个观察**：**`search nointeract, all` 在 StataNow 19.5 上**无任何匹配**——**该选项未出现在任何帮助文件或 FAQ 中**，**但 `didregress` 的解析器确实识别它并给出语境错误**。**故「help 中搜不到」不能作为「选项不存在」的证据**（**与 #239 的「签名里没有 ≠ 参数无效」同类：**检索手段比真实契约窄**）。**
+**方法论（本轮核心教训）**：**一个**前置错误**会让后续校验显得不存在。** **#475 中我没有先确认 `didregress` 在去掉 `nointeract` 时能否成功**，**故把「模型不识别」阶段的行为误读成「选项不被识别」。** **这与 #239 的 `**kwargs` 假阳性、#215 的假阴性构成同一类：**测试手段与被测契约不匹配时，两个方向都会错。**
+**正确做法**：**测一个选项的接受性之前，必须先确认**基线调用成功**——**否则错误可能来自基线而非选项。** **本轮无源码改动。** | 

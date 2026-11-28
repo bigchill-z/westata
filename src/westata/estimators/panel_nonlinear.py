@@ -1168,8 +1168,17 @@ class _PanelBase:
         if frame is None or entity is None or response is None:
             return None
         try:
+            # ESTIMATOR-SPECIFIC ARGUMENTS HAVE TO FOLLOW THE MODEL. `xttobit` needs its censoring limits, and
+            # omitting them made from_formula raise -- which the except below swallowed, so lrmodel silently did
+            # nothing on PanelTobit while working on PanelLogit and PanelProbit. Only the limits are carried over;
+            # `intpoints` and `maxiter` are fit-time, not construction-time, and the null model can take defaults.
+            _extra: dict[str, Any] = {}
+            if hasattr(self, "_lower"):
+                _extra["lower"] = self._lower
+            if hasattr(self, "_upper"):
+                _extra["upper"] = self._upper
             null_model = type(self).from_formula(
-                f"{response} ~ 1", frame, entity=entity, time=time_name
+                f"{response} ~ 1", frame, entity=entity, time=time_name, **_extra
             )
             null_fit = null_model.fit()
             value = float(null_fit.e.get("ll", float("nan")))

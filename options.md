@@ -6669,4 +6669,10 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **公式验证**：**`2 × (−175.748728 + 220.052394) = 88.607332`**，**与 LR 值吻合到六位。**
 **一个精度差异（已记录而非掩盖）**：**`e(ll)` 本包 `-175.74870947` 对 Stata `-175.748728`，差 `1.9e-5`**——**比 `xtlogit` 的情形（`1e-9`）大**，**原因是 probit 的积分收敛方式略有不同。****故测试容差取 `1e-4`（而非 `1e-5`），并在注释中写明实际值与该差异。**
 **剩余**：**`PanelTobit`（§499）与 `PanelPoisson`（§528）**——**两者仍需各自定位 `fit` 与 `chi2` 站点**；**`PanelTobit` 的 `fit` 不在类定义后 80 行内（`3133` 是 `from_formula`），需进一步查找。**
-**新增测试 `tests/test_xtprobit_lrmodel.py` 3 项**（**默认 Wald、`lrmodel` LR、`e(ll)` 不变**）。`probit`/`panel`/`lrmodel` 套件 **839 项通过**，命名检查器 0 待修。 | 
+**新增测试 `tests/test_xtprobit_lrmodel.py` 3 项**（**默认 Wald、`lrmodel` LR、`e(ll)` 不变**）。`probit`/`panel`/`lrmodel` 套件 **839 项通过**，命名检查器 0 待修。 |
+| #460 `PanelTobit` 的 `lrmodel` **未实现**（属性结构不同），已回退并记录诊断 | 审计 §499 | **需用户决策** | 续 #459 | **本轮尝试结果**：**`lrmodel` 在 `PanelTobit` 上**静默无效**（仍返回 Wald `56.54524`），已**回退**。**
+**根因（已定位）**：**`_intercept_only_loglik()` 依赖 `_entity_name`/`_time_name`/`_depvar_name` 三个属性**，**而 `PanelTobit` **没有 `_entity_name`**——**实测其属性为 `_groups`/`_model_data`/`_n_groups`/`_weights_for_groups` 等**（**即它以**编码后的分组数组**工作，而非实体/时间列名**）。**故空模型无法通过 `from_formula` 重建**（**缺少 entity/time 的列名**）。**
+**已保留的改进**：**`_intercept_only_loglik` 现在会传递 `_lower`/`_upper`**（**`xttobit` 需要删失限**）——**虽然 Tobit 仍未接通，但该改进对将来接入是必要的，且对 `PanelLogit`/`PanelProbit` 无影响**（**实测两者仍为 `87.5875`/`88.6074`，LR 类型，无回归**）。
+**`PanelTobit` 的正确路径（下一轮）**：**不能走 `from_formula`**（**无 entity 名**），**而应**直接在该 `fit` 内构造空模型**：**用现有 `X` 的常数列（`np.ones`）+ 同一 `_groups` + 同一 `lower`/`upper`，**调用 `type(self)(...)` 并 `.fit()`**——**即复用 `fit` 内部的积分代码，而非公开路径。** **这比 `PanelLogit`/`PanelProbit` 的情形多约 15 行，但可行。**
+**同类的 `PanelPoisson`（§528）**：**其 `chi2` 基线本身有缺陷（`alpha→0` 时 `se` 偏小，见 #453–#458）**，**故 `lrmodel` 应先等该缺陷处理**（**已加告警，见 #458**）。
+**本轮测试**：`tobit`/`probit`/`lrmodel` 套件 **467 项通过、0 失败**。**`PanelLogit`/`PanelProbit` 的 `lrmodel` 均正常。** | 

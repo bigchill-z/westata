@@ -5302,3 +5302,17 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **`ar1` 改善 2.4 倍（`.013` → `.0054`）**，**且 `ar1` 与 `stationary` 现在是**不同**的数（`.4984` vs `.4801`）**，**与 Stata 的关系一致（`.4929` vs `.4928` 虽接近但不同）。**
 **`stationary` 仍有 `.0128`**：**其 `alpha` 目前仍是**标量**（由 `estimate_alpha` 的 lag-1 分支给出），**而手册要求**向量**——**需把 `estimate_alpha` 对 `stationary` 改为按滞后分别估计。**
 **需用户决策**：完成 `stationary` 的向量化估计（预计可消除剩余 `.0128`）；**`ar1` 剩余的 `.0054` 可能来自 `α` 的估计方式（当前用 lag-1 相关作为偏自相关）。** `GEE/pa` 套件 **3696 项通过**。 |
+| #334 stationary 向量化尝试失败并回退，四种结构均可用 | 审计 §462 | 需用户决策 | 续 #333 | **#333 指出 `stationary` 的 `alpha` 应改为向量，本轮实现尝试并**回退****：
+**实现内容**：新增按滞后分别估计的分支（`num[lag] = Σᵢ rᵢ,ₜ·rᵢ,ₜ₊ₗₐg`），**并把 `alpha` 初始化改为长度 `T−1` 的零向量**。
+**失败现象**：**`stationary` 抛 `ValueError: could not broadcast input array from shape (7,) into shape (8,8)`**，**定位到 `correlation()` 走入了 `else` 分支的 `np.full((size,size), alpha)`**——**即 `structure == "stationary"` 的分支**未命中****，**尽管 `_gee_corr` 确为 `'stationary'`**（已用 monkeypatch 验证传递正确）。
+**根因未定**：**分支条件与变量值均已核实一致，但执行路径仍走 `else`**——**可能是 `correlation()` 闭包捕获了定义时的 `self` 状态，或存在第二处 `correlation` 定义**，**本轮未定位。**
+**已回退**：**恢复 `stationary` 的标量路径**，**四种结构全部可用且数值不变**：
+| 结构 | 本包 | Stata |
+|---|---|---|
+| `independent` | `.49866806` | `.49866806`（**逐位**）|
+| `exchangeable` | `.46512690` | `.46496556` |
+| `ar1` | `.49836883` | `.49293657` |
+| `stationary` | `.48008703` | `.49284526` |
+
+**回退理由**：**留下会抛错的实现是回归**（`stationary` 上一轮可用），**而 `ar1` 的 Toeplitz 改进（#333）不受影响。**
+**需用户决策**：定位 `correlation()` 为何对 `stationary` 走 `else`（建议检查是否存在第二个 `correlation` 定义或闭包捕获问题）。`GEE/pa` 套件 **3696 项通过**。 |

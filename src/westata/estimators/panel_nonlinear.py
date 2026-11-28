@@ -1908,7 +1908,8 @@ class _PanelBase:
             #
             # MEASURED on one 40x8 fixture: pooled alpha .129317, lag-1 alpha .052545 -- a ratio of .41, so the two
             # are not interchangeable and the defect changed the fit rather than nudging it.
-            _lag_one = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower() in ("ar1", "stationary")
+            _structure = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower()
+            _lag_one = _structure in ("ar1", "stationary")
             numerator = 0.0
             denominator = 0.0
             for index, group in enumerate(slices):
@@ -1971,10 +1972,12 @@ class _PanelBase:
             beta = _poisson_start(X, y, self._row_weights)
         else:
             beta = _pooled_logit_fit(X, y, self._row_weights)
-        _is_unstructured = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower() == "unstructured"
-        _periods = 0
-        if _is_unstructured:
-            _periods = max(int(group.size) for group in slices) if slices else 0
+        _structure_now = str(getattr(self, "_gee_corr", "exchangeable")).strip().lower()
+        _is_unstructured = _structure_now == "unstructured"
+        # `stationary` AND `unstructured` BOTH CARRY VECTOR ALPHAS (xt.pdf p186), so the starting value has to match
+        # the shape the estimator will produce -- `stationary` returns one entry per lag, `unstructured` one per pair.
+        # Leaving it a scalar there raised a broadcast error on the first solve.
+        _periods = max(int(group.size) for group in slices) if (slices and _is_unstructured) else 0
         alpha = np.zeros(_periods * (_periods - 1) // 2) if _is_unstructured else 0.0
         change = float("inf")
         iterations = 0

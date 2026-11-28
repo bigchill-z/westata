@@ -5220,3 +5220,10 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **`unstructured` 与 `exchangeable` 明显不同**（`b` 差 `.037`、`se` 差 `.012`），**故是真实功能而非别名。**
 **实现要点**：`T=8` 时需估计 `8·7/2 = 28` 个相关参数，**引擎需从「单一 alpha」改为「`T×T` 相关矩阵的向量化估计」**——**属中等规模重构**（对比已实现的 `exchangeable`/`ar1`/`stationary` 均为单参数族）。
 **另核实**：**第 2254/2268 行两处拒绝**为正确**（`cluster` 别名规则、`pweight` 隐含稳健的规则）**，**无需改动。** 故四处拒绝点已全部核查完毕：**2 处正确、1 处真缺口（本轮）、1 处已修（#323）。** |
+| #326 corr(unstructured) 的实现计划已确定 | 审计 §462 | 待实现 | 续 #325 | **已定位四处需改动的位置**（`panel_nonlinear.py`）：
+**① `correlation()`（第 1743 行）**：签名 `(group, mu, alpha)`，`alpha` 为**标量**；**`unstructured` 分支目前直接 `raise UnsupportedError`**（第 1749-1757 行）。**需改为接受向量 `alpha`（长度 `T(T-1)/2`），并按 `(i,j)` 索引填入相关矩阵。**
+**② `estimate_alpha()`（第 1815 行）**：**返回 `float`**，由标准化残差的外积估出；**需改为返回向量（每个时间对各一个），或新增 `estimate_unstructured()`。**
+**③ `solve_beta()`（第 1769 行）**：形参 `alpha: float`，内部经 `correlation(group, mg, alpha)` 使用；**类型放宽即可（NumPy 会对标量/向量透明）。**
+**④ 主拟合循环（第 1879-1884 行）**：`alpha = 0.0` 初始化、`alpha = estimate_alpha(beta)`、`solve_beta(alpha, beta)` — **需按结构分支初始化（`unstructured` 用 `np.full(m, 0.1)`）。**
+**目标值**（40×8，`xtlogit y x, pa corr(unstructured)`）：**`b .42800525`、`se .09802039`**（对照 `exchangeable` 的 `.46496556`/`.11040957`）；**另一组数据（第 1699 行注释）**：`b .87478723`、`se .13520123`。
+**工作量判断**：**四处改动、类型从标量扩为向量、`T=8` 时 28 个参数**——**属中等规模重构，需单独一轮完整实现与验证。** |

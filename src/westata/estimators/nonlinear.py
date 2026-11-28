@@ -1913,6 +1913,8 @@ class Nl:
         maxiter: int = 200,
         strict: bool = True,
         constraints: Any = None,
+        hasconstant: str | None = None,
+        noconstant: bool = False,
     ) -> StataResults:
         """Minimise the residual sum of squares.
 
@@ -2127,8 +2129,37 @@ class Nl:
             reported_n = y.size
             effective_n = y.size
 
+        # ``hasconstant(name)`` OVERRIDES THE AUTOMATIC INFERENCE, and only ever in one direction.
+        #
+        # MEASURED on StataNow 19.5 (150 rows), four separate facts:
+        #     hasconstant(b2) on a model with only b0,b1  -> "b2 not found among parameters"; the name IS validated
+        #     hasconstant(b0) vs hasconstant(b1)          -> IDENTICAL df_m 1 / r2 .9917384; WHICH name is irrelevant
+        #     hasconstant(b0 b1)                          -> r(198) incorrectly specified; only ONE name
+        #     hasconstant(...) with noconstant            -> "cannot be combined"; mutually exclusive
+        # and the effect appears only when the inference said there was NO constant: a two-parameter model with no
+        # constant goes df_m 2 -> 1, while a three-parameter model that already implies one is unchanged.
+        #
+        # SO IT DECLARES "this model has a constant term", not "this parameter is it" -- which is why the name is
+        # only checked for membership. `noconstant` alone leaves df_m untouched (measured: still 2), so it is
+        # accepted and simply does nothing here rather than being an error.
+        _has_constant = bool(self._has_constant)
+        if hasconstant is not None:
+            if noconstant:
+                raise ConsistencyError(
+                    "nl: options hasconstant() and noconstant cannot be combined"
+                )
+            _name = str(hasconstant).strip()
+            if not _name:
+                raise ConsistencyError("nl: hasconstant() needs one parameter name")
+            if _name not in self._parameter_names:
+                raise ConsistencyError(
+                    f"nl: {_name!r} not found among parameters; check hasconstant() option. "
+                    f"The parameters are {list(self._parameter_names)}"
+                )
+            _has_constant = True
+
         # Stata's constant-term test decides the SS basis (see module docstring).
-        if self._has_constant:
+        if _has_constant:
             centre = float(np.mean(y))
             total = float(np.sum((y - centre) ** 2))
             constant_terms = 1

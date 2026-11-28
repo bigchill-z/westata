@@ -4898,3 +4898,11 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 **③ 故 `sigmap` 不是「`ω + a\|ε−κ\|^φ` 一次算出」，而是「先由 PARCH 项给基础值，再由 narchEx 叠加」。****这解释了单步公式差 `.046`——缺的是第 364 行的初始赋值。**
 **可交付结论**：**反变换已确认、机制链已定位到具体行号**，**实现需按两阶段复现 `sigmap`**。
 **这是本项目第一次把一个 ARCH 变体问题推进到「有行号可依」的程度**，与之前靠实验反推相比，读源码是更快的路径。`garch`/`arch` 套件 122 项通过。 |
+| #290 nparch 的两阶段机制已从源码完全读出 | 审计 §7.2 | 需用户决策 | 续 #289 | **`narchEx`（`arch_p.ado:697-756`）给出了 `sigmap` 的精确构造**：
+```
+sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
+```
+**`p = e(power)`、`g` 为 `nparch` 系数、`k` 为 `nparch_k`**；`nparch` 的调用 `narchEx nparchx : b sigmap sigma2 powterm ...` 即 **`initial = sigma2`、`init2 = powterm`**。
+**故 `sigmap` 是**三项相加**：`sigma2`（ARCH 部分）+ `powterm`（PARCH 部分）+ `nparch` 项**——**这正是单步公式永远对不上的原因**：前几轮我把三者当成了一个 `ω + a\|ε−κ\|^φ`。
+**一个候选已验证不符**：`sigmap = (ω + a·e²) + a·\|e−κ\|^φ` 中位差 `.104`，**说明 `powterm` 在 `nparch` 单独时并非 0，或 `sigma2` 构成不同。**
+**需用户决策**：剩余是确定 `powterm` 在 `nparch` 单独时的取值（第 395 行 `dopow score tvar = b, eq("PARCH")` 在无 `parch` 选项时的行为）。**机制已可逐行复现，只差这一个量的取值。** `garch`/`arch` 套件 122 项通过。 |

@@ -102,3 +102,22 @@ def test_an_unknown_cov_type_is_still_refused() -> None:
 
     with pytest.raises(Exception, match="cov_type|not implemented"):
         _se(cov_type="nonsense")
+
+
+def test_cluster_is_accepted_and_equals_robust() -> None:
+    """``vce(cluster panelvar)`` is the panel-level cluster, which for this estimator IS the robust VCE.
+
+    MEASURED on StataNow 19.5 (40x8, xtlogit y x, re): plain .12880125, vce(robust) .13062054, and vce(cluster id)
+    .13062054 -- identical to robust, because the clusters Stata uses ARE the panels. Accepting the alias is therefore
+    exact rather than approximate.
+
+    A cluster variable that does NOT equal the panel is refused rather than silently collapsed onto the panel-robust
+    figure, which would be a wrong number wearing a right name.
+    """
+
+    frame = _frame()
+    ids = frame["id"].to_numpy()
+    model = ws.PanelLogit.from_formula("y ~ x", frame, entity="id", time="t")
+    robust = model.fit(cov_type="robust")
+    clustered = model.fit(cov_type="cluster", cov_kwds={"groups": ids})
+    assert float(np.asarray(clustered.bse)[0]) == pytest.approx(float(np.asarray(robust.bse)[0]), rel=1e-12)

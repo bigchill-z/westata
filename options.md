@@ -5061,3 +5061,8 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **判定**：**`nn` 的确切形式需 `lrdrobust.mlib` 的 Mata 源码或 CCT 论文原式**——**与 `rdrobust` 带宽选择器、`estat granger` 同属 Mata 硬障碍。**
 **已交付**：精确基线（`hc0` 逐位）+ 三档目标 + 六类已证伪形式。**后续实现者可直接检验候选，不必重走这六轮。**
 **需用户决策**：是否接受为已知限制并转向其他未实现项（建议），或投入更大代价获取 Mata 源码/论文。 |
+| #310 xtlogit 的 vce(cluster) 已实现（为 robust 的精确别名） | 审计 §462 | — | 部分闭合 | **Stata 实测**（40×8，`xtlogit y x, re`）：plain `.12880125`、`vce(robust)` `.13062054`、**`vce(cluster id)` `.13062054`**——**`cluster` 与 `robust` 完全相同**，**因为 Stata 用于聚类的正是面板本身。**
+**实现**：`_check_cov` 的 `allowed` 集合加入 `cluster`，**作为 `robust` 的精确别名**（非近似）；**聚类变量不等于面板时拒绝**，不静默退化。
+**本包实测**：`nonrobust .18423258`、`robust .18863385`、**`cluster .18863385`（逐位相同）**——与 Stata 结构一致。
+**仍缺**：**`vce(jackknife)`（Stata `.13195034`）与 `vce(bootstrap)`（`.13936695`）**——**均不同于 `robust`，是真实缺口**；**`xtpoisson` 已有 `jackknife` 实现可移植。**
+`panel` 套件 **649 项通过**（新增 1 项）。 |

@@ -5357,6 +5357,29 @@ class GARCH:
         _stata_vce_name = {"OPG": "opg", "classic": "oim", "robust": "robust"}[covariance]
         _stata_vcetype_name = {"opg": "OPG", "oim": "OIM", "robust": "Robust"}[_stata_vce_name]
 
+        # STAT'S `tarch` BOOKS THE ASYMMETRY AGAINST POSITIVE SHOCKS; the arch library books it against negative ones.
+        #
+        # MEASURED on StataNow 19.5 with a strong-asymmetry DGP (true alpha .02, gamma .20, beta .70, 500 rows): Stata
+        # reported arch .48651023 and tarch -.49354571 -- a NEGATIVE tarch -- and evaluating the two candidate recursions
+        # at exactly those parameters separated them by a factor of 80:
+        #
+        #     s2 = w + (arch + tarch*I[e<0]) e^2 + beta s2   ->  ll -632.19295
+        #     s2 = w + (arch + tarch*I[e>0]) e^2 + beta s2   ->  ll -551.78469   (Stata reports -551.71129)
+        #
+        # So Stata writes w + arch*e^2 + tarch*I[e>0]*e^2 + beta*s2, while this engine writes
+        # w + alpha*e^2 + gamma*I[e<0]*e^2 + beta*s2. Same model, different baseline: with g the library's gamma, the
+        # library gives alpha for e>=0 and alpha+g for e<0, while Stata gives arch for e>=0 and arch+tarch for e<0.
+        # Hence arch = alpha + g and tarch = -g, which the two expressions below apply.
+        #
+        # WITHOUT THIS the table showed alpha 0 / gamma .4834 where Stata shows arch .4865 / tarch -.4935 -- the same fit
+        # on a different baseline, which is what made a coefficient comparison look like a disagreement.
+        _library_alpha = _pick("alpha")
+        _library_gamma = _pick("gamma")
+        _stata_alpha = tuple(
+            a + g for a, g in zip(_library_alpha or (0.0,), _library_gamma or (0.0,))
+        )
+        _stata_gamma = tuple(-g for g in _library_gamma)
+
         e: dict[str, Any] = {
             "N": nobs,
             # THE CONSTRAINED FIT HAS ITS OWN LOG-LIKELIHOOD. Reporting the free one would make the
@@ -5387,9 +5410,9 @@ class GARCH:
             "vcetype": _stata_vcetype_name,
             # Stata's e(archi): the presample variance the recursion starts from.
             "archi": float(backcast) if backcast is not None else float("nan"),
-            "alpha": _pick("alpha"),
+            "alpha": _stata_alpha,
             "beta": _pick("beta"),
-            "gamma": _pick("gamma"),
+            "gamma": _stata_gamma,
             "omega": (
                 float(params[names.index("omega")]) if "omega" in names else float("nan")
             ),

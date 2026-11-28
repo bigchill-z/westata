@@ -6697,4 +6697,17 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
     ) -> StataResults:'''` 这个签名锚点在文件中**不唯一****（**`PanelPoisson.fit` 与 `PanelTobit.fit` 的参数列表相同**）。**
 **正确做法（下一轮）**：**用 `inspect.getsource(ws.PanelPoisson.fit)` 确认插入点**，或**直接在 `fit` 的 `return self._fit_random(...)` 调用处**把标志作为**参数**传入**（**而非实例属性**）——**后者更干净，因为 `_fit_random` 已有 4 个参数。**
 **教训（可复用）**：**在多类共用的文件里，按签名文本替换会命中错误的类**——**必须用 `inspect.getsource` 或行号定位，而非文本匹配。**
-**已回退**：`git checkout` 恢复，**`poisson`/`lrmodel` 套件 314 项通过**。**`lrmodel` 的其余三个类（`PanelLogit`/`PanelProbit`/`PanelTobit`）不受影响。** | 
+**已回退**：`git checkout` 恢复，**`poisson`/`lrmodel` 套件 314 项通过**。**`lrmodel` 的其余三个类（`PanelLogit`/`PanelProbit`/`PanelTobit`）不受影响。** |
+| #463 `xtpoisson, re, lrmodel` 已实现（`284.43562` 对 Stata `284.435620`，逐位）| 审计 §528 | — | 续 #462，本项闭合 | **实现**：**`PanelPoisson.fit(lrmodel=)` → 经**参数**传给 `_fit_random`**（**上一轮建议的做法**，**非实例属性**），**在 `_fit_random` 的 `_wald` 之后加 LR 分支**。
+**本轮用**行号**而非文本锚点定位三处插入点**（**这是 #462 三次插错的原因**）：**`fit` 签名（`3515`）、`_fit_random` 调用（`3627`）、`_fit_random` 定义（`3771`）、`_wald` 之后（`3918`）。**
+**实测（健康 fixture，`alpha = 1.5261`）**：
+| 设定 | 本包 `chi2` | Stata | 类型 |
+|---|---|---|---|
+| 默认 | `274.88450` | `274.882998` | Wald |
+| **`lrmodel`** | **`284.43562`** | **`284.435620`** | **LR** |
+
+**`e(ll)` 两者均 `-568.057109`，与 Stata 逐位一致。**
+**一个此前的混淆已澄清**：**#219 记录的 `41.082885` 属于**取整** fixture（`alpha → 0` 的退化情形），**而 `274.882998` 属于**正态随机效应** fixture（`alpha = 1.5261`）**——**两者是不同数据，`41.08` 并非健康基线。****我之前误以为 `41.08` 是健康值，故一度认为基线差九倍；实际健康基线与 Stata 吻合到 `6e-4`。**
+**退化守卫**：**`alpha < 1e-6` 时不计算 LR、仍报 Wald**——**因该区间 `chi2` 本身不可靠；**在其上构造 LR 会继承错误。** **同时 #458 的告警仍触发。**
+**`lrmodel` **四个类至此全部完成****：**`PanelLogit`（#451）、`PanelProbit`（#459）、`PanelTobit`（#461）、`PanelPoisson`（本轮）。**
+**新增测试 `tests/test_xtpoisson_lrmodel.py` 4 项**（**含「退化时回退到 Wald 且告警」的守卫测试**）。`poisson`/`lrmodel`/`panel` 套件 **882 项通过**，命名检查器 0 待修。 | 

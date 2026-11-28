@@ -525,7 +525,8 @@
 | `vce(oim)` | `cov_type=None/"nonrobust"` | ✅ | panel_nonlinear.py:1539-1543 | |
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `tobit`（pooled LR 检验） | `tobit=True` | ✅ | panel_nonlinear.py `_pooled_tobit_with_covariates` | `chibar2(01)` 65.503174 对 Stata 65.50；**p 为边界检验减半**；见 §13.142 |
-| `lrmodel` | 无（固定 Wald） | ⚠️ | help:54 | |
+| `lrmodel` | **`fit(lrmodel=True)`** | ✅ | panel_nonlinear.py `PanelPoisson._fit_random` | **已实现并逐位对齐**（**健康 `alpha` 下**）。**实测（StataNow 19.5，40 面板 × 8 期，`alpha = 1.5261`）**：**默认 `e(chi2) 274.88450`（Wald）对 Stata `274.882998`**；**`lrmodel` `284.43562`（LR）对 Stata **`284.435620`**——逐位相同**；**两者 `e(ll)` 均 `-568.057109`（与 Stata 逐位一致）**。**注意方向**：**`xtpoisson` 的 LR **大于** Wald（`284.4` vs `274.9`），与 `xttobit`（**下降**）相反**——**这是 #219 的教训：不能按「LR > Wald」判断正确性，必须用空模型 `ll` 校验。**
+**退化守卫**：**`alpha < 1e-6` 时**不计算 LR**，仍报 Wald**——**因该区间 `chi2` 本身不可靠（`se` 偏小 9 倍，见 #453–#458），**在其上构造 LR 会继承该错误**。**同时 #458 的告警仍会触发，告知 `se` 不可靠。**
 | `nocnsreport`/`collinear` | 无（二者均非独立选项） | ✅ | — | **同 §6.4 行**：`collinear` 对 `regress` 是 `r(198)` 拒绝（保留共线是默认），**本包渲染已正确**（`summary()` 含 `note: ... omitted because of collinearity` 与 `0  (omitted)`）；`nocnsreport` 在无约束时**输出逐字节相同**（实测两种估计器）。**注**：表格须经 `result.summary()`，`str()` 返回 repr |
 | `intpoints(#)` | `fit(intpoints=12)` | ✅ | panel_nonlinear.py:1535 | |
 | maximize_options | `fit(maxiter,strict)` | ⚠️ | | |

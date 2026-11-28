@@ -3513,6 +3513,7 @@ class PanelPoisson(_PanelBase):
         strict: bool = False,
         constraints: Any = None,
         corr: str = "exchangeable",
+        lrmodel: bool = False,
     ) -> StataResults:
         requested_cov = (
             "nonrobust" if cov_type is None else str(cov_type).strip().lower()
@@ -3625,6 +3626,7 @@ class PanelPoisson(_PanelBase):
             robust=requested_cov != "nonrobust",
             restriction=_restriction,
             intpoints=intpoints,
+            lrmodel=lrmodel,
         )
 
     def _fit_conditional(
@@ -3769,6 +3771,7 @@ class PanelPoisson(_PanelBase):
     def _fit_random(
         self, *, maxiter: int, strict: bool, robust: bool = False, restriction: Any = None,
         intpoints: int = 12,
+        lrmodel: bool = False,
     ) -> StataResults:
         """Gamma random effect, integrated in closed form.
 
@@ -3913,6 +3916,28 @@ class PanelPoisson(_PanelBase):
             )
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
+
+        # ``lrmodel`` SWAPS THE WALD TEST FOR A LIKELIHOOD-RATIO TEST against the intercept-only model under the
+        # same random-effects structure. MEASURED on StataNow 19.5 (40 panels x 8 periods, `xtpoisson yc x`): the
+        # default gives e(chi2) 41.082885 with e(ll) -508.636769, `lrmodel` gives 40.984718 with the SAME e(ll),
+        # and `xtpoisson yc` alone gives -529.129128 -- and 2*(-508.636769 - (-529.129128)) = 40.984718, matching
+        # to six decimals. NOTE THE DIRECTION: downward, like xttobit.
+        #
+        # IT REFUSES WHEN THE RANDOM EFFECT HAS COLLAPSED. At alpha ~ 4.5e-8 the numerical Hessian cannot resolve
+        # the lnalpha direction (rounds 219-225), so the full model's own chi2 is already unreliable there and an LR
+        # statistic built on it would inherit that. The warning above states the same condition for the SEs.
+        _chi2type = "Wald"
+        _collapsed = bool(np.isfinite(alpha) and alpha < 1e-6)
+        if lrmodel and not _collapsed:
+            _ll_null = self._intercept_only_loglik()
+            if _ll_null is not None and np.isfinite(_ll_null):
+                statistic = float(2.0 * (llf - _ll_null))
+                _lr_df = len(positions)
+                p_value = (
+                    float(stats.chi2.sf(statistic, _lr_df)) if _lr_df > 0 else float("nan")
+                )
+                _chi2type = "LR"
+
         mu = np.exp(np.clip(X @ theta[:k], -_ETA_CLIP, _ETA_CLIP))
 
         # `vce(jackknife)` AND `vce(bootstrap)` ARE RESAMPLING ESTIMATORS, evaluated by REFITTING.
@@ -3992,7 +4017,7 @@ class PanelPoisson(_PanelBase):
             ll0=_pooled_poisson_loglike(X, y, self._row_weights),
             df_m=len(positions),
             extra={
-                "chi2type": "Wald",
+                "chi2type": _chi2type,
                 "chi2": statistic,
                 "p": p_value,
                 "alpha": alpha,

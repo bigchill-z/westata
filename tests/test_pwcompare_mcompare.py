@@ -40,6 +40,10 @@ STATA = {
     # the proper Sidak critical value reproduces it to the printed digits, and it sits .0009 inside Bonferroni's
     # exactly as theory requires.
     "sidak": (0.2965481, 0.9511900),
+    # SCHEFFE WAS WRONG UNTIL ROUND 178, and the reason was a mis-transcribed formula rather than a mis-transcribed
+    # value: this package used sqrt(m*F(level; 1, df)) = 3.4086475 where Stata's interval implies 2.4601848. The correct
+    # form is sqrt((m-1)*F(level; m-1, df)) = 2.4601857, which reproduces the printed bounds to every digit.
+    "scheffe": (0.2885249, 0.9592131),
 }
 
 
@@ -202,3 +206,35 @@ def test_sidak_interval_matches_stata() -> None:
     # and it must still be distinguishable from bonferroni, or the method is not implemented at all
     bonferroni = _first_row("bonferroni")
     assert numbers[3] < bonferroni[3], "sidak's upper bound must sit inside bonferroni's"
+
+
+def test_scheffe_interval_matches_stata() -> None:
+    """SCHEFFE'S CRITICAL VALUE IS sqrt((m-1)*F(level; m-1, df)), not sqrt(m*F(level; 1, df)).
+
+    MEASURED on StataNow 19.5 (300 obs, `regress y x i.g`, `pwcompare g, mcompare(scheffe)`):
+        2 vs 1 | .623869  .1363085  [.2885249, .9592131]
+    Its half-width .3353441 divided by se .1363085 gives 2.4601848, while sqrt((3-1)*F(.95; 2, 296)) = 2.4601857 --
+    agreement to 9e-7, so the df is the residual df of the model INCLUDING the intercept and both dummies.
+
+    THE OLD CODE HAD BOTH TERMS WRONG -- the multiplier was m rather than m-1, and the F distribution used 1 numerator
+    degree of freedom rather than m-1 -- which is why its interval was 38% too wide ([.1592351, 1.0885029]).
+    """
+
+    numbers = _first_row("scheffe")
+    assert numbers[2] == pytest.approx(STATA["scheffe"][0], abs=5e-7)
+    assert numbers[3] == pytest.approx(STATA["scheffe"][1], abs=5e-7)
+
+
+def test_the_four_adjustments_are_strictly_ordered() -> None:
+    """noadjust < sidak < bonferroni < scheffe, which is the textbook ordering for a three-level factor.
+
+    THIS ORDERING TEST IS WHAT THE SUITE WAS MISSING for both sidak (round 176) and scheffe (round 178): each method's
+    interval was checked against its own p-value, a purely INTERNAL consistency property that held before and after both
+    defects. Only a BETWEEN-method inequality can catch one method quietly reusing another's critical value.
+    """
+
+    halves = {}
+    for adjust in ("noadjust", "sidak", "bonferroni", "scheffe"):
+        row = _first_row(adjust)
+        halves[adjust] = (row[3] - row[2]) / 2.0
+    assert halves["noadjust"] < halves["sidak"] < halves["bonferroni"] < halves["scheffe"]

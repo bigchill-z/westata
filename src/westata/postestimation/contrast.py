@@ -475,7 +475,19 @@ def _adjust_rows(
         # rebuild the interval from the corresponding critical value.
         statistic = float(getattr(row, "statistic", 0.0))
         if method == "scheffe":
-            critical = float(np.sqrt(count * stats.f.ppf(level, 1.0, df)))
+            # SCHEFFE'S CRITICAL VALUE: sqrt((m-1) * F(level; m-1, df)), NOT sqrt(m * F(level; 1, df)).
+            #
+            # THE TWO ARE DIFFERENT IN BOTH THE MULTIPLIER AND THE DEGREES OF FREEDOM, and this package had the wrong
+            # pair: sqrt(m*F(.,1,df)) with m=3 gives 3.4086475 while Stata's interval on the reference fixture implies
+            # 2.4601848. MEASURED on StataNow 19.5 (300 obs, `regress y x i.g`, `pwcompare g, mcompare(scheffe)`):
+            #     2 vs 1 | .623869  .1363085  [.2885249, .9592131]
+            # half-width .3353441 / se .1363085 = 2.4601848, and sqrt((m-1)*F(.95; 2, 296)) = 2.4601857 -- agreement to
+            # 9e-7. The df is 296 = 300 - 4, i.e. the residual df of the model INCLUDING the intercept and both dummies.
+            #
+            # The m-1 in the numerator is what distinguishes Scheffe from a Bonferroni-style correction: it compares
+            # against the F distribution of the whole factor (m-1 numerator df), which is the construction Scheffe's
+            # method is defined by.
+            critical = float(np.sqrt((count - 1.0) * stats.f.ppf(level, count - 1.0, df)))
         elif method == "bonferroni":
             # THE CRITICAL VALUE USES alpha/m, NOT alpha. This line used to read
             #     tail = (1.0 - level) / (1.0 if method == "bonferroni" else 1.0)

@@ -183,6 +183,9 @@ class SurveyDesign:
     poststrata: str | None = None
     postweight: str | None = None
     subpop: str | None = None
+    # `svyset, dof(#)`: overrides the design degrees of freedom (#PSU - #strata). MEASURED on StataNow 19.5: the standard
+    # errors are IDENTICAL with and without it, so it reaches only the t/F reference distribution.
+    dof: int | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -198,6 +201,12 @@ class SurveyDesign:
         if not self.psu:
             raise ValueError("svyset: psu must name a column")
         object.__setattr__(self, "singleunit", _canonical_singleunit(self.singleunit))
+        if self.dof is not None:
+            if int(self.dof) != self.dof or int(self.dof) < 1:
+                raise ValueError(
+                    f"svyset: dof must be a positive whole number, got {self.dof!r}"
+                )
+            object.__setattr__(self, "dof", int(self.dof))
 
     # ------------------------------------------------------------------ setup
     @classmethod
@@ -213,6 +222,7 @@ class SurveyDesign:
         poststrata: str | None = None,
         postweight: str | None = None,
         subpop: str | None = None,
+        dof: int | None = None,
     ) -> "SurveyDesign":
         """Declare the design carried by ``frame``.
 
@@ -248,6 +258,7 @@ class SurveyDesign:
             poststrata=poststrata,
             postweight=postweight,
             subpop=subpop,
+            dof=dof,
         )
 
     # -------------------------------------------------------------- bind data
@@ -392,6 +403,7 @@ class SurveyDesign:
             psus_by_stratum=psus_by_stratum,
             fpc_factor=fpc_factor,
             singleunit=self.singleunit,
+            dof=self.dof,
         )
 
     def _fpc_factors(
@@ -464,6 +476,11 @@ class SurveyLayout:
     psus_by_stratum: Mapping[int, np.ndarray]
     fpc_factor: Mapping[int, float]
     singleunit: str = "certainty"
+    # `svyset, dof(#)` OVERRIDES THE DESIGN DEGREES OF FREEDOM. MEASURED on StataNow 19.5 (400 rows, 4 strata x 20 PSUs):
+    # the default is df_r = 76 = 80 - 4, while `svyset psu, strata(str) dof(3)` reports e(df_r) = 3 and dof(50) reports
+    # 50 -- and _se[x] is IDENTICAL at .05287719 in all three. So dof() reaches only the t/F reference distribution used
+    # for confidence intervals and p-values; it never moves the point estimates or the standard errors.
+    dof: int | None = None
 
     @property
     def n_obs(self) -> int:
@@ -479,8 +496,14 @@ class SurveyLayout:
 
     @property
     def df_r(self) -> int:
-        """Design degrees of freedom: ``#PSU - #strata``."""
+        """Design degrees of freedom: ``#PSU - #strata``, or ``dof(#)`` when that was given to ``svyset``.
 
+        MEASURED: ``svyset, dof(3)`` reports e(df_r) = 3 on a design whose own count is 76, and the standard errors do
+        not change -- so this override affects the reference distribution, not the variance.
+        """
+
+        if self.dof is not None:
+            return int(self.dof)
         return self.n_psu - self.n_strata
 
     @property

@@ -690,3 +690,61 @@ def test_svyset_applies_to_any_frame_with_the_declared_columns(frame):
     assert float(result.e["N_psu"]) == 18
     assert float(result.e["N_strata"]) == 3
     assert float(result.e["df_r"]) == 15
+
+
+def _dof_frame():
+    """A design whose own degrees of freedom are 76 = 80 PSUs - 4 strata."""
+
+    rng = np.random.default_rng(4321)
+    n = 400
+    strata = np.repeat(np.arange(4), 100)
+    psu = np.tile(np.repeat(np.arange(20), 5), 4)
+    x = rng.normal(size=n)
+    y = 1.0 + 2.0 * x + rng.normal(size=n)
+    return pd.DataFrame(
+        {"y": y, "x": x, "str": strata, "psu": psu, "w": np.ones(n)}
+    )
+
+
+def test_svyset_dof_overrides_the_design_degrees_of_freedom() -> None:
+    """``svyset, dof(#)``.
+
+    MEASURED on StataNow 19.5: the design's own count is 76 (80 PSUs - 4 strata), and ``dof(3)`` reports e(df_r) = 3
+    while ``dof(50)`` reports 50.
+    """
+
+    frame = _dof_frame()
+    for requested in (3, 50):
+        design = ws.SurveyDesign.from_frame(
+            frame, psu="psu", strata="str", weights="w", dof=requested
+        )
+        fitted = ws.SurveyRegress.from_frame(frame, "y ~ x", design=design).fit()
+        assert float(fitted.e["df_r"]) == float(requested)
+
+
+def test_svyset_dof_does_not_change_the_standard_errors() -> None:
+    """THE MEASURED SURPRISE. On StataNow 19.5 _se[x] is .05287719 at the default, at dof(3) and at dof(50) alike -- the
+    option reaches only the t/F reference distribution, so confidence intervals and p-values move while the variances do
+    not. Asserting this stops a future round from "fixing" dof by rescaling the standard errors.
+    """
+
+    frame = _dof_frame()
+    baseline = None
+    for requested in (None, 3, 50):
+        design = ws.SurveyDesign.from_frame(
+            frame, psu="psu", strata="str", weights="w", dof=requested
+        )
+        fitted = ws.SurveyRegress.from_frame(frame, "y ~ x", design=design).fit()
+        slope_se = float(np.asarray(fitted.bse, dtype=float)[1])
+        if baseline is None:
+            baseline = slope_se
+        assert slope_se == pytest.approx(baseline, abs=1e-12)
+
+
+def test_svyset_dof_rejects_a_non_positive_value() -> None:
+    frame = _dof_frame()
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="dof"):
+            ws.SurveyDesign.from_frame(
+                frame, psu="psu", strata="str", weights="w", dof=bad
+            )

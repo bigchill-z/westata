@@ -6282,3 +6282,16 @@ Denominator | 296
 **方法论**：**这正是 #420 决定「逐处阅读而非批量替换」的兑现——**如果批量替换，**`truncreg` 会直接崩溃（幸运），而更危险的情形是某个估计器的位置与标签恰好重合（如 `RangeIndex` 输入），**那时批量替换会静默给出错误标签。**
 **仍待**：**`limited.py` 其余路径（`tobit`/`heckman`/`etregress`，`:2056/2065/2177`）与 `nonlinear.py`（`nl`，5 处）**——**同样需逐处确认 `kept_index` 的语义。**
 **测试**：`test_esample_gap.py` 增至 **8 项**（**新增项断言标签存在、且每个保留行的响应值均在截断限之上**）。`limited`/`esample` 套件 **197 项通过**、`truncreg`/`tobit`/`heckman`/`limited`/`esample` **605 项通过**，命名检查器 0 待修。 |
+| #422 limited.py 全部估计路径的 esample 已修复 | 审计 §1042 | — | 续 #421 | **本轮修复四处**：**`gnbreg`（`:2063` 上游 + `:2072` 记录帧）**、**`intreg`（`:2184` + `:2212`）**、**`heckman`/`etregress` 共用的 `_select_and_subset`（`:3308`）与 `_drop_missing`（`:3334`）**。
+**实测**：
+| 估计器 | `nobs` | `model_data.index[:3]` |
+|---|---|---|
+| `gnbreg` | `99` | **`['o1','o2','o3']`** |
+| `heckman` | `102` | **`['o0','o1','o2']`** |
+| `etregress` | `200` | **`['o0','o1','o2']`** |
+| `truncreg`（#421）| `70` | **`['o1','o2','o3']`** |
+
+**`limited.py` 至此除 `:873`/`:891` 两个**内部工具函数**（非估计帧，用于重抽样内部）外，已无标签丢失。**
+**`.loc` 的判定**：**本文件所有路径的 `kept`/`kept_index` 均为**标签**（`build_design` 返回帧自身索引），**故 `.loc` 全部保留**——**与 `linear.py` 的位置语义相反**（#421 已因此崩溃一次）。**本轮逐处核对后确认一致，未再出现崩溃。**
+**仍待**：**`nonlinear.py`（`nl`）的 5 处**——**其中 `:2517` 是链式 `data.loc[kept].reset_index(drop=True).iloc[rows].reset_index(...)`**，**需单独判断其两次重置各自的用途。**
+**测试**：`test_esample_gap.py` 增至 **10 项**（**新增 `gnbreg` 与 `heckman`+`etregress` 两组**）。`limited` 全套 **1869 项通过、0 失败**；`limited`/`esample` **199 项通过**，命名检查器 0 待修。 |

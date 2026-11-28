@@ -245,3 +245,73 @@ def test_truncreg_now_keeps_the_callers_labels() -> None:
     assert set(labels).issubset(set(frame.index))
     # every retained row must be at or above the truncation limit
     assert (frame.loc[labels, "y"] >= 0.5).all()
+
+
+def test_gnbreg_keeps_the_callers_labels() -> None:
+    """limited.py's OTHER from_formula paths now preserve labels too (round 189).
+
+    gnbreg, intreg and the heckman/etregress helpers each reset the caller's index; all of those resets are gone. The
+    .loc accesses stay, because these estimators' build_design returns the frame's own LABELS rather than patsy positions --
+    the point round 188 learned by crashing on an .iloc substitution.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    y = rng.poisson(np.exp(0.5 * x)).astype(float)
+    frame = pd.DataFrame(
+        {"y": y, "x": x, "z": x * 0.5}, index=[f"o{i}" for i in range(n)]
+    )
+    frame.loc[["o0"], "y"] = np.nan
+
+    fitted = ws.GeneralizedNegBinRegress.from_formula(
+        "y ~ x", frame, lnalpha="z"
+    ).fit()
+
+    labels = list(fitted.model_data.index)
+    assert int(fitted.nobs) == 99
+    assert labels[:3] == ["o1", "o2", "o3"], f"gnbreg lost the labels: {labels[:3]}"
+    assert "o0" not in labels
+
+
+def test_heckman_and_etregress_keep_the_callers_labels() -> None:
+    """THE TWO-EQUATION ESTIMATORS, through the shared _select_and_subset helper.
+
+    Both route through helpers that reset the index twice -- once for the subset, once after listwise deletion. MEASURED: on
+    a labelled frame heckman reports model_data.index starting ['o0','o1','o2'] and etregress likewise, where both previously
+    renumbered from zero.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 200
+    x = rng.normal(size=n)
+    z = rng.normal(size=n)
+    selected = ((0.5 * x + 0.4 * z + rng.normal(size=n)) > 0).astype(float)
+    outcome = 1.0 + 0.5 * x + rng.normal(size=n)
+    frame = pd.DataFrame(
+        {
+            "y": np.where(selected > 0, outcome, np.nan),
+            "y2": 1.0 + 0.5 * x + 0.8 * selected + rng.normal(size=n),
+            "x": x,
+            "z": z,
+            "sel": selected,
+            "tr": selected,
+        },
+        index=[f"o{i}" for i in range(n)],
+    )
+
+    heckman = ws.Heckman.from_formula("y ~ x + select(sel ~ z)", frame).fit()
+    heckman_labels = list(heckman.model_data.index)
+    assert all(str(label).startswith("o") for label in heckman_labels[:5]), (
+        f"heckman lost the labels: {heckman_labels[:3]}"
+    )
+    assert set(heckman_labels).issubset(set(frame.index))
+
+    etregress = ws.EndogenousTreatmentRegress.from_formula(
+        "y2 ~ x + treat(tr ~ z)", frame
+    ).fit()
+    etregress_labels = list(etregress.model_data.index)
+    assert all(str(label).startswith("o") for label in etregress_labels[:5]), (
+        f"etregress lost the labels: {etregress_labels[:3]}"
+    )
+    assert set(etregress_labels).issubset(set(frame.index))

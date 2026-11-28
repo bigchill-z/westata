@@ -2060,7 +2060,9 @@ class GeneralizedNegBinRegress(_MLLimitedBase):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
-        data = data.reset_index(drop=True)
+        # NO reset_index HERE: it renumbered the rows and destroyed the link from a residual back to its source row, which
+        # is what Stata's e(sample) preserves. `kept` below are LABELS (build_design returns the frame's own index for
+        # these estimators), so .loc stays correct -- see the truncreg path for the case where they are positions.
         if lnalpha is None:
             raise ConsistencyError(
                 "gnbreg: lnalpha() is required; with no dispersion covariates the model is "
@@ -2069,7 +2071,7 @@ class GeneralizedNegBinRegress(_MLLimitedBase):
         X, names, kept = build_design(formula, data)
         lhs = formula.split("~", 1)[0].strip()
         response = data.loc[kept, lhs].to_numpy(dtype=float)
-        frame = data.loc[kept].reset_index(drop=True)
+        frame = data.loc[kept].copy()
         Z, z_names, _ = build_design(
             f"{lhs} ~ {lnalpha}" if isinstance(lnalpha, str) else lnalpha, frame
         )
@@ -2181,7 +2183,7 @@ class IntervalRegress(_MLLimitedBase):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
-        data = data.reset_index(drop=True)
+        # Labels kept, as in the other from_formula paths above.
 
         if "~" not in formula:
             raise ConsistencyError(
@@ -2209,7 +2211,7 @@ class IntervalRegress(_MLLimitedBase):
         lower = data.loc[kept_index, lower_column].to_numpy(dtype=float)
         upper = data.loc[kept_index, upper_column].to_numpy(dtype=float)
         model = cls(lower, upper, X, param_names=names)
-        model._model_data = data.loc[kept_index].reset_index(drop=True)
+        model._model_data = data.loc[kept_index].copy()
         model._pweight = None
         if pweight is not None:
             if not isinstance(pweight, str):
@@ -3305,7 +3307,7 @@ def _parse_two_equation(
         raise TypeError("data must be a pandas DataFrame")
     if subset is not None:
         data = data.loc[subset]
-    data = data.reset_index(drop=True)
+    # Labels kept: the row names are what e(sample) exists to preserve, and nothing downstream needs them renumbered.
 
     outcome_formula, second_formula = _split_equation(formula, keyword, command)
     return outcome_formula, second_formula, data
@@ -3331,7 +3333,7 @@ def _drop_missing(
             f"{command}: every observation has a missing value in "
             f"{', '.join(columns)}; nothing left to estimate"
         )
-    return kept.reset_index(drop=True)
+    return kept
 
 
 # ------------------------------------------------------------------ heckman

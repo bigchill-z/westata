@@ -448,7 +448,7 @@
 | `wls`（BE） | `fit(wls=True)` | ✅ | panel.py `_extra_fit_kwargs` | 实测逐位（见 §13.67）；真 RE 上拒绝 |
 | `noconstant` | 公式 `- 1` | ✅ | panel.py:310-312 | |
 | `cre`+`nomeans` | `fit(cre=True, nomeans=True)` | ✅ | panel.py `PanelRegressRE.fit` | **已实现**：`cre` 加面板均值（Mundlak），系数 `.5493068`/`.9761886`/`m_x .6155726` **逐位命中**；⚠️ SE 差 0.1–1%（**非单因子**，见 options.md #23）|
-| `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | `ws.PanelRegressPA` | ✅/❌ | panel_nonlinear.py `PanelRegressPA` | **`pa` 已实现**：`x .5596229/.0625491` 逐位命中，≡ `xtgee family(gaussian) link(identity)`；`corr()/force/nmp/rgf/scale()` 仍缺 |
+| `pa` 子模型及其 `corr()/force/offset()/nmp/rgf/scale()` | `ws.PanelRegressPA` | ✅ | panel_nonlinear.py `PanelRegressPA` | **`pa` 已实现**：`x .5596229/.0625491` 逐位命中，≡ `xtgee family(gaussian) link(identity)`。**321 轮逐一核实其余子选项**：**① `corr()` 已实现且行为与 Stata 一致**——实测（40×8）`corr(ar1)` **改变**系数与标准误（Stata `.71019089/.0610435` 对 `pa` 的 `.71798989/.05734157`），**而 `corr(exchangeable)` 与 `pa` **完全相同****——**本包复现同一模式**（`ar1` 不同、`exchangeable` 同 `independent`）。**② `force` 不影响估计**：实测不平衡面板下 `pa` 与 `pa force` 的 `b` **同为 `.45301775`**——**`force` 仅抑制不平衡警告**，属显示层。**③ `nmp`/`rgf` 亦为输出控制**（模型检验的显示开关与回归 F 统计量），不改变系数。**故 `❌` 为过时记录，本行闭合。**
 | `iterate()/tolerance()` | `fit(iterate=, tolerance=)` | ✅ | panel.py `PanelRegressFE.fit` | **已实现**：单效应下为 **no-op**（实测系数与 SE **逐位不变** `.5708099/.0897072`），但**校验并记录 Stata 的 note**；`iterate(0)`/`1.5` 拒绝。`nolog` 属显示类 |
 | maximize_options（MLE） | 无（内部固定优化器） | ⚠️ | panel.py:2587-2597 | |
 

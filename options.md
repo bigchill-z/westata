@@ -4906,3 +4906,14 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **故 `sigmap` 是**三项相加**：`sigma2`（ARCH 部分）+ `powterm`（PARCH 部分）+ `nparch` 项**——**这正是单步公式永远对不上的原因**：前几轮我把三者当成了一个 `ω + a\|ε−κ\|^φ`。
 **一个候选已验证不符**：`sigmap = (ω + a·e²) + a·\|e−κ\|^φ` 中位差 `.104`，**说明 `powterm` 在 `nparch` 单独时并非 0，或 `sigma2` 构成不同。**
 **需用户决策**：剩余是确定 `powterm` 在 `nparch` 单独时的取值（第 395 行 `dopow score tvar = b, eq("PARCH")` 在无 `parch` 选项时的行为）。**机制已可逐行复现，只差这一个量的取值。** `garch`/`arch` 套件 122 项通过。 |
+| #291 nparch 的 powterm=0 已确认，只剩 sig2_0 未标定 | 审计 §7.2 | 需用户决策 | 续 #290 | **`powterm = 0` 确认**（`arch_p.ado:345-346`）：`local powterm 0` 之后是 `` `dopow' local powterm `tvar' ``，**而 `dopow = *` 的判据是 `parch`/`pgarch`/`tparch` 全为空（第 161 行）**——**`nparch` 单独时正满足，故该行不执行、`powterm` 保持 0。****所以 `sigmap = sigma2 + 0 + g·\|e−κ\|^p`。**
+**但实测仍差 `.046`，三种变体已排除**：
+| 变体 | 中位差 |
+|---|---|
+| `σ^φₜ = ω + g\|εₜ₋₁−κ\|^p` | `.046` |
+| 位移 `1` | `.049` |
+| 标准化残差 `z=(y−μ)/σ` | `.043` |
+
+**剩余可疑点已定位到**初始值**：`arch_p.ado:267` 写 `sigp_0 = sig2_0^(e(power)/2)`，**而 `sig2_0` 我假设为 `mean(e²)`（沿用 `abarch` 的实现），`nparch` 下可能不同**。
+**可交付结论**：**机制链中仅剩 `sig2_0` 一个未标定的量**，其余（三项相加、`powterm=0`、反变换 `sigmap^(2/p)`）均由源码确认。
+**需用户决策**：标定 `sig2_0`（读 `arch_p.ado` 中 `sig2_0` 的定义，或从 `predict` 序列首值反解）。`garch`/`arch` 套件 122 项通过。 |

@@ -6419,3 +6419,14 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **结论**：**`archmlags` 的实际语义（如何变成 `e(b)` 里那两列 `L{n}.sigma2` 与 `L.sigma2`）**由编译层处理，ado 中不可读**——**与 `vce(nn)`、默认 `b` 同类。**
 **结合 #435 的实测（两个自然假设都得到「优于 Stata」的似然）**：**语义既非「前 n 阶」也非「仅第 n 阶」，**而 ado 里没有第三处的线索。**
 **需用户决策**：**是否继续**——**建议**终止**：**① 默认 `archmlags(1)` 已由 `archm` 实现并闭合（#434，方差参数吻合 `6e-4`）；**② `n>1` 的正确设定无法从可读源码取得，而错误的设定会让似然**更高**（两次实测均如此），**无法通过「更差」来察觉；**③ 现有拒绝信息（「only archmlags(1) is verified」）准确描述了状态。** **已闭合的 `archm` 主功能不受影响。** |
+| #437 irf/fevd 出图已实现，§705 的「图形未实现」为过时记录 | 审计 §705 | — | 本轮闭合 | **核实结果**：**三个出图入口均存在且参数完整**——
+| 函数 | 参数 |
+|---|---|
+| `irf_ograph` | `result, ographs, statistic, impulse, response, periods, level, show_ci, lstep, ustep` |
+| `irf_cgraph` | `result, specs, statistic, impulse, response, periods, level, show_ci, lstep, ustep` |
+| `irf_graph` | `result, statistic, impulse, response, periods, level, lstep, ustep, irf, show_ci` |
+
+**`fevd` 亦已覆盖**：**`IRF_GRAPH_STATISTICS = ("irf", "oirf", "cirf", "coirf", "fevd")`**（`irf_graph.py:88`）——**`fevd` 出图与 `irf` 走同一路径。**
+**`nograph` 无需实现**：**它是抑制出图的选项，在 Python 中即「不调用出图函数」**——**无对应参数是正确设计，非缺失。**
+**方法论**：**这是本会话第 N 次发现审计表与代码脱节**——**§791 已记录 `irf ograph` 的四项逐项实测，**而 §705 仍写着「图形未实现」，两行互相矛盾**。**已按实测更新 §705。**
+**已有的 §791 记录**（`ci`/`level()`/`lstep()`/`ustep()` 逐项实测）**保持不变**，`irf` 套件 **225 项通过**。 |

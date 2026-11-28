@@ -702,7 +702,7 @@
 |---|---|---|---|---|
 | `lags(numlist)` | `lags: int\|Sequence` | ✅ | varbasic.py:480 | 支持 numlist |
 | `step(#)` | `irf_table(steps=8)` | ⚠️ | irf_table | 在 irf_table 而非 varbasic |
-| `irf`/`fevd`/`nograph`（出图） | 无 | ❌ | | 图形未实现（见 §7.14） |
+| `irf`/`fevd`/`nograph`（出图） | **`irf_graph`、`irf_ograph`、`irf_cgraph` 三者均已实现** | ✅ | postestimation/irf_graph.py | **原记录「图形未实现」已过时（本轮核实）**：**三个出图入口均存在且参数完整**——**`irf_ograph(result, ographs, statistic, impulse, response, periods, level, show_ci, lstep, ustep)`**、**`irf_cgraph(...)` 同构**、**`irf_graph(result, statistic, impulse, response, periods, level, lstep, ustep, irf, show_ci)`**。**`fevd` 亦覆盖**：**`IRF_GRAPH_STATISTICS = ("irf", "oirf", "cirf", "coirf", "fevd")`**（**`irf_graph.py:88`**）——**即 `fevd` 出图走同一条路径，非仅 `irf`。****`irf_graph` 的文档明确「One subgraph per impulse-response combination, which is Stata's default」**，**与 `irf ograph` 的默认行为一致。** **`nograph` 是抑制出图的选项，在 Python 中即「不调用出图函数」**——**无对应参数是正确设计。****`ci`/`level()`/`lstep()`/`ustep()` 四项已在 §791 逐项实测（见该行）。**
 | `trend`（westata 扩展，Stata 无） | `trend="c"` | — | varbasic.py:481 | 非 Stata 选项 |
 
 ### 7.6 `dfuller`/`pperron`

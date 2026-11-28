@@ -1086,7 +1086,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat classification` | `cutoff()` ✅ / `all=` ✅ | **完全覆盖**；`all` 需 `result.source_data`，见 §13.112 |
 | `estat esize` | `epsilon`/`omega`/`level` ✅ | **完全覆盖**（独立 `esize` 命令的 cohensd 等属另一命令） |
 | `estat lroc`/auc | AUC ✅ + `all=` ✅ + `beta=` ✅ | **完全覆盖**（绘图项 ⛔）；见 §13.113、§13.114 |
-| `estat moran` | `errorlag()` ✅ | 数值一致性 ⚠️ |
+| `estat moran` | `errorlag()` ✅（**可重复，多个矩阵相加**）| **数值口径与 Stata 不同，但属**可解释的边界**** | **`estat_moran(result, errorlag=)` 已实现**，**接受单矩阵或矩阵序列**（`sthlp:66-68`：`errorlag()` 可重复以测高阶）。**数值差异的原因已定位并写入文档字符串**：**Stata 的 `r(chi2)` 公式**不在本地**——**方法章节是外部资料，且 `estat moran` 的 ado 是编译内置（builtin），无源码可读**。**故本包报告的是**标准随机化 Moran 检验**——**其 p 值在「无空间相关」原假设下精确，**但不保证与 Stata 的 `r(chi2)` 同值。****这是**信息边界**而非实现缺陷，与 `rdrobust` 的默认 `b`、`vce(nn)` 同类：**Stata 不做该检验时无参考值可得，而编造一个数比报告一个口径明确的不同值更糟。**
 | `estat mundlak` | `estat_mundlak(...)` | ✅ | postestimation | **已实现** |
 | `estat weakrobust` | `estat_weakrobust(...)` | ✅ | postestimation | **已实现** |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |

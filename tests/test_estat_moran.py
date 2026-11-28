@@ -257,3 +257,48 @@ def test_to_dict_reports_the_r_names(fitted) -> None:
     assert set(table) == {"chi2", "df", "p"}
     for value in table.values():
         assert np.isfinite(value)
+
+
+def _moran_frame(seed: int, spatial: bool):
+    rng = np.random.default_rng(seed)
+    n = 100
+    x = rng.normal(size=n)
+    error = rng.normal(size=n)
+    if spatial:
+        for index in range(1, n):
+            error[index] = 0.7 * error[index - 1] + 0.3 * error[index]
+    y = 1.0 + 0.5 * x + error
+    weights = np.zeros((n, n))
+    for index in range(n - 1):
+        weights[index, index + 1] = 1.0
+        weights[index + 1, index] = 1.0
+    frame = pd.DataFrame({"y": y, "x": x})
+    return ws.Regress.from_formula("y ~ x", frame).fit(), weights
+
+
+def test_the_test_detects_real_spatial_dependence() -> None:
+    """A SANITY CHECK ON THE DIRECTION, because this statistic cannot be matched to Stata.
+
+    Stata's `r(chi2)` formula is not locally available -- its methods section is external and the ado is a compiled
+    builtin -- so this package reports the standard randomisation-based Moran test instead. That means the VALUE cannot be
+    pinned against Stata, and the honest thing to pin is that the test behaves like a spatial-correlation test at all.
+
+    MEASURED: with no injected dependence z is +0.53/+0.47/+1.71 (p .5985/.6365/.0873); with an AR(1) error structure
+    z is +7.20/+7.33/+7.97 and p is 0.0000 in all three. A test that could not separate those two would be reporting a
+    number with no meaning, whether or not it happened to be close to Stata's.
+    """
+
+    for seed in (11, 22, 33):
+        independence_fit, weights = _moran_frame(seed, spatial=False)
+        dependence_fit, weights = _moran_frame(seed, spatial=True)
+
+        null = ws.estat_moran(independence_fit, errorlag=weights)
+        alternative = ws.estat_moran(dependence_fit, errorlag=weights)
+
+        assert float(null.pvalue) > 0.01, (
+            f"seed {seed}: no dependence injected but p={float(null.pvalue):.4f} rejects -- the test is too eager"
+        )
+        assert float(alternative.z) > 5.0, (
+            f"seed {seed}: strong spatial dependence but z={float(alternative.z):.2f} -- the test is not seeing it"
+        )
+        assert float(alternative.z) > float(null.z), "the dependent case must give the larger statistic"

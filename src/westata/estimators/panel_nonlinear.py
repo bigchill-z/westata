@@ -1772,7 +1772,7 @@ class _PanelBase:
                 for _lag in range(1, min(len(_vec), size) + 1):
                     working[lag == _lag] = _vec[_lag - 1]
                 np.fill_diagonal(working, 1.0)
-            if structure in ("ar", "ar1"):
+            elif structure in ("ar", "ar1"):
                 # xt.pdf p186: "The working correlation matrix for the AR model is calculated as a function of Toeplitz
                 # matrices formed from the alpha vector; see Newton (1988)." The alpha vector holds PARTIAL
                 # autocorrelations (the ar(#) coefficients), and the working matrix is the Toeplitz matrix of the

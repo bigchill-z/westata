@@ -212,3 +212,36 @@ def test_sureg_now_keeps_the_callers_labels() -> None:
     labels = list(fitted.model_data.index)
     assert labels[:3] == ["o0", "o1", "o2"], f"sureg lost the caller's labels: {labels[:3]}"
     assert set(labels) == set(frame.index)
+
+
+def test_truncreg_now_keeps_the_callers_labels() -> None:
+    """TRUNCREG DROPS ROWS TWICE -- outside the formula sample and outside the truncation limits -- and kept neither set of
+    names.
+
+    limited.py reset the caller's index at :1610 and again when recording the frame at :1621 and :1637. All three are gone.
+
+    THE .loc-versus-.iloc TRAP APPEARED HERE IN THE OPPOSITE DIRECTION. Round 183's linear.py receives POSITIONS from patsy,
+    so .iloc is right there. This estimator's build_design returns the frame's OWN INDEX, so the same substitution raised
+    "invalid literal for int() with base 10: 'o0'" -- .loc is correct here and only the reset had to go. That is why the
+    sites were read one at a time instead of swept.
+
+    MEASURED: a 100-row frame labelled o0..o99 truncated at 0.5 gives nobs 70 and model_data.index starting
+    ['o1', 'o2', 'o3'] -- the 30 observations below the limit are absent by NAME, not merely by count.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    y = np.maximum(1.0 + 0.5 * x + rng.normal(size=n), 0.5)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+
+    fitted = ws.Truncreg.from_formula("y ~ x", frame, lower=0.5).fit()
+
+    labels = list(fitted.model_data.index)
+    assert int(fitted.nobs) == len(labels)
+    assert all(str(label).startswith("o") for label in labels), (
+        f"truncreg lost the caller's labels: {labels[:3]}"
+    )
+    assert set(labels).issubset(set(frame.index))
+    # every retained row must be at or above the truncation limit
+    assert (frame.loc[labels, "y"] >= 0.5).all()

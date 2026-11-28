@@ -1607,7 +1607,14 @@ class TruncatedRegress(_MLLimitedBase):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
-        data = data.reset_index(drop=True)
+        # KEEP THE CALLER'S LABELS. The reset that used to sit here normalised the index for the positional indexing
+        # build_design returns, but it renumbered the rows and destroyed the link from a residual back to its source row --
+        # the loss Stata's e(sample) prevents. MEASURED on a labelled frame, truncreg recorded model_data.index as
+        # [0, 1, 2] with none of the caller's labels.
+        #
+        # `kept_index` ARE LABELS here (build_design returns the frame's own index for this estimator), which is why
+        # .loc below is correct and only the reset had to go. Round 183's linear.py case was the opposite -- there the
+        # positions came back from patsy -- and using .iloc here raised "invalid literal for int() with base 10: 'o0'".
 
         lhs = formula.split("~", 1)[0].strip()
         if lhs not in data.columns:
@@ -1618,7 +1625,7 @@ class TruncatedRegress(_MLLimitedBase):
         y = data.loc[kept_index, lhs].to_numpy(dtype=float)
         # ``_model_data`` must describe the estimation sample, which drops the
         # observations outside the truncation limits in ``__init__``.
-        frame = data.loc[kept_index].reset_index(drop=True)
+        frame = data.loc[kept_index].copy()
         # `ll(varname)` / `ul(varname)`: A STRING NAMES A COLUMN, so the limits become PER-OBSERVATION.
         # MEASURED on StataNow 19.5 (400 rows, per-row lower limits): x 5.2383305, _cons -12.75907,
         # /sigma 2.9008899, e(ll) -207.60081 and e(N) 400 -- against 1.3120837 / -1.4796169 /
@@ -1634,7 +1641,7 @@ class TruncatedRegress(_MLLimitedBase):
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
         model._raw_limits_from_formula = (_raw_limit_lower, _raw_limit_upper)
         mask = _truncation_mask(y, lower, upper)
-        model._model_data = frame.loc[mask].reset_index(drop=True)
+        model._model_data = frame.loc[np.asarray(mask, dtype=bool)].copy()
         # THE WEIGHTS MUST BE FILTERED BY THE SAME MASK. `__init__` drops the truncated-out rows, so an
         # unfiltered weight vector would keep the right LENGTH while pairing weights with the wrong
         # observations -- a silent misalignment no shape check can detect.

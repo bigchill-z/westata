@@ -6276,3 +6276,9 @@ Denominator | 296
 **一个与 `PanelOLS` 相反的要点**：**`sureg` 的 `nobs = 120`（60 观测 × 2 方程），但 `model_data` 是 `(60, 4)`**——**每观测一行、两方程的变量作列**，**故此处**可按位置回写**；**而 `PanelOLS` 因排序改变了行序**，**必须按 `(entity,time)` 连接。** **同一个「恢复标签」的目标，两种不同的实现。**
 **仍待**：**`limited.py`（`tobit`/`heckman`/`etregress`）与 `nonlinear.py`（`nl`）**——**二者各有 3–5 处 `reset_index`，且含 `frame.loc[mask].reset_index()`、**`data.loc[kept].reset_index(drop=True).iloc[rows].reset_index(...)` 等复合变体**（`nonlinear.py:2517`），**需逐处判断其语义，不能批量替换。**
 **测试**：`test_esample_gap.py` 增至 **7 项**（**新增项同时断言 `nobs=120`、`shape=(60,4)` 与标签**，**把「按观测行而非堆叠」这个形状事实也钉住**）。`sureg`/`reg3`/`systems`/`esample`/`estat` 套件 **1305 项通过、0 失败**，命名检查器 0 待修。 |
+| #421 truncreg 的 esample 已修复，且暴露出 `.loc`/`.iloc` 的反向情形 | 审计 §1042 | — | 续 #420 | **修复**：**去掉 `limited.py:1610`（上游）、`:1621`（记录 frame）、`:1637`（截断掩码）三处 `reset_index`。**
+**实测（100 行、标签 `o0..o99`、`lower=0.5`）**：**`nobs = 70`、`index[:3] = ['o1','o2','o3']`**——**被截断的 30 个观测按**名字**缺席**，而不只是数量减少。
+**本轮最重要的发现（一次自我纠错）**：**我先按 #416 的模式把 `.loc[kept_index]` 改成 `.iloc[kept_index]`，**立刻抛 `ValueError: invalid literal for int() with base 10: 'o0'`**——**因为本估计器的 `build_design` 返回**帧自身的索引（标签）**，而 `linear.py` 的 `kept_index` 是 **patsy 的位置**。****同一个变量名 `kept_index`，两种语义。** **故 `.loc` 在此正确，只有 `reset_index` 该去掉。**
+**方法论**：**这正是 #420 决定「逐处阅读而非批量替换」的兑现——**如果批量替换，**`truncreg` 会直接崩溃（幸运），而更危险的情形是某个估计器的位置与标签恰好重合（如 `RangeIndex` 输入），**那时批量替换会静默给出错误标签。**
+**仍待**：**`limited.py` 其余路径（`tobit`/`heckman`/`etregress`，`:2056/2065/2177`）与 `nonlinear.py`（`nl`，5 处）**——**同样需逐处确认 `kept_index` 的语义。**
+**测试**：`test_esample_gap.py` 增至 **8 项**（**新增项断言标签存在、且每个保留行的响应值均在截断限之上**）。`limited`/`esample` 套件 **197 项通过**、`truncreg`/`tobit`/`heckman`/`limited`/`esample` **605 项通过**，命名检查器 0 待修。 |

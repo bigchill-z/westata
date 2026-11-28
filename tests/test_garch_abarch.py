@@ -330,3 +330,27 @@ def test_nparch_is_available_with_a_free_negative_power() -> None:
     assert values["power"] == pytest.approx(-0.2722305, abs=2e-2)
     assert float(fitted.llf) == pytest.approx(-521.06374, abs=0.10)
 
+
+def test_saarch_is_the_simple_asymmetric_term() -> None:
+    """`saarch` is a SINGLE-parameter variance-level term: sigma2_t = omega + a*|e_{t-1}|.
+
+    THE FORM IS CERTAIN. Seven candidates were measured against Stata's published variance series in round 62 and
+    this one matched to 1e-08 while the runner-up (omega + a*e^2) missed by .0084 -- three orders of magnitude,
+    so there is no ambiguity about the recursion.
+
+    WHAT IS NOT SETTLED is identification. Fitted from automatic starts the parameters land at omega .698 / a .150
+    against Stata's .803 / .0339, and the likelihood is .64 away. The manual says saarch() with arch() gives
+    Engle's (1990) SAARCH model, but the ADDITIVE reading of that combination was refuted: it drove the arch
+    coefficient negative and beat Stata's own ML likelihood, which is impossible for a correct specification. So
+    this option stands alone and its combination with arch() is refused rather than guessed.
+    """
+
+    fitted = ws.GARCH(_series(), p=0, q=0, saarch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "saarch"]
+
+
+def test_saarch_is_refused_alongside_arch() -> None:
+    """Refused because the additive reading was measured and refuted -- see the test above."""
+
+    with pytest.raises(Exception):
+        ws.GARCH(_series(), p=1, q=0, saarch=1)

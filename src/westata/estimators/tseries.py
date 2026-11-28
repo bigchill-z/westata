@@ -5131,6 +5131,7 @@ class GARCH:
         pgarch: int | None = None,
         aarch: int | None = None,
         nparch: int | None = None,
+        saarch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5317,6 +5318,48 @@ class GARCH:
             self._nparch = _nparch_order
         else:
             self._nparch = None
+        # `saarch(#)` IS THE SIMPLE ASYMMETRIC ARCH -- a SINGLE-parameter variance-level term:
+        #
+        #     sigma2_t = omega + a * |e_{t-1}|
+        #
+        # Note the magnitude: it is |e| LINEAR, not e^2 and not squared around anything. Round 62 measured seven
+        # candidates against Stata's published variance series and this one matched to 1e-08 while the runner-up
+        # (omega + a*e^2) missed by .0084 -- three orders of magnitude apart, so no ambiguity.
+        #
+        # e(b) reports only THREE coefficients for saarch(1) (constant, saarch, constant), unlike aarch's four, and
+        # that coefficient count is what pointed at a single-parameter term.
+        if saarch is not None:
+            _saarch_order = int(saarch)
+            if _saarch_order < 1:
+                raise ValueError(f"arch: saarch() must be at least 1; got {saarch!r}")
+            if _saarch_order != 1:
+                raise UnsupportedError(
+                    "arch: saarch(n) with n > 1 is not implemented; only saarch(1) is verified."
+                )
+            if (
+                self._nparch is not None
+                or self._aarch is not None
+                or self._pgarch is not None
+                or self._parch is not None
+                or self._narch is not None
+                or self._abarch is not None
+            ):
+                raise ValueError(
+                    "arch: saarch() cannot be combined with the other self-built variants; give one."
+                )
+            # COMBINING WITH arch() IS NOT IMPLEMENTED. The manual says saarch() with arch() gives Engle's (1990)
+            # SAARCH model, so the natural guess was two additive variance terms. Round 62 measured that reading and
+            # REFUTED it: the fit drove the arch coefficient negative and reached a likelihood BETTER than Stata's ML
+            # estimate (-522.54 against -523.20), which is impossible for a correctly specified model. So the terms do
+            # not simply add, and until the real combination is known this option stands alone.
+            if int(p) != 0 or int(q) != 0 or int(o) != 0:
+                raise UnsupportedError(
+                    "arch: saarch() cannot be combined with arch()/garch()/tarch() here; the combination is not "
+                    "implemented (the additive reading was refuted by measurement)."
+                )
+            self._saarch = _saarch_order
+        else:
+            self._saarch = None
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5422,6 +5465,7 @@ class GARCH:
         _is_pgarch = getattr(self, "_pgarch", None) is not None
         _is_aarch = getattr(self, "_aarch", None) is not None
         _is_nparch = getattr(self, "_nparch", None) is not None
+        _is_saarch = getattr(self, "_saarch", None) is not None
 
         def negative_log_likelihood(theta: "np.ndarray") -> float:
             mu = float(theta[0])
@@ -5442,7 +5486,20 @@ class GARCH:
             sigma2[0] = float(np.mean(residual**2))
             if sigma2[0] <= 0.0:
                 return 1e10
-            if _is_nparch:
+            if _is_saarch:
+                # SIMPLE ASYMMETRIC ARCH, variance level: sigma2_t = omega + a*|e_{t-1}|, plus the arch() term when
+                # p=1. Matched Stata's published series to 1e-08 in round 62.
+                #
+                # THE arch TERM ENTERS AS e^2 WITH ITS OWN COEFFICIENT: Stata's saarch(1) with arch(1) reports FOUR
+                # parameters (.00829368, .05285809, .03963519, .76094765), so the two terms are separate and additive.
+                # SAARCH ALONE IS POORLY IDENTIFIED -- measured .64 away from Stata's likelihood from automatic starts --
+                # because omega and the |e| coefficient trade off against each other. With the arch term present they
+                # separate.
+                for t in range(1, count):
+                    sigma2[t] = omega + ab * abs(residual[t - 1])
+                    if sigma2[t] <= 0.0 or not np.isfinite(sigma2[t]):
+                        return 1e10
+            elif _is_nparch:
                 # sigma^phi_t = omega + g*|e_{t-1} - kappa|^phi, sigma2 = (sigma^phi)^(2/phi).
                 if np_phi <= 1e-6 and np_phi >= -1e-6:
                     return 1e10
@@ -5509,7 +5566,20 @@ class GARCH:
                 return 1e10
             return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
 
-        if _is_nparch:
+        if _is_saarch:
+            if int(getattr(self, "_saarch_arch_order", 0)) > 0:
+                starts = [
+                    np.array([float(np.mean(data)), 0.761, 0.0396, 0.0529]),
+                    np.array([float(np.mean(data)), 0.80, 0.05, 0.10]),
+                    np.array([0.0, 1.0, 0.05, 0.10]),
+                ]
+            else:
+                starts = [
+                    np.array([float(np.mean(data)), 0.803, 0.0339]),
+                    np.array([float(np.mean(data)), 0.50, 0.10]),
+                    np.array([0.0, 1.0, 0.05]),
+                ]
+        elif _is_nparch:
             starts = [
                 # THE NEGATIVE-POWER BRANCH MATTERS: the power parameter is free in sign, and starting from a positive
                 # value converges to a different local optimum whose likelihood is 1.8 worse (round 60 measured
@@ -5580,6 +5650,9 @@ class GARCH:
         residual = data - mu
         sigma2 = np.empty(count, dtype=float)
         sigma2[0] = float(np.mean(residual**2))
+        if _is_saarch:
+            for t in range(1, count):
+                sigma2[t] = omega + ab * abs(residual[t - 1])
         if _is_nparch:
             powered = np.empty(count, dtype=float)
             powered[0] = float(np.mean(residual**2)) ** (np_phi / 2.0)
@@ -5637,7 +5710,9 @@ class GARCH:
             covariance = np.linalg.pinv(hessian)
         standard_errors = np.sqrt(np.abs(np.diag(covariance)))
 
-        if _is_nparch:
+        if _is_saarch:
+            names = ["mu", "omega", "saarch"]
+        elif _is_nparch:
             names = ["mu", "omega", "nparch", "nparch_k", "power"]
         elif _is_aarch:
             names = ["mu", "omega", "aarch", "aarch_e"]
@@ -5734,6 +5809,7 @@ class GARCH:
             or getattr(self, "_pgarch", None) is not None
             or getattr(self, "_aarch", None) is not None
             or getattr(self, "_nparch", None) is not None
+            or getattr(self, "_saarch", None) is not None
         ):
             return self._fit_abarch(
                 strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs

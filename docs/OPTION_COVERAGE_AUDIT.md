@@ -1039,7 +1039,10 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | 命令专属 `pr()`/`e()`/`ystar`/`hat`/`cooksd`/`dfbeta`/`u`/`xbu`/`ue`/`psel`/`mills`/`cte` 等 | `kind`+`lower`/`upper`/`outcome`/`n` |
 | `xtpoisson` 的 `xb`/`stdp` | `kind=` | ✅ | panel_nonlinear.py `_panel_predict_hook` | `fe` 三项精确；`re` 的 `stdp` 明确拒绝（sandwich 差 3.7 倍）；见 §13.107 |
 | `xtpoisson` 的 `n` | `kind="n"` | ✅ | panel_nonlinear.py `_panel_predict_hook` | **仅 `re normal`**；`n = exp(xb)·exp(σ²/2)`，逐点吻合 3.2e-08；见 §13.109。其余情形 Stata 自身 r(198) 拒绝 | ✅ | predict.py:50-208；GAP_REGISTER | 覆盖面较广 |
-| `if e(sample)` | 由结果对象样本决定 | ⚠️ | sthlp:124 | |
+| `if e(sample)` | **无 `esample` 属性**；`model_data`/`resid` 为位置索引 | **❌ 实质缺口** | sthlp:124 | **缺陷已定位并量化（本轮）**：**本包正确排除了缺失值**（**100 行含 3 个缺失 → `nobs = 97`**），**但**结果对象不暴露哪些行被保留****。
+**决定性证据**：**给 DataFrame 设非 `RangeIndex` 的行标签（`r0..r99`）、删去 `r0`/`r1`/`r2` 的 `y`** 后：**`nobs = 97`、`resid` 长度 `97`、而 `model_data.index` 为 `[0, 1, 2]`**——**即原始标签**丢失**，`resid` 与 `model_data` 均按位置 `0..96` 编号。**
+**影响**：**调用者**无法把残差映射回原始行**（**除非原索引恰为 `RangeIndex` 且无缺失**，**那是最简单也最不常见的情形**）。**这正是 Stata `if e(sample)` 要解决的问题**——**`e(sample)` 是一个与数据集等长的 0/1 向量，用来筛选「哪些观测进入了估计」。**
+**修复路径（已查明但仍需改动 12 处）**：**`_model_data` 的赋值分散在 `limited.py`(2)、`nonlinear.py`(2)、**`panel_dynamic.py`(1)、`panel_iv.py`(3)、`panel_nonlinear.py`(1)、`systems.py`(3)**——**需在构造 `model_data` 时保留原索引，或额外存一个 `esample` 掩码。****未在本轮实施的原因**：**12 处分散改动，且需确认每处的样本筛选逻辑**（**缺失值、`if`/`in` 条件、**子样本参数**各有不同），**一次性改完风险高于收益**；**记为待办。**
 
 ### 9.3 `lincom`/`nlcom`/`test`/`testnl`
 

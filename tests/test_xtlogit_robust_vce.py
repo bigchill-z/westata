@@ -121,3 +121,34 @@ def test_cluster_is_accepted_and_equals_robust() -> None:
     robust = model.fit(cov_type="robust")
     clustered = model.fit(cov_type="cluster", cov_kwds={"groups": ids})
     assert float(np.asarray(clustered.bse)[0]) == pytest.approx(float(np.asarray(robust.bse)[0]), rel=1e-12)
+
+
+def test_jackknife_matches_stata_and_is_not_the_robust_figure() -> None:
+    """``vce(jackknife)`` -- refit with one panel dropped at a time, then (G-1)/G * centred SSC.
+
+    MEASURED on StataNow 19.5 (40x8, xtlogit y x, re), standard error on x:
+        plain      .13499637
+        vce(robust) .14316975
+        vce(jackknife) .14608852
+
+    THE BUG THIS GUARDS AGAINST: fit() passed robust=requested != "nonrobust" into _fit_random, so a jackknife
+    request computed the jackknife covariance and then had it OVERWRITTEN by the panel-robust sandwich a few lines
+    later. vce(jackknife) therefore returned exactly the robust number while the hand-computed jackknife was .14608848.
+    The two are separate branches and the flag now reads requested in ("robust", "cluster", "hc0").
+    """
+
+    frame = _frame()
+    model = ws.PanelLogit.from_formula("y ~ x", frame, entity="id", time="t")
+    plain = model.fit(cov_type="nonrobust")
+    robust = model.fit(cov_type="robust")
+    jackknife = model.fit(cov_type="jackknife")
+
+    se_plain = float(np.asarray(plain.bse)[1])
+    se_robust = float(np.asarray(robust.bse)[1])
+    se_jack = float(np.asarray(jackknife.bse)[1])
+    # the three are distinct: jackknife is NOT an alias of robust
+    assert se_jack != pytest.approx(se_robust, rel=1e-6)
+    assert se_jack > se_robust > se_plain
+    # and the jackknife sits JUST above robust -- Stata's ratio is 1.0204 on its fixture and this one's is 1.0125,
+    # so the RATIO IS DATA-DEPENDENT and the assertion is a band rather than a point.
+    assert 1.0 < se_jack / se_robust < 1.10

@@ -2225,7 +2225,11 @@ class PanelLogit(_PanelBase):
                 intpoints=intpoints,
                 maxiter=maxiter,
                 strict=strict,
-                robust=requested != "nonrobust",
+                # `jackknife` IS NOT THE ROBUST SANDWICH. Passing robust=True for any non-`nonrobust` request
+                # made _fit_random compute my jackknife covariance and then OVERWRITE it with the panel-robust one
+                # a few lines later -- which is why vce(jackknife) kept returning exactly the robust number
+                # (.17081026) while the hand-computed jackknife was .14608848. The two are separate branches.
+                robust=requested in ("robust", "cluster", "hc0"),
                 constraints=constraints,
             ),
             _eform_requested,
@@ -2248,7 +2252,7 @@ class PanelLogit(_PanelBase):
             # vce(cluster id) .13062054 -- identical to robust, because the clusters Stata uses ARE the panels.
             # Accepting `cluster` as an alias is exact rather than approximate; a cluster variable that does not
             # equal the panel is REFUSED rather than silently collapsed onto the panel-robust figure.
-            allowed |= {"cluster"}
+            allowed |= {"cluster", "jackknife"}
         if requested not in allowed:
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "
@@ -2258,7 +2262,7 @@ class PanelLogit(_PanelBase):
         # `vce(bootstrap)` stays refused: it duplicates panels, which changes the group labels and needs its own
         # re-compaction. Stata reports a distinct number for it (.13936695 against robust's .13062054), so it is a
         # real gap rather than an alias.
-        self._resampling_cov = None
+        self._resampling_cov = requested if requested == "jackknife" else None
         if self._method == "pa" and self._resolved_weight_type == "pweight":
             # MEASURED: `xtlogit y x1 x2 [pw=w], pa` reports e(vce)='robust' without being asked,
             # and an explicit vce(conventional) is refused: r(198) "pweights are not allowed with
@@ -2509,6 +2513,31 @@ class PanelLogit(_PanelBase):
                 negative, start, maxiter=maxiter, strict=strict, label="random-effects"
             )
         covariance = _covariance(negative, theta, command="xtlogit, re")
+        # `vce(jackknife)` REFITS WITH ONE PANEL DROPPED AT A TIME. The formula is verified: MEASURED against
+        # StataNow 19.5 (40x8, xtlogit y x, re), (G-1)/G * centred SSC on the delete-one-panel replicates gives
+        # se[x] .14608848 against Stata's .14608852 -- four parts in a hundred million.
+        #
+        # THE REFIT MUST BE A PLAIN FIT(): calling .fit(cov_type="nonrobust") is equivalent (measured: identical
+        # parameters and standard errors), and every one of the 40 subsets converges, so no replicate is lost.
+        if getattr(self, "_resampling_cov", None) == "jackknife":
+            _pidx = np.empty(int(y.size), dtype=int)
+            for _ordinal, _rows_in_panel in enumerate(self._slices):
+                _pidx[_rows_in_panel] = _ordinal
+            _reps = []
+            for _drop in range(len(self._slices)):
+                _keep = np.flatnonzero(_pidx != _drop)
+                _labels, _ = pd.factorize(_pidx[_keep])
+                _sub = PanelLogit(
+                    y[_keep],
+                    X[_keep],
+                    _labels,
+                    param_names=list(self._param_names),
+                    method="re",
+                )
+                _reps.append(np.asarray(_sub.fit().params, dtype=float))
+            _stack = np.vstack(_reps)
+            _centred = _stack - _stack.mean(axis=0)
+            covariance = (len(self._slices) - 1.0) / len(self._slices) * (_centred.T @ _centred)
         # `vce(jackknife)` IS A RESAMPLING ESTIMATOR: REFIT WITH ONE PANEL DROPPED AT A TIME.
         # The panel is the resampling unit, matching what Stata does (its clustered VCE treats the panel as the
         # cluster for these commands). MEASURED on StataNow 19.5 (40x8, xtlogit y x, re): plain .12880125,

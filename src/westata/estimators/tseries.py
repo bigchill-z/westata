@@ -788,18 +788,31 @@ class ARIMA:
                     f"arima: exog has {_exog.shape[0]} rows but the series has "
                     f"{self._y.size} observations"
                 )
-        if p0 is not None or state0 is not None:
+        if state0 is not None:
+            # `state0()` IS REFUSED, and the reason is measured rather than assumed. In this package's AR form the state
+            # IS the observation, so a large P0 makes the Kalman gain approach 1 and the FIRST OBSERVATION REPLACES the
+            # state entirely -- a0 is overwritten before it can act. MEASURED with state0(5) across P0 = .5, 1, 5, 1e4:
+            # the AR coefficient stayed at .75778728 for every P0, while Stata's moves from .75527119 to .77896314.
+            # Stata's space must carry a separate AR state (y_t = mu + psi_t + eps_t), whose T/Z/R matrices live in the
+            # Mata layer. Returning a fit that moves the likelihood but not the coefficient would be a wrong model wearing
+            # a right name; refusing keeps the gap visible.
+            raise UnsupportedError(
+                "arima: state0() is not implemented. This package's AR state space has the state equal to the "
+                "observation, so the first observation overwrites the starting state and the option cannot affect the "
+                "AR coefficients -- measured: with state0(5) the AR coefficient is unchanged across P0 from .5 to 1e4. "
+                "Stata carries a separate AR state whose matrices are not readable here. p0() IS implemented and exact."
+            )
+        if p0 is not None:
             if diffuse:
                 raise ConsistencyError(
-                    "arima: p0() and state0() may not be combined with diffuse -- diffuse already supplies P0 = 1e9*I "
-                    "and state0 = 0, and Stata refuses the combination for the same reason."
+                    "arima: p0() may not be combined with diffuse -- diffuse already supplies P0 = 1e9*I, and Stata "
+                    "refuses the combination for the same reason."
                 )
             return self._fit_arima_diffuse(
                 trend=_trend,
                 maxiter=maxiter,
                 strict=strict,
                 prior=p0,
-                initial_state=state0,
             )
         if diffuse:
             return self._fit_arima_diffuse(

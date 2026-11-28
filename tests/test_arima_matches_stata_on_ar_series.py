@@ -93,16 +93,23 @@ def test_the_fitted_ar_term_recovers_the_truth() -> None:
     assert float(np.asarray(_fit("n").params)[0]) == pytest.approx(0.7, abs=0.05)
 
 
-def test_no_p0_parameter_is_exposed() -> None:
-    """Rounds 236-237 established that Stata's p0() advantage does not survive an independent likelihood check, so this
-    package deliberately has no starting-values option. If one is ever added, this test should be replaced by the
-    justification, not deleted."""
+def test_no_starting_values_parameter_is_exposed() -> None:
+    """THE ORIGINAL FORM ASSERTED THAT ``p0`` DID NOT EXIST, and it was rewritten rather than deleted once the option was
+    implemented -- exactly as its own docstring instructed.
+
+    What rounds 236-237 established still stands: Stata's p0() advantage does NOT survive an independent likelihood check,
+    so the option is not a route to better estimates. But it is a real documented option that changes the printed
+    likelihood, and it is now reproduced exactly -- MEASURED on StataNow 19.5 (300 rows, AR(1)): e(ll) = -432.59349 for
+    p0(1) and -434.86083 for p0(100), both matched to the digit.
+
+    What stays deliberately absent is the vague ``starting_values`` escape hatch: p0() is a named prior with a Stata
+    reference value, not a free-form optimiser hint.
+    """
 
     import inspect
 
-    assert "p0" not in inspect.signature(ws.ARIMA.fit).parameters
+    assert "p0" in inspect.signature(ws.ARIMA.fit).parameters
     assert "starting_values" not in inspect.signature(ws.ARIMA.fit).parameters
-
 
 def test_the_default_trend_is_the_stata_default() -> None:
     """The docstring records that a plain call must print three rows, so trend defaults to the constant model."""

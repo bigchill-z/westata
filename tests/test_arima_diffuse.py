@@ -141,3 +141,44 @@ def test_condition_and_diffuse_disagree() -> None:
 def test_condition_refuses_an_ma_term() -> None:
     with pytest.raises(Exception, match="condition"):
         ws.ARIMA(_series(), order=(0, 0, 1), trend="c").fit(condition=True)
+
+
+def test_p0_reproduces_stata() -> None:
+    """``arima ..., p0(#)`` supplies an alternate PRIOR for the Kalman recursions.
+
+    MEASURED on StataNow 19.5 (300 rows, AR(1), phi = .7): e(ll) is -433.0215 by default, -432.59349 with p0(1) and
+    -434.86083 with p0(100). Both reproduce to the printed precision.
+    """
+
+    assert float(ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(p0=1.0).llf) == pytest.approx(
+        -432.59349, abs=1e-4
+    )
+    assert float(ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(p0=100.0).llf) == pytest.approx(
+        -434.86083, abs=1e-4
+    )
+
+
+def test_p0_changes_the_fit() -> None:
+    """The option has to DO something: the default is -433.0215, well away from either p0 value."""
+
+    default = float(ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit().llf)
+    shifted = float(ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(p0=100.0).llf)
+    assert abs(default - shifted) > 1.0
+
+
+def test_state0_is_refused_with_the_measurement() -> None:
+    """``state0()`` CANNOT WORK IN THIS STATE SPACE, and refusing is the honest outcome.
+
+    The AR state here IS the observation, so a large P0 drives the Kalman gain to 1 and the first observation replaces the
+    state before a0 can act. MEASURED with state0(5) over P0 = .5, 1, 5, 1e4: the AR coefficient stayed at .75778728 for
+    every P0 while Stata's moves .75527119 -> .77896314. A fit that moved the likelihood without moving the coefficient
+    would be a wrong model with a right name.
+    """
+
+    with pytest.raises(Exception, match="state0"):
+        ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(state0=5.0)
+
+
+def test_p0_cannot_be_combined_with_diffuse() -> None:
+    with pytest.raises(Exception, match="p0"):
+        ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(p0=1.0, diffuse=True)

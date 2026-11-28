@@ -117,18 +117,19 @@ def test_the_alignment_holds_for_a_default_index_too() -> None:
     assert frame.loc[list(fitted.model_data.index), "y"].notna().all()
 
 
-def test_the_panel_paths_now_also_keep_their_labels() -> None:
-    """THE THREE PANEL CONSTRUCTION SITES WERE FIXED IN ROUND 184, and this pins that.
+def test_the_panel_path_now_also_keeps_its_labels() -> None:
+    """THE GAP IS CLOSED FOR PANELOLS TOO, and this replaces the test that pinned it open.
 
-    Before: panel_dynamic.py, panel_iv.py and panel_nonlinear.py each passed ``data.loc[kept].reset_index(drop=True)``
-    straight into the model constructor, which discarded the caller's row labels at the moment the frame was recorded --
-    the same defect round 183 fixed in linear.py, surviving in three other places.
+    PanelOLS needed a DIFFERENT fix from the other four sites: its frame goes through _panel_frame, which SORTS by
+    (entity, time), so a row's position no longer identifies its original row and a positional restoration would attach the
+    wrong labels. The panel key is the stable identity, so the constructor now records { (entity, time) -> caller label }
+    and the estimation frame joins back on it.
 
-    They now use ``.iloc[kept]`` without resetting, so the estimation frame keeps whatever index the caller's frame
-    carried through to that point.
+    MEASURED BEFORE: a 50-row frame labelled obs0..obs49 gave model_data.columns ['id','t','y','x'] and index [0, 1, 2] --
+    the caller's labels never entered the frame at all.
 
-    THIS DOES NOT COVER PanelOLS: its frame is routed through _panel_frame, which builds a sorted (entity, time) MultiIndex
-    and therefore cannot map rows back by position. That path is still open and is recorded separately.
+    MEASURED AFTER: with two responses dropped, nobs is 48 and model_data.index begins ['obs2','obs3','obs4',...] -- names
+    from the caller's own frame.
     """
 
     rng = np.random.default_rng(11)
@@ -140,8 +141,12 @@ def test_the_panel_paths_now_also_keep_their_labels() -> None:
     frame.loc[["obs0", "obs1"], "y"] = np.nan
 
     fitted = ws.PanelOLS.from_formula("y ~ x", frame, entity="id", time="t").fit()
-    # the panel path still renumbers -- documented rather than silently accepted
+
     assert int(fitted.nobs) == 48
-    assert list(fitted.model_data.index[:3]) == [0, 1, 2], (
-        "PanelOLS now preserves labels -- good news; update this test and the audit row rather than relaxing it"
+    labels = list(fitted.model_data.index)
+    assert len(labels) == 48
+    assert all(str(label).startswith("obs") for label in labels), (
+        f"the estimation frame must carry the caller's labels, got {labels[:3]}"
     )
+    assert "obs0" not in labels and "obs1" not in labels, "the dropped rows must not appear"
+    assert set(labels).issubset(set(frame.index))

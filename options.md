@@ -6245,3 +6245,12 @@ Denominator | 296
 **`PanelOLS` 路径仍开放，且原因已实测**：**其 frame 经 `_panel_frame`（`panel.py:528`）构建为**排序后的 `(entity, time)` MultiIndex****；**`panel.py:835` 的 `flat = self._data.reset_index()` 把该 MultiIndex 物化为列**，**而调用者的原标签**从未进入该 frame**（**实测：`model_data.columns = ['id','t','y','x']`、`index = [0,1,2]`、**前几行不含 `obs*` 标签**）。
 **故 `PanelOLS` 的修复路径不同于其他四处**：**不能按位置回写标签**（**因 `_panel_frame` 排序改变了行序**），**需按 `(entity, time)` 配对回查原 frame**——**这是不同的实现，且需处理重复 `(entity, time)` 的情形**。**已知且已记录为剩余工作。**
 **测试**：`test_esample_gap.py` 增至 **5 项**——**新增项断言 `PanelOLS` 的 `model_data.index[:3] == [0,1,2]`**，**并写明「一旦该断言失败，说明 PanelOLS 也已修复，应更新测试而非放宽它」**。`panel`/`esample`/`dynamic`/`ivreg` 套件 **778 项通过**，命名检查器 0 待修。 |
+| #418 `if e(sample)` 全部路径已闭合（含 `PanelOLS`） | 审计 §1042 | — | 续 #417 | **`PanelOLS` 的修复方式（与其他四处不同）**：**不能按位置回写标签**——**其 frame 经 `_panel_frame`（`panel.py:528`）**排序并重建为 `(entity, time)` MultiIndex**，**行序已变**。**故改为按面板键连接**：**① 在调用 `_panel_frame` 之前，从调用者的 `data` 记录 `{(entity, time) → index 标签}` 映射**（**支持 MultiIndex 与长表两种输入**）；**② 键不唯一时置 `None`（不猜测某一行）**；**③ 在 `flat = self._data.reset_index()` 之后按该键回查并 `set_axis`**，**仅当全部行都能映射时才应用**。
+**实测（50 行、标签 `obs0..obs49`、删 `obs0`/`obs1` 的 `y`）**：
+| 时点 | `nobs` | `model_data.index[:5]` |
+|---|---|---|
+| 修复前 | `48` | `[0, 1, 2, 3, 4]` |
+| **修复后** | `48` | **`['obs2','obs3','obs4','obs5','obs6']`** |
+
+**故 `if e(sample)` 至此覆盖**全部已实现路径****：**`regress`（#416）+ 三个面板构造点（#417）+ `PanelOLS`（本轮）**。**实现方式统一为「`model_data.index` 即样本标记」，未新增 `esample` 向量**——**避免两个真相来源漂移。**
+**测试演化**：**`test_esample_gap.py` 的五项中，两项曾**故意断言缺陷存在**并在修复后按设计失败、**现已重写为断言修复**（**`regress` 路径与 `PanelOLS` 路径各一次**）。`panel`/`esample`/`estat`/`predict` 套件 **2149 项通过、0 失败**，命名检查器 0 待修。 |

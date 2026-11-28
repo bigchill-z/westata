@@ -525,6 +525,27 @@ class PanelRegressFE:
                 "weight type ([U] 20.24). Pass weight_type='aweight' (or 'fweight', "
                 "'pweight', 'iweight')."
             )
+        # THE CALLER'S ROW LABELS, KEYED BY (entity, time). `_panel_frame` builds a SORTED MultiIndex, so positions can
+        # no longer name the original rows -- a join on the panel key is the only correct way back. Recorded here because
+        # `data` is the last place the caller's index is still visible.
+        #
+        # If the key is not unique the mapping is ambiguous and this stays None rather than guessing a row.
+        _caller_labels: dict[tuple[Any, Any], Any] | None = None
+        try:
+            if isinstance(data.index, pd.MultiIndex):
+                _keys = list(
+                    zip(
+                        data.index.get_level_values(entity),
+                        data.index.get_level_values(time),
+                    )
+                )
+            else:
+                _keys = list(zip(data[entity], data[time]))
+            if len(set(_keys)) == len(_keys):
+                _caller_labels = dict(zip(_keys, data.index))
+        except (KeyError, ValueError, TypeError):  # pragma: no cover - unnamed index
+            _caller_labels = None
+        self._caller_labels = _caller_labels
         self._data = _panel_frame(data, entity=entity, time=time, command=self._stata_command)
         # Remember the full sample so that user-supplied, observation-aligned
         # arguments (cluster labels) can be mapped onto the estimation sample
@@ -833,6 +854,20 @@ class PanelRegressFE:
         #: ``xtreg``; refusing it here was a gap, not a limitation.
         try:
             flat = self._data.reset_index()
+            # PUT THE CALLER'S LABELS BACK, JOINED ON (entity, time).
+            #
+            # A positional restoration is impossible here: _panel_frame SORTS by (entity, time), so row i of `flat` is
+            # not row i of the caller's frame. The panel key is the stable identity.
+            #
+            # MEASURED: a 50-row frame labelled obs0..obs49 gives model_data.columns ['id','t','y','x'] and index
+            # [0, 1, 2] before this change -- the caller's labels never entered at all.
+            if self._caller_labels is not None:
+                _labels = [
+                    self._caller_labels.get((row[self._entity], row[self._time]))
+                    for row in flat.to_dict("records")
+                ]
+                if all(label is not None for label in _labels):
+                    flat = flat.set_axis(_labels, axis=0)
             results.model_data = flat
         except (AttributeError, ValueError):  # pragma: no cover
             flat = None

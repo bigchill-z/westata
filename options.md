@@ -6722,4 +6722,14 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 
 **告警文本同步更新**：**从「`STANDARD ERRORS` are unreliable」改为「this reports the `PLAIN-POISSON` standard errors -- which is what Stata does here (e(alpha) = 0)」**——**因为现在 `se` **不再**不可靠，而是**换了一种（正确的）口径**。****一个说「不可靠」的告警在修好之后会误导读者。**
 **七轮回顾（#453–#464）**：**`chi2` 差 9 倍 → `se` 差 3 倍 → 方差恰好 ×9 → `lnalpha = −16.92` → **换数据偏差消失 → 数值病态（`pinv`/步长无效）→ 加告警 → **`e(alpha) = 0` 揭示真相 → 修复**。****最终答案不是「修数值」，而是「不进入那条路径」。**
-**测试**：`tests/test_xtpoisson_degenerate_alpha.py` 增至 **5 项**（**新增项断言退化情形的 `se` 与 Stata 吻合**；**原「告警须含 `STANDARD ERRORS`」的断言改为须含 `PLAIN-POISSON`**）。`poisson`/`panel`/`lrmodel` 套件 **887 项通过**，命名检查器 0 待修。 | 
+**测试**：`tests/test_xtpoisson_degenerate_alpha.py` 增至 **5 项**（**新增项断言退化情形的 `se` 与 Stata 吻合**；**原「告警须含 `STANDARD ERRORS`」的断言改为须含 `PLAIN-POISSON`**）。`poisson`/`panel`/`lrmodel` 套件 **887 项通过**，命名检查器 0 待修。 |
+| #465 `regress` 的 `mse1` 已实现（`e(rmse)` 精确变为 `1`）| 审计 §71 | — | 本轮 | **实测（StataNow 19.5，100 行，`regress y x`）**：
+| 选项 | `e(rmse)` | `e(mss)` | `e(rss)` |
+|---|---|---|---|
+| 默认 | `.9974439` | `13.5009022` | `97.4996448` |
+| **`mse1`** | **`1.0000000`** | `13.5009022` | `97.4996448` |
+
+**`mse1` 只改**一个数****：**把误差均方固定为 `1`**（**Stata 为「残差方差已知的模型」提供，故报告的尺度是被断言的而非估计的**）。**`mss`/`rss`/`r2`/系数**全部不变**——**有测试逐一断言这四者**，**因为一个「顺手也改了 `mss`」的实现会让 `R²` 的分子分母失去一致性，而表面上 `rmse` 是对的。**
+**实现**：**`Regress.fit(mse1=True)`**，**在 `e()` 字典中 `"rmse": 1.0 if mse1 else rmse`**（**约 5 行 + 注释**）。
+**§71 的其余两项**：**`eform` 由 `regress` 自身拒绝**（r(198)，属一致性而非缺口）；**`depname()` 仍缺**（**纯显示命名，无统计影响**，记为 ⛔）。
+**新增测试 `tests/test_regress_mse1.py` 3 项**（**`mse1` 令 `rmse == 1.0`、默认仍为 `.9974439`、**`mss`/`rss`/`r2`/系数不变**）。`regress`/`ols`/`mse` 套件 **868 项通过**，命名检查器 0 待修。 | 

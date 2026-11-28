@@ -68,7 +68,7 @@
 | `vce(bootstrap/jackknife)` | **`cov_type="jackknife"/"bootstrap"`** | ✅ | linear.py → resample.py | **已接线**：jackknife 与 Stata **逐位吻合**（0.07244765/0.07170578）；bootstrap 可复现、落在解析值 20% 内；`cov_type` 标签已修正；见 §13.214 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L66；linear.py:425 | |
 | `beta` | `beta_requested=True` | ✅ | linear.py fit 末尾 | **已实现**：`x1` 0.2822917、`x2` -0.3870462 逐位；截距为 `nan`对应 Stata 的 `.`；见 §13.148 |
-| `eform()`/`depname()`/`mse1` | 无 | ⛔/❌ | sthlp L67-79 | **`regress` 本身拒绝 `eform`**（StataNow 19.5 r(198) option eform incorrectly specified），属一致性；`depname()`/`mse1` 仍缺 |
+| `eform()`/`depname()`/`mse1` | **`fit(mse1=True)`** | ✅/⛔ | sthlp L67-79；linear.py `Regress.fit` | **`mse1` 已实现并逐位对齐**：**实测（StataNow 19.5，100 行，`regress y x`）**——**默认 `e(rmse) = .9974439`**，**`mse1` 报 `1.0000000`**，**而 `e(mss) = 13.5009022`、`e(rss) = 97.4996448` **两者完全相同**（**本包亦同**）。**故 `mse1` 只改**一个数**——把误差均方固定为 `1`（**Stata 为「残差方差已知」的模型提供**），**`mss`/`rss`/系数均不受影响**（**有测试断言这三者不变**）。**`eform` 由 `regress` 自身拒绝**（r(198)，属一致性）；**`depname()` 仍缺**（**纯显示命名，无统计影响**）。
 | `clustertable` | 无显示开关（e() 存维度名） | ⛔ | sthlp L72 | 纯显示 |
 | `display_options`/`noheader`/`notable`/`plus`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L73-80 | 纯排版 |
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L109-112；linear.py:281-339 | 四种权重均支持 |

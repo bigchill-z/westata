@@ -448,6 +448,7 @@ class Regress:
         level: float | None = None,
         beta_requested: bool = False,
         tsscons: bool = False,
+        mse1: bool = False,
     ) -> StataResults:
         """Estimate the model and return a Stata-conformant result object.
 
@@ -874,7 +875,11 @@ class Regress:
             "df_r": df_t,
             "r2": r2,
             "r2_a": r2_adj,
-            "rmse": rmse,
+            # `mse1` FIXES THE MEAN SQUARE ERROR AT 1, so e(rmse) becomes exactly 1. MEASURED on StataNow 19.5
+            # (100 rows, `regress y x`): the default e(rmse) is .9974439 and `mse1` reports 1.0000000, while
+            # e(mss) and e(rss) are unchanged. Stata documents it for models where the residual variance is
+            # known a priori, so the reported scale is asserted rather than estimated.
+            "rmse": 1.0 if mse1 else rmse,
             # NO `"sigma"` HERE: `regress` does not store one. MEASURED on StataNow 19.5,
             # `display e(sigma)` after `regress y x` prints "." (missing); the scale is
             # e(rmse). This used to duplicate `rmse` under a name Stata does not have, which

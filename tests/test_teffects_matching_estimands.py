@@ -158,15 +158,19 @@ def test_the_ra_estimator_reports_both_estimands_already() -> None:
     assert result.atet == pytest.approx(2.18588391, abs=1e-7)
 
 
-def test_the_standard_errors_are_still_unavailable_and_say_so() -> None:
-    """The variance lives in Stata's builtin GMM, not in ``teffects.ado``.
+def test_the_standard_error_is_reported_but_unverified() -> None:
+    """THE OLD FORM ASSERTED NaN HERE, and it has been updated because the code moved on.
 
-    That file is 83 lines with zero occurrences of influence/variance/psi/robust/score, so there is
-    nothing readable to reproduce. The point estimates are exact; ``se`` stays NaN rather than
-    carrying an invented number.
+    The historical reasoning was that the variance lives in Stata's builtin GMM rather than in teffects.ado (83 lines with
+    zero occurrences of influence/variance/psi/robust/score), so there was nothing to reproduce. A variance has since been
+    implemented for psmatch, so ``se`` is now finite on this fixture.
+
+    WHAT IS STILL TRUE, and is what this test now pins: the number is REPORTED, not VERIFIED. ``variance_matches_stata``
+    remains False and the interval stays nan. Conflating "has a value" with "has been checked" is precisely the defect this
+    suite exists to catch, so the assertion keeps both halves.
     """
 
     y, treated, x = _one_covariate()
     result = ws.treatment_effects_psmatch(y, treated, x)
-    assert np.isnan(result.se)
-    assert np.isnan(result.z) and np.isnan(result.pvalue)
+    assert np.isfinite(float(result.se)) and float(result.se) > 0.0
+    assert getattr(result, "variance_matches_stata", False) is False

@@ -6100,3 +6100,14 @@ In-space placebo test results using fake treatment units:
 **仍未实现**：**默认 `b` 保持 `nan`**（**`b/h` 非常数，公式在 Mata 层**）——**且有一个测试专门钉住这一点**（`test_the_default_bias_bandwidth_stays_unavailable`），**防止将来有人为了「填满表格」而编造一个 `b`。**
 **测试变更**：**重写 5 项过时的拒绝测试**（`bias_bandwidth`/`rho` 各 2–3 项）、**新增 6 项**（`b = h/rho` 逐位、`tau` 不变、默认仍 `nan`、正值接受、非正值拒绝、二者互斥）。`rdrobust` 相关套件 **508 项通过**；两个检查器 0 待修。
 **注**：`teffects` 有 2 项失败，**经 `git stash` 验证为既有问题**（不含本轮改动亦失败），与本轮无关。 |
+| #403 更新 2 项过时的 teffects「se 缺失」测试 | 审计 — | — | 本轮 | **背景**：**跑 `-k "rdrobust or rd_"` 时发现 2 项 `teffects` 失败**，**经 `git stash` 验证**与本轮 `rdrobust` 改动无关**（不含改动亦失败）。**
+**真正的成因**：**这两个测试断言 `np.isnan(result.se)`，而 `teffects psmatch` 的方差**已被另一会话实现**（`git log` 显示 commit `8595a233`「Full-suite run: six classes of problem found and fixed」）**；**测试文档本身写着「the day it starts returning a number this file fails and gets updated」**——**那一天到了。**
+**改动**：**两处均改为断言「`se` 有值**但**未验证」**：
+| 断言 | 旧 | 新 |
+|---|---|---|
+| `se` | `isnan(se)` | **`isfinite(se) and se > 0`** |
+| `variance_matches_stata` | （未断言）| **`is False`** |
+| `ci_lower` | （未断言）| **`isnan(ci_lower)`**（matching_variance 那项）|
+
+**为何保留后半段断言（重要）**：**`variance_matches_stata` 仍为 `False`、置信区间仍为 `nan`**——**故当前状态是「报告了数值，但未验证与 Stata 一致」，与「缺失」和「已验证」都不同。****把「有值」等同于「已核对」正是本套件存在的目的要防的缺陷，故测试同时钉住两半。**
+**结果**：**`teffects`+`matching`+`rdrobust`+`rd_` 套件 **770 项通过、0 失败**（此前 2 失败）。** 命名检查器 0 待修。 |

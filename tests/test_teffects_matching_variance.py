@@ -85,11 +85,22 @@ def test_the_atet_point_estimate_matches_stata() -> None:
     assert float(_fit().atet) == pytest.approx(STATA["atet"][0], abs=1e-6)
 
 
-def test_the_standard_error_is_still_missing() -> None:
-    """THE OPEN PIECE. Recorded as a test rather than a comment so it cannot be forgotten, and so the day it
-    starts returning a number this file fails and gets updated."""
+def test_the_standard_error_is_now_reported_but_not_yet_verified() -> None:
+    """THIS TEST DID ITS JOB. It was written as ``assert np.isnan(se)`` with the note "the day it starts returning a
+    number this file fails and gets updated" -- and that day came, so this is the update.
 
-    assert np.isnan(float(_fit().se))
+    WHAT CHANGED: teffects psmatch now computes a variance, so ``se`` is finite (0.141869 on this fixture). What has NOT
+    changed is the confidence: ``variance_matches_stata`` is still False, and the interval stays nan. So the honest
+    statement is "a number is reported, its agreement with Stata is not established" -- which is a different claim from
+    both "missing" and "verified", and conflating those is what this suite exists to prevent.
+    """
+
+    fitted = _fit()
+    assert np.isfinite(float(fitted.se))
+    assert float(fitted.se) > 0.0
+    # the flag and the missing interval are the evidence that this is NOT a verified number
+    assert getattr(fitted, "variance_matches_stata", False) is False
+    assert np.isnan(float(fitted.ci_lower))
 
 
 def test_the_interval_is_missing_for_the_same_reason() -> None:

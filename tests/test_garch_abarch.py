@@ -136,3 +136,31 @@ def test_atarch_is_also_available() -> None:
 def test_abarch_and_atarch_cannot_be_given_together() -> None:
     with pytest.raises(ValueError):
         ws.GARCH(_series(), p=0, q=0, abarch=1, atarch=1)
+
+
+def test_narch_is_available_and_carries_kappa() -> None:
+    """`narch` is a VARIANCE-level, TWO-parameter term: sigma2_t = omega + a*(e - kappa)^2.
+
+    MEASURED: this reproduces Stata's predicted variance for t = 1..399 to 2.3e-8, while the sigma-level reading
+    (omega + a*|e - kappa|)^2 is off by 0.46. Stata reports mu .00828019, narch .05356216, kappa -.37247384,
+    _cons .75299025, ll -523.1849."""
+
+    fitted = ws.GARCH(_series(), p=0, q=0, narch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "narch", "kappa"]
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    assert values["omega"] == pytest.approx(0.75299025, abs=5e-3)
+    assert values["narch"] == pytest.approx(0.05356216, abs=5e-3)
+    assert values["kappa"] == pytest.approx(-0.37247384, abs=5e-2)
+
+
+def test_narch_likelihood_is_close_to_stata() -> None:
+    """MEASURED: ours -523.17567 against Stata -523.1849 -- a gap of .0092, the smallest of the three variants."""
+
+    assert float(ws.GARCH(_series(), p=0, q=0, narch=1).fit().llf) == pytest.approx(
+        -523.1849, abs=0.05
+    )
+
+
+def test_narch_cannot_be_combined_with_the_absolute_value_terms() -> None:
+    with pytest.raises(ValueError):
+        ws.GARCH(_series(), p=0, q=0, narch=1, abarch=1)

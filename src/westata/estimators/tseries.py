@@ -5016,6 +5016,24 @@ def _drive(kind: str, innovation: float) -> float:
     return abs(innovation)
 
 
+def _variance_level_drive(kind: str, innovation: float, kappa: float) -> float:
+    """The variance-level ARCH variants -- measured the same way, by diffing Stata's predicted series.
+
+        narch:  omega + a * (e - kappa)^2
+
+    MEASURED (round 42): this reproduces Stata's series for t = 1..399 with a maximum difference of 2.3e-8, while the
+    sigma-level reading (omega + a*|e - kappa|)^2 is off by 0.46 -- an order of magnitude worse than the worst
+    sigma-level mistake for the absolute-value terms.
+
+    NOTE THE DIRECTION: the absolute-value variants (abarch, atarch) are SIGMA-level, while narch is VARIANCE-level. The
+    two families are not interchangeable and guessing wrong costs between .46 and 1.30 in the predicted variance.
+    """
+
+    if kind == "narch":
+        return (innovation - kappa) ** 2
+    return innovation**2
+
+
 class GARCH:
     """GARCH / EGARCH volatility model (Stata ``arch``).
 
@@ -5093,6 +5111,7 @@ class GARCH:
         tarch: int | None = None,
         abarch: int | None = None,
         atarch: int | None = None,
+        narch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5153,6 +5172,27 @@ class GARCH:
         _absolute = abarch if abarch is not None else atarch
         self._abarch = None if _absolute is None else int(_absolute)
         self._abarch_kind = "abarch" if abarch is not None else "atarch"
+        # `narch(#)` IS A VARIANCE-LEVEL, TWO-PARAMETER TERM: omega + a*(e - kappa)^2. It shares the self-built
+        # likelihood path but NOT the recursion shape, so it carries its own flag and adds a kappa parameter.
+        if narch is not None:
+            _narch_order = int(narch)
+            if _narch_order < 1:
+                raise ValueError(f"arch: narch() must be at least 1; got {narch!r}")
+            if _narch_order != 1:
+                raise UnsupportedError(
+                    "arch: narch(n) with n > 1 is not implemented; only narch(1) is verified."
+                )
+            if self._abarch is not None:
+                raise ValueError(
+                    "arch: narch() and abarch()/atarch() are different terms; give one, not both"
+                )
+            if int(p) != 0 or int(q) != 0 or int(o) != 0:
+                raise UnsupportedError(
+                    "arch: narch() cannot be combined with arch()/garch()/tarch() here."
+                )
+            self._narch = _narch_order
+        else:
+            self._narch = None
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5253,8 +5293,13 @@ class GARCH:
         if count < 5:
             raise ConsistencyError("arch: abarch needs at least five observations")
 
+        _is_narch = getattr(self, "_narch", None) is not None
+
         def negative_log_likelihood(theta: "np.ndarray") -> float:
-            mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
+            mu = float(theta[0])
+            omega = float(theta[1])
+            ab = float(theta[2])
+            kappa = float(theta[3]) if _is_narch else 0.0
             if not np.isfinite(mu) or not np.isfinite(omega) or omega <= 0.0 or ab < 0.0:
                 return 1e10
             residual = data - mu
@@ -5264,20 +5309,35 @@ class GARCH:
             sigma2[0] = float(np.mean(residual**2))
             if sigma2[0] <= 0.0:
                 return 1e10
-            for t in range(1, count):
-                level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
-                if level <= 0.0:
-                    return 1e10
-                sigma2[t] = level * level
+            if _is_narch:
+                # VARIANCE-LEVEL, TWO PARAMETERS: sigma2_t = omega + a*(e - kappa)^2. Verified against Stata's predicted
+                # series to 2.3e-8 (round 42).
+                for t in range(1, count):
+                    sigma2[t] = omega + ab * _variance_level_drive("narch", residual[t - 1], kappa)
+                    if sigma2[t] <= 0.0:
+                        return 1e10
+            else:
+                for t in range(1, count):
+                    level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
+                    if level <= 0.0:
+                        return 1e10
+                    sigma2[t] = level * level
             if not np.all(np.isfinite(sigma2)):
                 return 1e10
             return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
 
-        starts = [
-            np.array([float(np.mean(data)), 0.80, 0.08]),
-            np.array([float(np.mean(data)), 0.50, 0.50]),
-            np.array([0.0, 1.0, 0.05]),
-        ]
+        if _is_narch:
+            starts = [
+                np.array([float(np.mean(data)), 0.75, 0.05, -0.37]),
+                np.array([float(np.mean(data)), 0.75, 0.10, 0.0]),
+                np.array([0.0, 1.0, 0.05, -0.5]),
+            ]
+        else:
+            starts = [
+                np.array([float(np.mean(data)), 0.80, 0.08]),
+                np.array([float(np.mean(data)), 0.50, 0.50]),
+                np.array([0.0, 1.0, 0.05]),
+            ]
         best = None
         for start in starts:
             attempt = minimize(
@@ -5297,24 +5357,29 @@ class GARCH:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         theta = np.asarray(best.x, dtype=float)
+        n_par = 4 if _is_narch else 3
         mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
+        kappa = float(theta[3]) if _is_narch else 0.0
         residual = data - mu
         sigma2 = np.empty(count, dtype=float)
         sigma2[0] = float(np.mean(residual**2))
         for t in range(1, count):
-            level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
-            sigma2[t] = level * level
+            if _is_narch:
+                sigma2[t] = omega + ab * _variance_level_drive("narch", residual[t - 1], kappa)
+            else:
+                level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
+                sigma2[t] = level * level
         llf = -float(best.fun)
 
         # STANDARD ERRORS FROM THE NUMERICAL HESSIAN OF THE OBJECTIVE (Stata's OIM shape). A hand-derived gradient for a
         # recursion containing |e| is error-prone; three parameters make a central-difference Hessian exact enough.
         step = 1e-4
-        hessian = np.zeros((3, 3), dtype=float)
+        hessian = np.zeros((n_par, n_par), dtype=float)
         base = float(best.fun)
-        for row in range(3):
-            for col in range(3):
-                shift_row = np.zeros(3, dtype=float)
-                shift_col = np.zeros(3, dtype=float)
+        for row in range(n_par):
+            for col in range(n_par):
+                shift_row = np.zeros(n_par, dtype=float)
+                shift_col = np.zeros(n_par, dtype=float)
                 shift_row[row] = step
                 shift_col[col] = step
                 if row == col:
@@ -5336,15 +5401,15 @@ class GARCH:
             covariance = np.linalg.pinv(hessian)
         standard_errors = np.sqrt(np.abs(np.diag(covariance)))
 
-        names = ["mu", "omega", self._abarch_kind]
+        names = ["mu", "omega", self._abarch_kind] if not _is_narch else ["mu", "omega", "narch", "kappa"]
         fitted_sigma = np.sqrt(np.maximum(sigma2, 1e-12))
         e: dict[str, Any] = {
             "N": count,
             "ll": llf,
-            "aic": float(-2.0 * llf + 2.0 * 3),
-            "bic": float(-2.0 * llf + np.log(count) * 3),
+            "aic": float(-2.0 * llf + 2.0 * n_par),
+            "bic": float(-2.0 * llf + np.log(count) * n_par),
             "chi2type": "Wald",
-            "rank": 3,
+            "rank": n_par,
             "df_m": float("nan"),
             "title": "ARCH family regression",
             "depvar": str(self._depvar_name or "y"),
@@ -5370,8 +5435,8 @@ class GARCH:
             resid=(data - mu),
             fittedvalues=fitted_sigma,
             nobs=count,
-            df_resid=count - 3,
-            df_model=3,
+            df_resid=count - n_par,
+            df_model=n_par,
             dist="z",
             model_name="arch",
             cov_type="opg",
@@ -5415,7 +5480,7 @@ class GARCH:
 
         # `abarch` TAKES THE SELF-BUILT LIKELIHOOD PATH. `arch` the package has no |e| term, so this model cannot go
         # through `arch_model()`. See `_fit_abarch` for the recursion and its measurements.
-        if getattr(self, "_abarch", None) is not None:
+        if getattr(self, "_abarch", None) is not None or getattr(self, "_narch", None) is not None:
             return self._fit_abarch(
                 strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs
             )

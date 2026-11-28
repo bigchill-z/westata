@@ -3213,6 +3213,7 @@ class PanelTobit(_PanelBase):
         maxiter: int = 500,
         strict: bool = False,
         tobit: bool = False,
+        lrmodel: bool = False,
     ) -> StataResults:
         if cov_type is not None and str(cov_type).strip().lower() != "nonrobust":
             raise UnsupportedError(
@@ -3274,6 +3275,70 @@ class PanelTobit(_PanelBase):
         rho = float(sigma_u**2 / (sigma_u**2 + sigma_e**2))
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
+        # ``lrmodel`` SWAPS THE WALD TEST FOR A LIKELIHOOD-RATIO TEST against the intercept-only model under the same
+        # random-effects structure. MEASURED on StataNow 19.5 (40 panels x 8 periods, `xttobit yc x`): the default gives
+        # e(chi2) 56.487057 with e(ll) -510.000866, `lrmodel` gives 51.982607 with the SAME e(ll), and `xttobit yc` alone
+        # gives -535.992170 -- and 2*(-510.000866 - (-535.992170)) = 51.982608.
+        #
+        # NOTE THE DIRECTION: here the LR statistic is SMALLER than the Wald one, as it also is for xtpoisson. That is
+        # why the null log-likelihood, not "LR > Wald", is the right check on this formula.
+        #
+        # WHY THIS DOES NOT GO THROUGH `from_formula` LIKE PanelLogit AND PanelProbit DO: PanelTobit works from an
+        # encoded grouping array (`_slices`, `_n_groups`) and carries no `_entity_name`/`_time_name`, so the public
+        # formula path cannot rebuild it -- round 227 tried exactly that and the helper returned None, making
+        # `lrmodel` silently do nothing. Here the null model is refitted on the SAME groups, weights and censoring
+        # limits with a constant-only design, which means duplicating the recursion but nothing else.
+        _chi2type = "Wald"
+        if lrmodel and positions:
+            _null_design = np.ones((y.size, 1), dtype=float)
+            _null_outcomes = y[rows][:, :, None]
+
+            def _null_negative(parameters: np.ndarray) -> float:
+                _beta = parameters[:1]
+                _sigma_u = float(np.exp(np.clip(parameters[1], -_ETA_CLIP, _ETA_CLIP)))
+                _sigma_e = float(np.exp(np.clip(parameters[2], -_ETA_CLIP, _ETA_CLIP)))
+                _latent = _null_design @ _beta
+                _shift = getattr(self, "_panel_offset", None)
+                if _shift is not None:
+                    _latent = _latent + np.asarray(_shift, dtype=float)
+                _eta = _latent[rows][:, :, None]
+
+                def _conditional(tau: np.ndarray) -> np.ndarray:
+                    _z = _eta + np.asarray(tau)[:, None, :]
+                    _terms = _tobit_observation_loglike(
+                        _null_outcomes, _z, _sigma_e, lower, upper
+                    )
+                    return (_terms * mask[:, :, None]).sum(axis=1)
+
+                return -float(
+                    np.sum(
+                        group_weight
+                        * _adaptive_log_integral_batch(
+                            _conditional, _sigma_u, nodes, weights, rows.shape[0]
+                        )
+                    )
+                )
+
+            _null_start = np.zeros(3)
+            _null_start[0] = _pooled_tobit_start(_null_design, y, lower, upper)[0]
+            _null_resid = y - _null_start[0]
+            _null_start[1] = np.log(0.5)
+            _null_start[2] = np.log(max(float(np.std(_null_resid)), 1e-2))
+            try:
+                _null_theta, _, _ = self._optimize(
+                    _null_negative, _null_start, maxiter=maxiter, strict=False,
+                    label="random-effects (null)",
+                )
+                _ll_null = -float(_null_negative(_null_theta))
+            except Exception:  # pragma: no cover - defensive
+                _ll_null = None
+            if _ll_null is not None and np.isfinite(_ll_null):
+                statistic = float(2.0 * (llf - _ll_null))
+                _df = len(positions)
+                p_value = (
+                    float(stats.chi2.sf(statistic, _df)) if _df > 0 else float("nan")
+                )
+                _chi2type = "LR"
         left, right, uncensored = self._censoring()
 
         # ``theta`` carries the variances on the log scale because that is what
@@ -3300,7 +3365,7 @@ class PanelTobit(_PanelBase):
             ll0=_pooled_tobit_loglike(X, y, lower, upper),
             df_m=len(positions),
             extra={
-                "chi2type": "Wald",
+                "chi2type": _chi2type,
                 "chi2": statistic,
                 "p": p_value,
                 "sigma_u": sigma_u,

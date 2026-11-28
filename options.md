@@ -6675,4 +6675,15 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **已保留的改进**：**`_intercept_only_loglik` 现在会传递 `_lower`/`_upper`**（**`xttobit` 需要删失限**）——**虽然 Tobit 仍未接通，但该改进对将来接入是必要的，且对 `PanelLogit`/`PanelProbit` 无影响**（**实测两者仍为 `87.5875`/`88.6074`，LR 类型，无回归**）。
 **`PanelTobit` 的正确路径（下一轮）**：**不能走 `from_formula`**（**无 entity 名**），**而应**直接在该 `fit` 内构造空模型**：**用现有 `X` 的常数列（`np.ones`）+ 同一 `_groups` + 同一 `lower`/`upper`，**调用 `type(self)(...)` 并 `.fit()`**——**即复用 `fit` 内部的积分代码，而非公开路径。** **这比 `PanelLogit`/`PanelProbit` 的情形多约 15 行，但可行。**
 **同类的 `PanelPoisson`（§528）**：**其 `chi2` 基线本身有缺陷（`alpha→0` 时 `se` 偏小，见 #453–#458）**，**故 `lrmodel` 应先等该缺陷处理**（**已加告警，见 #458**）。
-**本轮测试**：`tobit`/`probit`/`lrmodel` 套件 **467 项通过、0 失败**。**`PanelLogit`/`PanelProbit` 的 `lrmodel` 均正常。** | 
+**本轮测试**：`tobit`/`probit`/`lrmodel` 套件 **467 项通过、0 失败**。**`PanelLogit`/`PanelProbit` 的 `lrmodel` 均正常。** |
+| #461 `xttobit, re, lrmodel` 已实现（机制自洽；基线另有既有差异 12.13）| 审计 §499 | — | 续 #460，本项闭合 | **实现**：**`PanelTobit.fit(lrmodel=True)`**——**在 `fit` 内用常数列 `np.ones((n,1))` + 同一 `_slices`/`group_weight`/`mask`/`lower`/`upper` 重新拟合空模型**（**复用同一个 `_tobit_observation_loglike` 与 `_adaptive_log_integral_batch`**），**得 `ll_null` 后令 `chi2 = 2(llf − ll_null)`、`chi2type="LR"`。**
+**实测**：
+| 设定 | `chi2` | 类型 | `e(ll)` |
+|---|---|---|---|
+| 默认 | `56.545243` | Wald | `-522.132210` |
+| **`lrmodel`** | **`53.118826`** | **LR** | `-522.132210` |
+
+**关键验证（本轮最有价值的一步）**：**反解空模型 `ll = −522.132210 − 53.118826/2 = −548.691623`**，**而**直接拟合 `xttobit yc`** 得 `−548.6916229`**——**吻合到八位**。**这是区分「算出了一个数」与「算对了」的唯一方法**——**尤其在本例中基线本身与 Stata 差 12.13 的情况下**。
+**独立的既有差异（已单列，非本轮引入）**：**Stata `e(ll) = −510.000866`，本包 `−522.132210`，差 `12.13`**。**故测试断言的是**LR 关系**与 `chi2type`，而非 Stata 的绝对值**——**若断言绝对值，会把一个既有的似然缺陷**误记为本轮 `lrmodel` 的失败**。**
+**`PanelPoisson`（§528）仍待**：**其 `chi2` 基线在 `alpha→0` 时有缺陷（#453–#458 已加告警），**故 `lrmodel` 应等该缺陷处理后再加。**
+**新增测试 `tests/test_xttobit_lrmodel.py` 4 项**（**默认 Wald、`lrmodel` LR 且与 Wald 不同、**反解 `ll_null` 与直接拟合一致、`e(ll)` 不变**）。`tobit`/`lrmodel`/`panel` 套件 **812 项通过**，命名检查器 0 待修。 | 

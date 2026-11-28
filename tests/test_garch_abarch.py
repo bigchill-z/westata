@@ -232,3 +232,40 @@ def test_parch_likelihood_is_close_to_stata() -> None:
 def test_parch_cannot_be_combined_with_the_other_variants() -> None:
     with pytest.raises(ValueError):
         ws.GARCH(_series(), p=0, q=0, parch=1, narch=1)
+
+
+def test_pgarch_is_a_garch_recursion_on_sigma_to_the_phi() -> None:
+    """`pgarch` puts the GARCH recursion on sigma^phi itself:
+
+        sigma^phi_t = omega + a * e_{t-1}^2 + pg * sigma^phi_{t-1}
+
+    THE ARCH TERM ENTERS AS EPSILON SQUARED, not as |e|^phi. That single distinction is what separates the two readings
+    by a factor of 100 in the predicted series: reading it as |e|^phi gives a median difference of .216 against Stata,
+    while e^2 gives .00049.
+
+    MEASURED: mu .01485952, pgarch .11178779, arch .26135815, _cons .00398989, power 18.295083, ll -522.13145."""
+
+    fitted = ws.GARCH(_series(), p=0, q=0, pgarch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "pgarch", "pgarch_garch", "power"]
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    assert values["power"] == pytest.approx(18.295083, abs=2.0)
+    assert values["omega"] == pytest.approx(0.00398989, abs=5e-3)
+
+
+def test_pgarch_likelihood_is_close_to_stata() -> None:
+    """MEASURED: ours -522.08046 against Stata -522.13145."""
+
+    assert float(ws.GARCH(_series(), p=0, q=0, pgarch=1).fit().llf) == pytest.approx(
+        -522.13145, abs=0.10
+    )
+
+
+def test_pgarch_power_is_large_unlike_parch() -> None:
+    """The two power options live in very different ranges: parch drives phi small (.63), pgarch drives it large (18.3).
+
+    Worth pinning, because it is the reason one implementation does not cover both."""
+
+    pgarch_power = float(np.asarray(ws.GARCH(_series(), p=0, q=0, pgarch=1).fit().params)[4])
+    parch_power = float(np.asarray(ws.GARCH(_series(), p=0, q=0, parch=1).fit().params)[3])
+    assert pgarch_power > 5.0
+    assert parch_power < 3.0

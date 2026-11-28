@@ -166,7 +166,7 @@ def test_gnr_is_an_alias_for_the_nonrobust_default() -> None:
     assert named.e["vce"] == "gnr"
 
 
-@pytest.mark.parametrize("kind", ["hc0", "hc1", "ols", "oim", "hac", "bogus"])
+@pytest.mark.parametrize("kind", ["hc0", "hc1", "ols", "oim", "bogus"])
 def test_vce_spellings_stata_rejects_are_refused_with_a_useful_message(
     kind: str,
 ) -> None:
@@ -587,3 +587,33 @@ def test_the_measured_factors_are_the_ones_in_the_code() -> None:
     # ratios differ, which is what proves a distinct meat rather than a scalar.
     ratios = robust.bse.to_numpy() / plain.bse.to_numpy()
     assert abs(ratios[0] - ratios[1]) > 0.05
+
+
+def test_vce_hac_matches_stata_newey_west() -> None:
+    """``vce(hac nwest #)`` -- Newey-West, implemented in round 67.
+
+    MEASURED (200 rows, nl on sqrt(x1)), StataNow 19.5:
+        default (gnr)      se(b1) .26291369
+        vce(hac nwest 4)   se(b1) .25769099
+        vce(hac nwest 8)   se(b1) .25182787
+
+    The coefficient does not move under vce(hac); only the standard error does. The scaling is n/(n-k): the implied
+    ratios were 1.00758523 and 1.00758522 against sqrt(n/(n-k)) = 1.00758544 with n=200, k=3.
+    """
+
+    rng = np.random.default_rng(9911)
+    n = 200
+    x1 = np.abs(rng.normal(size=n)) + 0.5
+    x2 = rng.normal(size=n)
+    y = 1.5 + 0.8 * np.sqrt(x1) + 0.3 * x2 + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x1": x1, "x2": x2})
+
+    formula = "y = {b0} + {b1}*sqrt(x1) + {b2}*x2"
+    base = Nl.from_formula(formula, frame).fit(cov_type="nonrobust")
+    nw4 = Nl.from_formula(formula, frame).fit(cov_type="hac", cov_kwds={"nwest": 4})
+    nw8 = Nl.from_formula(formula, frame).fit(cov_type="hac", cov_kwds={"nwest": 8})
+
+    np.testing.assert_allclose(np.asarray(nw4.params), np.asarray(base.params), rtol=1e-10)
+    assert float(np.asarray(base.bse)[1]) == pytest.approx(0.26291369, abs=5e-7)
+    assert float(np.asarray(nw4.bse)[1]) == pytest.approx(0.25769099, abs=5e-7)
+    assert float(np.asarray(nw8.bse)[1]) == pytest.approx(0.25182787, abs=5e-7)

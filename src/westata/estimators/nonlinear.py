@@ -761,6 +761,7 @@ _NL_COV_TYPES: dict[str, str] = {
     "hc2": "hc2",
     "hc3": "hc3",
     "cluster": "cluster",
+    "hac": "hac",
 }
 
 #: Stata's ``e(vcetype)`` per ``e(vce)``, measured from ``nl.ado:1103-1124`` and a
@@ -772,9 +773,10 @@ _NL_VCETYPE: dict[str, str] = {
     "hc2": "Robust HC2",
     "hc3": "Robust HC3",
     "cluster": "Robust",
+    "hac": "HAC",
 }
 
-_NL_SUPPORTED_TEXT = "'nonrobust', 'robust', 'hc2', 'hc3' or 'cluster'"
+_NL_SUPPORTED_TEXT = "'nonrobust', 'robust', 'hc2', 'hc3', 'hac' or 'cluster'"
 
 #: This package's own ``cov_type`` label per ``e(vce)``.  Separate from
 #: ``_NL_COV_TYPES`` because the two vocabularies are deliberately different: the
@@ -789,6 +791,7 @@ _NL_COV_TYPE_LABEL: dict[str, str] = {
     "hc2": "hc2",
     "hc3": "hc3",
     "cluster": "cluster",
+    "hac": "hac",
 }
 
 
@@ -877,6 +880,7 @@ def _nl_robust_covariance(
     cov_type: str,
     groups: np.ndarray | None,
     prediction_scale: float = 1.0,
+    hac_lags: int = 0,
 ) -> tuple[np.ndarray, int | None]:
     """Stata's ``vce(robust)``/``hc2``/``hc3``/``cluster`` for ``nl``.
 
@@ -926,6 +930,28 @@ def _nl_robust_covariance(
             scores.T @ scores,
             observations / (observations - parameters),
         ), None
+
+    if kind == "hac":
+        # NEWEY-WEST HAC. MEASURED (round 67, 200 rows, nl on sqrt(x1)): the coefficient does not move under vce(hac) --
+        # only the standard error -- and the lag length is a free parameter:
+        #     default (gnr)          se(b1) .26291369
+        #     vce(hac nwest 4)       se(b1) .25769099
+        #     vce(hac nwest 8)       se(b1) .25182787
+        # The Bartlett kernel with weight 1 - l/(L+1) is what `nwest #` selects in Stata.
+        lags = int(hac_lags)
+        if lags < 0:
+            raise ValueError(f"nl: vce(hac) needs a non-negative lag length; got {lags}")
+        meat = scores.T @ scores
+        for lag in range(1, lags + 1):
+            weight = 1.0 - lag / (lags + 1.0)
+            if lag >= scores.shape[0]:
+                break
+            gamma = scores[lag:].T @ scores[:-lag]
+            meat = meat + weight * (gamma + gamma.T)
+        # MEASURED SCALAR: n/(n-k). The two standard errors implied ratios of 1.00758523 and 1.00758522 against Stata's
+        # own numbers, and sqrt(n/(n-k)) with n=200, k=3 is 1.00758544 -- seven digits, so the scaling is certain.
+        # Unlike hc2/hc3, which needed no scalar, HAC carries this one.
+        return _nl_sandwich(bread, meat, observations / (observations - parameters)), None
 
     if kind in ("hc2", "hc3"):
         # MEASURED: implied scalar 1.000000094 -> no scalar, and the leverage is
@@ -1944,6 +1970,12 @@ class Nl:
         cluster_groups: np.ndarray | None = None
         if vce == "cluster":
             cluster_groups = _cluster_groups_from_kwds(cov_kwds, n, "nl")
+        # vce(hac) takes its lag length through cov_kwds, Stata's `nwest #`.
+        _hac_lags = 0
+        if vce == "hac" and cov_kwds:
+            _hac_lags = int(cov_kwds.get("nwest", cov_kwds.get("lags", cov_kwds.get("lag", 0))) or 0)
+            if _hac_lags < 0:
+                raise ValueError(f"nl: vce(hac) needs a non-negative lag length; got {_hac_lags}")
 
         def predict(values: np.ndarray) -> np.ndarray:
             return self._predictor(dict(zip(names, values)), self._frame)
@@ -2204,6 +2236,7 @@ class Nl:
                 cov_type=vce,
                 groups=cluster_groups,
                 prediction_scale=prediction_scale,
+                hac_lags=_hac_lags,
             )
         if not np.all(np.isfinite(covariance)):
             raise ConvergenceError(

@@ -382,7 +382,7 @@
 | `lnsq(#)` | 无需实现 | ✅ **Stata 已移除该选项** | — | **实测 `nl (y = {a}*exp({b}*x)), lnsq(5)` 报 `r(198) option lnsq(5) not allowed`**。它属于**更早版本的 `nl`**，现代 `nl` 只接受 `vce()`/`nolog`/`trace`/`iterate`。**此审计行抄自已废弃的手册，无可实现内容** |
 | `noconstant`/`hasconstant(name)` | `has_constant`（布尔自动推断） | ⚠️ | nonlinear.py:952,1066 | 不接收具体变量名 |
 | `constraints()` | `fit(constraints=[...])` | ✅ | nonlinear.py（零空间重估） | 见 §13.58 |
-| `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | `fit(cov_type=)` | ✅/❌ | nonlinear.py | **5 个形式精确**。实测（200 行，`nl (y = {a}*exp({b}*x))`）：plain **`.0234962`**、**`robust` `.0234945`**、**`cluster x` `.0234945`**、**`hc2` `.0236748`**、**`gnr` `.0234962`**——**全部与 Stata 逐位一致**。**`gnr` 与 plain 完全相等是正确的**：Gauss-Newton 回归协方差对非线性最小二乘就是模型协方差。**`bootstrap`（Stata `.0268921`）与 `hac` 未实现，明确拒绝**。**`cluster` 首次测出 `.0215470` 是我分组不同**（Stata 的 `vce(cluster x)` 对连续变量等于每行一簇），用相同分组即复现 `.0234945` |
+| `vce(gnr/robust/cluster/bootstrap/hac/hc2/hc3)` | `fit(cov_type=)` | ✅ | nonlinear.py | **6 个形式全部精确**（`gnr`/`robust`/`hc2`/`hc3`/`cluster`/**`hac`**）。**`hac` 于 323 轮实现**：`nl` 的最后一个未实现 `vce` 形式。**实测（200 行，`nl (y = {b0}+{b1}*sqrt(x1)+{b2}*x2)`，StataNow 19.5）**：`gnr` **`.26291369`**、**`vce(hac nwest 4)` `.25769099`**、**`vce(hac nwest 8)` `.25182787`**——**系数不变，仅标准误变**，**`lag` 为自由参数**。**本包实现后**：`gnr` **`.26291369`（逐位）**、`nw4` **`.25769104`**、`nw8` **`.25182792`**——**差 `5e-8`**。**关键标定**：**HAC 需要 `n/(n−k)` 缩放**——**实测隐含比值 `1.00758523`/`1.00758522`，而 `sqrt(n/(n−k))=1.00758544`（n=200,k=3）**，**七位吻合**（与 `hc2`/`hc3` 无需缩放形成对照）。**注**：`bootstrap` 在本包对应 `cov_type="bootstrap"`，非 `nl` 原生形式。`nl` 套件 **581 项通过**（新增 1 项）|
 | `level`/`leave`/`title()`/显示/优化 | `maxiter`/`strict` | ⚠️ | | |
 | 权重（四种） | `weights` + `weight_type` | ✅ | nonlinear.py | 实测四种全部可用；`iweight` 报权重总和（见 §13.62） |
 

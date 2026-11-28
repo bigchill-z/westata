@@ -13987,8 +13987,8 @@ Stata 侧同样全部接受（`poisson y x1, vce(oim)` 与 `nbreg y x1, vce(oim)
 |---|---|---|
 | `Regress` | `ols` | ✅（§13.182 已修）|
 | `Logit`/`Probit`/`Poisson`/`NegativeBinomial`/`OrderedLogit` | `oim` | ✅（§13.183 已修）|
-| **`Tobit`** | **`oim`** | **❌ 拒绝** |
-| **`TruncatedRegress`** | **`oim`** | **❌ 拒绝** |
+| **`Tobit`** | **`oim`** | **✅** | limited.py | **322 轮核实：`vce(oim)` 已可用且与默认一致**。**Stata 实测**：`tobit y x, ll(0.3)` 的 `se` 与 `tobit y x, ll(0.3) vce(oim)` **同为 `.07825488`**，`vce(robust)` 则不同（`.07954287`）——**`oim` 就是默认值**。**本包实测**（300 行）：`nonrobust` 与 `oim` **同为** `.03194254`（Tobit）/ `.53120876`（TruncatedRegress），`robust` 不同——**与 Stata 完全同构**。**故原 `❌ 拒绝` 为过时记录，本行闭合。**
+| **`TruncatedRegress`** | **`oim`** | **✅** | limited.py | **322 轮核实：`vce(oim)` 已可用且与默认一致**。**Stata 实测**：`tobit y x, ll(0.3)` 的 `se` 与 `tobit y x, ll(0.3) vce(oim)` **同为 `.07825488`**，`vce(robust)` 则不同（`.07954287`）——**`oim` 就是默认值**。**本包实测**（300 行）：`nonrobust` 与 `oim` **同为** `.03194254`（Tobit）/ `.53120876`（TruncatedRegress），`robust` 不同——**与 Stata 完全同构**。**故原 `❌ 拒绝` 为过时记录，本行闭合。**
 
 #### 13.184.2 实测（StataNow 19.5，300 行）
 

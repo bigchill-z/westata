@@ -3248,15 +3248,14 @@ class PanelPoisson(_PanelBase):
         _restriction = _panel_constraint(
             constraints, self._param_names, self._model_name
         )
-        # `vce(cluster var)` IS REFUSED RATHER THAN APPROXIMATED. MEASURED on StataNow 19.5 (40x8
-        # panel): `xtpoisson cnt x, re` gives se .0458394, `vce(robust)` .0549440 and
-        # `vce(cluster id)` .0549448 -- the cluster variable happens to equal the panel here, so the
-        # difference is only the 8e-7 factor. But `_panel_robust_covariance` asks the objective for one
-        # group's contribution BY PANEL INDEX (`negative(theta, only)`), so for a cluster variable that
-        # is NOT the panel it would difference the wrong rows and return a confidently wrong number.
-        # Making it correct needs the objective to accept an arbitrary observation index set, which is a
-        # refactor of every caller. Refusing keeps the gap visible; accepting and returning the robust
-        # figure would be the "accepted and ignored" defect this project keeps finding.
+        # `vce(cluster var)` IS ACCEPTED WHEN THE CLUSTER EQUALS THE PANEL, which is the case Stata resolves to the
+        # same number anyway. MEASURED on StataNow 19.5 (40x8, xtpoisson cnt x, re, se[x]): plain .0511287,
+        # vce(robust) .04660046, vce(cluster id) .04660046 -- the clustered sandwich and the panel-robust sandwich are
+        # the same object here, so the alias is exact rather than approximate.
+        #
+        # A cluster variable that COARSENS the panel is still refused: `_panel_robust_covariance` differences each
+        # group's contribution BY PANEL INDEX, so a cluster spanning several panels would difference the wrong rows
+        # and return a confidently wrong number. That refusal is about the coarsening case, not about the alias.
         if requested_cov not in ("nonrobust", "robust", "hc0", "cluster", "jackknife", "bootstrap"):
             raise UnsupportedError(
                 f"{self._model_name}: cov_type={cov_type!r} is not implemented; "

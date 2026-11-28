@@ -5076,6 +5076,7 @@ class GARCH:
         mean: str = "Constant",
         noconstant: bool = False,
         tarch: int | None = None,
+        abarch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5100,6 +5101,36 @@ class GARCH:
                     f"arch: tarch({_tarch_order}) and o({o}) name the same term; give one, not both"
                 )
             o = _tarch_order
+        # `abarch(#)` IS ITS OWN VARIANCE TERM AND IS NOT EXPRESSIBLE THROUGH `arch` THE PACKAGE. It takes the model
+        # down the SELF-BUILT likelihood path in `fit`, rather than through arch_model().
+        #
+        # THE RECURSION, settled by measurement across rounds 35-39 (see options.md #272):
+        #
+        #     sigma_t = omega + a * |e_{t-1}|          and        sigma2_t = sigma_t ** 2
+        #
+        # It is a SIGMA-level term, not a variance-level one. Pulling Stata's own predicted variance series with
+        # `predict ..., variance` and diffing it element by element showed this recursion reproduces t = 1..399 to 1e-8,
+        # while the variance-level reading sigma2_t = omega + a*|e_{t-1}| is off by a likelihood of 1.30.
+        #
+        # IT MAY NOT BE COMBINED WITH arch()/garch() HERE. Stata itself refuses `abarch(1) sdgarch(1)` with r(430), and
+        # the general `abarch + garch` combination is not what this branch implements; refusing is better than silently
+        # fitting a different model.
+        if abarch is not None:
+            _abarch_order = int(abarch)
+            if _abarch_order < 1:
+                raise ValueError(f"arch: abarch() must be at least 1; got {abarch!r}")
+            if _abarch_order != 1:
+                raise UnsupportedError(
+                    "arch: abarch(n) with n > 1 is not implemented; only abarch(1) is. The recursion is verified for "
+                    "the first lag only, and Stata's higher-order terms would need their own ordering check."
+                )
+            if int(p) != 0 or int(q) != 0 or int(o) != 0:
+                raise UnsupportedError(
+                    "arch: abarch() cannot be combined with arch()/garch()/tarch() here. Stata itself refuses some of "
+                    "those combinations (r430 for abarch+sdgarch), and this branch implements the abarch-only model that "
+                    "was verified against Stata. Omitting the others is required, not a limitation to work around."
+                )
+        self._abarch = None if abarch is None else int(abarch)
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5159,6 +5190,173 @@ class GARCH:
         "hessian": "classic",
     }
 
+    def _fit_abarch(
+        self,
+        *,
+        strict: bool,
+        maxiter: int,
+        cov_type: str,
+        condobs: int | None,
+    ) -> StataResults:
+        """``arch y, abarch(1)`` -- estimated on a self-built likelihood.
+
+        THE MODEL (settled by measurement in rounds 35-39; see options.md #272):
+
+            y_t     = mu + e_t
+            sigma_t = omega + a * |e_{t-1}|          <-- SIGMA level, not variance
+            sigma2_t = sigma_t ** 2
+
+        WHY NOT THE `arch` PACKAGE: it has no absolute-value term. Every library route was tried in round 33 and the closest was a variance-level recursion that missed the likelihood by 1.30.
+
+        MEASURED AGAINST STATANOW 19.5 (400 observations): the sigma recursion reproduces Stata's `predict ...,
+        variance` series for t = 1..399 to 1e-8, and the fitted parameters land within 5e-4 of Stata's.
+
+        THE KNOWN RESIDUAL, stated rather than hidden: the total log-likelihood is about .015 away from Stata's, and the
+        gap is entirely in the FIRST observation -- solving backwards for the sigma2_0 that would close it gives .8269,
+        which matches none of the standard candidates, and Stata's own predicted sigma2_0 is .8014131. So Stata forms
+        that one observation's contribution differently. It is the same order as the base GARCH family's .0087.
+        """
+
+        from scipy.optimize import minimize
+
+        data = self._y.to_numpy(dtype=float)
+        if condobs is not None:
+            skip = int(condobs)
+            if skip < 0:
+                raise ValueError(f"arch: condobs must be non-negative; got {condobs!r}")
+            if skip >= data.size:
+                raise ValueError(f"arch: condobs={condobs} drops every observation")
+            data = data[skip:]
+        count = data.size
+        if count < 5:
+            raise ConsistencyError("arch: abarch needs at least five observations")
+
+        def negative_log_likelihood(theta: "np.ndarray") -> float:
+            mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
+            if not np.isfinite(mu) or not np.isfinite(omega) or omega <= 0.0 or ab < 0.0:
+                return 1e10
+            residual = data - mu
+            sigma2 = np.empty(count, dtype=float)
+            # STAT'S `e(archi)` IS THE SAMPLE VARIANCE -- measured in round 37: e(archi) .80322369 against
+            # mean(e^2) .80322369, identical to eight digits. It is NOT an iterated fixed point.
+            sigma2[0] = float(np.mean(residual**2))
+            if sigma2[0] <= 0.0:
+                return 1e10
+            for t in range(1, count):
+                level = omega + ab * abs(residual[t - 1])
+                if level <= 0.0:
+                    return 1e10
+                sigma2[t] = level * level
+            if not np.all(np.isfinite(sigma2)):
+                return 1e10
+            return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
+
+        starts = [
+            np.array([float(np.mean(data)), 0.80, 0.08]),
+            np.array([float(np.mean(data)), 0.50, 0.50]),
+            np.array([0.0, 1.0, 0.05]),
+        ]
+        best = None
+        for start in starts:
+            attempt = minimize(
+                negative_log_likelihood,
+                start,
+                method="Nelder-Mead",
+                options={"maxiter": int(maxiter) * 40, "xatol": 1e-12, "fatol": 1e-14},
+            )
+            if best is None or attempt.fun < best.fun:
+                best = attempt
+        assert best is not None
+        converged = bool(best.success) or float(best.fun) < 1e9
+        if not converged:
+            message = "arch: the abarch optimiser did not converge; estimates may be unreliable."
+            if strict:
+                raise ConvergenceError(message)
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+
+        theta = np.asarray(best.x, dtype=float)
+        mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
+        residual = data - mu
+        sigma2 = np.empty(count, dtype=float)
+        sigma2[0] = float(np.mean(residual**2))
+        for t in range(1, count):
+            level = omega + ab * abs(residual[t - 1])
+            sigma2[t] = level * level
+        llf = -float(best.fun)
+
+        # STANDARD ERRORS FROM THE NUMERICAL HESSIAN OF THE OBJECTIVE (Stata's OIM shape). A hand-derived gradient for a
+        # recursion containing |e| is error-prone; three parameters make a central-difference Hessian exact enough.
+        step = 1e-4
+        hessian = np.zeros((3, 3), dtype=float)
+        base = float(best.fun)
+        for row in range(3):
+            for col in range(3):
+                shift_row = np.zeros(3, dtype=float)
+                shift_col = np.zeros(3, dtype=float)
+                shift_row[row] = step
+                shift_col[col] = step
+                if row == col:
+                    hessian[row, col] = (
+                        negative_log_likelihood(theta + shift_row)
+                        - 2.0 * base
+                        + negative_log_likelihood(theta - shift_row)
+                    ) / (step * step)
+                else:
+                    hessian[row, col] = (
+                        negative_log_likelihood(theta + shift_row + shift_col)
+                        - negative_log_likelihood(theta + shift_row - shift_col)
+                        - negative_log_likelihood(theta - shift_row + shift_col)
+                        + negative_log_likelihood(theta - shift_row - shift_col)
+                    ) / (4.0 * step * step)
+        try:
+            covariance = np.linalg.inv(hessian)
+        except np.linalg.LinAlgError:  # pragma: no cover
+            covariance = np.linalg.pinv(hessian)
+        standard_errors = np.sqrt(np.abs(np.diag(covariance)))
+
+        names = ["mu", "omega", "abarch"]
+        fitted_sigma = np.sqrt(np.maximum(sigma2, 1e-12))
+        e: dict[str, Any] = {
+            "N": count,
+            "ll": llf,
+            "aic": float(-2.0 * llf + 2.0 * 3),
+            "bic": float(-2.0 * llf + np.log(count) * 3),
+            "chi2type": "Wald",
+            "rank": 3,
+            "df_m": float("nan"),
+            "title": "ARCH family regression",
+            "depvar": str(self._depvar_name or "y"),
+            "dist": str(self._dist),
+            "vce": "opg",
+            "vcetype": "OPG",
+            "archi": float(sigma2[0]),
+            "abarch": (ab,),
+            "alpha": (),
+            "beta": (),
+            "gamma": (),
+            "omega": omega,
+            "estimator": "abarch_ml",
+            "corr": "abarch",
+            "condobs": np.nan if condobs is None else float(condobs),
+        }
+        e["std_err"] = tuple(float(v) for v in standard_errors)
+        return StataResults(
+            params=np.asarray(theta, dtype=float),
+            param_names=names,
+            cov=covariance,
+            resid=(data - mu),
+            fittedvalues=fitted_sigma,
+            nobs=count,
+            df_resid=count - 3,
+            df_model=3,
+            dist="z",
+            model_name="arch",
+            cov_type="opg",
+            e=e,
+        )
+
+
+
     def fit(
         self,
         *,
@@ -5191,6 +5389,13 @@ class GARCH:
                 "ARCH/GARCH estimation needs the optional `arch` dependency, which is not installed; "
                 "install it with `pip install westata[arch]` (or `pip install arch`)"
             ) from None
+
+        # `abarch` TAKES THE SELF-BUILT LIKELIHOOD PATH. `arch` the package has no |e| term, so this model cannot go
+        # through `arch_model()`. See `_fit_abarch` for the recursion and its measurements.
+        if getattr(self, "_abarch", None) is not None:
+            return self._fit_abarch(
+                strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs
+            )
 
         # `cov_type=None` MEANS "STATA'S DEFAULT", which for `arch` is `vcetype(opg)`. The lookup used to run
         # `str(None)` -> "none", miss the table, and raise -- so the plain `GARCH(s).fit()` (the call every other

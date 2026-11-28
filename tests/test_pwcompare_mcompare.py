@@ -34,6 +34,12 @@ import westata as ws
 STATA = {
     "noadjust": (0.3556125, 0.8921255),
     "bonferroni": (0.2956841, 0.9520539),
+    # THE SIDAK INTERVAL IS PINNED NOW, and it is what settled round 176. Stata reports [.2965481, .95119] --
+    # the audit table had recorded it as "[-.2965481, .95119]", where the leading character was the bracket
+    # and not a minus sign, which is what made the value look unreachable by any closed form. It is reachable:
+    # the proper Sidak critical value reproduces it to the printed digits, and it sits .0009 inside Bonferroni's
+    # exactly as theory requires.
+    "sidak": (0.2965481, 0.9511900),
 }
 
 
@@ -177,3 +183,22 @@ def test_sidak_interval_is_narrower_than_bonferroni() -> None:
     plain = ws.pairwise_compare(_result(), "g", adjust="noadjust")[0]
     plain_half = (float(plain.ci_upper) - float(plain.ci_lower)) / 2.0
     assert sidak_half > plain_half
+
+
+def test_sidak_interval_matches_stata() -> None:
+    """THE MEASUREMENT THAT SETTLED IT. Stata's sidak interval is [.2965481, .95119] on this fixture.
+
+    ROUND 176's OLD COMMENT claimed no closed form reached Stata's sidak interval and rebuilt the interval at
+    Bonferroni's critical value with a warning. That was wrong twice over: Bonferroni's value printed, and the target it
+    could not reach had been transcribed with a leading character that reads as a minus sign but is the bracket.
+
+    With the proper Sidak tail -- (1 - (1-alpha)^(1/m)) / 2, alpha = 1 - level -- the interval is [.2965481, .9511900],
+    which is Stata's to the printed precision and .0009 inside Bonferroni's upper bound.
+    """
+
+    numbers = _first_row("sidak")
+    assert numbers[2] == pytest.approx(STATA["sidak"][0], abs=5e-7)
+    assert numbers[3] == pytest.approx(STATA["sidak"][1], abs=5e-7)
+    # and it must still be distinguishable from bonferroni, or the method is not implemented at all
+    bonferroni = _first_row("bonferroni")
+    assert numbers[3] < bonferroni[3], "sidak's upper bound must sit inside bonferroni's"

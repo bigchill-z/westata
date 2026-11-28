@@ -201,7 +201,7 @@
 | `level(#)` | `fit(level=...)` | ✅ | discrete.py（实测 0.99 与 99 都接受） | 见 §13.61 |
 | `or` | 无 | ⛔ | 纯显示 | 可自行 `exp(params)` |
 | `maximize(...)` | `maxiter`/`tol`/`strict` | ⚠️ | discrete.py:742-744 | technique/iterate/log/from 无 |
-| `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | discrete.py:454,545-573 | |
+| `fweight/iweight/pweight` | **`freq_weights=` + `weight_type="fweight"/"iweight"`；`pweight=`** | ✅ | discrete.py:1519-1528、`:207-208` | **三种权重**均已实现且逐位一致**（**原记录「仅 fweight」已过时**）。**实测（300 行，`w` 取 1..4，`logit y x`）**：**`fweight` `b .3356749`/`se .0781207`/`N 737`（=Σw）**；**`iweight` `b .3356749`/`se .0781207`/**`N 300`**（**与 `fweight` 同估计、仅 `N` 报原始行数**）；**`pweight` `b .3356749`/**`se .1382291`**/`N 300`（**三明治 × `n/(n−1)`**）。**三者均与 Stata 逐位相同。** **`iweight` 的机制在 `:1519-1528` 已完整实现**（**`_unexpanded_nobs` 覆盖报告的 `e(N)`**，**注释并写明实测 `[iw=w]` 存 `74` 而 `[fw=w]` 存 `147`**）；**`pweight` 在 `:207-208` 由 `_pweight` 分支承载。**
 | `nocoef`/`collinear`/`coeflegend`/`display`/`nocnsreport` | `summary(coeflegend=True)` | ✅ | | 纯显示 |
 
 ### 5.2 `Probit` → `probit`
@@ -220,7 +220,7 @@
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | discrete.py | **`vce(bootstrap/jackknife)` 已实现且逐位精确**。实测 `logit yb x`：oim **`.1707399`**（Stata `.17073995`）、**`jackknife` `.1722272`**（Stata **`.17222718`**）；`poisson yc x`：oim **`.0600540`**（Stata `.06005402`）、**`jackknife` `.0520304`**（Stata **`.05203039`**）。此行为过时记录 |
 | `level(#)` / `irr` | **`fit(level=, eform=True)`** | ✅ | discrete.py `_eform_label` | **`irr` 已正确**：表头 **`IRR`**、注释 `baseline incidence rate`，三个数值与 Stata 逐位一致（此前表头误为 `Odds ratio`）；见 §13.215 |
 | `maximize`/`collinear`/`coeflegend`/`display` | `maxiter`/`tol`/`strict` ⚠️ | | | | ｜**实测 `regress ..., collinear` 报 r(198)「option collinear not allowed」——保留共线变量是默认行为，不是选项**；缺口在行渲染（原为 `0 0 . . 0 0`，读起来像「系数恰为零」），现印 `0  (omitted)` ✅
-| `fweight/iweight/pweight` | `freq_weights`（仅 fweight） | ⚠️ | | |
+| `fweight/iweight/pweight` | **同 §204**（`freq_weights=`+`weight_type`；`pweight=`）| ✅ | 见 §204 | **三种权重均已实现并逐位验证**，见 §204 的实测表。
 
 ### 5.4 `NegativeBinomial` → `nbreg` (NB2) / `NegativeBinomialNB1` → `nbreg, dispersion(constant)`
 

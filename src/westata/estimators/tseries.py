@@ -542,7 +542,13 @@ class ARIMA:
 
 
     def _fit_arima_diffuse(
-        self, *, trend: str, maxiter: int, strict: bool
+        self,
+        *,
+        trend: str,
+        maxiter: int,
+        strict: bool,
+        prior: float | None = None,
+        initial_state: float | None = None,
     ) -> StataResults:
         """``arima ..., diffuse`` for a PURE AR model (``q = 0``), on a self-built Kalman likelihood.
 
@@ -585,7 +591,18 @@ class ARIMA:
         y = self._y.to_numpy(dtype=float)
         with_constant = str(trend).strip().lower() in ("c", "ct", "const", "constant")
         n = int(y.size)
-        infinity = 1e9  # arima.ado line 6
+        # `p0()`/`state0()` REPLACE THE PRIOR AND THE STARTING STATE, and both are real options rather than aliases:
+        # MEASURED on StataNow 19.5 (300 rows, AR(1)), e(ll) moves from the default -433.0215 to -432.59349 (p0(1)),
+        # -434.86083 (p0(100)), -437.22563 (state0(5)) and -435.09798 (state0(-3)); with state0(0) the fit is IDENTICAL
+        # to the default, which is what fixes the default alpha0 as zero. p0(0) raises r(1400) "initial values not
+        # feasible" in Stata, so a zero prior is refused here too.
+        infinity = 1e9 if prior is None else float(prior)  # arima.ado line 6
+        if prior is not None and infinity <= 0.0:
+            raise ConsistencyError(
+                f"arima: p0({prior}) is not usable -- Stata raises r(1400) 'initial values not feasible' for a "
+                "non-positive prior variance."
+            )
+        start_state = 0.0 if initial_state is None else float(initial_state)
 
         def negative(theta: "_np.ndarray") -> float:
             offset = 1 if with_constant else 0
@@ -604,7 +621,7 @@ class ARIMA:
                 transition[index, index - 1] = 1.0
             observation = _np.zeros(p)
             observation[0] = 1.0
-            state = _np.zeros(p)
+            state = _np.full(p, start_state)
             covariance = infinity * _np.eye(p)
             total = 0.0
             for t in range(n):
@@ -732,6 +749,8 @@ class ARIMA:
         constraints: Any = None,
         diffuse: bool = False,
         condition: bool = False,
+        p0: float | None = None,
+        state0: float | None = None,
     ) -> StataResults:
         from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
 
@@ -769,6 +788,19 @@ class ARIMA:
                     f"arima: exog has {_exog.shape[0]} rows but the series has "
                     f"{self._y.size} observations"
                 )
+        if p0 is not None or state0 is not None:
+            if diffuse:
+                raise ConsistencyError(
+                    "arima: p0() and state0() may not be combined with diffuse -- diffuse already supplies P0 = 1e9*I "
+                    "and state0 = 0, and Stata refuses the combination for the same reason."
+                )
+            return self._fit_arima_diffuse(
+                trend=_trend,
+                maxiter=maxiter,
+                strict=strict,
+                prior=p0,
+                initial_state=state0,
+            )
         if diffuse:
             return self._fit_arima_diffuse(
                 trend=_trend, maxiter=maxiter, strict=strict

@@ -133,7 +133,7 @@
 | `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
 | `noheader`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L92,96,104 | 纯显示 |
-| `depname()` / `eform()` / `optimization_options` / `perfect` | 无 | ⛔/❌ | sthlp L93-102 | **`ivregress` 拒绝 `eform`**（r(198) option eform not allowed），属一致性；其余仍缺 |
+| `depname()` / `eform()` / `optimization_options` / `perfect` | 无 | ⛔/✅ | sthlp L93-102 | **`perfect` 的行为已查明（本轮）**：**Stata 默认会**丢弃共线工具变量**（输出 `note: z2 omitted because of collinearity`），**而 `perfect` 保留它们**；**本包（经 `linearmodels`）**天然不丢**，**行为等同于 Stata 的 `perfect`。** **实测（100 行，共线工具变量 `z2 = z + x`）**：**Stata 默认 `b -.3488422`/`se 1.4345109`**、**Stata `perfect` `b .5987788`/`se .1061290`**、**本包 `b .5987788`/`se .106129`（与 `perfect` 逐位相同）**。**故无需实现 `perfect`**（**本包已在该侧**）；**若要复现 Stata 默认，需先手动剔除共线工具变量**——**本包**不应**自动删除用户变量（**那比差异本身更危险**）。** **`eform` 由 `ivregress` 自身拒绝**（r(198)，属一致性）；**`depname()`/`optimization_options` 属显示类**，记为 ⛔。
 | `[a/f/i/p]weight` | `weights` + `weight_type` | ✅ | sthlp L129-130；iv.py:475-505 | |
 
 ### 4.6 `ErrorsInVariablesRegress` → `eivreg`（`e/eivreg.sthlp`）

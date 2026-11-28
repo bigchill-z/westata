@@ -1093,7 +1093,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat mundlak` | `estat_mundlak(...)` | ✅ | postestimation | **已实现** |
 | `estat weakrobust` | `estat_weakrobust(...)` | ✅ | postestimation | **已实现** |
 | `estat vce` | `covariance`/`correlation` ✅ + `equation()` ✅ + **`block`/`diag` ✅** | **`block` 三面板、`diag` 两面板，含标题与数值逐位吻合**；`format()` 仍为显示占位；见 §13.158 |
-| `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | display ⛔ | summarize.py `equation_groups` | **`equation` 已实现**（与 Stata 一致）；**`group` 已改记为 ⛔**：`estat_summarize.sthlp:84-85` 明言它**只能用于 `sem`/`gsem`** 且需 `group()`，而本包无此命令（前置命令缺失，非可选项缺失）；见 §13.249 |
+| `estat summarize` | `noweights`/`noheader`/`labels`/**`equation`** ✅ | display ⛔ | summarize.py `equation_groups` | **本轮验证：`estat summarize` 已**自然受益于 `if e(sample)` 的修复**——**它从结果对象自行推断样本**（**实测 `N = 98`，而 frame 有 100 行、2 个缺失**），**且 `estat_summarize(fit, data=fit.model_data)` **与 `estat_summarize(fit)` 的输出**逐字节相同****——**故无需显式传帧，说明样本信息确实来自结果对象。** | **`equation` 已实现**（与 Stata 一致）；**`group` 已改记为 ⛔**：`estat_summarize.sthlp:84-85` 明言它**只能用于 `sem`/`gsem`** 且需 `group()`，而本包无此命令（前置命令缺失，非可选项缺失）；见 §13.249 |
 | `ereturn list` | 无选项命令 ✅ | **完全覆盖** |
 
 ### 9.7 `contrast`/`pwcompare`

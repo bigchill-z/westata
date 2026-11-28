@@ -367,3 +367,31 @@ def test_nl_refuses_a_frame_with_missing_responses() -> None:
 
     with pytest.raises(ValueError, match="not finite"):
         ws.Nl.from_formula("y = {b0} * exp(-{b1} * x)", frame).fit()
+
+
+def test_estat_summarize_reads_the_sample_from_the_result() -> None:
+    """THE PAYOFF OF THE ESAMPLE SERIES: estat summarize now derives its sample from the fitted object.
+
+    MEASURED: a 100-row frame with two missing responses gives N = 98, and estat_summarize(fit) produces output byte-identical
+    to estat_summarize(fit, data=fit.model_data). So the summary is reading the estimation sample out of the result rather than
+    being told which rows to use -- which is only meaningful because model_data.index now names those rows.
+
+    IF THIS STARTS FAILING because the two outputs diverge, the sample information has stopped travelling with the result.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    y = 1.0 + 0.5 * x + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
+    frame.loc[["o0", "o1"], "y"] = np.nan
+
+    fitted = ws.Regress.from_formula("y ~ x", frame).fit()
+
+    assert int(fitted.nobs) == 98
+    implicit = str(ws.estat_summarize(fitted))
+    explicit = str(ws.estat_summarize(fitted, data=fitted.model_data))
+    assert implicit == explicit, (
+        "estat summarize must derive the sample from the result; a divergence means it fell back to a caller-supplied frame"
+    )
+    assert "98" in implicit, "the observation count must reflect the estimation sample, not the frame"

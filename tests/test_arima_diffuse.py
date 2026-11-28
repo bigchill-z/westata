@@ -107,3 +107,37 @@ def test_an_ma_term_is_refused() -> None:
 def test_differencing_is_refused() -> None:
     with pytest.raises(Exception, match="diffuse"):
         ws.ARIMA(_series(), order=(1, 1, 0), trend="n").fit(diffuse=True)
+
+
+def test_condition_reproduces_stata_exactly() -> None:
+    """``arima ..., condition`` -- conditional MLE with the presample set to the stationary mean.
+
+    MEASURED on StataNow 19.5 (300 rows, AR(1), phi = .7): _cons -.25998931, L1.ar .75776651, SIGMA2 1.04731218.
+
+    THE PRESAMPLE IS THE DETAIL THAT MATTERS. Setting it to zero, or to mean(y), leaves the constant off by .19 -- only
+    the model's own stationary mean mu = c/(1-phi), which moves with the parameters inside the optimisation, reproduces
+    Stata's three numbers.
+    """
+
+    fitted = ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(condition=True)
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    assert values["_cons"] == pytest.approx(-0.25998931, abs=1e-4)
+    assert values["ar.L1"] == pytest.approx(0.75776651, abs=1e-4)
+    assert values["sigma2"] == pytest.approx(1.04731218, abs=1e-4)
+
+
+def test_condition_and_diffuse_disagree() -> None:
+    """They are different estimators and Stata reports different numbers for them: condition sits at
+    -.25998931 / 1.04731218 while diffuse sits at -.27495513 / 1.050656."""
+
+    conditional = ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(condition=True)
+    diffuse = ws.ARIMA(_series(), order=(1, 0, 0), trend="c").fit(diffuse=True)
+    cond_values = dict(zip(conditional.param_names, np.asarray(conditional.params, dtype=float)))
+    diff_values = dict(zip(diffuse.param_names, np.asarray(diffuse.params, dtype=float)))
+    assert cond_values["_cons"] != pytest.approx(diff_values["_cons"], abs=1e-3)
+    assert cond_values["sigma2"] != pytest.approx(diff_values["sigma2"], abs=1e-3)
+
+
+def test_condition_refuses_an_ma_term() -> None:
+    with pytest.raises(Exception, match="condition"):
+        ws.ARIMA(_series(), order=(0, 0, 1), trend="c").fit(condition=True)

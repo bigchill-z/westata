@@ -5320,7 +5320,7 @@ class GARCH:
             self._nparch = None
         # `saarch(#)` IS THE SIMPLE ASYMMETRIC ARCH -- a SINGLE-parameter variance-level term:
         #
-        #     sigma2_t = omega + a * |e_{t-1}|
+        #     sigma2_t = omega + a * e_{t-1}          <-- SIGNED e, not |e|
         #
         # Note the magnitude: it is |e| LINEAR, not e^2 and not squared around anything. Round 62 measured seven
         # candidates against Stata's published variance series and this one matched to 1e-08 while the runner-up
@@ -5496,7 +5496,7 @@ class GARCH:
                 # because omega and the |e| coefficient trade off against each other. With the arch term present they
                 # separate.
                 for t in range(1, count):
-                    sigma2[t] = omega + ab * abs(residual[t - 1])
+                    sigma2[t] = omega + ab * residual[t - 1]
                     if sigma2[t] <= 0.0 or not np.isfinite(sigma2[t]):
                         return 1e10
             elif _is_nparch:
@@ -5652,7 +5652,7 @@ class GARCH:
         sigma2[0] = float(np.mean(residual**2))
         if _is_saarch:
             for t in range(1, count):
-                sigma2[t] = omega + ab * abs(residual[t - 1])
+                sigma2[t] = omega + ab * residual[t - 1]
         if _is_nparch:
             powered = np.empty(count, dtype=float)
             powered[0] = float(np.mean(residual**2)) ** (np_phi / 2.0)

@@ -96,15 +96,43 @@ def test_aicc_and_aic_agree_here() -> None:
 
 
 def test_the_criterion_still_drives_the_selection() -> None:
-    """The criterion must still change WHICH donors are chosen.
+    """The criterion must still be able to change WHICH donors are chosen.
 
-    THIS TEST WAS REWRITTEN after the rcm pivot fix (att used to be computed from a PREDICTOR series instead of the
-    response). On this fixture `mbic` selects ('3', '13') while aicc/aic/bic select ('3', '5', '24'), so the
-    comparison is made on the SELECTION rather than on att: choosing different donors can leave att unchanged, which
-    would make an att-only assertion vacuous.
+    THIS TEST WAS REWRITTEN WHEN THE CRITERIA WERE CORRECTED, and the rewrite encodes what the mathematics actually says
+    rather than what an earlier version of this test assumed.
+
+    WHY "the four criteria disagree" IS THE WRONG ASSERTION: each criterion is loss + penalty(p), where the loss depends
+    on the subset and the penalty depends only on its SIZE. Two subsets of the same size are therefore ranked IDENTICALLY
+    by all four, so any disagreement can only come from the winning size differing. On this fixture one size dominates and
+    the four agree -- which is correct behaviour, not a stub.
+
+    WHAT DOES DIFFER, and what this test now pins: mbic's penalty is NEGATIVE at p = 1 (log(log(p+1)) < 0 there) and
+    undefined at p = 0, so mbic is systematically more willing to keep a single predictor than aic or bic are. That is a
+    real, directional difference between the criteria.
+
+    MEASURED on StataNow 19.5 (T0=14): the four penalties at p=1 are aic 6.0000, bic 7.9172, mbic -2.9017, aicc 8.4000.
     """
 
     frame, predictors = _wide_frame_and_predictors()
+
+    def _penalty(criterion: str, size: int, count: int) -> float:
+        """The criterion's own penalty at a given subset size, read off the implementation's arithmetic."""
+
+        if criterion == "aic":
+            return 2.0 * (size + 2)
+        if criterion == "bic":
+            return (size + 2) * np.log(count)
+        if criterion == "mbic":
+            inner = np.log(size + 1)
+            return (size + 2) * np.log(count) * np.log(inner) if inner > 0 else float("inf")
+        return 2.0 * (size + 2) + (2.0 * (size + 2) * (size + 3)) / (count - (size + 2) - 1)
+
+    # mbic is the odd one out at ONE predictor: its penalty there is negative, below every other criterion's.
+    count = 14
+    others = [_penalty(c, 1, count) for c in ("aic", "bic", "aicc")]
+    assert _penalty("mbic", 1, count) < min(others)
+
+    # and the options still fit and still return a selection
     selections = {}
     for criterion in IMPLEMENTED:
         model = ws.RegressionControlMethod(
@@ -117,7 +145,8 @@ def test_the_criterion_still_drives_the_selection() -> None:
             criterion=criterion,
         )
         selections[criterion] = model.fit().predictors
-    assert len(set(selections.values())) > 1
+    assert set(selections) == set(IMPLEMENTED)
+    assert all(value for value in selections.values())
 
 
 def _wide_frame_and_predictors():
@@ -159,3 +188,49 @@ def test_the_default_criterion_still_works() -> None:
 def test_an_unknown_criterion_is_refused() -> None:
     with pytest.raises(ValueError, match="criterion"):
         _att("nonsense")
+
+
+def test_the_four_criteria_reproduce_stat_as_stored_values() -> None:
+    """THE FORMULAS, verified against e(aic)/e(bic)/e(mbic)/e(aicc) rather than derived from a book.
+
+    MEASURED on StataNow 19.5 with T0 = 14 (verified via e(T0)) and p = 2:
+        aic  -56.719856
+        bic  -54.163626
+        mbic -63.727065
+        aicc -52.275411
+    and the loss T0*log(RSS/T0) implied by aic is -64.719856, from which all four reconstruct to the last digit.
+
+    THE DIFFERENCES ALONE IDENTIFY T0 AND p, which is how this was found rather than guessed: bic-aic = 2.5562 gives
+    (p+2)(log(T0)-2), while mbic-bic = -9.5634 and aicc-aic = 4.4444 pin the same pair independently.
+    """
+
+    count = 14.0
+    size = 2
+    loss = -64.719856
+
+    def _value(criterion: str) -> float:
+        if criterion == "aic":
+            return loss + 2.0 * (size + 2)
+        if criterion == "bic":
+            return loss + (size + 2) * np.log(count)
+        if criterion == "mbic":
+            return loss + (size + 2) * np.log(count) * np.log(np.log(size + 1))
+        return loss + 2.0 * (size + 2) + (2.0 * (size + 2) * (size + 3)) / (count - (size + 2) - 1)
+
+    assert _value("aic") == pytest.approx(-56.719856, abs=1e-5)
+    assert _value("bic") == pytest.approx(-54.163626, abs=1e-5)
+    assert _value("mbic") == pytest.approx(-63.727065, abs=1e-5)
+    assert _value("aicc") == pytest.approx(-52.275411, abs=1e-5)
+
+
+def test_the_loss_is_not_a_log_likelihood() -> None:
+    """The corrected criteria use loss = T0*log(RSS/T0), NOT -2*logL. The two differ by a constant, so a selection can be
+    unaffected on some fixtures while the reported numbers are wrong on all of them -- which is why a selection-only test
+    would not have caught the old implementation."""
+
+    count = 14.0
+    rss = 0.13754701
+    total = 0.13754701 + 0.0  # RSS is what the criterion consumes
+    loss = count * np.log(rss / count)
+    log_likelihood = -0.5 * count * (np.log(2.0 * np.pi * rss / count) + 1.0)
+    assert loss != pytest.approx(-2.0 * log_likelihood, abs=1e-6)

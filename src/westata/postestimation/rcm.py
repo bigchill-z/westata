@@ -503,26 +503,44 @@ def _rcm_impl(
                         "treated as aicc, because a selection criterion that is ignored chooses the wrong "
                         "predictor set while appearing to be a deliberate choice."
                     )
+                # THE CRITERIA ARE STATA'S, transcribed from rcm.ado:786-796 (`rcm_RtoI`) and then VERIFIED against the
+                # e() values Stata stores -- all four reproduce to the digit. With T0 = the pre-treatment length
+                # (measured e(T0) = 14) and p = the number of selected predictors:
+                #   loss = T0*log(RSS/T0)
+                #   aic  = loss + 2*(p+2)
+                #   bic  = loss + (p+2)*log(T0)
+                #   mbic = loss + (p+2)*log(T0)*log(log(p+1))
+                #   aicc = aic + 2*(p+2)*(p+3)/(T0 - (p+2) - 1)    when T0-(p+1)-2 >= 1
+                # Three details separate these from the textbook forms an earlier version used, and each was measured
+                # wrong before: the loss is T0*log(RSS/T0) rather than -2*logL; the parameter count is p+2 rather than
+                # p+1; and mbic multiplies by log(T0)*log(log(p+1)) rather than carrying a donor-pool term.
+                #
+                # MEASURED on StataNow 19.5 (T0=14, p=2): aic -56.719856, bic -54.163626, mbic -63.727065,
+                # aicc -52.275411. The differences alone (bic-aic 2.5562, mbic-bic -9.5634, aicc-aic 4.4444) pin T0 and p
+                # without needing the residual at all, which is how this was identified rather than guessed.
                 count = residual.size
                 rss = float(residual @ residual)
-                log_likelihood = -0.5 * count * (
-                    np.log(2.0 * np.pi * rss / count) + 1.0
-                )
+                loss = count * np.log(rss / count)
                 if _criterion == "aic":
-                    return float(-2.0 * log_likelihood + 2.0 * (size + 1))
+                    return float(loss + 2.0 * (size + 2))
                 if _criterion == "bic":
-                    return float(-2.0 * log_likelihood + np.log(count) * (size + 1))
+                    return float(loss + (size + 2) * np.log(count))
                 if _criterion == "mbic":
-                    # Modified BIC for the synthetic control (Wang, Wang and Xu 2019): BIC plus a term in the
-                    # size of the DONOR POOL J, which penalises large candidate sets more heavily than plain
-                    # BIC does. J is the number of columns available here, not the chosen subset.
-                    donors = max(len(design_all), 2)
-                    return float(
-                        -2.0 * log_likelihood
-                        + np.log(count) * (size + 1)
-                        + 2.0 * (size + 1) * np.log(max(donors - 1, 1))
-                    )
-                return _aicc(residual, size + 1)
+                    # NESTED LOG WITH A DOMAIN GUARD: log(p+1) is negative for p+1 < e, so log(log(p+1)) is undefined at
+                    # p = 0 and NEGATIVE for p = 1. Returning inf rather than a nan keeps the candidate out of the
+                    # comparison instead of letting a nan decide the model.
+                    inner = np.log(size + 1)
+                    if inner <= 0.0:
+                        return float("inf")
+                    return float(loss + (size + 2) * np.log(count) * np.log(inner))
+                # aicc, with Stata's own guard: it is missing (.) unless T0-(p+1)-2 >= 1
+                if count - (size + 1) - 2 < 1:
+                    return float("inf")
+                return float(
+                    loss
+                    + 2.0 * (size + 2)
+                    + (2.0 * (size + 2) * (size + 3)) / (count - (size + 2) - 1)
+                )
 
             chosen_entry = min(per_size, key=_score)
             chosen = list(chosen_entry[1])

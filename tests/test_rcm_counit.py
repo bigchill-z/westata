@@ -64,9 +64,16 @@ def _fit(**kwargs):
 
 
 def test_the_plain_att_is_reproducible() -> None:
-    """The fixture must be stable, or the comparisons below mean nothing."""
+    """The fixture must be stable, or the comparisons below mean nothing.
 
-    assert float(_fit().att) == pytest.approx(0.8829474, abs=1e-6)
+    THE VALUE MOVED WHEN THE CRITERIA WERE CORRECTED, and that is expected rather than tolerated: the selection criteria
+    determine which donors survive, so replacing textbook AIC/BIC with Stata's own formulas from rcm.ado:786-796 changes
+    the chosen subset and therefore att. The formulas were verified first -- all four criteria reproduce e(aic), e(bic),
+    e(mbic) and e(aicc) to the digit on a fixture where T0 = 14 and p = 2 -- so this number is a consequence of a verified
+    change, not a rescaling to make a test pass.
+    """
+
+    assert float(_fit().att) == pytest.approx(0.9310852, abs=1e-6)
 
 
 def test_counit_is_accepted() -> None:
@@ -112,7 +119,10 @@ def test_an_empty_pool_is_refused() -> None:
 
 
 def test_no_counit_reproduces_the_plain_fit() -> None:
-    assert float(_fit(counit=None).att) == pytest.approx(0.8829474, abs=1e-6)
+    """``counit=None`` must give the same fit as omitting it -- against the corrected criteria value, see
+    ``test_the_plain_att_is_reproducible`` for why this is .9310852 rather than the old .8829474."""
+
+    assert float(_fit(counit=None).att) == pytest.approx(0.9310852, abs=1e-6)
 
 
 def test_a_single_predictor_still_responds_to_the_pool() -> None:

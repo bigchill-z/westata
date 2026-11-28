@@ -5808,3 +5808,17 @@ criterion(mbic): aic=-247.03365 bic=-238.72591 mbic=-241.80554
 **故 `estimate(lasso)` 在本机 Stata 上**不可用**（很可能缺 `lasso` 所需的外部包）**——**这解释了 #966 记录「`estimate(lasso)` 运行超 20 分钟未返回」的另一种可能：不是慢，而是失败前的挂起。**
 **前一轮的教训在此重现**：**在 10 单元 × 4 donor 上面，`rcm` 命令超过 10 分钟不返回**（`estimate(ols)`/`estimate(lasso)` 均如此），**而缩到 4 单元 × 2 donor 后 `estimate(ols)` 只需 1.8 秒**——**故 #966 的「20 分钟未返回」是**fixture 过大**所致，不是命令本身缺陷。**
 **需用户决策**：**是否实现 `estimate(ols)`**——**它是 OLS（本包已有），**但需确认「默认路径与 `estimate(ols)` 的差别」**（默认可能已是 ols，则 `estimate(ols)` 为无操作）；**而 `estimate(lasso)` 应明确拒绝**（Stata 侧本身不可用）。**现有：定义、`estimate(ols)` 的基线值、以及 `lasso` 的不可用性、外加一条关于 fixture 规模的性能教训。** |
+| #380 确认默认路径已是 OLS，故 `estimate(ols)` 是无操作 | 审计 §966 | 需用户决策 | 续 #379 | **决定性实测（`T0=12`、4 单元、2 donor、`trperiod(9)`、处理单元后段加 `.8` 效应）**：
+| 选项 | 输出中的方法说明 | `att`（均值）|
+|---|---|---|
+| **默认** | **「Prediction results ... using OLS」** | **`.3984`** |
+| **`estimate(ols)`** | **同左（逐字相同）** | **`.3984`** |
+| `estimate(lasso)` | **报错 `invalid method() or estimate()`** | — |
+
+**故三点确认**：
+**① 默认路径**就是 OLS****（输出明写 `using OLS`，无需再猜）。
+**② `estimate(ols)` 与默认**逐位相同**（`.3984` 对 `.3984`）——**它**是无操作**，只作为显式声明有意义。**
+**③ `estimate(lasso)` 在本机 Stata 上**不可用**（同 #379）。**
+**因此 `estimate()` 的实现结论**：**默认已是 OLS，`estimate(ols)` 无需实现（已等价）；**`estimate(lasso)` 应**明确拒绝**并说明「Stata 侧本机不可用」**——**这正是本包一贯的做法（显式拒绝优于静默忽略）。**
+**附带确认**：**`rcm` 的输出格式**为「Fitting results in the pretreatment period using OLS」+ **「Prediction results in the posttreatment period using OLS」**+ **「The average treatment effect over the posttreatment period is X」**——**本包若要对齐输出文本，可参照这三行。**
+**需用户决策**：**是否加 `estimate=` 参数（仅接受 `"ols"`，拒绝 `"lasso"`）**——**它不改变数值，但让「Stata 的第四个维度」在 API 上可见，且能拒绝不可用的 `lasso`。** |

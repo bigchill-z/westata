@@ -388,3 +388,31 @@ def test_output_layout_matches_stata(auto) -> None:
     rendered = [line.rstrip() for line in str(_fit(auto, "W1").estat_information_matrix_test(white=True)).splitlines()]
 
     assert rendered == expected
+
+
+def test_the_white_test_does_not_mutate_the_callers_frame() -> None:
+    """``estat imtest`` HAS NO ``preserve`` OPTION HERE, and that is correct rather than an omission.
+
+    STAT'S DEFINITION, from its own help text: preserve means "the data in memory be preserved, all variables and cases that
+    are not needed in the calculations be dropped, and at the conclusion the original data be restored. This option is
+    costly for large datasets." That is a MEMORY optimisation, not a calculation switch.
+
+    MEASURED on StataNow 19.5 (200 rows, regress y x1 x2 then estat imtest, white): the default and preserve both report
+    chi2(5) = 17.03 -- identical. So there is no number for an implementation to reproduce.
+
+    AND THE SEMANTICS ARE SATISFIED BY CONSTRUCTION HERE: the caller holds the DataFrame, the estimator never drops columns
+    from it, and nothing needs restoring. The assertion below pins that, so a future change that started modifying the input
+    frame in place would fail rather than silently corrupting a caller's data.
+    """
+
+    rng = np.random.default_rng(555)
+    n = 200
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    y = 1.0 + 0.5 * x1 + 0.3 * x2 + rng.normal(size=n) * (1.0 + 0.4 * np.abs(x1))
+    frame = pd.DataFrame({"y": y, "x1": x1, "x2": x2})
+    before = frame.copy(deep=True)
+
+    ws.Regress.from_formula("y ~ x1 + x2", frame).fit().estat_information_matrix_test(white=True)
+
+    assert frame.equals(before), "estat imtest must not modify the caller's DataFrame"

@@ -1078,7 +1078,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `estat overid` | `lags()`/`forcenonrobust` ✅；**`forceweights=` ✅** | **完全覆盖** | **本轮实现**：带权拟合**默认拒绝**（原来直接计算，与 Stata 相反）；IV 结果现写 `e(wtype)`/`e(wexp)`；见 §13.271 |
 | `estat endogenous` | `estat_endogenous(...)` | ✅ | postestimation | **已实现** |
 | `estat hettest` | `rhs`/`[varlist]`/`normal`/`iid`/`fstat`/`mtest` ✅ | **完全覆盖** |
-| `estat imtest` | `white` ✅ | `preserve` ⛔（Python 无数据栈语义） |
+| `estat imtest` | `white` ✅ | `preserve` **无需实现**（**经实测确认不改变结果**）| **`preserve` 的语义已从 Stata 帮助文本取得**：**「数据保留在内存中，计算不需要的变量与个案被删除，**结束时恢复原始数据。**对大数据集开销大」**——**即纯内存优化，不是计算选项。****实测确认**（200 行，`regress y x1 x2` 后 `estat imtest, white`）：**默认与 `preserve` 的 `chi2(5)` 均为 `17.03`**——**结果完全相同**。**本包无需该选项**：**Python 侧数据由调用者持有，函数不会修改传入的 DataFrame，天然满足「结束时恢复原始数据」；**而「删除不需要的变量」是本包从未做的内存操作，也就没有需要开关的东西。** **结论：`⛔` 的判定正确，但理由应从「Python 无数据栈语义」改为「该选项不影响结果，且本包天然满足其语义」。**
 | `estat szroeter` | `[varlist]`/`rhs` ✅；**`mtest` 已修正** | **完全覆盖** | **`mtest` 接受的是校正名而非布尔**（原 `mtest=True` 招 `AttributeError`）；**校正后的 p 值带 `*`**（`noadjust` 不带）；见 §13.247 |
 | `estat ovtest` | `rhs` ✅ | **完全覆盖** |
 | `estat firststage` | `all`/`forcenonrobust` ✅ | **完全覆盖** |

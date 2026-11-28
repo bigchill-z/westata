@@ -1024,11 +1024,29 @@ def _rdrobust_impl(
         # REPRODUCE Stata's default standard error cannot get it here -- but making `nn` the default would
         # reject every existing fit, and hc0 is exact. Refusing a REQUEST for nn while keeping the working
         # default is the smaller blast radius; the audit table records the gap.
+        # THE REFUSAL NOW CARRIES WHAT HAS BEEN EXCLUDED, not just what is missing.
+        #
+        # `vce(nn k)` is Stata's DEFAULT estimator. Rounds 171-173 measured its shape and then disproved the
+        # one-dimensional reading of it. MEASURED on StataNow 19.5 with h(0.6) b(0.9), n=400:
+        #     target      nn 1 .05841153   nn 3 .06008934   nn 5 .05916736
+        #     hc0                    .05946814
+        # and a forward-neighbourhood average of the squared residuals, which is the natural reading of "nearest
+        # neighbour variance", scans to .05946814 ... .06020111 for widths 1..8.
+        #
+        # So TWO of the three targets lie BELOW EVERY WIDTH: neighbourhood averaging pulls a variance toward its local
+        # mean and cannot push a standard error under all of its members. The nn 3 agreement at 6.6e-5 was a coincidence
+        # at one point, not a fitted curve -- which is exactly why `nn 1` and `nn 5` matter.
+        #
+        # The real implementation is rdrobust_vce in lrdrobust.mlib, called from rdrobust.ado:947-948. That library is
+        # compiled, like the one behind the default bias bandwidth, so this ends at the same Mata boundary.
         raise UnsupportedError(
-            "rdrobust: vce='nn' is Stata's DEFAULT estimator and is not implemented here. The plug-in "
-            "variants are exact: vce='hc0' (0.096988291 on the reference fixture), 'hc1', 'hc2', 'hc3'. "
-            "This package's default is 'hc0', NOT Stata's 'nn', so the reported standard error differs "
-            "from Stata's default by about 6%."
+            "rdrobust: vce='nn' is Stata's DEFAULT estimator and is not implemented here -- it lives in the compiled "
+            "lrdrobust.mlib (rdrobust_vce, called from rdrobust.ado:947-948). The obvious reading, averaging squared "
+            "residuals over the k nearest neighbours, has been EXCLUDED by measurement: its standard errors scan to "
+            ".05946814-.06020111 across window widths 1-8, while Stata reports nn 1 .05841153 and nn 5 .05916736 -- both "
+            "BELOW every width, which an average cannot produce. The plug-in variants ARE exact: vce='hc0' "
+            "(.096988291 on the reference fixture), 'hc1', 'hc2', 'hc3'. This package's default is 'hc0', not 'nn', so "
+            "the reported standard error differs from Stata's default by about 6%."
         )
     if vce_type not in ("hc0", "hc1", "hc2", "hc3"):
         raise UnsupportedError(

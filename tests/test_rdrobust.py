@@ -178,3 +178,32 @@ def test_the_variance_is_computed_on_a_second_dataset() -> None:
     assert result.ci_lower < result.tau < result.ci_upper
     # The default nearest-neighbour estimator is still unimplemented, and says so.
     assert result.variance_matches_stata is False
+
+
+def test_vce_nn_refusal_records_what_was_excluded() -> None:
+    """``vce(nn)`` is still refused, but the message now names the EXCLUDED form rather than only the gap.
+
+    Rounds 171-173 measured Stata's nn values and then disproved the natural reading of them:
+        target                nn 1 .05841153   nn 3 .06008934   nn 5 .05916736
+        a forward-neighbourhood average of squared residuals scans to .05946814 ... .06020111 for widths 1..8
+
+    TWO OF THE THREE TARGETS LIE BELOW EVERY WIDTH, and that is the argument: averaging pulls a variance toward its local
+    mean and cannot push a standard error under all of its members. The nn 3 agreement at 6.6e-5 was one lucky point, not
+    a fitted curve -- which is why the nn 1 and nn 5 checks matter more than the nn 3 one that looked best.
+
+    A caller reading this message should learn that the option lives in compiled Mata AND that a plausible
+    reimplementation was already tried and refuted, so the next attempt does not repeat rounds 171-173.
+    """
+
+    rng = np.random.default_rng(8801)
+    n = 400
+    x = rng.uniform(-1, 1, n)
+    y = 0.5 * (x >= 0) + 0.8 * x + 0.3 * x**2 + rng.normal(scale=0.2, size=n)
+
+    with pytest.raises(Exception) as caught:
+        ws.RDRobust(y, x, bandwidth=0.6, bias_bandwidth=0.9, vce="nn", nnmatch=3).fit()
+
+    text = str(caught.value)
+    assert "lrdrobust.mlib" in text, "the message must name the compiled boundary"
+    assert ".05841153" in text and ".05916736" in text, "the two displacing targets must be quoted"
+    assert "EXCLUDED" in text, "the refuted neighbourhood form must be named as excluded"

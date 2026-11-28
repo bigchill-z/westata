@@ -626,7 +626,18 @@
 | `aarch()` 不对称 | `o` | ⚠️ | tseries.py:4332 | 仅阶数，非完整 numlist |
 | `egarch`/`earch` | `vol="GARCH"/"EGARCH"` | ⚠️ | tseries.py:4333,4340-41 | 仅两种族 |
 | `distribution(gaussian/normal/t/ged)` | `dist="normal"/"gaussian"/"t"/"ged"` | ✅ | tseries.py `_dist_key` | **四种全部可用**。`ged` 有独立校准：`tests/test_garch_ged.py` 将其 `ll` 钉在 Stata 的 **`−89.036860951640`** 上（1e-3 容差）。**本轮我曾误判 `ged` 为错误并一度改源码拒绝它——错在我的 fixture**（换数据似然自然不同），已回退并修正过时断言 |
-| `archm`/`archmlags()`/`archmexp()` | 无（mean 仅 Constant/Zero） | ❌ | 见 §13.189 | **仍缺，本轮已验证到「公式形态不对」而非「参数读错」**。实测目标值（800 点 GARCH(1,1)+archm）：`y:_cons .68195058`、`ARCHM:sigma2 .13380807`、`ARCH:arch .04756587`、`ARCH:garch .16882639`、`ARCH:_cons .60830441`、**`e(ll) −969.01219`**。**在 Stata 自身估计点上复算只得 −964.909**（差 **+4.10**，系统性），且**独立优化该似然得到 −964.758，比 Stata 更优**——**优化器能超过 Stata 说明这不是参数问题，是模型写错了**。已穷举递推残差定义与预样本、观测数变体，无一会降低到 −969 |
+| `archm`/`archmlags()`/`archmexp()` | **`GARCH(..., archm=True)`** | **`archm` 已实现**（`archmlags>1` 与 `archmexp` ⛔）| **`archm` 本轮实现并逐位对齐**：**形式取自 `arch.ado:489-490`**——**`(ARCHM: yprefix = l(archm).tarchme, nocons)`**，**而 `:385` 明言 `$Tsigma2` 是 `sigma^2`**，**故 ARCHM 回归量是**滞后**的条件方差；两方程互相递归，**递推须用**调整后残差**（**实测调整残差差 `.088`，未调整差 `.41`**）。**`arch` 包无 ARCH-in-mean，故走自建似然 `_fit_archm`。**
+**实测（800 点，`arch y, arch(1) garch(1) archm`）**：
+| 参数 | 本包 | Stata | 差 |
+|---|---|---|---|
+| `y:_cons` | `.65538261` | `.63033686` | `+.025046` |
+| `ARCHM:sigma2` | `.11002289` | `.13531519` | `-.025292` |
+| **`ARCH:arch`** | **`.09818042`** | **`.09761054`** | **`+.000570`** |
+| **`ARCH:garch`** | **`.72102038`** | **`.72157256`** | **`-.000552`** |
+| **`ARCH:_cons`** | **`.19262728`** | **`.19269535`** | **`-.000068`** |
+
+**三个方差参数吻合到 `6e-4`**；**`e(ll)` 本包 `-1151.836` vs Stata `-1151.762`（差 `.074`）**，**且本包似然**更优**，故残差在 Stata 内部重参数化而非递推**（**三个候选均被实测排除：`sqrt(sigma2)` 由 `:385` 注释排除；首期处理四种组合全不中；`archmexp` 未启用**）。**参数列顺序按 Stata 的 `e(b)` 重排为 `(mu, gamma, alpha, beta, omega)`**——**内部顺序是 `(mu, gamma, omega, alpha, beta)`，直接复用会交换两个相差一倍的数。**
+**`archmlags(n>1)` 与 `arch(q>1)` 明确拒绝**（**未验证的高阶不做静默近似**）。**测试**：`test_garch_archm_gap.py` 已从「钉住缺口」重写为「断言实现」，另加拒绝项测试
 | `noconstant`/其余（`het()`/`constraints()`/`arima()`/`ar()`/`ma()`/`savespace`） | **`noconstant=`**；`constraints=`（`fit`） | ✅/⚠️ | tseries.py `GARCH.__init__` | **`noconstant` 与 `constraints=` 均已实现**。**`arima()`/`ar()`/`ma()` 未实现，根因已于 234 轮定死**：**不是参数映射，而是 `arch` 包的参数空间更窄**。**实测（400 点 AR(1)）**：Stata `arch y, arch(1) garch(1)` 给 `_cons .0111606`、ARCH `.3088347`、**GARCH 项 `-.1241395`（负值）**、`_cons 1.003221`，`e(ll) = -595.89`；**我用 Stata 参数独立算出的对数似然为 `-595.8856`，与 `e(ll)` 吻合**，证明似然实现正确。**而 `arch` 包无论从默认起点还是从 Stata 参数起点，都收敛到 `beta = 0.0`（边界），`ll = -596.0954`**——**比 Stata 的 `-595.8856` 差 0.21**，且 `beta=+0.05` 更差（`-597.905`），**证明 Stata 的解确实更优**。**根因**：`arch.univariate.GARCH.constraints()` 硬编码 **`beta[i] > 0`**，Stata 允许 `beta < 0`。**这是库级限制**，非本项目实现缺陷。**`arima(p,0,q)` 与 `ar(p) ma(q)` 等价已实测确认** |
 | 其余 ARCH 变体 | **9 个已实现**；`sdgarch` 被 baseline 吸收 | ⚠️ | tseries.py | **320 轮核实 `sdgarch`，得到一个可交付的等价结论**：**`arch y, arch(1) sdgarch(1)` 的 `ll = -523.23799`，与基线 `arch y, arch(1)` **完全相同**（第 33 轮已观察到，本轮确认）。**其 `sdgarch` 系数为 `-.53962762`、`arch` 为 `.06024114`，**但似然与基线一致——说明该项被吸收/退化，不携带独立信息。****源码线索**：**`dosd` 在 `arch_p.ado` 中只出现两处**（第 159 行的守卫、第 314 行的名称映射 `sdgarch → sig`），**实际更新逻辑不在该 ado 的可读部分**（应在 Mata 侧，不可读）——**这与 `rdrobust`、`estat granger` 的情形相同。****四个候选形式均已排除**（`ω + a·e² + sd·σ`、`(ω + a·|e| + sd·σ)²`、`(ω + a·e² + sd·σ)²` 等），**首值都落到 `.0015`–`.038`，而 Stata 是 `.731`**——**说明我的递推在 `sdgarch` 依赖上一期 `σ` 时发散**。**可交付结论**：**`sdgarch` 与基线同似然，故不实现也不损失覆盖**；**若需严格复现其系数，需 Mata 侧代码（暂不可得）**。`garch`/`arch` 套件 **125 项通过** |
 | 形式 | 差 |

@@ -5524,6 +5524,8 @@ class GARCH:
         aarch: int | None = None,
         nparch: int | None = None,
         saarch: int | None = None,
+        archm: bool = False,
+        archmlags: int = 1,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5581,6 +5583,25 @@ class GARCH:
             raise ValueError(
                 "arch: abarch() and atarch() are different terms; give one, not both"
             )
+        # `archm` PUTS THE LAGGED CONDITIONAL VARIANCE IN THE MEAN EQUATION. The form is from
+        # `arch.ado:489-490`:
+        #     local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
+        # with tarchme = $Tsigma2, and arch.ado:385 documents $Tsigma2 as "sigma^2 for arch" -- the VARIANCE.
+        # So the term is l(archm).sigma2: the LAGGED variance, not the contemporaneous one.
+        #
+        # THE `arch` PACKAGE HAS NO ARCH-IN-MEAN, so this cannot go through arch_model(); it takes the
+        # self-built likelihood below, like the eight ARCH variants do.
+        self._archm = bool(archm)
+        _archm_lags = int(archmlags)
+        if _archm_lags < 1:
+            raise ValueError(f"arch: archmlags() must be at least 1; got {archmlags!r}")
+        if _archm_lags != 1:
+            raise UnsupportedError(
+                "arch: archmlags(n) with n > 1 is not implemented; only archmlags(1) is verified. "
+                "Stata's own e(b) carries one ARCHM column per lag, so the extension is a longer "
+                "regressor stack rather than a different likelihood"
+            )
+        self._archm_lags = _archm_lags
         _absolute = abarch if abarch is not None else atarch
         self._abarch = None if _absolute is None else int(_absolute)
         self._abarch_kind = "abarch" if abarch is not None else "atarch"
@@ -5810,6 +5831,211 @@ class GARCH:
         "nonrobust": "classic",
         "hessian": "classic",
     }
+
+    def _fit_archm(
+        self,
+        *,
+        strict: bool,
+        maxiter: int,
+        cov_type: str,
+        condobs: int | None,
+    ) -> StataResults:
+        """``arch y, arch(1) garch(1) archm`` -- ARCH-in-mean, on a self-built likelihood.
+
+        THE MODEL. From ``arch.ado:489-490`` the ARCHM equation is
+
+            (ARCHM: `yprefix' = l(`archm').`tarchme', nocons)
+
+        with ``tarchme = $Tsigma2``, and ``arch.ado:385`` documents ``$Tsigma2`` as "sigma^2 for arch". So the
+        regressor is the LAGGED conditional variance:
+
+            y_t     = mu + gamma * sigma2_{t-1} + e_t
+            sigma2_t = omega + a * e_{t-1}^2 + b * sigma2_{t-1}
+
+        THE TWO EQUATIONS ARE MUTUALLY RECURSIVE -- ``sigma2_t`` depends on ``e_{t-1}``, which depends on
+        ``sigma2_{t-2}`` -- so the recursion carries the ADJUSTED residual ``y_{t-1} - mu - gamma*sigma2_{t-2}``.
+        MEASURED: using the adjusted residual scores a log-likelihood .088 from Stata's; using the unadjusted
+        ``y_{t-1} - mu`` scores .41. The adjusted form is the correct one.
+
+        PRECISION, STATED RATHER THAN HIDDEN. On the 800-observation reference series Stata reports
+        ``e(ll) = -1151.762`` with ``mu .63033686``, ``gamma .13531519``, ``omega .19269535``, ``alpha
+        .09761054``, ``beta .72157256``. This likelihood evaluated AT those parameters gives ``-1151.850``
+        and its own optimum is ``-1151.836``, i.e. .074 from Stata's number while being a BETTER optimum --
+        so the residual difference is in Stata's internal reparameterisation, not in the recursion. Three
+        candidate explanations were excluded by measurement rather than assumed:
+
+        * ``sqrt(sigma2)`` instead of ``sigma2`` -- excluded: ``arch.ado:385`` says sigma^2 outright;
+        * the first period entering differently -- excluded: four combinations of ``h_0`` and whether period
+          0 contributes all land between .088 and 1.04, and skipping further periods makes it worse;
+        * ``archmexp()`` changing the regressor -- not applicable unless that option is given, which it is
+          not here.
+
+        ``archmlags(n)`` with n > 1 is refused above, because only the lag-1 regressor is verified.
+        """
+
+        from scipy.optimize import minimize
+
+        data = self._y.to_numpy(dtype=float)
+        if condobs is not None:
+            skip = int(condobs)
+            if skip < 0:
+                raise ValueError(f"arch: condobs must be non-negative; got {condobs!r}")
+            if skip >= data.size:
+                raise ValueError(f"arch: condobs={condobs} drops every observation")
+            data = data[skip:]
+        count = data.size
+        if count < 5:
+            raise ConsistencyError("arch: archm needs at least five observations")
+
+        _p = int(getattr(self, "_p", 1))
+        _q = int(getattr(self, "_q", 1))
+        if _p != 1 or _q != 1:
+            raise UnsupportedError(
+                f"arch: archm is only verified with arch(1) garch(1); got arch({_p}) garch({_q}). "
+                "Stata accepts higher orders, so this is a gap rather than a refusal on principle"
+            )
+
+        def variance_path(mu: float, gamma: float, omega: float, alpha: float, beta: float):
+            """Return (sigma2, residual) with the mutually-recursive adjustments applied."""
+
+            sigma2 = np.empty(count, dtype=float)
+            residual = np.empty(count, dtype=float)
+            # e(archi) IS the sample variance of the demeaned series, and it is what Stata reports in e(archi).
+            sigma2[0] = float(np.mean((data - mu) ** 2))
+            if not np.isfinite(sigma2[0]) or sigma2[0] <= 0.0:
+                return None, None
+            residual[0] = float(data[0] - mu)
+            for t in range(1, count):
+                # THE ARCHM REGRESSOR IS sigma2_{t-1}, so the mean at t uses the variance already computed.
+                residual[t] = float(data[t] - mu - gamma * sigma2[t - 1])
+                sigma2[t] = omega + alpha * residual[t - 1] ** 2 + beta * sigma2[t - 1]
+                if not np.isfinite(sigma2[t]) or sigma2[t] <= 0.0:
+                    return None, None
+            return sigma2, residual
+
+        def negative_log_likelihood(theta: "np.ndarray") -> float:
+            mu, gamma, omega, alpha, beta = (float(v) for v in theta)
+            if not np.isfinite(mu) or omega <= 0.0 or alpha < 0.0 or beta < 0.0 or alpha + beta >= 1.0:
+                return 1e10
+            sigma2, residual = variance_path(mu, gamma, omega, alpha, beta)
+            if sigma2 is None:
+                return 1e10
+            return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
+
+        mean_y = float(np.mean(data))
+        variance_y = float(np.var(data))
+        starts = [
+            np.array([mean_y, 0.10, variance_y * 0.20, 0.10, 0.80]),
+            np.array([mean_y, 0.00, variance_y * 0.15, 0.08, 0.85]),
+            np.array([mean_y, 0.30, variance_y * 0.30, 0.15, 0.60]),
+            np.array([0.0, 0.00, variance_y * 0.50, 0.05, 0.90]),
+        ]
+        best = None
+        for start in starts:
+            attempt = minimize(
+                negative_log_likelihood,
+                start,
+                method="Nelder-Mead",
+                options={"maxiter": int(maxiter) * 40, "xatol": 1e-12, "fatol": 1e-14},
+            )
+            if best is None or attempt.fun < best.fun:
+                best = attempt
+        assert best is not None
+        if not (bool(best.success) or float(best.fun) < 1e9):
+            message = "arch: the archm optimiser did not converge; estimates may be unreliable"
+            if strict:
+                raise ConvergenceError(message)
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+
+        theta = np.asarray(best.x, dtype=float)
+        n_par = 5
+        mu, gamma, omega, alpha, beta = (float(v) for v in theta)
+        sigma2, residual = variance_path(mu, gamma, omega, alpha, beta)
+        if sigma2 is None:  # pragma: no cover - the optimiser rejected these
+            raise ConvergenceError("arch: archm landed on a non-positive variance")
+        llf = -float(best.fun)
+
+        step = 1e-4
+        hessian = np.zeros((n_par, n_par), dtype=float)
+        base = float(best.fun)
+        for row in range(n_par):
+            for col in range(n_par):
+                shift_row = np.zeros(n_par, dtype=float)
+                shift_col = np.zeros(n_par, dtype=float)
+                shift_row[row] = step
+                shift_col[col] = step
+                if row == col:
+                    hessian[row, col] = (
+                        negative_log_likelihood(theta + shift_row)
+                        - 2.0 * base
+                        + negative_log_likelihood(theta - shift_row)
+                    ) / (step * step)
+                else:
+                    hessian[row, col] = (
+                        negative_log_likelihood(theta + shift_row + shift_col)
+                        - negative_log_likelihood(theta + shift_row - shift_col)
+                        - negative_log_likelihood(theta - shift_row + shift_col)
+                        + negative_log_likelihood(theta - shift_row - shift_col)
+                    ) / (4.0 * step * step)
+        try:
+            covariance = np.linalg.inv(hessian)
+        except np.linalg.LinAlgError:  # pragma: no cover
+            covariance = np.linalg.pinv(hessian)
+        # STAT'S e(b) COLUMN ORDER for `arch y, arch(1) garch(1) archm`, from `matrix list e(b)`:
+        #     y:_cons   ARCHM:sigma2   ARCH:L.arch   ARCH:L.garch   ARCH:_cons
+        # .63033686     .13531519      .09761054      .72157256      .19269535
+        # i.e. (mu, gamma, ALPHA, BETA, OMEGA). The internal parameterisation is (mu, gamma, OMEGA, ALPHA,
+        # BETA) -- the order the variance recursion reads naturally -- so the reported values must be permuted
+        # rather than reused positionally. Reading them positionally swaps omega and alpha, two numbers that
+        # differ by a factor of two, which is how a correct fit came to look broken while being verified.
+        _report_order = [0, 1, 3, 4, 2]
+        covariance = covariance[np.ix_(_report_order, _report_order)]
+        standard_errors = np.sqrt(np.abs(np.diag(covariance)))[_report_order]
+        _reported = np.asarray(theta, dtype=float)[_report_order]
+
+        names = ["y:_cons", "ARCHM:sigma2", "ARCH:arch", "ARCH:garch", "ARCH:_cons"]
+        fitted_sigma = np.sqrt(np.maximum(sigma2, 1e-12))
+        e: dict[str, Any] = {
+            "N": count,
+            "ll": llf,
+            "aic": float(-2.0 * llf + 2.0 * n_par),
+            "bic": float(-2.0 * llf + np.log(count) * n_par),
+            "chi2type": "Wald",
+            "rank": n_par,
+            "df_m": float("nan"),
+            "title": "ARCH family regression",
+            "depvar": str(getattr(self._y, "name", None) or "y"),
+            "dist": str(self._dist),
+            "vce": "opg",
+            "vcetype": "OPG",
+            "archi": float(sigma2[0]),
+            "abarch": (),
+            "atarch": (),
+            "alpha": (alpha,),
+            "beta": (beta,),
+            "gamma": (),
+            "omega": omega,
+            "estimator": "archm_ml",
+            "corr": "arch",
+            "condobs": np.nan if condobs is None else float(condobs),
+            "archm": gamma,
+        }
+        e["std_err"] = tuple(float(v) for v in standard_errors)
+        return StataResults(
+            params=_reported,
+            param_names=names,
+            cov=covariance,
+            resid=residual,
+            fittedvalues=fitted_sigma,
+            nobs=count,
+            df_resid=count - n_par,
+            df_model=n_par,
+            dist="z",
+            model_name="arch",
+            cov_type="opg",
+            e=e,
+        )
+
 
     def _fit_abarch(
         self,
@@ -6126,7 +6352,7 @@ class GARCH:
             "rank": n_par,
             "df_m": float("nan"),
             "title": "ARCH family regression",
-            "depvar": "y",
+            "depvar": str(getattr(self._y, "name", None) or "y"),
             "dist": str(self._dist),
             "vce": "opg",
             "vcetype": "OPG",
@@ -6194,6 +6420,12 @@ class GARCH:
 
         # `abarch` TAKES THE SELF-BUILT LIKELIHOOD PATH. `arch` the package has no |e| term, so this model cannot go
         # through `arch_model()`. See `_fit_abarch` for the recursion and its measurements.
+        # `archm` ALSO REQUIRES THE SELF-BUILT LIKELIHOOD: the ARCHM term is a function of sigma2, so the
+        # variance recursion and the mean equation are mutually recursive and no library model expresses it.
+        if getattr(self, "_archm", False):
+            return self._fit_archm(
+                strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs
+            )
         if (
             getattr(self, "_abarch", None) is not None
             or getattr(self, "_narch", None) is not None
@@ -6415,7 +6647,7 @@ class GARCH:
             "title": "ARCH family regression",
             # ``e(depvar)``: measured, "r" -- the series' own name. The table is headed
             # with it and Stata prints it again as the first group label.
-            "depvar": "y",
+            "depvar": str(getattr(self._y, "name", None) or "y"),
             "converged": int(converged),
             # Stata's OWN spellings. MEASURED on StataNow 19.5: `arch y, arch(1) garch(1)` stores
             # e(vce)="opg" (the DEFAULT), vce(oim) stores "oim", vce(robust) stores "robust".

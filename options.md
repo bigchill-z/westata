@@ -4677,3 +4677,9 @@ plain 仍 `.03603258` 对 `.03603293`。**`cluster` 仍拒绝**（Stata 实为�
 **`archm` 语义也已明确**（`ts.pdf:29`）：**默认 `yₜ = β₀+β₁xₜ+ψ·σ²ₜ+εₜ`（条件方差）**；**要标准差须写 `archmexp(sqrt(X))`**——**而 `arch` 库 `ARCHInMean` 默认用 `σ`，这是 `.446` 对 `-.073` 的根源。**
 **但 `archm` 仍不可行**：实测 `ARCHInMean` 三种 `form` 的 `ll` 全在 `-642.14`，Stata 为 `-643.30671`——**1.16 的似然差说明库的评估与 Stata 不同**（与 #240 基础 GARCH 同源）。
 **需用户决策**：13 个变体公式齐备、可实现（每个是一行递推），是否批量实现；`archm` 则受限于库，需自建似然才可行。`garch`/`arch` 套件 94 项通过。 |
+| #265 ARCH 变体的互斥与吸收关系已实测 | 审计 §7.2 | 需用户决策 | 续 #264 | **公式（`ts.pdf:28-29`）只给了方程，没给「能否单独用」——本轮实测三个最简变体，结果三条都不同**：
+**① `abarch` 可独立使用**：`arch y, abarch(1)` → **`ll -522.98938`、`k=3`**，与 baseline `-523.23799` 不同——**真实生效**。
+**② `sdgarch` 必须与其他 ARCH 项同用**，完整错误：**`garch(), egarch(), sdgarch(), and pgarch() options require that other arch terms be specified in the model`**（r198）。**且 `arch(1) sdgarch(1)` 的 `ll` 与 baseline **完全相同**（`-523.23799`）——该项在两参数下被吸收。**
+**③ `abarch(1) sdgarch(1)` 报 `r(430)`**；`arch(1) abarch(1)` 可用，`ll -523.36578`。
+**结论**：三个「最简」变体里**只有 `abarch` 能独立实现**。**`sdgarch`/`pgarch` 属「依赖型」——需先有 ARCH/GARCH 项，且实测可能不改变似然。**
+**需用户决策**：是否只实现能独立生效的变体（`abarch`/`atarch`/`narch` 等），把依赖型（`sdgarch`/`pgarch`/`egarch`）留待与基础族一起处理。**这类关系是公式里没有的，只能实测**——`garch`/`arch` 套件 94 项通过。 |

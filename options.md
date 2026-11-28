@@ -5833,3 +5833,22 @@ criterion(mbic): aic=-247.03365 bic=-238.72591 mbic=-241.80554
 
 **设计理由**：**`estimate(ols)` 不改变数值（默认已是 OLS），但**接受**它让 API 上「Stata 的第四维度」可见；**而**拒绝** `lasso` 并写明理由，优于静默忽略——这与本包处理 `method()` 的方式一致（#269 的做法）。**
 **新增 3 项测试**：`ols` 与默认逐位相同、`lasso` 被拒绝且信息含实测、未知值被拒绝。`rcm` 套件 **67 项通过**，命名检查器 0 待修。 |
+| #382 rcm 的 placebo 是实质功能（in-space / in-time 两种检验） | 审计 §966 | 待实现 | 续 #381 | **定义（`rcm.sthlp`）**：**`placebo([unit(numlist) period(numlist) cutoff(#_c)])`**——**「placebo test using fake treatment unit and/or time」**（**用假的处理单元/时间做安慰剂检验**）。
+**实测（`T0=12`、5 单元、2 donor、`trperiod(9)`）三种形式**：
+| 形式 | 输出行数 | 输出要点 |
+|---|---|---|
+| **`placebo(unit(2))`** | `98` | **`Implementing in-space placebo test using fake treatment unit 2...`** |
+| **`placebo(period(6))`** | `82` | **`Implementing in-time placebo test using fake treatment time 6...`** |
+| 两者兼有 | `116` | 两个检验都跑 |
+
+**in-space 检验的输出表（已取得完整结构）**：
+```
+In-space placebo test results using fake treatment units:
+ Unit |  Pre MSPE  Post MSPE   Post/Pre MSPE    Pre MSPE of Fake Unit/
+      |                                       Pre MSPE of Treated Unit
+    1 |    0.0108     0.3271        30.2222                    1.0000
+    2 |    0.0043     0.0110         2.5361                    0.4005
+```
+**即**对真实处理单元与每个假处理单元**分别报告四个量****：**`Pre MSPE`**（前期均方预测误）、**`Post MSPE`**、**`Post/Pre MSPE`**（比值越大说明处理效应越显著）、**`Pre MSPE of Fake / Pre MSPE of Treated`**（拟合质量可比性）。**另有注释行给出概率**（`The probability of obtaining a post/pre ...`）。
+**`placebo` 无参数时**报错 `option placebo incorrectly specified`（**不可裸用**）。
+**需用户决策**：**是否实现 `placebo`**——**它是 RCM 的标准稳健性检验，**实现需对每个假处理单元/时间**重新跑完整选择+估计**（计算量为 `O(#units × #periods)` 倍）**，**但公式清晰（四个量均为 MSPE 的简单计算）。** **`fill()` 则属 `lasso` 缺失值填补，`lasso` 不可用故一并拒绝。** |

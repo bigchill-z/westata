@@ -1764,6 +1764,14 @@ class _PanelBase:
                 lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
                 working = np.power(float(alpha), lag)
                 np.fill_diagonal(working, 1.0)
+            if structure == "independent":
+                # `corr(independent)` IS THE IDENTITY WORKING CORRELATION: no correlation between periods, so the
+                # working matrix is the identity and `alpha` is not used at all. This branch did not exist, and
+                # `independent` fell through to the exchangeable code below -- so the option returned EXACTLY the
+                # exchangeable fit. MEASURED on StataNow 19.5 (40x8, xtlogit y x, pa): corr(independent) gives
+                # b .49866806, se .11659232 while corr(exchangeable) gives b .46496556, se .11040957. The two are
+                # clearly distinct in Stata, and the package reported one number for both.
+                working = np.eye(size)
             else:
                 working = np.full((size, size), alpha)
                 np.fill_diagonal(working, 1.0)

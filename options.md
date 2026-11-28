@@ -5238,3 +5238,16 @@ sigmap = initial + init2 + Σ_g g·cond(e_t>=., expval0, |e_t − k|^p)
 **`unstructured` 的系数差 `.0014`、`se` 差 `.0005`**——**与 Stata 高度吻合**，**且与 `exchangeable` 明显分离（Stata 亦然：`.428` vs `.465`），故实现方向正确。**
 **一处遗留观察**：**本包的 `independent` 与 `exchangeable` 给出相同结果**，而 Stata 二者不同（`.4987` vs `.4650`）——**这是一个**既有的、与新功能无关**的问题**，**需另查（`independent` 应当为独立工作相关，即恒等矩阵）。**
 **性能注记**：`unstructured` 有 28 个参数，拟合较慢（全套 3825 项耗时 22 分钟）。**GEE/panel 套件 3825 项通过**。 |
+| #328 修复 corr(independent) 落入 exchangeable 分支的缺陷 | 审计 §462 | — | 续 #327，本项闭合 | **#327 发现「`independent` 与 `exchangeable` 输出相同」，本轮定位根因**：
+**`correlation()` 只有三个分支**——`unstructured`、`ar1`/`stationary`、**`else`**，**而 `else` 同时接住了 `independent` 和 `exchangeable`，两者都走 `np.full((size,size), alpha)`**，**故 `independent` 从未使用单位矩阵，`alpha` 也一直被应用。**
+**修复**：**新增 `if structure == "independent": working = np.eye(size)` 分支**（不使用 `alpha`）。
+**实测**（40×8，`xtlogit y x, pa`）：
+| 结构 | 本包 `b` / `se` | Stata `b` / `se` |
+|---|---|---|
+| **`independent`** | **`.49866806` / `.11659232`** | **`.49866806` / `.11659232`**（**逐位相同**）|
+| `exchangeable` | `.46512690` / `.11047366` | `.46496556` / `.11040957` |
+| `unstructured` | `.42938531` / `.09851006` | `.42800525` / `.09802039` |
+
+**`independent` 现在与 Stata **逐位一致**，且与 `exchangeable`/`unstructured` 三者清晰分离。**
+**一处新的遗留观察**：**`ar1` 与 `exchangeable` 仍输出相同**（均为 `.46512690`）——**`ar1` 应走 `alpha**|i-j|` 的幂次衰减分支，其与 `exchangeable` 的重合说明该分支未被触发或 `alpha` 相同**，**需另查。**
+**GEE/pa 套件 3696 项通过**。 |

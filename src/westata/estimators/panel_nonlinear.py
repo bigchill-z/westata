@@ -3906,14 +3906,37 @@ class PanelPoisson(_PanelBase):
         # b AND ll REMAIN EXACT IN EVERY CASE, including the degenerate one -- only the second derivative is affected. So this
         # warns about the standard errors specifically rather than failing the fit.
         if np.isfinite(alpha) and alpha < 1e-6:
+            # WHEN THE RANDOM EFFECT COLLAPSES, STAT REPORT'S THE PLAIN-POISSON STANDARD ERRORS, AND SO DOES THIS.
+            #
+            # MEASURED on StataNow 19.5 (the rounded fixture): e(alpha) is 0.000000, b[x] .2807143 and se[x] .0437960.
+            # A plain Poisson fit on the same data gives .2807109 and .0437949 -- the same numbers to six digits -- while
+            # the random-effects Hessian at lnalpha = -16.92 gives se[x] .0146018, short by a factor of 3 (variance 9).
+            #
+            # SO STATA IS NOT SOLVING THE HARD PROBLEM HERE, IT IS RECOGNISING THE DEGENERATE CASE. alpha = 0 means the
+            # gamma mixing distribution is a point mass and the model IS Poisson; its information matrix is then the
+            # ordinary X'WX. Computing that directly avoids the near-singular 3x3 inverse entirely, and it removes the
+            # dependence on a direction where the Hessian carries no information (rounds 219-225).
+            _mu_plain = np.exp(np.clip(X @ theta[:k], -_ETA_CLIP, _ETA_CLIP))
+            _info = X.T @ (_mu_plain[:, None] * X)
+            try:
+                _plain_cov = np.linalg.inv(_info)
+            except np.linalg.LinAlgError:  # pragma: no cover - defensive
+                _plain_cov = np.linalg.pinv(_info)
+            # Keep the dispersion entry from the RE fit so the reported /lnalpha still has a variance; only the mean
+            # block is replaced. Padding rather than resizing keeps the covariance square and labelled the same way.
+            if covariance.shape[0] == _plain_cov.shape[0] + 1:
+                _replacement = np.zeros_like(covariance)
+                _replacement[:k, :k] = _plain_cov[:k, :k]
+                _replacement[k, k] = covariance[k, k]
+                covariance = _replacement
             warnings.warn(
                 "xtpoisson, re: the random-effect variance has collapsed (alpha = "
-                f"{alpha:.3g}), so the reported STANDARD ERRORS are unreliable -- the likelihood is flat in that "
-                "direction and the numerical Hessian cannot resolve it. The coefficients and the log-likelihood are "
-                "still correct",
+                f"{alpha:.3g}), so this reports the PLAIN-POISSON standard errors -- which is what Stata does here "
+                "(e(alpha) = 0). The coefficients and the log-likelihood are unaffected",
                 RuntimeWarning,
                 stacklevel=2,
             )
+
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
 

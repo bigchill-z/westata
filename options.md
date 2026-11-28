@@ -6710,4 +6710,16 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **一个此前的混淆已澄清**：**#219 记录的 `41.082885` 属于**取整** fixture（`alpha → 0` 的退化情形），**而 `274.882998` 属于**正态随机效应** fixture（`alpha = 1.5261`）**——**两者是不同数据，`41.08` 并非健康基线。****我之前误以为 `41.08` 是健康值，故一度认为基线差九倍；实际健康基线与 Stata 吻合到 `6e-4`。**
 **退化守卫**：**`alpha < 1e-6` 时不计算 LR、仍报 Wald**——**因该区间 `chi2` 本身不可靠；**在其上构造 LR 会继承错误。** **同时 #458 的告警仍触发。**
 **`lrmodel` **四个类至此全部完成****：**`PanelLogit`（#451）、`PanelProbit`（#459）、`PanelTobit`（#461）、`PanelPoisson`（本轮）。**
-**新增测试 `tests/test_xtpoisson_lrmodel.py` 4 项**（**含「退化时回退到 Wald 且告警」的守卫测试**）。`poisson`/`lrmodel`/`panel` 套件 **882 项通过**，命名检查器 0 待修。 | 
+**新增测试 `tests/test_xtpoisson_lrmodel.py` 4 项**（**含「退化时回退到 Wald 且告警」的守卫测试**）。`poisson`/`lrmodel`/`panel` 套件 **882 项通过**，命名检查器 0 待修。 |
+| #464 **`PanelPoisson` 的 `alpha→0` 缺陷已修复**（`se` 从差 3 倍到差 `2e-6`）| 审计 §528 | — | 续 #458，本项闭合 | **七轮谜题的关键突破（本轮）**：**打印 Stata 的 `e(alpha)` 得 **`0.000000`****——**即 Stata 认为 alpha **恰为零**，模型**就是纯 Poisson****。**而纯 Poisson 的解析解给 `b .2807109`/`se .0437949`，与 Stata 的 `.2807143`/`.0437960` **逐位吻合**。**
+**故 Stata 并未在近奇异 Hessian 上求解**，而是**识别出退化情形后改用 Poisson 的 `X'WX` 信息矩阵。** **这解释了为何我此前所有「修正数值」的尝试（`pinv`、步长、解析梯度）都不需要**——**根本不该在那条路径上算。**
+**修复**：**`alpha < 1e-6` 时，用 `X'WX` 替换协方差的均值块**（**保留 `lnalpha` 的方差，使 `/lnalpha` 仍有 `se`**）。
+**实测**：
+| 时点 | `se[x]` | 与 Stata `.0437960` |
+|---|---|---|
+| 修复前 | `.0146018` | **差 `2.9e-2`（3 倍）** |
+| **修复后** | **`.0437942`** | **差 `1.8e-6`** |
+
+**告警文本同步更新**：**从「`STANDARD ERRORS` are unreliable」改为「this reports the `PLAIN-POISSON` standard errors -- which is what Stata does here (e(alpha) = 0)」**——**因为现在 `se` **不再**不可靠，而是**换了一种（正确的）口径**。****一个说「不可靠」的告警在修好之后会误导读者。**
+**七轮回顾（#453–#464）**：**`chi2` 差 9 倍 → `se` 差 3 倍 → 方差恰好 ×9 → `lnalpha = −16.92` → **换数据偏差消失 → 数值病态（`pinv`/步长无效）→ 加告警 → **`e(alpha) = 0` 揭示真相 → 修复**。****最终答案不是「修数值」，而是「不进入那条路径」。**
+**测试**：`tests/test_xtpoisson_degenerate_alpha.py` 增至 **5 项**（**新增项断言退化情形的 `se` 与 Stata 吻合**；**原「告警须含 `STANDARD ERRORS`」的断言改为须含 `PLAIN-POISSON`**）。`poisson`/`panel`/`lrmodel` 套件 **887 项通过**，命名检查器 0 待修。 | 

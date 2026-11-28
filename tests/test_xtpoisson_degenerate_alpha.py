@@ -78,9 +78,11 @@ def test_a_collapsed_random_effect_warns_about_the_standard_errors() -> None:
     assert float(np.exp(float(fitted.params["lnalpha"]))) < 1e-6
     assert collapsed, "a collapsed random effect must warn rather than report SEs as if they were fine"
     message = str(collapsed[0].message)
-    assert "STANDARD ERRORS" in message
+    assert "PLAIN-POISSON" in message, (
+        "the warning must say WHICH standard errors are being reported, not merely that something changed"
+    )
     assert "coefficients" in message and "log-likelihood" in message, (
-        "the warning must say what IS still correct, not only what is not"
+        "the warning must say what is unaffected, not only what changed"
     )
 
 
@@ -97,3 +99,16 @@ def test_a_healthy_random_effect_does_not_warn(scale: float, seed: int) -> None:
     alpha = float(np.exp(float(fitted.params["lnalpha"])))
     assert alpha > 1e-6, "the fixture should not be degenerate"
     assert not collapsed, f"alpha {alpha:.4g} is healthy but the warning fired"
+
+def test_the_collapsed_case_reports_the_plain_poisson_standard_error() -> None:
+    """THE FIX. Before: se[x] .0146018 against Stata's .0437960 (short by 3x, variance by 9).
+
+    Stata reports e(alpha) = 0.000000 for this fixture, meaning the gamma mixing distribution is a point mass and the model IS
+    Poisson. A plain Poisson fit gives se .0437949, and the random-effects path now reports .0437942 after replacing the mean
+    block with the ordinary X'WX information -- within 2e-6 of Stata instead of a factor of three away.
+    """
+
+    fitted, _ = _fit(0.6, 4401, degenerate=True)
+
+    assert float(fitted.bse["x"]) == pytest.approx(0.0437960, abs=1e-4)
+    assert float(fitted.params["x"]) == pytest.approx(0.2807143, abs=1e-4)

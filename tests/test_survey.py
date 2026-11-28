@@ -812,3 +812,25 @@ def test_vce_bootstrap_rejects_an_unknown_vce() -> None:
         ws.SurveyDesign.from_frame(
             frame, psu="psu", strata="str", bsrweight="rw*", vce="jackknife"
         )
+
+
+def test_each_unimplemented_vce_names_its_own_obstacle() -> None:
+    """``brr``, ``sdr`` and ``jackknife`` are refused FOR DIFFERENT REASONS, and the messages say which.
+
+    MEASURED on StataNow 19.5: ``vce(brr)`` demands an explicit ``hadamard()`` declaration, ``vce(sdr)`` has its own
+    extra requirement, and ``vce(jackknife)`` runs but reports .08430911 -- a number no PSU-drop scaling reproduces (five
+    candidates land 2-4x away) that sits within 0.9% of the linearized .08355605. Refusing jackknife with THAT reason is
+    the point: a PSU-drop shipped under this name would be a plausible-looking standard error wrong by more than double.
+    """
+
+    frame = _replicate_frame()
+    expectations = {
+        "brr": "hadamard",
+        "sdr": "declaration",
+        "jackknife": "not identified",
+    }
+    for vce, fragment in expectations.items():
+        with pytest.raises(ValueError, match=fragment):
+            ws.SurveyDesign.from_frame(
+                frame, psu="psu", strata="str", bsrweight="rw*", vce=vce
+            )

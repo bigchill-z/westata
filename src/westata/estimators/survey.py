@@ -210,7 +210,39 @@ class SurveyDesign:
         if not self.psu:
             raise ValueError("svyset: psu must name a column")
         object.__setattr__(self, "singleunit", _canonical_singleunit(self.singleunit))
+        # ONLY linearized AND bootstrap ARE IMPLEMENTED, and the other three are refused WITH THEIR MEASUREMENTS rather
+        # than lumped into one "unsupported" message.
+        #
+        # MEASURED on StataNow 19.5 (200 rows, 4 strata x 10 PSUs, five replicate columns declared via bsrweight):
+        #     vce(jackknife)   runs, se[x] = .08430911
+        #     vce(brr)         error "option hadamard() required"
+        #     vce(sdr)         error "svy sdr requires that ..."
+        #
+        # JACKKNIFE IS REFUSED BECAUSE ITS FORMULA IS NOT IDENTIFIED. Five candidates were tried against .08430911 and
+        # all were 2-4x away: PSU-drop sd .038536, times sqrt((G-1)/G) .036558, times sqrt(G) .121861, times (G-1)
+        # .346822, and the rw-column sd*sqrt((R-1)/R) .022323. The number sits within 0.9% of the LINEARIZED value
+        # (.08355605), which suggests Stata either falls back to linearization for this combination or has an estimator
+        # that is near-asymptotically equal to it here -- neither established. Shipping a PSU-drop that is off by 2.3x
+        # would be exactly the plausible-looking wrong number this project keeps chasing.
         if self.vce not in ("linearized", "bootstrap"):
+            if str(self.vce) == "brr":
+                raise ValueError(
+                    "svyset: vce(brr) is not implemented. Stata requires an explicit hadamard() declaration for it, "
+                    "a layer this package does not model, so there is no reference behaviour to match."
+                )
+            if str(self.vce) == "sdr":
+                raise ValueError(
+                    "svyset: vce(sdr) is not implemented. Stata rejects it without its own extra declaration "
+                    "(\"svy sdr requires that ...\"), so there is no reference behaviour to match."
+                )
+            if str(self.vce) == "jackknife":
+                raise ValueError(
+                    "svyset: vce(jackknife) is not implemented because its formula is not identified. MEASURED: Stata "
+                    "reports se[x] = .08430911 while every PSU-drop scaling tried lands 2-4x away, and that figure sits "
+                    "within 0.9% of the linearized .08355605 -- so a PSU-drop implementation would be a plausible-looking "
+                    "standard error that is wrong by more than a factor of two. 'linearized' and 'bootstrap' are "
+                    "implemented."
+                )
             raise ValueError(
                 f"svyset: vce must be 'linearized' or 'bootstrap'; got {self.vce!r}"
             )

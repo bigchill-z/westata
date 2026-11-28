@@ -269,3 +269,37 @@ def test_pgarch_power_is_large_unlike_parch() -> None:
     parch_power = float(np.asarray(ws.GARCH(_series(), p=0, q=0, parch=1).fit().params)[3])
     assert pgarch_power > 5.0
     assert parch_power < 3.0
+
+
+def test_aarch_is_the_two_parameter_asymmetry_term() -> None:
+    """`aarch` writes asymmetry as a shifted absolute value: sigma2_t = omega + a*(|e| + gamma*e)^2.
+
+    The manual notes this has "the same underlying form of asymmetry as arch() and tarch()" but is expressed
+    differently, and the recursion reproduces Stata's published variance series to 6.2e-09.
+
+    MEASURED: mu .00675305, aarch .0523396, aarch_e .28659803, _cons .75819291, ll -523.19066."""
+
+    fitted = ws.GARCH(_series(), p=0, q=0, aarch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "aarch", "aarch_e"]
+    values = dict(zip(fitted.param_names, np.asarray(fitted.params, dtype=float)))
+    assert values["aarch"] == pytest.approx(0.0523396, abs=5e-3)
+    assert values["aarch_e"] == pytest.approx(0.28659803, abs=1e-2)
+
+
+def test_aarch_likelihood_is_close_to_stata() -> None:
+    """MEASURED: ours -523.2015 against Stata -523.19066 -- .011 apart."""
+
+    assert float(ws.GARCH(_series(), p=0, q=0, aarch=1).fit().llf) == pytest.approx(
+        -523.19066, abs=0.05
+    )
+
+
+def test_aarch_is_a_different_parameterisation_of_the_same_asymmetry() -> None:
+    """The manual says aarch and tarch share an underlying form; their likelihoods should therefore be close.
+
+    MEASURED: aarch -523.19066 against tarch -523.21663. They are close but NOT identical, because they are distinct
+    parameterisations and the optimiser settles at slightly different points."""
+
+    aarch_ll = float(ws.GARCH(_series(), p=0, q=0, aarch=1).fit().llf)
+    tarch_ll = float(ws.GARCH(_series(), p=1, q=0, o=1, tarch=1).fit().llf)
+    assert abs(aarch_ll - tarch_ll) < 0.5

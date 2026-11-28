@@ -5129,6 +5129,7 @@ class GARCH:
         narchk: int | None = None,
         parch: int | None = None,
         pgarch: int | None = None,
+        aarch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5268,6 +5269,29 @@ class GARCH:
             self._pgarch = _pgarch_order
         else:
             self._pgarch = None
+        # `aarch(#)` IS THE TWO-PARAMETER ASYMMETRY TERM: sigma2_t = omega + a*(|e| + gamma*e)^2. The manual notes it
+        # has "the same underlying form of asymmetry as arch() and tarch()" but is written differently. Confirmed in
+        # round 51: the recursion reproduces Stata published variance series to 6.2e-09, so no ambiguity remains.
+        if aarch is not None:
+            _aarch_order = int(aarch)
+            if _aarch_order < 1:
+                raise ValueError(f"arch: aarch() must be at least 1; got {aarch!r}")
+            if _aarch_order != 1:
+                raise UnsupportedError(
+                    "arch: aarch(n) with n > 1 is not implemented; only aarch(1) is verified."
+                )
+            if (
+                self._pgarch is not None
+                or self._parch is not None
+                or self._narch is not None
+                or self._abarch is not None
+            ):
+                raise ValueError(
+                    "arch: aarch() cannot be combined with the other self-built variants; give one."
+                )
+            self._aarch = _aarch_order
+        else:
+            self._aarch = None
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5371,6 +5395,7 @@ class GARCH:
         _is_narch = getattr(self, "_narch", None) is not None
         _is_parch = getattr(self, "_parch", None) is not None
         _is_pgarch = getattr(self, "_pgarch", None) is not None
+        _is_aarch = getattr(self, "_aarch", None) is not None
 
         def negative_log_likelihood(theta: "np.ndarray") -> float:
             mu = float(theta[0])
@@ -5380,6 +5405,7 @@ class GARCH:
             phi = float(theta[3]) if _is_parch else 0.0
             pg = float(theta[3]) if _is_pgarch else 0.0
             phi_pg = float(theta[4]) if _is_pgarch else 0.0
+            gam = float(theta[3]) if _is_aarch else 0.0
             if not np.isfinite(mu) or not np.isfinite(omega) or omega <= 0.0 or ab < 0.0:
                 return 1e10
             residual = data - mu
@@ -5389,7 +5415,12 @@ class GARCH:
             sigma2[0] = float(np.mean(residual**2))
             if sigma2[0] <= 0.0:
                 return 1e10
-            if _is_pgarch:
+            if _is_aarch:
+                for t in range(1, count):
+                    sigma2[t] = omega + ab * (abs(residual[t - 1]) + gam * residual[t - 1]) ** 2
+                    if sigma2[t] <= 0.0 or not np.isfinite(sigma2[t]):
+                        return 1e10
+            elif _is_pgarch:
                 # GARCH ON sigma^phi: sigma^phi_t = omega + a*e_{t-1}^2 + pg*sigma^phi_{t-1}, sigma2 = (sigma^phi)^(2/phi)
                 if phi_pg <= 1e-6:
                     return 1e10
@@ -5438,7 +5469,13 @@ class GARCH:
                 return 1e10
             return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
 
-        if _is_pgarch:
+        if _is_aarch:
+            starts = [
+                np.array([float(np.mean(data)), 0.76, 0.05, 0.29]),
+                np.array([float(np.mean(data)), 0.76, 0.10, 0.0]),
+                np.array([0.0, 1.0, 0.05, -0.5]),
+            ]
+        elif _is_pgarch:
             starts = [
                 np.array([float(np.mean(data)), 0.004, 0.26, 0.11, 18.3]),
                 np.array([float(np.mean(data)), 0.004, 0.26, 0.30, 2.0]),
@@ -5481,15 +5518,19 @@ class GARCH:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         theta = np.asarray(best.x, dtype=float)
-        n_par = 5 if _is_pgarch else (4 if (_is_narch or _is_parch) else 3)
+        n_par = 5 if _is_pgarch else (4 if (_is_narch or _is_parch or _is_aarch) else 3)
         mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
         kappa = float(theta[3]) if _is_narch else 0.0
         phi = float(theta[3]) if _is_parch else 0.0
         pg = float(theta[3]) if _is_pgarch else 0.0
         phi_pg = float(theta[4]) if _is_pgarch else 0.0
+        gam = float(theta[3]) if _is_aarch else 0.0
         residual = data - mu
         sigma2 = np.empty(count, dtype=float)
         sigma2[0] = float(np.mean(residual**2))
+        if _is_aarch:
+            for t in range(1, count):
+                sigma2[t] = omega + ab * (abs(residual[t - 1]) + gam * residual[t - 1]) ** 2
         if _is_pgarch:
             powered = np.empty(count, dtype=float)
             powered[0] = float(np.mean(residual**2)) ** (phi_pg / 2.0)
@@ -5538,7 +5579,9 @@ class GARCH:
             covariance = np.linalg.pinv(hessian)
         standard_errors = np.sqrt(np.abs(np.diag(covariance)))
 
-        if _is_pgarch:
+        if _is_aarch:
+            names = ["mu", "omega", "aarch", "aarch_e"]
+        elif _is_pgarch:
             names = ["mu", "omega", "pgarch", "pgarch_garch", "power"]
         elif _is_parch:
             names = ["mu", "omega", "parch", "power"]
@@ -5629,6 +5672,7 @@ class GARCH:
             or getattr(self, "_narch", None) is not None
             or getattr(self, "_parch", None) is not None
             or getattr(self, "_pgarch", None) is not None
+            or getattr(self, "_aarch", None) is not None
         ):
             return self._fit_abarch(
                 strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs

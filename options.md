@@ -5938,3 +5938,13 @@ In-space placebo test results using fake treatment units:
 
 **即 `indepvars` 全覆盖时已达逐位，而单 `indepvars` + 1 donor 的组合仍差**（**Stata 该情形选 `y·4` 作 donor，本包选了另一个**）。
 **需用户决策（重要）**：**实现 `indepvars` 必须同时更新那 16 个测试的 `att` 基线**（**它们钉住的是旧行为**）。**这是本会话第一次遇到「新功能正确但与既有测试冲突」的情形**——**需要用户确认：以 Stata 语义为准（改测试），还是保持现状（不实现 `indepvars`）。** **我的建议是改测试**，**因为 Stata 的行为已逐位验证，而旧测试钉住的是一个已知的缺陷（参数被静默忽略）。** |
+| #389 **重要更正**：既有测试的 `predictors` 是**占位符**，不是 indepvars | 审计 §966 | **需用户决策** | 续 #388 | **发现（回退后核实）**：**所有既有 `rcm` 测试传给 `predictors` 的都是**占位符**，而非真实回归量**：
+| 测试文件 | 传入 | 实际是什么 |
+|---|---|---|
+| `test_rcm.py` | `frame[["cigsale"]]` | **响应变量本身**（`predictors=响应` 必自预测）|
+| `test_rcm_periods.py` / `test_rcm_counit.py` | `frame[["x1"]]` | **无关列**（非 Stata 的 `indepvars`）|
+
+**故这些测试的 `att` 基线不是在「x1 是协变量」的前提下测的，而是在「predictors 被完全忽略」的前提下测的。****而 `test_rcm.py` 明确记录**：**`selected=[7,8,13]` 复现 Stata 的 `att -44.12853209` 与全部系数**——**若 `cigsale` 真进回归，这个 Stata 对照会**立刻失效**（因为把响应当预测变量）。**
+**故 #388 的「改 16 个基线」**不可行****：**它们的 `att` 若按 Stata 语义重算，**就会变成「用响应预测响应」的病态拟合，而不再对应任何 Stata 命令。**
+**真正的结论**：**本包的 `predictors` 参数**语义与 Stata 的 `indepvars` 不同**——**本包把它当作「占位/未使用」，而 Stata 是「真回归量」。** **故实现 `indepvars`**必须新增一个独立参数**（如 `extra_regressors=`），**不能复用 `predictors`**。**
+**需用户决策（修正后）**：**是否新增 `extra_regressors=` 参数**（**保留 `predictors` 作为占位以兼容既有 71 项测试**），**并按 Stata 语义实现**（**已验证：`d0 d1` 全回归量时 `att .398351` ≈ Stata `.3984`，系数逐位**）。**这既满足 Stata 语义、又不破坏既有基线。** |

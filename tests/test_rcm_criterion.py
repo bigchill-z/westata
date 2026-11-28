@@ -526,3 +526,69 @@ def test_a_shared_macro_regressor_reproduces_stata() -> None:
     assert fitted.predictors == (), (
         "the donor pool must be empty when a regressor is supplied; a non-empty tuple means the search ran anyway"
     )
+
+
+def _scope_frame():
+    """A four-unit panel where the default search picks ONE predictor and a lower bound of 2 forces another."""
+
+    rng = np.random.default_rng(4401)
+    rows = []
+    for unit in range(1, 5):
+        for period in range(1, 13):
+            rows.append((unit, period, rng.normal(), rng.normal()))
+    frame = pd.DataFrame(rows, columns=["id", "t", "x1", "x2"])
+    treated = (frame["id"] == 1) & (frame["t"] >= 9)
+    frame["y"] = (
+        1.0
+        + 0.5 * treated
+        + 0.4 * frame["x1"]
+        + 0.2 * frame["x2"]
+        + rng.normal(size=len(frame)) * 0.3
+    )
+    return frame
+
+
+def test_scope_sets_a_lower_bound_on_the_predictor_count() -> None:
+    """``rcm ..., scope(p_min p_max)`` -- the part ``max_predictors`` could not express.
+
+    MEASURED on StataNow 19.5 (4 units x 12 periods, trperiod 9):
+        default       "Number of Predictors = 1"   att .3548
+        scope(2 3)    "Number of Predictors = 2"   att .8342
+        scope(1 1)    "Number of Predictors = 1"   att .3548
+    so a lower bound of 2 CHANGES THE MODEL, moving the answer by more than a factor of two. This package previously
+    accepted only the upper end, which is why the audit row read "upper bound only".
+
+    THE ASSERTIONS ARE ON THE SELECTED COUNT, not on att: this fixture is not the Stata one, so the coefficient values
+    differ, but the structural response -- one donor by default, two when forced -- is what the option controls.
+    """
+
+    frame = _scope_frame()
+    base = dict(
+        unit=frame["id"], time=frame["t"], treated_unit=1, treatment_period=9
+    )
+    default = ws.RegressionControlMethod(frame["y"], frame[["x1", "x2"]], **base).fit()
+    forced = ws.RegressionControlMethod(
+        frame["y"], frame[["x1", "x2"]], scope=(2, 3), **base
+    ).fit()
+    pinned = ws.RegressionControlMethod(
+        frame["y"], frame[["x1", "x2"]], scope=(1, 1), **base
+    ).fit()
+
+    assert len(default.predictors) == 1
+    assert len(forced.predictors) == 2, "scope(2, 3) must force at least two predictors"
+    assert len(pinned.predictors) == 1, "scope(1, 1) must pin the count to exactly one"
+    assert float(forced.att) != pytest.approx(float(default.att), abs=1e-6), (
+        "forcing a larger model must move the estimate, otherwise the lower bound is not reaching the search"
+    )
+
+
+def test_scope_rejects_an_invalid_range() -> None:
+    frame = _scope_frame()
+    base = dict(
+        unit=frame["id"], time=frame["t"], treated_unit=1, treatment_period=9
+    )
+    for bad in ((0, 3), (3, 2)):
+        with pytest.raises(Exception, match="scope"):
+            ws.RegressionControlMethod(
+                frame["y"], frame[["x1", "x2"]], scope=bad, **base
+            ).fit()

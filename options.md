@@ -6158,3 +6158,15 @@ In-space placebo test results using fake treatment units:
 **③ 仍可用的替代**：**`hc0`（参考 fixture 上 `.096988291`，逐位精确）、`hc1`、`hc2`、`hc3`**；**并说明本包默认是 `hc0` 而非 Stata 的 `nn`，故标准误与 Stata 默认差约 `6%`。**
 **设计意图**：**让读到这条拒绝的人知道**「这个选项在编译层」+「一个合理的重实现已被试过并否定」**，**从而不必重走 171–173 轮。** 这与本包对 `rcm` 的 `state0()`、`survey` 的 `jackknife` 处理一致。
 **新增 1 项测试**（断言信息含 `lrdrobust.mlib`、两个目标值、以及 `EXCLUDED` 字样）。`rdrobust`/`rd_` 套件 **511 项通过**，命名检查器 0 待修。 |
+| #408 rcm 的 scope(p_min p_max) 已实现 | 审计 §959 | — | 本轮闭合 | **此前只支持上限**（`max_predictors`），**本轮补上下界**。
+**实测（StataNow 19.5，4 单元 × 12 期、`trperiod(9)`）**：
+| 配置 | `Number of Predictors` | `att` |
+|---|---|---|
+| 默认 | `1` | `.3548` |
+| **`scope(2 3)`** | **`2`** | **`.8342`** |
+| `scope(1 1)` | `1` | `.3548` |
+
+**故下界是实质的**：**默认搜索取 1，而强制下界 2 使 `att` 变化超过一倍**——**这正是「仅有上限」不足以表达的地方。**
+**实现**：**`RegressionControlMethod(..., scope=(p_min, p_max))`**——**`_scope_low` 决定 size 循环的起点**（`range(max(1, _scope_low), donor_limit+1)`）；**`p_min < 1` 或 `p_max < p_min` 抛 `ConsistencyError`。**
+**与 `indepvars` 的交互**：**有 `extra_regressors` 时 `donor_limit = 0`**（#392 已确认 Stata 不搜供体），**故 `scope` 在那条路径上不改变 donor 数，仅影响上限校验。**
+**新增 2 项测试**：**① 下界强制把选中数从 1 提到 2 且 `att` 改变**（**断言在**选中数**上，因 fixture 与 Stata 不同，`att` 绝对值不符但结构一致**）；**② 非法区间（`p_min<1`、`p_max<p_min`）被拒绝。** `rcm` 套件 **77 项通过**，两个检查器 0 待修。 |

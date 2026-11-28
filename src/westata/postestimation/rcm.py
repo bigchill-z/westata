@@ -147,6 +147,7 @@ class RcmResults(ResultSerialisation):
     estimate: str = "ols"
     criterion: str = "aicc"
     extra_regressors: "Any | None" = None
+    scope: "tuple[int, int] | None" = None
     placebo_unit: "Sequence[Any] | None" = None
     placebo_period: "Sequence[float] | None" = None
     placebo: "PlaceboResults | None" = None
@@ -233,6 +234,7 @@ class RegressionControlMethod:
         estimate: str = "ols",
         criterion: str = "aicc",
         extra_regressors: Any | None = None,
+        scope: tuple[int, int] | None = None,
         placebo_unit: Sequence[Any] | None = None,
         placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
@@ -251,6 +253,7 @@ class RegressionControlMethod:
         self.estimate = estimate
         self.criterion = criterion
         self.extra_regressors = extra_regressors
+        self.scope = scope
         self.placebo_unit = placebo_unit
         self.placebo_period = placebo_period
         self.selected = selected
@@ -274,6 +277,7 @@ class RegressionControlMethod:
         estimate: str = "ols",
         criterion: str = "aicc",
         extra_regressors: Any | None = None,
+        scope: tuple[int, int] | None = None,
         placebo_unit: Sequence[Any] | None = None,
         placebo_period: Sequence[float] | None = None,
         selected: Sequence[Any] | None = None,
@@ -324,6 +328,7 @@ class RegressionControlMethod:
             method=self.method,
             estimate=self.estimate,
             extra_regressors=self.extra_regressors,
+            scope=self.scope,
             placebo_unit=self.placebo_unit,
             placebo_period=self.placebo_period,
             criterion=self.criterion,
@@ -388,6 +393,7 @@ def _rcm_impl(
     preperiod: Sequence[float] | None = None,
     postperiod: Sequence[float] | None = None,
     extra_regressors: Any | None = None,
+    scope: tuple[int, int] | None = None,
     placebo_unit: Sequence[Any] | None = None,
     placebo_period: Sequence[float] | None = None,
 ) -> RcmResults:
@@ -633,16 +639,41 @@ def _rcm_impl(
             #
             # An earlier version left one donor in the budget when there was one indepvar (donor_limit = 2 - 1 = 1) and
             # produced att .778916 with a spurious unit-5 coefficient of -.4544 -- a fit Stata never reports.
-            if extra_count:
-                limit = max(max_predictors or 2, extra_count)
-                donor_limit = 0
+            # `scope(p_min p_max)` BOUNDS THE PREDICTOR COUNT FROM BELOW AS WELL AS ABOVE.
+            #
+            # MEASURED on StataNow 19.5 (4 units x 12 periods, trperiod 9):
+            #     default        "Number of Predictors = 1"   att .3548
+            #     scope(2 3)     "Number of Predictors = 2"   att .8342
+            #     scope(1 1)     "Number of Predictors = 1"   att .3548
+            # so the lower bound is real: with the default 1..3 the search picks 1, while scope(2 3) FORCES at least 2 and
+            # the answer moves by more than a factor of two. `max_predictors` alone could only express the upper end,
+            # which is why the audit row recorded this as partial.
+            if scope is not None:
+                _low, _high = int(scope[0]), int(scope[1])
+                if _low < 1 or _high < _low:
+                    raise ConsistencyError(
+                        f"rcm: scope must be (p_min, p_max) with 1 <= p_min <= p_max; got {scope!r}"
+                    )
+                if extra_count:
+                    limit = max(_high, extra_count)
+                    donor_limit = 0
+                else:
+                    limit = min(_high, len(candidates))
+                    donor_limit = limit
+                _scope_low = min(_low, donor_limit) if donor_limit else 0
             else:
-                limit = max_predictors or min(3, len(candidates))
-                donor_limit = limit
+                if extra_count:
+                    limit = max(max_predictors or 2, extra_count)
+                    donor_limit = 0
+                else:
+                    limit = max_predictors or min(3, len(candidates))
+                    donor_limit = limit
+                _scope_low = 0
             per_size: list[tuple[int, tuple[Any, ...], np.ndarray]] = []
             # SIZE 0 IS A REAL CANDIDATE when the regressors alone fill the budget: the model is then the treated unit on
             # the regressors plus a constant, which is what Stata reports for `rcm y d0 d1`.
-            for size in (range(0, 1) if donor_limit == 0 else range(1, donor_limit + 1)):
+            _start = 0 if donor_limit == 0 else max(1, _scope_low)
+            for size in range(_start, donor_limit + 1):
                 best_rss = float("inf")
                 best_choice: tuple[Any, ...] | None = None
                 best_coefficients: np.ndarray | None = None

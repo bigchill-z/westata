@@ -625,11 +625,20 @@ def _rcm_impl(
             # THE BUDGET IS TOTAL PREDICTORS, SHARED WITH THE EXTRA REGRESSORS. MEASURED on StataNow 19.5:
             #   rcm y d0     "Number of Predictors = 2" -- one donor plus the regressor (y·4 .6519, d0·3 .4664)
             #   rcm y d0 d1  "Number of Predictors = 2" -- two regressors and NO donor (d1 .4512, d0 .6971)
+            # WHEN indepvars ARE PRESENT, STAT'S MODEL IS THE REGRESSORS ALONE -- NO DONOR SEARCH.
+            #
+            # MEASURED on StataNow 19.5 with a SHARED macro regressor (one gdp series for every unit):
+            #     rcm y gdp  ->  coefficients gdp .8437, _cons -.0435, att .7984, and the table lists NO unit column
+            # and reproduced here exactly by OLS of the treated unit's pre-period on [gdp, 1].
+            #
+            # An earlier version left one donor in the budget when there was one indepvar (donor_limit = 2 - 1 = 1) and
+            # produced att .778916 with a spurious unit-5 coefficient of -.4544 -- a fit Stata never reports.
             if extra_count:
                 limit = max(max_predictors or 2, extra_count)
+                donor_limit = 0
             else:
                 limit = max_predictors or min(3, len(candidates))
-            donor_limit = max(limit - extra_count, 0)
+                donor_limit = limit
             per_size: list[tuple[int, tuple[Any, ...], np.ndarray]] = []
             # SIZE 0 IS A REAL CANDIDATE when the regressors alone fill the budget: the model is then the treated unit on
             # the regressors plus a constant, which is what Stata reports for `rcm y d0 d1`.

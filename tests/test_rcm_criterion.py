@@ -475,3 +475,54 @@ def test_extra_regressors_must_match_the_response_length() -> None:
             treatment_period=9,
             extra_regressors=frame[["d0"]].to_numpy()[:-1],
         ).fit()
+
+
+def _macro_frame():
+    """A panel whose regressor is ONE shared macro series -- the documented use of indepvars."""
+
+    rng = np.random.default_rng(999)
+    periods = 20
+    gdp = rng.normal(size=periods)
+    rows = []
+    for unit in range(6):
+        weight = 0.7 + 0.3 * rng.random()
+        series = weight * gdp + rng.normal(scale=0.1, size=periods)
+        if unit == 0:
+            series[15:] += 0.9
+        for period in range(periods):
+            rows.append(
+                {"id": unit + 1, "t": period + 1, "y": series[period], "gdp": gdp[period]}
+            )
+    return pd.DataFrame(rows)
+
+
+def test_a_shared_macro_regressor_reproduces_stata() -> None:
+    """``extra_regressors=`` with ONE series shared by every unit -- the documented shape of ``indepvars``.
+
+    MEASURED on StataNow 19.5 (6 units x 20 periods, treated from 15): ``rcm y gdp`` reports coefficients gdp .8437 and
+    _cons -.0435 with att .7984, and its coefficient table lists NO unit column.
+
+    THAT LAST DETAIL IS THE POINT. An earlier version left one donor in the budget when there was one indepvar, giving att
+    .778916 plus a spurious unit-5 coefficient of -.4544 -- a fit Stata never reports. The regressors REPLACE the donor
+    search, they do not merely reduce it.
+    """
+
+    frame = _macro_frame()
+    empty = np.empty((len(frame), 0))
+    fitted = ws.RegressionControlMethod(
+        frame["y"],
+        empty,
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=15,
+        extra_regressors=frame[["gdp"]].to_numpy(),
+    ).fit()
+
+    assert float(fitted.att) == pytest.approx(0.7984, abs=5e-4)
+    coefficients = np.asarray(fitted.coefficients, dtype=float)
+    assert coefficients[0] == pytest.approx(0.8437, abs=5e-4)   # gdp
+    assert coefficients[1] == pytest.approx(-0.0435, abs=5e-4)  # _cons
+    assert fitted.predictors == (), (
+        "the donor pool must be empty when a regressor is supplied; a non-empty tuple means the search ran anyway"
+    )

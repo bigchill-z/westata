@@ -66,6 +66,7 @@ class RcmResults(ResultSerialisation):
     actual: np.ndarray
     predicted: np.ndarray
     method: str = "forward"
+    estimate: str = "ols"
     criterion: str = "aicc"
 
     @property
@@ -147,6 +148,7 @@ class RegressionControlMethod:
         treated_unit: Any,
         treatment_period: float,
         method: str = "forward",
+        estimate: str = "ols",
         criterion: str = "aicc",
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
@@ -161,6 +163,7 @@ class RegressionControlMethod:
         self.treated_unit = treated_unit
         self.treatment_period = treatment_period
         self.method = method
+        self.estimate = estimate
         self.criterion = criterion
         self.selected = selected
         self.max_predictors = max_predictors
@@ -180,6 +183,7 @@ class RegressionControlMethod:
         treated_unit: Any,
         treatment_period: float,
         method: str = "forward",
+        estimate: str = "ols",
         criterion: str = "aicc",
         selected: Sequence[Any] | None = None,
         max_predictors: int | None = None,
@@ -227,6 +231,7 @@ class RegressionControlMethod:
             treated_unit=self.treated_unit,
             treatment_period=self.treatment_period,
             method=self.method,
+            estimate=self.estimate,
             criterion=self.criterion,
             selected=self.selected,
             max_predictors=self.max_predictors,
@@ -245,6 +250,7 @@ def rcm(
     treated_unit: Any,
     treatment_period: float,
     method: str = "forward",
+    estimate: str = "ols",
     criterion: str = "aicc",
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
@@ -280,6 +286,7 @@ def _rcm_impl(
     treated_unit: Any,
     treatment_period: float,
     method: str = "forward",
+    estimate: str = "ols",
     criterion: str = "aicc",
     selected: Sequence[Any] | None = None,
     max_predictors: int | None = None,
@@ -309,6 +316,24 @@ def _rcm_impl(
     # panel, `rcm y x, trunit(1) trperiod(11)` gives att .24171544 while `method(lasso)` gives .58500067 and
     # `method(lasso) estimate(lasso)` gives .42142262. Rather than silently return the forward-search number under a
     # higher name -- the defect class this project keeps logging -- the unimplemented value is refused.
+    # `estimate(ols|lasso)` IS STATA'S FOURTH DIMENSION: method() chooses the selection direction, criterion() chooses
+    # the selection criterion, and estimate() chooses how the SELECTED model is then estimated.
+    #
+    # MEASURED on StataNow 19.5 (T0=12, 4 units, trperiod(9)): the default path prints "using OLS" and reports ATT .3984,
+    # and `estimate(ols)` prints the identical text with the identical .3984 -- so ols IS the default and naming it is a
+    # no-op. `estimate(lasso)` fails on this installation with "invalid method() or estimate()", most likely a missing
+    # external package.
+    #
+    # ACCEPTING "ols" AND REFUSING "lasso" is the honest shape: the accepted value documents that the default is already
+    # what the caller asked for, and the refused value is refused for a measured reason rather than silently ignored.
+    _estimate_key = str(estimate).strip().lower()
+    if _estimate_key != "ols":
+        raise UnsupportedError(
+            f"rcm: estimate={estimate!r} is not implemented. 'ols' is, and it is already the default -- Stata prints "
+            "'using OLS' and reports the same ATT with or without the option (MEASURED .3984 either way). 'lasso' is "
+            "refused because Stata itself rejects estimate(lasso) on this installation with 'invalid method() or "
+            "estimate()', so there is no reference behaviour to match."
+        )
     _method_key = str(method).strip().lower()
     if _method_key not in ("forward", "lasso"):
         raise UnsupportedError(

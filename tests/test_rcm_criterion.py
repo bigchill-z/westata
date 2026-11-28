@@ -234,3 +234,60 @@ def test_the_loss_is_not_a_log_likelihood() -> None:
     loss = count * np.log(rss / count)
     log_likelihood = -0.5 * count * (np.log(2.0 * np.pi * rss / count) + 1.0)
     assert loss != pytest.approx(-2.0 * log_likelihood, abs=1e-6)
+
+
+def test_estimate_ols_is_accepted_and_matches_the_default() -> None:
+    """``rcm ..., estimate(ols)`` -- Stata's FOURTH dimension, alongside method() and criterion().
+
+    MEASURED on StataNow 19.5 (T0=12, 4 units, trperiod(9)): the default path prints "using OLS" and reports ATT .3984,
+    and estimate(ols) prints the identical text with the identical .3984. So ols IS the default and naming it is a no-op --
+    which is exactly what this asserts, rather than asserting that the option changes something it does not change.
+    """
+
+    frame, predictors = _wide_frame_and_predictors()
+    base = dict(
+        unit=frame["id"],
+        time=frame["t"],
+        treated_unit=1,
+        treatment_period=41,
+    )
+    default = ws.RegressionControlMethod(frame["y"], frame[predictors], **base).fit()
+    explicit = ws.RegressionControlMethod(
+        frame["y"], frame[predictors], estimate="ols", **base
+    ).fit()
+    assert float(explicit.att) == pytest.approx(float(default.att), abs=1e-12)
+
+
+def test_estimate_lasso_is_refused_with_the_measurement() -> None:
+    """``estimate(lasso)`` CANNOT BE MATCHED, because Stata itself rejects it here.
+
+    MEASURED: ``rcm y d0 d1, trunit(1) trperiod(9) estimate(lasso)`` fails immediately with "invalid method() or
+    estimate()", most likely a missing external package. There is no reference behaviour to reproduce, so the option is
+    refused with that reason instead of being silently ignored.
+    """
+
+    frame, predictors = _wide_frame_and_predictors()
+    with pytest.raises(Exception, match="estimate"):
+        ws.RegressionControlMethod(
+            frame["y"],
+            frame[predictors],
+            unit=frame["id"],
+            time=frame["t"],
+            treated_unit=1,
+            treatment_period=41,
+            estimate="lasso",
+        ).fit()
+
+
+def test_estimate_rejects_an_unknown_value() -> None:
+    frame, predictors = _wide_frame_and_predictors()
+    with pytest.raises(Exception, match="estimate"):
+        ws.RegressionControlMethod(
+            frame["y"],
+            frame[predictors],
+            unit=frame["id"],
+            time=frame["t"],
+            treated_unit=1,
+            treatment_period=41,
+            estimate="totally_bogus",
+        ).fit()

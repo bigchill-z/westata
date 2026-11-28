@@ -5822,3 +5822,14 @@ criterion(mbic): aic=-247.03365 bic=-238.72591 mbic=-241.80554
 **因此 `estimate()` 的实现结论**：**默认已是 OLS，`estimate(ols)` 无需实现（已等价）；**`estimate(lasso)` 应**明确拒绝**并说明「Stata 侧本机不可用」**——**这正是本包一贯的做法（显式拒绝优于静默忽略）。**
 **附带确认**：**`rcm` 的输出格式**为「Fitting results in the pretreatment period using OLS」+ **「Prediction results in the posttreatment period using OLS」**+ **「The average treatment effect over the posttreatment period is X」**——**本包若要对齐输出文本，可参照这三行。**
 **需用户决策**：**是否加 `estimate=` 参数（仅接受 `"ols"`，拒绝 `"lasso"`）**——**它不改变数值，但让「Stata 的第四个维度」在 API 上可见，且能拒绝不可用的 `lasso`。** |
+| #381 rcm 的 estimate() 已加参数：接受 ols、拒绝 lasso | 审计 §966 | — | 续 #380 | **实现**：`RegressionControlMethod(..., estimate="ols")`，**默认 `"ols"`**；**仅接受 `"ols"`，其余抛 `UnsupportedError`。**
+**实测验证**：
+| `estimate=` | 结果 |
+|---|---|
+| `"ols"` | `att = .93108524` |
+| 省略 | `att = .93108524`（**与 `ols` 逐位相同**）|
+| `"lasso"` | **`UnsupportedError`，错误信息含「Stata 本机拒绝 `estimate(lasso)`」的实测依据** |
+| `"totally_bogus"` | **`UnsupportedError`** |
+
+**设计理由**：**`estimate(ols)` 不改变数值（默认已是 OLS），但**接受**它让 API 上「Stata 的第四维度」可见；**而**拒绝** `lasso` 并写明理由，优于静默忽略——这与本包处理 `method()` 的方式一致（#269 的做法）。**
+**新增 3 项测试**：`ols` 与默认逐位相同、`lasso` 被拒绝且信息含实测、未知值被拒绝。`rcm` 套件 **67 项通过**，命名检查器 0 待修。 |

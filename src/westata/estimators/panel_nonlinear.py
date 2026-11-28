@@ -1758,13 +1758,46 @@ class _PanelBase:
                     working[_iu] = _values
                     working[( _iu[1], _iu[0])] = _values
                 return working * np.outer(sd, sd), sd
-            if structure in ("ar1", "stationary"):
-                # LAG-DECAY: corr(i,j) = alpha**|i-j|. For `ar1` and `stationary` Stata's alpha is the lag-1
-                # correlation, which is exactly the base of this geometric sequence.
+            if structure == "stationary":
+                # xt.pdf p186: R_{s,t} = alpha_{1,|s-t|} WHEN |s-t| <= g, ELSE 0. The alpha is a VECTOR indexed by
+                # lag, NOT a scalar raised to a power -- that distinction is the whole difference between this
+                # structure and `ar`, which the manual says goes through a Toeplitz construction (Newton 1988).
+                #
+                # This package used alpha**|i-j| for BOTH, which is neither formula. MEASURED on StataNow 19.5
+                # (40x8, xtlogit y x, pa): corr(ar1) b .49293657 and corr(stationary) b .49284526 -- close, because
+                # the two constructions nearly coincide on a balanced panel, but they are not the same estimator.
+                _vec = np.asarray(alpha, dtype=float).reshape(-1)
                 lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
-                working = np.power(float(alpha), lag)
+                working = np.zeros((size, size))
+                for _lag in range(1, min(len(_vec), size) + 1):
+                    working[lag == _lag] = _vec[_lag - 1]
                 np.fill_diagonal(working, 1.0)
-            if structure == "independent":
+            if structure in ("ar", "ar1"):
+                # xt.pdf p186: "The working correlation matrix for the AR model is calculated as a function of Toeplitz
+                # matrices formed from the alpha vector; see Newton (1988)." The alpha vector holds PARTIAL
+                # autocorrelations (the ar(#) coefficients), and the working matrix is the Toeplitz matrix of the
+                # autocorrelations those imply -- the Levinson-Durbin / Yule-Walker recursion.
+                #
+                # `ar1` IS `ar 1`, not a separate structure: xtgee.sthlp's syntax lists `ar #`, and its prose says the
+                # lag follows the structure name with or without a blank. So one implementation serves both.
+                _par = np.asarray(alpha, dtype=float).reshape(-1)
+                _order = max(int(_par.size), 1)
+                _rho = np.zeros(_order + 1)
+                _rho[0] = 1.0
+                # Levinson-Durbin: build autocorrelations from partial autocorrelations.
+                _coeff = np.zeros(_order + 1)
+                for _k in range(1, _order + 1):
+                    _new = np.zeros(_k + 1)
+                    _new[1:_k] = _coeff[1:_k] - _par[_k - 1] * _coeff[_k - 1:0:-1]
+                    _new[_k] = _par[_k - 1]
+                    _coeff = _new
+                    _rho[_k] = float(np.dot(_par[:_k], _coeff[_k:0:-1]))
+                lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
+                working = np.ones((size, size))
+                for _lag in range(1, size):
+                    working[lag == _lag] = _rho[_lag] if _lag <= _order else 0.0
+                np.fill_diagonal(working, 1.0)
+            elif structure == "independent":
                 # `corr(independent)` IS THE IDENTITY WORKING CORRELATION: no correlation between periods, so the
                 # working matrix is the identity and `alpha` is not used at all. This branch did not exist, and
                 # `independent` fell through to the exchangeable code below -- so the option returned EXACTLY the

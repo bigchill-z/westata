@@ -376,6 +376,11 @@ class Regress:
             data = data.loc[subset]
         # Positional alignment: patsy's kept_index is only safe to use with
         # .loc when the index is unique, so normalise it to a RangeIndex.
+        #
+        # THE CALLER'S LABELS ARE KEPT ASIDE FIRST. Resetting is necessary for patsy, but it renumbers the rows and
+        # destroys the only link from a residual back to the row it came from -- which is what Stata's e(sample) exists
+        # to preserve. `_original_index` is used when the estimation frame is recorded below.
+        _original_index = data.index
         data = data.reset_index(drop=True)
 
         # Resolve a weight COLUMN NAME before the design is built, so the name is read from
@@ -403,7 +408,25 @@ class Regress:
             weights = _slice_weights_to_sample(weights, kept_index, len(data))
 
         model = cls(y, X, weights=weights, weight_type=weight_type, param_names=names)
-        model._model_data = data.loc[kept_index].reset_index(drop=True)
+        # KEEP THE CALLER'S INDEX. This used to end with .reset_index(drop=True), which renumbered the retained rows
+        # 0..n-1 and destroyed the only link between a residual and the row it came from.
+        #
+        # MEASURED: a 100-row frame labelled r0..r99 with the response removed on r0/r1/r2 gives nobs = 97, resid length
+        # 97, and model_data.index [0, 1, 2] -- so a caller holding that frame could not tell WHICH 97 rows were used.
+        # That is the problem Stata's e(sample) exists to solve: a 0/1 vector marking the estimation sample so that
+        # predict/estat/outreg2 can line their output up with the original rows.
+        #
+        # With the index preserved, model_data.index IS that alignment: it names the retained rows directly, and
+        # resid[i] corresponds to model_data.index[i]. A non-RangeIndex frame exposes this; a default-index frame looked
+        # fine either way, which is why the defect went unnoticed.
+        # `kept_index` ARE POSITIONS (see line 394, which indexes the response with them), so .iloc is the correct
+        # accessor here: .loc would treat them as LABELS and, on a string-indexed frame, silently select by integer
+        # position anyway while dropping the labels. With .iloc the retained rows keep their original index values.
+        _kept_positions = np.asarray(kept_index, dtype=int)
+        _frame = data.iloc[_kept_positions].copy()
+        # PUT THE CALLER'S LABELS BACK, so model_data.index names the retained rows and resid[i] lines up with it.
+        _frame.index = _original_index[_kept_positions]
+        model._model_data = _frame
         #: The response column's name, which Stata reports as ``e(depvar)`` and
         #: which ``estat summarize`` lists first.  Recorded here because the
         #: result object otherwise has no way to recover it.

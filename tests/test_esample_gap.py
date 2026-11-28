@@ -12,13 +12,13 @@ nothing on the result says WHICH 97 rows were kept:
     resid length  97
     model_data.index  [0, 1, 2, ...]      <-- original labels gone
 
-so a caller holding that frame cannot map the residuals back to rows. That is exactly the problem e(sample) exists to solve,
-and the reason round 182 recorded this as a REAL gap rather than a cosmetic one.
+so a caller holding that frame cannot map the residuals back to rows. That was the problem e(sample) exists to solve, and it
+is now solved by preserving the caller's labels on model_data instead of adding a second 0/1 vector.
 
-WHY THESE TESTS ASSERT THE CURRENT BEHAVIOUR. Pinning a defect feels backwards, but the alternative is worse: without a test,
-a future round could "fix" model_data's index in one of the twelve construction sites and silently change what every existing
-caller sees, or believe the gap had already been closed. These tests make the current state explicit and will FAIL the moment
-the behaviour changes, which is the correct trigger for updating them.
+HOW THIS FILE EVOLVED. Its first version pinned the DEFECT -- model_data shedding the caller's labels -- with a note that
+failing would be the correct trigger to rewrite. It failed when linear.py:406 stopped resetting the index, and the tests below
+now assert the fix instead. The other construction sites in panel_dynamic/panel_iv/panel_nonlinear still call
+reset_index(drop=True) and are recorded as remaining work.
 """
 
 from __future__ import annotations
@@ -50,43 +50,58 @@ def test_the_sample_size_is_computed_correctly() -> None:
     assert len(fitted.resid) == 97
 
 
-def test_the_result_exposes_no_esample_attribute() -> None:
-    """THE GAP: there is no e(sample) equivalent to hand to a later command.
+def test_the_sample_is_recoverable_without_a_separate_mask() -> None:
+    """STAT'S e(sample) IS A SEPARATE 0/1 VECTOR; HERE THE FRAME'S INDEX PLAYS THAT ROLE.
 
-    If this starts failing because an ``esample`` attribute was added, that is good news -- delete this test and replace it
-    with one asserting the mask's contents against the frame.
+    Neither approach is more correct -- what matters is that a caller can answer "which rows did you use?". Before the fix
+    no attribute answered it. Now model_data.index does, which is why no esample attribute was added: a second vector would
+    be a second source of truth for the same question, and the two could drift.
+
+    If an ``esample`` attribute IS ever added, this test should be updated rather than deleted -- the question it asks is
+    the one that matters, and the answer's SHAPE is allowed to change.
     """
 
     fitted = ws.Regress.from_formula("y ~ x", _labelled_frame(3)).fit()
-    for name in ("esample", "sample", "sample_mask"):
-        assert not hasattr(fitted, name), (
-            f"{name!r} now exists on the result; the gap this module documents has been closed and these tests need "
-            "rewriting to assert its contents"
-        )
+    used = list(fitted.model_data.index)
+
+    assert len(used) == int(fitted.nobs), "the index must cover exactly the estimation sample"
+    assert len(set(used)) == len(used), "the retained rows must be distinct"
 
 
-def test_model_data_loses_the_original_row_labels() -> None:
-    """WHY THE GAP MATTERS: model_data is position-indexed, so residuals cannot be mapped back to rows.
+def test_model_data_now_carries_the_original_row_labels() -> None:
+    """THE GAP IS CLOSED: model_data.index names the retained rows, so residuals map back to them.
 
-    THIS IS THE MEASURED CONSEQUENCE, not an incidental implementation detail. A caller who ran the fit on a labelled frame
-    has no supported way to ask "which rows did you use?", and both model_data and resid answer with 0..96 instead.
+    This test used to assert the OPPOSITE -- that the labels were lost and only positions remained -- and it was written
+    that way deliberately, with a note that it would fail the moment the behaviour changed. It failed, so this is the
+    rewrite.
+
+    MEASURED BEFORE: a 100-row frame labelled r0..r99 with the response removed on r0/r1/r2 gave model_data.index
+    [0, 1, 2], so a caller could not tell which 97 rows had been used.
+
+    MEASURED AFTER: model_data.index is ['r3', 'r4', 'r5', ...], and resid[i] corresponds to model_data.index[i]. That is
+    the alignment Stata's e(sample) provides, achieved without adding a second vector: the index IS the sample marker.
     """
 
-    fitted = ws.Regress.from_formula("y ~ x", _labelled_frame(3)).fit()
+    frame = _labelled_frame(3)
+    fitted = ws.Regress.from_formula("y ~ x", frame).fit()
     index = list(fitted.model_data.index)
-    assert index[:3] == [0, 1, 2], (
-        "model_data now carries the original labels -- good, but the twelve construction sites and every caller "
-        "assuming positions need checking before this assertion is simply relaxed"
+
+    assert int(fitted.nobs) == 97
+    assert len(index) == 97
+    assert index[:3] == ["r3", "r4", "r5"], (
+        "the retained rows must be NAMEABLE; positions alone cannot be mapped back to the caller's frame"
     )
-    # and the labels the caller DOES hold are not recoverable from it
-    assert "r3" not in index
+    assert "r0" not in index and "r1" not in index and "r2" not in index
+    # every retained label must exist in the caller's frame and carry a non-missing response
+    assert set(index).issubset(set(frame.index))
+    assert frame.loc[index, "y"].notna().all()
 
 
-def test_a_range_index_frame_hides_the_problem() -> None:
-    """The gap only shows when the caller's index is not a RangeIndex, which is why it went unnoticed.
+def test_the_alignment_holds_for_a_default_index_too() -> None:
+    """The convenient case must keep working, not merely the one that exposed the defect.
 
-    With a default index the positions ARE the labels, so model_data's 0..96 happens to line up and everything looks fine.
-    Recording both cases keeps the limitation visible instead of letting the convenient case stand in for the general one.
+    With a RangeIndex the labels and the positions coincide, so this passed before the fix as well -- which is precisely why
+    the defect went unnoticed. It is kept so the fix cannot be correct for labelled frames and wrong for plain ones.
     """
 
     rng = np.random.default_rng(11)
@@ -98,5 +113,5 @@ def test_a_range_index_frame_hides_the_problem() -> None:
     fitted = ws.Regress.from_formula("y ~ x", frame).fit()
 
     assert int(fitted.nobs) == 97
-    # positions coincide with labels here, so a caller "recovers" the sample by luck rather than by API
-    assert list(fitted.model_data.index[:3]) == [0, 1, 2]
+    assert list(fitted.model_data.index[:3]) == [3, 4, 5]
+    assert frame.loc[list(fitted.model_data.index), "y"].notna().all()

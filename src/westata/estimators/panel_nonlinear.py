@@ -1145,6 +1145,38 @@ class _PanelBase:
             "g_max": int(sizes.max()),
         }
 
+    def _intercept_only_loglik(self) -> "float | None":
+        """The log-likelihood of the SAME random-effects model with no slopes, for ``lrmodel``.
+
+        ``lrmodel`` in Stata replaces the default Wald test with ``2*(ll_full - ll_null)``, where ``ll_null``
+        comes from refitting with only a constant. MEASURED on StataNow 19.5 (40 panels x 8 periods,
+        `xtlogit y x`): the full model gives e(ll) -176.259421, `xtlogit y` gives -220.053163, and Stata's
+        `lrmodel` chi2 of 87.5875 is exactly 2*(llf - ll0). It is NOT a comparison against a pooled logit.
+
+        THE NULL FIT REUSES THIS ESTIMATOR rather than a private copy of the likelihood: the per-model
+        ``negative`` closure is local to ``fit``, so calling it from here would mean duplicating the integration
+        code. Refitting the intercept-only model through the public path keeps one implementation.
+
+        Returning ``None`` rather than raising keeps a failed null fit from breaking the main estimate -- the
+        caller then leaves the Wald statistic in place, which is what Stata reports by default.
+        """
+
+        frame = getattr(self, "_model_data", None)
+        entity = getattr(self, "_entity_name", None)
+        time_name = getattr(self, "_time_name", None)
+        response = getattr(self, "_depvar_name", None)
+        if frame is None or entity is None or response is None:
+            return None
+        try:
+            null_model = type(self).from_formula(
+                f"{response} ~ 1", frame, entity=entity, time=time_name
+            )
+            null_fit = null_model.fit()
+            value = float(null_fit.e.get("ll", float("nan")))
+            return value if np.isfinite(value) else None
+        except Exception:  # pragma: no cover - defensive
+            return None
+
     def _wald(
         self, params: np.ndarray, covariance: np.ndarray, positions: Sequence[int]
     ) -> tuple[float, float]:
@@ -2315,6 +2347,7 @@ class PanelLogit(_PanelBase):
         eform: bool = False,
         constraints: Any = None,
         corr: str = "exchangeable",
+        lrmodel: bool = False,
     ) -> StataResults:
         """Estimate the model.
 
@@ -2331,6 +2364,9 @@ class PanelLogit(_PanelBase):
         strict:
             Raise :class:`ConvergenceError` instead of warning on non-convergence.
         """
+        # Read by the `re` path to swap the default Wald test for a likelihood-ratio test.
+        self._lrmodel_request = bool(lrmodel)
+
 
         # `eform` (`or`) WAS REACHABLE ONLY VIA `summary(odds_ratio=True)`, so `fit(eform=True)` raised
         # TypeError while audit 6.2 recorded the option as implemented. Both routes exist now: the flag
@@ -2703,6 +2739,14 @@ class PanelLogit(_PanelBase):
                 covariance[:, _row] = 0.0
         llf = -float(negative(theta))
 
+        # ``lrmodel`` REPLACES THE DEFAULT WALD TEST WITH A LIKELIHOOD-RATIO TEST against the intercept-only
+        # model under the SAME random-effects structure. MEASURED on StataNow 19.5 (40 panels x 8 periods,
+        # `xtlogit y x`): the default gives e(chi2) 60.6301 with e(ll) -176.259421; `lrmodel` gives 87.5875 with
+        # the SAME e(ll), and `xtlogit y` alone gives -220.053163. And 2*(-176.259421 - (-220.053163)) =
+        # 87.58748, so the statistic is exactly 2*(ll_full - ll0) -- NOT a comparison against a pooled logit,
+        # which would report a very different number.
+        _lr_model = bool(getattr(self, "_lrmodel_request", False))
+
         lnsig2u = float(theta[k])
         sigma_u = float(np.exp(0.5 * lnsig2u))
         # Stata's rho for a logit is sigma_u^2 / (sigma_u^2 + pi^2/3), because
@@ -2710,9 +2754,19 @@ class PanelLogit(_PanelBase):
         rho = float(sigma_u**2 / (sigma_u**2 + np.pi**2 / 3.0))
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
+        _chi2type = "Wald"
+        if _lr_model:
+            _ll_null = self._intercept_only_loglik()
+            if _ll_null is not None and np.isfinite(_ll_null):
+                statistic = float(2.0 * (llf - _ll_null))
+                _df = len(positions)
+                p_value = (
+                    float(stats.chi2.sf(statistic, _df)) if _df > 0 else float("nan")
+                )
+                _chi2type = "LR"
 
         extra: dict[str, Any] = {
-            "chi2type": "Wald",
+            "chi2type": _chi2type,
             "chi2": statistic,
             "p": p_value,
             "sigma_u": sigma_u,

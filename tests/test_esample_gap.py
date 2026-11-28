@@ -466,3 +466,40 @@ def test_residuals_line_up_with_the_estimation_frame() -> None:
         observed = float(frame.loc[label, "y"])
         rebuilt = observed - float(fitted.fittedvalues[position])
         assert float(fitted.resid[position]) == pytest.approx(rebuilt, abs=1e-12), label
+
+
+def test_discrete_residuals_are_aligned_with_the_estimation_frame() -> None:
+    """THE END-TO-END CHECK, EXTENDED TO logit / probit / poisson.
+
+    Round 195 verified this for regress. These three estimators were fixed in round 186 by the same three-part change, and this
+    confirms the residual arrays line up the same way.
+
+    MEASURED: a 100-row frame labelled o0..o99 with two missing variables gives nobs 98 for all three, model_data.index[0] is
+    'o2', and resid[0] equals the observed response minus fittedvalues[0] in every case.
+
+    A NOTE ON FIXTURE CONSTRUCTION, because my first attempt at this check silently passed for the wrong reason: I built the
+    binary response with (y > 1).astype(float) applied to a frame that ALREADY had NaN, which turned the missing values into
+    False rather than leaving them missing -- logit then reported nobs 100 and the comparison proved nothing. The response
+    columns are now NaN-ed after construction.
+    """
+
+    rng = np.random.default_rng(11)
+    n = 100
+    x = rng.normal(size=n)
+    probability = 1.0 / (1.0 + np.exp(-(0.5 * x)))
+    binary = (rng.uniform(size=n) < probability).astype(float)
+    counts = rng.poisson(np.exp(0.5 * x)).astype(float)
+    frame = pd.DataFrame(
+        {"y01": binary, "cnt": counts, "x": x}, index=[f"o{i}" for i in range(n)]
+    )
+    frame.loc[["o0", "o1"], ["y01", "cnt"]] = np.nan
+
+    for name, lhs in (("Logit", "y01"), ("Probit", "y01"), ("Poisson", "cnt")):
+        fitted = getattr(ws, name).from_formula(f"{lhs} ~ x", frame).fit()
+        position = 0
+        label = fitted.model_data.index[position]
+        assert int(fitted.nobs) == 98, name
+        assert len(fitted.resid) == len(fitted.model_data) == 98, name
+        assert label == "o2", f"{name}: the first retained row must be the third of the caller's frame"
+        rebuilt = float(frame.loc[label, lhs]) - float(fitted.fittedvalues[position])
+        assert float(fitted.resid[position]) == pytest.approx(rebuilt, abs=1e-9), name

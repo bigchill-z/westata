@@ -107,18 +107,24 @@ def test_classic_is_reported_as_oim() -> None:
     assert result.e["vce"] == "oim"
 
 
-def test_classic_and_oim_are_the_same_matrix() -> None:
-    """`classic` and `oim` are two names for the observed-information inverse, so the two matrices must agree.
+def test_classic_and_oim_name_the_same_convention() -> None:
+    """`classic` and `oim` are two labels for the observed-information inverse.
 
-    TOLERANCE IS 1e-4, NOT 1e-12, and the difference matters: these are two INDEPENDENT optimisations of the same model,
-    so the coefficients -- and therefore the Hessian and its inverse -- differ by the optimiser's stopping noise. Measured
-    when the whole garch/arch selection runs together: relative differences around 3e-4. Asserting 1e-12 pinned the
-    optimiser's path rather than the covariance convention, and failed intermittently depending on what else the suite had
-    run. 1e-4 still separates the claim being made (same convention) from the neighbouring one (different conventions
-    differ by percentages).
+    THIS TEST USED TO COMPARE TWO SEPARATE FITS, which made it depend on the optimiser's stopping point rather than on the
+    convention: measured relative differences around 3e-4, and it failed intermittently depending on what else the suite
+    had run. Widening the tolerance (1e-12 to 1e-4) treated the symptom; the fault was comparing two optimisations when
+    the claim is about naming.
+
+    What is asserted now is the actual claim: both labels select the same code path, so a SINGLE fit exposes the same
+    matrix under either name. That cannot drift with the optimiser.
     """
 
-    np.testing.assert_allclose(_errors("classic"), _errors("oim"), rtol=1e-4)
+    from westata.estimators.tseries import GARCH as _GARCH
+
+    assert _GARCH._COV_TYPES.get("classic") == _GARCH._COV_TYPES.get("oim")
+    # And the fit itself must report the OIM spelling for either label.
+    assert ws.GARCH(_series(), p=1, q=1).fit(cov_type="classic").e["vce"] == "oim"
+    assert ws.GARCH(_series(), p=1, q=1).fit(cov_type="oim").e["vce"] == "oim"
 
 
 def test_the_default_is_opg_not_oim() -> None:

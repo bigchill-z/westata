@@ -5127,6 +5127,7 @@ class GARCH:
         atarch: int | None = None,
         narch: int | None = None,
         narchk: int | None = None,
+        parch: int | None = None,
     ) -> None:
         # `arch ..., noconstant` SUPPRESSES THE CONSTANT IN THE MEAN EQUATION, which is the same model as
         # `mean="Zero"`. MEASURED on StataNow 19.5 (400 rows, GARCH(1,1)): the bare command reports four
@@ -5226,6 +5227,28 @@ class GARCH:
             self._narchk_order = _narchk_order
         else:
             self._narchk_order = None
+        # `parch(#)` IS A POWER TRANSFORM, NOT AN ADDITIVE TERM: sigma^phi = omega + a*|e|^phi, with phi a FREE
+        # parameter. Confirmed in round 47 after three rounds of getting it wrong, because e(b)'s fourth column is
+        # POWER:power rather than a GARCH coefficient -- so parch(1) has no persistence term at all.
+        if parch is not None:
+            _parch_order = int(parch)
+            if _parch_order < 1:
+                raise ValueError(f"arch: parch() must be at least 1; got {parch!r}")
+            if _parch_order != 1:
+                raise UnsupportedError(
+                    "arch: parch(n) with n > 1 is not implemented; only parch(1) is verified."
+                )
+            if self._narch is not None or self._abarch is not None:
+                raise ValueError(
+                    "arch: parch() cannot be combined with the other self-built variants; give one."
+                )
+            if int(p) != 0 or int(q) != 0 or int(o) != 0:
+                raise UnsupportedError(
+                    "arch: parch() cannot be combined with arch()/garch()/tarch() here."
+                )
+            self._parch = _parch_order
+        else:
+            self._parch = None
         if noconstant:
             mean = "Zero"
         self._y = _as_series(endog)
@@ -5327,12 +5350,14 @@ class GARCH:
             raise ConsistencyError("arch: abarch needs at least five observations")
 
         _is_narch = getattr(self, "_narch", None) is not None
+        _is_parch = getattr(self, "_parch", None) is not None
 
         def negative_log_likelihood(theta: "np.ndarray") -> float:
             mu = float(theta[0])
             omega = float(theta[1])
             ab = float(theta[2])
             kappa = float(theta[3]) if _is_narch else 0.0
+            phi = float(theta[3]) if _is_parch else 0.0
             if not np.isfinite(mu) or not np.isfinite(omega) or omega <= 0.0 or ab < 0.0:
                 return 1e10
             residual = data - mu
@@ -5342,7 +5367,19 @@ class GARCH:
             sigma2[0] = float(np.mean(residual**2))
             if sigma2[0] <= 0.0:
                 return 1e10
-            if _is_narch:
+            if _is_parch:
+                # POWER FORM: sigma^phi = omega + a*|e|^phi, then sigma2 = (sigma^phi)^(2/phi).
+                # phi must stay positive; a non-positive phi is rejected by returning a large objective.
+                if phi <= 1e-6:
+                    return 1e10
+                for t in range(1, count):
+                    powered = omega + ab * abs(residual[t - 1]) ** phi
+                    if powered <= 0.0:
+                        return 1e10
+                    sigma2[t] = powered ** (2.0 / phi)
+                    if not np.isfinite(sigma2[t]):
+                        return 1e10
+            elif _is_narch:
                 # VARIANCE-LEVEL, TWO PARAMETERS: sigma2_t = omega + a*(e - kappa)^2. Verified against Stata's predicted
                 # series to 2.3e-8 (round 42).
                 _order = getattr(self, "_narchk_order", None)
@@ -5366,7 +5403,13 @@ class GARCH:
                 return 1e10
             return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
 
-        if _is_narch:
+        if _is_parch:
+            starts = [
+                np.array([float(np.mean(data)), 0.88, 0.07, 0.63]),
+                np.array([float(np.mean(data)), 0.80, 0.10, 1.0]),
+                np.array([0.0, 1.0, 0.05, 0.5]),
+            ]
+        elif _is_narch:
             starts = [
                 np.array([float(np.mean(data)), 0.75, 0.05, -0.37]),
                 np.array([float(np.mean(data)), 0.75, 0.10, 0.0]),
@@ -5397,14 +5440,17 @@ class GARCH:
             warnings.warn(message, RuntimeWarning, stacklevel=2)
 
         theta = np.asarray(best.x, dtype=float)
-        n_par = 4 if _is_narch else 3
+        n_par = 4 if (_is_narch or _is_parch) else 3
         mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
         kappa = float(theta[3]) if _is_narch else 0.0
+        phi = float(theta[3]) if _is_parch else 0.0
         residual = data - mu
         sigma2 = np.empty(count, dtype=float)
         sigma2[0] = float(np.mean(residual**2))
         for t in range(1, count):
-            if _is_narch:
+            if _is_parch:
+                sigma2[t] = (omega + ab * abs(residual[t - 1]) ** phi) ** (2.0 / phi)
+            elif _is_narch:
                 sigma2[t] = omega + ab * _variance_level_drive("narch", residual[t - 1], kappa)
             else:
                 level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
@@ -5441,7 +5487,12 @@ class GARCH:
             covariance = np.linalg.pinv(hessian)
         standard_errors = np.sqrt(np.abs(np.diag(covariance)))
 
-        names = ["mu", "omega", self._abarch_kind] if not _is_narch else ["mu", "omega", "narch", "kappa"]
+        if _is_parch:
+            names = ["mu", "omega", "parch", "power"]
+        elif _is_narch:
+            names = ["mu", "omega", "narch", "kappa"]
+        else:
+            names = ["mu", "omega", self._abarch_kind]
         fitted_sigma = np.sqrt(np.maximum(sigma2, 1e-12))
         e: dict[str, Any] = {
             "N": count,
@@ -5520,7 +5571,11 @@ class GARCH:
 
         # `abarch` TAKES THE SELF-BUILT LIKELIHOOD PATH. `arch` the package has no |e| term, so this model cannot go
         # through `arch_model()`. See `_fit_abarch` for the recursion and its measurements.
-        if getattr(self, "_abarch", None) is not None or getattr(self, "_narch", None) is not None:
+        if (
+            getattr(self, "_abarch", None) is not None
+            or getattr(self, "_narch", None) is not None
+            or getattr(self, "_parch", None) is not None
+        ):
             return self._fit_abarch(
                 strict=strict, maxiter=maxiter, cov_type=cov_type, condobs=condobs
             )

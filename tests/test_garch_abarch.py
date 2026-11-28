@@ -204,3 +204,31 @@ def test_narchk_one_lag_equals_narch_one_lag() -> None:
 def test_narchk_cannot_be_combined_with_narch() -> None:
     with pytest.raises(ValueError):
         ws.GARCH(_series(), p=0, q=0, narchk=1, narch=1)
+
+
+def test_parch_is_available_with_a_free_power() -> None:
+    """`parch` is a POWER TRANSFORM, not an additive term: sigma^phi = omega + a*|e|^phi.
+
+    THE FOURTH COEFFICIENT IS POWER, NOT PERSISTENCE. Reading it as a GARCH coefficient is what made three earlier
+    rounds of attempts fail (all four candidate forms came out at 1.33-2.50 against Stata's .67). Stata's column
+    name is POWER:power. MEASURED: mu .00482514, parch .07097106, _cons .87929032, power .62623974, ll -522.91939.
+    """
+
+    fitted = ws.GARCH(_series(), p=0, q=0, parch=1).fit()
+    assert list(fitted.param_names) == ["mu", "omega", "parch", "power"]
+    power = float(np.asarray(fitted.params)[3])
+    assert 0.0 < power < 3.0
+
+
+def test_parch_likelihood_is_close_to_stata() -> None:
+    """MEASURED: ours -522.89298 against Stata -522.91939. The looser tolerance reflects the free power parameter,"
+    which makes the objective less well conditioned than the linear variants."""
+
+    assert float(ws.GARCH(_series(), p=0, q=0, parch=1).fit().llf) == pytest.approx(
+        -522.91939, abs=0.10
+    )
+
+
+def test_parch_cannot_be_combined_with_the_other_variants() -> None:
+    with pytest.raises(ValueError):
+        ws.GARCH(_series(), p=0, q=0, parch=1, narch=1)

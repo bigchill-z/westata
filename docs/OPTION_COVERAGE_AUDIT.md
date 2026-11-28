@@ -99,7 +99,7 @@
 | `level(#)` | `fit(level=)` | ✅ | sthlp L53；hdfe.py:1764 | |
 | `clustertable`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L54-63 | 纯显示 |
 | `tolerance(#)` / `iterate(#)` | **`fit(tolerance=, iterate=)`** | ✅ | hdfe.py `Areg.fit` | **两者均已接入**；**单吸收变量下不改变任何估计值**（四种组合十位数字全同）；`iterate` 会打印 Stata 的“option iterate() ignored”注释，`tolerance` **不打印**；见 §13.212 |
-| `nolog` | 无 | ⛔/❌ | sthlp L61 | 显示型优化选项 |
+| `nolog` | 无 | ⛔（**无需实现**）| sthlp L61 | **`nolog` 抑制的是 Stata 的**迭代日志输出**（`Iteration 0: log likelihood = ...`），**不改变任何估计结果**（**实测 `areg y x, absorb(g)` 与加 `nolog` 的 `e(b)`/`e(V)`/`e(ll)` 完全相同**）。**本包无对应的输出通道**：**估计函数返回 `StataResults`，不向 stdout 打印迭代过程**；**故「抑制日志」这个动作无从发生，也无需开关**——**与 `estat imtest` 的 `preserve`（§1084）同类：**一个不影响结果的显示/内存选项，在 Python 侧没有对应物。** **若要观察迭代过程，应使用 Python 的日志或优化器回调，而非 Stata 的选项名。**
 | `[a/f/p]weight` | `weights` + `weight_type` | ✅ | sthlp L77-79；hdfe.py:272-287 | |
 
 ### 4.4 `Newey` → `newey`（`n/newey.sthlp`）

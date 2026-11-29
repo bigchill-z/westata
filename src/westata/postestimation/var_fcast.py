@@ -35,6 +35,41 @@ _SIMULATION_OPTIONS = {
 }
 
 
+def _observed_block(
+    result: Any, observed: Any, neqs: int, horizon: int
+) -> np.ndarray | None:
+    """The in-sample values ``dynamic()`` replaces predictions with, as a ``horizon x neqs`` array.
+
+    Stata's ``dynamic(time_constant)`` starts the dynamic recursion INSIDE the sample: from that
+    period on, forecasts replace observations. Its default is the first period after the
+    estimation sample, which needs no observed values -- so this returns ``None`` when the caller
+    passed nothing, and only then is the path purely out of sample.
+
+    ``observed`` may be an array with at least ``horizon`` rows, or ``None``.
+    """
+
+    if observed is None:
+        return None
+    array = np.asarray(observed, dtype=float)
+    if array.ndim == 1:
+        if neqs != 1:
+            raise ConsistencyError(
+                f"fcast compute: observed= is one-dimensional but the model has {neqs} "
+                "variable(s); pass a two-dimensional array"
+            )
+        array = array.reshape(-1, 1)
+    if array.shape[1] != neqs:
+        raise ConsistencyError(
+            f"fcast compute: observed= has {array.shape[1]} column(s) but the model has {neqs}"
+        )
+    if array.shape[0] < horizon:
+        raise ConsistencyError(
+            f"fcast compute: dynamic= needs {horizon} observed row(s) but only "
+            f"{array.shape[0]} were supplied"
+        )
+    return array[:horizon]
+
+
 def _coefficient_blocks(result: Any, neqs: int, lags: int) -> tuple[list[np.ndarray], np.ndarray]:
     """The VAR companion blocks ``A_1 .. A_p`` and the intercept, in Stata's parameter order.
 
@@ -251,6 +286,24 @@ def fcast_compute(
             "`var` fit. Fit the model with VECM to get the first-differenced forecasts."
         )
 
+    # STATTA REFUSES THIS AND SAYS WHY. Measured: `fcast compute` after ANY svar exits with
+    #   fcast compute may not be used after fitting an overidentified SVAR model
+    #   to get these statistics for the underlying VAR, fit it with var, then run fcast compute
+    #   r(498)
+    # and it refuses even when the restrictions are exactly identifying, so the gate is the
+    # MODEL TYPE, not the restriction count. A structural result advertises itself through the
+    # A/B matrices it carries; refuse with Stata's own advice rather than producing numbers
+    # that would look like an SVAR forecast and be a reduced-form one.
+    if getattr(result, "structural_a", None) is not None or getattr(
+        result, "structural_b", None
+    ) is not None:
+        raise UnsupportedError(
+            "fcast compute may not be used after fitting an SVAR model, which is Stata's own "
+            "rule (it exits r(498) with this message). To get these statistics for the "
+            "underlying VAR, fit it with VAR and run fcast compute -- the structural "
+            "constraints change how shocks are INTERPRETED, not the conditional mean."
+        )
+
     neqs = len(getattr(result, "names", []) or [])
     lags = int(getattr(result, "lags", 0) or 0)
     if neqs == 0 or lags == 0:
@@ -274,7 +327,7 @@ def fcast_compute(
         history,
         neqs,
         horizon,
-        observed=None if observed is None else np.asarray(observed, dtype=float),
+        observed=_observed_block(result, observed, neqs, horizon),
         dynamic_from=dynamic_from,
     )
 

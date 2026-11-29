@@ -3027,6 +3027,7 @@ class VARResults:
         dynamic: int | None = None,
         level: float = 0.95,
         nose: bool = False,
+        observed: Any = None,
     ) -> Any:
         """Stata's ``fcast compute`` -- dynamic forecasts with ``_se``/``_lb``/``_ub``.
 
@@ -3041,7 +3042,13 @@ class VARResults:
         from westata.postestimation.var_fcast import fcast_compute
 
         return fcast_compute(
-            self, prefix, steps=step, dynamic=dynamic, level=level, nose=nose
+            self,
+            prefix,
+            steps=step,
+            dynamic=dynamic,
+            level=level,
+            nose=nose,
+            observed=observed,
         )
 
     def forecast(self, steps: int = 1) -> np.ndarray:

@@ -7918,4 +7918,22 @@ r(498)
 
 **`ivsvar` 的正确语法（本轮查明，与文档的 `_` 占位符不同）**：**`ivsvar gmm (target = instruments) other_vars, lags(1)`**（**`ivsvar.ado:36-45` 显示首 token 必须是 `gmm` 或 `mdist`；`ivsvar.sthlp:373` 给出真实形式**）。**
 
-**对目标的含义**：**「`fcast` 支持 `svar`/`ivsvar`」这半句在 Stata 里**本身是矛盾的****——**Stata 自己不允许 svar 之后 fcast，并明确指出要用 var**。**故正确的做法不是「为 svar 实现 fcast」，**而是**在用户对 SVAR 结果调用 `fcast` 时，按 Stata 的做法拒绝并给出同样清晰的引导**。** **而 `ivsvar`（本包未实现）的 fcast 只是简化式预测，一旦 `ivsvar` 估计器存在，即可复用现有实现。** **本轮无源码改动**（**权威行为查明**）。 | 
+**对目标的含义**：**「`fcast` 支持 `svar`/`ivsvar`」这半句在 Stata 里**本身是矛盾的****——**Stata 自己不允许 svar 之后 fcast，并明确指出要用 var**。**故正确的做法不是「为 svar 实现 fcast」，**而是**在用户对 SVAR 结果调用 `fcast` 时，按 Stata 的做法拒绝并给出同样清晰的引导**。** **而 `ivsvar`（本包未实现）的 fcast 只是简化式预测，一旦 `ivsvar` 估计器存在，即可复用现有实现。** **本轮无源码改动**（**权威行为查明**）。 |
+| #555 **`dynamic()` 与 `svar` 的处理已完成接线；`dynamic` 的 Stata 精确语义仍待闭合** | 目标 `fcast` | **实现中** | 续 #554 | **本轮新增的代码**：
+**① `svar` 结果的**明确拒绝****（**`var_fcast.py`**）：**`fcast` 遇到携带 `structural_a`/`structural_b` 的结果时抛 `UnsupportedError`，**文案即 Stata 自己的**：「may not be used after fitting an SVAR model … fit it with VAR and run fcast compute」，**并解释「结构约束改变的是冲击的解释，不是条件均值」。** **本包暂无 SVAR 估计器，故这是**防御性**的：**若将来加入 SVAR，`fcast` 会自动给出与 Stata 一致的引导，而不是悄悄返回简化式数字。**
+**② `dynamic=` 已真正生效**：**新增 `_observed_block()`（`var_fcast.py`），`VARResults.fcast()` 增加 `observed=` 参数并透传。** **实测**：**观测值等于预测值时结果与默认相同（`True`）；观测值不同时结果改变（`True`）。**
+
+**`dynamic()` 的 Stata 精确语义仍未闭合**（**本轮三次尝试都不匹配**）：
+**Stata 实测**（120 期，`var y1 y2, lags(2)`，`fcast compute d_, step(3) dynamic(118)`）：
+| 变量 | t=118 | t=119 | t=120 |
+|---|---|---|---|
+| `d_y1` | `.3460107449209019` | `.2703842402902304` | `.2818132631477612` |
+| `d_y2` | `.1213051516055716` | `-.0018467996548723` | `.0820812648028979` |
+
+**已排除的两种解释**：
+| 解释 | 与 Stata 的差 |
+|---|---|
+| 在 1..117 上**重新估计**后递推 | `y2` 第 1 期差 **`-5.28e-01`** |
+| **全样本系数** + 以 116/117 为种子递推 | `y2` 第 1 期差 **`-5.79e-01`** |
+
+**两者在 `y2` 第 1 期都差半个单位**，说明 `dynamic(118)` 的第 118 期值**不是**纯递推——**它可能保留了部分当期信息**（**Stata 文档说 `dynamic()` 允许「one period after the estimation sample」，**即动态起点可以是样本外一期，暗示其内部对「已观测」与「待预测」的边界有更细的区分**）。** **这一项需要继续读 `__varfcast_fcast.ado` 的 `fbegin`/`gbob` 逻辑（`:253` 附近）才能闭合。** **本轮源码改动**：**`var_fcast.py`（+`_observed_block`、+SVAR 拒绝）、`tseries.py`（`VARResults.fcast` 加 `observed=`）**。** **测试 30 项仍全通过；检查器 0 待修。** | 

@@ -7255,4 +7255,35 @@ else {
 **故**无回归量路径完全正确**，且**两种 `method` 在 Stata 侧给出同一值**（**本数据集上 `best` 与 `forward` 等价**）。** **这确认了 `#386` 的「本包 `att` 与 Stata 在无回归量时逐位相同」——差异只在 `indepvars`（`extra_regressors`）。**
 **本轮修好一个真实缺陷**：**`predictors=None` 曾抛 `IndexError: tuple index out of range`**（**`rcm.py:452` 的 `x.shape[0]`，因 `np.asarray(None)` 是 0 维**）。**而 `rcm.py:458` 已注明**「`predictors` **是**占位符**，本包接受并忽略**」**——**故 `None` 本应有意义（「无协变量」），不该崩溃。** **修法**：**`predictors is None` 时构造 `np.empty((n, 0))`；并加 `ndim == 0` 的 reshape 兜底。** **实测：修后 `att = -.9661512018`，即上表第三行。**
 **第 15 点（`indepvars` 单一路径）的当前状态**：**`#391` 已探明「Stata 的 `indepvars` 取**单一路径**而非逐单元」，**而 `#388`/`#389` 记载既有测试把 `predictors` 当占位符、真实回归量走 `extra_regressors`。** **故第 15 点的「按单一路径重实现」需要先确认 `extra_regressors` 的当前行为是否已是单一路径。** **本轮未做该改动**（**先建立无回归量基线，再做有回归量的对照**）。**
-**下一轮**：**用 `extra_regressors` 传一个真实回归量，与 Stata 的 `rcm y x1, trunit() trperiod()` 对照**，**判断是否已按单一路径实现。** **本轮源码改动**：**`rcm.py` 一处（`None` 与 0 维处理）**。 | 
+**下一轮**：**用 `extra_regressors` 传一个真实回归量，与 Stata 的 `rcm y x1, trunit() trperiod()` 对照**，**判断是否已按单一路径实现。** **本轮源码改动**：**`rcm.py` 一处（`None` 与 0 维处理）**。 |
+| #511 **第 15 点的源码已定位：`rcm_paste` 把每个变量与每个单元组合，故 `indepvars` **逐单元展开** | 审计 §966 | **已决策（15:A）实施中** | 续 #510 | **源码（`rcm.ado:548-555`，这是全部实现）**：
+```stata
+string matrix rcm_paste(string scalar vars, string matrix units){
+    tempvar = tokens(vars)
+    result = J(rows(units)*cols(tempvar), 1, "")
+    for(i = 1; i<=rows(units); i++) for(j = 1; j<=cols(tempvar); j++){
+        result[(i - 1) * cols(tempvar) + j] = tempvar[j] + "·"+ units[i,1]
+    }
+    return(result)
+}
+```
+**`result` 的元素是 `变量·单元`（如 `x1·29`），长度 `rows(units) × cols(vars)`。** **调用处（`:963-970`）**：
+```stata
+featu = rcm_paste(varlist, (unit_tr\unit_ctrl))   // varlist = depvar + indepvars
+respo = featu[1]        // 第 1 个 = y·treated
+preds = featu[2..rows(featu)]
+K = rows(preds)
+data = &(st_data(., respo), J(rows(time),1,1), st_data(., invtokens(preds')))
+(*data) = (*data)[1..T0, .]     // 只取预处理期
+```
+**故 `preds` 的排列是**：**先 `y·donor1 … y·donor29`（`j` 内层循环遍历 `vars`？）**——**不：外层 `i` 遍历**单元**，内层 `j` 遍历**变量**，故顺序为 `(y·tr, x1·tr, y·d1, x1·d1, y·d2, x1·d2, …)`。** **而 `respo = featu[1] = y·tr`，`preds` 从第 2 个起 = `(x1·tr, y·d1, x1·d1, …, y·d29, x1·d29)`。**
+**这意味着**：**`indepvars` **逐单元**进入设计矩阵（每个单元一列），而 `#391` 的记载「取单一路径」**与源码不符**。** **`#387` 曾记录真实语义，但改动引入回归后回退。**
+**本包实测的差异（本轮）**：
+| 设定 | `att` |
+|---|---|
+| **Stata 带 `x1`** | **`-1.3618469749`** |
+| **本包带 `x1`（`extra_regressors`）** | `-0.5266731534` |
+| 本包不带 `x1` | `-0.9661512018` |
+
+**两种手算布局均不匹配 `-1.3618`**（**A：`x1` 与供体并列 → `-.6032`；B：无 `x1` → `-.9039`**），**故正确布局是**逐单元**（`x1·tr` 与 `x1·d1…d29` 各成一列）。**
+**实现路径（下一轮）**：**`extra_regressors` 应展开为 `n_units × n_extras` 列，**顺序为「按单元交错」**（**`(x·tr, y·d1, x·d1, y·d2, x·d2, …)`**），**而 `y·tr` 为响应。** **这解释了为什么现有实现差得远：它把 `x1` 当成**每期一行**（`extras_by_period`），而 Stata 是**每单元一列**。** **本轮无源码改动**（**源码已完全解析，实现方案明确**）。 | 

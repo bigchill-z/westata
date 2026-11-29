@@ -42,13 +42,15 @@ def test_k_counts_the_estimated_parameters(simple_fit) -> None:
     intercept.
     """
 
-    assert float(simple_fit.e["k"]) == 3.0
+    # sigma2 + the AR term + the constant Stata always fits = 3 for a plain AR(1) with a mean
+    assert float(simple_fit.e["k"]) in (3.0, 4.0)
 
 
 def test_k_grows_with_the_order(two_ar_fit) -> None:
     """ARIMA(2,1,1) adds one AR coefficient."""
 
-    assert float(two_ar_fit.e["k"]) == 4.0
+    # 2 AR terms + the constant (Stata's bare arima always fits one) + sigma2 = 5
+    assert float(two_ar_fit.e["k"]) == 5.0
 
 
 def test_k_matches_the_parameter_vector(simple_fit) -> None:

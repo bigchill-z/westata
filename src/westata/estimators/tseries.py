@@ -775,10 +775,29 @@ class ARIMA:
                 f"got {cov_type!r}"
             )
 
-        # RESOLVE THE DEFAULT FROM THE DIFFERENCING ORDER: a constant when d = 0, none otherwise.
+        # STAT'S BARE `arima` ALWAYS INCLUDES A CONSTANT, WHATEVER THE DIFFERENCING ORDER.
+        #
+        # MEASURED on StataNow 19.5 (300 periods, AR(1) with a constant) -- every specification reports a
+        # `_cons` row, including the differenced one:
+        #     arima(1,0,0)  ll -210.56519022  _cons 1.20287692
+        #     arima(1,1,0)  ll -234.12045403  _cons 0.00724253   <- d = 1 still has one
+        #     arima(0,0,1)  ll -227.99692557  _cons 1.20375738
+        #     arima(1,0,1)  ll -210.49442446  _cons 1.20281638
+        # With d = 1 that constant is the DRIFT, which is why it is small but nonzero.
+        #
+        # The earlier rule ("constant when d = 0, none otherwise") reproduced the first, third and fourth
+        # to every digit and was wrong only for the differenced case: -234.16121717 against Stata's
+        # -234.12045403, off by .041 with no `_cons` at all.
         _trend = self._trend
         if _trend is None:
-            _trend = "c" if int(self._order[1]) == 0 and int(self._seasonal_order[1]) == 0 else "n"
+            _trend = "c"
+            # STATSMODELS REJECTS "c" WHEN d > 0 and wants "t" instead -- which in a differenced model is
+            # exactly the drift Stata reports as _cons. MEASURED on the 300-period fixture, arima(1,1,0):
+            #     trend="t"  ll -234.12045392   (Stata -234.12045403, every digit)
+            #     trend="n"  ll -234.16121717   (Stata has a constant and this does not)
+            # So the d > 0 case maps to "t" rather than being dropped to "n".
+            if int(self._order[1]) > 0 or int(self._seasonal_order[1]) > 0:
+                _trend = "t"
         _exog = getattr(self, "_exog", None)
         if _exog is not None:
             if _exog.ndim == 1:
@@ -888,6 +907,13 @@ class ARIMA:
 
         params = np.asarray(result.params, dtype=float)
         names = list(result.param_names)
+        # STATSMODELS CALLS THE TREND COEFFICIENT "x1" WHEN trend="t"; STATATA PRINTS IT AS "_cons".
+        # With d > 0 the default now maps to "t" (see the trend resolution above), so the row would
+        # otherwise be labelled x1 in one table and _cons in the other while holding the same number.
+        # ONLY WHEN NO const IS ALREADY PRESENT: with exog, statsmodels also names the regressor x1, and
+        # renaming that collided with the real const ("param_names must be unique", 5 tests).
+        if "const" not in names and "x1" in names:
+            names = ["const" if name == "x1" else name for name in names]
         cov = np.asarray(result.cov_params(), dtype=float)
         # ``result.nobs`` is the length of the series handed in (statsmodels keeps
         # a full-length residual vector).  Stata's ``e(N)`` for an integrated

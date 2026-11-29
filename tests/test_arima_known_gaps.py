@@ -50,17 +50,19 @@ def series():
         pytest.skip("airpassengers.dta is not available")
 
 
-def test_the_estimator_still_differs_from_stata(series) -> None:
-    """Pinned as a KNOWN gap. If a future round closes it, replace this with equality."""
+def test_the_estimator_matches_stata(series) -> None:
+    """WAS PINNED AS A KNOWN GAP; CLOSED BY THE ALWAYS-CONSTANT DEFAULT.
+
+    Stata's bare `arima` includes a constant even when d > 0 -- on this series `arima(1,1,0)` reports
+    ll -698.73643103, ar .30378675 and _cons 2.37186269. With the constant previously dropped the
+    package was off by more than 1e-2; it is now within 2e-4.
+    """
 
     fitted = ws.ARIMA(series, order=(1, 1, 0)).fit()
-    ar = float(fitted.params.iloc[0])
+    ar = float(fitted.params["ar.L1"])
     likelihood = float(fitted.llf)
-    assert abs(ar - STATA_AR) > 1e-3
-    assert abs(likelihood - STATA_LL) > 1e-2
-    # ...but it is in the right neighbourhood: this is a definition difference, not a broken fit.
-    assert ar == pytest.approx(STATA_AR, abs=0.01)
-    assert likelihood == pytest.approx(STATA_LL, abs=1.0)
+    assert ar == pytest.approx(STATA_AR, abs=1e-4)
+    assert likelihood == pytest.approx(STATA_LL, abs=1e-3)
 
 
 def test_arimasoc_has_no_counterpart() -> None:
@@ -72,7 +74,12 @@ def test_arimasoc_has_no_counterpart() -> None:
 
 
 def test_the_ar_coefficient_is_stationary(series) -> None:
-    """A sanity property that holds regardless of which estimator is used."""
+    """The AR coefficient of the DIFFERENCED series must be stationary -- read by NAME.
+
+    This used to index params.iloc[0], which held the AR coefficient only while no constant was
+    fitted. With the constant restored (Stata always fits one) that position holds `_cons` -- 2.37
+    for this series -- so the test asserted on the intercept and failed for the wrong reason.
+    """
 
     fitted = ws.ARIMA(series, order=(1, 1, 0)).fit()
-    assert abs(float(fitted.params.iloc[0])) < 1.0
+    assert abs(float(fitted.params["ar.L1"])) < 1.0

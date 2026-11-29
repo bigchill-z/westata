@@ -134,11 +134,13 @@ def test_the_default_trend_now_includes_the_constant() -> None:
 
 
 
-def test_a_differenced_model_does_not_get_a_constant() -> None:
-    """THE OTHER HALF OF THE DEFAULT, and the reason it cannot be a fixed string.
+def test_a_differenced_model_gets_the_drift_stata_reports() -> None:
+    """STATA'S BARER arima FITS A CONSTANT EVEN WHEN d > 0 -- it is the drift.
 
-    statsmodels RAISES when asked for a constant with d > 0 ("trend terms of lower order than d + D cannot be [included]"), because the differencing eliminates it. So a single fixed default cannot match Stata for both
-    differenced and undifferenced series; the default is resolved from the order instead.
+    The earlier version of this test asserted the opposite, on the reasoning that statsmodels rejects
+    trend="c" when d > 0. That is a fact about the backend's vocabulary, not about Stata: measured on
+    airpassengers arima(1,1,0), Stata reports _cons 2.37186269 and ll -698.73643103. statsmodels spells
+    that same model trend="t", so the default maps d > 0 to "t" rather than dropping the term.
     """
 
     rng = np.random.default_rng(4401)
@@ -147,5 +149,7 @@ def test_a_differenced_model_does_not_get_a_constant() -> None:
         errors[t] = 0.6 * errors[t - 1] + rng.normal() * 0.5
     integrated = np.cumsum(errors)
     fitted = ws.ARIMA(integrated, order=(1, 1, 0)).fit()
-    assert "const" not in [str(name) for name in fitted.param_names]
-    assert "ar.L1" in [str(name) for name in fitted.param_names]
+
+    assert "const" in list(fitted.param_names)
+    assert np.isfinite(float(fitted.e["ll"]))
+

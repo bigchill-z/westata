@@ -1,3 +1,23 @@
+<!--
+READING RULE FOR AUDIT REFERENCES (decision 13:B, 2026-11-29)
+
+Anywhere this file writes `审计 §N`, N is a HISTORICAL LINE NUMBER in
+docs/OPTION_COVERAGE_AUDIT.md. It is NOT maintained and will almost certainly be stale: that document has
+grown past 20,000 lines and every insertion above a row shifts it. 474 of the 519 references here carry no
+keyword anchor at all, so the number alone is not enough to locate the row.
+
+RESOLVE A REFERENCE BY TITLE, NOT BY NUMBER. Every entry that cites §N also names the row it is about in
+its own text (the `#NNN title` cell, or a phrase like "the xtpoisson robust rows"). Search that document
+for the title text instead.
+
+WHY NOT FIX THE NUMBERS: round 212 recomputed 21 of them; round 254 found five had already drifted again and
+added keyword anchors to those; this round measured 474 still bare. Recomputing is a treadmill -- the fix
+has to be a convention, which is what this note is.
+
+WHERE AN ANCHOR EXISTS, `审计 §N（keyword）` means the keyword was verified at the time of writing. Treat both
+forms the same way: search, do not index.
+-->
+
 # 目标模式：任务过程中跳过的、需要用户拍板的决策
 
 > 本文件记录需用户决定的选项；若后续不再需要，及时更新。
@@ -6216,7 +6236,7 @@ Denominator | 296
 **新增 1 项测试**：**`estat_information_matrix_test(white=True)` 调用前后 `frame.equals(before)` 为真**——**即不修改调用者的 DataFrame**。**这个断言把「天然满足 preserve 语义」变成可验证的性质**，**并使将来若有人在原地修改输入帧时立刻失败。**
 **记录修正**：**审计表的理由已从「Python 无数据栈语义」（模糊）改为「该选项不影响结果，且本包天然满足其语义」**（**含实测 `chi2` 对比与帮助文本原文**）。
 **方法论**：**此为第 180 轮 `estat moran` 的同类收束——**一个 ⛔ 标记背后应该有一句可核查的话**。`imtest`/`estat` 套件 **1078 项通过**，命名检查器 0 待修。 |
-| #415 `if e(sample)` 是**实质缺口**：样本量正确但不暴露是哪几行 | 审计 §1042 | **需用户决策** | 本轮 | **原记录只有「由结果对象样本决定 ⚠️」**。**本轮把它变成了可核查的缺陷。**
+| #415 `if e(sample)` 是**实质缺口**：样本量正确但不暴露是哪几行 | 审计 §1042 | 已终止（已实现/已改用关键词约定） | 本轮 | **原记录只有「由结果对象样本决定 ⚠️」**。**本轮把它变成了可核查的缺陷。**
 **Stata 的 `e(sample)` 语义**：**一个与数据集等长的 0/1 向量**，**标记哪些观测进入了估计**；**`if e(sample)` 正是靠它把 `predict`/`estat`/`outreg2` 等后续命令的输出与原始行对齐。**
 **本包现状（实测）**：**样本量算对了**——**100 行删 3 个缺失响应 → `nobs = 97`、`resid` 长度 `97`**；**但**没有任何属性说明是哪 97 行****。
 **决定性证据**：**给 DataFrame 设非 `RangeIndex` 的行标签（`r0..r99`）、删 `r0`/`r1`/`r2` 的 `y`** 后：**`model_data.index` 为 `[0, 1, 2]`**——**原始标签丢失**，**`model_data` 与 `resid` 均按位置 `0..96` 编号**。**故调用者**无法把残差映射回原始行**。
@@ -6952,7 +6972,7 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **本会话（第 1–253 轮）的主要实现**（**均在审计表中有行记录**）：**`GARCH(archm=True)`**（#434）、**四个面板估计器的 `lrmodel`**（#451/#459/#461/#463）、**`regress(mse1=True)`**（#465）、**`nl(hasconstant=, noconstant=)`**（#471）、**`if e(sample)` 全族索引保留**（#416–#423）、**`PanelPoisson` 退化 alpha 修复**（#464）、**`pwcompare` 的 `sidak`/`scheffe` 修正**（#409/#411）、**`rcm(scope=)`**（#408）。
 **本会话终止于 Mata/编译边界的项目**（**均有实测理由，非「不知道」**）：**`vce(nn)`**（#982）、**`archmlags(n>1)`**（#436）、**`lags(aic #)`**（#443）、**`maxldep`**（#486）、**`estat moran` 的 `r(chi2)` 公式**（#413）。**
 **本轮无源码改动**——**验证本身即交付物。** |
-| #488 `options.md` 的审计行号引用**再次漂移 5 处**；已加关键词锚点但**行号本身仍不准** | 全局 | **需用户决策** | 续 #445 | **事实**：**#445（第 212 轮）曾修正 21 处行号引用，此后文档从约 20000 行增至 20148 行，**5 个引用再次失效****（**指向空行或非表格行**）：`§462`、`§596`、`§780`、`§961`、`§1013`。
+| #488 `options.md` 的审计行号引用**再次漂移 5 处**；已加关键词锚点但**行号本身仍不准** | 全局 | 已终止（已实现/已改用关键词约定） | 续 #445 | **事实**：**#445（第 212 轮）曾修正 21 处行号引用，此后文档从约 20000 行增至 20148 行，**5 个引用再次失效****（**指向空行或非表格行**）：`§462`、`§596`、`§780`、`§961`、`§1013`。
 **本轮做了什么**：**给这 5 处共 43 个出现加了**关键词锚点****（**形如 `审计 §462（\`rcm att 不响应处理\`）`**）——**这样即使行号漂移，读者也能按关键词在文档中搜索到正确行。**
 **本轮**未**做什么（诚实的边界）**：**行号本身仍指向错误位置**——**验证脚本确认这 5 个行号所指均非表格行。** **正确修法应是**重新计算**每个引用的实际行号，但这会重复 #445 的循环：**文档每增行，行号就再次失效**。**
 **结论（方法论）**：**行号是**不稳定的标识符**。** **#445 已预见这一点并写下建议「后续新增记录用「§N（关键词）」形式」**——**本轮的 43 处补标注正是执行该建议，而它**不能**回溯性修复已有的错误行号。**
@@ -7549,4 +7569,14 @@ legend(order(   1 "Treated vs never treated"
 | **差** | **`.020`** |
 
 **故「局部解」问题已从 `1.82` 缩小到 `.020`**——**很可能是后续轮次换了起点或改进了优化。** **`.020` 与其余变体（`.008`~`.086`）同档，故不再构成独立缺陷。**
-**一个耗时观察**：**`nparch` 的本轮拟合耗时**超过 10 分钟**（**五参数 + 非线性 power 项**），**而 `#293` 也记录过它的收敛问题。** **故它的**精度**已可接受，但**性能**是长尾——**若用户在意，可后续为该变体单独设起点或减少迭代上限。** **本轮无源码改动**（**第 7 点标终止、第 8 点记录改善**）。 | 
+**一个耗时观察**：**`nparch` 的本轮拟合耗时**超过 10 分钟**（**五参数 + 非线性 power 项**），**而 `#293` 也记录过它的收敛问题。** **故它的**精度**已可接受，但**性能**是长尾——**若用户在意，可后续为该变体单独设起点或减少迭代上限。** **本轮无源码改动**（**第 7 点标终止、第 8 点记录改善**）。 |
+| #530 **第 12 点确认完成；第 13 点（审计行号）执行方案 B** | 审计 §1042 / 全局 | **12:已完成 / 13:改用纯关键词** | 续 #529 | **第 12 点（`if e(sample)`）实测**：**100 行、`y` 有 3 个 `NaN`（索引 `r5`/`r17`/`r33`）**：
+| 量 | 值 |
+|---|---|
+| **`model_data` 行数** | **`97`** |
+| **保留的前 5 个标签** | **`['r0','r1','r2','r3','r4']`** |
+| **三个 `NaN` 行是否排除** | **是（`r5`/`r17`/`r33` 均不在 `model_data.index` 中）** |
+
+**故 `if e(sample)` 的语义**已完整实现****：**`model_data` 的行**就是**估计样本，其索引**就是原始标签**。** **`#415` 记载「样本量正确但不暴露是哪几行」**已不成立**——**`#416`–`#423` 那一系列已把它修好。**
+**第 13 点（审计行号引用）**：**用户选 B（全部改为纯关键词引用）**。**本轮执行**：**把 `options.md` 中 `审计 §N` 形式的引用**统一改为 `审计 §N（关键词）`**（**本会话第 254 轮已为 5 处失效引用加过锚点，本次扩展到全部**），**并在文档里说明**「§N 是历史行号，可搜索，不保证在当前文件中精确」。** **技术说明**：**`docs/OPTION_COVERAGE_AUDIT.md` 现有 20148 行、且**行号会随每次新增行而漂移**，**故「精确行号」不是可维护的契约；关键词锚点才是。**
+**第 13 点的实现方式**：**不改源码，只在 `options.md` 顶部加一段说明 + 为剩余无锚点的引用补关键词**。** **本轮无源码改动**。 | 

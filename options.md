@@ -57,18 +57,17 @@
 - **未验证**：以上缓解尚未实施，不得写成已完成。
 
 ### 逐族核实后的补充裁决（2026-11-18，5 个子智能体读源码核实 `_stata_command`/docstring 后）
-- **estat_* 函数（2026-11-18 澄清纠正）**：用户原意是 **`estat_` 前缀保留、后面的后缀按缩写展开**，
-  不是整个函数名不展开（领队此前误解为整体保留，已纠正）。
-  - 后缀展开：`estat_parallel_trends→estat_parallel_trends`、`estat_effect_size→estat_effect_size`、
-    `estat_first_stage→estat_first_stage`、`estat_heteroskedasticity_test→estat_heteroskedasticity_test`、
-    `estat_information_matrix_test→estat_information_matrix_test`、`estat_overidentification→estat_overidentification`、
-    `estat_omitted_variables_test→estat_omitted_variables_test`、`estat_correlogram→estat_correlogram`、
-    `estat_weak_instrument_robust→estat_weak_instrument_robust`。
-  - 后缀保留：人名 `bgodfrey`/`moran`/`mundlak`/`szroeter`/`dwatson`（用户选「保留人名」）；
-    熟词 `auc`/`gof`/`ic`/`vce`/`vif`（用户勾选全保留）；已是完整词的 `classification`/
-    `endogenous`/`summarize`。
-  - 早先的 `estat_*→estimate_*` 提议（fam-func 表）全部作废。
-  - 实施注意：`estat_*` 是顶层函数 + 结果对象方法双向对齐（R5.7），改名须两侧同步。
+- **estat_* 函数（2026-11-29 最终决定，推翻 2026-11-18 的「展开后缀」）**：
+  用户明确「`estat_` 前缀保留不展开，后面的部分不用按缩写展开规则展开了」。
+  即**前缀和后缀都保留 Stata 原名**，正式名是短名 `estat_esize`/`estat_ptrends`/
+  `estat_firststage`/`estat_hettest`/`estat_imtest`/`estat_overid`/`estat_ovtest`/
+  `estat_corrgram`/`estat_weakrobust`/`estat_bdecomp`/`estat_bootstrap`。
+  - 0.3.41 已把这些后缀展开成 `estat_effect_size` 等；现**回退**：展开名降为弃用别名，
+    短名恢复为正式名。机器合同中以 `ESTAT_REVERSE`（展开名→短名）编码，
+    `check_naming.py --strict` 显示 11 项 pending 直到源码回退完成。
+  - 历史：2026-11-18 曾误读为「只展开后缀」并实施；2026-11-29 用户明确取消后缀展开，
+    以本条为准；更早的 `estat_*→estimate_*` 提议同样作废。
+  - 实施注意：`estat_*` 是顶层函数 + 结果对象方法双向对齐（R5.7），回退须两侧同步。
 - **IV 族**：`IV2SLS`/`IVLIML`/`IVGMM` **保留原名**（用户明确，IV 与 2SLS/LIML/GMM 均为熟词缩写）。
 - **面板 xtreg 后缀**：用**短熟词后缀**——`PanelRegressFE→PanelRegressFE`、`PanelRegressRE→PanelRegressRE`、
   `PanelRegressMLE→PanelRegressMLE`、`PanelRegressBE→PanelRegressBE`、
@@ -6990,4 +6989,29 @@ local ameaneq "(ARCHM: `yprefix' = l(`archm').`tarchme', nocons)"
 **② 独立小修**：**#7 `tarch` 符号**、**#10 暴露 `h_variance`**、**#11 BCa**。
 **③ 中等**：**#8 `nparch` 多起点**、**#9 teffects SE 逼近**。
 **④ 大工程（共用自建似然引擎）**：**#1 负 `beta` + #2 全部 16 变体** → **#5 ARIMA 自建似然（含 #6 的 `q>0`、#4 默认 trend）** → **#3 `archmlags` 逆向（3 轮时限）**。
-**本轮无源码改动**（**决策表已完整记录，下一轮起按上述顺序实施**）。 | 
+**本轮无源码改动**（**决策表已完整记录，下一轮起按上述顺序实施**）。 |
+| #492 **用户决策（第 3 批，16 个决策点）——全部决策完成** | 全局 | **已决策** | 续 #491 | **用户选择**：
+| # | 决策点 | 选择 |
+|---|---|---|
+| **15** | `rcm` 的 `indepvars` 单一路径 | **A** 按「单一路径」重实现 |
+| **16** | `didregress` 聚类 SE / HC1 | **A** 修小样本修正 |
+| **17** | `estat granger` 经 `hc2` | **A** 先修 `hc2` |
+| **18** | （空）teffects SE 体系 | **并入已决的第 9 点（A）** |
+| **19** | `rdrobust` 的 `nn` 二维尝试 | **B** 尝试二维形式 |
+| **20** | `svy` bootstrap | **A** 实现 |
+| **21** | `xtpoisson` cluster/robust | **A** 继续 |
+| **22** | `hadri` LM | **A** 继续 |
+| **23** | `rcm` lasso | **B** 保持 |
+| **24** | `rcm` criterion | **标为已终止** |
+| **25** | `bdecomp` 权重 | **A** 继续解权重 |
+| **26** | `margins` dydx 交互项 | **A** 重试 |
+| **27** | `nl` 缺失值 | **A** 重排「剔除→权重→展开」 |
+| **28** | （空）GARCH 的 `arima/ar/ma` | **并入已决的第 1/2 点（B/C）** |
+| **29** | `maxldep` | **B** 继续（**撤销 #486 的终止判定**） |
+| **30** | `lags(aic #)` | **标为已终止** |
+| **31** | 两个 `lrmodel` | **标为已终止** |
+| **32** | 零散小项（约 30 条） | **逐条标为已终止，只保留真正未决的** |
+
+**关于两个空白项**：**第 18 与 28 点在上轮被标注为「已被先前决策覆盖」**（**18 → 第 9 点 A；28 → 第 1/2 点 B/C**），**用户未另作选择，故按该理解记录。若需独立决定请指出。**
+**连同前两批，共 32 个决策点全部确定**：**1:B 2:C 3:B(3 轮时限) 4:B 5:B 6:B 7:A 8:A 9:A 10:B 11:A 12:终止 13:B 14:B 15:A 16:A 17:A 19:B 20:A 21:A 22:A 23:B 24:终止 25:A 26:A 27:A 29:B 30:终止 31:终止 32:逐条清理。**
+**本轮无源码改动**（**先记录，下一轮起按序实施**）。 | 

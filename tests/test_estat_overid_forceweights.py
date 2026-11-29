@@ -93,7 +93,7 @@ def test_an_unweighted_fit_is_unaffected() -> None:
 def test_the_keyword_reaches_the_result_object_method() -> None:
     """Both entry points -- the free function and the result method -- must accept it."""
 
-    assert _weighted().estat_overidentification(forceweights=True) is not None
+    assert _weighted().estat_overid(forceweights=True) is not None
 
 
 def test_the_guard_does_not_change_the_unweighted_numbers() -> None:

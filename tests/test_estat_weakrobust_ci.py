@@ -52,7 +52,7 @@ def _fit():
 
 
 def _robust(**kwargs):
-    return ws.estat_weak_instrument_robust(_fit(), **kwargs)
+    return ws.estat_weakrobust(_fit(), **kwargs)
 
 
 def test_ci_is_accepted() -> None:
@@ -174,7 +174,7 @@ def test_two_endogenous_regressors_have_no_interval() -> None:
     w2 = 0.2 * x + 0.3 * u + 0.7 * z2
     y = 1.0 + 0.4 * w1 + 0.3 * w2 + 0.2 * x + u
     frame = pd.DataFrame({"y": y, "w1": w1, "w2": w2, "x": x, "z1": z1, "z2": z2})
-    result = ws.estat_weak_instrument_robust(
+    result = ws.estat_weakrobust(
         ws.IV2SLS.from_formula("y ~ 1 + x + [w1 + w2 ~ z1 + z2]", frame).fit(), ci=True
     )
     assert result.interval is None

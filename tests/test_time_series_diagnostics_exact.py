@@ -92,7 +92,7 @@ def test_breusch_godfrey_matches_stata(fitted) -> None:
 def test_white_test_matches_stata(fitted) -> None:
     """C08-03 (patched here as White's IM test): chi2(5) = 4.62."""
 
-    rendered = str(ws.estat_information_matrix_test(fitted, white=True))
+    rendered = str(ws.estat_imtest(fitted, white=True))
     assert "4.62" in rendered
 
 

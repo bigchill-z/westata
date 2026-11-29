@@ -177,44 +177,33 @@ def check_rn4(report: Report) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# R-N5: estat_ prefix KEPT, suffix expands; every estat_* handled
+# R-N5: estat_ prefix KEPT and suffix UNEXPANDED (Stata short form); every estat_* handled
 # --------------------------------------------------------------------------- #
 def check_rn5(report: Report, defs: dict[str, list[str]]) -> None:
     src_estat = {n for n in defs if n.startswith("estat_")}
-    renamed = {r.old: r.new for r in nm.FUNCTION_RENAMES if r.old.startswith("estat_")}
+    # The 0.3.41 suffix expansions must be reversed: expanded -> short Stata form.
+    renamed = nm.ESTAT_REVERSE
     for old, new in renamed.items():
         if not new.startswith("estat_"):
-            report.add(Finding("R-N5", old, f"new name '{new}' drops the estat_ prefix"))
-        suffix = old[len("estat_"):]
-        expected_suffix = nm.ESTAT_SUFFIX_EXPANSIONS.get(suffix)
-        if expected_suffix is None:
-            report.add(Finding(
-                "R-N5", old,
-                f"suffix '{suffix}' is not in ESTAT_SUFFIX_EXPANSIONS (nor a registered keep)",
-            ))
-        else:
-            expected = "estat_" + expected_suffix
-            if new != expected:
-                report.add(Finding("R-N5", old, f"new name '{new}' != expected '{expected}'"))
-    # A migrated estat_* function has its NEW name in the source and no old name; a pending
-    # one has the old name. Neither is a finding -- only a name that is in neither state is.
-    new_estat = set(renamed.values())
-    unhandled = sorted(
-        name for name in src_estat - set(renamed) - nm.ESTAT_KEEP
-        if name not in new_estat
-    )
+            report.add(Finding("R-N5", old, f"canonical name '{new}' drops the estat_ prefix"))
+        if new != "estat_" + old[len("estat_"):].split("_")[0] and new not in nm.ESTAT_CANONICAL:
+            report.add(Finding("R-N5", old, f"canonical name '{new}' is not a registered Stata short form"))
+    # Every estat_* currently in the source must be either a reverse-rename source,
+    # a canonical target, or an already-canonical keep. Anything else is unregistered.
+    unhandled = sorted(src_estat - set(renamed) - nm.ESTAT_CANONICAL)
     for name in unhandled:
-        report.add(Finding("R-N5", name, "estat_* function has no rename and is not a registered keep"))
+        report.add(Finding(
+            "R-N5", name,
+            "estat_* function is neither an expanded alias to reverse nor a registered canonical name",
+        ))
+    # A reverse rename must actually have its source (expanded) name in the tree, since
+    # 0.3.41 installed all expansions. If neither exists the contract is stale.
     for old, new in renamed.items():
         if old not in defs and new not in defs:
             report.add(Finding(
                 "R-N5", old,
-                f"neither old nor new estat name ('{new}') found in source tree",
+                f"neither expanded alias nor canonical estat name ('{new}') found in source tree",
             ))
-    for name in nm.ESTAT_KEEP:
-        suffix = name[len("estat_"):] if name.startswith("estat_") else ""
-        if suffix and suffix not in nm.ESTAT_SUFFIX_KEEP:
-            report.add(Finding("R-N5", name, f"kept estat suffix '{suffix}' is not registered as keep"))
 
 
 # --------------------------------------------------------------------------- #

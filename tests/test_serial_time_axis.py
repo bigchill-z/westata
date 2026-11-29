@@ -138,7 +138,7 @@ def test_wntestq_with_a_gap_matches_stata(gapped_fit) -> None:
 
 
 def test_corrgram_with_a_gap_matches_stata(gapped_fit) -> None:
-    grid = ws.estat_correlogram(gapped_fit, lags=4, time="time")
+    grid = ws.estat_corrgram(gapped_fit, lags=4, time="time")
     for row, (ac, pac, q) in zip(grid.rows, GAPPED_CORRGRAM):
         assert row.ac == pytest.approx(ac, abs=5e-5), f"AC at lag {row.lag}"
         assert row.pac == pytest.approx(pac, abs=5e-5), f"PAC at lag {row.lag}"
@@ -151,10 +151,10 @@ def test_corrgram_note_wording_is_singular_then_plural(full_fit) -> None:
     two = frame[~frame.time.isin([5, 12])].reset_index(drop=True)
     fit_one = ws.Regress.from_formula("consumption ~ temp + price + income", one).fit()
     fit_two = ws.Regress.from_formula("consumption ~ temp + price + income", two).fit()
-    assert str(ws.estat_correlogram(fit_one, lags=2, time="time")).startswith(
+    assert str(ws.estat_corrgram(fit_one, lags=2, time="time")).startswith(
         "(note: time series has 1 gap)"
     )
-    assert str(ws.estat_correlogram(fit_two, lags=2, time="time")).startswith(
+    assert str(ws.estat_corrgram(fit_two, lags=2, time="time")).startswith(
         "(note: time series has 2 gaps)"
     )
 
@@ -218,7 +218,7 @@ def test_the_default_lag_count_follows_n_over_two_minus_two_capped(
     frame = pd.DataFrame({"y": rng.normal(size=nobs)})
     fit = ws.Regress.from_formula("y ~ 1", frame).fit()
     assert ws.wntestq(fit).df == expected
-    assert ws.estat_correlogram(fit).rows[-1].lag == expected
+    assert ws.estat_corrgram(fit).rows[-1].lag == expected
 
 
 def test_the_default_does_not_depend_on_the_parameter_count() -> None:
@@ -266,7 +266,7 @@ def test_a_panel_fit_is_refused() -> None:
     ]
     frame = pd.DataFrame(rows)
     fit = ws.PanelRegressFE.from_formula("y ~ x", frame, entity="id", time="t").fit()
-    for command in (ws.estat_bgodfrey, ws.estat_dwatson, ws.estat_correlogram, ws.wntestq):
+    for command in (ws.estat_bgodfrey, ws.estat_dwatson, ws.estat_corrgram, ws.wntestq):
         with pytest.raises(Exception, match="multiple panels"):
             command(fit)
 
@@ -289,7 +289,7 @@ def test_every_serial_command_is_reachable_from_the_result(full_fit) -> None:
 
     assert full_fit.estat_bgodfrey(lags=1).rows[0].chi2 == pytest.approx(4.237, abs=5e-4)
     assert full_fit.estat_dwatson().d == pytest.approx(1.021169, abs=1e-6)
-    assert full_fit.estat_correlogram(lags=2).rows[-1].lag == 2
+    assert full_fit.estat_corrgram(lags=2).rows[-1].lag == 2
     assert full_fit.wntestq(lags=3).df == 3
 
 

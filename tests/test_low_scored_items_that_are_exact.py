@@ -87,7 +87,7 @@ def test_c10_02_estat_firststage_matches_stata(grilic) -> None:
     """The summary table, not the coefficient table -- the report's item refers to this one."""
 
     fitted = ws.IV2SLS.from_formula("lnw ~ expr + [s ~ rns + mrt]", grilic).fit()
-    rendered = str(fitted.estat_first_stage())
+    rendered = str(fitted.estat_firststage())
 
     assert "0.1049" in rendered  # R-squared
     assert "0.1013" in rendered  # Adjusted R-squared
@@ -101,7 +101,7 @@ def test_c10_01_the_coefficient_table_is_a_separate_entry_point(grilic) -> None:
     fitted = ws.IV2SLS.from_formula("lnw ~ expr + [s ~ rns + mrt]", grilic).fit()
 
     coefficients = str(fitted.first_stage())
-    summary = str(fitted.estat_first_stage())
+    summary = str(fitted.estat_firststage())
 
     assert "Coefficient" in coefficients
     assert "Partial" in summary

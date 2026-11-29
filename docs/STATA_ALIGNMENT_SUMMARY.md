@@ -874,7 +874,7 @@ teffects psmatch (outcome_variable) (treatment_variable varlist)
 
 ### v2 报告（第 5 轮）：`ivregress ..., first` 第一阶段回归表已实现
 
-报告 C10-01 说缺第一阶段回归表——**准确**。此前只有 `estat firststage`（**诊断**：R²、偏 R²、工具变量 F），没有 `, first`（**方程**：系数、标准误、t、区间）。Stata 两者都有且不可互相替代，所以新增 `result.first_stage()` 与既有的 `result.estat_first_stage()` 并列。
+报告 C10-01 说缺第一阶段回归表——**准确**。此前只有 `estat firststage`（**诊断**：R²、偏 R²、工具变量 F），没有 `, first`（**方程**：系数、标准误、t、区间）。Stata 两者都有且不可互相替代，所以新增 `result.first_stage()` 与既有的 `result.estat_firststage()` 并列。
 
 `grilic` 上 `ivregress 2sls lnw s expr (tenure = rns smsa), first` 的 **14 行全部逐字符一致**（`F(4, 753) = 11.15`、`R-squared 0.0559`，五个系数行含 `_cons`）。
 

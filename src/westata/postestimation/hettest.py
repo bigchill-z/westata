@@ -62,7 +62,7 @@ from westata.postestimation.names import is_constant_name
 #: eleven modules with four subtly different spellings, one of which could never match.
 _is_constant = is_constant_name
 
-__all__ = ["HetTestResults", "estat_heteroskedasticity_test"]
+__all__ = ["HetTestResults", "estat_hettest"]
 
 
 #: Methods accepted by ``estat hettest``.
@@ -449,7 +449,7 @@ def _stata_row_labels(result: Any, used_names: Sequence[str]) -> list[str]:
     return [mapping.get(name, name) for name in used_names]
 
 
-def estat_heteroskedasticity_test(
+def estat_hettest(
     result: Any,
     *,
     method: str = "normal",

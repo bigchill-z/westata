@@ -96,7 +96,7 @@ def ols_fit():
 
 
 def test_ovtest_default_matches_stata(ols_fit) -> None:
-    values = ols_fit.estat_omitted_variables_test().to_dict()
+    values = ols_fit.estat_ovtest().to_dict()
     assert values["F"] == pytest.approx(1.3343880671, rel=1e-6)
     assert values["df"] == 3
     assert values["df_r"] == 751
@@ -106,7 +106,7 @@ def test_ovtest_default_matches_stata(ols_fit) -> None:
 def test_ovtest_rhs_matches_stata(ols_fit) -> None:
     """Stata: F(9, 745) = 1.70, p 0.0842. The report called this P0-broken."""
 
-    values = ols_fit.estat_omitted_variables_test(rhs=True).to_dict()
+    values = ols_fit.estat_ovtest(rhs=True).to_dict()
     assert values["F"] == pytest.approx(1.7042, abs=5e-4)
     assert values["df"] == 9
     assert values["df_r"] == 745

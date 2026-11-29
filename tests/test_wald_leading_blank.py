@@ -70,8 +70,8 @@ def test_every_block_renderer_starts_with_a_newline(grilic_module_fit=None) -> N
         pytest.skip("grilic.dta is not available")
     ols = ws.Regress.from_formula("lnw ~ s + expr + tenure", frame).fit()
     blocks = {
-        "estat_omitted_variables_test": ws.estat_omitted_variables_test(ols),
-        "estat_heteroskedasticity_test": ws.estat_heteroskedasticity_test(ols, method="iid"),
+        "estat_ovtest": ws.estat_ovtest(ols),
+        "estat_hettest": ws.estat_hettest(ols, method="iid"),
         "estat_ic": ws.estat_ic(ols),
         "estat_vce": ws.estat_vce(ols),
         "estat_summarize": ws.estat_summarize(ols),

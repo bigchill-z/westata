@@ -25,15 +25,17 @@
    `auc`/`gof`/`ic`/`vce`/`vif` 亦为熟词（规则 5）。
 4. 特殊：`Regress→Regress`（Stata `regress`）；`regress→Regress`；`qreg→QuantileRegress`；
    `rreg→RobustRegress`。
-5. **`estat_` 前缀保留，后缀按缩写展开**（用户 2026-11-18 澄清纠正）：
-   `estat_parallel_trends→estat_parallel_trends`、`estat_effect_size→estat_effect_size`、
-   `estat_first_stage→estat_first_stage`、`estat_heteroskedasticity_test→estat_heteroskedasticity_test`、
-   `estat_information_matrix_test→estat_information_matrix_test`、`estat_overidentification→estat_overidentification`、
-   `estat_omitted_variables_test→estat_omitted_variables_test`、`estat_correlogram→estat_correlogram`、
-   `estat_weak_instrument_robust→estat_weak_instrument_robust`。
-   后缀是人名（`bgodfrey`/`moran`/`mundlak`/`szroeter`/`dwatson`）或熟词
-   （`auc`/`gof`/`ic`/`vce`/`vif`）者整体保留。
-   **实施注意**：`estat_*` 同时是顶层函数与结果对象方法（API_CONVENTIONS R5.7 双向对齐），改名须两侧同步。
+5. **`estat_` 前缀与后缀都保留 Stata 短名、不展开**（用户 2026-11-29 最终决定；回退 0.3.41 的后缀展开）：
+   0.3.41 展开名 → 恢复的正式短名：
+   `estat_parallel_trends→estat_ptrends`、`estat_effect_size→estat_esize`、
+   `estat_first_stage→estat_firststage`、`estat_heteroskedasticity_test→estat_hettest`、
+   `estat_information_matrix_test→estat_imtest`、`estat_overidentification→estat_overid`、
+   `estat_omitted_variables_test→estat_ovtest`、`estat_correlogram→estat_corrgram`、
+   `estat_weak_instrument_robust→estat_weakrobust`、
+   `estat_treatment_effect_decomposition→estat_bdecomp`、
+   `estat_bootstrap_interval_table→estat_bootstrap`。
+   展开名降为弃用别名，短名为正式名；未展开过的 `estat_vce`/`estat_gof`/`estat_auc` 等不变。
+   **实施注意**：`estat_*` 同时是顶层函数与结果对象方法（API_CONVENTIONS R5.7 双向对齐），回退须两侧同步。
 6. 结果类：**统一复数 `*Result→*Results`**（用户 2026-11-18 最终决定，推翻早先的统一单数）；
    `Xt*`/`Svy*` 前缀展开为 `Panel*`/`Survey*`；但不把估计类的新名联动到结果类。
    **顺序**：先前缀展开、再加 s（如 `XtSerialResult→PanelSerialResults`）。
@@ -200,28 +202,28 @@
 | `pairwise_compare` | **`pairwise_compare`** | pw→pairwise |
 | `treatment_balance_summarize` | **`treatment_balance_summarize`** | te→treatment |
 
-#### estat_* 后缀展开（`estat_` 前缀保留；用户 2026-11-18 澄清）
+#### estat_* 后缀回退（2026-11-29：展开名 → Stata 短名，短名为正式名）
 
-| 现名 | 定稿新名 | 依据 |
-|---|---|---|
-| `estat_parallel_trends` | **`estat_parallel_trends`** | ptrends→parallel_trends |
-| `estat_effect_size` | **`estat_effect_size`** | esize→effect_size |
-| `estat_first_stage` | **`estat_first_stage`** | firststage→first_stage |
-| `estat_heteroskedasticity_test` | **`estat_heteroskedasticity_test`** | hettest→heteroskedasticity_test |
-| `estat_information_matrix_test` | **`estat_information_matrix_test`** | imtest→information_matrix_test |
-| `estat_overidentification` | **`estat_overidentification`** | overid→overidentification |
-| `estat_omitted_variables_test` | **`estat_omitted_variables_test`** | ovtest→omitted_variables_test |
-| `estat_correlogram` | **`estat_correlogram`** | corrgram→correlogram |
-| `estat_weak_instrument_robust` | **`estat_weak_instrument_robust`** | weakrobust→weak_instrument_robust |
+| 现名（0.3.41 展开名，降为弃用别名） | 正式名（Stata 短名） |
+|---|---|
+| `estat_parallel_trends` | **`estat_ptrends`** |
+| `estat_effect_size` | **`estat_esize`** |
+| `estat_first_stage` | **`estat_firststage`** |
+| `estat_heteroskedasticity_test` | **`estat_hettest`** |
+| `estat_information_matrix_test` | **`estat_imtest`** |
+| `estat_overidentification` | **`estat_overid`** |
+| `estat_omitted_variables_test` | **`estat_ovtest`** |
+| `estat_correlogram` | **`estat_corrgram`** |
+| `estat_weak_instrument_robust` | **`estat_weakrobust`** |
+| `estat_treatment_effect_decomposition` | **`estat_bdecomp`** |
+| `estat_bootstrap_interval_table` | **`estat_bootstrap`** |
 
 ### 6.2 保持原名
 
-- **`estat_*` 中后缀是人名或熟词者**（前缀 `estat_` 保留、后缀不动）：`estat_auc`、
-  `estat_gof`、`estat_ic`、`estat_vce`、`estat_vif`（熟词）；`estat_bgodfrey`、
-  `estat_moran`、`estat_mundlak`、`estat_szroeter`、`estat_dwatson`（人名）；
-  `estat_classification`、`estat_endogenous`、`estat_summarize`（已是完整词）。
-  注意 `estat_dwatson`/`estat_correlogram` 在 Stata 里其实是 `dwatson`/`corrgram`（无 estat 前缀），
-  本包沿用了 `estat_` 命名；dwatson 属人名保留，corrgram 后缀按上表展开。
+- **全部 `estat_*` 短名**（前缀和后缀都不展开）：`estat_auc`、`estat_gof`、`estat_ic`、
+  `estat_vce`、`estat_vif`；`estat_bgodfrey`、`estat_moran`、`estat_mundlak`、
+  `estat_szroeter`、`estat_dwatson`；`estat_classification`、`estat_endogenous`、
+  `estat_summarize`；以及上表右列的全部短名。
 - 熟词/命令同形/描述性函数：`dfuller` `pperron` `kpss` `unitroot` `levin_lin_chu`
   `im_pesaran_shin` `prais` `prais_winsten` `synth` `synth2` `rcm` `linktest` `suest`
   `margins` `contrast` `predict` `summarize` `supported_types` `lincom_as_stata`

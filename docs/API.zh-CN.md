@@ -16,10 +16,10 @@ _westata 版本: 0.3.42 · 生成脚本 `docs/render_api_reference.py`_
 - **时间序列、多元与面板单位根** — [`ARIMA`](#arima), [`GARCH`](#garch), [`VAR`](#var), [`VECM`](#vecm), [`PanelUnitroot`](#panelunitroot), [`IpsResults`](#ipsresults), [`LlcResults`](#llcresults), [`UnitRootResults`](#unitrootresults), [`Manova`](#manova), [`ManovaResults`](#manovaresults)
 - **处理效应与调查数据** — [`DIDRegress`](#didregress), [`PanelDIDRegress`](#paneldidregress), [`TreatmentEffectResults`](#treatmenteffectresults), [`IPW`](#ipw), [`AIPW`](#aipw), [`NearestNeighbourMatching`](#nearestneighbourmatching), [`RegressionAdjustment`](#regressionadjustment), [`SurveyDesign`](#surveydesign), [`SurveyMean`](#surveymean), [`SurveyTotal`](#surveytotal), [`SurveyProportion`](#surveyproportion), [`SurveyRegress`](#surveyregress), [`SurveyLogit`](#surveylogit)
 - **重抽样** — [`Bootstrap`](#bootstrap), [`Jackknife`](#jackknife), [`Permute`](#permute)
-- **后估计函数** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_first_stage`](#estat_first_stage), [`estat_gof`](#estat_gof), [`estat_heteroskedasticity_test`](#estat_heteroskedasticity_test), [`estat_ic`](#estat_ic), [`estat_information_matrix_test`](#estat_information_matrix_test), [`estat_overidentification`](#estat_overidentification), [`estat_omitted_variables_test`](#estat_omitted_variables_test), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_effect_size`](#estat_effect_size), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weak_instrument_robust`](#estat_weak_instrument_robust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_correlogram`](#estat_correlogram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
+- **后估计函数** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_firststage`](#estat_firststage), [`estat_gof`](#estat_gof), [`estat_hettest`](#estat_hettest), [`estat_ic`](#estat_ic), [`estat_imtest`](#estat_imtest), [`estat_overid`](#estat_overid), [`estat_ovtest`](#estat_ovtest), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_esize`](#estat_esize), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weakrobust`](#estat_weakrobust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_corrgram`](#estat_corrgram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
 - **已拟合结果对象** — [`StataResults`](#stataresults), [`params`](#params), [`bse`](#bse), [`pvalues`](#pvalues), [`tvalues`](#tvalues), [`zvalues`](#zvalues), [`fvalue`](#fvalue), [`llf`](#llf), [`aic`](#aic), [`bic`](#bic), [`nobs`](#nobs), [`df_model`](#df_model), [`df_resid`](#df_resid), [`dist`](#dist), [`model_name`](#model_name), [`cov_type`](#cov_type), [`cov`](#cov), [`e`](#e), [`fittedvalues`](#fittedvalues), [`resid`](#resid), [`rsquared`](#rsquared), [`rsquared_adj`](#rsquared_adj), [`model_data`](#model_data), [`converged`](#converged), [`iterations`](#iterations), [`grad_norm`](#grad_norm), [`param_names`](#param_names), [`test`](#test), [`lincom`](#lincom), [`predict`](#predict), [`summary`](#summary), [`wald_test`](#wald_test), [`cov_params`](#cov_params), [`conf_int`](#conf_int), [`fitted_series`](#fitted_series), [`level`](#level), [`model`](#model), [`odds_ratios`](#odds_ratios), [`resid_series`](#resid_series), [`response_name`](#response_name), [`stata_cov_params`](#stata_cov_params), [`stata_factor_terms`](#stata_factor_terms), [`stata_param_names`](#stata_param_names), [`stata_params`](#stata_params)
 - **错误与支撑类型** — [`WestataError`](#westataerror), [`ConsistencyError`](#consistencyerror), [`ConvergenceError`](#convergenceerror), [`FormulaError`](#formulaerror), [`UnsupportedError`](#unsupportederror), [`WeightError`](#weighterror), [`ExpListError`](#explisterror), [`PackageNotFoundError`](#packagenotfounderror), [`StoredResults`](#storedresults), [`WeightSpec`](#weightspec), [`WEIGHT_TYPES`](#weight_types), [`SSC`](#ssc), [`VceMatrix`](#vcematrix), [`ParsedExpressionList`](#parsedexpressionlist), [`WaldTest`](#waldtest), [`LincomResults`](#lincomresults), [`IcResults`](#icresults), [`VifResults`](#vifresults), [`MarginsResults`](#marginsresults), [`GofResults`](#gofresults), [`ClassificationResults`](#classificationresults), [`HetTestResults`](#hettestresults), [`ImTestResults`](#imtestresults), [`OvTestResults`](#ovtestresults), [`EndogenousResults`](#endogenousresults), [`FirstStageResults`](#firststageresults), [`OverIdResults`](#overidresults), [`LRTestResults`](#lrtestresults), [`HausmanResults`](#hausmanresults)
-- **其他名称** — [`Areg`](#areg), [`AucResults`](#aucresults), [`BgTestResults`](#bgtestresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`adjust_pvalues`](#adjust_pvalues), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_parallel_trends`](#estat_parallel_trends), [`etable_as_stata`](#etable_as_stata), [`format_ereturn_list`](#format_ereturn_list), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
+- **其他名称** — [`Areg`](#areg), [`AucResults`](#aucresults), [`BgTestResults`](#bgtestresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`adjust_pvalues`](#adjust_pvalues), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`format_ereturn_list`](#format_ereturn_list), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
 
 ## 稳健标准误：Stata 的 `robust` 与 `HC0`/`HC1` 的对应关系
 
@@ -3927,22 +3927,22 @@ ws.estat_endogenous(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 
 **注意:** 非 IV 结果、GMM 拟合，以及理由不同的 LIML 拟合，都会抛出 `NotImplementedError`；在非 HAC VCE 上给 `lags` 则抛出 `ValueError`（`lags() only valid with models with HAC VCEs`）。
 
-### `estat_first_stage`
+### `estat_firststage`
 
 **Stata 指令:** `estat firststage`
 
-工具变量的一阶段诊断（Stata `estat firststage`）。对每个内生回归元，报告其对外生变量回归的 R² 与调整 R²、被排除工具变量的偏 R²，以及这些工具变量的联合 F。内生回归元多于一个时，报告会切换为 Shea 偏 R²，除非给出 `all=True`；`forcenonrobust=True` 使得在稳健 VCE 下仍报告最小特征值统计量及其临界值。可调用为 `ws.estat_first_stage(result)` 或 `result.estat_first_stage()`。
+工具变量的一阶段诊断（Stata `estat firststage`）。对每个内生回归元，报告其对外生变量回归的 R² 与调整 R²、被排除工具变量的偏 R²，以及这些工具变量的联合 F。内生回归元多于一个时，报告会切换为 Shea 偏 R²，除非给出 `all=True`；`forcenonrobust=True` 使得在稳健 VCE 下仍报告最小特征值统计量及其临界值。可调用为 `ws.estat_firststage(result)` 或 `result.estat_firststage()`。
 
 **签名**
 
 ```python
-ws.estat_first_stage(result: 'Any', *, all: 'bool' = False, forcenonrobust: 'bool' = False) -> 'FirstStageResults'
+ws.estat_firststage(result: 'Any', *, all: 'bool' = False, forcenonrobust: 'bool' = False) -> 'FirstStageResults'
 ```
 
 **示例**
 
 ```python
-ws.estat_first_stage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
+ws.estat_firststage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 ```
 
 **输出**
@@ -4005,22 +4005,22 @@ Prob > chi2(197)                   =    0.6740
 
 **注意:** `y` 与 `mu` 默认取结果中保留的响应值与拟合均值；当结果未保留可用的残差时请显式传入。
 
-### `estat_heteroskedasticity_test`
+### `estat_hettest`
 
 **Stata 指令:** `estat hettest`
 
-Breusch-Pagan / Cook-Weisberg 异方差检验（Stata `estat hettest`）。省略 `variables` 时，辅助回归是标准化残差平方对**拟合值**的回归——这正是 `hettest.ado:110-115` 在没有变量列表时的行为，它与 `rhs=True`（对 `e(b)` 全部回归元回归）**不是**同一个检验（`regress mpg weight foreign` 上分别为 chi2(1)=7.89 与 chi2(2)=24.17）。`variables` 优先按原始数据变量名解析（`'rep78'` 就是原始 1-5 那一列，自由度 1），否则按设计矩阵列名解析（`'foreign[T.Foreign]'`）。**默认**统计量是该辅助回归的 `e(mss)/2`，而不是 `N*R2`；`method='iid'` 给出 `N*R2`，`method='fstat'` 给出辅助回归的 F。估计权重会被辅助回归复用，因此 `fweight`/`iweight` 的 `e(N)` 是 `sum(w)`。稳健或聚类 VCE、pweight 数据以及 `noconstant` 拟合都会被拒绝，与 `hettest.ado` 一致。全部统计量已对照 StataNow 19.5 的实际输出验证。可调用为 `ws.estat_heteroskedasticity_test(result)` 或 `result.estat_heteroskedasticity_test()`。
+Breusch-Pagan / Cook-Weisberg 异方差检验（Stata `estat hettest`）。省略 `variables` 时，辅助回归是标准化残差平方对**拟合值**的回归——这正是 `hettest.ado:110-115` 在没有变量列表时的行为，它与 `rhs=True`（对 `e(b)` 全部回归元回归）**不是**同一个检验（`regress mpg weight foreign` 上分别为 chi2(1)=7.89 与 chi2(2)=24.17）。`variables` 优先按原始数据变量名解析（`'rep78'` 就是原始 1-5 那一列，自由度 1），否则按设计矩阵列名解析（`'foreign[T.Foreign]'`）。**默认**统计量是该辅助回归的 `e(mss)/2`，而不是 `N*R2`；`method='iid'` 给出 `N*R2`，`method='fstat'` 给出辅助回归的 F。估计权重会被辅助回归复用，因此 `fweight`/`iweight` 的 `e(N)` 是 `sum(w)`。稳健或聚类 VCE、pweight 数据以及 `noconstant` 拟合都会被拒绝，与 `hettest.ado` 一致。全部统计量已对照 StataNow 19.5 的实际输出验证。可调用为 `ws.estat_hettest(result)` 或 `result.estat_hettest()`。
 
 **签名**
 
 ```python
-ws.estat_heteroskedasticity_test(result: 'Any', *, method: 'str' = 'normal', variables: 'Sequence[str] | None' = None, rhs: 'bool' = False, mtest: 'str | None' = None) -> 'Any'
+ws.estat_hettest(result: 'Any', *, method: 'str' = 'normal', variables: 'Sequence[str] | None' = None, rhs: 'bool' = False, mtest: 'str | None' = None) -> 'Any'
 ```
 
 **示例**
 
 ```python
-ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -4073,22 +4073,22 @@ Note: BIC uses N = number of observations. See [R] IC note.
 
 **注意:** `regress` 不存 `e(aic)`；本函数按需计算，因此在那里同样可用。
 
-### `estat_information_matrix_test`
+### `estat_imtest`
 
 **Stata 指令:** `estat imtest, white`
 
-`regress` 之后 Cameron & Trivedi 的信息矩阵检验（Stata `estat imtest`）：把得分检验分解为异方差、偏度、峰度三个分量以及总和。`white=True` 另外计算 White 的原始检验，即单独报告的异方差分量。权重与 `cluster()` 会被拒绝，因为 `imtest.ado` 也拒绝它们——否则统计量会由未加权的残差几何算出，含义已经不同——非 `regress` 结果抛出 `NotImplementedError`。可调用为 `ws.estat_information_matrix_test(result)` 或 `result.estat_information_matrix_test()`。
+`regress` 之后 Cameron & Trivedi 的信息矩阵检验（Stata `estat imtest`）：把得分检验分解为异方差、偏度、峰度三个分量以及总和。`white=True` 另外计算 White 的原始检验，即单独报告的异方差分量。权重与 `cluster()` 会被拒绝，因为 `imtest.ado` 也拒绝它们——否则统计量会由未加权的残差几何算出，含义已经不同——非 `regress` 结果抛出 `NotImplementedError`。可调用为 `ws.estat_imtest(result)` 或 `result.estat_imtest()`。
 
 **签名**
 
 ```python
-ws.estat_information_matrix_test(result: 'Any', *, white: 'bool' = False, design: 'Any' = None) -> 'ImTestResults'
+ws.estat_imtest(result: 'Any', *, white: 'bool' = False, design: 'Any' = None) -> 'ImTestResults'
 ```
 
 **示例**
 
 ```python
-ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
+ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
 ```
 
 **输出**
@@ -4115,22 +4115,22 @@ Cameron & Trivedi's decomposition of IM-test
 --------------------------------------------------
 ```
 
-### `estat_overidentification`
+### `estat_overid`
 
 **Stata 指令:** `estat overid`
 
-工具变量拟合之后的过度识别约束检验（Stata `estat overid`）。对 2SLS 与 LIML 报告 Sargan 及其有限样本 Basmann 变体，`N*(1 - rss_aux/rss_main)`，其中辅助回归是 IV 残差对**全部**工具变量回归——包含外生变量与被排除工具变量——若改用辅助回归的残差平方和作分母，得到的统计量没有分布。对 GMM 返回 `e(J)` 中的 Hansen J，因为 Sargan 假定同方差而 J 不假定。恰好识别模型、聚类 VCE，以及在非 HAC 拟合上给 `lags` 都会被拒绝。可调用为 `ws.estat_overidentification(result)` 或 `result.estat_overidentification()`。
+工具变量拟合之后的过度识别约束检验（Stata `estat overid`）。对 2SLS 与 LIML 报告 Sargan 及其有限样本 Basmann 变体，`N*(1 - rss_aux/rss_main)`，其中辅助回归是 IV 残差对**全部**工具变量回归——包含外生变量与被排除工具变量——若改用辅助回归的残差平方和作分母，得到的统计量没有分布。对 GMM 返回 `e(J)` 中的 Hansen J，因为 Sargan 假定同方差而 J 不假定。恰好识别模型、聚类 VCE，以及在非 HAC 拟合上给 `lags` 都会被拒绝。可调用为 `ws.estat_overid(result)` 或 `result.estat_overid()`。
 
 **签名**
 
 ```python
-ws.estat_overidentification(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'OverIdResults'
+ws.estat_overid(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'OverIdResults'
 ```
 
 **示例**
 
 ```python
-ws.estat_overidentification(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
+ws.estat_overid(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
 ```
 
 **输出**
@@ -4145,22 +4145,22 @@ ws.estat_overidentification(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', ba
 
 **注意:** `lags` 是 HAC 预白化截断阶数，HAC VCE 下默认为 1，否则为 0；Stata 拒绝负值，本实现同样拒绝。
 
-### `estat_omitted_variables_test`
+### `estat_ovtest`
 
 **Stata 指令:** `estat ovtest`
 
-Ramsey 的 RESET 遗漏变量检验（Stata `estat ovtest`）。默认的辅助回归加入**重标度到 [0, 1]** 的拟合值的二、三、四次幂；重标度并非装饰——量级上百的拟合值的四次幂会让辅助设计矩阵病态，去掉它会改变统计量。检验是这三个新增项的联合 F。`rhs=True` 走 Stata 的另一条路径，改用右端变量的幂，其中示性变量只贡献自身水平。可调用为 `ws.estat_omitted_variables_test(result)` 或 `result.estat_omitted_variables_test()`。 **不带常数项**的拟合两条路径都会拒绝：`ovtest.ado:7` 第一行就是 `_isfit cons anovaok`，所以 `reg y x1 x2, noconstant` 后跑 `estat ovtest`，Stata 答 `not appropriate after regress, nocons`（r(301)）。这是先决条件而非选项检查，漏掉它很危险：未加守卫的默认路径曾对一个 Stata 根本不肯检验的拟合返回 `F(3, 195) = 64.86, p = 3.9e-29`。（`estat imtest` 反而接受 `noconstant` 拟合，所以这条规则只属于以常数项为前提的那些检验。） 当辅助设计阵中存在两列方向完全相同时——即某个回归量恰是另一个的精确多项式，例如 `exper2 = exper^2` 与 `exper` 并列——`df` 取决于列的扫掠顺序。`OvTestResult.ambiguous` 会标出这一点，打印的块里也有一行 warning。Stata 在扫掠前会在内部决定这个顺序，而该选择既取决于数值，也取决于变量的**存储精度**：同一份数据上，六个幂次是 `float` 还是 `double` 取决于它们来自 `.dta` 文件还是在内存中生成，`recast double` 就让 Stata 的答案从 `df = 8` 变成 `df = 7`，F 从 3525.13 变成 1.06。给定一份固定数据，Stata 是确定性的——连续 6 次运行输出完全相同——但它丢哪一列无法仅从设计阵推断。把内部重排关掉（`set tol r 0`）后，Stata 的输出与本包完全一致。
+Ramsey 的 RESET 遗漏变量检验（Stata `estat ovtest`）。默认的辅助回归加入**重标度到 [0, 1]** 的拟合值的二、三、四次幂；重标度并非装饰——量级上百的拟合值的四次幂会让辅助设计矩阵病态，去掉它会改变统计量。检验是这三个新增项的联合 F。`rhs=True` 走 Stata 的另一条路径，改用右端变量的幂，其中示性变量只贡献自身水平。可调用为 `ws.estat_ovtest(result)` 或 `result.estat_ovtest()`。 **不带常数项**的拟合两条路径都会拒绝：`ovtest.ado:7` 第一行就是 `_isfit cons anovaok`，所以 `reg y x1 x2, noconstant` 后跑 `estat ovtest`，Stata 答 `not appropriate after regress, nocons`（r(301)）。这是先决条件而非选项检查，漏掉它很危险：未加守卫的默认路径曾对一个 Stata 根本不肯检验的拟合返回 `F(3, 195) = 64.86, p = 3.9e-29`。（`estat imtest` 反而接受 `noconstant` 拟合，所以这条规则只属于以常数项为前提的那些检验。） 当辅助设计阵中存在两列方向完全相同时——即某个回归量恰是另一个的精确多项式，例如 `exper2 = exper^2` 与 `exper` 并列——`df` 取决于列的扫掠顺序。`OvTestResult.ambiguous` 会标出这一点，打印的块里也有一行 warning。Stata 在扫掠前会在内部决定这个顺序，而该选择既取决于数值，也取决于变量的**存储精度**：同一份数据上，六个幂次是 `float` 还是 `double` 取决于它们来自 `.dta` 文件还是在内存中生成，`recast double` 就让 Stata 的答案从 `df = 8` 变成 `df = 7`，F 从 3525.13 变成 1.06。给定一份固定数据，Stata 是确定性的——连续 6 次运行输出完全相同——但它丢哪一列无法仅从设计阵推断。把内部重排关掉（`set tol r 0`）后，Stata 的输出与本包完全一致。
 
 **签名**
 
 ```python
-ws.estat_omitted_variables_test(result: 'Any', *, rhs: 'bool' = False) -> 'OvTestResults'
+ws.estat_ovtest(result: 'Any', *, rhs: 'bool' = False) -> 'OvTestResults'
 ```
 
 **示例**
 
 ```python
-ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
+ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
 ```
 
 **输出**
@@ -4295,16 +4295,16 @@ Area under ROC curve = 0.6435
 
 **注意:** 只接受 `logit`/`probit` 结果：`ologit` 不设 `e(estat_cmd)`，没有该子命令。
 
-### `estat_effect_size`
+### `estat_esize`
 
 **Stata 指令:** `estat esize`
 
-线性模型的效应量（Stata `estat esize`）：默认给出 eta 平方，也就是 R 平方；`epsilon=True` 给出 epsilon 平方，`omega=True` 给出 omega 平方，这两个调整 R 平方的类比只在分母上不同，omega 多加上一个 `MS_error`，因此更小、在零效应下也不那么负。两个选项互斥，由 `esize.ado` 的 `opts_exclusive` 强制；只有 eta 平方有区间定义，来自非中心 F 分布。只服务 `regress`/`areg`/`anova` 拟合。请用 `result.estat_effect_size()` 或 `westata.postestimation.esize.estat_esize(result)`；与 `estat auc` 一样，它没有被重新导出到顶层 `ws` 命名空间。
+线性模型的效应量（Stata `estat esize`）：默认给出 eta 平方，也就是 R 平方；`epsilon=True` 给出 epsilon 平方，`omega=True` 给出 omega 平方，这两个调整 R 平方的类比只在分母上不同，omega 多加上一个 `MS_error`，因此更小、在零效应下也不那么负。两个选项互斥，由 `esize.ado` 的 `opts_exclusive` 强制；只有 eta 平方有区间定义，来自非中心 F 分布。只服务 `regress`/`areg`/`anova` 拟合。请用 `result.estat_esize()` 或 `westata.postestimation.esize.estat_esize(result)`；与 `estat auc` 一样，它没有被重新导出到顶层 `ws` 命名空间。
 
 **签名**
 
 ```python
-ws.estat_effect_size(result: 'Any', *, epsilon: 'bool' = False, omega: 'bool' = False, level: 'float' = 0.95) -> 'EffectSizeResults'
+ws.estat_esize(result: 'Any', *, epsilon: 'bool' = False, omega: 'bool' = False, level: 'float' = 0.95) -> 'EffectSizeResults'
 ```
 
 **示例**
@@ -4430,16 +4430,16 @@ Ha: Variance monotonic in variables
 
 **注意:** Stata 总是做多重检验但默认不做校正，因此单变量时丢弃校正后的 p 值并报告 `r(chi2)`/`r(df)`/`r(p)`，多变量时则把它放在 `r(mtest)` 矩阵里。此处单个变量返回单个结果，多个变量返回一张表；该表的 `to_dict()` 把 p 值列压平为 `{'p_<变量>': ...}`，`to_frame()` 则保留 chi2、df 与两个 p 值。
 
-### `estat_weak_instrument_robust`
+### `estat_weakrobust`
 
 **Stata 指令:** `estat weakrobust`
 
-对弱工具变量稳健的推断（Stata `estat weakrobust`）：报告 Anderson-Rubin 检验，其分布不依赖工具变量的强度。这是 Stata 在恰好识别模型下的默认；对过度识别模型，Stata 的默认是 Moreira 的条件似然比检验，而 CLR 需要模拟条件分布、本包未实现，因此过度识别拟合必须传入 `ar=True`，否则以该理由抛出 `NotImplementedError`。`betanull` 设定内生系数上的原假设：可用映射、按位置对应的序列，或 `None` 表示全为零。请用 `result.estat_weak_instrument_robust()` 或 `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`；它没有被重新导出到 `ws`。
+对弱工具变量稳健的推断（Stata `estat weakrobust`）：报告 Anderson-Rubin 检验，其分布不依赖工具变量的强度。这是 Stata 在恰好识别模型下的默认；对过度识别模型，Stata 的默认是 Moreira 的条件似然比检验，而 CLR 需要模拟条件分布、本包未实现，因此过度识别拟合必须传入 `ar=True`，否则以该理由抛出 `NotImplementedError`。`betanull` 设定内生系数上的原假设：可用映射、按位置对应的序列，或 `None` 表示全为零。请用 `result.estat_weakrobust()` 或 `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`；它没有被重新导出到 `ws`。
 
 **签名**
 
 ```python
-ws.estat_weak_instrument_robust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None) -> 'WeakRobustResults'
+ws.estat_weakrobust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None) -> 'WeakRobustResults'
 ```
 
 **示例**
@@ -4814,7 +4814,7 @@ print(ws.estat_bgodfrey(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags
 None
 ```
 
-### `estat_correlogram`
+### `estat_corrgram`
 
 **Stata 指令:** `estat corrgram`
 
@@ -4823,13 +4823,13 @@ None
 **签名**
 
 ```python
-ws.estat_correlogram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0) -> 'Correlogram'
+ws.estat_corrgram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0) -> 'Correlogram'
 ```
 
 **示例**
 
 ```python
-print(ws.estat_correlogram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
+print(ws.estat_corrgram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
 ```
 
 **输出**
@@ -4891,7 +4891,7 @@ r.f_test('x1 = 0, x2 = 0')
 
 **Stata 指令:** `ivregress 2sls ..., first`
 
-IV 拟合的第一阶段回归表（Stata `ivregress ..., first`）。每个内生回归元一段，以「First-stage regressions」开头，给出该方程的 F、R 方、调整 R 方与 Root MSE，随后是含外生变量与排除工具的系数表。这与 `estat_first_stage` 的输出不同——后者打印同一批方程的**诊断量**；Stata 两者都提供且互不替代，因此这里也都保留。
+IV 拟合的第一阶段回归表（Stata `ivregress ..., first`）。每个内生回归元一段，以「First-stage regressions」开头，给出该方程的 F、R 方、调整 R 方与 Root MSE，随后是含外生变量与排除工具的系数表。这与 `estat_firststage` 的输出不同——后者打印同一批方程的**诊断量**；Stata 两者都提供且互不替代，因此这里也都保留。
 
 **签名**
 
@@ -6542,7 +6542,7 @@ ws.HetTestResults(*, method: 'str', statistic: 'float', df: 'float', pvalue: 'fl
 **示例**
 
 ```python
-ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6574,7 +6574,7 @@ ws.ImTestResults(*, heteroskedasticity: 'float', skewness: 'float', kurtosis: 'f
 **示例**
 
 ```python
-ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6609,7 +6609,7 @@ ws.OvTestResults(*, statistic: 'float', df: 'float', df_denom: 'float', pvalue: 
 **示例**
 
 ```python
-ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6671,7 +6671,7 @@ ws.FirstStageResults(*, endog: 'Sequence[str]', r2: 'Sequence[float]', adj_r2: '
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit()
-ws.estat_first_stage(iv)
+ws.estat_firststage(iv)
 ```
 
 **输出**
@@ -6717,7 +6717,7 @@ ws.OverIdResults(*, statistic: 'float', df: 'float', pvalue: 'float', test: 'str
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + y1]', base).fit()
-ws.estat_overidentification(iv)
+ws.estat_overid(iv)
 ```
 
 **输出**
@@ -6962,7 +6962,7 @@ None
 
 **Stata 指令:** `estat corrgram`
 
-`estat_correlogram` 返回的对象：每个滞后阶一行，含自相关、偏自相关及其 Q 统计量。`to_frame()` 给出表格，`to_dict()` 给出每行一个字典。
+`estat_corrgram` 返回的对象：每个滞后阶一行，含自相关、偏自相关及其 Q 统计量。`to_frame()` 给出表格，`to_dict()` 给出每行一个字典。
 
 **签名**
 
@@ -6973,7 +6973,7 @@ ws.Correlogram(rows: 'tuple[CorrelogramRow, ...]', n_gaps: 'int' = 0) -> None
 **示例**
 
 ```python
-r = ws.estat_correlogram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
+r = ws.estat_corrgram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
 print(r.to_frame())
 ```
 
@@ -7062,7 +7062,7 @@ None
 
 **Stata 指令:** `estat esize`
 
-`estat_effect_size` 返回的对象：`kind`（'eta2'/'epsilon2'/'omega2'）、`estimate`；对 eta-squared 还有按 `level`（分数，如 0.95）给出的置信界 `ci_lower`/`ci_upper`。
+`estat_esize` 返回的对象：`kind`（'eta2'/'epsilon2'/'omega2'）、`estimate`；对 eta-squared 还有按 `level`（分数，如 0.95）给出的置信界 `ci_lower`/`ci_upper`。
 
 **签名**
 
@@ -7073,7 +7073,7 @@ ws.EffectSizeResults(kind: 'str', estimate: 'float', ci_lower: 'float | None' = 
 **示例**
 
 ```python
-r = ws.estat_effect_size(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+r = ws.estat_esize(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 print(round(r.estimate, 6))
 ```
 
@@ -7426,7 +7426,7 @@ ws.MTestResults(table: 'Any', method: 'str') -> 'None'
 
 ```python
 fit = ws.Regress.from_formula('y ~ x1 + x2', base).fit()
-r = ws.estat_heteroskedasticity_test(fit, mtest='bonferroni')
+r = ws.estat_hettest(fit, mtest='bonferroni')
 print(r.to_dict())
 ```
 
@@ -8921,7 +8921,7 @@ print('endog_score_test takes an iv_structure dict; use estat_endogenous on a fi
 None
 ```
 
-### `estat_parallel_trends`
+### `estat_ptrends`
 
 **Stata 指令:** `estat ptrends`
 
@@ -8930,7 +8930,7 @@ None
 **签名**
 
 ```python
-ws.estat_parallel_trends(result: 'Any') -> 'dict[str, float]'
+ws.estat_ptrends(result: 'Any') -> 'dict[str, float]'
 ```
 
 **示例**

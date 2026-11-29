@@ -147,7 +147,7 @@ def _noncentral_f_bounds(
     return to_eta(lower_noncentrality), to_eta(upper_noncentrality)
 
 
-def estat_effect_size(
+def estat_esize(
     result: Any,
     *,
     epsilon: bool = False,

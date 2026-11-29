@@ -55,7 +55,7 @@ from westata.postestimation.names import is_constant_name, require_iv_structure
 #: eleven modules with four subtly different spellings, one of which could never match.
 _is_constant = is_constant_name
 
-__all__ = ["FirstStageResults", "estat_first_stage"]
+__all__ = ["FirstStageResults", "estat_firststage"]
 
 
 def _as_reported(values: Any) -> Any:
@@ -595,7 +595,7 @@ def _require_iv(result: Any) -> dict[str, Any]:
     return require_iv_structure(result, 'estat firststage')
 
 
-def estat_first_stage(
+def estat_firststage(
     result: Any, *, all: bool = False, forcenonrobust: bool = False
 ) -> FirstStageResults:
     """Stata's ``estat firststage`` for an IV fit.

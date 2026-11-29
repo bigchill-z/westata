@@ -56,7 +56,7 @@ from westata.postestimation.names import is_constant_name, require_iv_structure
 #: eleven modules with four subtly different spellings, one of which could never match.
 _is_constant = is_constant_name
 
-__all__ = ["OverIdResults", "estat_overidentification"]
+__all__ = ["OverIdResults", "estat_overid"]
 
 
 
@@ -309,7 +309,7 @@ def _wooldridge_score(
     return float(khat.shape[0] - rss)
 
 
-def estat_overidentification(
+def estat_overid(
     result: Any,
     *,
     lags: int | None = None,

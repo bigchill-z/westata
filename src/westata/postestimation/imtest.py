@@ -65,7 +65,7 @@ from westata.postestimation.names import is_constant_name
 #: eleven modules with four subtly different spellings, one of which could never match.
 _is_constant = is_constant_name
 
-__all__ = ["ImTestResults", "estat_information_matrix_test"]
+__all__ = ["ImTestResults", "estat_imtest"]
 
 
 
@@ -259,7 +259,7 @@ def _uncentred_chi2(y: np.ndarray, design: np.ndarray) -> tuple[float, float]:
     return float(y.size * (1.0 - rss / uss)), df
 
 
-def estat_information_matrix_test(
+def estat_imtest(
     result: Any,
     *,
     white: bool = False,

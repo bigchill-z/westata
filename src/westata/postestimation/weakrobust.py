@@ -403,7 +403,7 @@ def _anderson_rubin_interval(
     return lower, upper
 
 
-def estat_weak_instrument_robust(
+def estat_weakrobust(
     result: Any,
     *,
     ar: bool | None = None,

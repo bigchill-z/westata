@@ -42,7 +42,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from westata.estimators.did import estat_treatment_effect_decomposition
+from westata.estimators.did import estat_bdecomp
 
 STATA = {
     "atet": 0.5623546,
@@ -67,7 +67,7 @@ def _frame(seed: int = 4401, units: int = 40, periods: int = 10) -> pd.DataFrame
 
 
 def _result(**kwargs):
-    return estat_treatment_effect_decomposition(_frame(), "y", "d", group="id", time="t", **kwargs)
+    return estat_bdecomp(_frame(), "y", "d", group="id", time="t", **kwargs)
 
 
 def _cell(result, name: str) -> dict:
@@ -180,9 +180,9 @@ def test_a_single_adoption_date_is_refused() -> None:
             rows.append((unit, period, treated, y))
     frame = pd.DataFrame(rows, columns=["id", "t", "d", "y"])
     with pytest.raises(Exception, match="do not vary|cohorts"):
-        estat_treatment_effect_decomposition(frame, "y", "d", group="id", time="t")
+        estat_bdecomp(frame, "y", "d", group="id", time="t")
 
 
 def test_a_missing_column_is_refused() -> None:
     with pytest.raises(Exception, match="not found"):
-        estat_treatment_effect_decomposition(_frame(), "nope", "d", group="id", time="t")
+        estat_bdecomp(_frame(), "nope", "d", group="id", time="t")

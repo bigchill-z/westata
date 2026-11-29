@@ -41,7 +41,7 @@ from westata.postestimation.names import is_constant_name
 #: The constant-name test lives in `names.py` (R6.1).
 _is_constant = is_constant_name
 
-__all__ = ["OvTestResults", "estat_omitted_variables_test"]
+__all__ = ["OvTestResults", "estat_ovtest"]
 
 
 #: The RESET test always uses the 2nd, 3rd and 4th powers.
@@ -321,7 +321,7 @@ def _fitted_label(result: Any) -> str:
     return f"fitted values of {response}" if response else "fitted values"
 
 
-def estat_omitted_variables_test(
+def estat_ovtest(
     result: Any,
     *,
     rhs: bool = False,

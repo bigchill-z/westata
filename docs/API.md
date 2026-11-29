@@ -16,10 +16,10 @@ The examples run against a 200-row frame called `base`, whose columns are `y x1 
 - **Time series, multivariate and panel roots** — [`ARIMA`](#arima), [`GARCH`](#garch), [`VAR`](#var), [`VECM`](#vecm), [`PanelUnitroot`](#panelunitroot), [`IpsResults`](#ipsresults), [`LlcResults`](#llcresults), [`UnitRootResults`](#unitrootresults), [`Manova`](#manova), [`ManovaResults`](#manovaresults)
 - **Treatment effects and survey data** — [`DIDRegress`](#didregress), [`PanelDIDRegress`](#paneldidregress), [`TreatmentEffectResults`](#treatmenteffectresults), [`IPW`](#ipw), [`AIPW`](#aipw), [`NearestNeighbourMatching`](#nearestneighbourmatching), [`RegressionAdjustment`](#regressionadjustment), [`SurveyDesign`](#surveydesign), [`SurveyMean`](#surveymean), [`SurveyTotal`](#surveytotal), [`SurveyProportion`](#surveyproportion), [`SurveyRegress`](#surveyregress), [`SurveyLogit`](#surveylogit)
 - **Resampling** — [`Bootstrap`](#bootstrap), [`Jackknife`](#jackknife), [`Permute`](#permute)
-- **Postestimation functions** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_first_stage`](#estat_first_stage), [`estat_gof`](#estat_gof), [`estat_heteroskedasticity_test`](#estat_heteroskedasticity_test), [`estat_ic`](#estat_ic), [`estat_information_matrix_test`](#estat_information_matrix_test), [`estat_overidentification`](#estat_overidentification), [`estat_omitted_variables_test`](#estat_omitted_variables_test), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_effect_size`](#estat_effect_size), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weak_instrument_robust`](#estat_weak_instrument_robust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_correlogram`](#estat_correlogram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
+- **Postestimation functions** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_firststage`](#estat_firststage), [`estat_gof`](#estat_gof), [`estat_hettest`](#estat_hettest), [`estat_ic`](#estat_ic), [`estat_imtest`](#estat_imtest), [`estat_overid`](#estat_overid), [`estat_ovtest`](#estat_ovtest), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_esize`](#estat_esize), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weakrobust`](#estat_weakrobust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_corrgram`](#estat_corrgram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
 - **Working with a fitted result** — [`StataResults`](#stataresults), [`params`](#params), [`bse`](#bse), [`pvalues`](#pvalues), [`tvalues`](#tvalues), [`zvalues`](#zvalues), [`fvalue`](#fvalue), [`llf`](#llf), [`aic`](#aic), [`bic`](#bic), [`nobs`](#nobs), [`df_model`](#df_model), [`df_resid`](#df_resid), [`dist`](#dist), [`model_name`](#model_name), [`cov_type`](#cov_type), [`cov`](#cov), [`e`](#e), [`fittedvalues`](#fittedvalues), [`resid`](#resid), [`rsquared`](#rsquared), [`rsquared_adj`](#rsquared_adj), [`model_data`](#model_data), [`converged`](#converged), [`iterations`](#iterations), [`grad_norm`](#grad_norm), [`param_names`](#param_names), [`test`](#test), [`lincom`](#lincom), [`predict`](#predict), [`summary`](#summary), [`wald_test`](#wald_test), [`cov_params`](#cov_params), [`conf_int`](#conf_int), [`fitted_series`](#fitted_series), [`level`](#level), [`model`](#model), [`odds_ratios`](#odds_ratios), [`resid_series`](#resid_series), [`response_name`](#response_name), [`stata_cov_params`](#stata_cov_params), [`stata_factor_terms`](#stata_factor_terms), [`stata_param_names`](#stata_param_names), [`stata_params`](#stata_params)
 - **Errors and support types** — [`WestataError`](#westataerror), [`ConsistencyError`](#consistencyerror), [`ConvergenceError`](#convergenceerror), [`FormulaError`](#formulaerror), [`UnsupportedError`](#unsupportederror), [`WeightError`](#weighterror), [`ExpListError`](#explisterror), [`PackageNotFoundError`](#packagenotfounderror), [`StoredResults`](#storedresults), [`WeightSpec`](#weightspec), [`WEIGHT_TYPES`](#weight_types), [`SSC`](#ssc), [`VceMatrix`](#vcematrix), [`ParsedExpressionList`](#parsedexpressionlist), [`WaldTest`](#waldtest), [`LincomResults`](#lincomresults), [`IcResults`](#icresults), [`VifResults`](#vifresults), [`MarginsResults`](#marginsresults), [`GofResults`](#gofresults), [`ClassificationResults`](#classificationresults), [`HetTestResults`](#hettestresults), [`ImTestResults`](#imtestresults), [`OvTestResults`](#ovtestresults), [`EndogenousResults`](#endogenousresults), [`FirstStageResults`](#firststageresults), [`OverIdResults`](#overidresults), [`LRTestResults`](#lrtestresults), [`HausmanResults`](#hausmanresults)
-- **Other names** — [`Areg`](#areg), [`AucResults`](#aucresults), [`BgTestResults`](#bgtestresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`adjust_pvalues`](#adjust_pvalues), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_parallel_trends`](#estat_parallel_trends), [`etable_as_stata`](#etable_as_stata), [`format_ereturn_list`](#format_ereturn_list), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
+- **Other names** — [`Areg`](#areg), [`AucResults`](#aucresults), [`BgTestResults`](#bgtestresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`adjust_pvalues`](#adjust_pvalues), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`format_ereturn_list`](#format_ereturn_list), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
 
 ## Robust standard errors: Stata's `robust` versus `HC0`/`HC1`
 
@@ -3928,22 +3928,22 @@ ws.estat_endogenous(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 
 **Notes:** Non-IV results, GMM fits, and -- for a different reason -- LIML fits all raise `NotImplementedError`; `lags` on a non-HAC VCE raises `ValueError` (`lags() only valid with models with HAC VCEs`).
 
-### `estat_first_stage`
+### `estat_firststage`
 
 **Stata:** `estat firststage`
 
-IV first-stage diagnostics (Stata `estat firststage`). For each endogenous regressor it reports the R-squared and adjusted R-squared of its regression on all exogenous variables, the partial R-squared of the excluded instruments, and the joint F of those instruments. With more than one endogenous regressor the report switches to Shea's partial R-squared unless `all=True`, and `forcenonrobust=True` reports the minimum-eigenvalue statistic and its critical values even under a robust VCE. Reachable as `ws.estat_first_stage(result)` or `result.estat_first_stage()`.
+IV first-stage diagnostics (Stata `estat firststage`). For each endogenous regressor it reports the R-squared and adjusted R-squared of its regression on all exogenous variables, the partial R-squared of the excluded instruments, and the joint F of those instruments. With more than one endogenous regressor the report switches to Shea's partial R-squared unless `all=True`, and `forcenonrobust=True` reports the minimum-eigenvalue statistic and its critical values even under a robust VCE. Reachable as `ws.estat_firststage(result)` or `result.estat_firststage()`.
 
 **Signature**
 
 ```python
-ws.estat_first_stage(result: 'Any', *, all: 'bool' = False, forcenonrobust: 'bool' = False) -> 'FirstStageResults'
+ws.estat_firststage(result: 'Any', *, all: 'bool' = False, forcenonrobust: 'bool' = False) -> 'FirstStageResults'
 ```
 
 **Example**
 
 ```python
-ws.estat_first_stage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
+ws.estat_firststage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 ```
 
 **Output**
@@ -4006,22 +4006,22 @@ Prob > chi2(197)                   =    0.6740
 
 **Notes:** `y` and `mu` default to the retained response and fitted means; pass them explicitly when the result did not keep a usable residual.
 
-### `estat_heteroskedasticity_test`
+### `estat_hettest`
 
 **Stata:** `estat hettest`
 
-Breusch-Pagan / Cook-Weisberg test for heteroskedasticity (Stata `estat hettest`). The auxiliary regression is of the standardised squared residual on the fitted values when `variables` is omitted -- that is what `hettest.ado:110-115` does with no varlist, and it is NOT the same test as `rhs=True`, which regresses on all of `e(b)`'s regressors (chi2(1) = 7.89 versus chi2(2) = 24.17 on `regress mpg weight foreign`). `variables` names source data variables (`'rep78'` is the raw 1-5 column, one degree of freedom) or, failing that, design columns (`'foreign[T.Foreign]'`). The DEFAULT statistic is `e(mss)/2` of that regression, not `N*R2`; `method='iid'` gives `N*R2` and `method='fstat'` the auxiliary F. Estimation weights are reused by the auxiliary regression, so `fweight`/`iweight` `e(N)` is `sum(w)`. A robust or clustered VCE, pweighted data and a `noconstant` fit are refused, as `hettest.ado` refuses them. All statistics verified against captured StataNow 19.5 output. Reachable as `ws.estat_heteroskedasticity_test(result)` or `result.estat_heteroskedasticity_test()`.
+Breusch-Pagan / Cook-Weisberg test for heteroskedasticity (Stata `estat hettest`). The auxiliary regression is of the standardised squared residual on the fitted values when `variables` is omitted -- that is what `hettest.ado:110-115` does with no varlist, and it is NOT the same test as `rhs=True`, which regresses on all of `e(b)`'s regressors (chi2(1) = 7.89 versus chi2(2) = 24.17 on `regress mpg weight foreign`). `variables` names source data variables (`'rep78'` is the raw 1-5 column, one degree of freedom) or, failing that, design columns (`'foreign[T.Foreign]'`). The DEFAULT statistic is `e(mss)/2` of that regression, not `N*R2`; `method='iid'` gives `N*R2` and `method='fstat'` the auxiliary F. Estimation weights are reused by the auxiliary regression, so `fweight`/`iweight` `e(N)` is `sum(w)`. A robust or clustered VCE, pweighted data and a `noconstant` fit are refused, as `hettest.ado` refuses them. All statistics verified against captured StataNow 19.5 output. Reachable as `ws.estat_hettest(result)` or `result.estat_hettest()`.
 
 **Signature**
 
 ```python
-ws.estat_heteroskedasticity_test(result: 'Any', *, method: 'str' = 'normal', variables: 'Sequence[str] | None' = None, rhs: 'bool' = False, mtest: 'str | None' = None) -> 'Any'
+ws.estat_hettest(result: 'Any', *, method: 'str' = 'normal', variables: 'Sequence[str] | None' = None, rhs: 'bool' = False, mtest: 'str | None' = None) -> 'Any'
 ```
 
 **Example**
 
 ```python
-ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **Output**
@@ -4074,22 +4074,22 @@ Note: BIC uses N = number of observations. See [R] IC note.
 
 **Notes:** `regress` stores no `e(aic)`; this function computes the criterion on demand, so it works there anyway.
 
-### `estat_information_matrix_test`
+### `estat_imtest`
 
 **Stata:** `estat imtest, white`
 
-Cameron & Trivedi's information-matrix test after `regress` (Stata `estat imtest`): a decomposition of the score test into heteroskedasticity, skewness and kurtosis components plus the total. `white=True` also computes White's original test, which is the heteroskedasticity component reported on its own. Weights and `cluster()` are refused because `imtest.ado` refuses them -- the statistic would then be computed from the unweighted residual geometry and mean something else -- and a non-`regress` result raises `NotImplementedError`. Reachable as `ws.estat_information_matrix_test(result)` or `result.estat_information_matrix_test()`.
+Cameron & Trivedi's information-matrix test after `regress` (Stata `estat imtest`): a decomposition of the score test into heteroskedasticity, skewness and kurtosis components plus the total. `white=True` also computes White's original test, which is the heteroskedasticity component reported on its own. Weights and `cluster()` are refused because `imtest.ado` refuses them -- the statistic would then be computed from the unweighted residual geometry and mean something else -- and a non-`regress` result raises `NotImplementedError`. Reachable as `ws.estat_imtest(result)` or `result.estat_imtest()`.
 
 **Signature**
 
 ```python
-ws.estat_information_matrix_test(result: 'Any', *, white: 'bool' = False, design: 'Any' = None) -> 'ImTestResults'
+ws.estat_imtest(result: 'Any', *, white: 'bool' = False, design: 'Any' = None) -> 'ImTestResults'
 ```
 
 **Example**
 
 ```python
-ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
+ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
 ```
 
 **Output**
@@ -4116,22 +4116,22 @@ Cameron & Trivedi's decomposition of IM-test
 --------------------------------------------------
 ```
 
-### `estat_overidentification`
+### `estat_overid`
 
 **Stata:** `estat overid`
 
-Test of the overidentifying restrictions after an IV fit (Stata `estat overid`). For 2SLS and LIML it reports Sargan and its finite-sample Basmann variant, `N*(1 - rss_aux/rss_main)`, where the auxiliary regression is of the IV residuals on ALL instruments -- included exogenous variables plus excluded instruments -- and dividing by the auxiliary RSS instead would give a statistic with no distribution. For GMM it returns Hansen's J from `e(J)`, because Sargan assumes homoskedasticity and J does not. Exactly identified models, a clustered VCE, and a `lags` value on a non-HAC fit are all refused. Reachable as `ws.estat_overidentification(result)` or `result.estat_overidentification()`.
+Test of the overidentifying restrictions after an IV fit (Stata `estat overid`). For 2SLS and LIML it reports Sargan and its finite-sample Basmann variant, `N*(1 - rss_aux/rss_main)`, where the auxiliary regression is of the IV residuals on ALL instruments -- included exogenous variables plus excluded instruments -- and dividing by the auxiliary RSS instead would give a statistic with no distribution. For GMM it returns Hansen's J from `e(J)`, because Sargan assumes homoskedasticity and J does not. Exactly identified models, a clustered VCE, and a `lags` value on a non-HAC fit are all refused. Reachable as `ws.estat_overid(result)` or `result.estat_overid()`.
 
 **Signature**
 
 ```python
-ws.estat_overidentification(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'OverIdResults'
+ws.estat_overid(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'OverIdResults'
 ```
 
 **Example**
 
 ```python
-ws.estat_overidentification(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
+ws.estat_overid(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
 ```
 
 **Output**
@@ -4146,22 +4146,22 @@ ws.estat_overidentification(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', ba
 
 **Notes:** `lags` is the HAC prewhitening truncation and defaults to 1 under a HAC VCE, 0 otherwise; Stata rejects a negative value and so does this.
 
-### `estat_omitted_variables_test`
+### `estat_ovtest`
 
 **Stata:** `estat ovtest`
 
-Ramsey's RESET test for omitted variables (Stata `estat ovtest`). By default the auxiliary regression adds the second, third and fourth powers of the fitted values RESCALED to [0, 1]; the rescaling is not cosmetic -- the fourth power of a fitted value in the hundreds makes the auxiliary design ill-conditioned, and dropping it changes the statistic. The test is the joint F on those three added terms. `rhs=True` takes Stata's alternative path and uses powers of the right-hand-side variables, where an indicator regressor contributes only its own level. Reachable as `ws.estat_omitted_variables_test(result)` or `result.estat_omitted_variables_test()`. A model fitted WITHOUT a constant is refused on both paths: `ovtest.ado:7` is `_isfit cons anovaok`, so Stata answers `not appropriate after regress, nocons` (r(301)) for `reg y x1 x2, noconstant` followed by `estat ovtest`. That is a precondition rather than an option check, and skipping it is dangerous: the unguarded default path returned `F(3, 195) = 64.86, p = 3.9e-29` for a fit Stata refuses to test. (`estat imtest` does accept a noconstant fit, so the rule is specific to the tests that presuppose a constant.) When the auxiliary design contains two columns that are the same direction -- which is what happens when a regressor is an exact polynomial of another, e.g. `exper2 = exper^2` beside `exper` -- `df` depends on the order the columns are swept. `OvTestResult.ambiguous` reports this and the printed block carries a warning line. Stata resolves that ordering internally before it sweeps, and the choice depends on variable STORAGE PRECISION as well as on the values: on one dataset the six powers are `float` or `double` depending on whether they were written through a `.dta` file or generated in memory, and `recast double` moved Stata's answer from `df = 8` to `df = 7` with F going from 3525.13 to 1.06. Given a fixed dataset Stata is deterministic -- six consecutive runs gave identical output -- but which column it omits cannot be predicted from the design alone. With the internal reordering disabled (`set tol r 0`) Stata's output matches this package's exactly.
+Ramsey's RESET test for omitted variables (Stata `estat ovtest`). By default the auxiliary regression adds the second, third and fourth powers of the fitted values RESCALED to [0, 1]; the rescaling is not cosmetic -- the fourth power of a fitted value in the hundreds makes the auxiliary design ill-conditioned, and dropping it changes the statistic. The test is the joint F on those three added terms. `rhs=True` takes Stata's alternative path and uses powers of the right-hand-side variables, where an indicator regressor contributes only its own level. Reachable as `ws.estat_ovtest(result)` or `result.estat_ovtest()`. A model fitted WITHOUT a constant is refused on both paths: `ovtest.ado:7` is `_isfit cons anovaok`, so Stata answers `not appropriate after regress, nocons` (r(301)) for `reg y x1 x2, noconstant` followed by `estat ovtest`. That is a precondition rather than an option check, and skipping it is dangerous: the unguarded default path returned `F(3, 195) = 64.86, p = 3.9e-29` for a fit Stata refuses to test. (`estat imtest` does accept a noconstant fit, so the rule is specific to the tests that presuppose a constant.) When the auxiliary design contains two columns that are the same direction -- which is what happens when a regressor is an exact polynomial of another, e.g. `exper2 = exper^2` beside `exper` -- `df` depends on the order the columns are swept. `OvTestResult.ambiguous` reports this and the printed block carries a warning line. Stata resolves that ordering internally before it sweeps, and the choice depends on variable STORAGE PRECISION as well as on the values: on one dataset the six powers are `float` or `double` depending on whether they were written through a `.dta` file or generated in memory, and `recast double` moved Stata's answer from `df = 8` to `df = 7` with F going from 3525.13 to 1.06. Given a fixed dataset Stata is deterministic -- six consecutive runs gave identical output -- but which column it omits cannot be predicted from the design alone. With the internal reordering disabled (`set tol r 0`) Stata's output matches this package's exactly.
 
 **Signature**
 
 ```python
-ws.estat_omitted_variables_test(result: 'Any', *, rhs: 'bool' = False) -> 'OvTestResults'
+ws.estat_ovtest(result: 'Any', *, rhs: 'bool' = False) -> 'OvTestResults'
 ```
 
 **Example**
 
 ```python
-ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
+ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
 ```
 
 **Output**
@@ -4296,16 +4296,16 @@ Area under ROC curve = 0.6435
 
 **Notes:** Only `logit`/`probit` results are accepted: `ologit` sets no `e(estat_cmd)` and has no such subcommand.
 
-### `estat_effect_size`
+### `estat_esize`
 
 **Stata:** `estat esize`
 
-Effect sizes for a linear model (Stata `estat esize`): eta-squared, which is R-squared, by default; `epsilon=True` gives epsilon-squared and `omega=True` omega-squared, the two adjusted-R-squared analogues that differ only in the denominator, where omega adds one `MS_error` and is therefore the smaller and the less negative on a null effect. The two options are mutually exclusive, as `esize.ado`'s `opts_exclusive` enforces, and only the eta-squared interval is defined, from the noncentral F. Only `regress`/`areg`/`anova` fits are served. Use `result.estat_effect_size()` or `westata.postestimation.esize.estat_esize(result)`; like `estat auc` it is not re-exported into the top-level `ws` namespace.
+Effect sizes for a linear model (Stata `estat esize`): eta-squared, which is R-squared, by default; `epsilon=True` gives epsilon-squared and `omega=True` omega-squared, the two adjusted-R-squared analogues that differ only in the denominator, where omega adds one `MS_error` and is therefore the smaller and the less negative on a null effect. The two options are mutually exclusive, as `esize.ado`'s `opts_exclusive` enforces, and only the eta-squared interval is defined, from the noncentral F. Only `regress`/`areg`/`anova` fits are served. Use `result.estat_esize()` or `westata.postestimation.esize.estat_esize(result)`; like `estat auc` it is not re-exported into the top-level `ws` namespace.
 
 **Signature**
 
 ```python
-ws.estat_effect_size(result: 'Any', *, epsilon: 'bool' = False, omega: 'bool' = False, level: 'float' = 0.95) -> 'EffectSizeResults'
+ws.estat_esize(result: 'Any', *, epsilon: 'bool' = False, omega: 'bool' = False, level: 'float' = 0.95) -> 'EffectSizeResults'
 ```
 
 **Example**
@@ -4431,16 +4431,16 @@ Ha: Variance monotonic in variables
 
 **Notes:** Stata always performs multiple testing but adjusts nothing by default, so a single variable drops the adjusted p-value and reports `r(chi2)`/`r(df)`/`r(p)`, while several variables keep it in the `r(mtest)` matrix instead. Here one variable returns a single result and several return a table; the table's `to_dict()` flattens the p-value column to `{'p_<var>': ...}` and `to_frame()` keeps chi2, df and both p-values.
 
-### `estat_weak_instrument_robust`
+### `estat_weakrobust`
 
 **Stata:** `estat weakrobust`
 
-Weak-instrument-robust inference (Stata `estat weakrobust`): it reports the Anderson-Rubin test, whose distribution does not depend on instrument strength. That is Stata's default for a just-identified model; for an overidentified one Stata's default is Moreira's conditional likelihood-ratio test, and since CLR needs a simulated conditional distribution that is not implemented here, an overidentified fit must pass `ar=True` or the call raises `NotImplementedError` with that reason. `betanull` sets the null on the endogenous coefficients: a mapping, a positional sequence, or `None` for all zero. Use `result.estat_weak_instrument_robust()` or `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`; it is not re-exported into `ws`.
+Weak-instrument-robust inference (Stata `estat weakrobust`): it reports the Anderson-Rubin test, whose distribution does not depend on instrument strength. That is Stata's default for a just-identified model; for an overidentified one Stata's default is Moreira's conditional likelihood-ratio test, and since CLR needs a simulated conditional distribution that is not implemented here, an overidentified fit must pass `ar=True` or the call raises `NotImplementedError` with that reason. `betanull` sets the null on the endogenous coefficients: a mapping, a positional sequence, or `None` for all zero. Use `result.estat_weakrobust()` or `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`; it is not re-exported into `ws`.
 
 **Signature**
 
 ```python
-ws.estat_weak_instrument_robust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None) -> 'WeakRobustResults'
+ws.estat_weakrobust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None) -> 'WeakRobustResults'
 ```
 
 **Example**
@@ -4815,7 +4815,7 @@ print(ws.estat_bgodfrey(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags
 None
 ```
 
-### `estat_correlogram`
+### `estat_corrgram`
 
 **Stata:** `estat corrgram`
 
@@ -4824,13 +4824,13 @@ Correlogram: autocorrelations, partial autocorrelations, the Ljung-Box Q statist
 **Signature**
 
 ```python
-ws.estat_correlogram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0) -> 'Correlogram'
+ws.estat_corrgram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0) -> 'Correlogram'
 ```
 
 **Example**
 
 ```python
-print(ws.estat_correlogram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
+print(ws.estat_corrgram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
 ```
 
 **Output**
@@ -4892,7 +4892,7 @@ r.f_test('x1 = 0, x2 = 0')
 
 **Stata:** `ivregress 2sls ..., first`
 
-First-stage regression table for an IV fit (Stata `ivregress ..., first`). One block per endogenous regressor, headed "First-stage regressions", giving the F, R-squared, adjusted R-squared and Root MSE of that equation, then its coefficient table with the included exogenous variables and excluded instruments. This is a different output from `estat_first_stage`, which prints the DIAGNOSTICS for the same equations; Stata offers both and they are not substitutes, so both are kept.
+First-stage regression table for an IV fit (Stata `ivregress ..., first`). One block per endogenous regressor, headed "First-stage regressions", giving the F, R-squared, adjusted R-squared and Root MSE of that equation, then its coefficient table with the included exogenous variables and excluded instruments. This is a different output from `estat_firststage`, which prints the DIAGNOSTICS for the same equations; Stata offers both and they are not substitutes, so both are kept.
 
 **Signature**
 
@@ -6543,7 +6543,7 @@ ws.HetTestResults(*, method: 'str', statistic: 'float', df: 'float', pvalue: 'fl
 **Example**
 
 ```python
-ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **Output**
@@ -6575,7 +6575,7 @@ ws.ImTestResults(*, heteroskedasticity: 'float', skewness: 'float', kurtosis: 'f
 **Example**
 
 ```python
-ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **Output**
@@ -6610,7 +6610,7 @@ ws.OvTestResults(*, statistic: 'float', df: 'float', df_denom: 'float', pvalue: 
 **Example**
 
 ```python
-ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **Output**
@@ -6672,7 +6672,7 @@ ws.FirstStageResults(*, endog: 'Sequence[str]', r2: 'Sequence[float]', adj_r2: '
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit()
-ws.estat_first_stage(iv)
+ws.estat_firststage(iv)
 ```
 
 **Output**
@@ -6718,7 +6718,7 @@ ws.OverIdResults(*, statistic: 'float', df: 'float', pvalue: 'float', test: 'str
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + y1]', base).fit()
-ws.estat_overidentification(iv)
+ws.estat_overid(iv)
 ```
 
 **Output**
@@ -6963,7 +6963,7 @@ None
 
 **Stata:** `estat corrgram`
 
-The object `estat_correlogram` returns: one row per lag with the autocorrelation, partial autocorrelation and their Q statistics. `to_frame()` gives the table; `to_dict()` gives one dict per row.
+The object `estat_corrgram` returns: one row per lag with the autocorrelation, partial autocorrelation and their Q statistics. `to_frame()` gives the table; `to_dict()` gives one dict per row.
 
 **Signature**
 
@@ -6974,7 +6974,7 @@ ws.Correlogram(rows: 'tuple[CorrelogramRow, ...]', n_gaps: 'int' = 0) -> None
 **Example**
 
 ```python
-r = ws.estat_correlogram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
+r = ws.estat_corrgram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
 print(r.to_frame())
 ```
 
@@ -7063,7 +7063,7 @@ None
 
 **Stata:** `estat esize`
 
-The object `estat_effect_size` returns: `kind` ('eta2'/'epsilon2'/'omega2'), the `estimate`, and for eta-squared the confidence bounds `ci_lower`/`ci_upper` at the requested `level` (a fraction, e.g. 0.95).
+The object `estat_esize` returns: `kind` ('eta2'/'epsilon2'/'omega2'), the `estimate`, and for eta-squared the confidence bounds `ci_lower`/`ci_upper` at the requested `level` (a fraction, e.g. 0.95).
 
 **Signature**
 
@@ -7074,7 +7074,7 @@ ws.EffectSizeResults(kind: 'str', estimate: 'float', ci_lower: 'float | None' = 
 **Example**
 
 ```python
-r = ws.estat_effect_size(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+r = ws.estat_esize(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 print(round(r.estimate, 6))
 ```
 
@@ -7427,7 +7427,7 @@ ws.MTestResults(table: 'Any', method: 'str') -> 'None'
 
 ```python
 fit = ws.Regress.from_formula('y ~ x1 + x2', base).fit()
-r = ws.estat_heteroskedasticity_test(fit, mtest='bonferroni')
+r = ws.estat_hettest(fit, mtest='bonferroni')
 print(r.to_dict())
 ```
 
@@ -8922,7 +8922,7 @@ print('endog_score_test takes an iv_structure dict; use estat_endogenous on a fi
 None
 ```
 
-### `estat_parallel_trends`
+### `estat_ptrends`
 
 **Stata:** `estat ptrends`
 
@@ -8931,7 +8931,7 @@ The parallel-trends test for a `didregress`/`xtdidregress` fit: it compares the 
 **Signature**
 
 ```python
-ws.estat_parallel_trends(result: 'Any') -> 'dict[str, float]'
+ws.estat_ptrends(result: 'Any') -> 'dict[str, float]'
 ```
 
 **Example**

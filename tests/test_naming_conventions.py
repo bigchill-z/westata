@@ -43,6 +43,7 @@ def test_contract_is_clean_and_everything_is_done() -> None:
     assert report.blocking() == [], [f.where for f in report.blocking()]
     info = report.info["migration"]
     assert info["contract_total"] > 100, "the contract is suspiciously small"
+    # 2026-11-29: the estat_* suffix-expansion reversal is applied to source; all done.
     assert info["pending"] == 0, f"renames still pending: {info['pending']}"
     assert info["done"] == info["contract_total"], "every rename should be applied"
     assert info["stale_old_missing"] == 0, "no contract entry may reference a nonexistent name"
@@ -111,10 +112,10 @@ def test_every_rule_can_fire(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "R-N4" in rep.findings
     monkeypatch.undo()
 
-    # R-N5: an estat_* rename that drops the prefix.
-    monkeypatch.setattr(nm, "FUNCTION_RENAMES", nm.FUNCTION_RENAMES + [
-        nm.Rename("estat_esize", "estimate_effect_size", "function"),
-    ])
+    # R-N5: an estat alias whose canonical target drops the estat_ prefix.
+    bad = dict(nm.ESTAT_REVERSE)
+    bad["estat_esize_bad"] = "effect_size"
+    monkeypatch.setattr(nm, "ESTAT_REVERSE", bad)
     rep = checker.Report()
     checker.check_rn5(rep, defs)
     assert "R-N5" in rep.findings
@@ -141,20 +142,26 @@ def test_every_rule_can_fire(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # ----- semantic anchors: pin the decisions that were flip-flopped during discussion -----
 
-def test_estat_prefix_is_kept_and_only_suffix_expands() -> None:
-    """The user's correction: estat_ stays; the suffix expands. Not estimate_*."""
-    estat = {r.old: r.new for r in nm.FUNCTION_RENAMES if r.old.startswith("estat_")}
-    assert estat["estat_esize"] == "estat_effect_size"
-    assert estat["estat_firststage"] == "estat_first_stage"
-    assert estat["estat_weakrobust"] == "estat_weak_instrument_robust"
-    assert all(new.startswith("estat_") for new in estat.values())
-    assert not any(new.startswith("estimate_") for new in estat.values())
+def test_estat_prefix_and_suffix_are_both_kept_short() -> None:
+    """2026-11-29: estat_ stays AND the Stata short suffix is canonical.
+
+    The 0.3.41 suffix-expansion (estat_esize -> estat_effect_size, ...) is reversed.
+    """
+    reverse = nm.ESTAT_REVERSE
+    assert reverse["estat_effect_size"] == "estat_esize"
+    assert reverse["estat_first_stage"] == "estat_firststage"
+    assert reverse["estat_weak_instrument_robust"] == "estat_weakrobust"
+    assert reverse["estat_parallel_trends"] == "estat_ptrends"
+    assert all(new.startswith("estat_") for new in reverse.values())
+    assert not any(new.startswith("estimate_") for new in reverse.values())
+    # canonical set contains only short Stata forms, never expanded ones
+    assert not (set(reverse) & nm.ESTAT_CANONICAL)
 
 
-def test_estat_person_names_and_familiar_acronyms_are_kept() -> None:
+def test_estat_person_names_and_familiar_acronyms_are_canonical() -> None:
     for name in ("estat_bgodfrey", "estat_moran", "estat_dwatson", "estat_vce", "estat_vif"):
-        assert name in nm.ESTAT_KEEP
-        assert name not in {r.old for r in nm.FUNCTION_RENAMES}
+        assert name in nm.ESTAT_CANONICAL
+        assert name not in nm.ESTAT_REVERSE
 
 
 def test_results_are_uniformly_plural_with_collision_exception() -> None:

@@ -14,7 +14,7 @@
 
 | 类别 | 数量 | 代表名字 |
 |---|---:|---|
-| **A. Stata `estat` 命令** | 22 | `estat_vce` `estat_heteroskedasticity_test` `estat_summarize` `estat_auc` … |
+| **A. Stata `estat` 命令** | 22 | `estat_vce` `estat_hettest` `estat_summarize` `estat_auc` … |
 | **B. Stata `xt*` 面板命令** | 23 | `PanelAbond` `PanelGls` `PanelLogit` `panel_set` `panel_describe` `panel_summarize` `panel_serial` … |
 | **C. Stata `svy*` 调查命令** | 5 | `SurveyDesign` `SurveyMean` `SurveyRegress` `SurveyLogit` … |
 | **D. Stata `var`/`vec` 时序命令** | 20 | `VAR` `VECM` `varbasic` `VarBasic` `var_select_order` `vec_rank` `VarGrangerResult` … |

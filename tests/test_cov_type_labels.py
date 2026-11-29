@@ -104,10 +104,10 @@ def test_hettest_refuses_every_label_the_estimators_can_produce() -> None:
 
     # `robust` resolves to HC1 for OLS, and hettest must refuse it.
     with pytest.raises(ValueError, match="robust"):
-        ws.estat_heteroskedasticity_test(model.fit(cov_type="robust"))
+        ws.estat_hettest(model.fit(cov_type="robust"))
 
     # The plain fit is allowed through.
-    ws.estat_heteroskedasticity_test(model.fit())
+    ws.estat_hettest(model.fit())
 
 
 def test_imtest_refuses_a_clustered_fit() -> None:
@@ -116,7 +116,7 @@ def test_imtest_refuses_a_clustered_fit() -> None:
     frame = _frame()
     model = ws.Regress.from_formula("y ~ x + w", frame)
     with pytest.raises(ValueError, match="cluster|robust"):
-        ws.estat_information_matrix_test(
+        ws.estat_imtest(
             model.fit(cov_type="cluster", cov_kwds={"groups": frame["firm"]})
         )
 
@@ -135,13 +135,13 @@ def test_overid_allows_2sls_robust_but_refuses_liml_robust() -> None:
     tsls = ws.IV2SLS.from_formula("y ~ [x ~ z + z2]", frame).fit(cov_type="robust")
     assert tsls.cov_type == "HC0"
     # 2SLS: allowed, and it reports the Wooldridge score test.
-    score = ws.estat_overidentification(tsls)
+    score = ws.estat_overid(tsls)
     assert "score" in str(getattr(score, "test", "")).lower() or score is not None
 
     # LIML: refused (ivregress_estat.ado:354-357).
     liml = ws.IVLIML.from_formula("y ~ [x ~ z + z2]", frame).fit(cov_type="robust")
     with pytest.raises(ValueError, match="LIML"):
-        ws.estat_overidentification(liml)
+        ws.estat_overid(liml)
 
 
 def test_bgodfrey_refuses_a_robust_fit() -> None:

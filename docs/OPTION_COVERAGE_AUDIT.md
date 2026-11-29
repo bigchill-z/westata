@@ -130,7 +130,7 @@
 | `vce(hac ...)` | `cov_type="HAC", cov_kwds` | ⚠️ | sthlp L86,230；dispatch.py:307-322 | 核/带宽选择性未完整暴露 |
 | `vce(bootstrap/jackknife)` | `fit(cov_type="jackknife"/"bootstrap")` | ✅ | counts.py | **已实现且逐位精确**。实测（80 行，`zip yzip x, inflate(x)`）：oim **`.1203982`**、**`jackknife` `.0947120`**——与 Stata **`.1203982`/`.094712` 完全一致**。**修复前报「too few usable replicates」，实为两处关键字转发缺陷**：①`_ZeroInflatedBase.from_formula` **不接受 `weight_type`/`pweight`**，而重抽样器原样重放的 kwargs 总含这两个名字 → **80 次重拟合全部 TypeError 并被 `except` 吞掉**；②`_resampling_kwargs` **不含 `inflate`** → 重拟合建出 2 参数纯 Poisson 模型去比 4 参数基准，被 size 检查全部拒绝 |
 | `level(#)` | `fit(level=)` | ✅ | sthlp L89；iv.py:663,742 | IVGMM 经 `**kwargs` |
-| `first` | 无 fit 选项；`estat_first_stage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
+| `first` | 无 fit 选项；`estat_firststage()` 提供 | ⚠️ | sthlp L90；iv.py:1184-1363 | 通过后估计而非 fit 开关 |
 | `small` | `ssc=SSC(adj=True)` | ✅ | sthlp L91；iv.py:679-688 | |
 | `noheader`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | sthlp L92,96,104 | 纯显示 |
 | `depname()` / `eform()` / `optimization_options` / `perfect` | 无 | ⛔/✅ | sthlp L93-102 | **`perfect` 的行为已查明（本轮）**：**Stata 默认会**丢弃共线工具变量**（输出 `note: z2 omitted because of collinearity`），**而 `perfect` 保留它们**；**本包（经 `linearmodels`）**天然不丢**，**行为等同于 Stata 的 `perfect`。** **实测（100 行，共线工具变量 `z2 = z + x`）**：**Stata 默认 `b -.3488422`/`se 1.4345109`**、**Stata `perfect` `b .5987788`/`se .1061290`**、**本包 `b .5987788`/`se .106129`（与 `perfect` 逐位相同）**。**故无需实现 `perfect`**（**本包已在该侧**）；**若要复现 Stata 默认，需先手动剔除共线工具变量**——**本包**不应**自动删除用户变量（**那比差异本身更危险**）。** **`eform` 由 `ivregress` 自身拒绝**（r(198)，属一致性）；**`depname()`/`optimization_options` 属显示类**，记为 ⛔。
@@ -776,12 +776,12 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | varwle 核心 | `var_wle(result)` | ✅ | |
 | estimates()/separator() `estimates()` / `separator()` | ✅ 内部计算 | ⛔ `separator()` | 见 §13.192 | **`separator()` 在 `varlmar`/`veclmar`/`varwle` 上是空操作**（表内无分组，或已按方程拆盒），实测输出逐字符相同；`estimates()` 仍缺 |
 
-### 7.13 `wntestq`/`estat_correlogram`/`estat_dwatson`/`estat_bgodfrey`
+### 7.13 `wntestq`/`estat_corrgram`/`estat_dwatson`/`estat_bgodfrey`
 
 | Stata 命令·选项 | westata | 状态 | 备注 |
 |---|---|---|---|
 | wntestq `lags(#)` | `wntestq(result, lags=None,…)` | ✅ | time/delta 为数据处理 |
-| corrgram `lags(#)` | `estat_correlogram(result, lags=None,…)` | ✅ | |
+| corrgram `lags(#)` | `estat_corrgram(result, lags=None,…)` | ✅ | |
 | corrgram `noplot`/`yw` | `estat_corrgram(..., noplot=, yw=)` | ✅ | diagnostics | **两者均已实现且精确**。实测（200 点，`corrgram e, lags(8) noplot`）：滞后 8 的 **`AC` `.0783`（Stata `.0783`）、`Q` `16.2479`（`.16.248`）**，**`PAC` 普通 `.034367`（Stata `.0344`）、`yw` `.031759`（`.0318`）**。**`yw` 只改部分自相关**：AC 与 Q 在两处**完全相同**（Stata 亦然）。**滞后 1 无法区分两种估计量**（此时偏自相关就是自相关），故只查 lag 1 会误判为无作用 |
 | estat dwatson（无选项） | `estat_dwatson(result,…)` | ✅ | time/delta 为数据处理 |
 | bgodfrey `lags(numlist)` | `estat_bgodfrey(result, lags=1)` | ✅ | |
@@ -838,8 +838,8 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `aequations`/`display_options`/`coeflegend` | `summary(coeflegend=True)` | ✅ | | `coeflegend` 列宽 7、表头 `Coefficient  Legend`、含 `_b[...]`；**需穿透 1369 行渲染器**，本轮未实现，见 §13.193 |
 | 权重 fweight/aweight/pweight | `weights=` + `weight_type=`（列名或数组） | ✅ | did.py `_did_weight_values` | 实测 `e(N)` 900/360/360 与 Stata 一致；见 §13.66 |
 | `if/in` | `subset=` | ✅ | did.py:624,647 | |
-| `estat ptrends` | `estat_parallel_trends(result)` | ✅ | did.py:1017-1096 | |
-| `estat trendplots/granger/bdecomp` | `estat_treatment_effect_decomposition(...)`；`estat_parallel_trends(...)` | ✅/⚠️ | did.py | **`bdecomp` 逐位精确**；**`ptrends` 已实现且与 Stata 对齐**（`F(1,59)=0.25`、`p=.6182`）。**DID 主估计已完全正确**（226 轮实测：`ATET .49283176`、`se .1586192`——**本包两者逐位精确**，`didregress` 默认即 `Std. err. adjusted for 60 clusters in g`）。**`estat granger` 未精确的真正原因已查明**：`_did_test.ado:236-241` 显示它用 **`vce_hc2_bias 1.treatpost, idcluster(panelvar)`**，而 **`DIDRegress.fit(cov_type="hc2")` 本包不支持**（`ValueError: cov_type 'hc2' is not supported by the DID estimator`）——**故缺口是 `cov_type="hc2"` 本身，不是 granger 的 placebo 构造**。placebo 构造与两个自由度已验证正确（`df 6`、`df_resid 59`）。**`vce_hc2_bias` 的核心是 Mata 函数**（`vce_hc2_bias.ado:189`），不可读。**`trendplots` 未实现**（绘图，本包不出图） |
+| `estat ptrends` | `estat_ptrends(result)` | ✅ | did.py:1017-1096 | |
+| `estat trendplots/granger/bdecomp` | `estat_bdecomp(...)`；`estat_ptrends(...)` | ✅/⚠️ | did.py | **`bdecomp` 逐位精确**；**`ptrends` 已实现且与 Stata 对齐**（`F(1,59)=0.25`、`p=.6182`）。**DID 主估计已完全正确**（226 轮实测：`ATET .49283176`、`se .1586192`——**本包两者逐位精确**，`didregress` 默认即 `Std. err. adjusted for 60 clusters in g`）。**`estat granger` 未精确的真正原因已查明**：`_did_test.ado:236-241` 显示它用 **`vce_hc2_bias 1.treatpost, idcluster(panelvar)`**，而 **`DIDRegress.fit(cov_type="hc2")` 本包不支持**（`ValueError: cov_type 'hc2' is not supported by the DID estimator`）——**故缺口是 `cov_type="hc2"` 本身，不是 granger 的 placebo 构造**。placebo 构造与两个自由度已验证正确（`df 6`、`df_resid 59`）。**`vce_hc2_bias` 的核心是 Mata 函数**（`vce_hc2_bias.ado:189`），不可读。**`trendplots` 未实现**（绘图，本包不出图） |
 
 ### 8.2 `teffects nnmatch` → TreatmentEffectsNnmatch/NearestNeighbourMatching
 
@@ -914,7 +914,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `reps(#)` | `reps=` | ✅ | resample.py:604,609 | |
 | `rseed(#)` | `seed=` | ✅ | resample.py:605,720 | |
 | `fweights()`/`iweights()`/`strata()`/`size()`/... | `strata` 已实现；**权重类不支持** | ✅/⚠️ | resample.py | **`bootstrap` 本身不接受任何权重**：实测 `bootstrap, reps(20) seed(1): regress y x [fw=w]`、`[aw=w]`、`[pw=w]` **全部报 `r(101) weights not allowed`**，`regress y x [fw=w], vce(bootstrap, ...)` 同样如此。**故 `fweights()`/`iweights()` 不是缺口，是 Stata 本身不支持**。**`strata()` 已实现**（`from_formula(strata=)`），本包在分层重抽上的 SE 仍与 Stata 有已知偏差（见该文件内注释：`.0694981` 对 `.065721` 附近，已记录未调参）|
-| `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/... | `estat_bootstrap_interval_table(model)` | ⚠️ | resample.py | **`bca` 已实现（203 轮）**：`bootstrap` 的复本现已保存（`_replicate_matrix`），新函数 `estat_bootstrap_interval_table` 输出 Stata `estat bootstrap, all` 的四种区间。**实测（200 行、50 reps、seed 1）**：**normal 区间 [.4271537, .6746659] 与 Stata 逐位一致**；**BCa [.4346542, .6500319]** 对 Stata **[.4332325, .6533967]**——**差在几千分之一，因为复本分布取决于本估计器的抽样**（模块文档已记录该限制）。**`ties`/`nodrop`/`force` 不改变标准误**（实测五者 `se` 均 `.06314203`）。**`mse` 仍未实现**（见 §8.7 早期行）。**`estat bootstrap` 的 `bca` 需 O(n) 次重拟合，故为可选** |
+| `bca`/`ties`/`mse`/`reject()`/`nodrop`/`force`/... | `estat_bootstrap(model)` | ⚠️ | resample.py | **`bca` 已实现（203 轮）**：`bootstrap` 的复本现已保存（`_replicate_matrix`），新函数 `estat_bootstrap` 输出 Stata `estat bootstrap, all` 的四种区间。**实测（200 行、50 reps、seed 1）**：**normal 区间 [.4271537, .6746659] 与 Stata 逐位一致**；**BCa [.4346542, .6500319]** 对 Stata **[.4332325, .6533967]**——**差在几千分之一，因为复本分布取决于本估计器的抽样**（模块文档已记录该限制）。**`ties`/`nodrop`/`force` 不改变标准误**（实测五者 `se` 均 `.06314203`）。**`mse` 仍未实现**（见 §8.7 早期行）。**`estat bootstrap` 的 `bca` 需 O(n) 次重拟合，故为可选** |
 | `level(#)` | `fit(level=)` | ✅ | resample.py `Bootstrap.fit` | **已实现**：lv95 [0.89555036, 1.20334878]、lv99 [0.84719172, 1.25170741]；见 §13.164 |
 | 全部显示排版选项 | 无需实现（纯显示） | ✅ **全部经实测无副作用** | — | **`bootstrap` 的显示选项全部存在且不影响数值**：实测（200 行，`bootstrap, reps(20) seed(1): regress y x`）`dots`/`nodots`/`noisily`/`notable`/`nowarn`/`trace`/`level(95)`/`strata(x)` **均被接受**，且 `dots`/`nodots`/`nowarn` 的 `se[x]` **恒为 `.07954129`**。**`nolog` 不在其中**（在 `bootstrap` 与 `regress` 上都报 `r(198)`）。**`mse` 是唯一实质选项**：它改变标准误（`.07049549` → `.07114731`，200 reps、seed 1），**所需方差膨胀为 `1.018578`，不等于 `reps/(reps-1) = 1.005025`**，语义未定，故未实现 |
 | `if/in` | `subset=` | ✅ | resample.py:606,624 | |

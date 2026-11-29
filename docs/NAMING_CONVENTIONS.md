@@ -72,12 +72,15 @@ README 的定位是「Stata-conformant numerics + statsmodels-style API」。本
 
 ### R-N2 函数名也按缩写展开（有记录的风险）
 
-用户最终决定：函数名也按同一规则展开，例如 `panel_set → panel_set`、
-`var_select_order → var_select_order`。**`estat_*` 特例（用户 2026-11-18 澄清纠正）**：
-`estat_` 前缀保留不展开，只展开后缀——`estat_effect_size → estat_effect_size`、
-`estat_first_stage → estat_first_stage`、`estat_weak_instrument_robust → estat_weak_instrument_robust`；
-后缀是人名（`bgodfrey`/`moran`/`dwatson`…）或熟词（`auc`/`gof`/`ic`/`vce`/`vif`）者保留。
-（此前误写成 `estat_* → estimate_*`、`estat_vce → estimate_variance_covariance`，已作废。）
+用户最终决定：函数名也按同一规则展开，例如 `xtset → panel_set`、
+`varsoc → var_select_order`。**`estat_*` 特例（用户 2026-11-29 最终决定）**：
+`estat_` 前缀与后面的 Stata 后缀**都保留原样、不按缩写展开**——正式名就是 Stata 短名：
+`estat_esize`、`estat_firststage`、`estat_hettest`、`estat_ptrends`、`estat_overid`、
+`estat_ovtest`、`estat_corrgram`、`estat_weakrobust`、`estat_bdecomp`、`estat_bootstrap`…
+（0.3.41 曾把它们展开成 `estat_effect_size`/`estat_first_stage` 等，现**回退**：展开名降为
+弃用别名，短名恢复为正式名。）
+历史：2026-11-18 曾误读为「只展开后缀」，2026-11-29 用户明确「后面的部分不用按缩写展开」，
+以本条为准；`estat_* → estimate_*` 更早已作废。
 
 > **已记录的风险（纠偏义务已履行，用户坚持）**：函数名展开会破坏
 > `docs/API_CONVENTIONS.md` R1.2「Python 名可反查回 Stata」的基础——例如改名后用户无法从

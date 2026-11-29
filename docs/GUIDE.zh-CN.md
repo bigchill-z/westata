@@ -847,8 +847,8 @@ res.lincom("weight + 1000*C(foreign)[T.1]")
 # lnw/expr2 属于 grilic.dta；本指南的 df 是 auto.csv，故示例改用其中的连续变量。
 # 两种数据下行为相同。
 fit = ws.Regress.from_formula("price ~ mpg + weight", df).fit()
-print(ws.estat_omitted_variables_test(fit))            # 拟合值的幂次
-print(ws.estat_omitted_variables_test(fit, rhs=True))  # 自变量的幂次
+print(ws.estat_ovtest(fit))            # 拟合值的幂次
+print(ws.estat_ovtest(fit, rhs=True))  # 自变量的幂次
 ```
 
 ### `estat bgodfrey` 与它的 `nomiss0` 选项

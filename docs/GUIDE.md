@@ -970,8 +970,8 @@ Two details decide the numbers and neither is guessable from the output:
 # `lnw`/`expr2` belong to grilic.dta; the guide's `df` is auto.csv, so the example uses
 # continuous columns from it. The behaviour is the same either way.
 fit = ws.Regress.from_formula("price ~ mpg + weight", df).fit()
-print(ws.estat_omitted_variables_test(fit))            # powers of the fitted values
-print(ws.estat_omitted_variables_test(fit, rhs=True))  # powers of the regressors
+print(ws.estat_ovtest(fit))            # powers of the fitted values
+print(ws.estat_ovtest(fit, rhs=True))  # powers of the regressors
 ```
 
 ### Explanatory text Stata prints around a table

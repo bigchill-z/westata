@@ -19,7 +19,7 @@
 | 第 1 个位置参数不是 `cov_type`，`fit("HC1")` 被当成布尔值吃掉 | `PanelRegressFE.fit("HC1")` 返回 `cov_type='nonrobust'`，标准误与非稳健完全相同（`panel.py:535`） |
 | 默认值各写各的 | `fit(maxiter=)` 出现 6 种取值（100/200/500/1000/2000/缺省），`fit(tol=)` 13 处显式 `1e-10`，51 处无此参数 |
 | 参数能收下但永远不生效 | `PanelUnitroot.fit(zzz=[1,2,3])` 正常返回 `PanelUnitRootResult`（`panel_iv.py:2241`）；`im_pesaran_shin(level=...)` 收下后从不使用 |
-| 同名参数两种单位 | `level=0.95`（`margins`/`nlcom`/`lincom_as_stata`）与 `level=95.0`（`estat_effect_size`/`estat_weak_instrument_robust`）并存 |
+| 同名参数两种单位 | `level=0.95`（`margins`/`nlcom`/`lincom_as_stata`）与 `level=95.0`（`estat_esize`/`estat_weakrobust`）并存 |
 | 同一 DataFrame 参数三种叫法 | `data`（50 个 `from_formula`）、`frame`（`prais`/`synth2`/`im_pesaran_shin`/`levin_lin_chu`）、`table`（`to_latex`/`to_markdown`） |
 | 子包导出名在顶层不存在 | `from westata.results import *` 直接 `AttributeError: render_estimates_table`（`results/__init__.py:14-15`） |
 | 结果对象能力不齐 | 18 个 `*Result` 没有 `to_dict()`/`to_frame()`，却 18 个都有 `summary()` |
@@ -56,11 +56,11 @@
 
 命名优先级：**Stata 命令名/选项名 → 该命令的统计术语 → 通用英文词**。
 
-- 命令函数用 Stata 拼写的 snake_case：`estat_vce`、`estat_first_stage`、
+- 命令函数用 Stata 拼写的 snake_case：`estat_vce`、`estat_firststage`、
   `hausman`、`lincom`、`margins`、`predict`。已达标，保持。
 - 选项名同形：`corc`、`sigmamore`、`sigmaless`、`forcenonrobust`、
   `nomiss0`、`atmeans`、`nolog`。这是**唯一**允许保留 Stata 否定式的地方（见 R3.1）。
-- 例外：`estat_effect_size`/`estat_weak_instrument_robust` 这类既有函数名保持不动（改名收益低于成本），
+- 例外：`estat_esize`/`estat_weakrobust` 这类既有函数名保持不动（改名收益低于成本），
   但其**参数**必须符合本规范。
 
 ### R1.3 一个概念只有一个名字
@@ -331,10 +331,10 @@ design)`（`survey.py:1060`）把 `frame` 放在 `formula` 前面，与 `from_fo
 | `level` | **分数**，`0 < level < 1`，默认 `0.95` | 全部 |
 | `alpha` | 分数，显著性水平 | 仅 `conf_int(alpha=)`（statsmodels 形状） |
 
-现状两处违反：`estat_effect_size(level=95.0)`（`esize.py:134`，且 `EffectSizeResult`
+现状两处违反：`estat_esize(level=95.0)`（`esize.py:134`，且 `EffectSizeResult`
 自存 `level=95.0` 后在 `esize.py:72` 用 `(100 - level)/2` 反算）、
-`estat_weak_instrument_robust(level=95.0)`（`weakrobust.py:235`）。
-一旦有人对 `estat_effect_size` 传 `0.95`，`(100-0.95)/2 = 49.5%`，静默给出错区间。
+`estat_weakrobust(level=95.0)`（`weakrobust.py:235`）。
+一旦有人对 `estat_esize` 传 `0.95`，`(100-0.95)/2 = 49.5%`，静默给出错区间。
 
 `im_pesaran_shin(level=0.05)`（`xtunitroot_ips.py:180`）是第三种语义：
 它收 `level` 但函数体**从未引用**，是死参数（实测 `level` 改动不改变任何输出）。
@@ -787,8 +787,8 @@ HC1，`panel.py` 映射到聚类协方差，`hdfe.py` 转发到自己的 `_COV_A
 
 README 的主路径是 `result.estat_vce()`，而 Stata 的写法是估计之后的 `estat vce`；
 移植 Stata 代码的调用者会期望 `ws.estat_vce(result)`。实测有 6 个函数曾是
-**仅方法**形式（`estat_auc`/`estat_effect_size`/`estat_moran`/`estat_mundlak`/
-`estat_szroeter`/`estat_weak_instrument_robust`），第二种写法直接 `AttributeError`。
+**仅方法**形式（`estat_auc`/`estat_esize`/`estat_moran`/`estat_mundlak`/
+`estat_szroeter`/`estat_weakrobust`），第二种写法直接 `AttributeError`。
 
 现在 21 个 `estat_*` 在两侧完全对齐，校验器逐名比对。
 
@@ -844,14 +844,14 @@ README 的主路径是 `result.estat_vce()`，而 Stata 的写法是估计之后
 |---|---|---|
 | R2.1 | `PanelRegressFE.fit("HC1")` 把字符串赋给 `entity_effects`，返回非稳健 SE `0.060844` | `0.000409`（正确生效） |
 | R2.6 | `VECM.fit(bogus=1)`、`PanelUnitroot.fit(zzz=[1,2,3])` 正常返回 | 抛 `TypeError` |
-| R3.3 | `estat_effect_size(level=0.95)` 算 `(100-0.95)/2 = 49.5%` | 分数单位，正确 |
+| R3.3 | `estat_esize(level=0.95)` 算 `(100-0.95)/2 = 49.5%` | 分数单位，正确 |
 | R4.1 | 5 | 5 | 0 | ✅ 阶段二 |
 | R5.1 | `from westata.results import *` 抛 `AttributeError` | 正常 |
 | R5.2 | 35 个公共名在子包可见、顶层不可见 | 顶层导出 167 → 196 |
 
 顺带修掉两个**预先存在**的缺陷：
 
-1. `estat_effect_size().ci_lower` 恒为 `nan`：`_noncentral_f_bounds` 在 F 较小时
+1. `estat_esize().ci_lower` 恒为 `nan`：`_noncentral_f_bounds` 在 F 较小时
    `lower_gap` 全定义域为正、无零点，`brentq` 失败返回 `nan`。数学上正确下界是
    0（效应量为 0），不是缺失值。
 2. `VARResults.params` 是 Stata 的**方程×变量表**（DataFrame），
@@ -946,8 +946,8 @@ VARResults  : 缺 conf_int, df_model, df_resid, llf, pvalues, rsquared, rsquared
 3. ✅ `VECM.fit` / `PanelUnitroot.fit` / `MultinomialLogit.fit` 去掉吞参，
    未知参数抛 `TypeError`。`MultinomialLogit` 顺带补上了 `strict`——
    其余 ML 族都有，只有它收下即丢。
-4. ✅ `estat_effect_size` 的 `level` 改为分数（同步修 `EffectSizeResult` 内部的
-   `(1-level)*50` 显示）；`estat_weak_instrument_robust` 的 `level` **删除**而不是改单位——
+4. ✅ `estat_esize` 的 `level` 改为分数（同步修 `EffectSizeResult` 内部的
+   `(1-level)*50` 显示）；`estat_weakrobust` 的 `level` **删除**而不是改单位——
    它只服务于未实现的 `ci` 选项，任何取值都被丢弃，删掉比改单位诚实。
    `im_pesaran_shin` 的死参数 `level` 已在早前删除。
    顺带修掉预先存在的 `ci_lower=nan` 缺陷（见 §7）。

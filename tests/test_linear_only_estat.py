@@ -65,7 +65,7 @@ def models(frame):
 def test_hettest_works_on_a_linear_model(models) -> None:
     """The guard must not over-reach: OLS still reports the test."""
 
-    result = models["Regress"].estat_heteroskedasticity_test()
+    result = models["Regress"].estat_hettest()
 
     assert np.isfinite(float(result.statistic))
     assert "rss" in models["Regress"].e and "mss" in models["Regress"].e
@@ -79,7 +79,7 @@ def test_hettest_refuses_on_non_linear_models(models, label) -> None:
 
     assert "rss" not in result.e
     with pytest.raises(ValueError, match="linear"):
-        result.estat_heteroskedasticity_test()
+        result.estat_hettest()
 
 
 def test_hettest_refusal_is_typed_not_an_indexerror(models) -> None:
@@ -90,12 +90,12 @@ def test_hettest_refusal_is_typed_not_an_indexerror(models) -> None:
     """
 
     with pytest.raises(ValueError):
-        models["NBreg"].estat_heteroskedasticity_test()
+        models["NBreg"].estat_hettest()
 
 
 # -------------------------------------------------------------------- ovtest
 def test_ovtest_works_on_a_linear_model(models) -> None:
-    result = models["Regress"].estat_omitted_variables_test()
+    result = models["Regress"].estat_ovtest()
 
     assert np.isfinite(float(result.statistic))
 
@@ -105,7 +105,7 @@ def test_ovtest_refuses_on_non_linear_models(models, label) -> None:
     result = models[label]
 
     with pytest.raises(ValueError, match="linear|sums of squares"):
-        result.estat_omitted_variables_test()
+        result.estat_ovtest()
 
 
 def test_the_former_silent_answers_would_have_looked_plausible(frame, models) -> None:
@@ -120,11 +120,11 @@ def test_the_former_silent_answers_would_have_looked_plausible(frame, models) ->
     ols = ws.Regress.from_formula("yb ~ x1", frame).fit()
     logit = ws.Logit.from_formula("yb ~ x1", frame).fit()
 
-    linear_ovtest = float(ols.estat_omitted_variables_test().statistic)
+    linear_ovtest = float(ols.estat_ovtest().statistic)
 
     # Both must now refuse rather than mimic it.
     with pytest.raises(ValueError):
-        logit.estat_omitted_variables_test()
+        logit.estat_ovtest()
     # The linear number itself remains available and finite.
     assert np.isfinite(linear_ovtest)
 
@@ -167,7 +167,7 @@ def test_rreg_offers_no_estat_subcommands(frame) -> None:
     # The estimate itself is fine and still usable.
     assert np.all(np.isfinite(np.asarray(result.params, dtype=float)))
 
-    for method in ("estat_heteroskedasticity_test", "estat_omitted_variables_test"):
+    for method in ("estat_hettest", "estat_ovtest"):
         with pytest.raises(ValueError, match="rreg"):
             getattr(result, method)()
 
@@ -177,8 +177,8 @@ def test_ols_still_offers_hettest_and_ovtest(frame) -> None:
 
     result = ws.Regress.from_formula("y ~ x1 + x2", frame).fit()
 
-    assert np.isfinite(float(result.estat_heteroskedasticity_test().statistic))
-    assert np.isfinite(float(result.estat_omitted_variables_test().statistic))
+    assert np.isfinite(float(result.estat_hettest().statistic))
+    assert np.isfinite(float(result.estat_ovtest().statistic))
 
 
 # ------------------------------- estat vif is not an ivregress subcommand
@@ -208,7 +208,7 @@ def test_iv_estimators_still_offer_the_subcommands_stata_does(frame) -> None:
 
     result = ws.IV2SLS.from_formula("y ~ x1 + [x2 ~ z1]", frame).fit()
 
-    assert result.estat_first_stage() is not None
+    assert result.estat_firststage() is not None
     assert result.estat_endogenous() is not None
 
 
@@ -251,7 +251,7 @@ def test_xtreg_offers_estat_summarize(panel_frame, estimator) -> None:
 
 
 @pytest.mark.parametrize("estimator", ["fe", "re"])
-@pytest.mark.parametrize("method", ["estat_heteroskedasticity_test", "estat_omitted_variables_test"])
+@pytest.mark.parametrize("method", ["estat_hettest", "estat_ovtest"])
 def test_xtreg_refuses_the_tests_it_does_not_allow(
     panel_frame, estimator, method
 ) -> None:

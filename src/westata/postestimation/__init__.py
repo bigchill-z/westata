@@ -47,11 +47,11 @@ from westata.postestimation.classification import (
     estat_classification,
 )
 from westata.postestimation.endogenous import EndogenousResults, estat_endogenous
-from westata.postestimation.firststage import FirstStageResults, estat_first_stage
+from westata.postestimation.firststage import FirstStageResults, estat_firststage
 from westata.postestimation.gof import GofResults, LfitResults, estat_gof
-from westata.postestimation.hettest import HetTestResults, estat_heteroskedasticity_test
+from westata.postestimation.hettest import HetTestResults, estat_hettest
 from westata.postestimation.ic import IcResults, estat_ic
-from westata.postestimation.imtest import ImTestResults, estat_information_matrix_test
+from westata.postestimation.imtest import ImTestResults, estat_imtest
 from westata.postestimation.xttest0 import PanelTest0Results, panel_test0
 from westata.postestimation.xtoverid import PanelOveridResults, panel_overid
 from westata.postestimation.xtserial import PanelSerialResults, panel_serial
@@ -77,13 +77,13 @@ from westata.postestimation.serial import (
     Correlogram,
     DurbinWatsonResults,
     PortmanteauResults,
-    estat_correlogram,
+    estat_corrgram,
     estat_dwatson,
     wntestq,
 )
-from westata.postestimation.ovtest import OvTestResults, estat_omitted_variables_test
+from westata.postestimation.ovtest import OvTestResults, estat_ovtest
 from westata.postestimation.mtest import MTEST_METHODS, MTestResults, adjust_pvalues
-from westata.postestimation.overid import OverIdResults, estat_overidentification
+from westata.postestimation.overid import OverIdResults, estat_overid
 from westata.postestimation.summarize import SummarizeResults, estat_summarize
 from westata.postestimation.summary_stats import SummarizeTable, summarize
 from westata.postestimation.vce import VceMatrix, estat_vce
@@ -91,13 +91,13 @@ from westata.postestimation.vif import VifResults, estat_vif
 from westata.postestimation.auc import AucResults, estat_auc
 from westata.postestimation.endog_regf import RegFResults, endog_regf_test
 from westata.postestimation.endog_score import EndogScoreResults, endog_score_test
-from westata.postestimation.esize import EffectSizeResults, estat_effect_size
+from westata.postestimation.esize import EffectSizeResults, estat_esize
 from westata.postestimation.linktest import LinkTestResults, linktest
 from westata.postestimation.moran import MoranResults, estat_moran
 from westata.postestimation.mundlak import MundlakResults, estat_mundlak
 from westata.postestimation.suest import SuestResults, suest
 from westata.postestimation.szroeter import SzroeterResults, SzroeterTable, estat_szroeter
-from westata.postestimation.weakrobust import WeakRobustResults, estat_weak_instrument_robust
+from westata.postestimation.weakrobust import WeakRobustResults, estat_weakrobust
 
 __all__ = [
     "RegressionControlMethod",
@@ -108,11 +108,11 @@ __all__ = [
     "var_granger",
     "suest",
     "linktest",
-    "estat_weak_instrument_robust",
+    "estat_weakrobust",
     "estat_szroeter",
     "estat_mundlak",
     "estat_moran",
-    "estat_effect_size",
+    "estat_esize",
     "estat_auc",
     "PwCompareTable",
     "ContrastResult",
@@ -141,21 +141,21 @@ __all__ = [
     "VifResults",
     "estat_vif",
     "HetTestResults",
-    "estat_heteroskedasticity_test",
+    "estat_hettest",
     "OvTestResults",
-    "estat_omitted_variables_test",
+    "estat_ovtest",
     "IcResults",
     "estat_ic",
     "FirstStageResults",
-    "estat_first_stage",
+    "estat_firststage",
     "OverIdResults",
-    "estat_overidentification",
+    "estat_overid",
     "EndogenousResults",
     "estat_endogenous",
     "ClassificationResults",
     "estat_classification",
     "ImTestResults",
-    "estat_information_matrix_test",
+    "estat_imtest",
     "PanelTest0Results",
     "panel_test0",
     "PanelOveridResults",
@@ -178,7 +178,7 @@ __all__ = [
     "Correlogram",
     "DurbinWatsonResults",
     "PortmanteauResults",
-    "estat_correlogram",
+    "estat_corrgram",
     "estat_dwatson",
     "wntestq",
     "BgTestResults",

@@ -66,7 +66,7 @@ from westata.formula.factor import build_design
 from westata.results.base import StataResults
 from westata.estimators.least_squares import ols_coefficients
 
-__all__ = ["Bootstrap", "Jackknife", "Permute", "estat_bootstrap_interval_table"]
+__all__ = ["Bootstrap", "Jackknife", "Permute", "estat_bootstrap"]
 
 
 def _ols(design: np.ndarray, response: np.ndarray) -> np.ndarray:
@@ -1015,7 +1015,7 @@ class Permute(_ResampleBase):
         return result
 
 
-def estat_bootstrap_interval_table(
+def estat_bootstrap(
     model: "Bootstrap",
     fitted: Any = None,
     *,

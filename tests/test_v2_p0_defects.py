@@ -99,7 +99,7 @@ def test_ovtest_skips_indicators(grilic) -> None:
     with_dummies = ws.Regress.from_formula(
         "lnw ~ s + expr + tenure + rns + smsa", grilic
     ).fit()
-    rendered = str(with_dummies.estat_omitted_variables_test(rhs=True))
+    rendered = str(with_dummies.estat_ovtest(rhs=True))
     assert "F(9, 743) =   2.03" in rendered, rendered
 
 
@@ -107,7 +107,7 @@ def test_ovtest_all_continuous_is_unchanged(grilic) -> None:
     """The guard for the fix not over-reaching: continuous-only models must not move."""
 
     continuous = ws.Regress.from_formula("lnw ~ s + expr + tenure", grilic).fit()
-    rendered = str(continuous.estat_omitted_variables_test(rhs=True))
+    rendered = str(continuous.estat_ovtest(rhs=True))
     assert "F(9, 745) =   1.70" in rendered, rendered
 
 

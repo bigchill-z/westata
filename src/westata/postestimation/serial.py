@@ -54,7 +54,7 @@ __all__ = [
     "DurbinWatsonResults",
     "PortmanteauResults",
     "estat_dwatson",
-    "estat_correlogram",
+    "estat_corrgram",
     "wntestq",
 ]
 
@@ -572,7 +572,7 @@ class Correlogram(ResultSerialisation):
         return "\n".join(framed + [""])
 
 
-def estat_correlogram(
+def estat_corrgram(
     result: Any,
     *,
     lags: int | None = None,

@@ -101,7 +101,7 @@ def test_mundlak_works(panel_fits) -> None:
 # ------------------------------------------------------------------- the refusals
 @pytest.mark.parametrize(
     "method",
-    ["estat_heteroskedasticity_test", "estat_omitted_variables_test", "estat_information_matrix_test", "estat_vif", "estat_gof"],
+    ["estat_hettest", "estat_ovtest", "estat_imtest", "estat_vif", "estat_gof"],
 )
 def test_commands_outside_the_list_are_refused(panel_fits, method) -> None:
     """``xtreg_estat.ado:22-25`` rejects anything not in the five.
@@ -118,7 +118,7 @@ def test_the_refusal_is_explained_not_bare(panel_fits) -> None:
     """``estat_hettest`` names the estimator it is unavailable for."""
 
     with pytest.raises(ValueError) as caught:
-        panel_fits[1].estat_heteroskedasticity_test()
+        panel_fits[1].estat_hettest()
 
     message = str(caught.value).lower()
     assert "xtreg" in message or "panel" in message or "not available" in message

@@ -42,22 +42,15 @@ def _register_text() -> str:
 
 
 def _command_phrase(method: str) -> str:
-    """The register documents the STATA command, not the Python method name.
+    """The register documents the STATA command, which the Python method name mirrors.
 
-    `estat_first_stage` is the Python name after the 0.3.41 rename; Stata's command stays
-    `estat firststage`. The naming contract's expansion table is the authoritative inverse.
+    Since the 2026-11-29 rollback the estat_* suffix is the Stata suffix verbatim:
+    `estat_firststage` maps to `estat firststage` with no expansion in between.
     """
 
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    import naming_map as nm  # noqa: PLC0415
-
     suffix = method[len("estat_") :]
-    # Inverse of ESTAT_SUFFIX_EXPANSIONS: expanded Python suffix -> Stata suffix.
-    inverse = {v: k for k, v in nm.ESTAT_SUFFIX_EXPANSIONS.items()}
-    stata_suffix = inverse.get(suffix, suffix)
-    return "estat " + stata_suffix
+    # 2026-11-29 rollback: the estat_* suffix IS the Stata suffix verbatim.
+    return "estat " + suffix
 
 
 def test_there_are_several_estat_methods() -> None:

@@ -57,7 +57,7 @@ def correlogram():
     except FileNotFoundError:  # pragma: no cover - data lives outside the repo
         pytest.skip("icecream.dta is not available")
     fitted = ws.Regress.from_formula("consumption ~ price + income + temp", frame).fit()
-    return ws.estat_correlogram(fitted, lags=13)
+    return ws.estat_corrgram(fitted, lags=13)
 
 
 def test_the_whole_block_matches_stata(correlogram) -> None:

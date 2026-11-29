@@ -95,7 +95,7 @@ def test_serial_correlation_tests_refuse_a_var(fits) -> None:
 
 
 def test_hettest_and_ovtest_refuse_a_non_linear_fit(fits) -> None:
-    for command in (ws.estat_heteroskedasticity_test, ws.estat_omitted_variables_test):
+    for command in (ws.estat_hettest, ws.estat_ovtest):
         with pytest.raises(Exception):
             command(fits["logit"])
         # ...and both work on a linear one, including an absorbed fit (round 133).

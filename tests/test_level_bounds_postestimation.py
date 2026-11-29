@@ -145,7 +145,7 @@ def test_the_estimator_path_is_unchanged() -> None:
 #
 # Found by scanning every function that DECLARES `level` and checking whether its body calls the shared helper:
 # 63 such functions, of which these three were public entry points rather than internal helpers receiving an
-# already-validated fraction. `contrast`/`pairwise_compare`/`estat_effect_size` each accepted level=0.015 and
+# already-validated fraction. `contrast`/`pairwise_compare`/`estat_esize` each accepted level=0.015 and
 # produced a near-zero-width interval, exactly the defect 13.200 describes.
 #
 # THE PATTERN IS GENERAL: any option injected by a decorator AND declared by the class is skipped by that
@@ -189,10 +189,10 @@ def test_pairwise_compare_refuses_levels_outside_the_range(value: float) -> None
 
 @pytest.mark.parametrize("value", CONTRAST_VALID)
 def test_effect_size_accepts_documented_levels(value: float) -> None:
-    assert _fitted().estat_effect_size(level=value) is not None
+    assert _fitted().estat_esize(level=value) is not None
 
 
 @pytest.mark.parametrize("value", CONTRAST_INVALID)
 def test_effect_size_refuses_levels_outside_the_range(value: float) -> None:
     with pytest.raises(ValueError):
-        _fitted().estat_effect_size(level=value)
+        _fitted().estat_esize(level=value)

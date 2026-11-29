@@ -37,7 +37,7 @@ import pandas as pd
 import pytest
 
 import westata as ws
-from westata.estimators.resample import estat_bootstrap_interval_table
+from westata.estimators.resample import estat_bootstrap
 
 
 def _model(seed: int = 4401, n: int = 200, reps: int = 50):
@@ -61,7 +61,7 @@ def test_the_normal_interval_matches_stata() -> None:
     """MEASURED: [.4271537, .6746659] for the slope, and exact because it uses the covariance alone."""
 
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted)["rows"][1]
+    row = estat_bootstrap(model, fitted)["rows"][1]
     assert row["std_err"] == pytest.approx(0.06314203, abs=1e-8)
     assert row["normal_lower"] == pytest.approx(0.4271537, abs=1e-7)
     assert row["normal_upper"] == pytest.approx(0.6746659, abs=1e-7)
@@ -69,7 +69,7 @@ def test_the_normal_interval_matches_stata() -> None:
 
 def test_all_four_interval_types_are_reported() -> None:
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted, include_bca=True)["rows"][1]
+    row = estat_bootstrap(model, fitted, include_bca=True)["rows"][1]
     for key in (
         "normal_lower",
         "percentile_lower",
@@ -86,7 +86,7 @@ def test_the_intervals_are_ordered() -> None:
     version of this function failed (bc_lower came out ABOVE bc_upper)."""
 
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted, include_bca=True)["rows"][1]
+    row = estat_bootstrap(model, fitted, include_bca=True)["rows"][1]
     observed = row["observed"]
     for prefix in ("normal", "percentile", "bc", "bca"):
         assert row[f"{prefix}_lower"] < observed < row[f"{prefix}_upper"], prefix
@@ -98,7 +98,7 @@ def test_the_bca_interval_is_close_to_stata() -> None:
     to pass."""
 
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted, include_bca=True)["rows"][1]
+    row = estat_bootstrap(model, fitted, include_bca=True)["rows"][1]
     assert row["bca_lower"] == pytest.approx(0.4332325, abs=0.01)
     assert row["bca_upper"] == pytest.approx(0.6533967, abs=0.01)
 
@@ -108,7 +108,7 @@ def test_the_acceleration_is_small_and_finite() -> None:
     produces something order one or infinite."""
 
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted, include_bca=True)["rows"][1]
+    row = estat_bootstrap(model, fitted, include_bca=True)["rows"][1]
     assert np.isfinite(row["acceleration"])
     assert abs(row["acceleration"]) < 0.5
 
@@ -117,22 +117,22 @@ def test_bca_is_opt_in() -> None:
     """The acceleration costs one refit per observation, so it must not be computed by default."""
 
     model, fitted = _model()
-    row = estat_bootstrap_interval_table(model, fitted)["rows"][1]
+    row = estat_bootstrap(model, fitted)["rows"][1]
     assert "bca_lower" not in row
     assert "acceleration" not in row
 
 
 def test_every_coefficient_gets_a_row() -> None:
     model, fitted = _model()
-    result = estat_bootstrap_interval_table(model, fitted)
+    result = estat_bootstrap(model, fitted)
     assert len(result["rows"]) == len(np.asarray(fitted.params, dtype=float))
     assert [row["name"] for row in result["rows"]] == ["Intercept", "x"]
 
 
 def test_the_level_widens_the_normal_interval() -> None:
     model, fitted = _model()
-    narrow = estat_bootstrap_interval_table(model, fitted, level=0.90)["rows"][1]
-    wide = estat_bootstrap_interval_table(model, fitted, level=0.99)["rows"][1]
+    narrow = estat_bootstrap(model, fitted, level=0.90)["rows"][1]
+    wide = estat_bootstrap(model, fitted, level=0.99)["rows"][1]
     assert (wide["normal_upper"] - wide["normal_lower"]) > (
         narrow["normal_upper"] - narrow["normal_lower"]
     )
@@ -140,4 +140,4 @@ def test_the_level_widens_the_normal_interval() -> None:
 
 def test_the_replicate_count_is_reported() -> None:
     model, fitted = _model()
-    assert estat_bootstrap_interval_table(model, fitted)["reps"] == 50
+    assert estat_bootstrap(model, fitted)["reps"] == 50

@@ -12,7 +12,7 @@ even though ``westata.postestimation.vce.estat_vce`` documents and implements ``
 ``format``. Five methods were in this state:
 
     estat_vce                    missing equation, block, diag, format
-    estat_weak_instrument_robust missing ci, level
+    estat_weakrobust missing ci, level
     predict                      missing nooffset
     nlcom                        missing df
     testnl                       missing df, mtest
@@ -37,7 +37,7 @@ import westata as ws
 #: Pairs where the result method must mirror the free function's parameter list exactly.
 PAIRS = [
     ("estat_vce", ()),
-    ("estat_weak_instrument_robust", ()),
+    ("estat_weakrobust", ()),
     ("predict", ()),
     ("nlcom", ()),
     ("testnl", ()),
@@ -88,7 +88,7 @@ def test_weakrobust_defaults_are_the_documented_values() -> None:
     """Stated numerically because the None-for-0.95 mistake is easy to repeat."""
 
     parameters = inspect.signature(
-        ws.StataResults.estat_weak_instrument_robust
+        ws.StataResults.estat_weakrobust
     ).parameters
     assert parameters["level"].default == 0.95
     assert parameters["ci"].default is False
@@ -109,7 +109,7 @@ def test_a_weakrobust_fit_still_runs_with_no_arguments() -> None:
     y = 1.0 + 0.5 * x + rng.normal(size=n)
     ones = np.ones((n, 1))
     fitted = ws.IV2SLS(y, ones, x.reshape(-1, 1), z.reshape(-1, 1)).fit()
-    result = fitted.estat_weak_instrument_robust()
+    result = fitted.estat_weakrobust()
     assert np.isfinite(float(result.pvalue))
 
 

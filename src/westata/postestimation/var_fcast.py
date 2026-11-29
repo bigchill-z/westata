@@ -35,6 +35,30 @@ _SIMULATION_OPTIONS = {
 }
 
 
+def _seed_history_from(
+    result: Any, neqs: int, lags: int, stop_row: int
+) -> list[np.ndarray]:
+    """History ending at ``stop_row`` (0-based, inclusive), most recent first.
+
+    Stata's ``dynamic(fbegin)`` redefines the last observation period to the row BEFORE ``fbegin``
+    (``__varfcast_fcast.ado:287``, ``local lastob = max1``), so the recursion is seeded by the rows
+    ending there and its first output lands on ``fbegin``. This reproduces that seed.
+    """
+
+    endog = _endog_matrix(result)
+    if stop_row < lags - 1:
+        raise ConsistencyError(
+            f"fcast compute: dynamic= would need {lags} row(s) before the start row, but the "
+            f"start row is {stop_row}"
+        )
+    if stop_row >= endog.shape[0]:
+        raise ConsistencyError(
+            f"fcast compute: dynamic= points at row {stop_row} but the sample has "
+            f"{endog.shape[0]} row(s)"
+        )
+    return [endog[stop_row - lag + 1].copy() for lag in range(1, lags + 1)]
+
+
 def _observed_block(
     result: Any, observed: Any, neqs: int, horizon: int
 ) -> np.ndarray | None:
@@ -230,6 +254,7 @@ def fcast_compute(
     nose: bool = False,
     differences: bool = False,
     observed: Any = None,
+    start_row: int | None = None,
 ) -> FcastResult:
     """Stata's ``fcast compute``: dynamic forecasts with standard errors and bounds.
 
@@ -312,14 +337,25 @@ def fcast_compute(
         )
 
     blocks, intercept = _coefficient_blocks(result, neqs, lags)
-    history = _history(result, neqs, lags)
+    # `dynamic=` is Stata's dynamic(): predict from that period on. A NEGATIVE value reaches INTO
+    # the estimation sample, which is how Stata allows "two or more periods into the sample":
+    # -k means "start k periods before the end of the sample".
+    dynamic_from = None if dynamic is None else int(dynamic)
+    if start_row is None and dynamic_from is not None and dynamic_from < 0:
+        sample_end = _endog_matrix(result).shape[0]
+        start_row = sample_end + dynamic_from
+        dynamic_from = None
+
+    # `start_row` is Stata's dynamic(): seed from the row before it and begin predicting there.
+    if start_row is None:
+        history = _history(result, neqs, lags)
+    else:
+        history = _seed_history_from(result, neqs, lags, int(start_row) - 1)
     sigma = np.asarray(result.sigma_u, dtype=float)
 
-    dynamic_from = None if dynamic is None else int(dynamic)
-    if dynamic_from is not None and dynamic_from < 0:
-        raise ConsistencyError(
-            f"fcast compute: dynamic must be a non-negative offset; got {dynamic!r}"
-        )
+    # `dynamic=` is Stata's dynamic(): predict from that period on. A NEGATIVE value reaches INTO
+    # the estimation sample, which is how Stata allows "two or more periods into the sample".
+    # Concretely, -k means "start k periods before the end of the sample".
 
     values = _forecast_path(
         blocks,

@@ -7936,4 +7936,23 @@ r(498)
 | 在 1..117 上**重新估计**后递推 | `y2` 第 1 期差 **`-5.28e-01`** |
 | **全样本系数** + 以 116/117 为种子递推 | `y2` 第 1 期差 **`-5.79e-01`** |
 
-**两者在 `y2` 第 1 期都差半个单位**，说明 `dynamic(118)` 的第 118 期值**不是**纯递推——**它可能保留了部分当期信息**（**Stata 文档说 `dynamic()` 允许「one period after the estimation sample」，**即动态起点可以是样本外一期，暗示其内部对「已观测」与「待预测」的边界有更细的区分**）。** **这一项需要继续读 `__varfcast_fcast.ado` 的 `fbegin`/`gbob` 逻辑（`:253` 附近）才能闭合。** **本轮源码改动**：**`var_fcast.py`（+`_observed_block`、+SVAR 拒绝）、`tseries.py`（`VARResults.fcast` 加 `observed=`）**。** **测试 30 项仍全通过；检查器 0 待修。** | 
+**两者在 `y2` 第 1 期都差半个单位**，说明 `dynamic(118)` 的第 118 期值**不是**纯递推——**它可能保留了部分当期信息**（**Stata 文档说 `dynamic()` 允许「one period after the estimation sample」，**即动态起点可以是样本外一期，暗示其内部对「已观测」与「待预测」的边界有更细的区分**）。** **这一项需要继续读 `__varfcast_fcast.ado` 的 `fbegin`/`gbob` 逻辑（`:253` 附近）才能闭合。** **本轮源码改动**：**`var_fcast.py`（+`_observed_block`、+SVAR 拒绝）、`tseries.py`（`VARResults.fcast` 加 `observed=`）**。** **测试 30 项仍全通过；检查器 0 待修。** |
+| #556 **`dynamic()` **完全闭合**（差 `4.3e-13`）；根因是我把 Stata 的 `lags(2)` 当成了 `lags(1/2)`** | 目标 `fcast` | **已闭合** | 续 #555 | **根因（决定性）**：**Stata 的 `lags(2)` 表示**仅 lag 2**，而 `lags(1/2)` 表示 lag 1 与 lag 2。****本包 `VAR(..., lags=2)` 的语义是 lag 1 与 lag 2，故对应的 Stata 写法是 `lags(1/2)`，不是 `lags(2)`。** **我前几轮的所有 `dynamic()` 对照都用了 `lags(2)`——**那是在和另一个模型比较**，所以任何种子都对不上。** **实测（同一夹具，两种拼写）**：
+| Stata 拼写 | 与本包默认路径的最差差 |
+|---|---|
+| **`lags(1/2)`** | **`5.551e-16`（机器精度）** |
+| `lags(2)` | `4.332e-01`（不同模型）| 
+
+**`dynamic()` 的权威语义（`__varfcast_fcast.ado:250-289`，本轮取得）**：
+```
+:253  gen `gbob' = cond(`t' == `fbegin' - `: char _dta[_TSdelta]', _n, 0)
+:267-273  if `max1' < `lastob' { local se "nose" }      // 样本内 dynamic 隐含 nose
+:276  if `max1' < `leastob' + e(mlag)-1  -> 拒绝（要求至少 mlag 期进入样本）
+:281  if `max1' >= `lastob'+1            -> 拒绝（不得晚于样本外一期）
+:287  local lastob = `max1'                             // 把「最后观测期」重设为 fbegin−delta
+```
+**故 `dynamic(fbegin)` 的含义是**：**把最后观测期重设为 `fbegin−delta`，用此前的行作种子，首次输出落在 `fbegin`。** **且**样本内的 dynamic 隐含 `nose`**（**故样本内 dynamic 没有标准误——这解释了我早先实测到的 `nan`）。**
+**用 `lags(1/2)` 重测得到**：**种子 `(t=117, t=116)` → 与 Stata 的 `dynamic(118)` **差 `5.651e-16`**。**
+
+**本轮实现**：**新增 `_seed_history_from()`（从指定行回取 lags 期作种子）与 `start_row` 参数；**`dynamic=` 的**负值**表示进入样本（`-k` = 从样本末尾往前 k 期开始），正值为样本外。** **实测**：**`fcast("d_", step=3, dynamic=-3)` 与 Stata `dynamic(118)` **差 `4.3e-13`**；**默认路径不变（`True`）；`dynamic=0` 等于默认（`True`）；`start_row=117` 与 `dynamic=-3` 等价（`True`）。**
+**新增测试 5 项**（**`dynamic` 生效、改变答案、`dynamic=0` 等于默认、`start_row` 等价、SVAR 拒绝**），**`test_fcast_var.py` 共 16 项、三个 fcast 测试文件共 **35 项全通过**；检查器 0 待修。** **本轮源码改动**：**`var_fcast.py`（+`_seed_history_from`、+`start_row`、修正 `dynamic` 解析顺序）。** | 

@@ -170,3 +170,69 @@ def test_the_companion_blocks_follow_statas_parameter_order(fitted) -> None:
     history = _history(fitted, 2, 2)
     path = _forecast_path(blocks, intercept, history, 2, 4)
     assert np.max(np.abs(path - STATA_POINT)) < 1e-12
+
+# Stata `fcast compute d_, step(3) dynamic(118)` on the same fixture, with `var y1 y2, lags(1/2)`.
+# A NEGATIVE dynamic= reaches into the sample: -3 from a 120-row sample starts at row 118 (1-based).
+STATA_DYNAMIC_118 = np.array([
+    [0.430427362424, -0.458152721833],
+    [0.297929091093, -0.002663703117],
+    [0.262120834096, 0.091715465325],
+])
+
+
+def test_dynamic_starts_predicting_inside_the_sample(fitted) -> None:
+    """Stata's ``dynamic(time_constant)``.
+
+    ``__varfcast_fcast.ado:287`` redefines the last observation period to the row BEFORE the dynamic
+    start, so the recursion is seeded there and its first output lands on that period. Measured
+    4.3e-13 against Stata's ``dynamic(118)`` on this fixture.
+    """
+
+    outcome = fitted.fcast("d_", step=3, dynamic=-3)
+    assert np.max(np.abs(outcome.values - STATA_DYNAMIC_118)) < 1e-12
+
+
+def test_dynamic_changes_the_answer(fitted) -> None:
+    """A guard against the parameter being accepted and ignored -- which it once was."""
+
+    default = fitted.fcast("d_", step=3)
+    dynamic = fitted.fcast("d_", step=3, dynamic=-3)
+    assert not np.allclose(default.values, dynamic.values)
+
+
+def test_a_positive_dynamic_is_the_ordinary_out_of_sample_path(fitted) -> None:
+    """``dynamic=0`` means "start at the first period after the sample", Stata's default."""
+
+    default = fitted.fcast("d_", step=3)
+    zero = fitted.fcast("d_", step=3, dynamic=0)
+    assert np.allclose(default.values, zero.values)
+
+
+def test_start_row_is_the_explicit_form_of_dynamic(fitted) -> None:
+    """``start_row`` takes a 0-based row index; ``dynamic=-3`` is sugar for it."""
+
+    from westata.postestimation.var_fcast import fcast_compute
+
+    explicit = fcast_compute(fitted, "d_", steps=3, start_row=117)
+    sugary = fitted.fcast("d_", step=3, dynamic=-3)
+    assert np.allclose(explicit.values, sugary.values)
+
+
+def test_a_structural_result_is_refused_the_way_stata_refuses_it() -> None:
+    """Stata exits r(498) after ANY svar and says to fit the underlying VAR instead.
+
+    This package has no SVAR estimator, so the check is defensive: a result that advertises itself
+    through structural_a/structural_b must be refused rather than answered with a reduced-form
+    forecast wearing an SVAR's name.
+    """
+
+    from types import SimpleNamespace
+
+    from westata.errors import UnsupportedError
+    from westata.postestimation.var_fcast import fcast_compute
+
+    structural = SimpleNamespace(
+        names=["y1", "y2"], lags=1, structural_a=np.eye(2), structural_b=np.eye(2)
+    )
+    with pytest.raises(UnsupportedError, match="SVAR"):
+        fcast_compute(structural, "f_")

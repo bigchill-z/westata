@@ -54,3 +54,17 @@ _ci_env/
 # fixture: it is rewritten on every run and carries no evidence of its own.
 *.irf
 
+# A second virtualenv, created for a matplotlib-version check. `.venv/` above does not cover it
+# because the name differs, and it holds ~24k files -- none of them source.
+.venv-mpl/
+
+# pip's build isolation directories. The trailing hex suffix is RANDOM per build (they are
+# `tempfile.mkdtemp` results created in the CWD), so the pattern must be a prefix, not a fixed
+# name: `pip-build-env-zxqsp6oy` and `pip-build-env-<anything else>` are the same thing.
+pip-build-env-*/
+pip-build-tracker-*/
+
+# pytest's `--basetemp` tree when the temp root is redirected into the repository. Regenerated on
+# every run; the directory name carries the local user.
+pytest-of-*/
+

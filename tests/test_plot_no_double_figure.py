@@ -178,6 +178,7 @@ def test_make_figure_deregisters() -> None:
     buffer = io.BytesIO()
     figure.canvas.print_png(buffer)
     assert buffer.tell() > 0, "canvas produced no PNG bytes after deregistration"
+    assert type(figure.canvas).__name__ != "FigureCanvasBase"
 
 
 def test_make_axes_deregisters_and_flattens() -> None:

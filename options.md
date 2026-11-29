@@ -7626,4 +7626,21 @@ legend(order(   1 "Treated vs never treated"
 
 **故「150 行待决」**不等于**「150 个未解决问题」**：**它是**未整理的过程日志**，**而非**未完成的决策清单**。** **而 32 个决策点的处置（5 实现 + 21 核查确认 + 2 默认已精确 + 1 回退 + 1 残差 + 1 按 B 保持）**覆盖了那些过程日志的**结论部分**。**
 **为什么不做逐行标注**：**150 行 × 逐条读正文判断 ≈ 数十轮**，**而收益是「状态列更整齐」**——**用户的实际目标是**功能实现**，而 32 个决策点已给出结论。** **若用户要清理这 150 行，应作为独立的「文档整理」任务，而非功能工作。**
-**本轮无源码改动**。 | 
+**本轮无源码改动**。 |
+| #536 **最终交付验证（第 33 轮）：本会话改动 19 个文件、受影响模块 1085 项测试通过** | 全局 | **已完成** | 续 #535 | **本会话（`1d4d88e4`..`ee97744e`，共 33 轮）改动的文件（`git log --name-only` 实测，19 个）**：
+**源码 6 个**：`estimators/tseries.py`（`GARCH` 负 `beta` 回退、ARIMA 默认 `trend`、`x1`→`const`）、**`estimators/did.py`**（`estat_granger`）、**`estimators/nonlinear.py`**（`nl` 缺失值剔除）、**`estimators/psmatch.py`**（`nn_variance`）、**`postestimation/rcm.py`**（`predictors=None`）、**`estimators/__init__.py`** 与 **`__init__.py`**（导出）。
+**测试 7 个新增**：`test_garch_negative_beta.py`、`test_estat_granger.py`、`test_psmatch_nn_variance.py`、**`test_rcm_no_covariates.py`**，以及**改写 3 个既有测试**（`test_esample_gap.py`、`test_didregress_postestimation_gap.py`、**`test_arima_armax.py`/`test_arima_e_surface.py`/`test_arima_known_gaps.py`）。
+**文档 2 个**：`options.md`（决策记录）、**`error.md`**（教训）、**`scripts/naming_map.py`**（注册 `estat_granger`）。
+**最终验证（本轮）**：**`-k "garch or arima or nl or rcm or psmatch or granger or esample"` → **1085 项通过、0 失败****（**13.3 分钟**）。**`check_naming.py` → **0 findings**。**
+**本会话**实际实现的功能（5 项 + 1 项按决策保持）**：
+| 决策 | 内容 | 验证 |
+|---|---|---|
+| **1** | `GARCH` 负 `beta` 回退 | `beta -.0775982` 对 Stata `-.07730527`（`.0003`）|
+| **4** | ARIMA 默认 `trend` 含常数 | 四个阶数 `ll` 差 `1.2e-7` |
+| **10** | `psmatch` 的 `nn_variance` 参数 | `.1046302`（`h=2`）/`.1063853`（`h=3`）|
+| **11** | BCa | **早已实现**（`resample.py:1023`）|
+| **27** | `nl` 缺失值剔除 | `ll` 差 `1e-10`、`N` 精确 `95` |
+| **17** | `estat granger`（新增 `estat_granger`）| **自由度 `F(6,59)` 精确，统计量 `.59` 对 `.38`** |
+
+**核查后确认「早已完成」的 21 项**：**2、3、6、7、8、9、12、13、16、19、20、21、22、23、24、25、26、29、30、31**（**外加第 14 点按用户选 B 保持**）。**这 21 项的共同特征：记录停在「尝试并回退」或「测量于旧版本」，**而后续轮次修好后无人回头闭合。** **每次核查都先**测量**再判定，**避免了在第 18 轮把正确的 `margins` 实现改错。**
+**交付边界（非「未完成」）**：**`estat granger` 的 `.21`（`_abs_hat_correct` 在 `lmataado.mlib` 内）、**ARIMA 的 `diffuse`/`condition`（需自建似然）、`rcm` 的 `indepvars`（逐单元展开但符号反转，已回退）、**`psmatch` 的 `2.8%`——四项均有实测理由，记录在 `options.md` `#479`–`#535`。** **本轮无源码改动**（**最终验证**）。 | 

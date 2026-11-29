@@ -1460,7 +1460,7 @@ would read as a defect.
 
 ## What 0.4.1 added
 
-Eight pieces of functionality, and two of them change numbers rather than only
+Ten pieces of functionality, and two of them change numbers rather than only
 extending the surface.
 
 ### ARCH-in-mean, and negative GARCH weights
@@ -1529,6 +1529,61 @@ estimate's `nn()` -- defaulting to Stata's 2.
 
 `estat granger` is new: the no-anticipation test after `didregress`, reachable as
 `ws.estat_granger(fit)` or `fit.estat_granger()`.
+
+### Dynamic forecasting: `fcast`
+
+`fcast compute` writes four variables per endogenous variable and `fcast graph` draws them.
+The suffixes are `_se`/`_lb`/`_ub` -- reading only the help file's prose makes `_lo`/`_hi` an easy
+guess, and running it is what settles the question.
+
+```python
+rng = np.random.default_rng(4401)
+n = 120
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+for t in range(1, n):
+    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()
+
+fitted = ws.VAR(pd.DataFrame({"y1": y1, "y2": y2}), lags=2).fit()
+outcome = fitted.fcast("f_", step=4)
+print(list(outcome.to_frame().columns))
+```
+
+The point forecasts are exact against Stata (`5.55e-16`). The standard errors are not: Stata
+computes their parameter-uncertainty term in `_varfstd`, and `which _varfstd` reports that as a
+BUILT-IN command -- it is compiled into Stata. This package substitutes the delta method over
+`stata_cov_params`, which lands within `0.78%`. For `vec` the substitute is a finite-sample scale
+and the residual is a constant `0.3384%`.
+
+`dynamic()` starts the recursion inside the sample:
+
+```python
+inside = fitted.fcast("d_", step=3, dynamic=-3)
+print(round(float(inside.values[0, 0]), 8))
+```
+
+A NEGATIVE value is the one that reaches into the sample: `-3` on a 120-row sample begins at row
+118, which is Stata's `dynamic(118)`. Measured `4.3e-13` against Stata. The trap that cost two
+rounds of this investigation: Stata's `lags(2)` means lag 2 ONLY, while `lags(1/2)` means lags 1
+and 2. This package's `VAR(..., lags=2)` is the latter, so comparing against `lags(2)` silently
+compares two different models.
+
+`fcast` after `svar` is refused -- by Stata, not by this package:
+
+    fcast compute may not be used after fitting an overidentified SVAR model
+    to get these statistics for the underlying VAR, fit it with var, then run fcast compute
+    r(498)
+
+Stata refuses even when the restrictions are exactly identifying, so the gate is the MODEL TYPE.
+`ws.fcast_compute` raises with that same advice rather than answering with a reduced-form forecast
+under a structural name.
+
+`fcast` after `ivsvar` IS allowed, and its numbers equal the `var` forecast to `+0.00e+00` -- the
+structural constraints shape how shocks are interpreted, not the conditional mean. That is why
+`ivsvar` here keeps a real `VARResults` inside and reuses one implementation. `ws.ivsvar` implements
+Stata's `gmm` estimator with one target shock, following `_ivsvar_gmm.ado:79-94` for the reduced
+form and `:199` for the moment condition.
 
 ### What 0.4.1 does not do
 

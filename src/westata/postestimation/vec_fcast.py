@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 
 from westata.errors import ConsistencyError, UnsupportedError
-from westata.postestimation.fcast import DEFAULT_LEVEL, FcastResult, _normal_quantile
+from westata.postestimation.fcast import DEFAULT_LEVEL, FcastResults, _normal_quantile
 
 
 def _vec_endog(result: Any) -> np.ndarray:
@@ -86,7 +86,7 @@ def vec_fcast_compute(
     level: float = DEFAULT_LEVEL,
     nose: bool = False,
     differences: bool = False,
-) -> FcastResult:
+) -> FcastResults:
     """Stata's ``fcast compute`` after ``vec``.
 
     Levels are produced by integrating the differenced recursion; ``differences=True`` also
@@ -145,7 +145,7 @@ def vec_fcast_compute(
 
     if nose:
         zeros = np.full_like(level_path, np.nan)
-        return FcastResult(
+        return FcastResults(
             names=names,
             prefix=prefix,
             values=level_path,
@@ -177,7 +177,7 @@ def vec_fcast_compute(
         )
         standard_errors[step] = np.sqrt(np.maximum(np.diag(variance) * scale, 0.0))
 
-    return FcastResult(
+    return FcastResults(
         names=names,
         prefix=prefix,
         values=level_path,

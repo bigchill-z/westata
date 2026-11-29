@@ -1,0 +1,38 @@
+{
+  "fcast_compute": {
+    "stata": "fcast compute",
+    "en": "Stata's ``fcast compute`` after ``var`` or ``vec``: dynamic forecasts with their standard errors and confidence bounds. Writes what Stata writes -- ``prefix`` + varname plus ``_se``/``_lb``/``_ub`` (NOT ``_lo``/``_hi``, which the help file's prose makes easy to guess wrong). ``steps=`` is ``step(#)``; ``dynamic=`` is ``dynamic()`` and a NEGATIVE value reaches into the estimation sample, as Stata allows. The point forecasts are exact against Stata (``5.55e-16``); the standard errors carry a measured residual because Stata computes their parameter-uncertainty term in ``_varfstd``, which ``which _varfstd`` reports as a compiled built-in.",
+    "zh": "Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）；标准误带有一个实测残差，因为 Stata 在 `_varfstd` 里算参数不确定性项，而 `which _varfstd` 报告它是编译内置命令。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 120\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nfor t in range(1, n):\n    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()\nframe = pd.DataFrame({'y1': y1, 'y2': y2})\nfitted = ws.VAR(frame, lags=2).fit()\noutcome = ws.fcast_compute(fitted, 'f_', steps=2)\nprint(list(outcome.to_frame().columns))"
+  },
+  "fcast_graph": {
+    "stata": "fcast graph",
+    "en": "``fcast graph``: plot the forecasts ``fcast compute`` produced, one panel per forecasted variable. Stata's ``noci`` becomes ``confidence_bands=False`` here, because this package names the positive side of a switch (``irf_graph`` handles Stata's ``noci`` the same way). ``observed=`` overlays the realised values, and ``differences=True`` draws the first-differenced forecasts, which only a ``vec`` fit produces and which implies no bands.",
+    "zh": "`fcast graph`：把 `fcast compute` 产生的预测画出来，每个预测变量一个面板。Stata 的 `noci` 在这里是 `confidence_bands=False`，因为本包为开关取正面命名（`irf_graph` 处理 Stata 的 `noci` 用同样方式）。`observed=` 叠加实际观测值；`differences=True` 画一阶差分预测，只有 `vec` 拟合才有，且隐含不画置信带。",
+    "example": "import matplotlib\nmatplotlib.use('Agg')\nimport numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 80\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nfor t in range(1, n):\n    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()\noutcome = ws.VAR(pd.DataFrame({'y1': y1, 'y2': y2}), lags=2).fit().fcast('f_', step=3)\nprint(len(ws.fcast_graph(outcome).axes))"
+  },
+  "ivsvar": {
+    "stata": "ivsvar",
+    "en": "Instrumental-variables (proxy) SVAR. Stata's syntax puts the ESTIMATOR first -- ``ivsvar gmm (target = instruments) other_vars, lags(#)`` -- and a bare variable list is rejected with \"y1 is not a valid estimator\". The reduced-form VAR is fitted first (``_ivsvar_gmm.ado:79``) and its ``e(Sigma)``/``e(b)`` are lifted (``:92-94``); the GMM stage then solves the moment at ``:199``, which under just-identification is ``mean(resid_i * instrument_residual)``. Only the ``gmm`` estimator with ONE target shock is implemented; ``mdist`` and multiple targets raise with their reasons.",
+    "zh": "工具变量（代理）SVAR。Stata 的语法把**估计器**放在最前——`ivsvar gmm (target = instruments) other_vars, lags(#)`——裸变量列表会被拒绝并报「y1 is not a valid estimator」。它先拟合简化式 VAR（`_ivsvar_gmm.ado:79`）并取其 `e(Sigma)`/`e(b)`（`:92-94`），随后 GMM 阶段解 `:199` 的矩条件，在恰识别下即 `mean(resid_i * instrument_residual)`。本包只实现 `gmm` 估计器与**单个**目标冲击；`mdist` 与多目标冲击会带理由抛错。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 200\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nproxy = np.zeros(n)\nfor t in range(1, n):\n    shock = rng.normal()\n    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)\n    proxy[t] = shock + rng.normal(scale=0.2)\nframe = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})\noutcome = ws.ivsvar(frame, 'y1', 'proxy', ['y1', 'y2'], lags=1)\nprint(outcome.target, round(float(outcome.impact[0]), 4))"
+  },
+  "IVSVAR": {
+    "stata": "ivsvar (the class form)",
+    "en": "Class form of ``ivsvar``, so it exposes ``from_variables(...).fit()`` like ``VAR`` and ``VECM``. Stata spells the endogenous block as a varlist, which is why ``from_variables`` takes it as one string.",
+    "zh": "`ivsvar` 的类形式，因此与其他估计器一样提供 `from_variables(...).fit()`。Stata 把内生变量块写成 varlist，故 `from_variables` 接受一个字符串。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 150\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nproxy = np.zeros(n)\nfor t in range(1, n):\n    shock = rng.normal()\n    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)\n    proxy[t] = shock + rng.normal(scale=0.2)\nframe = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})\nmodel = ws.IVSVAR.from_variables('y1 y2', 'y1', 'proxy', frame, lags=1)\nprint(model.fit().names)"
+  },
+  "IvSvarResults": {
+    "stata": "ivsvar (what it reports)",
+    "en": "An ``ivsvar`` fit. Holds the underlying ``VARResults`` -- everything ``fcast`` needs lives there, which is how Stata arranges it -- plus the structural ``impact`` coefficients (Stata's 1 x neqs ``e(b)``). ``stderr_impact`` is ``None``: Stata derives those from its compiled ``gmm`` machinery, and reporting an invented number would be worse than reporting none.",
+    "zh": "一次 `ivsvar` 拟合。它持有底层 `VARResults`——`fcast` 所需的一切都在那里，Stata 也是这样组织的——外加结构 `impact` 系数（Stata 的 1×neqs `e(b)`）。`stderr_impact` 为 `None`：Stata 从编译的 `gmm` 机制导出那些标准误，而报告一个编造的数字比不报更糟。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 150\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nproxy = np.zeros(n)\nfor t in range(1, n):\n    shock = rng.normal()\n    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)\n    proxy[t] = shock + rng.normal(scale=0.2)\nframe = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})\noutcome = ws.ivsvar(frame, 'y1', 'proxy', ['y1', 'y2'], lags=1)\nprint(outcome.stderr_impact, list(outcome.to_dict()))"
+  },
+  "FcastResults": {
+    "stata": "fcast compute (what it returns)",
+    "en": "What ``fcast compute`` produces: ``values``, ``standard_errors``, ``lower`` and ``upper``, each ``(steps, neqs)`` in the model's own variable order, plus ``to_frame()`` which names the columns the way Stata names the variables it creates. ``plot()`` forwards to ``fcast_graph``.",
+    "zh": "`fcast compute` 的产物：`values`、`standard_errors`、`lower`、`upper`，每个都是 `(steps, neqs)` 且按模型自身的变量顺序排列；另有 `to_frame()`，其列名与 Stata 创建的变量名一致。`plot()` 转发到 `fcast_graph`。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 60\ny1 = np.zeros(n)\ny2 = np.zeros(n)\nfor t in range(1, n):\n    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()\n    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()\noutcome = ws.VAR(pd.DataFrame({'y1': y1, 'y2': y2}), lags=2).fit().fcast('f_', step=2)\nprint(outcome.values.shape, len(outcome.names))"
+  }
+}

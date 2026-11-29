@@ -90,7 +90,7 @@ def _normal_quantile(level: float) -> float:
 
 
 @dataclass
-class FcastResult:
+class FcastResults:
     """What ``fcast compute`` produces: point forecasts plus their inference.
 
     ``values`` is ``(steps, neqs)`` in the model's own variable order, and each companion
@@ -158,3 +158,9 @@ class FcastResult:
                     f"   [{self.lower[step, position]:>12.6f}, {self.upper[step, position]:>12.6f}]"
                 )
         return "\n".join(lines)
+
+
+#: The contract names result classes with a plural `Results`; this alias keeps the singular
+#: spelling working for callers who already wrote it (`stata_cov_params` and the rest of the
+#: package's history show both spellings in use).
+FcastResult = FcastResults

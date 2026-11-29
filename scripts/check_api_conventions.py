@@ -1167,6 +1167,10 @@ COV_TYPE_ROBUST_REFUSED = frozenset(
         "PanelPoisson",
         "PanelNbRegress",
         "DIDRegress",
+        # ivsvar's fit() takes no cov_type: the reduced-form VAR is fitted by VAR and its own
+        # covariance is what the estimator reports, so offering a robust switch here would
+        # describe a choice this command does not make.
+        "IVSVAR",
     }
 )
 

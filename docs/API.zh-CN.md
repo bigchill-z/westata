@@ -19,7 +19,7 @@ _westata 版本: 0.4.1 · 生成脚本 `docs/render_api_reference.py`_
 - **后估计函数** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_firststage`](#estat_firststage), [`estat_gof`](#estat_gof), [`estat_hettest`](#estat_hettest), [`estat_ic`](#estat_ic), [`estat_imtest`](#estat_imtest), [`estat_overid`](#estat_overid), [`estat_ovtest`](#estat_ovtest), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_esize`](#estat_esize), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weakrobust`](#estat_weakrobust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_corrgram`](#estat_corrgram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
 - **已拟合结果对象** — [`StataResults`](#stataresults), [`params`](#params), [`bse`](#bse), [`pvalues`](#pvalues), [`tvalues`](#tvalues), [`zvalues`](#zvalues), [`fvalue`](#fvalue), [`llf`](#llf), [`aic`](#aic), [`bic`](#bic), [`nobs`](#nobs), [`df_model`](#df_model), [`df_resid`](#df_resid), [`dist`](#dist), [`model_name`](#model_name), [`cov_type`](#cov_type), [`cov`](#cov), [`e`](#e), [`fittedvalues`](#fittedvalues), [`resid`](#resid), [`rsquared`](#rsquared), [`rsquared_adj`](#rsquared_adj), [`model_data`](#model_data), [`converged`](#converged), [`iterations`](#iterations), [`grad_norm`](#grad_norm), [`param_names`](#param_names), [`test`](#test), [`lincom`](#lincom), [`predict`](#predict), [`summary`](#summary), [`wald_test`](#wald_test), [`cov_params`](#cov_params), [`conf_int`](#conf_int), [`fitted_series`](#fitted_series), [`level`](#level), [`model`](#model), [`odds_ratios`](#odds_ratios), [`resid_series`](#resid_series), [`response_name`](#response_name), [`stata_cov_params`](#stata_cov_params), [`stata_factor_terms`](#stata_factor_terms), [`stata_param_names`](#stata_param_names), [`stata_params`](#stata_params)
 - **错误与支撑类型** — [`WestataError`](#westataerror), [`ConsistencyError`](#consistencyerror), [`ConvergenceError`](#convergenceerror), [`FormulaError`](#formulaerror), [`UnsupportedError`](#unsupportederror), [`WeightError`](#weighterror), [`ExpListError`](#explisterror), [`PackageNotFoundError`](#packagenotfounderror), [`StoredResults`](#storedresults), [`WeightSpec`](#weightspec), [`WEIGHT_TYPES`](#weight_types), [`SSC`](#ssc), [`VceMatrix`](#vcematrix), [`ParsedExpressionList`](#parsedexpressionlist), [`WaldTest`](#waldtest), [`LincomResults`](#lincomresults), [`IcResults`](#icresults), [`VifResults`](#vifresults), [`MarginsResults`](#marginsresults), [`GofResults`](#gofresults), [`ClassificationResults`](#classificationresults), [`HetTestResults`](#hettestresults), [`ImTestResults`](#imtestresults), [`OvTestResults`](#ovtestresults), [`EndogenousResults`](#endogenousresults), [`FirstStageResults`](#firststageresults), [`OverIdResults`](#overidresults), [`LRTestResults`](#lrtestresults), [`HausmanResults`](#hausmanresults)
-- **其他名称** — [`AcTable`](#actable), [`AcprTable`](#acprtable), [`Areg`](#areg), [`AucResults`](#aucresults), [`AvPlotTable`](#avplottable), [`AvPlotsTable`](#avplotstable), [`BgTestResults`](#bgtestresults), [`Breitung`](#breitung), [`BreitungResults`](#breitungresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`CprTable`](#cprtable), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`Fisher`](#fisher), [`FisherResults`](#fisherresults), [`GeneralizedNegBinRegress`](#generalizednegbinregress), [`Hadri`](#hadri), [`HadriResults`](#hadriresults), [`HarrisTzavalis`](#harristzavalis), [`HarrisTzavalisResults`](#harristzavalisresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfStore`](#irfstore), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`Lvr2Table`](#lvr2table), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PacTable`](#pactable), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelRegressPA`](#panelregresspa), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PlaceboResults`](#placeboresults), [`PlaceboRow`](#placeborow), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdFuzzy`](#rdfuzzy), [`RdFuzzyResults`](#rdfuzzyresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`RvfTable`](#rvftable), [`RvpTable`](#rvptable), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`ac_table`](#ac_table), [`acpr_table`](#acpr_table), [`adjust_pvalues`](#adjust_pvalues), [`av_table`](#av_table), [`avplots_table`](#avplots_table), [`breitung`](#breitung), [`correlogram`](#correlogram), [`cpr_table`](#cpr_table), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`diagnostic_plots`](#diagnostic_plots), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_bdecomp`](#estat_bdecomp), [`estat_bootstrap`](#estat_bootstrap), [`estat_granger`](#estat_granger), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`fisher`](#fisher), [`format_ereturn_list`](#format_ereturn_list), [`hadri`](#hadri), [`harris_tzavalis`](#harris_tzavalis), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_store`](#irf_store), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`lvr2_table`](#lvr2_table), [`pac_table`](#pac_table), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`plotting`](#plotting), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_fuzzy`](#rd_fuzzy), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`rvf_table`](#rvf_table), [`rvp_table`](#rvp_table), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`varstable_table`](#varstable_table), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
+- **其他名称** — [`AcTable`](#actable), [`AcprTable`](#acprtable), [`Areg`](#areg), [`AucResults`](#aucresults), [`AvPlotTable`](#avplottable), [`AvPlotsTable`](#avplotstable), [`BgTestResults`](#bgtestresults), [`Breitung`](#breitung), [`BreitungResults`](#breitungresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`CprTable`](#cprtable), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`FcastResults`](#fcastresults), [`Fisher`](#fisher), [`FisherResults`](#fisherresults), [`GeneralizedNegBinRegress`](#generalizednegbinregress), [`Hadri`](#hadri), [`HadriResults`](#hadriresults), [`HarrisTzavalis`](#harristzavalis), [`HarrisTzavalisResults`](#harristzavalisresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`IVSVAR`](#ivsvar), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfStore`](#irfstore), [`IrfTable`](#irftable), [`IvSvarResults`](#ivsvarresults), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`Lvr2Table`](#lvr2table), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PacTable`](#pactable), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelRegressPA`](#panelregresspa), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PlaceboResults`](#placeboresults), [`PlaceboRow`](#placeborow), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdFuzzy`](#rdfuzzy), [`RdFuzzyResults`](#rdfuzzyresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`RvfTable`](#rvftable), [`RvpTable`](#rvptable), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`ac_table`](#ac_table), [`acpr_table`](#acpr_table), [`adjust_pvalues`](#adjust_pvalues), [`av_table`](#av_table), [`avplots_table`](#avplots_table), [`breitung`](#breitung), [`correlogram`](#correlogram), [`cpr_table`](#cpr_table), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`diagnostic_plots`](#diagnostic_plots), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_bdecomp`](#estat_bdecomp), [`estat_bootstrap`](#estat_bootstrap), [`estat_granger`](#estat_granger), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`fcast_compute`](#fcast_compute), [`fcast_graph`](#fcast_graph), [`fisher`](#fisher), [`format_ereturn_list`](#format_ereturn_list), [`hadri`](#hadri), [`harris_tzavalis`](#harris_tzavalis), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_store`](#irf_store), [`irf_table`](#irf_table), [`ivsvar`](#ivsvar), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`lvr2_table`](#lvr2_table), [`pac_table`](#pac_table), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`plotting`](#plotting), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_fuzzy`](#rd_fuzzy), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`rvf_table`](#rvf_table), [`rvp_table`](#rvp_table), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`varstable_table`](#varstable_table), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
 
 ## 稳健标准误：Stata 的 `robust` 与 `HC0`/`HC1` 的对应关系
 
@@ -7318,6 +7318,39 @@ print('see estat_endogenous for a runnable end-to-end example')
 None
 ```
 
+### `FcastResults`
+
+**Stata 指令:** `fcast compute (what it returns)`
+
+`fcast compute` 的产物：`values`、`standard_errors`、`lower`、`upper`，每个都是 `(steps, neqs)` 且按模型自身的变量顺序排列；另有 `to_frame()`，其列名与 Stata 创建的变量名一致。`plot()` 转发到 `fcast_graph`。
+
+**签名**
+
+```python
+ws.FcastResults(names: 'list[str]', prefix: 'str', values: 'np.ndarray', standard_errors: 'np.ndarray', lower: 'np.ndarray', upper: 'np.ndarray', level: 'float', steps: 'int', dynamic_from: 'int | None' = None, differences: 'np.ndarray | None' = None, parameter_term_included: 'bool' = True) -> None
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 60
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+for t in range(1, n):
+    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()
+outcome = ws.VAR(pd.DataFrame({'y1': y1, 'y2': y2}), lags=2).fit().fcast('f_', step=2)
+print(outcome.values.shape, len(outcome.names))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `Fisher`
 
 **Stata 指令:** `xtunitroot fisher (the class form)`
@@ -7607,6 +7640,49 @@ ws.IRF_STATISTICS
 ('irf', 'oirf', 'dm', 'cirf', 'coirf', 'cdm', 'fevd', 'sirf', 'csirf', 'sfevd')
 ```
 
+### `IVSVAR`
+
+**Stata 指令:** `ivsvar (the class form)`
+
+`ivsvar` 的类形式，因此与其他估计器一样提供 `from_variables(...).fit()`。Stata 把内生变量块写成 varlist，故 `from_variables` 接受一个字符串。
+
+**签名**
+
+```python
+ws.IVSVAR(frame: 'pd.DataFrame', target: 'str | Sequence[str]', instruments: 'str | Sequence[str]', *, lags: 'int' = 1, variables: 'Sequence[str] | None' = None, estimator: 'str' = 'gmm', scale: 'float' = 1.0, trend: 'str' = 'c') -> 'None'
+```
+
+**`IVSVAR.fit`**
+
+```python
+IVSVAR.fit(self, *, level: 'float | None' = None) -> 'IvSvarResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 150
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+proxy = np.zeros(n)
+for t in range(1, n):
+    shock = rng.normal()
+    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)
+    proxy[t] = shock + rng.normal(scale=0.2)
+frame = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})
+model = ws.IVSVAR.from_variables('y1 y2', 'y1', 'proxy', frame, lags=1)
+print(model.fit().names)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `ImpulseResponse`
 
 **Stata 指令:** `irf table irf`
@@ -7747,6 +7823,43 @@ for _t in range(1, 60):
 frame = pd.DataFrame({'t': range(1, 61), 'dlny': y})
 fit = ws.varbasic(frame, 'dlny', lags=1, time='t')
 print(ws.irf_table(fit).responses[0].steps)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `IvSvarResults`
+
+**Stata 指令:** `ivsvar (what it reports)`
+
+一次 `ivsvar` 拟合。它持有底层 `VARResults`——`fcast` 所需的一切都在那里，Stata 也是这样组织的——外加结构 `impact` 系数（Stata 的 1×neqs `e(b)`）。`stderr_impact` 为 `None`：Stata 从编译的 `gmm` 机制导出那些标准误，而报告一个编造的数字比不报更糟。
+
+**签名**
+
+```python
+ws.IvSvarResults(target: 'str', instruments: 'list[str]', var_results: 'Any', impact: 'np.ndarray', stderr_impact: 'np.ndarray | None' = None, scale: 'float' = 1.0, estimator: 'str' = 'gmm', notes: 'list[str]' = <factory>) -> None
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 150
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+proxy = np.zeros(n)
+for t in range(1, n):
+    shock = rng.normal()
+    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)
+    proxy[t] = shock + rng.normal(scale=0.2)
+frame = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})
+outcome = ws.ivsvar(frame, 'y1', 'proxy', ['y1', 'y2'], lags=1)
+print(outcome.stderr_impact, list(outcome.to_dict()))
 ```
 
 **输出**
@@ -10047,6 +10160,76 @@ Standard errors in parentheses
 * p<0.05, ** p<0.01, *** p<0.001
 ```
 
+### `fcast_compute`
+
+**Stata 指令:** `fcast compute`
+
+Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）；标准误带有一个实测残差，因为 Stata 在 `_varfstd` 里算参数不确定性项，而 `which _varfstd` 报告它是编译内置命令。
+
+**签名**
+
+```python
+ws.fcast_compute(result: 'Any', prefix: 'str', *, steps: 'int' = 1, dynamic: 'int | None' = None, level: 'float' = 0.95, nose: 'bool' = False, differences: 'bool' = False, observed: 'Any' = None, start_row: 'int | None' = None) -> 'FcastResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 120
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+for t in range(1, n):
+    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()
+frame = pd.DataFrame({'y1': y1, 'y2': y2})
+fitted = ws.VAR(frame, lags=2).fit()
+outcome = ws.fcast_compute(fitted, 'f_', steps=2)
+print(list(outcome.to_frame().columns))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `fcast_graph`
+
+**Stata 指令:** `fcast graph`
+
+`fcast graph`：把 `fcast compute` 产生的预测画出来，每个预测变量一个面板。Stata 的 `noci` 在这里是 `confidence_bands=False`，因为本包为开关取正面命名（`irf_graph` 处理 Stata 的 `noci` 用同样方式）。`observed=` 叠加实际观测值；`differences=True` 画一阶差分预测，只有 `vec` 拟合才有，且隐含不画置信带。
+
+**签名**
+
+```python
+ws.fcast_graph(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'
+```
+
+**示例**
+
+```python
+import matplotlib
+matplotlib.use('Agg')
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 80
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+for t in range(1, n):
+    y1[t] = 0.6 * y1[t - 1] + 0.2 * y2[t - 1] + rng.normal()
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + rng.normal()
+outcome = ws.VAR(pd.DataFrame({'y1': y1, 'y2': y2}), lags=2).fit().fcast('f_', step=3)
+print(len(ws.fcast_graph(outcome).axes))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `fisher`
 
 **Stata 指令:** `xtunitroot fisher`
@@ -10332,6 +10515,43 @@ for _t in range(1, 60):
 frame = pd.DataFrame({'t': range(1, 61), 'dlny': y})
 fit = ws.varbasic(frame, 'dlny', lags=1, time='t')
 print(ws.irf_table(fit))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `ivsvar`
+
+**Stata 指令:** `ivsvar`
+
+工具变量（代理）SVAR。Stata 的语法把**估计器**放在最前——`ivsvar gmm (target = instruments) other_vars, lags(#)`——裸变量列表会被拒绝并报「y1 is not a valid estimator」。它先拟合简化式 VAR（`_ivsvar_gmm.ado:79`）并取其 `e(Sigma)`/`e(b)`（`:92-94`），随后 GMM 阶段解 `:199` 的矩条件，在恰识别下即 `mean(resid_i * instrument_residual)`。本包只实现 `gmm` 估计器与**单个**目标冲击；`mdist` 与多目标冲击会带理由抛错。
+
+**签名**
+
+```python
+ws.ivsvar(data: 'pd.DataFrame', target: 'str', instruments: 'str | Sequence[str]', variables: 'Sequence[str] | None' = None, *, lags: 'int' = 1, estimator: 'str' = 'gmm', scale: 'float' = 1.0) -> 'IvSvarResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 200
+y1 = np.zeros(n)
+y2 = np.zeros(n)
+proxy = np.zeros(n)
+for t in range(1, n):
+    shock = rng.normal()
+    y1[t] = 0.6 * y1[t - 1] + 0.3 * shock + rng.normal(scale=0.5)
+    y2[t] = 0.3 * y1[t - 1] + 0.5 * y2[t - 1] + 0.5 * shock + rng.normal(scale=0.5)
+    proxy[t] = shock + rng.normal(scale=0.2)
+frame = pd.DataFrame({'y1': y1, 'y2': y2, 'proxy': proxy})
+outcome = ws.ivsvar(frame, 'y1', 'proxy', ['y1', 'y2'], lags=1)
+print(outcome.target, round(float(outcome.impact[0]), 4))
 ```
 
 **输出**

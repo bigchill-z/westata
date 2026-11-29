@@ -26,11 +26,11 @@ from typing import Any, Sequence
 import numpy as np
 
 from westata.errors import ConsistencyError
-from westata.postestimation.fcast import FcastResult
+from westata.postestimation.fcast import FcastResults
 
 
 def fcast_graph(
-    result: FcastResult,
+    result: FcastResultss,
     *,
     variables: Sequence[str] | None = None,
     confidence_bands: bool = True,

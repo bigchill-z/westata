@@ -315,7 +315,7 @@ docs/              design spec and implementation plans
 
 ## What 0.4.1 added
 
-Six commands gained functionality, and two behaviours changed in ways that can
+Ten commands gained functionality, and two behaviours changed in ways that can
 move a number:
 
 | Feature | What it does | Measured against Stata |
@@ -328,12 +328,21 @@ move a number:
 | `nl(hasconstant=)` | Declares a constant term when the automatic inference does not recognise one. The name is validated and the option is refused alongside `noconstant`. | `df_m`/`r2` exact. |
 | `teffects psmatch(nn_variance=)` | The variance pass's match count, separate from the point estimate's `nn()`. Defaults to Stata's 2. | `.1046302` at `nn_variance=2`. |
 | `estat granger` | The no-anticipation test after `didregress`. | `F(6, 59)` df exact; statistic see the deviations table. |
+| `fcast compute` / `fcast graph` | Stata's dynamic forecasts after `var` and `vec`: point forecasts, standard errors, and the `_se`/`_lb`/`_ub` variables Stata writes, plus the graph. `dynamic()` starts the recursion inside the sample. | Point forecasts `5.55e-16`; `dynamic()` `4.3e-13`; `vec` point forecasts `4.7e-13`. Standard errors carry a measured residual (`0.78%` for `var`, a constant `0.3384%` for `vec`) because Stata computes their parameter term in `_varfstd`, a compiled built-in. |
+| `ivsvar` | Instrumental-variables (proxy) SVAR. The reduced-form VAR is fitted first and its `e(Sigma)`/`e(b)` are reused, exactly as Stata does; the GMM stage solves the proxy moment condition for the structural impact. | `e(Sigma)` identical to Stata's to every digit; `fcast` after it `6.11e-16`. Stata's own `ivsvar` and `var` forecasts agree to `+0.00e+00`, which is why one implementation serves both. |
 
 Two limitations, both measured rather than assumed, are stated plainly in
 [the changelog](CHANGELOG.md): `didregress vce(hc2)` stays refused because
 reverse-solving its finite-sample factor produces a negative absorbed-variable
 count, and ARIMA's `diffuse`/`condition` are not offered because the default
 already reproduces Stata's `plain` likelihood to `2e-7`.
+
+`fcast` after `svar` is **refused by Stata itself** (`r(498)`: "may not be used after fitting an
+overidentified SVAR model ... fit it with var"), so this package raises the same way rather than
+answering with a reduced-form forecast under a structural name. Two capabilities beyond that are
+absent: `ivsvar`'s `mdist` estimator and its multiple-target case, both of which need A/B
+constraint matrices, and the structural impact standard errors, which Stata derives from its
+compiled `gmm` machinery -- reported as `None` rather than invented.
 
 ## Known deviations
 

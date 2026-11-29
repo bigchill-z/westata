@@ -21,7 +21,7 @@ import numpy as np
 from westata.errors import ConsistencyError, UnsupportedError
 from westata.postestimation.fcast import (
     DEFAULT_LEVEL,
-    FcastResult,
+    FcastResults,
     _normal_quantile,
 )
 
@@ -255,7 +255,7 @@ def fcast_compute(
     differences: bool = False,
     observed: Any = None,
     start_row: int | None = None,
-) -> FcastResult:
+) -> FcastResults:
     """Stata's ``fcast compute``: dynamic forecasts with standard errors and bounds.
 
     Parameters
@@ -372,7 +372,7 @@ def fcast_compute(
 
     if nose:
         zeros = np.full_like(values, np.nan)
-        return FcastResult(
+        return FcastResults(
             names=names,
             prefix=prefix,
             values=values,
@@ -405,7 +405,7 @@ def fcast_compute(
         variance = np.diag(innovation) + parameter_term
         standard_errors[step] = np.sqrt(np.maximum(variance, 0.0))
 
-    return FcastResult(
+    return FcastResults(
         names=names,
         prefix=prefix,
         values=values,

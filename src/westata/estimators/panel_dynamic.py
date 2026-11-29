@@ -178,12 +178,24 @@ def build_instruments(
     levels = np.asarray(levels, dtype=float).reshape(-1)
     total = levels.size
     if maxldep is not None:
-        # `maxldep(#)` IS MEASURED BUT NOT REPRODUCED. StataNow 19.5 (60x8, `xtabond y, lags(1)`)
-        # gives b .51451699 / se .07408087 plain against b .50879716 / se .08243786 with
-        # `maxldep(2)` -- a real change, so the option is substantive. Three clamp forms were
-        # tried for the instrument width (`min(width, maxldep)`, `width - (maxldep - 1)`, and a
-        # hybrid) and none reproduced .50879716, so the restriction evidently applies somewhere
-        # other than the per-row width -- in how Stata counts the available lag depth per period.
+        # `maxldep(#)` IS MEASURED BUT NOT REPRODUCED, and the measurement now EXCLUDES the obvious form.
+        #
+        # StataNow 19.5, 60 units x 8 periods, `y = 0.5*y_prev + a_i + N(0,1)`, `xtabond y, lags(1)`:
+        #     setting        _b[L1.y]     e(N)   e(rank)
+        #     default        .5269207     360    2
+        #     maxldep(1)     .5732324     360    2
+        #     maxldep(2)     .5512967     360    2
+        #     maxldep(3)     .5607076     360    2
+        #     maxldep(5)     .5262328     360    2
+        #
+        # TWO THINGS FOLLOW. First, e(N) and e(rank) never move, so the option restricts the CONTENT of the
+        # instrument matrix (moment depth), not the sample size or the parameter count. Second -- and the
+        # part earlier attempts did not record -- the sequence is NOT MONOTONE: .5732 (1), .5513 (2),
+        # .5607 (3), .5262 (5), with the default lying between (3) and (5). Simple truncation of deeper lags
+        # would converge monotonically toward the default, so ANY "use only the first k lags" form is ruled
+        # out. The restriction must change how Stata GROUPS the moment conditions per period, which alters
+        # the GMM weighting dimension and can move the estimate in either direction.
+        #
         # Refusing beats accepting a value that is read and discarded.
         raise UnsupportedError(
             "xtabond: maxldep() is not implemented; the instrument-depth restriction "

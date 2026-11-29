@@ -7,6 +7,75 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.4.1] - 2026-11-29
+
+### Added
+
+- **`estat granger`** for `didregress`/`xtdidregress` -- the no-anticipation test, as
+  `ws.estat_granger(fit)` and `fit.estat_granger()`. The regression follows `_did_test.ado:212-235`
+  (placebo indicators `F_t = (timevar >= t) if treat == 1`, one per pretreatment period after the first,
+  against `i.timevar` and `i.treatpost` with the group absorbed). **The degrees of freedom match Stata
+  exactly** -- `F(6, 59)` on the 60x15 fixture -- while the statistic is `0.59` against Stata's `0.38`;
+  the residual is `_abs_hat_correct`, whose definition lives in `lmataado.mlib`.
+
+- **`GARCH(..., archm=True)`** -- ARCH-in-mean. The ARCHM regressor is the LAGGED conditional variance
+  and the two equations are mutually recursive, so this uses a self-built likelihood rather than the
+  `arch` package. Three variance parameters agree to `6e-4`; `e(ll)` is `-1151.762` against Stata's
+  `-1151.836`.
+
+- **Negative `beta` in `GARCH`.** `arch` the package constrains `beta >= 0`, so a data set wanting a
+  negative GARCH weight leaves the estimate on that boundary and reports a likelihood `0.54` worse than
+  Stata's. When `beta` lands on the boundary the model is now refitted on the self-built likelihood,
+  which reaches `beta -.0775982` against Stata's `-.07730527`.
+
+### Changed
+
+- **`ARIMA`'s default trend now includes a constant for every differencing order**, matching Stata. The
+  old rule dropped it when `d > 0`; Stata fits one regardless, and with `d = 1` that constant is the
+  drift. All four of `arima(1,0,0)`, `arima(1,1,0)`, `arima(0,0,1)` and `arima(1,0,1)` now agree with
+  Stata to `1.2e-7`.
+
+- **`estat_*` methods use the Stata suffix verbatim** (`estat_imtest`, `estat_hettest`, `estat_overid`,
+  `estat_ovtest`, `estat_weakrobust`, `estat_firststage`, `estat_esize`, `estat_corrgram`,
+  `estat_bdecomp`, `estat_ptrends`). The earlier expanded spellings remain as deprecated aliases.
+
+- **`regress(mse1=True)`** asserts the mean square error at 1, so `e(rmse)` becomes exactly `1.0` while
+  `e(mss)`, `e(rss)`, `e(r2)` and the coefficients are untouched.
+
+- **`nl(hasconstant=, noconstant=)`** declares that a model contains a constant term when the automatic
+  inference does not recognise one. The name is validated against the parameter list and the option is
+  refused alongside `noconstant`.
+
+### Fixed
+
+- **`nl` drops rows with a missing response** instead of raising "Residuals are not finite in the initial
+  point". Only the columns the expression NAMES are considered -- dropping across every column also
+  discarded rows whose missing value sat in a weight column and broke 23 weight tests in two earlier
+  attempts.
+
+- **`psmatch` accepts `predictors=None`.** `predictors` is a placeholder this package accepts and ignores
+  (`extra_regressors` carries the real ones), so `None` means "no covariates" -- it used to raise
+  `IndexError: tuple index out of range`.
+
+- **`rcm` no longer crashes when `predictors` is a 0-d array.**
+
+### Known limits, measured rather than assumed
+
+- **`didregress vce(hc2)`** stays refused. Reverse-solving the finite-sample factor across four
+  Stata-generated fixtures returns a NEGATIVE absorbed-variable count (`-2.37`, `-47.75`), so the
+  clustered `fc` formula does not describe the path `vce(hc2)` takes.
+
+- **`psmatch`'s standard error** is `2.8%` above Stata's. The gap is inside the `xi^2` term: an exact
+  match needs a `0.9109` scale on it, which is not any clean constant.
+
+- **`psmatch`'s `nn_variance`** is exposed (defaults to Stata's 2). Raising it moves the standard error
+  away from Stata on the reference fixture, which is why 2 stays the default.
+
+- **ARIMA's `diffuse` and `condition`** are not offered. The default already IS Stata's `plain`
+  likelihood (`2e-7` for AR, `8e-8` with an MA term); the other two need a self-built Kalman filter.
+
+---
+
 ## [0.3.53] - 2026-11-21
 
 ### Added — `level(#)` across the discrete family and `newey`

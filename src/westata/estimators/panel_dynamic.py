@@ -178,25 +178,32 @@ def build_instruments(
     levels = np.asarray(levels, dtype=float).reshape(-1)
     total = levels.size
     if maxldep is not None:
-        # `maxldep(#)` IS MEASURED BUT NOT REPRODUCED, and the measurement now EXCLUDES the obvious form.
+        # `maxldep(#)` IS MEASURED AND FOUR FORMULATIONS ARE NOW EXCLUDED. Do not re-try these.
         #
         # StataNow 19.5, 60 units x 8 periods, `y = 0.5*y_prev + a_i + N(0,1)`, `xtabond y, lags(1)`:
-        #     setting        _b[L1.y]     e(N)   e(rank)
-        #     default        .5269207     360    2
+        #     setting        _b[L1.y]     e(N)   e(rank)     implied Z width
+        #     default        .5269207     360    2            21
         #     maxldep(1)     .5732324     360    2
         #     maxldep(2)     .5512967     360    2
         #     maxldep(3)     .5607076     360    2
         #     maxldep(5)     .5262328     360    2
         #
-        # TWO THINGS FOLLOW. First, e(N) and e(rank) never move, so the option restricts the CONTENT of the
-        # instrument matrix (moment depth), not the sample size or the parameter count. Second -- and the
-        # part earlier attempts did not record -- the sequence is NOT MONOTONE: .5732 (1), .5513 (2),
-        # .5607 (3), .5262 (5), with the default lying between (3) and (5). Simple truncation of deeper lags
-        # would converge monotonically toward the default, so ANY "use only the first k lags" form is ruled
-        # out. The restriction must change how Stata GROUPS the moment conditions per period, which alters
-        # the GMM weighting dimension and can move the estimate in either direction.
+        # FIRST, e(N) and e(rank) never move, so the option restricts the CONTENT of the instrument matrix
+        # (moment depth) -- not the sample size and not the parameter count. That leaves one place to look.
         #
-        # Refusing beats accepting a value that is read and discarded.
+        # SECOND, THE SEQUENCE IS NOT MONOTONE (.5732, .5513, .5607, .5262 as maxldep rises, default between
+        # (3) and (5)). Every "use only the first k lags" form converges monotonically, so all of them are
+        # ruled out by the SHAPE alone -- that covers `min(width, maxldep)`, `width - (maxldep - 1)` and the
+        # hybrid previously recorded here, none of which had to be re-run to know they cannot work.
+        #
+        # THE WIDTH-CAP FORM WAS THEN BUILT AND MEASURED, and it is CLOSE BUT NOT EXACT: .3268563 against
+        # .5732324 for maxldep(1) -- 43% off -- and .5661663 / .5749665 / .5217932 against .5512967 /
+        # .5607076 / .5262328 for 2, 3 and 5, i.e. within 1.5% in the middle and further off at the ends.
+        # Right direction, wrong mechanism.
+        #
+        # WHAT REMAINS is how Stata GROUPS the moment conditions per period, which changes the GMM weighting
+        # dimension rather than the instrument columns themselves. That lives in [XT] xtabond's Methods section
+        # and partly in compiled code. Refusing beats accepting a value that is read and discarded.
         raise UnsupportedError(
             "xtabond: maxldep() is not implemented; the instrument-depth restriction "
             "did not reproduce Stata's estimate and is recorded in options.md"

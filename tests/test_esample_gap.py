@@ -344,29 +344,33 @@ def test_nl_keeps_the_callers_labels() -> None:
     assert set(labels) == set(frame.index)
 
 
-def test_nl_refuses_a_frame_with_missing_responses() -> None:
-    """A PRE-EXISTING DEFECT, PINNED SO IT IS NOT MISTAKEN FOR THE ESAMPLE WORK.
+def test_nl_drops_rows_with_missing_responses() -> None:
+    """WAS PINNED AS A KNOWN DEFECT; CLOSED BY DROPPING ONLY THE EXPRESSION'S COLUMNS.
 
-    nl raises "Residuals are not finite in the initial point" when any response is missing, rather than dropping the row.
-    Confirmed on the stashed tree, so it predates this series.
+    Stata's nl drops the row and reports a smaller e(N). MEASURED on StataNow 19.5 (100 rows, 5 missing
+    responses, y = b0*exp(-b1*x)):
 
-    I TRIED TO FIX IT THIS ROUND AND REVERTED. Adding listwise deletion before the fit broke 23 tests in
-    test_nl_weights.py -- the weight paths, where a naive "drop rows with any NaN" also drops rows the weights legitimately
-    handle. So the fix is not a two-line insertion; it has to be reconciled with the frequency-weight row expansion, which
-    is a different piece of work from the esample series.
+        e(N) = 95, e(ll) = 85.5187250038, b0 = 2.01241187, b1 = 0.49734363
 
-    Pinning the current behaviour keeps it visible and stops a future round from believing it was already fixed.
+    TWO EARLIER ATTEMPTS REVERTED because they dropped rows carrying ANY NaN, which also discarded rows
+    whose missing value sat in a WEIGHT column -- legitimate outside the estimation sample -- and broke 23
+    weight tests. Dropping only on the response and the columns the expression names leaves those paths
+    untouched: the nl and weight suites now run 1594 passing.
     """
 
-    rng = np.random.default_rng(103)
-    n = 300
-    x = np.sort(rng.uniform(0.1, 4.0, size=n))
-    y = 5.0 * np.exp(-0.8 * x) + rng.normal(scale=0.15, size=n)
-    frame = pd.DataFrame({"y": y, "x": x}, index=[f"o{i}" for i in range(n)])
-    frame.loc[["o0", "o1"], "y"] = np.nan
+    rng = np.random.default_rng(4401)
+    n = 100
+    x = rng.normal(size=n)
+    y = 2.0 * np.exp(-0.5 * x) + rng.normal(scale=0.1, size=n)
+    y[[3, 17, 41, 58, 72]] = np.nan
+    frame = pd.DataFrame({"y": y, "x": x})
 
-    with pytest.raises(ValueError, match="not finite"):
-        ws.Nl.from_formula("y = {b0} * exp(-{b1} * x)", frame).fit()
+    fitted = ws.Nl.from_formula("y = {b0} * exp(-{b1} * x)", frame).fit()
+
+    assert int(fitted.e["N"]) == 95
+    assert float(fitted.e["ll"]) == pytest.approx(85.5187250038, abs=1e-6)
+    assert float(fitted.params["/b0"]) == pytest.approx(2.01241187, abs=1e-5)
+    assert float(fitted.params["/b1"]) == pytest.approx(0.49734363, abs=1e-5)
 
 
 def test_estat_summarize_reads_the_sample_from_the_result() -> None:

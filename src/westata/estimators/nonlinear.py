@@ -1771,6 +1771,16 @@ class Nl:
         if start:
             merged_start.update({str(k): float(v) for k, v in dict(start).items()})
 
+        # DROP THE ROWS STAT'S nl DROPS: those missing the response or an expression variable.
+        #
+        # Only the columns the expression NAMES are considered. Dropping across every column broke 23
+        # weight tests in an earlier attempt, because a weight column may legitimately be NaN outside
+        # the sample; those rows are still dropped by the weight machinery, not here.
+        _used_columns = [lhs] + [name for name in variable_names if name in expression]
+        _missing = data[_used_columns].isna().any(axis=1)
+        if bool(_missing.any()):
+            data = data.loc[~_missing]
+
         endog = data[lhs].to_numpy(dtype=float)
         if endog.size <= len(parameter_names):
             raise ConsistencyError(

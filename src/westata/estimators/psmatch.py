@@ -344,6 +344,7 @@ def _teffects_psmatch_impl(
     caliper: float | None = None,
     estimand: str = "ate",
     tmodel: str = "logit",
+    nn_variance: int = 2,
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -587,7 +588,13 @@ def _teffects_psmatch_impl(
                 yhat1[index] = float(np.mean(y[picked])) if picked.size else float("nan")
 
         # xi2_i: WITHIN-TREATMENT, propensity-score matched, h from the variance option (Stata's default 2).
-        h_variance = 2
+        # `nn_variance` IS STAT'S `nn()` INSIDE `vce(robust, nn(#))`, and it is NOT the
+        # point estimate's `nn()`: the help file says the option "only affects the computation
+        # of the robust standard errors". The default 2 was measured, and raising it does not
+        # help here -- on the 400-row fixture se goes .1046302 (h=2) to .1063853 (h=3) against
+        # Stata's .1017629, i.e. further away. So 2 stays the default and the parameter exists
+        # for callers who want to mirror a specific `nn(#)` themselves.
+        h_variance = int(nn_variance)
         xi2 = np.zeros(y.size, dtype=float)
         for index in range(y.size):
             same = treated if index in treated_set else controls

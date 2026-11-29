@@ -71,18 +71,19 @@ def _ereturn_macro(value: object) -> str:
     return '"' + text + '"'
 
 
-#: R-N5 compat: estat_* methods renamed in 0.3.41 keep their old spelling for one release.
-#: Bound through __getattr__ so the method set itself stays clean.
+#: R-N5 compat: 0.3.41 expanded estat_* suffixes; 2026-11-29 reverted them to the
+#: Stata short names. The expanded spellings live on as deprecated aliases for one
+#: release, bound through __getattr__ so the method set itself stays clean.
 _DEPRECATED_ESTAT = {
-    "estat_ptrends": "estat_parallel_trends",
-    "estat_esize": "estat_effect_size",
-    "estat_firststage": "estat_first_stage",
-    "estat_hettest": "estat_heteroskedasticity_test",
-    "estat_imtest": "estat_information_matrix_test",
-    "estat_overid": "estat_overidentification",
-    "estat_ovtest": "estat_omitted_variables_test",
-    "estat_corrgram": "estat_correlogram",
-    "estat_weakrobust": "estat_weak_instrument_robust",
+    "estat_parallel_trends": "estat_ptrends",
+    "estat_effect_size": "estat_esize",
+    "estat_first_stage": "estat_firststage",
+    "estat_heteroskedasticity_test": "estat_hettest",
+    "estat_information_matrix_test": "estat_imtest",
+    "estat_overidentification": "estat_overid",
+    "estat_omitted_variables_test": "estat_ovtest",
+    "estat_correlogram": "estat_corrgram",
+    "estat_weak_instrument_robust": "estat_weakrobust",
 }
 
 
@@ -832,7 +833,7 @@ class StataResults:
 
         return estat_vif(self, uncentered=uncentered, nosort=nosort)
 
-    def estat_heteroskedasticity_test(
+    def estat_hettest(
         self,
         *,
         method: str = 'normal',
@@ -848,9 +849,9 @@ class StataResults:
         and after a ``noconstant`` fit.
         """
 
-        from westata.postestimation.hettest import estat_heteroskedasticity_test
+        from westata.postestimation.hettest import estat_hettest
 
-        return estat_heteroskedasticity_test(self, method=method, variables=variables, rhs=rhs, mtest=mtest)
+        return estat_hettest(self, method=method, variables=variables, rhs=rhs, mtest=mtest)
 
     def suest(
         self,
@@ -892,7 +893,7 @@ class StataResults:
 
         return estat_moran(self, errorlag, weights=weights)
 
-    def estat_effect_size(
+    def estat_esize(
         self,
         *,
         epsilon: bool = False,
@@ -905,9 +906,9 @@ class StataResults:
         is ``R^2`` and carries a noncentral-F interval.
         """
 
-        from westata.postestimation.esize import estat_effect_size
+        from westata.postestimation.esize import estat_esize
 
-        return estat_effect_size(self, epsilon=epsilon, omega=omega, level=level)
+        return estat_esize(self, epsilon=epsilon, omega=omega, level=level)
 
     def estat_szroeter(
         self,
@@ -926,12 +927,12 @@ class StataResults:
 
         return estat_szroeter(self, variables, rhs=rhs, mtest=mtest)
 
-    def estat_omitted_variables_test(self, *, rhs: bool = False) -> Any:
+    def estat_ovtest(self, *, rhs: bool = False) -> Any:
         """Stata's ``estat ovtest`` -- Ramsey RESET test for omitted variables."""
 
-        from westata.postestimation.ovtest import estat_omitted_variables_test
+        from westata.postestimation.ovtest import estat_ovtest
 
-        return estat_omitted_variables_test(self, rhs=rhs)
+        return estat_ovtest(self, rhs=rhs)
 
     def estat_ic(self, *, n: float | None = None, df: float | None = None) -> Any:
         """Stata's ``estat ic`` -- AIC, BIC, AICc and CAIC.
@@ -981,7 +982,7 @@ class StataResults:
 
         return estat_bgodfrey(self, lags=lags, nomiss0=nomiss0, time=time, delta=delta)
 
-    def estat_correlogram(
+    def estat_corrgram(
         self,
         *,
         lags: int | None = None,
@@ -992,12 +993,12 @@ class StataResults:
 
         Stata spells it ``corrgram`` rather than ``estat corrgram``; the method name follows
         the ``estat_``-prefixed convention the rest of this object uses so that
-        ``ws.estat_correlogram(...)`` and ``result.estat_correlogram()`` stay symmetrical.
+        ``ws.estat_corrgram(...)`` and ``result.estat_corrgram()`` stay symmetrical.
         """
 
-        from westata.postestimation.serial import estat_correlogram
+        from westata.postestimation.serial import estat_corrgram
 
-        return estat_correlogram(self, lags=lags, time=time, delta=delta)
+        return estat_corrgram(self, lags=lags, time=time, delta=delta)
 
     def wntestq(
         self,
@@ -1012,7 +1013,7 @@ class StataResults:
 
         return wntestq(self, lags=lags, time=time, delta=delta)
 
-    def estat_first_stage(self, *, all: bool = False, forcenonrobust: bool = False) -> Any:
+    def estat_firststage(self, *, all: bool = False, forcenonrobust: bool = False) -> Any:
         """Stata's ``estat firststage`` -- IV first-stage diagnostics.
 
         Reports each endogenous regressor's first-stage R-squared, adjusted
@@ -1021,9 +1022,9 @@ class StataResults:
         partial R-squared.
         """
 
-        from westata.postestimation.firststage import estat_first_stage
+        from westata.postestimation.firststage import estat_firststage
 
-        return estat_first_stage(self, all=all, forcenonrobust=forcenonrobust)
+        return estat_firststage(self, all=all, forcenonrobust=forcenonrobust)
 
     def first_stage(self) -> str:
         """Stata's ``ivregress ..., first`` -- the first-stage regression table.
@@ -1042,7 +1043,7 @@ class StataResults:
 
         return render_first_stage(self)
 
-    def estat_overidentification(
+    def estat_overid(
         self,
         *,
         lags: int | None = None,
@@ -1055,9 +1056,9 @@ class StataResults:
         Hansen's J for GMM.
         """
 
-        from westata.postestimation.overid import estat_overidentification
+        from westata.postestimation.overid import estat_overid
 
-        return estat_overidentification(
+        return estat_overid(
             self,
             lags=lags,
             forcenonrobust=forcenonrobust,
@@ -1083,7 +1084,7 @@ class StataResults:
 
         return estat_mundlak(self, storer=storer, entity=entity, time=time)
 
-    def estat_weak_instrument_robust(
+    def estat_weakrobust(
         self,
         *,
         ar: bool | None = None,
@@ -1100,9 +1101,9 @@ class StataResults:
         :func:`westata.postestimation.weakrobust.estat_weakrobust`.
         """
 
-        from westata.postestimation.weakrobust import estat_weak_instrument_robust
+        from westata.postestimation.weakrobust import estat_weakrobust
 
-        return estat_weak_instrument_robust(self, ar=ar, clr=clr, betanull=betanull, ci=ci, level=level)
+        return estat_weakrobust(self, ar=ar, clr=clr, betanull=betanull, ci=ci, level=level)
 
     def estat_endogenous(self, *, lags: int | None = None, forcenonrobust: bool = False) -> Any:
         """Stata's ``estat endogenous`` -- Durbin-Wu endogeneity test."""
@@ -1124,17 +1125,17 @@ class StataResults:
 
         return estat_classification(self, cutoff=cutoff, y=y, probabilities=probabilities)
 
-    def estat_bootstrap_interval_table(
+    def estat_bootstrap(
         self, *, level: float = 0.95, include_bca: bool = False
     ) -> Any:
         """Stata's ``estat bootstrap, all`` -- the four interval types for a bootstrap result.
 
         The model has to be reachable from the result because the replicate matrix is far too large to carry in ``e()``;
         :class:`westata.Bootstrap` stores it on the fitted result's model, and this method forwards to
-        :func:`westata.estimators.resample.estat_bootstrap_interval_table`.
+        :func:`westata.estimators.resample.estat_bootstrap`.
         """
 
-        from westata.estimators.resample import estat_bootstrap_interval_table
+        from westata.estimators.resample import estat_bootstrap
 
         model = getattr(self, "_bootstrap_model", None)
         if model is None:
@@ -1142,11 +1143,11 @@ class StataResults:
                 "estat bootstrap: this result carries no bootstrap replicates; "
                 "request it from a Bootstrap fit"
             )
-        return estat_bootstrap_interval_table(
+        return estat_bootstrap(
             model, self, level=level, include_bca=include_bca
         )
 
-    def estat_treatment_effect_decomposition(
+    def estat_bdecomp(
         self,
         data: Any = None,
         outcome: str | None = None,
@@ -1159,17 +1160,17 @@ class StataResults:
 
         The decomposition needs the PANEL, which a result does not retain (``did`` keeps the coefficients, not the
         observations), so the frame and its column names are passed in explicitly. See
-        :func:`westata.estimators.did.estat_treatment_effect_decomposition`.
+        :func:`westata.estimators.did.estat_bdecomp`.
         """
 
-        from westata.estimators.did import estat_treatment_effect_decomposition
+        from westata.estimators.did import estat_bdecomp
 
         if data is None or outcome is None or treatment is None:
             raise ConsistencyError(
                 "estat bdecomp: pass data=, outcome= and treatment=; the decomposition "
                 "needs the panel, which a didregress result does not retain"
             )
-        return estat_treatment_effect_decomposition(
+        return estat_bdecomp(
             data,
             outcome,
             treatment,
@@ -1177,16 +1178,27 @@ class StataResults:
             time=time if time is not None else "time",
         )
 
-    def estat_parallel_trends(self) -> dict[str, float]:
+    def estat_ptrends(self) -> dict[str, float]:
         """Stata's ``estat ptrends`` -- the parallel-trends test for DiD.
 
         Only defined after ``didregress``/``xtdidregress``; see
         :func:`westata.estimators.did.estat_ptrends`.
         """
 
-        from westata.estimators.did import estat_parallel_trends
+        from westata.estimators.did import estat_ptrends
 
-        return estat_parallel_trends(self)
+        return estat_ptrends(self)
+
+    def estat_granger(self) -> dict[str, float]:
+        """Stata's ``estat granger`` -- the no-anticipation test for DiD.
+
+        Only defined after ``didregress``/``xtdidregress``; see
+        :func:`westata.estimators.did.estat_granger`.
+        """
+
+        from westata.estimators.did import estat_granger
+
+        return estat_granger(self)
 
     def estat_auc(self) -> Any:
         """Stata's ``estat auc`` -- the area under the ROC curve.
@@ -1198,12 +1210,12 @@ class StataResults:
 
         return estat_auc(self)
 
-    def estat_information_matrix_test(self, *, white: bool = False, design: Any = None) -> Any:
+    def estat_imtest(self, *, white: bool = False, design: Any = None) -> Any:
         """Stata's ``estat imtest`` -- Cameron & Trivedi's IM-test."""
 
-        from westata.postestimation.imtest import estat_information_matrix_test
+        from westata.postestimation.imtest import estat_imtest
 
-        return estat_information_matrix_test(self, white=white, design=design)
+        return estat_imtest(self, white=white, design=design)
 
     def estat_summarize(
         self,

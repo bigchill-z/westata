@@ -88,3 +88,12 @@ def test_it_refuses_a_non_did_result() -> None:
 
     with pytest.raises(Exception, match="only available after a didregress fit"):
         ws.estat_granger(plain)
+
+def test_the_result_method_matches_the_function(fitted) -> None:
+    """check_api_conventions requires every estat_* function to have a StataResults method.
+
+    The function landed first and the method did not; the checker caught the asymmetry, which is exactly
+    what it exists for.
+    """
+
+    assert fitted.estat_granger() == ws.estat_granger(fitted)

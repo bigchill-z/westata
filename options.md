@@ -7897,4 +7897,25 @@ real scalar wildboot_rankR(real matrix R, |real scalar tol) {
 **需用户决策**：
 **① 接受当前范围**：**`fcast` 覆盖 `var` 与 `vec`（Stata `fcast` 支持的四类模型中的两类，也是实际使用最多的两类）**，**`svar`/`ivsvar` 记录为已知边界**（**因为它们本身未实现，`fcast` 无从附加**）。**
 **② 先实现 `svar`**：**新增一个完整估计器（A/B/LR 约束 + SURE），再支持其 `fcast`**——**按 `fcast` 本身的规模估算，这是一个独立的大任务**。**
-**③ 只实现 `svar` 的 `fcast` 部分**：**不可行**——**没有 `svar` 的 A/B 矩阵就没有结构分解，`fcast` 无法从零构造。** **本轮源码改动**：**新增 3 个模块 + 2 个方法 + 30 项测试**（**均未提交，待决策后一并提交**）。 | 
+**③ 只实现 `svar` 的 `fcast` 部分**：**不可行**——**没有 `svar` 的 A/B 矩阵就没有结构分解，`fcast` 无法从零构造。** **本轮源码改动**：**新增 3 个模块 + 2 个方法 + 30 项测试**（**均未提交，待决策后一并提交**）。 |
+| #554 **`fcast` 与 `svar`/`ivsvar`：Stata 的 `fcast compute` **拒绝** svar（r(498)），但**允许** ivsvar 且数值与 var 完全相同** | 目标 `fcast` | **关键事实** | 续 #553 | **本轮从 Stata 权威行为取得的三个事实**：
+**① `svar` 之后 `fcast compute` 被**明确拒绝****：
+```
+fcast compute may not be used after fitting an overidentified SVAR model
+to get these statistics for the underlying VAR, fit it with var, then run fcast compute
+r(498)
+```
+**实测两种 SVAR 都如此**：**`matrix A2 = (1,0\.,1)` + `aeq(A2)`（递归、n(n−1)/2=1 个约束）拒绝**；**`beq(B2)`（B 对角、A=I）也拒绝**。**故不是约束数的问题——Stata 对**任何** SVAR 都拒绝。**
+**② Stata 自己在错误信息里给出了替代路径**：**「fit it with var, then run fcast compute」**——**即 svar 的预测应当从**底层 VAR**取得，而非从 svar 结果。** **这与 `svar` 的本质一致：**结构约束只影响**冲击的解释**，不改变条件均值。**
+**③ `ivsvar` 之后 `fcast compute` **允许**，且数值与 `var` **完全相同**：****实测（200 期 3 变量 + 工具变量 `proxy`，`ivsvar gmm (y1 = proxy) y2 y3, lags(1)`）**：
+| 变量 | 期 | ivsvar | var | 差 |
+|---|---|---|---|---|
+| `y1` | 2 | `-0.496683412456` | `-0.496683412456` | **`+0.00e+00`** |
+| `y2` | 2 | `-0.709388664438` | `-0.709388664438` | **`+0.00e+00`** |
+| `y3` | 2 | `-0.030729837235` | `-0.030729837235` | **`+0.00e+00`** |
+
+**故 `ivsvar` 的 `fcast` 就是**简化式预测**，与 `var` 同一套数值。**
+
+**`ivsvar` 的正确语法（本轮查明，与文档的 `_` 占位符不同）**：**`ivsvar gmm (target = instruments) other_vars, lags(1)`**（**`ivsvar.ado:36-45` 显示首 token 必须是 `gmm` 或 `mdist`；`ivsvar.sthlp:373` 给出真实形式**）。**
+
+**对目标的含义**：**「`fcast` 支持 `svar`/`ivsvar`」这半句在 Stata 里**本身是矛盾的****——**Stata 自己不允许 svar 之后 fcast，并明确指出要用 var**。**故正确的做法不是「为 svar 实现 fcast」，**而是**在用户对 SVAR 结果调用 `fcast` 时，按 Stata 的做法拒绝并给出同样清晰的引导**。** **而 `ivsvar`（本包未实现）的 fcast 只是简化式预测，一旦 `ivsvar` 估计器存在，即可复用现有实现。** **本轮无源码改动**（**权威行为查明**）。 | 

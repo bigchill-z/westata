@@ -266,7 +266,7 @@ class HarrisTzavalis:
             self.variable,
             self.entity,
             self.time,
-            trend=trend,
-            constant=constant,
-            altt=altt,
+            trend=self.trend,
+            constant=self.constant,
+            altt=self.altt,
         )

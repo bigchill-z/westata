@@ -1,0 +1,56 @@
+{
+  "GeneralizedNegBinRegress": {
+    "stata": "gnbreg",
+    "en": "Heteroskedastic negative binomial (Stata `gnbreg`). `nbreg` fits ONE dispersion; `gnbreg` lets `ln(alpha)` depend on covariates, so the model has a mean equation and a dispersion equation. MEASURED on StataNow 19.5 (400 rows, `gnbreg y x, lnalpha(z)`): the mean equation's `x` is .3428465 with standard error .0524185, and this package reproduces both to every digit.",
+    "zh": "异方差负二项回归（Stata `gnbreg`）。`nbreg` 只拟合**一个**离散参数；`gnbreg` 让 `ln(alpha)` 依赖协变量，故模型含一个均值方程与一个离散方程。实测（StataNow 19.5，400 行，`gnbreg y x, lnalpha(z)`）：均值方程的 `x` 为 `.3428465`、标准误 `.0524185`，本包逐位复现。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nn = 300\nx = rng.normal(size=n)\nz = rng.normal(size=n)\ny = rng.poisson(np.exp(1.0 + 0.4 * x)).astype(float)\nframe = pd.DataFrame({'y': y, 'x': x, 'z': z})\nfitted = ws.GeneralizedNegBinRegress.from_formula('y ~ x', frame, lnalpha='z').fit()\nprint(round(float(fitted.params['x']), 6))"
+  },
+  "PanelRegressPA": {
+    "stata": "xtreg, pa",
+    "en": "Population-averaged linear model (Stata `xtreg, pa`), which IS `xtgee y x, family(gaussian) link(identity) corr(exchangeable)`. MEASURED on StataNow 19.5 (40x8 panel) the two agree to every digit: `xtreg y x, pa` gives `x` .5596229 with standard error .0625491, and so does this.",
+    "zh": "总体平均线性模型（Stata `xtreg, pa`），它**就是** `xtgee y x, family(gaussian) link(identity) corr(exchangeable)`。实测（StataNow 19.5，40×8 面板）两者逐位一致：`xtreg y x, pa` 给出 `x` 为 `.5596229`、标准误 `.0625491`，本包相同。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nrows = []\nfor unit in range(1, 41):\n    effect = rng.normal()\n    for period in range(1, 9):\n        x = rng.normal()\n        rows.append((unit, period, 1.0 + 0.5 * x + effect + rng.normal(), x))\nframe = pd.DataFrame(rows, columns=['id', 't', 'y', 'x'])\nfitted = ws.PanelRegressPA.from_formula('y ~ x', frame, entity='id').fit()\nprint(round(float(fitted.params['x']), 4))"
+  },
+  "PlaceboResults": {
+    "stata": "rcm ..., placebo(...) (the returned tables)",
+    "en": "The in-space and/or in-time robustness tables from `rcm ..., placebo(...)`. Both tests re-run the WHOLE procedure with a fake treatment assignment and ask whether the real one stands out: an in-space placebo replaces the treated UNIT, an in-time placebo replaces the treatment PERIOD on the real unit. MEASURED on StataNow 19.5 the two print different headers, which is why they are kept as separate tuples rather than one table.",
+    "zh": "`rcm ..., placebo(...)` 得到的空间/时间稳健性表。两个检验都用**假的**处理指派重跑**整个**流程，再看真实的那一个是否突出：空间安慰剂替换**处理单元**，时间安慰剂在真实单元上替换**处理期**。实测（StataNow 19.5）两者打印的表头不同，故它们保存为两个独立的元组而不是一张表。",
+    "example": "from westata import PlaceboResults, PlaceboRow\nrow = PlaceboRow('unit 1', 1.0, 2.0, 2.0)\nresult = PlaceboResults(in_space=(row,))\nprint(len(result.in_space), len(result.in_time))"
+  },
+  "PlaceboRow": {
+    "stata": "rcm ..., placebo(...) (one row)",
+    "en": "One row of Stata's placebo table -- the real unit or one fake unit/time. MEASURED on StataNow 19.5, the in-space table prints four columns per row: `Unit`, `Pre MSPE`, `Post MSPE`, and the ratio `Post/Pre MSPE`, relative to the treated unit's own pre-MSPE.",
+    "zh": "Stata 安慰剂表中的一行——真实单元，或一个假单元/假时间。实测（StataNow 19.5），空间安慰剂表每行打印四列：`Unit`、`Pre MSPE`、`Post MSPE`，以及相对处理单元自身 pre-MSPE 的比值 `Post/Pre MSPE`。",
+    "example": "from westata import PlaceboRow\nrow = PlaceboRow('fake unit 2', 1.5, 3.0, 2.0)\nprint(row.label, row.relative_pre)"
+  },
+  "rd_fuzzy": {
+    "stata": "rdrobust ..., fuzzy()",
+    "en": "Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth. MEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0): the first stage gives a point estimate of .82621 at bandwidth .206, and the fuzzy estimand is .78915. The ratio of the two is the reported `tau`.",
+    "zh": "模糊断点回归：在**单一**带宽下两次锐断点拟合的 Wald 比值。实测（StataNow 19.5，500 个观测，不完全依从，cutoff 0）：第一阶段在带宽 `.206` 下给 `.82621`，模糊估计量为 `.78915`，两者之比就是报告的 `tau`。",
+    "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(4401)\nn = 400\nrunning = rng.uniform(-1, 1, size=n)\nabove = (running > 0).astype(float)\ncompliance = 1 / (1 + np.exp(-(6.0 * above) + rng.normal(scale=0.5, size=n)))\ntreatment = (rng.uniform(size=n) < compliance).astype(float)\ny = 0.8 * above + 0.4 * treatment + rng.normal(scale=0.2, size=n)\nprint(round(float(ws.rd_fuzzy(y, running, treatment, cutoff=0.0, bandwidth=0.5).tau), 4))"
+  },
+  "RdFuzzy": {
+    "stata": "rdrobust ..., fuzzy() (the class form)",
+    "en": "Class form of `rd_fuzzy`, so fuzzy RD exposes `from_variables(...).fit()` like the other RD entry points rather than being the only function-only command in the family.",
+    "zh": "`rd_fuzzy` 的类形式，使模糊断点回归与其他 RD 入口一样提供 `from_variables(...).fit()`，而不是本族里唯一只能以函数调用的命令。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4402)\nn = 300\nrunning = rng.uniform(-1, 1, size=n)\ntreatment = (running > 0).astype(float)\ny = 0.6 * treatment + rng.normal(scale=0.3, size=n)\nframe = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})\nprint(round(float(ws.RdFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))"
+  },
+  "RdFuzzyResults": {
+    "stata": "rdrobust ..., fuzzy() (what it reports)",
+    "en": "A fuzzy RD fit: the Wald ratio `tau` plus the two sharp fits it was built from, so a reader can see whether the ratio moved because the numerator moved or the denominator did.",
+    "zh": "一次模糊断点回归的结果：Wald 比值 `tau`，以及构造它的两次锐断点拟合 `first_stage` 与 `reduced_form`——这样读者能看出比值的变化来自分子还是分母。",
+    "example": "import inspect\nfrom westata import RdFuzzyResults\nsig = inspect.signature(RdFuzzyResults.__init__)\nprint(len(sig.parameters) - 1)"
+  },
+  "estat_bdecomp": {
+    "stata": "estat bdecomp",
+    "en": "`estat bdecomp`: decompose the ATET of a STAGGERED design into 2x2 comparisons between adoption cohorts and the never-treated. MEASURED on StataNow 19.5 (40 x 10, cohorts at t = 4 and t = 7 plus a never-treated group): ATET .5623546, with `4 vs never treated` .58557932 at weight .325581, `7 vs never treated` .59942832 at .372093, and the two cohort-vs-cohort cells. THE 2x2 DEFINITION WAS MEASURED, NOT GUESSED.",
+    "zh": "`estat bdecomp`：把**交错**设计的 ATET 分解为各采纳群组与永不处理组之间的 2x2 比较。实测（StataNow 19.5，40×10，群组在 `t = 4` 与 `t = 7`，另有永不处理组）：ATET 为 `.5623546`，其中 `4 vs never treated` 为 `.58557932`（权重 `.325581`）、`7 vs never treated` 为 `.59942832`（权重 `.372093`），另有两条群组对群组的格子。**2x2 的定义是测量出来的，不是猜的。**",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nrows = []\nfor unit in range(1, 41):\n    adopt = 4 if unit <= 10 else (7 if unit <= 20 else None)\n    for period in range(1, 11):\n        d = 1.0 if adopt is not None and period >= adopt else 0.0\n        x = rng.normal()\n        rows.append((unit, period, 1.0 + 0.5 * x + 0.6 * d + rng.normal(), d, x))\nframe = pd.DataFrame(rows, columns=['id', 't', 'y', 'd', 'x'])\noutcome = ws.estat_bdecomp(frame, 'y', 'd', group='id', time='t', covariates=['x'])\nprint(round(float(outcome['atet']), 4), len(outcome['cells']))"
+  },
+  "estat_bootstrap": {
+    "stata": "estat bootstrap, all",
+    "en": "`estat bootstrap, all`: the four interval types Stata prints for a bootstrap result. Stata reports a Normal-based interval in the estimation table and offers Percentile, Bias-corrected and BCa through this subcommand. MEASURED on StataNow 19.5 (200 rows, 50 reps, seed 1, `bootstrap: regress y x`): plain and `bca` both report se .06314203 and interval [.4271537, .6746659] -- the NORMAL one -- while `estat bootstrap, all` adds the BCa interval [.4332325, .6533967]. So `bca` is an INTERVAL TYPE, not a variance switch.",
+    "zh": "`estat bootstrap, all`：Stata 为自助法结果打印的四种区间。Stata 在估计表中给出正态区间，并通过这个子命令提供百分位、偏差校正与 BCa 区间。实测（StataNow 19.5，200 行，50 次重抽，`seed 1`，`bootstrap: regress y x`）：plain 与 `bca` 都报 `se .06314203` 与区间 `[.4271537, .6746659]`——那是**正态**区间——而 `estat bootstrap, all` 额外给出 BCa 区间 `[.4332325, .6533967]`。故 `bca` 是一种**区间类型**，不是方差开关。",
+    "example": "import inspect, westata as ws\nprint('include_bca' in inspect.signature(ws.estat_bootstrap).parameters)"
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "hadri": {
+    "stata": "xtunitroot hadri",
+    "en": "Run the Hadri panel STATIONARITY test. NOTE THE DIRECTION: the null is stationarity, so a SMALL p-value means the panel HAS a unit root -- the opposite of every other test in this family, where the null is a unit root. MEASURED on StataNow 19.5 (25 panels, T = 20): `r(z)` is .1652457169, which this package reproduces to every digit; at T = 40 both give 1.4220735195. Stata's `r(lm)` is missing, so `z` is the only comparable quantity.",
+    "zh": "运行 Hadri 面板**平稳性**检验。**注意方向**：原假设是平稳，故**小** p 值意味着面板**有**单位根——与本族其他检验相反，那些的原假设是单位根。实测（StataNow 19.5，25 组，`T = 20`）：`r(z)` 为 `.1652457169`，本包逐位复现；`T = 40` 时两者均为 `1.4220735195`。Stata 的 `r(lm)` 是缺失值，故 `z` 是唯一可比的量。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],\n                     columns=['id', 't', 'y'])\nprint(round(float(ws.hadri(frame, 'y', 'id', 't').statistic), 6))"
+  },
+  "Hadri": {
+    "stata": "xtunitroot hadri (the class form)",
+    "en": "Class form of `hadri`, matching the other `xtunitroot` sub-tests, so `Hadri.from_variables(...).fit()` works like `Llc`, `Ips` and the rest. `hadri` was originally added as a function only, which the API-conventions checker flags as an inconsistency rather than a style preference.",
+    "zh": "`hadri` 的类形式，与其他 `xtunitroot` 子检验一致，故 `Hadri.from_variables(...).fit()` 与 `Llc`、`Ips` 等用法相同。`hadri` 最初只作为函数加入，API 约定检查器把这种不对称视为不一致而非风格偏好。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],\n                     columns=['id', 't', 'y'])\nmodel = ws.Hadri.from_variables(frame, 'y', 'id', 't')\nprint(round(float(model.fit().statistic), 4))"
+  },
+  "HadriResults": {
+    "stata": "xtunitroot hadri (what it reports)",
+    "en": "What `xtunitroot hadri` reports: the normalised statistic and its p-value, the LM it was built from, and the null's mean and variance (1/6 and 1/45 without a trend). THE NULL IS STATIONARITY, so a small p-value means the panel HAS a unit root.",
+    "zh": "`xtunitroot hadri` 报告的内容：归一化统计量及其 p 值、构造它的 LM，以及原假设的均值与方差（无趋势时为 `1/6` 与 `1/45`）。**原假设是平稳性**，故小 p 值意味着面板**有**单位根。",
+    "example": "from westata import HadriResults\nresult = HadriResults(statistic=0.1652, pvalue=0.4344, lm=0.1716,\n                      null_mean=1/6, null_variance=1/45, panels=25, periods=20,\n                      trend=False, robust=False, test='hadri')\nprint(round(result.statistic, 4), round(result.null_mean, 6))"
+  },
+  "fisher": {
+    "stata": "xtunitroot fisher",
+    "en": "Run the Fisher-type panel unit-root test, which combines per-panel p-values rather than pooling a coefficient. `method` selects the per-panel test: `\"dfuller\"` (the default, matching Stata's `dfuller` option) or `\"pperron\"`. Because nothing is pooled, panels do not have to share a coefficient -- that is the point of this test relative to `breitung` and `harris_tzavalis`.",
+    "zh": "运行 Fisher 型面板单位根检验，它**合并各面板的 p 值**而非合并系数。`method` 选择面板内的检验：`\"dfuller\"`（默认，对应 Stata 的 `dfuller` 选项）或 `\"pperron\"`。由于不合并任何系数，各面板不必同质——这正是它相对于 `breitung` 与 `harris_tzavalis` 的要点。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],\n                     columns=['id', 't', 'y'])\nprint(round(float(ws.fisher(frame, 'y', 'id', 't').inverse_chi_squared), 4))"
+  },
+  "Fisher": {
+    "stata": "xtunitroot fisher (the class form)",
+    "en": "Class form of `fisher`, matching the other `xtunitroot` sub-tests.",
+    "zh": "`fisher` 的类形式，与其他 `xtunitroot` 子检验一致。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],\n                     columns=['id', 't', 'y'])\nmodel = ws.Fisher.from_variables(frame, 'y', 'id', 't')\nprint(round(float(model.fit().inverse_chi_squared), 4))"
+  },
+  "FisherResults": {
+    "stata": "xtunitroot fisher (what it reports)",
+    "en": "The three combination statistics Stata prints for a Fisher-type test: the inverse chi-squared, the inverse normal, and the logit combination, each with its own p-value and degrees of freedom. They answer the same question by different weightings, and Stata reports all three rather than picking one.",
+    "zh": "Fisher 型检验中 Stata 打印的三个合并统计量：逆卡方（`inverse_chi_squared`）、逆正态（`inverse_normal`）与逆 logit（`inverse_logit`），各有自己的 p 值与自由度，并保留每个面板的 p 值。它们用不同加权回答同一问题，Stata 三个都报而不挑一个。",
+    "example": "from westata import FisherResults\nresult = FisherResults(inverse_chi_squared=55.1, inverse_chi_squared_pvalue=0.01,\n                       inverse_chi_squared_df=40, inverse_normal=-2.3,\n                       inverse_normal_pvalue=0.02, inverse_logit=-2.1,\n                       inverse_logit_pvalue=0.03, inverse_logit_df=40,\n                       panels=20, periods=20, per_panel_pvalues=(0.1, 0.2), test='fisher')\nprint(round(result.inverse_chi_squared, 1), result.inverse_chi_squared_df)"
+  },
+  "breitung": {
+    "stata": "xtunitroot breitung",
+    "en": "Run the Breitung panel unit-root test. Unlike `fisher` it POOLS, so the panels are assumed to share a root; unlike `harris_tzavalis` it removes the incidental-trend bias rather than correcting for it after the fact, which is why it needs no bias-adjustment constant.",
+    "zh": "运行 Breitung 面板单位根检验。与 `fisher` 不同，它**合并**各面板，故假定它们共享同一个根；与 `harris_tzavalis` 不同，它**消除**附带趋势偏误而非事后修正，这正是它不需要偏误调整常数的原因。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],\n                     columns=['id', 't', 'y'])\nprint(round(float(ws.breitung(frame, 'y', 'id', 't').statistic), 4))"
+  },
+  "Breitung": {
+    "stata": "xtunitroot breitung (the class form)",
+    "en": "Class form of `breitung`, matching the other `xtunitroot` sub-tests.",
+    "zh": "`breitung` 的类形式，与其他 `xtunitroot` 子检验一致。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],\n                     columns=['id', 't', 'y'])\nmodel = ws.Breitung.from_variables(frame, 'y', 'id', 't')\nprint(round(float(model.fit().statistic), 4))"
+  },
+  "BreitungResults": {
+    "stata": "xtunitroot breitung (what it reports)",
+    "en": "What `xtunitroot breitung` reports: the normalised statistic and p-value, the panel and period counts, the chosen lag, and the two deterministic terms it was told about.",
+    "zh": "`xtunitroot breitung` 报告的内容：归一化统计量与 p 值、面板数与期数、所选滞后阶数，以及传入的两个确定性项设定（`trend`/`noconstant`）。",
+    "example": "from westata import BreitungResults\nresult = BreitungResults(statistic=-1.25, pvalue=0.1056, panels=20, periods=20,\n                         lags=1, trend=False, noconstant=False, test='breitung')\nprint(round(result.statistic, 2), result.panels)"
+  },
+  "harris_tzavalis": {
+    "stata": "xtunitroot ht",
+    "en": "Run the Harris-Tzavalis panel unit-root test. It pools like `breitung` but assumes the panels are HOMOGENEOUS and then corrects for the bias that fixed T introduces -- the correction and its null moments are tabulated for small T, which is what makes this test usable when T is short enough that other tests lose power.",
+    "zh": "运行 Harris-Tzavalis 面板单位根检验。它与 `breitung` 一样合并，但假定各面板**同质**，再对固定 T 引入的偏误做修正——该修正及其原假设矩对小 T 列表给出，这正是当 T 短到其他检验失去功效时本检验仍可用的原因。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],\n                     columns=['id', 't', 'y'])\nprint(round(float(ws.harris_tzavalis(frame, 'y', 'id', 't').statistic), 4))"
+  },
+  "HarrisTzavalis": {
+    "stata": "xtunitroot ht (the class form)",
+    "en": "Class form of `harris_tzavalis`, matching the other `xtunitroot` sub-tests.",
+    "zh": "`harris_tzavalis` 的类形式，与其他 `xtunitroot` 子检验一致。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4401)\nframe = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],\n                     columns=['id', 't', 'y'])\nmodel = ws.HarrisTzavalis.from_variables(frame, 'y', 'id', 't')\nprint(round(float(model.fit().statistic), 4))"
+  },
+  "HarrisTzavalisResults": {
+    "stata": "xtunitroot ht (what it reports)",
+    "en": "What `xtunitroot ht` reports: the pooled coefficient, the null mean and variance it is normalised against, and the resulting statistic with its p-value.",
+    "zh": "`xtunitroot ht` 报告的内容：合并系数 `coefficient`、用于归一化的原假设均值与方差 `null_mean`/`null_variance`、模型设定 `model`，以及由此得到的统计量 `statistic` 与 p 值。",
+    "example": "from westata import HarrisTzavalisResults\nresult = HarrisTzavalisResults(statistic=-0.8, pvalue=0.2119, coefficient=0.92,\n                               null_mean=1.0, null_variance=0.02,\n                               panels=20, periods=20, model='constant', test='ht')\nprint(round(result.coefficient, 2), round(result.null_mean, 4))"
+  }
+}

@@ -288,12 +288,14 @@ class Breitung:
         return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags)
 
     def fit(self) -> BreitungResults:
+        # THE INSTANCE'S OWN SETTINGS, not bare names: `trend`/`noconstant`/`lags` are attributes here, and
+        # referring to them unqualified raised NameError on every fit.
         return breitung(
             self.data,
             self.variable,
             self.entity,
             self.time,
-            trend=trend,
-            noconstant=noconstant,
-            lags=lags,
+            trend=self.trend,
+            noconstant=self.noconstant,
+            lags=self.lags,
         )

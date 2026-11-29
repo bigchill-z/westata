@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.3.42 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.4.1 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -19,7 +19,7 @@ _westata 版本: 0.3.42 · 生成脚本 `docs/render_api_reference.py`_
 - **后估计函数** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_firststage`](#estat_firststage), [`estat_gof`](#estat_gof), [`estat_hettest`](#estat_hettest), [`estat_ic`](#estat_ic), [`estat_imtest`](#estat_imtest), [`estat_overid`](#estat_overid), [`estat_ovtest`](#estat_ovtest), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_esize`](#estat_esize), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weakrobust`](#estat_weakrobust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_corrgram`](#estat_corrgram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
 - **已拟合结果对象** — [`StataResults`](#stataresults), [`params`](#params), [`bse`](#bse), [`pvalues`](#pvalues), [`tvalues`](#tvalues), [`zvalues`](#zvalues), [`fvalue`](#fvalue), [`llf`](#llf), [`aic`](#aic), [`bic`](#bic), [`nobs`](#nobs), [`df_model`](#df_model), [`df_resid`](#df_resid), [`dist`](#dist), [`model_name`](#model_name), [`cov_type`](#cov_type), [`cov`](#cov), [`e`](#e), [`fittedvalues`](#fittedvalues), [`resid`](#resid), [`rsquared`](#rsquared), [`rsquared_adj`](#rsquared_adj), [`model_data`](#model_data), [`converged`](#converged), [`iterations`](#iterations), [`grad_norm`](#grad_norm), [`param_names`](#param_names), [`test`](#test), [`lincom`](#lincom), [`predict`](#predict), [`summary`](#summary), [`wald_test`](#wald_test), [`cov_params`](#cov_params), [`conf_int`](#conf_int), [`fitted_series`](#fitted_series), [`level`](#level), [`model`](#model), [`odds_ratios`](#odds_ratios), [`resid_series`](#resid_series), [`response_name`](#response_name), [`stata_cov_params`](#stata_cov_params), [`stata_factor_terms`](#stata_factor_terms), [`stata_param_names`](#stata_param_names), [`stata_params`](#stata_params)
 - **错误与支撑类型** — [`WestataError`](#westataerror), [`ConsistencyError`](#consistencyerror), [`ConvergenceError`](#convergenceerror), [`FormulaError`](#formulaerror), [`UnsupportedError`](#unsupportederror), [`WeightError`](#weighterror), [`ExpListError`](#explisterror), [`PackageNotFoundError`](#packagenotfounderror), [`StoredResults`](#storedresults), [`WeightSpec`](#weightspec), [`WEIGHT_TYPES`](#weight_types), [`SSC`](#ssc), [`VceMatrix`](#vcematrix), [`ParsedExpressionList`](#parsedexpressionlist), [`WaldTest`](#waldtest), [`LincomResults`](#lincomresults), [`IcResults`](#icresults), [`VifResults`](#vifresults), [`MarginsResults`](#marginsresults), [`GofResults`](#gofresults), [`ClassificationResults`](#classificationresults), [`HetTestResults`](#hettestresults), [`ImTestResults`](#imtestresults), [`OvTestResults`](#ovtestresults), [`EndogenousResults`](#endogenousresults), [`FirstStageResults`](#firststageresults), [`OverIdResults`](#overidresults), [`LRTestResults`](#lrtestresults), [`HausmanResults`](#hausmanresults)
-- **其他名称** — [`Areg`](#areg), [`AucResults`](#aucresults), [`BgTestResults`](#bgtestresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`adjust_pvalues`](#adjust_pvalues), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`format_ereturn_list`](#format_ereturn_list), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
+- **其他名称** — [`AcTable`](#actable), [`AcprTable`](#acprtable), [`Areg`](#areg), [`AucResults`](#aucresults), [`AvPlotTable`](#avplottable), [`AvPlotsTable`](#avplotstable), [`BgTestResults`](#bgtestresults), [`Breitung`](#breitung), [`BreitungResults`](#breitungresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`CprTable`](#cprtable), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`Fisher`](#fisher), [`FisherResults`](#fisherresults), [`GeneralizedNegBinRegress`](#generalizednegbinregress), [`Hadri`](#hadri), [`HadriResults`](#hadriresults), [`HarrisTzavalis`](#harristzavalis), [`HarrisTzavalisResults`](#harristzavalisresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfStore`](#irfstore), [`IrfTable`](#irftable), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`Lvr2Table`](#lvr2table), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PacTable`](#pactable), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelRegressPA`](#panelregresspa), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PlaceboResults`](#placeboresults), [`PlaceboRow`](#placeborow), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdFuzzy`](#rdfuzzy), [`RdFuzzyResults`](#rdfuzzyresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`RvfTable`](#rvftable), [`RvpTable`](#rvptable), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`ac_table`](#ac_table), [`acpr_table`](#acpr_table), [`adjust_pvalues`](#adjust_pvalues), [`av_table`](#av_table), [`avplots_table`](#avplots_table), [`breitung`](#breitung), [`correlogram`](#correlogram), [`cpr_table`](#cpr_table), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`diagnostic_plots`](#diagnostic_plots), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_bdecomp`](#estat_bdecomp), [`estat_bootstrap`](#estat_bootstrap), [`estat_granger`](#estat_granger), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`fisher`](#fisher), [`format_ereturn_list`](#format_ereturn_list), [`hadri`](#hadri), [`harris_tzavalis`](#harris_tzavalis), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_store`](#irf_store), [`irf_table`](#irf_table), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`lvr2_table`](#lvr2_table), [`pac_table`](#pac_table), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`plotting`](#plotting), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_fuzzy`](#rd_fuzzy), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`rvf_table`](#rvf_table), [`rvp_table`](#rvp_table), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`varstable_table`](#varstable_table), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
 
 ## 稳健标准误：Stata 的 `robust` 与 `HC0`/`HC1` 的对应关系
 
@@ -116,7 +116,7 @@ Regress.from_formula(formula: 'str', data: 'pd.DataFrame', *, weights: 'Any' = N
 **`Regress.fit`**
 
 ```python
-Regress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, level: 'float | None' = None) -> 'StataResults'
+Regress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, level: 'float | None' = None, beta_requested: 'bool' = False, tsscons: 'bool' = False, mse1: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -228,7 +228,7 @@ PanelRegressFE.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'st
 **`PanelRegressFE.fit`**
 
 ```python
-PanelRegressFE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = True, time_effects: 'bool' = False) -> 'StataResults'
+PanelRegressFE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = True, time_effects: 'bool' = False, wls: 'bool' = False, sa: 'bool' = False, iterate: 'int | None' = None, tolerance: 'float | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -289,7 +289,7 @@ PanelRegressRE.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'st
 **`PanelRegressRE.fit`**
 
 ```python
-PanelRegressRE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False) -> 'StataResults'
+PanelRegressRE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False, wls: 'bool' = False, sa: 'bool' = False, cre: 'bool' = False, nomeans: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -347,7 +347,7 @@ PanelRegressBE.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'st
 **`PanelRegressBE.fit`**
 
 ```python
-PanelRegressBE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False) -> 'StataResults'
+PanelRegressBE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False, wls: 'bool' = False, sa: 'bool' = False, cre: 'bool' = False, nomeans: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -401,7 +401,7 @@ PanelRegressFD.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'st
 **`PanelRegressFD.fit`**
 
 ```python
-PanelRegressFD.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False) -> 'StataResults'
+PanelRegressFD.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False, wls: 'bool' = False, sa: 'bool' = False, cre: 'bool' = False, nomeans: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -612,13 +612,13 @@ ws.PanelIVRegress(endog: 'Any', exog: 'Any', endog_regressors: 'Any', instrument
 **`PanelIVRegress.from_formula`**
 
 ```python
-PanelIVRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 'fe', subset: 'Any' = None) -> "'PanelIVRegress'"
+PanelIVRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None) -> "'PanelIVRegress'"
 ```
 
 **`PanelIVRegress.fit`**
 
 ```python
-PanelIVRegress.fit(self, cov_type: 'str' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False) -> 'StataResults'
+PanelIVRegress.fit(self, cov_type: 'str' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False, first: 'bool' = False, small: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -631,32 +631,27 @@ ws.PanelIVRegress.from_formula('ypanel ~ x1 + (x2 = x3)', base, entity='firm', t
 
 ```text
 
-Fixed-effects (within) IV regression            Number of obs     =        200
+G2SLS random-effects IV regression              Number of obs     =        200
 Group variable: firm                            Number of groups  =         40
 
 R-squared:                                      Obs per group:
-     Within  =      .                                         min =          5
-     Between = 0.0029                                         avg =        5.0
-     Overall = 0.0000                                         max =          5
+     Within  = 0.2397                                         min =          5
+     Between = 0.1509                                         avg =        5.0
+     Overall = 0.1956                                         max =          5
 
-                                                Wald chi2(2)      =       4.33
-corr(u_i, Xb) = -0.0059                         Prob > chi2       =     0.1149
+                                                Wald chi2(2)      =      63.75
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
 
 ------------------------------------------------------------------------------
       ypanel | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .7464423   .4321449     1.73   0.084    -.1005461    1.593431
-          x2 |   4.463368   32.15818     0.14   0.890     -58.5655    67.49223
-       _cons |   .5517225   2.083237     0.26   0.791    -3.531347    4.634792
-------------------------------------------------------------------------------
-Endogenous: x2
-Exogenous:  x1 x3
+          x1 |   .7652087   .0977032     7.83   0.000      .573714    .9567034
+          x2 |  -.8157812   3.817934    -0.21   0.831    -8.298793    6.667231
+       _cons |   .8860828   .2657527     3.33   0.001     .3652171    1.406948
 -------------+----------------------------------------------------------------
-     sigma_u |  1.4971249
-     sigma_e |  4.4921699
-         rho |  .09996814   (fraction of variance due to u_i)
-------------------------------------------------------------------------------
- F test that all u_i=0: F(39,158)  =     0.20                Prob > F = 1.0000
+     sigma_u |  .75517507
+     sigma_e |  1.1961772
+         rho |  .28498377   (fraction of variance due to u_i)
 ------------------------------------------------------------------------------
 ```
 
@@ -671,19 +666,19 @@ Exogenous:  x1 x3
 **签名**
 
 ```python
-ws.PanelGls(endog: 'Any', exog: 'Any', codes: 'np.ndarray', sizes: 'np.ndarray', *, param_names: 'Sequence[str]', panels: 'str' = 'heteroskedastic', corr: 'str' = 'independent', nmk: 'bool' = False, model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelGls(endog: 'Any', exog: 'Any', codes: 'np.ndarray', sizes: 'np.ndarray', *, param_names: 'Sequence[str]', panels: 'str' = 'iid', corr: 'str' = 'independent', nmk: 'bool' = False, rhotype: 'str' = 'regress', force: 'bool' = False, weights: 'Any' = None, weight_type: 'str | None' = None, model_data: 'pd.DataFrame | None' = None) -> 'None'
 ```
 
 **`PanelGls.from_formula`**
 
 ```python
-PanelGls.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, panels: 'str' = 'heteroskedastic', corr: 'str' = 'independent', nmk: 'bool' = False, subset: 'Any' = None) -> "'PanelGls'"
+PanelGls.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, panels: 'str' = 'iid', corr: 'str' = 'independent', nmk: 'bool' = False, rhotype: 'str' = 'regress', force: 'bool' = False, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'PanelGls'"
 ```
 
 **`PanelGls.fit`**
 
 ```python
-PanelGls.fit(self, cov_type: 'str' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False) -> 'StataResults'
+PanelGls.fit(self, cov_type: 'str' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -698,21 +693,21 @@ ws.PanelGls.from_formula('y ~ x1 + x2', base, entity='firm', time='year').fit().
 Cross-sectional time-series FGLS regression
 
 Coefficients:  generalized least squares
-Panels:        heteroskedastic
+Panels:        iid
 Correlation:   no autocorrelation
 
-Estimated covariances      =        40          Number of obs     =        200
+Estimated covariances      =         1          Number of obs     =        200
 Estimated autocorrelations =         0          Number of groups  =         40
 Estimated coefficients     =         3          Time periods      =          5
-                                                Wald chi2(2)      =     309.67
+                                                Wald chi2(2)      =     184.77
                                                 Prob > chi2       =     0.0000
 
 ------------------------------------------------------------------------------
            y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .8398055   .0564532    14.88   0.000     .7291592    .9504518
-          x2 |  -.5251067   .0582604    -9.01   0.000    -.6392949   -.4109186
-       _cons |   .9897201   .0582355    17.00   0.000     .8755807     1.10386
+          x1 |   .8406445   .0719255    11.69   0.000     .6996732    .9816159
+          x2 |   -.512087    .074259    -6.90   0.000     -.657632    -.366542
+       _cons |   1.005003   .0738682    13.61   0.000     .8602236    1.149781
 ```
 
 **注意:** `panels(iid) corr(independent) nmk` 是能复现 `regress` 的组合，因为那里唯一缺少的就是 `nmk` 补上的 `N/(N-k)` 因子。`corr(psar1)`（每个面板单独一个系数）以及 robust/cluster 协方差会直接抛错，而不是把共用 rho 或常规数字挂在错误的标签下一并返回。模块文档字符串提到 `igls`，但 `fit` 并没有该参数，所以传入它会以 `TypeError` 失败，而不会抛 westata 的错误。
@@ -726,19 +721,19 @@ Estimated coefficients     =         3          Time periods      =          5
 **签名**
 
 ```python
-ws.PanelPcse(endog: 'Any', exog: 'Any', codes: 'np.ndarray', sizes: 'np.ndarray', *, param_names: 'Sequence[str]', correlation: 'str' = 'independent', selection: 'str' = 'casewise', periods: 'np.ndarray | None' = None, model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelPcse(endog: 'Any', exog: 'Any', codes: 'np.ndarray', sizes: 'np.ndarray', *, param_names: 'Sequence[str]', correlation: 'str' = 'independent', assumption: 'str' = 'pcse', rhotype: 'str' = 'regress', np1: 'bool' = False, nmk: 'bool' = False, selection: 'str' = 'casewise', periods: 'np.ndarray | None' = None, model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`PanelPcse.from_formula`**
 
 ```python
-PanelPcse.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, correlation: 'str' = 'independent', selection: 'str' = 'casewise', subset: 'Any' = None) -> "'PanelPcse'"
+PanelPcse.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, correlation: 'str' = 'independent', assumption: 'str' = 'pcse', rhotype: 'str' = 'regress', np1: 'bool' = False, nmk: 'bool' = False, selection: 'str' = 'casewise', subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'PanelPcse'"
 ```
 
 **`PanelPcse.fit`**
 
 ```python
-PanelPcse.fit(self, cov_type: 'str' = 'pcse', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False) -> 'StataResults'
+PanelPcse.fit(self, cov_type: 'str' = 'pcse', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False, detail: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -794,7 +789,7 @@ PanelAbond.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', 
 **`PanelAbond.fit`**
 
 ```python
-PanelAbond.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False) -> 'StataResults'
+PanelAbond.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False, twostep: 'bool' = False, noconstant: 'bool' = False, maxldep: 'int | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -842,13 +837,13 @@ ws.ErrorsInVariablesRegress(endog: 'Any', exog: 'Any', reliab: 'Mapping[str, flo
 **`ErrorsInVariablesRegress.from_formula`**
 
 ```python
-ErrorsInVariablesRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, reliab: 'Mapping[str, float] | None' = None, subset: 'Any' = None) -> "'ErrorsInVariablesRegress'"
+ErrorsInVariablesRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, reliab: 'Mapping[str, float] | None' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'ErrorsInVariablesRegress'"
 ```
 
 **`ErrorsInVariablesRegress.fit`**
 
 ```python
-ErrorsInVariablesRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None) -> 'StataResults'
+ErrorsInVariablesRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, eform: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -893,13 +888,13 @@ ws.SeeminglyUnrelatedRegress(designs: 'Sequence[np.ndarray]', responses: 'Sequen
 **`SeeminglyUnrelatedRegress.from_formula`**
 
 ```python
-SeeminglyUnrelatedRegress.from_formula(equations: 'Sequence[str]', data: 'pd.DataFrame', *, names: 'Sequence[str] | None' = None, subset: 'Any' = None) -> "'SeeminglyUnrelatedRegress'"
+SeeminglyUnrelatedRegress.from_formula(equations: 'Sequence[str]', data: 'pd.DataFrame', *, names: 'Sequence[str] | None' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'SeeminglyUnrelatedRegress'"
 ```
 
 **`SeeminglyUnrelatedRegress.fit`**
 
 ```python
-SeeminglyUnrelatedRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, iterate: 'bool' = False) -> 'StataResults'
+SeeminglyUnrelatedRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, iterate: 'bool' = False, constraints: 'Any' = None, level: 'float | None' = None, dfk: 'bool' = False, dfk2: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -948,13 +943,13 @@ ws.MultivariateRegress(designs: 'Sequence[np.ndarray]', responses: 'Sequence[np.
 **`MultivariateRegress.from_formula`**
 
 ```python
-MultivariateRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None) -> "'MultivariateRegress'"
+MultivariateRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, noconstant: 'bool' = False) -> "'MultivariateRegress'"
 ```
 
 **`MultivariateRegress.fit`**
 
 ```python
-MultivariateRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None) -> 'StataResults'
+MultivariateRegress.fit(self, cov_type: 'str | None' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1009,7 +1004,7 @@ RobustRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, tune: 'float
 **`RobustRegress.fit`**
 
 ```python
-RobustRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tolerance: 'float' = 0.01, strict: 'bool' = False) -> 'StataResults'
+RobustRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tolerance: 'float' = 0.01, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1052,13 +1047,13 @@ ws.QuantileRegress(endog: 'Any', exog: 'Any', *, quantile: 'float' = 0.5, param_
 **`QuantileRegress.from_formula`**
 
 ```python
-QuantileRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, quantile: 'float' = 0.5, subset: 'Any' = None) -> "'QuantileRegress'"
+QuantileRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, quantile: 'float' = 0.5, subset: 'Any' = None, weights: 'str | None' = None, weight_type: 'str | None' = None) -> "'QuantileRegress'"
 ```
 
 **`QuantileRegress.fit`**
 
 ```python
-QuantileRegress.fit(self, cov_type: 'str | None' = 'iid', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, reps: 'int' = 0, maxiter: 'int' = 2000, strict: 'bool' = False) -> 'StataResults'
+QuantileRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 2000, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1106,7 +1101,7 @@ BootstrappedQuantileRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *
 **`BootstrappedQuantileRegress.fit`**
 
 ```python
-BootstrappedQuantileRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, reps: 'int' = 200, seed: 'int | None' = None, strict: 'bool' = False) -> 'StataResults'
+BootstrappedQuantileRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, reps: 'int' = 200, seed: 'int | None' = None, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1154,7 +1149,7 @@ SimultaneousQuantileRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *
 **`SimultaneousQuantileRegress.fit`**
 
 ```python
-SimultaneousQuantileRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, reps: 'int' = 200, seed: 'int | None' = None, strict: 'bool' = False) -> 'StataResults'
+SimultaneousQuantileRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, reps: 'int' = 200, seed: 'int | None' = None, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1240,13 +1235,13 @@ ws.Nl(endog: 'Any', frame: 'pd.DataFrame', parameter_names: 'Sequence[str]', pre
 **`Nl.from_formula`**
 
 ```python
-Nl.from_formula(formula: 'str', data: 'pd.DataFrame', *, start: 'Mapping[str, float] | None' = None, subset: 'Any' = None) -> "'Nl'"
+Nl.from_formula(formula: 'str', data: 'pd.DataFrame', *, start: 'Mapping[str, float] | None' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, define: "'dict[str, str] | None'" = None) -> "'Nl'"
 ```
 
 **`Nl.fit`**
 
 ```python
-Nl.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, strict: 'bool' = True) -> 'StataResults'
+Nl.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, strict: 'bool' = True, constraints: 'Any' = None, hasconstant: 'str | None' = None, noconstant: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1288,19 +1283,19 @@ ws.Nl.from_formula('y = {b0} + {b1} * x1', base).fit().summary(style='stata')
 **签名**
 
 ```python
-ws.Logit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.Logit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`Logit.from_formula`**
 
 ```python
-Logit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+Logit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`Logit.fit`**
 
 ```python
-Logit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+Logit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1340,19 +1335,19 @@ Log likelihood = -131.03744                             Pseudo R2     = 0.0504
 **签名**
 
 ```python
-ws.Probit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.Probit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`Probit.from_formula`**
 
 ```python
-Probit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+Probit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`Probit.fit`**
 
 ```python
-Probit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+Probit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1392,19 +1387,19 @@ Log likelihood = -131.00316                             Pseudo R2     = 0.0506
 **签名**
 
 ```python
-ws.OrderedLogit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.OrderedLogit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`OrderedLogit.from_formula`**
 
 ```python
-OrderedLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+OrderedLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`OrderedLogit.fit`**
 
 ```python
-OrderedLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+OrderedLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1445,19 +1440,19 @@ Log likelihood = -202.12949                             Pseudo R2     = 0.0578
 **签名**
 
 ```python
-ws.OrderedProbit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.OrderedProbit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`OrderedProbit.from_formula`**
 
 ```python
-OrderedProbit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+OrderedProbit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`OrderedProbit.fit`**
 
 ```python
-OrderedProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+OrderedProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1498,19 +1493,19 @@ Log likelihood = -202.52596                             Pseudo R2     = 0.0560
 **签名**
 
 ```python
-ws.Poisson(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.Poisson(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`Poisson.from_formula`**
 
 ```python
-Poisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+Poisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`Poisson.fit`**
 
 ```python
-Poisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+Poisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1548,19 +1543,19 @@ Log likelihood = -299.6568                              Pseudo R2     = 0.0558
 **签名**
 
 ```python
-ws.NegativeBinomial(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.NegativeBinomial(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`NegativeBinomial.from_formula`**
 
 ```python
-NegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+NegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`NegativeBinomial.fit`**
 
 ```python
-NegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+NegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1604,19 +1599,19 @@ LR test of alpha=0: chibar2(01) = 469.33              Prob >= chibar2 = 0.000
 **签名**
 
 ```python
-ws.NegativeBinomialNB1(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None) -> 'None'
+ws.NegativeBinomialNB1(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None' = None, freq_weights: 'Any' = None, exposure: 'Any' = None, offset: 'Any' = None) -> 'None'
 ```
 
 **`NegativeBinomialNB1.from_formula`**
 
 ```python
-NegativeBinomialNB1.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+NegativeBinomialNB1.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`NegativeBinomialNB1.fit`**
 
 ```python
-NegativeBinomialNB1.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, tol: 'float' = 1e-12, strict: 'bool' = False) -> 'StataResults'
+NegativeBinomialNB1.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, tol: 'float' = 1e-12, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1631,7 +1626,7 @@ ws.NegativeBinomialNB1.from_formula('yod ~ x1 + x2', d).fit().summary(style='sta
 ```text
 
 Negative binomial (NB1)                                 Number of obs =    200
-                                                        LR chi2(2)    =  35.90
+                                                        LR chi2(2)    =  31.44
 Log likelihood = -473.81429                             Prob > chi2   = 0.0000
 
 ------------------------------------------------------------------------------
@@ -1661,13 +1656,13 @@ ws.ZeroInflatedPoisson(endog: 'Any', exog: 'Any', *, inflate_exog: 'Any' = None,
 **`ZeroInflatedPoisson.from_formula`**
 
 ```python
-ZeroInflatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, inflate: 'str | None' = None, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_ZeroInflatedBaseT'"
+ZeroInflatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, inflate: 'str | None' = None, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, offset: 'Any' = None, exposure: 'Any' = None, inflate_link: 'str' = 'logit') -> "'_ZeroInflatedBaseT'"
 ```
 
 **`ZeroInflatedPoisson.fit`**
 
 ```python
-ZeroInflatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+ZeroInflatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1717,13 +1712,13 @@ ws.ZeroInflatedNegativeBinomial(endog: 'Any', exog: 'Any', *, inflate_exog: 'Any
 **`ZeroInflatedNegativeBinomial.from_formula`**
 
 ```python
-ZeroInflatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, inflate: 'str | None' = None, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_ZeroInflatedBaseT'"
+ZeroInflatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, inflate: 'str | None' = None, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, offset: 'Any' = None, exposure: 'Any' = None, inflate_link: 'str' = 'logit') -> "'_ZeroInflatedBaseT'"
 ```
 
 **`ZeroInflatedNegativeBinomial.fit`**
 
 ```python
-ZeroInflatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+ZeroInflatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1775,19 +1770,19 @@ LR test of alpha=0: chibar2(01) = 25.08               Prob >= chibar2 = 0.000
 **签名**
 
 ```python
-ws.TruncatedPoisson(endog: 'Any', exog: 'Any', *, lower: 'float | None' = 1, upper: 'float | None' = None, param_names: 'list[str] | None' = None) -> 'None'
+ws.TruncatedPoisson(endog: 'Any', exog: 'Any', *, lower: 'float | None' = 1, upper: 'float | None' = None, param_names: 'list[str] | None' = None, dispersion: 'str' = 'mean') -> 'None'
 ```
 
 **`TruncatedPoisson.from_formula`**
 
 ```python
-TruncatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 1, upper: 'float | None' = None, subset: 'Any' = None) -> "'_TruncatedBaseT'"
+TruncatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 1, upper: 'float | None' = None, subset: 'Any' = None, weights: 'str | None' = None, weight_type: 'str | None' = None, offset: 'Any' = None, exposure: 'Any' = None, dispersion: 'str' = 'mean') -> "'_TruncatedBaseT'"
 ```
 
 **`TruncatedPoisson.fit`**
 
 ```python
-TruncatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+TruncatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1826,19 +1821,19 @@ Log likelihood = -187.9949                              Pseudo R2     = 0.0873
 **签名**
 
 ```python
-ws.TruncatedNegativeBinomial(endog: 'Any', exog: 'Any', *, lower: 'float | None' = 1, upper: 'float | None' = None, param_names: 'list[str] | None' = None) -> 'None'
+ws.TruncatedNegativeBinomial(endog: 'Any', exog: 'Any', *, lower: 'float | None' = 1, upper: 'float | None' = None, param_names: 'list[str] | None' = None, dispersion: 'str' = 'mean') -> 'None'
 ```
 
 **`TruncatedNegativeBinomial.from_formula`**
 
 ```python
-TruncatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 1, upper: 'float | None' = None, subset: 'Any' = None) -> "'_TruncatedBaseT'"
+TruncatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 1, upper: 'float | None' = None, subset: 'Any' = None, weights: 'str | None' = None, weight_type: 'str | None' = None, offset: 'Any' = None, exposure: 'Any' = None, dispersion: 'str' = 'mean') -> "'_TruncatedBaseT'"
 ```
 
 **`TruncatedNegativeBinomial.fit`**
 
 ```python
-TruncatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+TruncatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1887,13 +1882,13 @@ ws.Tobit(endog: 'Any', exog: 'Any', *, lower: 'float | None' = 0.0, upper: 'floa
 **`Tobit.from_formula`**
 
 ```python
-Tobit.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 0.0, upper: 'float | None' = None, subset: 'Any' = None) -> "'Tobit'"
+Tobit.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = 0.0, upper: 'float | None' = None, subset: 'Any' = None, pweight: 'str | None' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, offset: 'Any' = None) -> "'Tobit'"
 ```
 
 **`Tobit.fit`**
 
 ```python
-Tobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tol: 'float' = 1e-10, strict: 'bool' = False, start_params: 'np.ndarray | None' = None) -> 'StataResults'
+Tobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tol: 'float' = 1e-10, strict: 'bool' = False, start_params: 'np.ndarray | None' = None, constraints: 'Any' = None, eform: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1943,13 +1938,13 @@ ws.TruncatedRegress(endog: 'Any', exog: 'Any', *, lower: 'float | None' = None, 
 **`TruncatedRegress.from_formula`**
 
 ```python
-TruncatedRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None' = None, upper: 'float | None' = None, subset: 'Any' = None) -> "'TruncatedRegress'"
+TruncatedRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'Any' = None, upper: 'float | None' = None, subset: 'Any' = None, pweight: 'str | None' = None, offset: 'str | None' = None) -> "'TruncatedRegress'"
 ```
 
 **`TruncatedRegress.fit`**
 
 ```python
-TruncatedRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+TruncatedRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, constraints: 'Any' = None, eform: 'bool' = False, het: 'Sequence[str] | None' = None, lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1970,11 +1965,11 @@ Log likelihood = -169.3211                      Pseudo R2         = 0.1635
 ------------------------------------------------------------------------------
            y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |    .663382   .0974009     6.81   0.000     .4724797    .8542842
-          x2 |  -.4890241   .0918261    -5.33   0.000    -.6689999   -.3090484
-       _cons |   1.234907   .1145149    10.78   0.000     1.010462    1.459352
+          x1 |    .663382   .0974006     6.81   0.000     .4724803    .8542837
+          x2 |  -.4890241   .0918258    -5.33   0.000    -.6689994   -.3090489
+       _cons |   1.234907   .1145144    10.78   0.000     1.010463    1.459351
 -------------+----------------------------------------------------------------
-      /sigma |   .9158148   .0717033                      .7752789    1.056351
+      /sigma |   .9158148   .0717031    12.77   0.000     .7752793     1.05635
 ------------------------------------------------------------------------------
 ```
 
@@ -1995,13 +1990,13 @@ ws.IntervalRegress(lower: 'Any', upper: 'Any', exog: 'Any', *, param_names: 'lis
 **`IntervalRegress.from_formula`**
 
 ```python
-IntervalRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None) -> "'IntervalRegress'"
+IntervalRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, pweight: 'str | None' = None, offset: 'str | None' = None) -> "'IntervalRegress'"
 ```
 
 **`IntervalRegress.fit`**
 
 ```python
-IntervalRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False) -> 'StataResults'
+IntervalRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, constraints: 'Any' = None, eform: 'bool' = False, het: 'Sequence[str] | None' = None, lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2019,21 +2014,20 @@ Interval regression                                 Number of obs     =    200
                                                            Uncensored =      0
                                                         Left-censored =      0
                                                        Right-censored =      0
-                                                    Interval-cens.    =    200
+                                                       Interval-cens. =    200
 
                                                     LR chi2(1)        =  59.68
-                                                    Prob > chi2       = 0.0000
-Log likelihood = -292.97704                         Pseudo R2         = 0.0924
+Log likelihood = -292.97704                         Prob > chi2       = 0.0000
 
 ------------------------------------------------------------------------------
        lo hi | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .6033076   .0723365     8.34   0.000     .4615308    .7450845
-       _cons |   .9150882   .0741438    12.34   0.000      .769769    1.060408
+          x1 |   .6033076   .0723364     8.34   0.000     .4615308    .7450844
+       _cons |   .9150882   .0741437    12.34   0.000     .7697692    1.060407
 -------------+----------------------------------------------------------------
-    /lnsigma |   .0063061   .0540379                     -.0996063    .1122185
+    /lnsigma |   .0063061   .0540379     0.12   0.907    -.0996063    .1122184
 -------------+----------------------------------------------------------------
-       sigma |   1.006326   .0543798                      .9051937    1.118757
+       sigma |   1.006326   .0543798                      .9051938    1.118757
 ------------------------------------------------------------------------------
 ```
 
@@ -2054,13 +2048,13 @@ ws.Heckman(outcome: 'np.ndarray', outcome_exog: 'np.ndarray', selection: 'np.nda
 **`Heckman.from_formula`**
 
 ```python
-Heckman.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None) -> "'Heckman'"
+Heckman.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, pweight: 'str | None' = None, offset: 'str | None' = None, selection_offset: 'str | None' = None) -> "'Heckman'"
 ```
 
 **`Heckman.fit`**
 
 ```python
-Heckman.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, method: 'str' = 'twostep', maxiter: 'int' = 200, strict: 'bool' = False) -> 'StataResults'
+Heckman.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, method: 'str | None' = None, maxiter: 'int' = 200, strict: 'bool' = False, constraints: 'Any' = None, first: 'bool' = False, lrmodel: 'bool' = False, rhomethod: 'str' = 'rhosigma', level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2113,13 +2107,13 @@ ws.EndogenousTreatmentRegress(outcome: 'np.ndarray', outcome_exog: 'np.ndarray',
 **`EndogenousTreatmentRegress.from_formula`**
 
 ```python
-EndogenousTreatmentRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None) -> "'EndogenousTreatmentRegress'"
+EndogenousTreatmentRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, pweight: 'str | None' = None, poutcomes: 'bool' = False) -> "'EndogenousTreatmentRegress'"
 ```
 
 **`EndogenousTreatmentRegress.fit`**
 
 ```python
-EndogenousTreatmentRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, method: 'str' = 'control', maxiter: 'int' = 200, strict: 'bool' = False) -> 'StataResults'
+EndogenousTreatmentRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, method: 'str' = 'control', maxiter: 'int' = 200, strict: 'bool' = False, constraints: 'Any' = None, hazard: 'bool' = False, first: 'bool' = False, lrmodel: 'bool' = False, poutcomes: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2167,19 +2161,19 @@ treat           |
 **签名**
 
 ```python
-ws.Frontier(endog: 'Any', exog: 'Any', *, param_names: 'Sequence[str]', distribution: 'str' = 'halfnormal', model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.Frontier(endog: 'Any', exog: 'Any', *, param_names: 'Sequence[str]', distribution: 'str' = 'halfnormal', model_data: 'pd.DataFrame | None' = None, cost: 'bool' = False, uhet: 'str | None' = None, vhet: 'str | None' = None, cm: 'str | None' = None) -> 'None'
 ```
 
 **`Frontier.from_formula`**
 
 ```python
-Frontier.from_formula(formula: 'str', data: 'pd.DataFrame', *, distribution: 'str' = 'halfnormal', subset: 'Any' = None) -> "'Frontier'"
+Frontier.from_formula(formula: 'str', data: 'pd.DataFrame', *, distribution: 'str' = 'halfnormal', subset: 'Any' = None, freq_weights: 'str | None' = None, pweight: 'str | None' = None, cost: 'bool' = False, uhet: 'str | Sequence[str] | None' = None, vhet: 'str | Sequence[str] | None' = None, cm: 'str | Sequence[str] | None' = None) -> "'Frontier'"
 ```
 
 **`Frontier.fit`**
 
 ```python
-Frontier.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+Frontier.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False, constraints: 'Any' = None, cost: 'bool | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2204,7 +2198,7 @@ Log likelihood = -291.49689                             Prob > chi2   = 0.0000
        _cons |   1.768313   .3472315     5.09   0.000     1.087752    2.448874
     /lnsig2v |  -.2832233   .3824229    -0.74   0.459    -1.032758    .4663118
 -------------+----------------------------------------------------------------
-    /lnsig2u |  -.0917742   .8897731                     -1.835697    1.652149
+    /lnsig2u |  -.0917742   .8897732                     -1.835698    1.652149
 -------------+----------------------------------------------------------------
      sigma_u |   .9551498                                        0           .
 ------------------------------------------------------------------------------
@@ -2221,19 +2215,19 @@ Log likelihood = -291.49689                             Prob > chi2   = 0.0000
 **签名**
 
 ```python
-ws.PanelLogit(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelLogit(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`PanelLogit.from_formula`**
 
 ```python
-PanelLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None) -> "'PanelLogit'"
+PanelLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, offset: 'Any' = None) -> "'PanelLogit'"
 ```
 
 **`PanelLogit.fit`**
 
 ```python
-PanelLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+PanelLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False, eform: 'bool' = False, constraints: 'Any' = None, corr: 'str' = 'exchangeable', lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2277,19 +2271,19 @@ Log likelihood = -71.492167                          Prob > chi2      = 0.0002
 **签名**
 
 ```python
-ws.PanelProbit(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelProbit(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`PanelProbit.from_formula`**
 
 ```python
-PanelProbit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None) -> "'PanelProbit'"
+PanelProbit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, offset: 'Any' = None) -> "'PanelProbit'"
 ```
 
 **`PanelProbit.fit`**
 
 ```python
-PanelProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+PanelProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False, method: 'str | None' = None, constraints: 'Any' = None, corr: 'str' = 'exchangeable', lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2341,19 +2335,19 @@ LR test of rho=0: chibar2(01) = 5.54                   Prob >= chibar2 = 0.009
 **签名**
 
 ```python
-ws.PanelPoisson(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelPoisson(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`PanelPoisson.from_formula`**
 
 ```python
-PanelPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None) -> "'PanelPoisson'"
+PanelPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 're', subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, distribution: 'str' = 'gamma') -> "'PanelPoisson'"
 ```
 
 **`PanelPoisson.fit`**
 
 ```python
-PanelPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+PanelPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False, constraints: 'Any' = None, corr: 'str' = 'exchangeable', lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2394,19 +2388,19 @@ Log likelihood = -203.70227                          Prob > chi2      = 0.0000
 **签名**
 
 ```python
-ws.PanelNbRegress(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None) -> 'None'
+ws.PanelNbRegress(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`PanelNbRegress.from_formula`**
 
 ```python
-PanelNbRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str' = 'fe', subset: 'Any' = None) -> "'PanelNbRegress'"
+PanelNbRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, method: 'str | None' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None) -> "'PanelNbRegress'"
 ```
 
 **`PanelNbRegress.fit`**
 
 ```python
-PanelNbRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+PanelNbRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False, irr: 'bool' = False, eform: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, corr: 'str' = 'exchangeable') -> 'StataResults'
 ```
 
 **示例**
@@ -2454,13 +2448,13 @@ ws.PanelTobit(*args: 'Any', lower: 'float | None' = 0.0, upper: 'float | None' =
 **`PanelTobit.from_formula`**
 
 ```python
-PanelTobit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, lower: 'float | None' = 0.0, upper: 'float | None' = None, method: 'str' = 're', subset: 'Any' = None) -> "'PanelTobit'"
+PanelTobit.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, lower: 'float | None' = 0.0, upper: 'float | None' = None, method: 'str' = 're', subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, offset: 'Any' = None) -> "'PanelTobit'"
 ```
 
 **`PanelTobit.fit`**
 
 ```python
-PanelTobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+PanelTobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, intpoints: 'int' = 12, maxiter: 'int' = 500, strict: 'bool' = False, tobit: 'bool' = False, lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2515,13 +2509,13 @@ LR test of rho=0: chibar2(01) = 89.96                  Prob >= chibar2 = 0.000
 **签名**
 
 ```python
-ws.ARIMA(endog: 'Any', order: 'tuple[int, int, int]' = (1, 0, 0), seasonal_order: 'tuple[int, int, int, int]' = (0, 0, 0, 0), *, trend: 'str' = 'n') -> 'None'
+ws.ARIMA(endog: 'Any', order: 'tuple[int, int, int]' = (1, 0, 0), seasonal_order: 'tuple[int, int, int, int]' = (0, 0, 0, 0), *, trend: 'str | None' = None, exog: 'Any' = None) -> 'None'
 ```
 
 **`ARIMA.fit`**
 
 ```python
-ARIMA.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False) -> 'StataResults'
+ARIMA.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False, constraints: 'Any' = None, diffuse: 'bool' = False, condition: 'bool' = False, p0: 'float | None' = None, state0: 'float | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2536,8 +2530,8 @@ ws.ARIMA(pd.Series(np.cumsum(np.random.default_rng(1).normal(size=120))), order=
 ARIMA regression
 
 Sample: 2 thru 120                              Number of obs     =        119
-                                                Wald chi2(1)      =       0.53
-Log likelihood = -149.227                       Prob > chi2       =          .
+                                                Wald chi2(2)      =       1.15
+Log likelihood = -148.9368                      Prob > chi2       =          .
 
 ------------------------------------------------------------------------------
            y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
@@ -2545,9 +2539,10 @@ Log likelihood = -149.227                       Prob > chi2       =          .
 -------------+----------------------------------------------------------------
 ARMA         |
           ar |
-         L1. |  -.0579121   .0795261    -0.73   0.466    -.2137804    .0979562
+         L1. |   -.063507   .0801578    -0.79   0.428    -.2206135    .0935994
 -------------+----------------------------------------------------------------
-      /sigma |   .8479354   .0501061    16.92   0.000     .7497292    .9461416
+      /sigma |   .8458674   .0522434    16.19   0.000     .7434722    .9482627
+       _cons |  -.0558277   .0747187    -0.75   0.455    -.2022736    .0906183
 ------------------------------------------------------------------------------
 ```
 
@@ -2562,13 +2557,13 @@ GARCH 与 EGARCH 波动率模型，对应 Stata 的 `arch`。参数为 `alpha[i]
 **签名**
 
 ```python
-ws.GARCH(endog: 'Any', *, p: 'int' = 1, q: 'int' = 1, o: 'int' = 0, vol: 'str' = 'GARCH', dist: 'str' = 'normal', mean: 'str' = 'Constant') -> 'None'
+ws.GARCH(endog: 'Any', *, p: 'int' = 1, q: 'int' = 1, o: 'int' = 0, vol: 'str' = 'GARCH', dist: 'str' = 'normal', mean: 'str' = 'Constant', noconstant: 'bool' = False, tarch: 'int | None' = None, abarch: 'int | None' = None, atarch: 'int | None' = None, narch: 'int | None' = None, narchk: 'int | None' = None, parch: 'int | None' = None, pgarch: 'int | None' = None, aarch: 'int | None' = None, nparch: 'int | None' = None, saarch: 'int | None' = None, archm: 'bool' = False, archmlags: 'int' = 1) -> 'None'
 ```
 
 **`GARCH.fit`**
 
 ```python
-GARCH.fit(self, *, strict: 'bool' = False, maxiter: 'int' = 1000, cov_type: 'str' = 'opg', presample: 'str' = 'stata', max_presample_iter: 'int' = 5) -> 'StataResults'
+GARCH.fit(self, *, strict: 'bool' = False, maxiter: 'int' = 1000, cov_type: 'str' = 'opg', presample: 'str' = 'stata', max_presample_iter: 'int' = 5, constraints: "'Mapping[str, float] | None'" = None, condobs: 'int | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2625,7 +2620,7 @@ VAR.from_formula(formula: 'str', data: 'Any', *, lags: 'int | None' = 1, trend: 
 **`VAR.fit`**
 
 ```python
-VAR.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, ml: 'bool' = True) -> "'VARResults'"
+VAR.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, ml: 'bool' = True, constraints: 'Any' = None, level: 'float | None' = None) -> "'VARResults'"
 ```
 
 **示例**
@@ -2660,13 +2655,13 @@ Note: BIC uses N = number of observations. See [R] IC note.
 **签名**
 
 ```python
-ws.VECM(endog: 'Any', *, coint_rank: 'int' = 1, lags: 'int' = 1, deterministic: 'str' = 'co', names: 'Sequence[str] | None' = None) -> 'None'
+ws.VECM(endog: 'Any', *, coint_rank: 'int' = 1, lags: 'int' = 1, deterministic: 'str' = 'co', names: 'Sequence[str] | None' = None, bconstraints: 'Any' = None) -> 'None'
 ```
 
 **`VECM.fit`**
 
 ```python
-VECM.fit(self, cov_type: 'str | None' = None) -> 'Any'
+VECM.fit(self, cov_type: 'str | None' = None, *, level: 'float | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -2706,7 +2701,7 @@ PanelUnitroot.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str
 **`PanelUnitroot.fit`**
 
 ```python
-PanelUnitroot.fit(self) -> 'PanelUnitRootResults'
+PanelUnitroot.fit(self, *, level: 'float | None' = None) -> 'PanelUnitRootResults'
 ```
 
 **示例**
@@ -2829,19 +2824,19 @@ MacKinnon approximate p-value for Z(t) = 0.5356.
 **签名**
 
 ```python
-ws.Manova(responses: 'np.ndarray', groups: 'Any', *, term: 'str' = 'group') -> 'None'
+ws.Manova(responses: 'np.ndarray', groups: 'Any', *, term: 'str' = 'group', noconstant: 'bool' = False, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`Manova.from_formula`**
 
 ```python
-Manova.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None) -> "'Manova'"
+Manova.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, weights: 'Any' = None, noconstant: 'bool' = False, weight_type: 'str | None' = None) -> "'Manova'"
 ```
 
 **`Manova.fit`**
 
 ```python
-Manova.fit(self) -> 'ManovaResults'
+Manova.fit(self, *, level: 'float | None' = None) -> 'ManovaResults'
 ```
 
 **示例**
@@ -2869,7 +2864,7 @@ MANOVA treat
 **签名**
 
 ```python
-ws.ManovaResults(wilks_lambda: 'float', df: 'float', df1: 'float', df2: 'float', F: 'float', p: 'float', term: 'str' = 'group', nobs: 'int' = 0, groups: 'int' = 0, statistics: 'Mapping[str, float]' = <factory>, n_equations: 'int' = 0, r2_by_equation: "'Sequence[float]'" = <factory>, rmse_by_equation: "'Sequence[float]'" = <factory>, f_by_equation: "'Sequence[float]'" = <factory>, p_f_by_equation: "'Sequence[float]'" = <factory>, depvar_names: "'Sequence[str]'" = <factory>, design_matrix: 'Any' = None, coefficients: 'Any' = None, fitted_values: 'Any' = None, responses: 'Any' = None) -> None
+ws.ManovaResults(wilks_lambda: 'float', df: 'float', df1: 'float', df2: 'float', F: 'float', p: 'float', term: 'str' = 'group', nobs: 'int' = 0, groups: 'int' = 0, statistics: 'Mapping[str, float]' = <factory>, n_equations: 'int' = 0, noconstant: 'bool' = False, r2_by_equation: "'Sequence[float]'" = <factory>, rmse_by_equation: "'Sequence[float]'" = <factory>, f_by_equation: "'Sequence[float]'" = <factory>, p_f_by_equation: "'Sequence[float]'" = <factory>, depvar_names: "'Sequence[str]'" = <factory>, design_matrix: 'Any' = None, coefficients: 'Any' = None, fitted_values: 'Any' = None, responses: 'Any' = None, wtype: 'str' = '', wexp: 'str' = '') -> None
 ```
 
 **示例**
@@ -2898,19 +2893,19 @@ ws.Manova.from_formula('y1 y2 = treat', base).fit().multivariate_tests()
 **签名**
 
 ```python
-ws.DIDRegress(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None) -> 'None'
+ws.DIDRegress(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, continuous: 'bool' = False, no_gteffects: 'bool' = False) -> 'None'
 ```
 
 **`DIDRegress.from_formula`**
 
 ```python
-DIDRegress.from_formula(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, subset: 'Any' = None) -> "'DIDRegress'"
+DIDRegress.from_formula(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'DIDRegress'"
 ```
 
 **`DIDRegress.fit`**
 
 ```python
-DIDRegress.fit(self, cov_type: 'str' = 'cluster') -> 'StataResults'
+DIDRegress.fit(self, cov_type: 'str' = 'cluster', *, wildbootstrap: 'bool' = False, wild_reps: 'int' = 500, wild_seed: 'int' = 20240601, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2963,19 +2958,19 @@ Note: ATET estimate adjusted for group effects and time effects.
 **签名**
 
 ```python
-ws.PanelDIDRegress(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None) -> 'None'
+ws.PanelDIDRegress(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, continuous: 'bool' = False, no_gteffects: 'bool' = False) -> 'None'
 ```
 
 **`PanelDIDRegress.from_formula`**
 
 ```python
-PanelDIDRegress.from_formula(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, subset: 'Any' = None) -> "'DIDRegress'"
+PanelDIDRegress.from_formula(outcome: 'Any', treatment: 'Any', data: 'pd.DataFrame', *, group: 'str', time: 'str', covariates: 'Any' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'DIDRegress'"
 ```
 
 **`PanelDIDRegress.fit`**
 
 ```python
-PanelDIDRegress.fit(self, cov_type: 'str' = 'cluster') -> 'StataResults'
+PanelDIDRegress.fit(self, cov_type: 'str' = 'cluster', *, wildbootstrap: 'bool' = False, wild_reps: 'int' = 500, wild_seed: 'int' = 20240601, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3055,7 +3050,7 @@ r.e
 **签名**
 
 ```python
-ws.IPW(y: 'Any', treated: 'Any', x: 'Any', *, estimand: 'str' = 'ate') -> 'None'
+ws.IPW(y: 'Any', treated: 'Any', x: 'Any', *, estimand: 'str' = 'ate', tmodel: 'str' = 'logit', omodel: 'str' = 'linear', weights: 'Any' = None, weight_type: 'str | None' = None, vce: 'Any' = None, clusters: 'Any' = None) -> 'None'
 ```
 
 **`IPW.from_formula`**
@@ -3067,7 +3062,7 @@ IPW.from_formula(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', **kwarg
 **`IPW.fit`**
 
 ```python
-IPW.fit(self) -> 'TreatmentEffectResults'
+IPW.fit(self, *, vce: 'Any' = None, clusters: 'Any' = None, level: 'float | None' = None) -> 'TreatmentEffectResults'
 ```
 
 **示例**
@@ -3100,7 +3095,7 @@ Treatment-effects estimation
 **签名**
 
 ```python
-ws.AIPW(y: 'Any', treated: 'Any', x: 'Any', *, estimand: 'str' = 'ate') -> 'None'
+ws.AIPW(y: 'Any', treated: 'Any', x: 'Any', *, estimand: 'str' = 'ate', tmodel: 'str' = 'logit', omodel: 'str' = 'linear', weights: 'Any' = None, weight_type: 'str | None' = None, vce: 'Any' = None, clusters: 'Any' = None) -> 'None'
 ```
 
 **`AIPW.from_formula`**
@@ -3112,7 +3107,7 @@ AIPW.from_formula(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', **kwar
 **`AIPW.fit`**
 
 ```python
-AIPW.fit(self) -> 'TreatmentEffectResults'
+AIPW.fit(self, *, vce: 'Any' = None, clusters: 'Any' = None, level: 'float | None' = None) -> 'TreatmentEffectResults'
 ```
 
 **示例**
@@ -3145,7 +3140,7 @@ Treatment-effects estimation
 **签名**
 
 ```python
-ws.NearestNeighbourMatching(y: 'Any', treated: 'Any', x: 'Any', *, nneighbor: 'int' = 1, estimand: 'str' = 'ate') -> 'None'
+ws.NearestNeighbourMatching(y: 'Any', treated: 'Any', x: 'Any', *, nneighbor: 'int' = 1, estimand: 'str' = 'ate', metric: 'str' = 'mahalanobis') -> 'None'
 ```
 
 **`NearestNeighbourMatching.from_formula`**
@@ -3157,7 +3152,7 @@ NearestNeighbourMatching.from_formula(outcome: 'str', treatment: 'str', data: 'p
 **`NearestNeighbourMatching.fit`**
 
 ```python
-NearestNeighbourMatching.fit(self) -> 'TreatmentEffectResults'
+NearestNeighbourMatching.fit(self, *, level: 'float' = 0.95) -> 'TreatmentEffectResults'
 ```
 
 **示例**
@@ -3203,7 +3198,7 @@ RegressionAdjustment.from_formula(outcome: 'str', treatment: 'str', data: 'pd.Da
 **`RegressionAdjustment.fit`**
 
 ```python
-RegressionAdjustment.fit(self) -> 'TreatmentEffectResults'
+RegressionAdjustment.fit(self, *, vce: 'Any' = None, clusters: 'Any' = None, level: 'float | None' = None) -> 'TreatmentEffectResults'
 ```
 
 **示例**
@@ -3236,7 +3231,7 @@ Treatment-effects estimation
 **签名**
 
 ```python
-ws.SurveyDesign(psu: 'str', strata: 'str | None' = None, weights: 'str | None' = None, fpc: 'str | None' = None, singleunit: 'str' = 'certainty') -> None
+ws.SurveyDesign(psu: 'str', strata: 'str | None' = None, weights: 'str | None' = None, fpc: 'str | None' = None, singleunit: 'str' = 'certainty', poststrata: 'str | None' = None, postweight: 'str | None' = None, subpop: 'str | None' = None, dof: 'int | None' = None, bsrweight: 'Any | None' = None, vce: 'str' = 'linearized') -> None
 ```
 
 **示例**
@@ -3268,7 +3263,7 @@ ws.SurveyMean(variables: 'Any', frame: 'pd.DataFrame', design: 'SurveyDesign', *
 **`SurveyMean.fit`**
 
 ```python
-SurveyMean.fit(self) -> 'StataResults'
+SurveyMean.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3312,7 +3307,7 @@ ws.SurveyTotal(variables: 'Any', frame: 'pd.DataFrame', design: 'SurveyDesign', 
 **`SurveyTotal.fit`**
 
 ```python
-SurveyTotal.fit(self) -> 'StataResults'
+SurveyTotal.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3356,7 +3351,7 @@ ws.SurveyProportion(variables: 'Any', frame: 'pd.DataFrame', design: 'SurveyDesi
 **`SurveyProportion.fit`**
 
 ```python
-SurveyProportion.fit(self) -> 'StataResults'
+SurveyProportion.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3402,7 +3397,7 @@ ws.SurveyRegress(frame: 'pd.DataFrame', formula: 'str', design: 'SurveyDesign', 
 **`SurveyRegress.fit`**
 
 ```python
-SurveyRegress.fit(self) -> 'StataResults'
+SurveyRegress.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3450,7 +3445,7 @@ ws.SurveyLogit(frame: 'pd.DataFrame', formula: 'str', design: 'SurveyDesign', *,
 **`SurveyLogit.fit`**
 
 ```python
-SurveyLogit.fit(self) -> 'StataResults'
+SurveyLogit.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3500,13 +3495,13 @@ ws.Bootstrap(frame: 'pd.DataFrame', response: 'np.ndarray', design: 'np.ndarray'
 **`Bootstrap.from_formula`**
 
 ```python
-Bootstrap.from_formula(formula: 'str', data: 'pd.DataFrame', *, estimator: 'str' = 'regress', reps: 'int' = 200, seed: 'int | None' = None, subset: 'Any' = None, absorb: 'Any' = None) -> "'Bootstrap'"
+Bootstrap.from_formula(formula: 'str', data: 'pd.DataFrame', *, estimator: 'str' = 'regress', reps: 'int' = 200, seed: 'int | None' = None, subset: 'Any' = None, absorb: 'Any' = None, strata: 'Any' = None) -> "'Bootstrap'"
 ```
 
 **`Bootstrap.fit`**
 
 ```python
-Bootstrap.fit(self) -> 'StataResults'
+Bootstrap.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3547,7 +3542,7 @@ Jackknife.from_formula(formula: 'str', data: 'pd.DataFrame', *, estimator: 'str'
 **`Jackknife.fit`**
 
 ```python
-Jackknife.fit(self, *, mse: 'bool' = False) -> 'StataResults'
+Jackknife.fit(self, *, mse: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3582,13 +3577,13 @@ ws.Permute(*args: 'Any', permuted_column: 'int' = 0, **kwargs: 'Any') -> 'None'
 **`Permute.from_formula`**
 
 ```python
-Permute.from_formula(formula: 'str', data: 'pd.DataFrame', *, permute: 'str', reps: 'int' = 200, seed: 'int | None' = None, subset: 'Any' = None) -> "'Permute'"
+Permute.from_formula(formula: 'str', data: 'pd.DataFrame', *, permute: 'str', reps: 'int' = 200, seed: 'int | None' = None, subset: 'Any' = None, strata: 'Any' = None, enumerate: 'bool' = False, standardize: 'bool' = False) -> "'Permute'"
 ```
 
 **`Permute.fit`**
 
 ```python
-Permute.fit(self) -> 'StataResults'
+Permute.fit(self, *, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3617,7 +3612,7 @@ ws.Permute.from_formula('y ~ x1 + x2', base, permute='x1', reps=200, seed=1).fit
 **签名**
 
 ```python
-ws.testnl(result: 'Any', expression: 'str') -> 'WaldTest'
+ws.testnl(result: 'Any', expression: 'str', *, df: 'float | None' = None, mtest: 'str | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -3647,7 +3642,7 @@ ws.testnl(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1]) = 2')
 **签名**
 
 ```python
-ws.lrtest(unrestricted: 'Any', restricted: 'Any') -> 'LRTestResults'
+ws.lrtest(unrestricted: 'Any', restricted: 'Any', *, df: 'float | None' = None, show_stats: 'bool' = False) -> 'LRTestResults'
 ```
 
 **示例**
@@ -3677,7 +3672,7 @@ Prob > chi2 = 0.0095
 **签名**
 
 ```python
-ws.hausman(consistent: 'Any', efficient: 'Any', *, constant: 'bool' = False, sigmamore: 'bool' = False, sigmaless: 'bool' = False) -> 'HausmanResults'
+ws.hausman(consistent: 'Any', efficient: 'Any', *, constant: 'bool' = False, sigmamore: 'bool' = False, sigmaless: 'bool' = False, skipeqs: 'Sequence[str] | None' = None, alleqs: 'bool' = False, df: 'int | None' = None, df_override: 'int | None' = None, equations: 'str | Sequence[Any] | None' = None) -> 'HausmanResults'
 ```
 
 **示例**
@@ -3738,7 +3733,7 @@ ws.contrast(ws.Regress.from_formula('y ~ x1 + C(treat)', base).fit(), 'C(treat)'
 ------------------------------------------------------------------------------
              | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-         (1) |   .3762187   .1705568     2.21   0.029     .0398673    .7125702
+      1 vs 0 |   .3762187   .1705568     2.21   0.029     .0398673    .7125702
 ------------------------------------------------------------------------------
 ```
 
@@ -3770,7 +3765,7 @@ ws.pairwise_compare(ws.Regress.from_formula('y ~ x1 + C(g)', d).fit(), 'C(g)')[0
 ------------------------------------------------------------------------------
              | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-         (1) |   .0508092   .2187468     0.23   0.817    -.3805904    .4822089
+   mid vs lo |   .0508092   .2187468     0.23   0.817    -.3805904    .4822089
 ------------------------------------------------------------------------------
 ```
 
@@ -3783,7 +3778,7 @@ ws.pairwise_compare(ws.Regress.from_formula('y ~ x1 + C(g)', d).fit(), 'C(g)')[0
 **签名**
 
 ```python
-ws.nlcom(result: 'Any', expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False) -> 'LincomResults'
+ws.nlcom(result: 'Any', expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False, df: 'float | None' = None) -> 'LincomResults'
 ```
 
 **示例**
@@ -3799,9 +3794,9 @@ ws.nlcom(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1])')
  ( 1)  exp(_b[x1])
 
 ------------------------------------------------------------------------------
-             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-         (1) |   1.697737   .2592614     6.55   0.000     1.189595     2.20588
+       _nl_1 |   1.697737   .2592614     6.55   0.000     1.189595     2.20588
 ------------------------------------------------------------------------------
 ```
 
@@ -3816,7 +3811,7 @@ ws.nlcom(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1])')
 **签名**
 
 ```python
-ws.margins(result: 'Any', *, dydx: 'Sequence[str] | str | None' = None, eyex: 'Sequence[str] | str | None' = None, dyex: 'Sequence[str] | str | None' = None, eydx: 'Sequence[str] | str | None' = None, at: 'Mapping[str, Any] | None' = None, atmeans: 'bool' = False, over: 'str | None' = None, exog: 'np.ndarray | None' = None, param_names: 'Sequence[str] | None' = None, level: 'float' = 0.95, predict_kind: 'str | None' = None, factor_vars: 'Sequence[str] | None' = None, outcome: 'int | None' = None) -> 'list[MarginsResults] | MarginsResults'
+ws.margins(result: 'Any', *, dydx: 'Sequence[str] | str | None' = None, eyex: 'Sequence[str] | str | None' = None, dyex: 'Sequence[str] | str | None' = None, eydx: 'Sequence[str] | str | None' = None, at: 'Mapping[str, Any] | None' = None, atmeans: 'bool' = False, over: 'str | None' = None, exog: 'np.ndarray | None' = None, param_names: 'Sequence[str] | None' = None, expression: 'str | None' = None, vce: 'str | None' = None, level: 'float' = 0.95, df: 'float | None' = None, predict_kind: 'str | None' = None, factor_vars: 'Sequence[str] | None' = None, outcome: 'int | None' = None, asbalanced: 'bool' = False, within: 'Any' = None, subpop: 'Any' = None, nose: 'bool' = False, noesample: 'bool' = False, noatlegend: 'bool' = False, noweights: 'bool' = False, chainrule: 'bool | None' = None, nochainrule: 'bool | None' = None, estimtolerance: 'float | None' = None, noestimcheck: 'bool | None' = None) -> 'list[MarginsResults] | MarginsResults'
 ```
 
 **示例**
@@ -3829,11 +3824,12 @@ ws.margins(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), dydx='x1', at={'x2
 
 ```text
 
-Average marginal effects                                   Number of obs = 200
+Conditional marginal effects                               Number of obs = 200
 Model VCE: OIM
 
 Expression: Pr(yb), predict()
 dy/dx wrt:  x1
+At: x2 = 0
 
 ------------------------------------------------------------------------------
              |            Delta-method
@@ -3854,7 +3850,7 @@ dy/dx wrt:  x1
 **签名**
 
 ```python
-ws.estat_classification(result: 'Any', *, cutoff: 'float' = 0.5, y: 'Any' = None, probabilities: 'Any' = None) -> 'ClassificationResults'
+ws.estat_classification(result: 'Any', *, cutoff: 'float' = 0.5, y: 'Any' = None, probabilities: 'Any' = None, all: 'bool' = False) -> 'ClassificationResults'
 ```
 
 **示例**
@@ -3905,7 +3901,7 @@ Correctly classified                        62.00%
 **签名**
 
 ```python
-ws.estat_endogenous(result: 'Any', *, lags: 'int | None' = None) -> 'Any'
+ws.estat_endogenous(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'Any'
 ```
 
 **示例**
@@ -3931,7 +3927,7 @@ ws.estat_endogenous(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 
 **Stata 指令:** `estat firststage`
 
-工具变量的一阶段诊断（Stata `estat firststage`）。对每个内生回归元，报告其对外生变量回归的 R² 与调整 R²、被排除工具变量的偏 R²，以及这些工具变量的联合 F。内生回归元多于一个时，报告会切换为 Shea 偏 R²，除非给出 `all=True`；`forcenonrobust=True` 使得在稳健 VCE 下仍报告最小特征值统计量及其临界值。可调用为 `ws.estat_firststage(result)` 或 `result.estat_firststage()`。
+工具变量的一阶段诊断（Stata `estat firststage`）。对每个内生回归元，报告其对外生变量回归的 R² 与调整 R²、被排除工具变量的偏 R²，以及这些工具变量的联合 F。内生回归元多于一个时，报告会切换为 Shea 偏 R²，除非给出 `all=True`；`forcenonrobust=True` 使得在稳健 VCE 下仍报告最小特征值统计量及其临界值。可调用为 `ws.estat_first_stage(result)` 或 `result.estat_first_stage()`。
 
 **签名**
 
@@ -3942,7 +3938,7 @@ ws.estat_firststage(result: 'Any', *, all: 'bool' = False, forcenonrobust: 'bool
 **示例**
 
 ```python
-ws.estat_firststage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
+ws.estat_first_stage(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit())
 ```
 
 **输出**
@@ -4009,7 +4005,7 @@ Prob > chi2(197)                   =    0.6740
 
 **Stata 指令:** `estat hettest`
 
-Breusch-Pagan / Cook-Weisberg 异方差检验（Stata `estat hettest`）。省略 `variables` 时，辅助回归是标准化残差平方对**拟合值**的回归——这正是 `hettest.ado:110-115` 在没有变量列表时的行为，它与 `rhs=True`（对 `e(b)` 全部回归元回归）**不是**同一个检验（`regress mpg weight foreign` 上分别为 chi2(1)=7.89 与 chi2(2)=24.17）。`variables` 优先按原始数据变量名解析（`'rep78'` 就是原始 1-5 那一列，自由度 1），否则按设计矩阵列名解析（`'foreign[T.Foreign]'`）。**默认**统计量是该辅助回归的 `e(mss)/2`，而不是 `N*R2`；`method='iid'` 给出 `N*R2`，`method='fstat'` 给出辅助回归的 F。估计权重会被辅助回归复用，因此 `fweight`/`iweight` 的 `e(N)` 是 `sum(w)`。稳健或聚类 VCE、pweight 数据以及 `noconstant` 拟合都会被拒绝，与 `hettest.ado` 一致。全部统计量已对照 StataNow 19.5 的实际输出验证。可调用为 `ws.estat_hettest(result)` 或 `result.estat_hettest()`。
+Breusch-Pagan / Cook-Weisberg 异方差检验（Stata `estat hettest`）。省略 `variables` 时，辅助回归是标准化残差平方对**拟合值**的回归——这正是 `hettest.ado:110-115` 在没有变量列表时的行为，它与 `rhs=True`（对 `e(b)` 全部回归元回归）**不是**同一个检验（`regress mpg weight foreign` 上分别为 chi2(1)=7.89 与 chi2(2)=24.17）。`variables` 优先按原始数据变量名解析（`'rep78'` 就是原始 1-5 那一列，自由度 1），否则按设计矩阵列名解析（`'foreign[T.Foreign]'`）。**默认**统计量是该辅助回归的 `e(mss)/2`，而不是 `N*R2`；`method='iid'` 给出 `N*R2`，`method='fstat'` 给出辅助回归的 F。估计权重会被辅助回归复用，因此 `fweight`/`iweight` 的 `e(N)` 是 `sum(w)`。稳健或聚类 VCE、pweight 数据以及 `noconstant` 拟合都会被拒绝，与 `hettest.ado` 一致。全部统计量已对照 StataNow 19.5 的实际输出验证。可调用为 `ws.estat_heteroskedasticity_test(result)` 或 `result.estat_heteroskedasticity_test()`。
 
 **签名**
 
@@ -4020,7 +4016,7 @@ ws.estat_hettest(result: 'Any', *, method: 'str' = 'normal', variables: 'Sequenc
 **示例**
 
 ```python
-ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -4048,7 +4044,7 @@ Prob > chi2 = 0.6006
 **签名**
 
 ```python
-ws.estat_ic(result: 'Any', *, n: 'float | None' = None, df: 'float | None' = None) -> 'IcResults'
+ws.estat_ic(result: 'Any', *, n: 'float | None' = None, df: 'float | None' = None, aiccorrected: 'bool' = False, aicconsistent: 'bool' = False, all: 'bool' = False) -> 'IcResults'
 ```
 
 **示例**
@@ -4077,7 +4073,7 @@ Note: BIC uses N = number of observations. See [R] IC note.
 
 **Stata 指令:** `estat imtest, white`
 
-`regress` 之后 Cameron & Trivedi 的信息矩阵检验（Stata `estat imtest`）：把得分检验分解为异方差、偏度、峰度三个分量以及总和。`white=True` 另外计算 White 的原始检验，即单独报告的异方差分量。权重与 `cluster()` 会被拒绝，因为 `imtest.ado` 也拒绝它们——否则统计量会由未加权的残差几何算出，含义已经不同——非 `regress` 结果抛出 `NotImplementedError`。可调用为 `ws.estat_imtest(result)` 或 `result.estat_imtest()`。
+`regress` 之后 Cameron & Trivedi 的信息矩阵检验（Stata `estat imtest`）：把得分检验分解为异方差、偏度、峰度三个分量以及总和。`white=True` 另外计算 White 的原始检验，即单独报告的异方差分量。权重与 `cluster()` 会被拒绝，因为 `imtest.ado` 也拒绝它们——否则统计量会由未加权的残差几何算出，含义已经不同——非 `regress` 结果抛出 `NotImplementedError`。可调用为 `ws.estat_information_matrix_test(result)` 或 `result.estat_information_matrix_test()`。
 
 **签名**
 
@@ -4088,7 +4084,7 @@ ws.estat_imtest(result: 'Any', *, white: 'bool' = False, design: 'Any' = None) -
 **示例**
 
 ```python
-ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
+ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), white=True)
 ```
 
 **输出**
@@ -4119,18 +4115,18 @@ Cameron & Trivedi's decomposition of IM-test
 
 **Stata 指令:** `estat overid`
 
-工具变量拟合之后的过度识别约束检验（Stata `estat overid`）。对 2SLS 与 LIML 报告 Sargan 及其有限样本 Basmann 变体，`N*(1 - rss_aux/rss_main)`，其中辅助回归是 IV 残差对**全部**工具变量回归——包含外生变量与被排除工具变量——若改用辅助回归的残差平方和作分母，得到的统计量没有分布。对 GMM 返回 `e(J)` 中的 Hansen J，因为 Sargan 假定同方差而 J 不假定。恰好识别模型、聚类 VCE，以及在非 HAC 拟合上给 `lags` 都会被拒绝。可调用为 `ws.estat_overid(result)` 或 `result.estat_overid()`。
+工具变量拟合之后的过度识别约束检验（Stata `estat overid`）。对 2SLS 与 LIML 报告 Sargan 及其有限样本 Basmann 变体，`N*(1 - rss_aux/rss_main)`，其中辅助回归是 IV 残差对**全部**工具变量回归——包含外生变量与被排除工具变量——若改用辅助回归的残差平方和作分母，得到的统计量没有分布。对 GMM 返回 `e(J)` 中的 Hansen J，因为 Sargan 假定同方差而 J 不假定。恰好识别模型、聚类 VCE，以及在非 HAC 拟合上给 `lags` 都会被拒绝。可调用为 `ws.estat_overidentification(result)` 或 `result.estat_overidentification()`。
 
 **签名**
 
 ```python
-ws.estat_overid(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False) -> 'OverIdResults'
+ws.estat_overid(result: 'Any', *, lags: 'int | None' = None, forcenonrobust: 'bool' = False, forceweights: 'bool' = False) -> 'OverIdResults'
 ```
 
 **示例**
 
 ```python
-ws.estat_overid(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
+ws.estat_overidentification(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
 ```
 
 **输出**
@@ -4149,7 +4145,7 @@ ws.estat_overid(ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + lo]', base).fit())
 
 **Stata 指令:** `estat ovtest`
 
-Ramsey 的 RESET 遗漏变量检验（Stata `estat ovtest`）。默认的辅助回归加入**重标度到 [0, 1]** 的拟合值的二、三、四次幂；重标度并非装饰——量级上百的拟合值的四次幂会让辅助设计矩阵病态，去掉它会改变统计量。检验是这三个新增项的联合 F。`rhs=True` 走 Stata 的另一条路径，改用右端变量的幂，其中示性变量只贡献自身水平。可调用为 `ws.estat_ovtest(result)` 或 `result.estat_ovtest()`。 **不带常数项**的拟合两条路径都会拒绝：`ovtest.ado:7` 第一行就是 `_isfit cons anovaok`，所以 `reg y x1 x2, noconstant` 后跑 `estat ovtest`，Stata 答 `not appropriate after regress, nocons`（r(301)）。这是先决条件而非选项检查，漏掉它很危险：未加守卫的默认路径曾对一个 Stata 根本不肯检验的拟合返回 `F(3, 195) = 64.86, p = 3.9e-29`。（`estat imtest` 反而接受 `noconstant` 拟合，所以这条规则只属于以常数项为前提的那些检验。） 当辅助设计阵中存在两列方向完全相同时——即某个回归量恰是另一个的精确多项式，例如 `exper2 = exper^2` 与 `exper` 并列——`df` 取决于列的扫掠顺序。`OvTestResult.ambiguous` 会标出这一点，打印的块里也有一行 warning。Stata 在扫掠前会在内部决定这个顺序，而该选择既取决于数值，也取决于变量的**存储精度**：同一份数据上，六个幂次是 `float` 还是 `double` 取决于它们来自 `.dta` 文件还是在内存中生成，`recast double` 就让 Stata 的答案从 `df = 8` 变成 `df = 7`，F 从 3525.13 变成 1.06。给定一份固定数据，Stata 是确定性的——连续 6 次运行输出完全相同——但它丢哪一列无法仅从设计阵推断。把内部重排关掉（`set tol r 0`）后，Stata 的输出与本包完全一致。
+Ramsey 的 RESET 遗漏变量检验（Stata `estat ovtest`）。默认的辅助回归加入**重标度到 [0, 1]** 的拟合值的二、三、四次幂；重标度并非装饰——量级上百的拟合值的四次幂会让辅助设计矩阵病态，去掉它会改变统计量。检验是这三个新增项的联合 F。`rhs=True` 走 Stata 的另一条路径，改用右端变量的幂，其中示性变量只贡献自身水平。可调用为 `ws.estat_omitted_variables_test(result)` 或 `result.estat_omitted_variables_test()`。 **不带常数项**的拟合两条路径都会拒绝：`ovtest.ado:7` 第一行就是 `_isfit cons anovaok`，所以 `reg y x1 x2, noconstant` 后跑 `estat ovtest`，Stata 答 `not appropriate after regress, nocons`（r(301)）。这是先决条件而非选项检查，漏掉它很危险：未加守卫的默认路径曾对一个 Stata 根本不肯检验的拟合返回 `F(3, 195) = 64.86, p = 3.9e-29`。（`estat imtest` 反而接受 `noconstant` 拟合，所以这条规则只属于以常数项为前提的那些检验。） 当辅助设计阵中存在两列方向完全相同时——即某个回归量恰是另一个的精确多项式，例如 `exper2 = exper^2` 与 `exper` 并列——`df` 取决于列的扫掠顺序。`OvTestResult.ambiguous` 会标出这一点，打印的块里也有一行 warning。Stata 在扫掠前会在内部决定这个顺序，而该选择既取决于数值，也取决于变量的**存储精度**：同一份数据上，六个幂次是 `float` 还是 `double` 取决于它们来自 `.dta` 文件还是在内存中生成，`recast double` 就让 Stata 的答案从 `df = 8` 变成 `df = 7`，F 从 3525.13 变成 1.06。给定一份固定数据，Stata 是确定性的——连续 6 次运行输出完全相同——但它丢哪一列无法仅从设计阵推断。把内部重排关掉（`set tol r 0`）后，Stata 的输出与本包完全一致。
 
 **签名**
 
@@ -4160,7 +4156,7 @@ ws.estat_ovtest(result: 'Any', *, rhs: 'bool' = False) -> 'OvTestResults'
 **示例**
 
 ```python
-ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
+ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), rhs=True)
 ```
 
 **输出**
@@ -4185,7 +4181,7 @@ F(6, 191) =   1.28
 **签名**
 
 ```python
-ws.estat_summarize(result: 'Any', *, data: 'pd.DataFrame | None' = None, variables: 'Sequence[str] | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None, cluster: 'Any' = None, cluster_name: 'str' = '', noweights: 'bool' = False, noheader: 'bool' = False, labels: 'Mapping[str, str] | None' = None) -> 'SummarizeResults'
+ws.estat_summarize(result: 'Any', *, data: 'pd.DataFrame | None' = None, variables: 'Sequence[str] | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None, cluster: 'Any' = None, cluster_name: 'str' = '', noweights: 'bool' = False, noheader: 'bool' = False, labels: 'Mapping[str, str] | None' = None, equation: 'bool' = False) -> 'SummarizeResults'
 ```
 
 **示例**
@@ -4217,7 +4213,7 @@ Stata 的 `estat vce`：呈现系数协方差矩阵；`correlation=True` 时呈�
 **签名**
 
 ```python
-ws.estat_vce(result: 'Any', *, correlation: 'bool' = False) -> 'VceMatrix'
+ws.estat_vce(result: 'Any', *, correlation: 'bool' = False, equation: 'Any' = None, block: 'bool' = False, diag: 'bool' = False, format: 'str | None' = None) -> 'VceMatrix'
 ```
 
 **示例**
@@ -4278,7 +4274,7 @@ ws.estat_vif(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 **签名**
 
 ```python
-ws.estat_auc(result: 'Any') -> 'AucResults'
+ws.estat_auc(result: 'Any', *, all: 'bool' = False, beta: 'Any' = None, outcome: 'Any' = None) -> 'AucResults'
 ```
 
 **示例**
@@ -4299,7 +4295,7 @@ Area under ROC curve = 0.6435
 
 **Stata 指令:** `estat esize`
 
-线性模型的效应量（Stata `estat esize`）：默认给出 eta 平方，也就是 R 平方；`epsilon=True` 给出 epsilon 平方，`omega=True` 给出 omega 平方，这两个调整 R 平方的类比只在分母上不同，omega 多加上一个 `MS_error`，因此更小、在零效应下也不那么负。两个选项互斥，由 `esize.ado` 的 `opts_exclusive` 强制；只有 eta 平方有区间定义，来自非中心 F 分布。只服务 `regress`/`areg`/`anova` 拟合。请用 `result.estat_esize()` 或 `westata.postestimation.esize.estat_esize(result)`；与 `estat auc` 一样，它没有被重新导出到顶层 `ws` 命名空间。
+线性模型的效应量（Stata `estat esize`）：默认给出 eta 平方，也就是 R 平方；`epsilon=True` 给出 epsilon 平方，`omega=True` 给出 omega 平方，这两个调整 R 平方的类比只在分母上不同，omega 多加上一个 `MS_error`，因此更小、在零效应下也不那么负。两个选项互斥，由 `esize.ado` 的 `opts_exclusive` 强制；只有 eta 平方有区间定义，来自非中心 F 分布。只服务 `regress`/`areg`/`anova` 拟合。请用 `result.estat_effect_size()` 或 `westata.postestimation.esize.estat_esize(result)`；与 `estat auc` 一样，它没有被重新导出到顶层 `ws` 命名空间。
 
 **签名**
 
@@ -4389,8 +4385,8 @@ re.estat_mundlak(entity='firm', time='year')
 Mundlak specification test
 H0: x1, x2 jointly zero (nu uncorrelated with x)
 
-  chi2(2) =    1.5996
-  Prob > chi2 =    0.4494
+  chi2(2) =    1.6529
+  Prob > chi2 =    0.4376
 ```
 
 **注意:** 系数与标准误来自对增广方程的重新估计，而非原拟合，因此该检验不是 Hausman 统计量的重新标度。
@@ -4434,12 +4430,12 @@ Ha: Variance monotonic in variables
 
 **Stata 指令:** `estat weakrobust`
 
-对弱工具变量稳健的推断（Stata `estat weakrobust`）：报告 Anderson-Rubin 检验，其分布不依赖工具变量的强度。这是 Stata 在恰好识别模型下的默认；对过度识别模型，Stata 的默认是 Moreira 的条件似然比检验，而 CLR 需要模拟条件分布、本包未实现，因此过度识别拟合必须传入 `ar=True`，否则以该理由抛出 `NotImplementedError`。`betanull` 设定内生系数上的原假设：可用映射、按位置对应的序列，或 `None` 表示全为零。请用 `result.estat_weakrobust()` 或 `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`；它没有被重新导出到 `ws`。
+对弱工具变量稳健的推断（Stata `estat weakrobust`）：报告 Anderson-Rubin 检验，其分布不依赖工具变量的强度。这是 Stata 在恰好识别模型下的默认；对过度识别模型，Stata 的默认是 Moreira 的条件似然比检验，而 CLR 需要模拟条件分布、本包未实现，因此过度识别拟合必须传入 `ar=True`，否则以该理由抛出 `NotImplementedError`。`betanull` 设定内生系数上的原假设：可用映射、按位置对应的序列，或 `None` 表示全为零。请用 `result.estat_weak_instrument_robust()` 或 `westata.postestimation.weakrobust.estat_weakrobust(result, ar=True)`；它没有被重新导出到 `ws`。
 
 **签名**
 
 ```python
-ws.estat_weakrobust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None) -> 'WeakRobustResults'
+ws.estat_weakrobust(result: 'Any', *, ar: 'bool | None' = None, clr: 'bool | None' = None, betanull: 'Any' = None, ci: 'bool' = False, level: 'float' = 0.95) -> 'WeakRobustResults'
 ```
 
 **示例**
@@ -4453,7 +4449,7 @@ ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit().estat_weakrobust()
 ```text
 
 Weak-instrument-robust inference
-Anderson-Rubin chi2(1) =    1.7538
+Anderson-Rubin chi2(1) =    1.7805
                F(1,197) =    1.7538   Prob > F = 0.1869
 ```
 
@@ -4501,7 +4497,7 @@ H0: the link is specified correctly
 **签名**
 
 ```python
-ws.suest(models: 'Sequence[Any]', *, names: 'Sequence[str] | None' = None, cluster: 'Any' = None) -> 'SuestResults'
+ws.suest(models: 'Sequence[Any]', *, names: 'Sequence[str] | None' = None, cluster: 'Any' = None, level: 'float' = 0.95, eform: 'bool' = False) -> 'SuestResults'
 ```
 
 **示例**
@@ -4515,9 +4511,22 @@ a.suest(ws.Regress.from_formula('y1 ~ x1 + x2', base).fit())
 
 ```text
 
-Simultaneous covariance matrix
-  2 models, 6 parameters, 200 observations
-  parameters: model1:Intercept, model1:x1, model1:x2, model2:Intercept, model2:x1, model2:x2
+Simultaneous results for model1, model2                   Number of obs = 200
+
+------------------------------------------------------------------------------
+             |              Robust
+             | Coefficient   std. err.      z   P>|z| [95% conf. interval]
+-------------+----------------------------------------------------------------
+model1_mean  |
+    Intercept|   1.0050025   0.0742467  13.54   0.000   0.8594817   1.1505233
+           x1|   0.8406445   0.0708411  11.87   0.000   0.7017986   0.9794905
+           x2|  -0.5120870   0.0712620  -7.19   0.000  -0.6517580  -0.3724160
+-------------+----------------------------------------------------------------
+model2_mean  |
+    Intercept|   0.9144680   0.0720331  12.70   0.000   0.7732857   1.0556503
+           x1|   0.6070447   0.0688984   8.81   0.000   0.4720063   0.7420831
+           x2|  -0.0243666   0.0761297  -0.32   0.749  -0.1735780   0.1248448
+-------------+----------------------------------------------------------------
 ```
 
 **注意:** 按 `suest.sthlp` 的建议，各分量应在**不带** `vce(robust)`/`vce(cluster)` 的情况下估计：`suest` 自身就给出稳健协方差，带稳健分量的结果会被重复校正。
@@ -4799,7 +4808,7 @@ Breusch-Godfrey 的 `lags` 阶序列相关 LM 检验。该检验把残差对**�
 **签名**
 
 ```python
-ws.estat_bgodfrey(result: 'Any', *, lags: 'int | Sequence[int]' = 1, nomiss0: 'bool' = False, time: 'str | Sequence[Any] | None' = None, delta: 'float' = 1.0) -> 'BgTestResults'
+ws.estat_bgodfrey(result: 'Any', *, lags: 'int | Sequence[int]' = 1, nomiss0: 'bool' = False, time: 'str | Sequence[Any] | None' = None, delta: 'float' = 1.0, small: 'bool' = False) -> 'BgTestResults'
 ```
 
 **示例**
@@ -4823,13 +4832,13 @@ None
 **签名**
 
 ```python
-ws.estat_corrgram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0) -> 'Correlogram'
+ws.estat_corrgram(result: 'Any', *, lags: 'int | None' = None, time: 'str | Any | None' = None, delta: 'float' = 1.0, noplot: 'bool' = False, yw: 'bool' = False) -> 'Correlogram'
 ```
 
 **示例**
 
 ```python
-print(ws.estat_corrgram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
+print(ws.estat_correlogram(ws.Regress.from_formula('y ~ x1 + x2', base).fit(), lags=4))
 ```
 
 **输出**
@@ -4891,7 +4900,7 @@ r.f_test('x1 = 0, x2 = 0')
 
 **Stata 指令:** `ivregress 2sls ..., first`
 
-IV 拟合的第一阶段回归表（Stata `ivregress ..., first`）。每个内生回归元一段，以「First-stage regressions」开头，给出该方程的 F、R 方、调整 R 方与 Root MSE，随后是含外生变量与排除工具的系数表。这与 `estat_firststage` 的输出不同——后者打印同一批方程的**诊断量**；Stata 两者都提供且互不替代，因此这里也都保留。
+IV 拟合的第一阶段回归表（Stata `ivregress ..., first`）。每个内生回归元一段，以「First-stage regressions」开头，给出该方程的 F、R 方、调整 R 方与 Root MSE，随后是含外生变量与排除工具的系数表。这与 `estat_first_stage` 的输出不同——后者打印同一批方程的**诊断量**；Stata 两者都提供且互不替代，因此这里也都保留。
 
 **签名**
 
@@ -5274,7 +5283,7 @@ r = ws.Regress.from_formula('y ~ x1', base).fit(cov_type='cluster', cov_kwds={'g
 **输出**
 
 ```text
-(39.0, 'cluster')
+(39.0, 'CLUSTER')
 ```
 
 ### `dist`
@@ -5371,7 +5380,7 @@ sorted(r.e)
 **输出**
 
 ```text
-['F', 'N', '_aic_is_stata', 'aic', 'bic', 'cmd', 'depvar', 'df_m', 'df_r', 'estat_cmd', 'll', 'll_0', 'marginsok', 'model', 'mss', 'predict', 'properties', 'r2', 'r2_a', 'rank', 'rmse', 'rss', 'sigma', 'sum_w', 'title', 'vce', 'vcetype']
+['F', 'N', 'aic', 'bic', 'cmd', 'depvar', 'df_m', 'df_r', 'estat_cmd', 'll', 'll_0', 'marginsok', 'model', 'mss', 'predict', 'properties', 'r2', 'r2_a', 'rank', 'rmse', 'rss', 'sum_w', 'title', 'vce', 'vcetype']
 ```
 
 **注意:** 有两个宏是合成出来的，因为每条命令都记录它们：`e(depvar)` 取自响应变量名，`e(cmd)` 取自 `model_name`。`e(cmdline)` 刻意不合成——它记录的是用户键入的原样命令（含选项），本包没有该字符串，编造一个即为伪造值。
@@ -5559,7 +5568,7 @@ r.param_names
 **签名**
 
 ```python
-ws.test(self, *specs: 'Any', coef: 'bool' = False) -> 'Any'
+ws.test(self, *specs: 'Any', coef: 'bool' = False, mtest: 'str | None' = None, df: 'int | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -5590,7 +5599,7 @@ r.test('x1 = 0')
 **签名**
 
 ```python
-ws.lincom(self, expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False) -> 'Any'
+ws.lincom(self, expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False, or_: 'bool' = False, irr: 'bool' = False, rr: 'bool' = False, hr: 'bool' = False, shr: 'bool' = False) -> 'Any'
 ```
 
 **示例**
@@ -5624,7 +5633,7 @@ r.lincom('x1 - x2')
 **签名**
 
 ```python
-ws.predict(result: 'Any', exog: 'np.ndarray', kind: 'str | None' = None, *, lower: 'float | None' = None, upper: 'float | None' = None, outcome: 'int | None' = None, n: 'int | float | None' = None) -> 'np.ndarray'
+ws.predict(result: 'Any', exog: 'np.ndarray', kind: 'str | None' = None, *, lower: 'float | None' = None, upper: 'float | None' = None, outcome: 'int | None' = None, n: 'int | float | None' = None, nooffset: 'bool' = False) -> 'np.ndarray'
 ```
 
 **示例**
@@ -5650,7 +5659,7 @@ ws.Logit.from_formula('yb ~ x1 + x2', base).fit().predict(kind='pr')[:6]
 **签名**
 
 ```python
-ws.summary(self, style: 'str' = 'stata', *, odds_ratio: 'bool' = False, first: 'bool' = False, theta: 'bool' = False) -> 'str'
+ws.summary(self, style: 'str' = 'stata', *, odds_ratio: 'bool' = False, first: 'bool' = False, theta: 'bool' = False, coeflegend: 'bool' = False) -> 'str'
 ```
 
 **示例**
@@ -6260,7 +6269,7 @@ SSC(adj=False, cluster_adj=True, df='stata')
 **签名**
 
 ```python
-ws.VceMatrix(names: 'Sequence[str]', values: 'np.ndarray', kind: 'str', model_label: 'str' = '', response_label: 'str' = '') -> 'None'
+ws.VceMatrix(names: 'Sequence[str]', values: 'np.ndarray', kind: 'str', model_label: 'str' = '', response_label: 'str' = '', group: 'str' = '') -> 'None'
 ```
 
 **示例**
@@ -6348,7 +6357,7 @@ r.test('x1 = 0')
 **签名**
 
 ```python
-ws.LincomResults(estimate: 'float', std_err: 'float', statistic: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', distribution: 'str', df: 'float | None', expression: 'str', eform: 'bool' = False, label: 'str' = '', response_name: 'str' = '') -> None
+ws.LincomResults(estimate: 'float', std_err: 'float', statistic: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', distribution: 'str', df: 'float | None', expression: 'str', eform: 'bool' = False, eform_label: 'str' = '', label: 'str' = '', response_name: 'str' = '', level: 'float' = 0.95) -> None
 ```
 
 **示例**
@@ -6382,7 +6391,7 @@ r.lincom('x1 - x2')
 **签名**
 
 ```python
-ws.IcResults(*, n: 'float', ll_null: 'float', ll_model: 'float', df: 'float', aic: 'float', bic: 'float', aicc: 'float', caic: 'float', model: 'str' = '') -> 'None'
+ws.IcResults(*, n: 'float', ll_null: 'float', ll_model: 'float', df: 'float', aic: 'float', bic: 'float', aicc: 'float', caic: 'float', model: 'str' = '', mode: 'str' = 'default') -> 'None'
 ```
 
 **示例**
@@ -6444,7 +6453,7 @@ ws.estat_vif(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 **签名**
 
 ```python
-ws.MarginsResults(label: 'str', estimate: 'float', std_err: 'float', statistic: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', prediction: 'str' = '', title: 'str' = '', nobs: 'float' = nan, vce_label: 'str' = '', expression: 'str' = '', variables: 'tuple[str, ...]' = (), column_label: 'str' = '', stat_label: 'str' = 'z', at_means: 'tuple[tuple[str, float], ...]' = ()) -> None
+ws.MarginsResults(label: 'str', estimate: 'float', std_err: 'float', statistic: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', prediction: 'str' = '', title: 'str' = '', nobs: 'float' = nan, vce_label: 'str' = '', expression: 'str' = '', variables: 'tuple[str, ...]' = (), column_label: 'str' = '', stat_label: 'str' = 'z', at_means: 'tuple[tuple[str, float, bool], ...]' = (), noatlegend: 'bool' = False, level: 'float' = 0.95, nose: 'bool' = False) -> None
 ```
 
 **示例**
@@ -6542,7 +6551,7 @@ ws.HetTestResults(*, method: 'str', statistic: 'float', df: 'float', pvalue: 'fl
 **示例**
 
 ```python
-ws.estat_hettest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_heteroskedasticity_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6574,7 +6583,7 @@ ws.ImTestResults(*, heteroskedasticity: 'float', skewness: 'float', kurtosis: 'f
 **示例**
 
 ```python
-ws.estat_imtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_information_matrix_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6609,7 +6618,7 @@ ws.OvTestResults(*, statistic: 'float', df: 'float', df_denom: 'float', pvalue: 
 **示例**
 
 ```python
-ws.estat_ovtest(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+ws.estat_omitted_variables_test(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 ```
 
 **输出**
@@ -6671,7 +6680,7 @@ ws.FirstStageResults(*, endog: 'Sequence[str]', r2: 'Sequence[float]', adj_r2: '
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3]', base).fit()
-ws.estat_firststage(iv)
+ws.estat_first_stage(iv)
 ```
 
 **输出**
@@ -6717,7 +6726,7 @@ ws.OverIdResults(*, statistic: 'float', df: 'float', pvalue: 'float', test: 'str
 
 ```python
 iv = ws.IV2SLS.from_formula('y ~ x1 + [x2 ~ x3 + y1]', base).fit()
-ws.estat_overid(iv)
+ws.estat_overidentification(iv)
 ```
 
 **输出**
@@ -6739,7 +6748,7 @@ ws.estat_overid(iv)
 **签名**
 
 ```python
-ws.LRTestResults(statistic: 'float', df: 'float', pvalue: 'float', ll_unrestricted: 'float', ll_restricted: 'float', restricted_name: 'str' = '', unrestricted_name: 'str' = '') -> None
+ws.LRTestResults(statistic: 'float', df: 'float', pvalue: 'float', ll_unrestricted: 'float', ll_restricted: 'float', restricted_name: 'str' = '', unrestricted_name: 'str' = '', df_override: 'float | None' = None, show_stats: 'bool' = False, k_unrestricted: 'float' = nan, k_restricted: 'float' = nan, ll_null_unrestricted: 'float' = nan, nobs: 'float' = nan) -> None
 ```
 
 **示例**
@@ -6804,6 +6813,59 @@ Prob > chi2 = 0.2280
 
 ## 其他名称
 
+### `AcTable`
+
+**Stata 指令:** `ac (the returned table)`
+
+Stata `ac` 背后的自相关表，可作为对象绘图或读取。它保存各阶的自相关估计以及 `level` 下的 Bartlett 置信带；带宽随阶数增大，因为它用的是自相关平方的累积和，而不是常数 `1/sqrt(n)`。这个逐渐变宽正是它与 `PacTable` 的区别。
+
+**签名**
+
+```python
+ws.AcTable(lags: 'np.ndarray', values: 'np.ndarray', lower: 'np.ndarray', upper: 'np.ndarray', level: 'float' = 0.95) -> None
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+series = np.sin(np.arange(200) / 5.0) + np.random.default_rng(1).normal(scale=0.3, size=200)
+table = ws.ac_table(series, lags=5)
+print(len(table.values), round(float(table.values[1]), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `AcprTable`
+
+**Stata 指令:** `acprplot (the returned table)`
+
+单个预测变量的增广成分加残差。形状与 `CprTable` 相同，但多加了 `b_j * (x_j - mean(x_j))` 修正，这正是 Stata `acprplot` 所画的。
+
+**签名**
+
+```python
+ws.AcprTable(predictor: 'str', values: 'np.ndarray', component_plus_residual: 'np.ndarray', slope: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import AcprTable
+import numpy as np
+print(AcprTable('x', np.array([1.0]), np.array([0.2]), slope=0.5).predictor)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `Areg`
 
 **Stata 指令:** `areg y x1 x2, absorb(firm)`
@@ -6813,19 +6875,19 @@ Prob > chi2 = 0.2280
 **签名**
 
 ```python
-ws.Areg(formula: 'str', data: 'pd.DataFrame', *, absorb: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, absorb_test: 'bool' = True, noabsorb: 'bool | None' = None) -> 'None'
+ws.Areg(formula: 'str', data: 'pd.DataFrame', *, absorb: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, absorb_test: 'bool' = True, dfabsorb: 'bool' = False, noabsorb: 'bool | None' = None) -> 'None'
 ```
 
 **`Areg.from_formula`**
 
 ```python
-Areg.from_formula(formula: 'str', data: 'pd.DataFrame', *, absorb: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, subset: 'Any' = None, absorb_test: 'bool' = True, noabsorb: 'bool | None' = None) -> "'Areg'"
+Areg.from_formula(formula: 'str', data: 'pd.DataFrame', *, absorb: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None, subset: 'Any' = None, absorb_test: 'bool' = True, noabsorb: 'bool | None' = None, dfabsorb: 'bool' = False, method: 'str | None' = None) -> "'Areg'"
 ```
 
 **`Areg.fit`**
 
 ```python
-Areg.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, level: 'float | None' = None) -> 'StataResults'
+Areg.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, level: 'float | None' = None, tolerance: 'float | None' = None, iterate: 'int | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -6880,6 +6942,59 @@ print(round(r.area, 6))
 None
 ```
 
+### `AvPlotTable`
+
+**Stata 指令:** `avplot (the returned table)`
+
+单个 added-variable 图（Stata `avplot`）。两个轴都是残差：预测变量对其余预测变量回归的残差，以及响应对同一组回归的残差，这使它成为偏回归杠杆图，而不是原始变量的散点图。
+
+**签名**
+
+```python
+ws.AvPlotTable(predictor: 'str', x: 'np.ndarray', y: 'np.ndarray', slope: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import AvPlotTable
+import numpy as np
+print(AvPlotTable('x', np.array([0.1]), np.array([-0.2]), slope=0.3).predictor)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `AvPlotsTable`
+
+**Stata 指令:** `avplots (the returned table)`
+
+把全部 added-variable 图放在一个对象里。`panels` 按给定顺序为每个预测变量保存一个 `AvPlotTable`。
+
+**签名**
+
+```python
+ws.AvPlotsTable(panels: 'tuple[AvPlotTable, ...]' = <factory>) -> None
+```
+
+**示例**
+
+```python
+from westata import AvPlotTable, AvPlotsTable
+import numpy as np
+panel = AvPlotTable('x', np.array([0.1]), np.array([0.2]), slope=0.3)
+print(len(AvPlotsTable(panels=(panel,)).panels))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `BgTestResults`
 
 **Stata 指令:** `estat bgodfrey`
@@ -6889,7 +7004,7 @@ None
 **签名**
 
 ```python
-ws.BgTestResults(rows: 'tuple[BgTestRow, ...]', nobs: 'int', n_gaps: 'int' = 0) -> None
+ws.BgTestResults(rows: 'tuple[BgTestRow, ...]', nobs: 'int', n_gaps: 'int' = 0, small: 'bool' = False, n_params: 'int' = 0) -> None
 ```
 
 **示例**
@@ -6897,6 +7012,74 @@ ws.BgTestResults(rows: 'tuple[BgTestRow, ...]', nobs: 'int', n_gaps: 'int' = 0) 
 ```python
 r = ws.estat_bgodfrey(ws.Regress.from_formula('y ~ x1', base).fit(), lags=[1, 2])
 print(r.to_frame())
+```
+
+**输出**
+
+```text
+None
+```
+
+### `Breitung`
+
+**Stata 指令:** `xtunitroot breitung (the class form)`
+
+`breitung` 的类形式，与其他 `xtunitroot` 子检验一致。
+
+**签名**
+
+```python
+ws.Breitung(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 0) -> 'None'
+```
+
+**`Breitung.from_formula`**
+
+```python
+Breitung.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str', trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 0) -> "'Breitung'"
+```
+
+**`Breitung.fit`**
+
+```python
+Breitung.fit(self, *, level: 'float | None' = None) -> 'BreitungResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],
+                     columns=['id', 't', 'y'])
+model = ws.Breitung.from_variables(frame, 'y', 'id', 't')
+print(round(float(model.fit().statistic), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `BreitungResults`
+
+**Stata 指令:** `xtunitroot breitung (what it reports)`
+
+`xtunitroot breitung` 报告的内容：归一化统计量与 p 值、面板数与期数、所选滞后阶数，以及传入的两个确定性项设定（`trend`/`noconstant`）。
+
+**签名**
+
+```python
+ws.BreitungResults(statistic: 'float', pvalue: 'float', panels: 'int', periods: 'int', lags: 'int', trend: 'bool', noconstant: 'bool', test: 'str' = 'breitung') -> None
+```
+
+**示例**
+
+```python
+from westata import BreitungResults
+result = BreitungResults(statistic=-1.25, pvalue=0.1056, panels=20, periods=20,
+                         lags=1, trend=False, noconstant=False, test='breitung')
+print(round(result.statistic, 2), result.panels)
 ```
 
 **输出**
@@ -6962,19 +7145,46 @@ None
 
 **Stata 指令:** `estat corrgram`
 
-`estat_corrgram` 返回的对象：每个滞后阶一行，含自相关、偏自相关及其 Q 统计量。`to_frame()` 给出表格，`to_dict()` 给出每行一个字典。
+`estat_correlogram` 返回的对象：每个滞后阶一行，含自相关、偏自相关及其 Q 统计量。`to_frame()` 给出表格，`to_dict()` 给出每行一个字典。
 
 **签名**
 
 ```python
-ws.Correlogram(rows: 'tuple[CorrelogramRow, ...]', n_gaps: 'int' = 0) -> None
+ws.Correlogram(rows: 'tuple[CorrelogramRow, ...]', n_gaps: 'int' = 0, noplot: 'bool' = False) -> None
 ```
 
 **示例**
 
 ```python
-r = ws.estat_corrgram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
+r = ws.estat_correlogram(ws.Regress.from_formula('y ~ x1', base).fit(), lags=4)
 print(r.to_frame())
+```
+
+**输出**
+
+```text
+None
+```
+
+### `CprTable`
+
+**Stata 指令:** `cprplot (the returned table)`
+
+单个预测变量的成分加残差。`y = b_j * x_j + residual`：该预测变量的拟合成分加上整个模型的残差。`AcprTable` 是增广版本，额外加上 `b_j * (x_j - mean(x_j))`；在有截距的 OLS 拟合下两者恰好相差这一项。
+
+**签名**
+
+```python
+ws.CprTable(predictor: 'str', values: 'np.ndarray', component_plus_residual: 'np.ndarray', slope: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import CprTable
+import numpy as np
+table = CprTable('x', np.array([1.0, 2.0]), np.array([0.1, -0.1]), slope=0.5)
+print(table.predictor, table.slope)
 ```
 
 **输出**
@@ -6992,7 +7202,7 @@ None
 **签名**
 
 ```python
-ws.DFGLSResults(cells: 'tuple[DFGLSCell, ...]', trend: 'bool', variable: 'str' = '') -> None
+ws.DFGLSResults(cells: 'tuple[DFGLSCell, ...]', trend: 'bool', variable: 'str' = '', ers: 'bool' = False) -> None
 ```
 
 **示例**
@@ -7062,7 +7272,7 @@ None
 
 **Stata 指令:** `estat esize`
 
-`estat_esize` 返回的对象：`kind`（'eta2'/'epsilon2'/'omega2'）、`estimate`；对 eta-squared 还有按 `level`（分数，如 0.95）给出的置信界 `ci_lower`/`ci_upper`。
+`estat_effect_size` 返回的对象：`kind`（'eta2'/'epsilon2'/'omega2'）、`estimate`；对 eta-squared 还有按 `level`（分数，如 0.95）给出的置信界 `ci_lower`/`ci_upper`。
 
 **签名**
 
@@ -7073,7 +7283,7 @@ ws.EffectSizeResults(kind: 'str', estimate: 'float', ci_lower: 'float | None' = 
 **示例**
 
 ```python
-r = ws.estat_esize(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
+r = ws.estat_effect_size(ws.Regress.from_formula('y ~ x1 + x2', base).fit())
 print(round(r.estimate, 6))
 ```
 
@@ -7100,6 +7310,259 @@ ws.EndogScoreResults(*, statistic: 'float', df: 'float', test: 'str', lags: 'int
 ```python
 from westata.postestimation.endog_score import endog_score_test
 print('see estat_endogenous for a runnable end-to-end example')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `Fisher`
+
+**Stata 指令:** `xtunitroot fisher (the class form)`
+
+`fisher` 的类形式，与其他 `xtunitroot` 子检验一致。
+
+**签名**
+
+```python
+ws.Fisher(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 1, method: 'str' = 'dfuller') -> 'None'
+```
+
+**`Fisher.from_formula`**
+
+```python
+Fisher.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str', trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 1, method: 'str' = 'dfuller') -> "'Fisher'"
+```
+
+**`Fisher.fit`**
+
+```python
+Fisher.fit(self, *, level: 'float | None' = None) -> 'FisherResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],
+                     columns=['id', 't', 'y'])
+model = ws.Fisher.from_variables(frame, 'y', 'id', 't')
+print(round(float(model.fit().inverse_chi_squared), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `FisherResults`
+
+**Stata 指令:** `xtunitroot fisher (what it reports)`
+
+Fisher 型检验中 Stata 打印的三个合并统计量：逆卡方（`inverse_chi_squared`）、逆正态（`inverse_normal`）与逆 logit（`inverse_logit`），各有自己的 p 值与自由度，并保留每个面板的 p 值。它们用不同加权回答同一问题，Stata 三个都报而不挑一个。
+
+**签名**
+
+```python
+ws.FisherResults(inverse_chi_squared: 'float', inverse_chi_squared_pvalue: 'float', inverse_chi_squared_df: 'int', inverse_normal: 'float', inverse_normal_pvalue: 'float', inverse_logit: 'float', inverse_logit_pvalue: 'float', inverse_logit_df: 'int', panels: 'int', periods: 'int', per_panel_pvalues: 'tuple[float, ...]', test: 'str' = 'fisher') -> None
+```
+
+**示例**
+
+```python
+from westata import FisherResults
+result = FisherResults(inverse_chi_squared=55.1, inverse_chi_squared_pvalue=0.01,
+                       inverse_chi_squared_df=40, inverse_normal=-2.3,
+                       inverse_normal_pvalue=0.02, inverse_logit=-2.1,
+                       inverse_logit_pvalue=0.03, inverse_logit_df=40,
+                       panels=20, periods=20, per_panel_pvalues=(0.1, 0.2), test='fisher')
+print(round(result.inverse_chi_squared, 1), result.inverse_chi_squared_df)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `GeneralizedNegBinRegress`
+
+**Stata 指令:** `gnbreg`
+
+异方差负二项回归（Stata `gnbreg`）。`nbreg` 只拟合**一个**离散参数；`gnbreg` 让 `ln(alpha)` 依赖协变量，故模型含一个均值方程与一个离散方程。实测（StataNow 19.5，400 行，`gnbreg y x, lnalpha(z)`）：均值方程的 `x` 为 `.3428465`、标准误 `.0524185`，本包逐位复现。
+
+**签名**
+
+```python
+ws.GeneralizedNegBinRegress(endog: 'Any', exog: 'Any', dispersion_exog: 'Any', *, param_names: 'list[str] | None' = None, dispersion_names: 'list[str] | None' = None) -> 'None'
+```
+
+**`GeneralizedNegBinRegress.from_formula`**
+
+```python
+GeneralizedNegBinRegress.from_formula(formula: 'str', data: 'pd.DataFrame', *, lnalpha: 'Any' = None, subset: 'Any' = None) -> "'GeneralizedNegBinRegress'"
+```
+
+**`GeneralizedNegBinRegress.fit`**
+
+```python
+GeneralizedNegBinRegress.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, constraints: 'Any' = None, eform: 'bool' = False, het: 'Sequence[str] | None' = None, lrmodel: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+n = 300
+x = rng.normal(size=n)
+z = rng.normal(size=n)
+y = rng.poisson(np.exp(1.0 + 0.4 * x)).astype(float)
+frame = pd.DataFrame({'y': y, 'x': x, 'z': z})
+fitted = ws.GeneralizedNegBinRegress.from_formula('y ~ x', frame, lnalpha='z').fit()
+print(round(float(fitted.params['x']), 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `Hadri`
+
+**Stata 指令:** `xtunitroot hadri (the class form)`
+
+`hadri` 的类形式，与其他 `xtunitroot` 子检验一致，故 `Hadri.from_variables(...).fit()` 与 `Llc`、`Ips` 等用法相同。`hadri` 最初只作为函数加入，API 约定检查器把这种不对称视为不一致而非风格偏好。
+
+**签名**
+
+```python
+ws.Hadri(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None) -> 'None'
+```
+
+**`Hadri.from_formula`**
+
+```python
+Hadri.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str', trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None) -> "'Hadri'"
+```
+
+**`Hadri.fit`**
+
+```python
+Hadri.fit(self, *, level: 'float | None' = None) -> 'HadriResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],
+                     columns=['id', 't', 'y'])
+model = ws.Hadri.from_variables(frame, 'y', 'id', 't')
+print(round(float(model.fit().statistic), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `HadriResults`
+
+**Stata 指令:** `xtunitroot hadri (what it reports)`
+
+`xtunitroot hadri` 报告的内容：归一化统计量及其 p 值、构造它的 LM，以及原假设的均值与方差（无趋势时为 `1/6` 与 `1/45`）。**原假设是平稳性**，故小 p 值意味着面板**有**单位根。
+
+**签名**
+
+```python
+ws.HadriResults(statistic: 'float', pvalue: 'float', lm: 'float', null_mean: 'float', null_variance: 'float', panels: 'int', periods: 'int', trend: 'bool', robust: 'bool', test: 'str' = 'hadri') -> None
+```
+
+**示例**
+
+```python
+from westata import HadriResults
+result = HadriResults(statistic=0.1652, pvalue=0.4344, lm=0.1716,
+                      null_mean=1/6, null_variance=1/45, panels=25, periods=20,
+                      trend=False, robust=False, test='hadri')
+print(round(result.statistic, 4), round(result.null_mean, 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `HarrisTzavalis`
+
+**Stata 指令:** `xtunitroot ht (the class form)`
+
+`harris_tzavalis` 的类形式，与其他 `xtunitroot` 子检验一致。
+
+**签名**
+
+```python
+ws.HarrisTzavalis(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, constant: 'bool' = True, altt: 'bool' = False) -> 'None'
+```
+
+**`HarrisTzavalis.from_formula`**
+
+```python
+HarrisTzavalis.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str', trend: 'bool' = False, constant: 'bool' = True, altt: 'bool' = False) -> "'HarrisTzavalis'"
+```
+
+**`HarrisTzavalis.fit`**
+
+```python
+HarrisTzavalis.fit(self, *, level: 'float | None' = None) -> 'HarrisTzavalisResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 11) for t in range(1, 11)],
+                     columns=['id', 't', 'y'])
+model = ws.HarrisTzavalis.from_variables(frame, 'y', 'id', 't')
+print(round(float(model.fit().statistic), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `HarrisTzavalisResults`
+
+**Stata 指令:** `xtunitroot ht (what it reports)`
+
+`xtunitroot ht` 报告的内容：合并系数 `coefficient`、用于归一化的原假设均值与方差 `null_mean`/`null_variance`、模型设定 `model`，以及由此得到的统计量 `statistic` 与 p 值。
+
+**签名**
+
+```python
+ws.HarrisTzavalisResults(statistic: 'float', pvalue: 'float', coefficient: 'float', null_mean: 'float', null_variance: 'float', panels: 'int', periods: 'int', model: 'int', test: 'str' = 'harris-tzavalis') -> None
+```
+
+**示例**
+
+```python
+from westata import HarrisTzavalisResults
+result = HarrisTzavalisResults(statistic=-0.8, pvalue=0.2119, coefficient=0.92,
+                               null_mean=1.0, null_variance=0.02,
+                               panels=20, periods=20, model='constant', test='ht')
+print(round(result.coefficient, 2), round(result.null_mean, 4))
 ```
 
 **输出**
@@ -7227,6 +7690,31 @@ fit = ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"]).fit()
 s = ws.irf_series(fit, statistic='coirf', periods=10)
 print(s.values.shape)
 print(s.at('y', 'x1'))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `IrfStore`
+
+**Stata 指令:** `irf set (the IRF file object)`
+
+命名 IRF 结果集，对应 Stata 的 IRF 文件。Stata 为每个 `irf create NAME` 累积一个结果集直到文件清空；绘图时遍历每个名字，除非用 `irf()` 收窄。这个类在内存中做同样的事。
+
+**签名**
+
+```python
+ws.IrfStore(entries: 'list[tuple[str, Any]]' = <factory>) -> None
+```
+
+**示例**
+
+```python
+from westata import IrfStore
+print(len(IrfStore().entries))
 ```
 
 **输出**
@@ -7392,6 +7880,32 @@ print(r.to_frame())
 None
 ```
 
+### `Lvr2Table`
+
+**Stata 指令:** `lvr2plot (the returned table)`
+
+杠杆值对残差平方（Stata `lvr2plot`）。两个轴都按各自的均值归一化——杠杆轴除以 `mean(h)`、残差轴除以 `mean(e^2)`——这使两条参考线正好落在 1 上。
+
+**签名**
+
+```python
+ws.Lvr2Table(leverage: 'np.ndarray', squared_residual: 'np.ndarray', leverage_mean: 'float' = 0.0, residual_mean: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import Lvr2Table
+import numpy as np
+print(len(Lvr2Table(np.array([0.1, 0.2]), np.array([0.3, 0.4])).leverage))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `MTEST_METHODS`
 
 **Stata 指令:** `(the mtest() adjustments Stata offers)`
@@ -7426,7 +7940,7 @@ ws.MTestResults(table: 'Any', method: 'str') -> 'None'
 
 ```python
 fit = ws.Regress.from_formula('y ~ x1 + x2', base).fit()
-r = ws.estat_hettest(fit, mtest='bonferroni')
+r = ws.estat_heteroskedasticity_test(fit, mtest='bonferroni')
 print(r.to_dict())
 ```
 
@@ -7499,13 +8013,13 @@ ws.MultinomialLogit(endog: 'Any', exog: 'Any', *, param_names: 'list[str] | None
 **`MultinomialLogit.from_formula`**
 
 ```python
-MultinomialLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None) -> "'_DiscreteT'"
+MultinomialLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None, freq_weights: 'str | None' = None, weight_type: 'str | None' = None, pweight: 'str | None' = None, exposure: 'Any' = None, offset: 'Any' = None, baseoutcome: 'Any' = None) -> "'_DiscreteT'"
 ```
 
 **`MultinomialLogit.fit`**
 
 ```python
-MultinomialLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, *, maxiter: 'int' = 200, strict: 'bool' = False) -> 'Any'
+MultinomialLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, *, maxiter: 'int' = 200, strict: 'bool' = False, constraints: 'Any' = None, eform: 'bool' = False, baseoutcome: 'float | None' = None, level: 'float | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -7567,7 +8081,7 @@ Newey.from_formula(formula: 'str', data: 'pd.DataFrame', *, lag: 'int', time: 'A
 **`Newey.fit`**
 
 ```python
-Newey.fit(self, *, lag: 'int | None' = None) -> 'NeweyWestResults'
+Newey.fit(self, *, lag: 'int | None' = None, level: 'float | None' = None) -> 'NeweyWestResults'
 ```
 
 **示例**
@@ -7592,7 +8106,7 @@ None
 **签名**
 
 ```python
-ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None
+ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = nan, atet: 'float' = nan, estimand: 'str' = 'ate', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None
 ```
 
 **示例**
@@ -7600,6 +8114,33 @@ ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nn
 ```python
 r = ws.treatment_effects_nnmatch(base.y.to_numpy(), base.yb.to_numpy(), base[['x1', 'x2']].to_numpy())
 print(round(r.ate, 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `PacTable`
+
+**Stata 指令:** `pac (the returned table)`
+
+Stata `pac` 背后的偏自相关表。与 `AcTable` 不同，它的置信带是**常数** `1/sqrt(n)`，因为第 k 阶偏自相关是条件估计的，不像普通自相关那样累积。
+
+**签名**
+
+```python
+ws.PacTable(lags: 'np.ndarray', values: 'np.ndarray', lower: 'np.ndarray', upper: 'np.ndarray', level: 'float' = 0.95) -> None
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+series = np.random.default_rng(3).normal(size=150)
+table = ws.pac_table(series, lags=4)
+print(len(table.values), round(float(table.values[0]), 4))
 ```
 
 **输出**
@@ -7684,7 +8225,7 @@ PanelRegressMLE.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 's
 **`PanelRegressMLE.fit`**
 
 ```python
-PanelRegressMLE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False) -> 'StataResults'
+PanelRegressMLE.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'SSC | None' = None, *, entity_effects: 'bool' = False, time_effects: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -7721,6 +8262,52 @@ Log likelihood = -308.62872                          Prob > chi2      = 0.0000
          rho |   .3798778   .0783185                      .2391650    .5387907
 ------------------------------------------------------------------------------
 LR test of sigma_u=0: chibar2(01) = 39.08             Prob >= chibar2 = 0.0000
+```
+
+### `PanelRegressPA`
+
+**Stata 指令:** `xtreg, pa`
+
+总体平均线性模型（Stata `xtreg, pa`），它**就是** `xtgee y x, family(gaussian) link(identity) corr(exchangeable)`。实测（StataNow 19.5，40×8 面板）两者逐位一致：`xtreg y x, pa` 给出 `x` 为 `.5596229`、标准误 `.0625491`，本包相同。
+
+**签名**
+
+```python
+ws.PanelRegressPA(endog: 'Any', exog: 'Any', groups: 'Any', *, param_names: 'Sequence[str]', method: 'str', model_data: 'pd.DataFrame | None' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
+```
+
+**`PanelRegressPA.from_formula`**
+
+```python
+PanelRegressPA.from_formula(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> "'PanelRegressPA'"
+```
+
+**`PanelRegressPA.fit`**
+
+```python
+PanelRegressPA.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, *, maxiter: 'int' = 500, strict: 'bool' = False, level: 'float | None' = None, eform: 'bool' = False, corr: 'str' = 'exchangeable') -> 'StataResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+rows = []
+for unit in range(1, 41):
+    effect = rng.normal()
+    for period in range(1, 9):
+        x = rng.normal()
+        rows.append((unit, period, 1.0 + 0.5 * x + effect + rng.normal(), x))
+frame = pd.DataFrame(rows, columns=['id', 't', 'y', 'x'])
+fitted = ws.PanelRegressPA.from_formula('y ~ x', frame, entity='id').fit()
+print(round(float(fitted.params['x']), 4))
+```
+
+**输出**
+
+```text
+None
 ```
 
 ### `PanelSerialResults`
@@ -7858,6 +8445,59 @@ print(r.name, round(r.pvalue, 6))
 None
 ```
 
+### `PlaceboResults`
+
+**Stata 指令:** `rcm ..., placebo(...) (the returned tables)`
+
+`rcm ..., placebo(...)` 得到的空间/时间稳健性表。两个检验都用**假的**处理指派重跑**整个**流程，再看真实的那一个是否突出：空间安慰剂替换**处理单元**，时间安慰剂在真实单元上替换**处理期**。实测（StataNow 19.5）两者打印的表头不同，故它们保存为两个独立的元组而不是一张表。
+
+**签名**
+
+```python
+ws.PlaceboResults(in_space: 'tuple[PlaceboRow, ...]' = (), in_time: 'tuple[PlaceboRow, ...]' = ()) -> None
+```
+
+**示例**
+
+```python
+from westata import PlaceboResults, PlaceboRow
+row = PlaceboRow('unit 1', 1.0, 2.0, 2.0)
+result = PlaceboResults(in_space=(row,))
+print(len(result.in_space), len(result.in_time))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `PlaceboRow`
+
+**Stata 指令:** `rcm ..., placebo(...) (one row)`
+
+Stata 安慰剂表中的一行——真实单元，或一个假单元/假时间。实测（StataNow 19.5），空间安慰剂表每行打印四列：`Unit`、`Pre MSPE`、`Post MSPE`，以及相对处理单元自身 pre-MSPE 的比值 `Post/Pre MSPE`。
+
+**签名**
+
+```python
+ws.PlaceboRow(label: 'Any', pre_mspe: 'float', post_mspe: 'float', relative_pre: 'float') -> None
+```
+
+**示例**
+
+```python
+from westata import PlaceboRow
+row = PlaceboRow('fake unit 2', 1.5, 3.0, 2.0)
+print(row.label, row.relative_pre)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `PortmanteauResults`
 
 **Stata 指令:** `wntestq`
@@ -7904,7 +8544,7 @@ Prais.from_formula(formula: 'str', data: 'pd.DataFrame', *, maxiter: 'int' = 100
 **`Prais.fit`**
 
 ```python
-Prais.fit(self) -> 'PraisResults'
+Prais.fit(self, *, level: 'float | None' = None) -> 'PraisResults'
 ```
 
 **示例**
@@ -7954,7 +8594,7 @@ None
 **签名**
 
 ```python
-ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, robust_variance: 'float' = nan) -> None
 ```
 
 **示例**
@@ -7979,7 +8619,7 @@ None
 **签名**
 
 ```python
-ws.PwCompareTable(rows: 'Sequence[LincomResults]', *, term: 'str' = '', margin_label: 'str' = 'asbalanced', comparison: 'str' = 'Unadjusted') -> 'None'
+ws.PwCompareTable(rows: 'Sequence[LincomResults]', *, term: 'str' = '', margin_label: 'str' = 'asbalanced', comparison: 'str' = 'Unadjusted', level: 'float' = 0.95) -> 'None'
 ```
 
 **示例**
@@ -8005,13 +8645,13 @@ None
 **签名**
 
 ```python
-ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None) -> 'None'
+ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'hc0', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'
 ```
 
 **`RDRobust.fit`**
 
 ```python
-RDRobust.fit(self) -> 'RdRobustResults'
+RDRobust.fit(self, *, level: 'float | None' = None) -> 'RdRobustResults'
 ```
 
 **示例**
@@ -8036,13 +8676,77 @@ None
 **签名**
 
 ```python
-ws.RcmResults(att: 'float', unit: 'str', treatment_period: 'float', predictors: 'tuple[str, ...]', coefficients: 'np.ndarray', pre_years: 'np.ndarray', post_years: 'np.ndarray', actual: 'np.ndarray', predicted: 'np.ndarray', method: 'str' = 'forward', criterion: 'str' = 'aicc') -> None
+ws.RcmResults(att: 'float', unit: 'str', treatment_period: 'float', predictors: 'tuple[str, ...]', coefficients: 'np.ndarray', pre_years: 'np.ndarray', post_years: 'np.ndarray', actual: 'np.ndarray', predicted: 'np.ndarray', pre_actual: 'np.ndarray' = <factory>, pre_predicted: 'np.ndarray' = <factory>, method: 'str' = 'forward', estimate: 'str' = 'ols', criterion: 'str' = 'aicc', extra_regressors: "'Any | None'" = None, scope: "'tuple[int, int] | None'" = None, placebo_unit: "'Sequence[Any] | None'" = None, placebo_period: "'Sequence[float] | None'" = None, placebo: "'PlaceboResults | None'" = None) -> None
 ```
 
 **示例**
 
 ```python
 print('RcmResult is returned by ws.rcm; it needs a unit/time panel')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RdFuzzy`
+
+**Stata 指令:** `rdrobust ..., fuzzy() (the class form)`
+
+`rd_fuzzy` 的类形式，使模糊断点回归与其他 RD 入口一样提供 `from_variables(...).fit()`，而不是本族里唯一只能以函数调用的命令。
+
+**签名**
+
+```python
+ws.RdFuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float' = 0.95) -> 'None'
+```
+
+**`RdFuzzy.fit`**
+
+```python
+RdFuzzy.fit(self, *, level: 'float | None' = None) -> 'RdFuzzyResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4402)
+n = 300
+running = rng.uniform(-1, 1, size=n)
+treatment = (running > 0).astype(float)
+y = 0.6 * treatment + rng.normal(scale=0.3, size=n)
+frame = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})
+print(round(float(ws.RdFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RdFuzzyResults`
+
+**Stata 指令:** `rdrobust ..., fuzzy() (what it reports)`
+
+一次模糊断点回归的结果：Wald 比值 `tau`，以及构造它的两次锐断点拟合 `first_stage` 与 `reduced_form`——这样读者能看出比值的变化来自分子还是分母。
+
+**签名**
+
+```python
+ws.RdFuzzyResults(tau: 'float', se: 'float', ci_lower: 'float', ci_upper: 'float', pvalue: 'float', first_stage: 'float', first_stage_se: 'float', reduced_form: 'float', reduced_form_se: 'float', bandwidth: 'float', nobs: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', cutoff: 'float', level: 'float', kernel: 'str', covariance_treated_as_zero: 'bool' = True) -> None
+```
+
+**示例**
+
+```python
+import inspect
+from westata import RdFuzzyResults
+sig = inspect.signature(RdFuzzyResults.__init__)
+print(len(sig.parameters) - 1)
 ```
 
 **输出**
@@ -8109,19 +8813,71 @@ None
 **签名**
 
 ```python
-ws.RegressionControlMethod(response: 'Any', predictors: 'Any', unit: 'Any', time: 'Any', *, treated_unit: 'Any', treatment_period: 'float', method: 'str' = 'forward', criterion: 'str' = 'aicc', selected: 'Sequence[Any] | None' = None, max_predictors: 'int | None' = None) -> 'None'
+ws.RegressionControlMethod(response: 'Any', predictors: 'Any', unit: 'Any', time: 'Any', *, treated_unit: 'Any', treatment_period: 'float', method: 'str' = 'forward', estimate: 'str' = 'ols', criterion: 'str' = 'aicc', extra_regressors: 'Any | None' = None, scope: 'tuple[int, int] | None' = None, placebo_unit: 'Sequence[Any] | None' = None, placebo_period: 'Sequence[float] | None' = None, selected: 'Sequence[Any] | None' = None, max_predictors: 'int | None' = None, counit: 'Sequence[Any] | None' = None, preperiod: 'Sequence[float] | None' = None, postperiod: 'Sequence[float] | None' = None) -> 'None'
 ```
 
 **`RegressionControlMethod.fit`**
 
 ```python
-RegressionControlMethod.fit(self) -> 'RcmResults'
+RegressionControlMethod.fit(self, *, level: 'float | None' = None) -> 'RcmResults'
 ```
 
 **示例**
 
 ```python
 print('Rcm 需要单位-时间面板与 treated_unit/treatment_period；见 GUIDE')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RvfTable`
+
+**Stata 指令:** `rvfplot (the returned table)`
+
+残差对拟合值（Stata `rvfplot`），带一条水平参考线。两个数组 `fitted` 与 `residuals` 都被保留，以便不重新拟合即可重绘这张图。
+
+**签名**
+
+```python
+ws.RvfTable(fitted: 'np.ndarray', residuals: 'np.ndarray', reference: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import RvfTable
+import numpy as np
+print(len(RvfTable(np.array([1.0, 2.0]), np.array([0.1, -0.1])).fitted))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RvpTable`
+
+**Stata 指令:** `rvpplot (the returned table)`
+
+残差对某个预测变量的取值（Stata `rvpplot`）。`reference` 是那条水平线的位置，通常为零。与 `rvf_table` 的区别在于横轴用的是该预测变量本身，而不是拟合值。
+
+**签名**
+
+```python
+ws.RvpTable(predictor: 'str', values: 'np.ndarray', residuals: 'np.ndarray', reference: 'float' = 0.0) -> None
+```
+
+**示例**
+
+```python
+from westata import RvpTable
+import numpy as np
+print(RvpTable('x', np.array([1.0, 2.0]), np.array([0.1, 0.2])).predictor)
 ```
 
 **输出**
@@ -8157,7 +8913,7 @@ None
 **签名**
 
 ```python
-ws.SuestResults(params: 'np.ndarray', covariance: 'np.ndarray', param_names: 'list[str]', models: 'int', n_observations: 'int', _df_resid: 'float' = 1.0) -> None
+ws.SuestResults(params: 'np.ndarray', covariance: 'np.ndarray', param_names: 'list[str]', models: 'int', n_observations: 'int', _df_resid: 'float' = 1.0, level: 'float' = 0.95, model_names: 'tuple[str, ...]' = ()) -> None
 ```
 
 **示例**
@@ -8183,7 +8939,7 @@ None
 **签名**
 
 ```python
-ws.SummarizeResults(table: 'pd.DataFrame', n_obs: 'float', clusters: 'Mapping[str, Any] | None' = None, noheader: 'bool' = False, labels: 'Mapping[str, str] | None' = None) -> 'None'
+ws.SummarizeResults(table: 'pd.DataFrame', n_obs: 'float', clusters: 'Mapping[str, Any] | None' = None, noheader: 'bool' = False, labels: 'Mapping[str, str] | None' = None, equation_groups: 'Mapping[str, str] | None' = None) -> 'None'
 ```
 
 **示例**
@@ -8242,7 +8998,7 @@ ws.Synth(data: 'Any', unit: 'str', time: 'str', depvar: 'str', predictors: 'Sequ
 **`Synth.fit`**
 
 ```python
-Synth.fit(self) -> 'SynthResults'
+Synth.fit(self, *, level: 'float | None' = None) -> 'SynthResults'
 ```
 
 **示例**
@@ -8273,7 +9029,7 @@ ws.Synth2(data: 'Any', unit: 'str', time: 'str', depvar: 'str', predictors: 'Seq
 **`Synth2.fit`**
 
 ```python
-Synth2.fit(self) -> 'Synth2Results'
+Synth2.fit(self, *, level: 'float | None' = None) -> 'Synth2Results'
 ```
 
 **示例**
@@ -8418,13 +9174,13 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsNnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10) -> 'None'
+ws.TreatmentEffectsNnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`TreatmentEffectsNnmatch.fit`**
 
 ```python
-TreatmentEffectsNnmatch.fit(self) -> 'NnmatchResults'
+TreatmentEffectsNnmatch.fit(self, *, level: 'float | None' = None) -> 'NnmatchResults'
 ```
 
 **示例**
@@ -8449,13 +9205,13 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None) -> 'None'
+ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2) -> 'None'
 ```
 
 **`TreatmentEffectsPsmatch.fit`**
 
 ```python
-TreatmentEffectsPsmatch.fit(self) -> 'PsmatchResults'
+TreatmentEffectsPsmatch.fit(self, *, level: 'float | None' = None) -> 'PsmatchResults'
 ```
 
 **示例**
@@ -8480,13 +9236,13 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsRa(response: 'Any', treatment: 'Any', covariates: 'Any', *, estimand: 'str' = 'ate', add_constant: 'bool' = True) -> 'None'
+ws.TreatmentEffectsRa(response: 'Any', treatment: 'Any', covariates: 'Any', *, estimand: 'str' = 'ate', add_constant: 'bool' = True, fweight: 'Any' = None, pweight: 'Any' = None) -> 'None'
 ```
 
 **`TreatmentEffectsRa.fit`**
 
 ```python
-TreatmentEffectsRa.fit(self) -> 'TreatmentEffectsRaResults'
+TreatmentEffectsRa.fit(self, *, level: 'float' = 0.95) -> 'TreatmentEffectsRaResults'
 ```
 
 **示例**
@@ -8536,7 +9292,7 @@ None
 **签名**
 
 ```python
-ws.VARResults(_result: 'Any', names: 'list[str]', lags: 'int', trend: 'str', ml: 'bool' = True, time: 'Any' = None, exog_names: 'tuple[str, ...]' = ()) -> None
+ws.VARResults(_result: 'Any', names: 'list[str]', lags: 'int', trend: 'str', ml: 'bool' = True, cov_type: 'str' = 'unadjusted', time: 'Any' = None, exog_names: 'tuple[str, ...]' = ()) -> None
 ```
 
 **示例**
@@ -8592,7 +9348,7 @@ ws.VarBasic(data: 'pd.DataFrame', variables: 'Sequence[str] | str', *, lags: "'i
 **`VarBasic.fit`**
 
 ```python
-VarBasic.fit(self) -> 'IrfResults'
+VarBasic.fit(self, *, level: 'float | None' = None) -> 'IrfResults'
 ```
 
 **示例**
@@ -8623,7 +9379,7 @@ Granger 因果检验表：每个（被引起、引起）对一行，含 Wald 卡
 **签名**
 
 ```python
-ws.VarGrangerResults(rows: 'list[_Row]', equations: 'tuple[str, ...]') -> None
+ws.VarGrangerResults(rows: 'list[_Row]', equations: 'tuple[str, ...]', separator: 'int | None' = None) -> None
 ```
 
 **示例**
@@ -8723,7 +9479,7 @@ None
 **签名**
 
 ```python
-ws.VecRankResults(rows: 'tuple[VecRankRow, ...]', nobs: 'int', lags: 'int', equations: 'int', deterministic: 'str' = 'constant', show_max: 'bool' = False) -> None
+ws.VecRankResults(rows: 'tuple[VecRankRow, ...]', nobs: 'int', lags: 'int', equations: 'int', deterministic: 'str' = 'constant', show_max: 'bool' = False, notrace: 'bool' = False, ic: 'bool' = False) -> None
 ```
 
 **示例**
@@ -8773,13 +9529,67 @@ None
 **签名**
 
 ```python
-ws.WeakRobustResults(test: 'str', statistic: 'float', f_statistic: 'float', df: 'float', df_denom: 'float', pvalue: 'float') -> None
+ws.WeakRobustResults(test: 'str', statistic: 'float', f_statistic: 'float', df: 'float', df_denom: 'float', pvalue: 'float', interval: 'tuple[float, float] | None' = None, level: 'float' = 0.95, coefficient: 'float' = nan, test_name: 'str' = '') -> None
 ```
 
 **示例**
 
 ```python
 print('WeakRobustResult is returned by estat_weakrobust; see its entry')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `ac_table`
+
+**Stata 指令:** `ac`
+
+`ac`：带 Bartlett 置信带的自相关。`level` 是**分数**（0.95），这是本包约定；Stata 写作 `level(95)`。返回 `AcTable`，其 `.plot()` 画出 correlogram。
+
+**签名**
+
+```python
+ws.ac_table(data: 'Any', *, column: 'str | None' = None, lags: 'int | None' = None, level: 'float' = 0.95) -> 'AcTable'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+series = np.random.default_rng(2).normal(size=150)
+print(round(float(ws.ac_table(series, lags=4).values[0]), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `acpr_table`
+
+**Stata 指令:** `acprplot`
+
+`acprplot predictor`：增广成分加残差图。在 `regress price mpg weight` 之后，增广项加上 `b_j * (x_j - mean(x_j))`，故纵坐标是它加上普通成分加残差——Stata 这样画是为了抵消普通版本在预测变量取值两端出现的收缩。
+
+**签名**
+
+```python
+ws.acpr_table(result: 'Any', predictor: 'str') -> 'AcprTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(6)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})
+fitted = ws.Regress.from_formula('y ~ x', frame).fit()
+print(ws.acpr_table(fitted, 'x').predictor)
 ```
 
 **输出**
@@ -8812,6 +9622,138 @@ print(ws.adjust_pvalues([0.01, 0.04, 0.03], 'holm'))
 None
 ```
 
+### `av_table`
+
+**Stata 指令:** `avplot`
+
+`avplot predictor`：某个预测变量的 added-variable 图。两个轴都是残差——预测变量对其余预测变量回归的残差，以及响应对同一组预测变量回归的残差——这才使它成为偏回归杠杆图，而不是原始变量的散点图。
+
+**签名**
+
+```python
+ws.av_table(result: 'Any', predictor: 'str') -> 'AvPlotTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(7)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80), 'z': rng.normal(size=80)})
+fitted = ws.Regress.from_formula('y ~ x + z', frame).fit()
+print(ws.av_table(fitted, 'x').predictor)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `avplots_table`
+
+**Stata 指令:** `avplots`
+
+`avplots`：每个预测变量一个 added-variable 面板，合并为一张图。`predictors=None` 取拟合设计中的全部预测变量。
+
+**签名**
+
+```python
+ws.avplots_table(result: 'Any', predictors: 'Sequence[str] | None' = None) -> 'AvPlotsTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(8)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80), 'z': rng.normal(size=80)})
+fitted = ws.Regress.from_formula('y ~ x + z', frame).fit()
+print(len(ws.avplots_table(fitted).panels))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `breitung`
+
+**Stata 指令:** `xtunitroot breitung`
+
+运行 Breitung 面板单位根检验。与 `fisher` 不同，它**合并**各面板，故假定它们共享同一个根；与 `harris_tzavalis` 不同，它**消除**附带趋势偏误而非事后修正，这正是它不需要偏误调整常数的原因。
+
+**签名**
+
+```python
+ws.breitung(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 0) -> 'BreitungResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],
+                     columns=['id', 't', 'y'])
+print(round(float(ws.breitung(frame, 'y', 'id', 't').statistic), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `correlogram`
+
+**Stata 指令:** `ac / pac`
+
+自相关与偏自相关图：Stata 的 `ac` 与 `pac`。两者都**画图**并带置信带，都不返回数据，故数字只能从图上恢复——这正是本包改为提供返回数值的 `ac_table`/`pac_table` 的原因。
+
+**示例**
+
+```python
+import westata as ws
+print(hasattr(ws, 'ac_table'), hasattr(ws, 'pac_table'))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `cpr_table`
+
+**Stata 指令:** `cprplot`
+
+`cprplot predictor`：某个预测变量的成分加残差图。纵坐标是 `b_j * x_j + residual`——该变量的拟合贡献加上整个模型的残差——故散点中的弯曲就是线性项漏掉的部分。
+
+**签名**
+
+```python
+ws.cpr_table(result: 'Any', predictor: 'str') -> 'CprTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(5)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})
+fitted = ws.Regress.from_formula('y ~ x', frame).fit()
+table = ws.cpr_table(fitted, 'x')
+print(table.predictor, len(table.values))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `df_gls`
 
 **Stata 指令:** `dfgls varname`
@@ -8821,7 +9763,7 @@ None
 **签名**
 
 ```python
-ws.df_gls(series: 'Any', *, maxlag: 'int | None' = None, trend: 'bool' = True, name: 'str' = '', **legacy: 'Any') -> 'DFGLSResults'
+ws.df_gls(series: 'Any', *, maxlag: 'int | None' = None, trend: 'bool' = True, name: 'str' = '', ers: 'bool' = False, **legacy: 'Any') -> 'DFGLSResults'
 ```
 
 **示例**
@@ -8845,7 +9787,7 @@ None
 **签名**
 
 ```python
-ws.dfuller(endog: 'Any', *, trend: 'bool' = False, lags: 'int | None' = None, autolag: 'str | None' = None, regression: 'str | None' = None) -> 'UnitRootResults'
+ws.dfuller(endog: 'Any', *, trend: 'bool' = False, lags: 'int | None' = None, autolag: 'str | None' = None, regression: 'str | None' = None, drift: 'bool' = False, regress: 'bool' = False) -> 'UnitRootResults'
 ```
 
 **示例**
@@ -8871,6 +9813,25 @@ H0: Random walk without drift, d = 0
  Z(t)            -6.706       -3.478       -2.884       -2.574
 --------------------------------------------------------------
 MacKinnon approximate p-value for Z(t) = 0.0000.
+```
+
+### `diagnostic_plots`
+
+**Stata 指令:** `rvfplot / rvpplot / avplot / avplots / cprplot / acprplot / lvr2plot`
+
+Stata 为 `regress` 后估计附带的七张诊断图，集中在一个模块里：`rvfplot`、`rvpplot`、`avplot`、`avplots`、`cprplot`、`acprplot` 与 `lvr2plot`。每一张都可通过 `*_table(result)` 构造，其结果带 `.plot()`。
+
+**示例**
+
+```python
+import westata as ws
+print(hasattr(ws, 'rvf_table'), hasattr(ws, 'avplots_table'))
+```
+
+**输出**
+
+```text
+None
 ```
 
 ### `endog_regf_test`
@@ -8913,6 +9874,102 @@ ws.endog_score_test(structure: 'dict[str, Any]', resid: 'np.ndarray', response: 
 
 ```python
 print('endog_score_test takes an iv_structure dict; use estat_endogenous on a fitted result')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `estat_bdecomp`
+
+**Stata 指令:** `estat bdecomp`
+
+`estat bdecomp`：把**交错**设计的 ATET 分解为各采纳群组与永不处理组之间的 2x2 比较。实测（StataNow 19.5，40×10，群组在 `t = 4` 与 `t = 7`，另有永不处理组）：ATET 为 `.5623546`，其中 `4 vs never treated` 为 `.58557932`（权重 `.325581`）、`7 vs never treated` 为 `.59942832`（权重 `.372093`），另有两条群组对群组的格子。**2x2 的定义是测量出来的，不是猜的。**
+
+**签名**
+
+```python
+ws.estat_bdecomp(data: 'pd.DataFrame', outcome: 'str', treatment: 'str', *, group: 'str', time: 'str', covariates: 'Sequence[str] | None' = None) -> 'dict[str, Any]'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+rows = []
+for unit in range(1, 41):
+    adopt = 4 if unit <= 10 else (7 if unit <= 20 else None)
+    for period in range(1, 11):
+        d = 1.0 if adopt is not None and period >= adopt else 0.0
+        x = rng.normal()
+        rows.append((unit, period, 1.0 + 0.5 * x + 0.6 * d + rng.normal(), d, x))
+frame = pd.DataFrame(rows, columns=['id', 't', 'y', 'd', 'x'])
+outcome = ws.estat_bdecomp(frame, 'y', 'd', group='id', time='t', covariates=['x'])
+print(round(float(outcome['atet']), 4), len(outcome['cells']))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `estat_bootstrap`
+
+**Stata 指令:** `estat bootstrap, all`
+
+`estat bootstrap, all`：Stata 为自助法结果打印的四种区间。Stata 在估计表中给出正态区间，并通过这个子命令提供百分位、偏差校正与 BCa 区间。实测（StataNow 19.5，200 行，50 次重抽，`seed 1`，`bootstrap: regress y x`）：plain 与 `bca` 都报 `se .06314203` 与区间 `[.4271537, .6746659]`——那是**正态**区间——而 `estat bootstrap, all` 额外给出 BCa 区间 `[.4332325, .6533967]`。故 `bca` 是一种**区间类型**，不是方差开关。
+
+**签名**
+
+```python
+ws.estat_bootstrap(model: "'Bootstrap'", fitted: 'Any' = None, *, level: 'float' = 0.95, include_bca: 'bool' = False) -> 'dict[str, Any]'
+```
+
+**示例**
+
+```python
+import inspect, westata as ws
+print('include_bca' in inspect.signature(ws.estat_bootstrap).parameters)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `estat_granger`
+
+**Stata 指令:** `estat granger`
+
+`didregress`/`xtdidregress` 之后的无预期效应检验（Stata `estat granger`），原假设是「处理开始前没有效应」。对第一个之后的每个预处理期 `t`，插入安慰剂指示变量 `F_t = (timevar >= t) if treat == 1`，然后在吸收组效应的 `i.timevar` 与 `i.treatpost` 上联合检验它们，遵循 `_did_test.ado:212-235`。可通过 `ws.estat_granger(result)` 或 `result.estat_granger()` 调用。**自由度与 Stata 精确相同**——60×15 夹具上为 `F(6, 59)`——而统计量是 `0.59` 对 Stata 的 `0.38`。残差来自 `_abs_hat_correct`，其定义在 `lmataado.mlib` 内。
+
+**签名**
+
+```python
+ws.estat_granger(result: 'Any') -> 'dict[str, float]'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+rows = []
+for unit in range(1, 41):
+    adopt = 4 if unit <= 10 else (7 if unit <= 20 else None)
+    for period in range(1, 11):
+        d = 1.0 if adopt is not None and period >= adopt else 0.0
+        x = rng.normal()
+        rows.append((unit, period, 1.0 + 0.5 * x + 0.6 * d + rng.normal(), d, x))
+frame = pd.DataFrame(rows, columns=['id', 't', 'y', 'd', 'x'])
+model = ws.DIDRegress.from_formula('y', 'd', frame, group='id', time='t', covariates=['x'])
+outcome = ws.estat_granger(model.fit())
+print(no_anticipation := round(outcome['statistic'], 4))
 ```
 
 **输出**
@@ -8990,6 +10047,34 @@ Standard errors in parentheses
 * p<0.05, ** p<0.01, *** p<0.001
 ```
 
+### `fisher`
+
+**Stata 指令:** `xtunitroot fisher`
+
+运行 Fisher 型面板单位根检验，它**合并各面板的 p 值**而非合并系数。`method` 选择面板内的检验：`"dfuller"`（默认，对应 Stata 的 `dfuller` 选项）或 `"pperron"`。由于不合并任何系数，各面板不必同质——这正是它相对于 `breitung` 与 `harris_tzavalis` 的要点。
+
+**签名**
+
+```python
+ws.fisher(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, noconstant: 'bool' = False, lags: 'int' = 1, method: 'str' = 'dfuller') -> 'FisherResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],
+                     columns=['id', 't', 'y'])
+print(round(float(ws.fisher(frame, 'y', 'id', 't').inverse_chi_squared), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `format_ereturn_list`
 
 **Stata 指令:** `ereturn list`
@@ -9047,6 +10132,62 @@ functions:
              e(sample)
 ```
 
+### `hadri`
+
+**Stata 指令:** `xtunitroot hadri`
+
+运行 Hadri 面板**平稳性**检验。**注意方向**：原假设是平稳，故**小** p 值意味着面板**有**单位根——与本族其他检验相反，那些的原假设是单位根。实测（StataNow 19.5，25 组，`T = 20`）：`r(z)` 为 `.1652457169`，本包逐位复现；`T = 40` 时两者均为 `1.4220735195`。Stata 的 `r(lm)` 是缺失值，故 `z` 是唯一可比的量。
+
+**签名**
+
+```python
+ws.hadri(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None, kernel: 'str | None' = None) -> 'HadriResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],
+                     columns=['id', 't', 'y'])
+print(round(float(ws.hadri(frame, 'y', 'id', 't').statistic), 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `harris_tzavalis`
+
+**Stata 指令:** `xtunitroot ht`
+
+运行 Harris-Tzavalis 面板单位根检验。它与 `breitung` 一样合并，但假定各面板**同质**，再对固定 T 引入的偏误做修正——该修正及其原假设矩对小 T 列表给出，这正是当 T 短到其他检验失去功效时本检验仍可用的原因。
+
+**签名**
+
+```python
+ws.harris_tzavalis(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, constant: 'bool' = True, altt: 'bool' = False) -> 'HarrisTzavalisResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4401)
+frame = pd.DataFrame([(u, t, rng.normal()) for u in range(1, 21) for t in range(1, 21)],
+                     columns=['id', 't', 'y'])
+print(round(float(ws.harris_tzavalis(frame, 'y', 'id', 't').statistic), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `irf_cgraph`
 
 **Stata 指令:** `irf cgraph`
@@ -9081,7 +10222,7 @@ Figure(1200x360)
 **签名**
 
 ```python
-ws.irf_graph(result: 'Any', *, statistic: 'str' = 'irf', impulse: 'str | int | Sequence[str | int] | None' = None, response: 'str | int | Sequence[str | int] | None' = None, periods: 'int' = 10, level: 'float' = 0.95, lstep: 'int | None' = None, ustep: 'int | None' = None, show_ci: 'bool' = True, individual: 'bool' = False, figsize: 'tuple[float, float] | None' = None, same_y: 'bool' = False, title: 'str | None' = None, ax: 'Any' = None, grid: 'bool' = True, save: 'str | None' = None, **plot_kwds: 'Any') -> 'Any'
+ws.irf_graph(result: 'Any', *, statistic: 'str' = 'irf', impulse: 'str | int | Sequence[str | int] | None' = None, response: 'str | int | Sequence[str | int] | None' = None, periods: 'int' = 10, level: 'float' = 0.95, lstep: 'int | None' = None, ustep: 'int | None' = None, irf: 'str | Sequence[str] | None' = None, show_ci: 'bool' = True, individual: 'bool' = False, figsize: 'tuple[float, float] | None' = None, same_y: 'bool' = True, title: 'str | None' = None, ax: 'Any' = None, grid: 'bool' = True, save: 'str | None' = None, **plot_kwds: 'Any') -> 'Any'
 ```
 
 **示例**
@@ -9106,7 +10247,7 @@ Figure(1200x720)
 **签名**
 
 ```python
-ws.irf_ograph(result: 'Any', *, ographs: 'Sequence[tuple[str | int, str | int, str]] | None' = None, statistic: 'str | Sequence[str]' = 'oirf', impulse: 'str | int' = 0, response: 'str | int' = 0, periods: 'int' = 10, level: 'float' = 0.95, show_ci: 'bool' = True, lstep: 'int | None' = None, ustep: 'int | None' = None, figsize: 'tuple[float, float] | None' = None, title: 'str | None' = None, ax: 'Any' = None, grid: 'bool' = True, **plot_kwds: 'Any') -> 'Any'
+ws.irf_ograph(result: 'Any', *, ographs: 'Sequence[tuple[Any, ...]] | None' = None, statistic: 'str | Sequence[str]' = 'oirf', impulse: 'str | int' = 1, response: 'str | int' = 1, periods: 'int' = 10, level: 'float' = 0.95, show_ci: 'bool' = True, lstep: 'int | None' = None, ustep: 'int | None' = None, figsize: 'tuple[float, float] | None' = None, title: 'str | None' = None, ax: 'Any' = None, grid: 'bool' = True, **plot_kwds: 'Any') -> 'Any'
 ```
 
 **示例**
@@ -9148,6 +10289,25 @@ print(s.values.shape)
 None
 ```
 
+### `irf_store`
+
+**Stata 指令:** `irf set / irf create / irf graph`
+
+把多个命名 IRF 结果集放在一个对象里——即 Stata 的 IRF 文件，由 `irf create` 构建。Stata 为每个 `irf create NAME` 累积一个结果集，直到文件被清空；绘图时遍历每个名字，除非用 `irf()` 收窄。这个类在内存中做同样的事，它存在的理由就是：`irf graph` 为每个 (irfname, impulse, response) 组合画一张子图再合并。
+
+**示例**
+
+```python
+import westata as ws
+print(type(ws.irf_store).__name__, hasattr(ws.irf_store, 'IrfStore'))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `irf_table`
 
 **Stata 指令:** `irf table irf`
@@ -9157,7 +10317,7 @@ None
 **签名**
 
 ```python
-ws.irf_table(fitted: 'IrfResults', *, impulse: 'str | None' = None, response: 'str | None' = None, steps: 'int' = 8, all: 'bool' = False) -> 'IrfTable'
+ws.irf_table(fitted: 'IrfResults', *, level: 'float | None' = None, show_ci: 'bool' = True, impulse: 'str | None' = None, response: 'str | None' = None, steps: 'int' = 8, all: 'bool' = False) -> 'IrfTable'
 ```
 
 **示例**
@@ -9213,7 +10373,7 @@ None
 **签名**
 
 ```python
-ws.lincom_as_stata(result: 'Any', expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False) -> 'Any'
+ws.lincom_as_stata(result: 'Any', expression: 'str', *, level: 'float' = 0.95, eform: 'bool' = False, ratio_label: 'str | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -9222,6 +10382,59 @@ ws.lincom_as_stata(result: 'Any', expression: 'str', *, level: 'float' = 0.95, e
 fit = ws.Regress.from_formula('y ~ x1 + x2', base).fit()
 r = ws.lincom_as_stata(fit, 'x1 + x2')
 print(round(r.to_dict()['estimate'], 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `lvr2_table`
+
+**Stata 指令:** `lvr2plot`
+
+`lvr2plot`：杠杆值对残差平方，**两者都除以各自的均值**。这个归一化正是让两条参考线落在 1 上的原因——杠杆轴的 `mean(h) = k/N`、残差轴的 `mean(e^2)`。
+
+**签名**
+
+```python
+ws.lvr2_table(result: 'Any') -> 'Lvr2Table'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(11)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})
+table = ws.lvr2_table(ws.Regress.from_formula('y ~ x', frame).fit())
+print(round(float(np.mean(table.leverage)), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `pac_table`
+
+**Stata 指令:** `pac`
+
+`pac`：带常数 `1/sqrt(n)` 置信带的偏自相关。`level` 为分数，与本包其他命令一致。
+
+**签名**
+
+```python
+ws.pac_table(data: 'Any', *, column: 'str | None' = None, lags: 'int | None' = None, level: 'float' = 0.95) -> 'PacTable'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+print(round(float(ws.pac_table(np.random.default_rng(4).normal(size=120), lags=3).values[0]), 4))
 ```
 
 **输出**
@@ -9448,6 +10661,25 @@ print(ws.panel_test0(f, entity=d['firm']))
 None
 ```
 
+### `plotting`
+
+**Stata 指令:** `(no Stata equivalent -- the figure-building layer)`
+
+为包内每个 `.plot()` 构建图形的唯一位置，使它们都能正确释放图形。它解决的**双图 bug**：在 Jupyter 单元中（包括使用同一 inline 后端的 VS Code）调用 `ws.ac_table(series).plot()` 会显示**两张**图，因为两个独立渲染器都会触发——matplotlib 自己的显示钩子与 inline 后端。从 `Gcf` 注销并重新挂上真实的 canvas 后只剩一张。
+
+**示例**
+
+```python
+import westata.plotting as p
+print(hasattr(p, 'make_figure'), hasattr(p, 'release'))
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `pperron`
 
 **Stata 指令:** `pperron y, trend`
@@ -9543,7 +10775,7 @@ None
 **签名**
 
 ```python
-ws.rcm(response: 'Any', predictors: 'Any', unit: 'Any', time: 'Any', *, treated_unit: 'Any', treatment_period: 'float', method: 'str' = 'forward', criterion: 'str' = 'aicc', selected: 'Sequence[Any] | None' = None, max_predictors: 'int | None' = None) -> 'RcmResults'
+ws.rcm(response: 'Any', predictors: 'Any', unit: 'Any', time: 'Any', *, treated_unit: 'Any', treatment_period: 'float', method: 'str' = 'forward', estimate: 'str' = 'ols', criterion: 'str' = 'aicc', selected: 'Sequence[Any] | None' = None, max_predictors: 'int | None' = None, counit: 'Sequence[Any] | None' = None, preperiod: 'Sequence[float] | None' = None, postperiod: 'Sequence[float] | None' = None) -> 'RcmResults'
 ```
 
 **示例**
@@ -9557,10 +10789,42 @@ round(r.att, 6)
 **输出**
 
 ```text
--0.596186
+-1.192987
 ```
 
 **注意:** 自动模型搜索**未**与 Stata 对齐。Stata 自身的选择在前期拟合上远差于穷举最优，因为它的回归设定与这里任何重建都不同；有一条测试显式断言这一不匹配，避免两条路径被误认为等价。
+
+### `rd_fuzzy`
+
+**Stata 指令:** `rdrobust ..., fuzzy()`
+
+模糊断点回归：在**单一**带宽下两次锐断点拟合的 Wald 比值。实测（StataNow 19.5，500 个观测，不完全依从，cutoff 0）：第一阶段在带宽 `.206` 下给 `.82621`，模糊估计量为 `.78915`，两者之比就是报告的 `tau`。
+
+**签名**
+
+```python
+ws.rd_fuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None) -> "'RdFuzzyResults'"
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(4401)
+n = 400
+running = rng.uniform(-1, 1, size=n)
+above = (running > 0).astype(float)
+compliance = 1 / (1 + np.exp(-(6.0 * above) + rng.normal(scale=0.5, size=n)))
+treatment = (rng.uniform(size=n) < compliance).astype(float)
+y = 0.8 * above + 0.4 * treatment + rng.normal(scale=0.2, size=n)
+print(round(float(ws.rd_fuzzy(y, running, treatment, cutoff=0.0, bandwidth=0.5).tau), 4))
+```
+
+**输出**
+
+```text
+None
+```
 
 ### `rd_robust`
 
@@ -9571,7 +10835,7 @@ round(r.att, 6)
 **签名**
 
 ```python
-ws.rd_robust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None) -> 'RdRobustResults'
+ws.rd_robust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None, scalepar: 'float' = 1.0) -> 'RdRobustResults'
 ```
 
 **示例**
@@ -9696,6 +10960,61 @@ R-sq                0.357           0.480
 --------------------------------------------
 Standard errors in parentheses
 * p<0.05, ** p<0.01, *** p<0.001
+```
+
+### `rvf_table`
+
+**Stata 指令:** `rvfplot`
+
+`rvfplot`：残差对拟合值。漏斗形表示异方差；弯曲表示均值函数设定有误。参考线位于 `reference`，默认为零。
+
+**签名**
+
+```python
+ws.rvf_table(result: 'Any') -> 'RvfTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(9)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})
+print(len(ws.rvf_table(ws.Regress.from_formula('y ~ x', frame).fit()).fitted))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rvp_table`
+
+**Stata 指令:** `rvpplot`
+
+`rvpplot predictor`：残差对该预测变量自身取值作图，显示线性项漏掉的形状，而不是整体拟合情况。
+
+**签名**
+
+```python
+ws.rvp_table(result: 'Any', predictor: 'str') -> 'RvpTable'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(10)
+frame = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})
+fitted = ws.Regress.from_formula('y ~ x', frame).fit()
+print(ws.rvp_table(fitted, 'x').predictor)
+```
+
+**输出**
+
+```text
+None
 ```
 
 ### `summarize`
@@ -9829,7 +11148,7 @@ ws.Synth2.from_variables(panel, unit='unit', time='year', depvar='y', predictors
 **签名**
 
 ```python
-ws.test_as_stata(result: 'Any', *specs: 'Any', coef: 'bool' = False) -> 'WaldTest | dict[str, Any]'
+ws.test_as_stata(result: 'Any', *specs: 'Any', coef: 'bool' = False, mtest: 'str | None' = None, df: 'int | None' = None) -> 'WaldTest | dict[str, Any]'
 ```
 
 **示例**
@@ -9900,7 +11219,7 @@ Control obs   =           72           51
 **签名**
 
 ```python
-ws.treatment_effects_nnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10) -> 'NnmatchResults'
+ws.treatment_effects_nnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, estimand: 'str' = 'ate') -> 'NnmatchResults'
 ```
 
 **示例**
@@ -9912,7 +11231,7 @@ ws.treatment_effects_nnmatch(base['ytreat'], base['treat'], base[['x1','x2','x3'
 **输出**
 
 ```text
-NnmatchResults(ate=1.4150728330730742, nobs=200, treated=128, controls=72, nneighbor=4, matches_min=4, matches_max=4, metric='mahalanobis', caliper=nan, se=nan, z=nan, pvalue=nan, ci_lower=nan, ci_upper=nan)
+NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneighbor=4, matches_min=4, matches_max=4, metric='mahalanobis', caliper=nan, atet=1.4150728330730742, estimand='ate', se=nan, z=nan, pvalue=nan, ci_lower=nan, ci_upper=nan)
 ```
 
 ### `treatment_effects_psmatch`
@@ -9924,7 +11243,7 @@ NnmatchResults(ate=1.4150728330730742, nobs=200, treated=128, controls=72, nneig
 **签名**
 
 ```python
-ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None) -> 'PsmatchResults'
+ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate') -> 'PsmatchResults'
 ```
 
 **示例**
@@ -9947,7 +11266,7 @@ Treatment model: logit                                        max =          1
 -------------+----------------------------------------------------------------
 ATET         |
        treat |
-   (1 vs 0)  |      1.852          .        .       .            .           .
+   (1 vs 0)  |      1.736     0.3014        .       .            .           .
 ------------------------------------------------------------------------------
 ```
 
@@ -9986,7 +11305,7 @@ None
 **签名**
 
 ```python
-ws.var_granger(fitted: 'Any') -> 'VarGrangerResults'
+ws.var_granger(fitted: 'Any', *, separator: 'int | None' = None) -> 'VarGrangerResults'
 ```
 
 **示例**
@@ -10139,6 +11458,33 @@ fit = ws.varbasic(frame, 'dlny', lags=1, time='t')
 None
 ```
 
+### `varstable_table`
+
+**Stata 指令:** `varstable`
+
+本包统一的 `XXX_table(result).plot()` 拼写下的特征值稳定性表。`ws.varstable(result)` 已返回同一对象；这个别名只为让所有绘图入口读起来一致——`rvf_table(res).plot()`、`varstable_table(res).plot()`。
+
+**签名**
+
+```python
+ws.varstable_table(result: 'Any') -> 'Any'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(12)
+frame = pd.DataFrame(rng.normal(size=(120, 2)), columns=['y1', 'y2'])
+print(type(ws.varstable_table(ws.VAR(frame, lags=1).fit())).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `vec_lmar`
 
 **Stata 指令:** `veclmar`
@@ -10172,7 +11518,7 @@ Johansen 协整秩检验，含 trace 与最大特征值两种形式及其 5% 临
 **签名**
 
 ```python
-ws.vec_rank(data: 'Any', *, lags: 'int' = 2, trend: 'str' = 'constant', show_max: 'bool' = False) -> 'VecRankResults'
+ws.vec_rank(data: 'Any', *, lags: 'int' = 2, trend: 'str' = 'constant', show_max: 'bool' = False, level99: 'bool' = False, notrace: 'bool' = False, ic: 'bool' = False) -> 'VecRankResults'
 ```
 
 **示例**

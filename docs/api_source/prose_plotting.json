@@ -1,0 +1,146 @@
+{
+  "AcTable": {
+    "stata": "ac (the returned table)",
+    "en": "The autocorrelation table behind Stata's `ac`, as an object you can plot or read. Holds the estimated autocorrelations at each lag together with the Bartlett confidence bands at `level`, which widen with the lag because they use the cumulative sum of squared autocorrelations rather than a constant `1/sqrt(n)`. That widening is the difference between this and `PacTable`.",
+    "zh": "Stata `ac` 背后的自相关表，可作为对象绘图或读取。它保存各阶的自相关估计以及 `level` 下的 Bartlett 置信带；带宽随阶数增大，因为它用的是自相关平方的累积和，而不是常数 `1/sqrt(n)`。这个逐渐变宽正是它与 `PacTable` 的区别。",
+    "example": "import numpy as np, westata as ws\nseries = np.sin(np.arange(200) / 5.0) + np.random.default_rng(1).normal(scale=0.3, size=200)\ntable = ws.ac_table(series, lags=5)\nprint(len(table.values), round(float(table.values[1]), 4))"
+  },
+  "ac_table": {
+    "stata": "ac",
+    "en": "`ac`: autocorrelations with Bartlett confidence bands. `level` is a FRACTION (0.95), per the package convention, where Stata spells it `level(95)`. The returned table is an `AcTable`, whose `.plot()` draws the correlogram.",
+    "zh": "`ac`：带 Bartlett 置信带的自相关。`level` 是**分数**（0.95），这是本包约定；Stata 写作 `level(95)`。返回 `AcTable`，其 `.plot()` 画出 correlogram。",
+    "example": "import numpy as np, westata as ws\nseries = np.random.default_rng(2).normal(size=150)\nprint(round(float(ws.ac_table(series, lags=4).values[0]), 4))"
+  },
+  "PacTable": {
+    "stata": "pac (the returned table)",
+    "en": "The partial-autocorrelation table behind Stata's `pac`. Unlike `AcTable` its bands use a CONSTANT `1/sqrt(n)`, because a partial autocorrelation at lag k is estimated conditionally and does not accumulate the way an ordinary one does.",
+    "zh": "Stata `pac` 背后的偏自相关表。与 `AcTable` 不同，它的置信带是**常数** `1/sqrt(n)`，因为第 k 阶偏自相关是条件估计的，不像普通自相关那样累积。",
+    "example": "import numpy as np, westata as ws\nseries = np.random.default_rng(3).normal(size=150)\ntable = ws.pac_table(series, lags=4)\nprint(len(table.values), round(float(table.values[0]), 4))"
+  },
+  "pac_table": {
+    "stata": "pac",
+    "en": "`pac`: partial autocorrelations with a constant `1/sqrt(n)` band. `level` is a fraction, as everywhere in this package.",
+    "zh": "`pac`：带常数 `1/sqrt(n)` 置信带的偏自相关。`level` 为分数，与本包其他命令一致。",
+    "example": "import numpy as np, westata as ws\nprint(round(float(ws.pac_table(np.random.default_rng(4).normal(size=120), lags=3).values[0]), 4))"
+  },
+  "cpr_table": {
+    "stata": "cprplot",
+    "en": "`cprplot predictor`: the component-plus-residual plot for one predictor. The ordinate is `b_j * x_j + residual` -- one predictor's fitted contribution plus the full model's residual -- so a bend in the scatter is a bend the linear term is missing.",
+    "zh": "`cprplot predictor`：某个预测变量的成分加残差图。纵坐标是 `b_j * x_j + residual`——该变量的拟合贡献加上整个模型的残差——故散点中的弯曲就是线性项漏掉的部分。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(5)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})\nfitted = ws.Regress.from_formula('y ~ x', frame).fit()\ntable = ws.cpr_table(fitted, 'x')\nprint(table.predictor, len(table.values))"
+  },
+  "CprTable": {
+    "stata": "cprplot (the returned table)",
+    "en": "Component-plus-residual for one predictor. `y = b_j * x_j + residual`: the fitted component of that predictor plus the full model's residual. `AcprTable` is the augmented version, which adds `b_j * (x_j - mean(x_j))`; on an OLS fit with an intercept the two differ by exactly that term.",
+    "zh": "单个预测变量的成分加残差。`y = b_j * x_j + residual`：该预测变量的拟合成分加上整个模型的残差。`AcprTable` 是增广版本，额外加上 `b_j * (x_j - mean(x_j))`；在有截距的 OLS 拟合下两者恰好相差这一项。",
+    "example": "from westata import CprTable\nimport numpy as np\ntable = CprTable('x', np.array([1.0, 2.0]), np.array([0.1, -0.1]), slope=0.5)\nprint(table.predictor, table.slope)"
+  },
+  "acpr_table": {
+    "stata": "acprplot",
+    "en": "`acprplot predictor`: the augmented component-plus-residual plot. After `regress price mpg weight` the augmentation adds `b_j * (x_j - mean(x_j))`, so the plotted ordinate is that plus the plain component-plus-residual -- Stata draws it this way to undo the shrinkage the plain version shows at the ends of the predictor's range.",
+    "zh": "`acprplot predictor`：增广成分加残差图。在 `regress price mpg weight` 之后，增广项加上 `b_j * (x_j - mean(x_j))`，故纵坐标是它加上普通成分加残差——Stata 这样画是为了抵消普通版本在预测变量取值两端出现的收缩。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(6)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})\nfitted = ws.Regress.from_formula('y ~ x', frame).fit()\nprint(ws.acpr_table(fitted, 'x').predictor)"
+  },
+  "AcprTable": {
+    "stata": "acprplot (the returned table)",
+    "en": "Augmented component-plus-residual for one predictor. Identical in shape to `CprTable` but with the `b_j * (x_j - mean(x_j))` correction added, which is what Stata's `acprplot` draws.",
+    "zh": "单个预测变量的增广成分加残差。形状与 `CprTable` 相同，但多加了 `b_j * (x_j - mean(x_j))` 修正，这正是 Stata `acprplot` 所画的。",
+    "example": "from westata import AcprTable\nimport numpy as np\nprint(AcprTable('x', np.array([1.0]), np.array([0.2]), slope=0.5).predictor)"
+  },
+  "av_table": {
+    "stata": "avplot",
+    "en": "`avplot predictor`: the added-variable plot for one predictor. Both axes are residuals -- the predictor regressed on the OTHER predictors and the response on that same set -- which is what makes it a partial-regression leverage plot rather than a scatter of the raw variables.",
+    "zh": "`avplot predictor`：某个预测变量的 added-variable 图。两个轴都是残差——预测变量对其余预测变量回归的残差，以及响应对同一组预测变量回归的残差——这才使它成为偏回归杠杆图，而不是原始变量的散点图。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(7)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80), 'z': rng.normal(size=80)})\nfitted = ws.Regress.from_formula('y ~ x + z', frame).fit()\nprint(ws.av_table(fitted, 'x').predictor)"
+  },
+  "AvPlotTable": {
+    "stata": "avplot (the returned table)",
+    "en": "One added-variable plot. Both axes are residuals: the predictor regressed on the other predictors and the response on that same set, which is what makes a partial-regression leverage plot.",
+    "zh": "单个 added-variable 图（Stata `avplot`）。两个轴都是残差：预测变量对其余预测变量回归的残差，以及响应对同一组回归的残差，这使它成为偏回归杠杆图，而不是原始变量的散点图。",
+    "example": "from westata import AvPlotTable\nimport numpy as np\nprint(AvPlotTable('x', np.array([0.1]), np.array([-0.2]), slope=0.3).predictor)"
+  },
+  "avplots_table": {
+    "stata": "avplots",
+    "en": "`avplots`: one added-variable panel per predictor, in a single image. `predictors=None` takes every predictor in the fitted design.",
+    "zh": "`avplots`：每个预测变量一个 added-variable 面板，合并为一张图。`predictors=None` 取拟合设计中的全部预测变量。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(8)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80), 'z': rng.normal(size=80)})\nfitted = ws.Regress.from_formula('y ~ x + z', frame).fit()\nprint(len(ws.avplots_table(fitted).panels))"
+  },
+  "AvPlotsTable": {
+    "stata": "avplots (the returned table)",
+    "en": "Every added-variable plot in one object. `panels` holds one `AvPlotTable` per predictor, in the order they were supplied.",
+    "zh": "把全部 added-variable 图放在一个对象里。`panels` 按给定顺序为每个预测变量保存一个 `AvPlotTable`。",
+    "example": "from westata import AvPlotTable, AvPlotsTable\nimport numpy as np\npanel = AvPlotTable('x', np.array([0.1]), np.array([0.2]), slope=0.3)\nprint(len(AvPlotsTable(panels=(panel,)).panels))"
+  },
+  "rvf_table": {
+    "stata": "rvfplot",
+    "en": "`rvfplot`: residuals against the fitted values. A funnel means heteroskedasticity; a curve means the mean function is misspecified. The reference line sits at `reference`, which defaults to zero.",
+    "zh": "`rvfplot`：残差对拟合值。漏斗形表示异方差；弯曲表示均值函数设定有误。参考线位于 `reference`，默认为零。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(9)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})\nprint(len(ws.rvf_table(ws.Regress.from_formula('y ~ x', frame).fit()).fitted))"
+  },
+  "RvfTable": {
+    "stata": "rvfplot (the returned table)",
+    "en": "Residuals against fitted values, with a horizontal reference line. Both arrays are kept so the figure can be redrawn without refitting.",
+    "zh": "残差对拟合值（Stata `rvfplot`），带一条水平参考线。两个数组 `fitted` 与 `residuals` 都被保留，以便不重新拟合即可重绘这张图。",
+    "example": "from westata import RvfTable\nimport numpy as np\nprint(len(RvfTable(np.array([1.0, 2.0]), np.array([0.1, -0.1])).fitted))"
+  },
+  "rvp_table": {
+    "stata": "rvpplot",
+    "en": "`rvpplot predictor`: residuals against that predictor's own values, which shows the shape the linear term is missing rather than the overall fit.",
+    "zh": "`rvpplot predictor`：残差对该预测变量自身取值作图，显示线性项漏掉的形状，而不是整体拟合情况。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(10)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})\nfitted = ws.Regress.from_formula('y ~ x', frame).fit()\nprint(ws.rvp_table(fitted, 'x').predictor)"
+  },
+  "RvpTable": {
+    "stata": "rvpplot (the returned table)",
+    "en": "Residuals against one predictor's values. `reference` is the horizontal line's position, normally zero.",
+    "zh": "残差对某个预测变量的取值（Stata `rvpplot`）。`reference` 是那条水平线的位置，通常为零。与 `rvf_table` 的区别在于横轴用的是该预测变量本身，而不是拟合值。",
+    "example": "from westata import RvpTable\nimport numpy as np\nprint(RvpTable('x', np.array([1.0, 2.0]), np.array([0.1, 0.2])).predictor)"
+  },
+  "lvr2_table": {
+    "stata": "lvr2plot",
+    "en": "`lvr2plot`: leverage against the squared residual, BOTH divided by their means. That normalisation is what puts the two reference lines at 1 -- `mean(h) = k/N` on the leverage axis and `mean(e^2)` on the residual axis.",
+    "zh": "`lvr2plot`：杠杆值对残差平方，**两者都除以各自的均值**。这个归一化正是让两条参考线落在 1 上的原因——杠杆轴的 `mean(h) = k/N`、残差轴的 `mean(e^2)`。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(11)\nframe = pd.DataFrame({'y': rng.normal(size=80), 'x': rng.normal(size=80)})\ntable = ws.lvr2_table(ws.Regress.from_formula('y ~ x', frame).fit())\nprint(round(float(np.mean(table.leverage)), 4))"
+  },
+  "Lvr2Table": {
+    "stata": "lvr2plot (the returned table)",
+    "en": "Leverage versus squared residual. Both axes are normalised by their means, which is what makes the two reference lines sit at 1.",
+    "zh": "杠杆值对残差平方（Stata `lvr2plot`）。两个轴都按各自的均值归一化——杠杆轴除以 `mean(h)`、残差轴除以 `mean(e^2)`——这使两条参考线正好落在 1 上。",
+    "example": "from westata import Lvr2Table\nimport numpy as np\nprint(len(Lvr2Table(np.array([0.1, 0.2]), np.array([0.3, 0.4])).leverage))"
+  },
+  "varstable_table": {
+    "stata": "varstable",
+    "en": "Eigenvalue stability table in the house `XXX_table(result).plot()` spelling. `ws.varstable(result)` already returns the same object; this alias exists so every plotting entry point reads the same way -- `rvf_table(res).plot()`, `varstable_table(res).plot()`.",
+    "zh": "本包统一的 `XXX_table(result).plot()` 拼写下的特征值稳定性表。`ws.varstable(result)` 已返回同一对象；这个别名只为让所有绘图入口读起来一致——`rvf_table(res).plot()`、`varstable_table(res).plot()`。",
+    "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(12)\nframe = pd.DataFrame(rng.normal(size=(120, 2)), columns=['y1', 'y2'])\nprint(type(ws.varstable_table(ws.VAR(frame, lags=1).fit())).__name__)"
+  },
+  "diagnostic_plots": {
+    "stata": "rvfplot / rvpplot / avplot / avplots / cprplot / acprplot / lvr2plot",
+    "en": "The seven diagnostic plots Stata ships for `regress` postestimation, in one module: `rvfplot`, `rvpplot`, `avplot`, `avplots`, `cprplot`, `acprplot` and `lvr2plot`. Each is reachable as a `*_table(result)` builder whose result has `.plot()`.",
+    "zh": "Stata 为 `regress` 后估计附带的七张诊断图，集中在一个模块里：`rvfplot`、`rvpplot`、`avplot`、`avplots`、`cprplot`、`acprplot` 与 `lvr2plot`。每一张都可通过 `*_table(result)` 构造，其结果带 `.plot()`。",
+    "example": "import westata as ws\nprint(hasattr(ws, 'rvf_table'), hasattr(ws, 'avplots_table'))"
+  },
+  "correlogram": {
+    "stata": "ac / pac",
+    "en": "Autocorrelation and partial-autocorrelation plots: Stata's `ac` and `pac`. Both DRAW a correlogram with a confidence band and neither returns data, so the numbers have to be recovered from the figure -- which is why this package exposes `ac_table`/`pac_table` returning the values instead.",
+    "zh": "自相关与偏自相关图：Stata 的 `ac` 与 `pac`。两者都**画图**并带置信带，都不返回数据，故数字只能从图上恢复——这正是本包改为提供返回数值的 `ac_table`/`pac_table` 的原因。",
+    "example": "import westata as ws\nprint(hasattr(ws, 'ac_table'), hasattr(ws, 'pac_table'))"
+  },
+  "irf_store": {
+    "stata": "irf set / irf create / irf graph",
+    "en": "Several named IRF result sets in one object -- Stata's IRF file, as `irf create` builds it. Stata accumulates one result set per `irf create NAME` until the file is cleared, and drawing then iterates over every name unless `irf()` narrows it. This class does the same in memory, which is why it exists: `irf graph` draws one subgraph per (irfname, impulse, response) and combines them.",
+    "zh": "把多个命名 IRF 结果集放在一个对象里——即 Stata 的 IRF 文件，由 `irf create` 构建。Stata 为每个 `irf create NAME` 累积一个结果集，直到文件被清空；绘图时遍历每个名字，除非用 `irf()` 收窄。这个类在内存中做同样的事，它存在的理由就是：`irf graph` 为每个 (irfname, impulse, response) 组合画一张子图再合并。",
+    "example": "import westata as ws\nprint(type(ws.irf_store).__name__, hasattr(ws.irf_store, 'IrfStore'))"
+  },
+  "IrfStore": {
+    "stata": "irf set (the IRF file object)",
+    "en": "Named IRF result sets, mirroring Stata's IRF file. Stata accumulates one result set per `irf create NAME` until the file is cleared; drawing then iterates over every name unless `irf()` narrows it. This class does the same in memory.",
+    "zh": "命名 IRF 结果集，对应 Stata 的 IRF 文件。Stata 为每个 `irf create NAME` 累积一个结果集直到文件清空；绘图时遍历每个名字，除非用 `irf()` 收窄。这个类在内存中做同样的事。",
+    "example": "from westata import IrfStore\nprint(len(IrfStore().entries))"
+  },
+  "plotting": {
+    "stata": "(no Stata equivalent -- the figure-building layer)",
+    "en": "A single place that builds figures for every `.plot()` in the package, so all of them release the figure correctly. THE DOUBLE-FIGURE BUG THIS SOLVES: in a Jupyter cell (including VS Code's, which uses the same inline backend) calling `ws.ac_table(series).plot()` showed TWO images, because two independent renderers fire -- matplotlib's own display hook and the inline backend's. Deregistering from `Gcf` and re-attaching a real canvas leaves exactly one.",
+    "zh": "为包内每个 `.plot()` 构建图形的唯一位置，使它们都能正确释放图形。它解决的**双图 bug**：在 Jupyter 单元中（包括使用同一 inline 后端的 VS Code）调用 `ws.ac_table(series).plot()` 会显示**两张**图，因为两个独立渲染器都会触发——matplotlib 自己的显示钩子与 inline 后端。从 `Gcf` 注销并重新挂上真实的 canvas 后只剩一张。",
+    "example": "import westata.plotting as p\nprint(hasattr(p, 'make_figure'), hasattr(p, 'release'))"
+  }
+}

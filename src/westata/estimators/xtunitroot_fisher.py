@@ -230,8 +230,8 @@ class Fisher:
             self.variable,
             self.entity,
             self.time,
-            trend=trend,
-            noconstant=noconstant,
-            lags=lags,
-            method=method,
+            trend=self.trend,
+            noconstant=self.noconstant,
+            lags=self.lags,
+            method=self.method,
         )

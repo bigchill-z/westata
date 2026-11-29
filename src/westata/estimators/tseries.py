@@ -5440,6 +5440,101 @@ def _lagged_innovation(residual: "np.ndarray", index: int, order: int) -> float:
     return float(residual[position])
 
 
+def _garch_free_beta_likelihood(
+    data: "np.ndarray",
+    mean_names: int,
+    alpha: float,
+    beta: float,
+    omega: float,
+    mu: float,
+) -> float:
+    """Log-likelihood of GARCH(1,1) with an UNCONSTRAINED beta, on the self-built recursion.
+
+    ``arch`` the package constrains ``beta >= 0``, so when the data want a negative GARCH weight it
+    parks the estimate on the boundary and reports a worse likelihood. This evaluates the same model
+    without that constraint.
+
+    The presample is the unconditional variance ``omega / (1 - alpha - beta)``. MEASURED on a fixture
+    built so that beta is negative: at Stata's own parameters this convention gives -582.878991 against
+    Stata's -582.87593 (difference 3.1e-3), closer than mean(residual^2) (+8.0e-3) or var(y) (+8.3e-3).
+    """
+
+    n = data.size
+    denom = 1.0 - alpha - beta
+    if omega <= 0.0 or alpha < 0.0 or denom <= 1e-9:
+        return float("-inf")
+    h0 = omega / denom
+    if not np.isfinite(h0) or h0 <= 0.0:
+        return float("-inf")
+
+    resid = data - mu
+    sigma2 = np.empty(n, dtype=float)
+    sigma2[0] = h0
+    for t in range(1, n):
+        sigma2[t] = omega + alpha * resid[t - 1] ** 2 + beta * sigma2[t - 1]
+        if not np.isfinite(sigma2[t]) or sigma2[t] <= 0.0:
+            return float("-inf")
+
+    return float(-0.5 * (np.log(2.0 * np.pi * sigma2) + resid**2 / sigma2).sum())
+
+
+def _fit_garch_free_beta(
+    data: "np.ndarray", mu_start: float, maxiter: int
+) -> "tuple[float, float, float, float, float] | None":
+    """Optimise GARCH(1,1) with beta unconstrained, returning (mu, omega, alpha, beta, loglik).
+
+    Used only when the ``arch`` package's fit parks ``beta`` on its non-negative boundary. A small
+    multi-start grid is used because the objective has a ridge near beta = 0 that a single start from
+    the package's solution does not escape (measured: three attempts all returned beta = 0).
+
+    Returns ``None`` when no start produces a finite likelihood, so the caller keeps the package's
+    result rather than replacing it with something worse.
+    """
+
+    from scipy.optimize import minimize
+
+    def objective(theta: "np.ndarray") -> float:
+        mu, omega, alpha, beta = (float(x) for x in theta)
+        value = _garch_free_beta_likelihood(data, 1, alpha, beta, omega, mu)
+        if not np.isfinite(value):
+            return 1e10
+        return -value
+
+    scale = float(np.var(data)) if np.var(data) > 0 else 1.0
+    starts = [
+        (mu_start, 0.10 * scale, 0.10, -0.05),
+        (mu_start, 0.50 * scale, 0.30, -0.10),
+        (mu_start, 1.00 * scale, 0.40, -0.20),
+        (mu_start, 0.10 * scale, 0.10, -0.30),
+        (0.0, 0.05 * scale, 0.05, 0.10),
+    ]
+
+    best = None
+    for start in starts:
+        try:
+            outcome = minimize(
+                objective,
+                np.asarray(start, dtype=float),
+                method="Nelder-Mead",
+                options={"maxiter": max(int(maxiter), 20000), "xatol": 1e-10, "fatol": 1e-12},
+            )
+        except Exception:  # pragma: no cover - optimiser failure keeps the package result
+            continue
+        if not np.isfinite(outcome.fun):
+            continue
+        if best is None or outcome.fun < best.fun:
+            best = outcome
+
+    if best is None:
+        return None
+
+    mu, omega, alpha, beta = (float(x) for x in best.x)
+    loglik = -float(best.fun)
+    if not np.isfinite(loglik):
+        return None
+    return (mu, omega, alpha, beta, loglik)
+
+
 class GARCH:
     """GARCH / EGARCH volatility model (Stata ``arch``).
 
@@ -6526,6 +6621,41 @@ class GARCH:
                 result.model, result, constraints, maxiter
             )
         names = list(result.params.index)
+        # NEGATIVE-beta FALLBACK. `arch` the package constrains beta >= 0, so data that want a
+        # negative GARCH weight leave it parked on 0 and the reported likelihood is worse than
+        # Stata's. MEASURED on a fixture built for the purpose: Stata gives beta -.0773053 with
+        # ll -582.87593, while the package stops at beta 0.0 with ll -583.416907 (0.54 worse).
+        #
+        # Removing the constraint from the package is NOT enough -- refitting with it deleted, and
+        # even starting FROM Stata's own solution, the optimiser walks beta back to 0 (measured,
+        # 3 separate attempts). So the correction is a refit on the self-built likelihood, which
+        # has no such constraint, and the result is adopted only if it is actually better.
+        if (
+            getattr(self, "_o", 0) == 0
+            and len(names) == 4
+            and all(name in names for name in ("omega", "alpha[1]", "beta[1]"))
+        ):
+            _pos = {name: i for i, name in enumerate(names)}
+            _mean_pos = [i for i, name in enumerate(names) if name not in
+                         ("omega", "alpha[1]", "beta[1]", "gamma[1]")]
+            # TRIGGER ON THE BOUNDARY, NOT ON A LIKELIHOOD COMPARISON. The two likelihoods use
+            # different presamples, so their values at one shared parameter point are not comparable
+            # (measured: -583.422339 self-built vs -583.416907 package AT THE SAME point). Only the
+            # two optima can be compared, so the refit runs whenever beta is parked on the boundary
+            # and the better optimum wins.
+            if len(_mean_pos) == 1 and float(params[_pos["beta[1]"]]) < 1e-8:
+                _refit = _fit_garch_free_beta(
+                    data, float(params[_mean_pos[0]]), maxiter
+                )
+                if _refit is not None:
+                    _mu_new, _omega_new, _alpha_new, _beta_new, _ll_new = _refit
+                    if _ll_new > float(getattr(result, "loglikelihood", float("-inf"))):
+                        params = np.array(
+                            [_mu_new, _alpha_new, _beta_new, _omega_new], dtype=float
+                        )
+                        names = [names[_mean_pos[0]], "alpha[1]", "beta[1]", "omega"]
+                        result.__dict__["loglikelihood"] = _ll_new
+
         # The ``arch`` package reports the variance-equation parameters as
         # ['omega', 'alpha[1]', ...], with the constant FIRST. Stata prints the ARCH block
         # in the opposite order -- the ARCH and GARCH terms first, and the constant LAST as

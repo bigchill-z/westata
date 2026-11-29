@@ -98,26 +98,27 @@
 | `estat gof` | ✅ 已实现（`poisson` 专属） | `result.estat_gof()`；公式抄自 `poisgof.ado`，含易漏的 `Σ lngamma(1+y)` 项；**`nbreg` 刻意拒绝**（Stata 无此命令） |
 | `estat ic` | ✅ 已实现 | `result.estat_ic()`；四准则公式抄自 `estimates.ado:985-1002`；`df` 默认 `rank(V)`。**注意 `e(aic)` 与 `estat ic` 的 AIC 本就不同**（差 `N(1+log2π)`），见 §8.20.12 |
 | `estat dwatson` | ✅ 已实现（线性模型） | `result.estat_dwatson()`；`d = Σ(e_t−e_{t−1})² / Σe_t²`，输出 `Durbin–Watson d-statistic(  df,     N) =  d`（49 字符）。**矩阵实现早已存在于 `postestimation/serial.py` 且逐值正确，但从未挂到结果对象上**——第 93 轮才发现 `result.estat_dwatson()` 抛 `AttributeError`；本次仅补接线。grilic 实测 `Durbin–Watson d-statistic(  4,   758) =  1.704354` 逐字节一致。**2026-11-12 补 `time=`**：`L.` 定义在时间轴上，缺口两侧不得相减；icecream 删 `time==5` 后 Stata 为 `.8930395`，按行序是 `1.0868969` |
-| `estat ptrends` | ✅ 已实现（`didregress`/`xtdidregress`） | `ws.estat_parallel_trends(fit)` / `result.estat_parallel_trends()`；Stata 打印 `F(1, n_groups-1)` 的**单个线性趋势交互**（`treated_indicator * period`），组与期效应被面板吸收。60 组 / 15 期 / 20 组受处理的种子面板上返回 `statistic`/`df_numerator`/`df_denominator`/`pvalue` 四项，自由度结构为 `(1, 59)`。**此前实现完整但从未导出**，0.3.13 补上导出与结果对象方法。`estat trendplots`/`granger`/`grangerplot`/`bdecomp` 仍未实现，由 `test_didregress_postestimation_gap.py` 的缺席守卫覆盖 |
-| `estat bootstrap` | ✅ 已实现（`bootstrap` 之后） | `result.estat_bootstrap_interval_table()` / `ws.estat_bootstrap_interval_table(model)`；四种区间：normal / percentile / basic / BCa。**实测**（50 次重抽样、seed 1）：`se .06314203`、normal `[.4271537, .6746659]`、BCa `[.4332325, .6533967]`。BCa 含偏差修正 `z0` 与加速常数 `a`（jackknife 三阶），区间顺序有单独测试防止上下界颠倒 |
-| `estat bdecomp` | ✅ 已实现（`didregress`/`xtdidregress`） | `ws.estat_treatment_effect_decomposition(...)`（R-N5 新名）/ `estat_bdecomp`（旧名别名）；**分量是 `areg` 系数**（`__did_bdecomp.ado:216-260` 三段回归），不是均值差；权重取自 `:279-378`，含易漏的 `(1−D̄_l)` 因子。**实测逐位精确**：`ATET .5623546`、`.58557932/.32558140`、`.59942832/.37209302`、`.46307896/.12956811`、`.51319031/.17275748` |
+| `estat ptrends` | ✅ 已实现（`didregress`/`xtdidregress`） | `ws.estat_ptrends(fit)` / `result.estat_ptrends()`；Stata 打印 `F(1, n_groups-1)` 的**单个线性趋势交互**（`treated_indicator * period`），组与期效应被面板吸收。60 组 / 15 期 / 20 组受处理的种子面板上返回 `statistic`/`df_numerator`/`df_denominator`/`pvalue` 四项，自由度结构为 `(1, 59)`。**此前实现完整但从未导出**，0.3.13 补上导出与结果对象方法。`estat trendplots`/`granger`/`grangerplot`/`bdecomp` 仍未实现，由 `test_didregress_postestimation_gap.py` 的缺席守卫覆盖 |
+| `estat bootstrap` | ✅ 已实现（`bootstrap` 之后） | `result.estat_bootstrap()` / `ws.estat_bootstrap(model)`；四种区间：normal / percentile / basic / BCa。**实测**（50 次重抽样、seed 1）：`se .06314203`、normal `[.4271537, .6746659]`、BCa `[.4332325, .6533967]`。BCa 含偏差修正 `z0` 与加速常数 `a`（jackknife 三阶），区间顺序有单独测试防止上下界颠倒 |
+| `estat bdecomp` | ✅ 已实现（`didregress`/`xtdidregress`） | `ws.estat_bdecomp(...)`（R-N5 新名）/ `estat_bdecomp`（旧名别名）；**分量是 `areg` 系数**（`__did_bdecomp.ado:216-260` 三段回归），不是均值差；权重取自 `:279-378`，含易漏的 `(1−D̄_l)` 因子。**实测逐位精确**：`ATET .5623546`、`.58557932/.32558140`、`.59942832/.37209302`、`.46307896/.12956811`、`.51319031/.17275748` |
+| `estat granger` | ✅ 已实现（`didregress`/`xtdidregress`） | `ws.estat_granger(fit)` / `result.estat_granger()` | 对照 `didregress, group() time()`：`F(6, 59)` 与 `p` 已测；实测（60 组×15 期、20 处理、`t=8` 起处理）Stata `F = 0.38`、`p = .8886`，本包 `F = 0.59`——**自由度精确、统计量差 `.21`**（`_abs_hat_correct` 在 `lmataado.mlib` 内，见 options.md `#508`）。 |
 | `estat bgodfrey` | ✅ 已实现（线性模型） | `result.estat_bgodfrey()` / `ws.estat_bgodfrey(fit, lags=, nomiss0=)`；公式抄自 `bgodfrey.ado:163-196` 的 `Calc`：辅助回归带原始回归元，`chi2 = e(N)*e(r2)`，滞后残差前 p 个缺失**默认补 0**、`nomiss0` 保持缺失。icecream 实测 `4.237/4.487/4.775/5.099`，`nomiss0` 为 `4.704/5.111/5.053/5.679`，逐值一致。**`time=` 复现 `tsset`**：删 `time==5` 后 Stata 为 `4.220/4.476/4.787/5.048`，按行序则是 `3.286/3.363/3.403/5.084`，并按 `bgodfrey.ado:44` 先打 `Number of gaps in sample = N`。稳健/聚类 VCE、跨单位面板（r(459)）、非 `regress` 拟合（r(321)）一律拒绝 |
-| `estat corrgram` / `corrgram` | ✅ 已实现（数值列 + 条形图） | `result.estat_correlogram()`；AC 为 `Σ(xm·L^k.xm)/Σxm²`（`ac.ado:133-136`），PAC 为残差对前 k 阶滞后**带常数项**回归的第 k 个系数（`pac.ado:128-156`，非 Yule-Walker），条形按 `corrgram.ado` 的 `MkString` 每单位 8 字符、截断取界。**默认阶数是 `max(1, min(int(n/2)-2, 40))`**（`corrgram.ado:18`），与回归的参数个数无关且有 40 上限；旧实现误用 `(n-k)//2`，只在 k=4 时巧合相等，n=758 时会报 377 而非 40。`time=` 支持缺口，缺口处滞后缺失、PAC 打 `.`，并按 `corrgram.ado:47-49` 打 `(note: time series has N gap(s))` |
+| `estat corrgram` / `corrgram` | ✅ 已实现（数值列 + 条形图） | `result.estat_corrgram()`；AC 为 `Σ(xm·L^k.xm)/Σxm²`（`ac.ado:133-136`），PAC 为残差对前 k 阶滞后**带常数项**回归的第 k 个系数（`pac.ado:128-156`，非 Yule-Walker），条形按 `corrgram.ado` 的 `MkString` 每单位 8 字符、截断取界。**默认阶数是 `max(1, min(int(n/2)-2, 40))`**（`corrgram.ado:18`），与回归的参数个数无关且有 40 上限；旧实现误用 `(n-k)//2`，只在 k=4 时巧合相等，n=758 时会报 377 而非 40。`time=` 支持缺口，缺口处滞后缺失、PAC 打 `.`，并按 `corrgram.ado:47-49` 打 `(note: time series has N gap(s))` |
 | `wntestq` | ✅ 已实现 | `result.wntestq()` / `ws.wntestq(...)`；`Q = n(n+2)Σρ̂²/(n-k)`，默认阶数同样取自 `ac.ado:71` 的 `max(1, min(int(n/2)-2, 40))`（旧实现的 `(n-k)//2` 已修正为 40 上限）。接受结果对象或裸数值序列。icecream 实测 `Q 26.1974 / chi2(13)`（默认）与 `Q 16.3718 / p .0895`（`lags(10)`） |
 | `estat vif` | ✅ 已实现（线性模型） | `result.estat_vif()`；公式抄自 `vif.ado`，支持 `uncentered`/`nosort`；无常数模型与非线性模型按 Stata 行为拒绝 |
-| `estat hettest` | ✅ 已实现（线性模型，已对 Stata 逐值验证） | `result.estat_heteroskedasticity_test()`；公式抄自 `hettest.ado`，支持 `normal`（默认）/`iid`/`fstat`。**无变量列表 = 拟合值**（`hettest.ado:110-115`），不是“全部回归元”——这曾是与 Stata 不一致的根因；`rhs=True` 才是全部 `e(b)` 回归元。`variables` 按**原始数据变量名**解析（`rep78` 是原始 1-5 列，df=1），否则按设计列名。估计权重被辅助回归复用（`fweight`/`iweight` 的 `e(N)=sum(w)`）。robust/cluster VCE、pweight 与 `noconstant` 按 Stata 行为拒绝。**`mtest()` 已实现**（bonferroni/holm/sidak/noadjust，含 Holm 单调下限），见 §8.20.29；单回归元时按 `hettest.ado:126-128` 静默丢弃。90 个用例对照 StataNow 19.5 实跑输出（`tests/conformance/stata_fixtures/hettest_auto.json`） |
-| `estat ovtest` | ✅ 已实现（线性模型） | `result.estat_omitted_variables_test()`；公式抄自 `ovtest.ado`，含决定性的 `[0,1]` 标准化步骤；支持 `rhs=True`。**`noconstant` 拟合按 Stata 拒绝**（`ovtest.ado:7` 的 `_isfit cons` → r(301)"not appropriate after regress, nocons"）；此前默认路径会对这种拟合返回 `F(3,195)=64.86, p=3.9e-29`，即对一个 Stata 根本不肯跑的检验给出五星级拒绝。累计 7 个测试模块、6 批 Stata 实跑对照 |
-| `estat firststage` | ✅ 已实现 | `result.estat_first_stage()`；列定义抄自 `ivregress_estat.ado`，含 Shea's partial R²（多内生变量时）。**`r(mineig)` 与 `r(mineigcv)` 已实现**（Cragg-Donald 最小特征值 + Stock-Yogo 三张表逐字抄录），见 §8.20.48 |
-| `estat overid` | ✅ 已实现 | `result.estat_overidentification()`；Sargan + Basmann（2SLS/LIML）、Hansen J（GMM）、**Wooldridge score（稳健/HAC）**；辅助回归须用**全部工具**（含外生）。LIML 在稳健/HAC 下按 Stata 拒绝，见 §8.20.14、§8.20.30、§8.20.46 |
+| `estat hettest` | ✅ 已实现（线性模型，已对 Stata 逐值验证） | `result.estat_hettest()`；公式抄自 `hettest.ado`，支持 `normal`（默认）/`iid`/`fstat`。**无变量列表 = 拟合值**（`hettest.ado:110-115`），不是“全部回归元”——这曾是与 Stata 不一致的根因；`rhs=True` 才是全部 `e(b)` 回归元。`variables` 按**原始数据变量名**解析（`rep78` 是原始 1-5 列，df=1），否则按设计列名。估计权重被辅助回归复用（`fweight`/`iweight` 的 `e(N)=sum(w)`）。robust/cluster VCE、pweight 与 `noconstant` 按 Stata 行为拒绝。**`mtest()` 已实现**（bonferroni/holm/sidak/noadjust，含 Holm 单调下限），见 §8.20.29；单回归元时按 `hettest.ado:126-128` 静默丢弃。90 个用例对照 StataNow 19.5 实跑输出（`tests/conformance/stata_fixtures/hettest_auto.json`） |
+| `estat ovtest` | ✅ 已实现（线性模型） | `result.estat_ovtest()`；公式抄自 `ovtest.ado`，含决定性的 `[0,1]` 标准化步骤；支持 `rhs=True`。**`noconstant` 拟合按 Stata 拒绝**（`ovtest.ado:7` 的 `_isfit cons` → r(301)"not appropriate after regress, nocons"）；此前默认路径会对这种拟合返回 `F(3,195)=64.86, p=3.9e-29`，即对一个 Stata 根本不肯跑的检验给出五星级拒绝。累计 7 个测试模块、6 批 Stata 实跑对照 |
+| `estat firststage` | ✅ 已实现 | `result.estat_firststage()`；列定义抄自 `ivregress_estat.ado`，含 Shea's partial R²（多内生变量时）。**`r(mineig)` 与 `r(mineigcv)` 已实现**（Cragg-Donald 最小特征值 + Stock-Yogo 三张表逐字抄录），见 §8.20.48 |
+| `estat overid` | ✅ 已实现 | `result.estat_overid()`；Sargan + Basmann（2SLS/LIML）、Hansen J（GMM）、**Wooldridge score（稳健/HAC）**；辅助回归须用**全部工具**（含外生）。LIML 在稳健/HAC 下按 Stata 拒绝，见 §8.20.14、§8.20.30、§8.20.46 |
 | `estat endogenous` | ✅ 已实现（全内生变量） | `result.estat_endogenous()`；Durbin + Wu-Hausman、**robwool/acwool（稳健/HAC）**、**regF（增广回归，解锁 cluster）**。LIML 拒绝、GMM 的 C 统计量未实现（有阻塞证据），见 §8.20.15、§8.20.35、§8.20.36、§8.20.47 |
 | `estat classification` | ✅ 已实现（logit/probit） | `result.estat_classification()`；2×2 表 + 9 个百分比，抄自 `lstat.ado`；支持 `cutoff()`，见 §8.20.18 |
-| `estat imtest` | ✅ 已实现（线性模型，已对 Stata 逐值验证） | `result.estat_information_matrix_test(white=...)`；Cameron-Trivedi 三项分解 + 可选 White 检验，抄自 `imtest.ado`。**自由度取自辅助回归的实际秩，而非列数**——指示变量的平方 `x²==x` 与自身完全共线，Stata 的 `_regress` 会丢弃它，`mpg~weight+foreign` 的 White 检验是 `df=4` 而不是按列数算出的 5（这是此前的缺陷：统计量对、df 与 p 值错）。Stata 默认用 **float** 精度（`imtest.ado:35`），本实现用 double，故与 `,double` 一致到 1e-12、与默认精度差约 1e-8（差异已记录在 fixture 中，不复刻 float32 累加）。20 个用例对照 StataNow 19.5 实跑输出（`tests/conformance/stata_fixtures/imtest_auto.json`），见 §8.20.19 |
+| `estat imtest` | ✅ 已实现（线性模型，已对 Stata 逐值验证） | `result.estat_imtest(white=...)`；Cameron-Trivedi 三项分解 + 可选 White 检验，抄自 `imtest.ado`。**自由度取自辅助回归的实际秩，而非列数**——指示变量的平方 `x²==x` 与自身完全共线，Stata 的 `_regress` 会丢弃它，`mpg~weight+foreign` 的 White 检验是 `df=4` 而不是按列数算出的 5（这是此前的缺陷：统计量对、df 与 p 值错）。Stata 默认用 **float** 精度（`imtest.ado:35`），本实现用 double，故与 `,double` 一致到 1e-12、与默认精度差约 1e-8（差异已记录在 fixture 中，不复刻 float32 累加）。20 个用例对照 StataNow 19.5 实跑输出（`tests/conformance/stata_fixtures/imtest_auto.json`），见 §8.20.19 |
 | `estat summarize` | ✅ 已实现 | `result.estat_summarize()`；列定义照 `estat_summ.ado`；`fweight` 改变 Obs 且 sd 等于展开数据。**aweight/pweight/iweight 归一化到 `sum(w)=N`（尺度不变），估计权重自动沿用**，见 §8.20.20、§8.20.34、§8.20.49 |
 | `estat auc` | ✅ 已实现（logit/probit） | `result.estat_auc()`；AUC = Mann-Whitney U/(n₁n₀)，与 `lroc.ado:47-49` 的梯形法等价；`r(N)` 已补，见 §8.20.74 |
-| `estat weakrobust` | ⚠️ 部分实现 | `result.estat_weak_instrument_robust()`；**Anderson-Rubin 已实现**（受限 F，闭式可验；其分布不依赖工具强度）。**CLR 刻意拒绝**（需模拟条件分布，Stata 为无源码内置）。过度识别模型默认拒绝（Stata 默认报 CLR），须显式 `ar=True`。`betanull()` 支持按名/按位置，见 §8.20.83 |
+| `estat weakrobust` | ⚠️ 部分实现 | `result.estat_weakrobust()`；**Anderson-Rubin 已实现**（受限 F，闭式可验；其分布不依赖工具强度）。**CLR 刻意拒绝**（需模拟条件分布，Stata 为无源码内置）。过度识别模型默认拒绝（Stata 默认报 CLR），须显式 `ar=True`。`betanull()` 支持按名/按位置，见 §8.20.83 |
 | `estat mundlak` | ✅ 已实现（xtreg） | `result.estat_mundlak(entity=..., time=...)`；把**组内均值**加入方程后联合检验（`xtreg_postestimation.sthlp:366-370`）。`xtreg_estat.ado:5` 的五个子命令至此齐备。**须显式传 `entity`/`time`**：结果对象保存的是编码后的组标签，不含列名，见 §8.20.84 |
 | `estat szroeter` | ✅ 已实现（线性模型） | `result.estat_szroeter()`；公式逐字抄自 `szroeter.ado:158-178`（`Q = n²/(2(n-1)) · (h-mh)²/vh`，用**秩**而非水平值，因备择假设是「方差随变量**单调**变化」）。支持 `rhs=True` 与 `mtest()` 四种调整（bonferroni/holm/sidak/noadjust）。加权、聚类、非 regress 一律拒绝（`szroeter.ado:13-22`） |
-| `estat esize` | ✅ 已实现（线性模型） | `result.estat_effect_size()`；`eta2 = R²`（默认）、`epsilon2`、`omega2`。**注意**：`esize.ado` 把算式交给编译内置，公式取自帮助文件所引文献（Kerlinger 1964；Grisson & Kim 2012），已注明来源；eta² 的置信区间用非中心 F（Smithson 2001）。epsilon 与 omega 互斥（`esize.ado:14`） |
+| `estat esize` | ✅ 已实现（线性模型） | `result.estat_esize()`；`eta2 = R²`（默认）、`epsilon2`、`omega2`。**注意**：`esize.ado` 把算式交给编译内置，公式取自帮助文件所引文献（Kerlinger 1964；Grisson & Kim 2012），已注明来源；eta² 的置信区间用非中心 F（Smithson 2001）。epsilon 与 omega 互斥（`esize.ado:14`） |
 | `estat moran` | ⚠️ 已实现（**与 Stata 可能数值不同**） | `result.estat_moran(errorlag=W)`；**本机无 Stata 依据**——`estat_moran.sthlp:56-59` 的 Methods and formulas 不在帮助文件内，且无 `estat_moran.ado`（编译内置）。实现的是**标准随机化 Moran 检验**（Moran 1950；Cliff & Ord 1981），p 值对「无空间相关」精确但可能与 Stata 不同。本包无 `spmatrix` 工具链，权重矩阵须由调用者传入 |
 | `suest` | ✅ 已实现（线性模型） | `result.suest(other1, other2, ...)`；把多个拟合堆叠为**一个参数向量 + 联合 sandwich 协方差**（`suest.sthlp:84-88`）。**关键在于交叉块非零**——两个模型用同一批观测时得分相关，块对角堆叠会错误地报零协方差；sandwich 用 `V = B(Σsᵢsᵢ')B` 按**观测逐行**配对才捕获到。前置条件按 `sthlp:99-102`：各模型须能 `predict, score`，线性模型中它等于残差（`regress_postestimation.sthlp:193`），故已为 `regress` 补上 `score` 类型。样本量必须一致，否则拒绝 |
 | `suest, vce(cluster)` | ✅ 已实现 | `result.suest(other, cluster=labels)`；`sthlp:108-109` 允许 `vce(cluster clustvar)`。meat 改为**按簇先聚合得分再取外积**（`Σ_c (Σ_{i∈c}sᵢ)(…)`），这正是捕捉簇内相关的关键。**边界验证**：每个观测自成一簇时结果与不聚类**完全一致**，证明这是真泛化而非另一套公式 |
@@ -1325,7 +1326,7 @@ Mean VIF = 各 VIF 的算术平均
 
 ### 8.20.9 第 6 轮：`estat hettest`（Breusch-Pagan / Cook-Weisberg）
 
-`result.estat_heteroskedasticity_test()` 提供 Stata 的 `estat hettest`。算法抄自
+`result.estat_hettest()` 提供 Stata 的 `estat hettest`。算法抄自
 `hettest.ado`（StataNow 19.5, v3.4.4）：
 
 ```
@@ -1372,7 +1373,7 @@ df = e(df_m)
 
 ### 8.20.10 第 7 轮：`estat ovtest`（Ramsey RESET 设定检验）
 
-`result.estat_omitted_variables_test()` 提供 Stata 的 `estat ovtest`。算法抄自
+`result.estat_ovtest()` 提供 Stata 的 `estat ovtest`。算法抄自
 `ovtest.ado`（StataNow 19.5, v2.7.0）的默认 `freset` 路径：
 
 ```
@@ -1539,7 +1540,7 @@ CAIC = -2·ll + df·(log(N)+1)
 
 ### 8.20.13 第 10 轮：`estat firststage`（IV 第一阶段诊断）
 
-`result.estat_first_stage()` 提供 Stata 的 `estat firststage`。列定义抄自
+`result.estat_firststage()` 提供 Stata 的 `estat firststage`。列定义抄自
 `ivregress_estat.ado` 的 `FirstStage` 程序：
 
 | 列 | 定义 |
@@ -1593,7 +1594,7 @@ F=0.45；强工具场景得 partial R²=0.90、F=4445。方向正确。
 
 ### 8.20.14 第 11 轮：`estat overid`（过度识别检验）
 
-`result.estat_overidentification()` 提供 Stata 的 `estat overid`。公式抄自
+`result.estat_overid()` 提供 Stata 的 `estat overid`。公式抄自
 `ivregress_estat.ado` 的 `OverID2sls`：
 
 ```
@@ -1623,7 +1624,7 @@ GMM     → Hansen's J（即 e(J)，estimator 已存）
 #### GMM 报的是 Hansen J，不是 Sargan
 
 Sargan 假设同方差，J 不假设。`ivregress_estat.ado:428-436` 对 GMM 报
-`e(J)`。所以 `estat_overidentification` 在 GMM 结果上返回 `test="Hansen J"` 且
+`e(J)`。所以 `estat_overid` 在 GMM 结果上返回 `test="Hansen J"` 且
 `basmann=None`——**用 Sargan 冒充 J 会是错误的**。
 
 #### 已验证
@@ -1837,7 +1838,7 @@ stdr     = rmse · √(1−h)          ← fpredict.ado:62 "Std. err. of the res
 
 ### 8.20.19 第 16 轮：`estat imtest`（Cameron & Trivedi IM 检验）
 
-`result.estat_information_matrix_test()` 提供 Stata 的 `estat imtest`。实现抄自
+`result.estat_imtest()` 提供 Stata 的 `estat imtest`。实现抄自
 `imtest.ado`（StataNow 19.5, v2.1.5）：
 
 ```
@@ -1870,7 +1871,7 @@ total  = chi2_h + chi2_s + chi2_k
 
 #### 第 202 轮修复：自由度必须取实际秩，不是列数
 
-用户报告 `estat_information_matrix_test(white=True)` 与 `estat imtest, white` 不一致。实测后
+用户报告 `estat_imtest(white=True)` 与 `estat imtest, white` 不一致。实测后
 统计量本身已经对到 1e-8（那 1e-8 是 Stata 默认 float 精度造成的，见下），
 **真正的错误在自由度**：
 
@@ -2545,7 +2546,7 @@ A/B 对比时看到"两法一致"，差点得出"零填充无害"的结论。
 #### 问题三：HAC 路径根本不可达
 
 `SUPPORTED_COV_TYPES = ("nonrobust", "HC0", "HC1", "HC2", "HC3", "cluster")` ——
-**没有 HAC**。所以 `estat_overidentification` 永远收不到 HAC 结果，prewhitening 分支
+**没有 HAC**。所以 `estat_overid` 永远收不到 HAC 结果，prewhitening 分支
 无法通过公开 API 触达。
 
 处理方式：保留该分支（它是 ado 规范的一部分），在函数层验证其算术，
@@ -2652,7 +2653,7 @@ prewhitening 不可达状态**仍然成立**。
 
 #### 端到端可达性验证
 
-`estat_overidentification` 现在真的走 prewhitening 分支了：
+`estat_overid` 现在真的走 prewhitening 分支了：
 
 | `lags` | score |
 |---|---|
@@ -3939,8 +3940,8 @@ generator = Mt19937_64(DEFAULT_SEED if seed is None else seed)
 
 | 方法 | 问题 | 证据 |
 |---|---|---|
-| `estat_heteroskedasticity_test` | logit/poisson 上**返回数值** | `hettest.ado:108` 用 `e(rss)/e(N)`，`:155` 用 `e(mss)/2`，非线性模型**两者都没有** |
-| `estat_omitted_variables_test` | 同上 | 回归残差对拟合值幂次，是比较平方和的 **Regress 设定检验** |
+| `estat_hettest` | logit/poisson 上**返回数值** | `hettest.ado:108` 用 `e(rss)/e(N)`，`:155` 用 `e(mss)/2`，非线性模型**两者都没有** |
+| `estat_ovtest` | 同上 | 回归残差对拟合值幂次，是比较平方和的 **Regress 设定检验** |
 
 **最危险的地方：错误数值与正确数值几乎相同。**
 
@@ -3951,7 +3952,7 @@ generator = Mt19937_64(DEFAULT_SEED if seed is None else seed)
 
 两个都「量级正常、无报错」，只有对照才能发现。
 
-同时 `estat_heteroskedasticity_test` 在 `nbreg` 上抛 **`IndexError`**（未捕获异常），
+同时 `estat_hettest` 在 `nbreg` 上抛 **`IndexError`**（未捕获异常），
 已一并变成 `ValueError`。
 
 修正方式：显式要求 `e(rss)` 与 `e(mss)` 存在，否则按估计器名拒绝并说明原因。
@@ -4193,7 +4194,7 @@ est local estat_cmd ""        // reset to empty
 第 83 轮发现同一个估计器上**两种错误方向同时存在**：
 
 - `estat_summarize` **本来可以支持却拒绝**（缺口）
-- `estat_heteroskedasticity_test`/`ovtest` **本不该支持却返回数值**（过度放行）
+- `estat_hettest`/`ovtest` **本不该支持却返回数值**（过度放行）
 
 原因：我的实现用**单一启发式依据**（「有 `rss`/`mss` 就放行」）判断，
 而面板模型恰好两者都有 → 前者被误拒、后者被误放。
@@ -4215,8 +4216,8 @@ if strpos(`"`allowed_butsum'"',`"`subcmd'"') == 0 {
 | 项 | 修复前 | 修复后 |
 |---|---|---|
 | `estat_summarize` | 拒绝（「未保留数据」）| ✅ 可用 |
-| `estat_heteroskedasticity_test` | 返回数值 | ❌ 拒绝 |
-| `estat_omitted_variables_test` | 返回数值 | ❌ 拒绝 |
+| `estat_hettest` | 返回数值 | ❌ 拒绝 |
+| `estat_ovtest` | 返回数值 | ❌ 拒绝 |
 
 修法：面板 `fit` 保留 `model_data` 与 `depvar`（使 summarize 可用），
 同时在 `hettest`/`ovtest` 中按 `model_name` 显式拒绝。
@@ -6076,7 +6077,7 @@ CLR 需要模拟分布，且 Stata 实现是**无 `ado/base` 源码的编译内�
 
 ```python
 # AR 在点估计处取极小值 → 统计量恰为 0
-statistic = estat_weak_instrument_robust(betanull={"e": estimated}).f_statistic
+statistic = estat_weakrobust(betanull={"e": estimated}).f_statistic
 assert statistic == pytest.approx(0.0, abs=1e-8)
 ```
 

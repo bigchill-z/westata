@@ -7955,4 +7955,27 @@ r(498)
 **用 `lags(1/2)` 重测得到**：**种子 `(t=117, t=116)` → 与 Stata 的 `dynamic(118)` **差 `5.651e-16`**。**
 
 **本轮实现**：**新增 `_seed_history_from()`（从指定行回取 lags 期作种子）与 `start_row` 参数；**`dynamic=` 的**负值**表示进入样本（`-k` = 从样本末尾往前 k 期开始），正值为样本外。** **实测**：**`fcast("d_", step=3, dynamic=-3)` 与 Stata `dynamic(118)` **差 `4.3e-13`**；**默认路径不变（`True`）；`dynamic=0` 等于默认（`True`）；`start_row=117` 与 `dynamic=-3` 等价（`True`）。**
-**新增测试 5 项**（**`dynamic` 生效、改变答案、`dynamic=0` 等于默认、`start_row` 等价、SVAR 拒绝**），**`test_fcast_var.py` 共 16 项、三个 fcast 测试文件共 **35 项全通过**；检查器 0 待修。** **本轮源码改动**：**`var_fcast.py`（+`_seed_history_from`、+`start_row`、修正 `dynamic` 解析顺序）。** | 
+**新增测试 5 项**（**`dynamic` 生效、改变答案、`dynamic=0` 等于默认、`start_row` 等价、SVAR 拒绝**），**`test_fcast_var.py` 共 16 项、三个 fcast 测试文件共 **35 项全通过**；检查器 0 待修。** **本轮源码改动**：**`var_fcast.py`（+`_seed_history_from`、+`start_row`、修正 `dynamic` 解析顺序）。** |
+| #557 **`ivsvar` 估计器已实现，`fcast` 在其后精确到 `6.1e-16`——目标最后一项补齐** | 目标 `fcast` | **已完成** | 续 #556 | **权威依据（本轮从 ado 取得）**：
+**① `_ivsvar_gmm.ado:79` `qui var varlist, lags(...)`**——**`ivsvar` 内部先拟合一个**完整 VAR****；**`:92` `matrix S = e(Sigma)`、`:94` `matrix b_var = e(b)`** 直接取该 VAR 的 `Sigma` 与系数；**`:319` `ereturn post b V Cc`** 只 post 结构参数。**故 `fcast` 所需的一切都在那次 `var` 拟合里。**
+**② GMM 矩条件（`:199`）**：**`((y_i − fitted_i) × (instrument − z_fitted) − b_i) = 0`**——**恰识别下的解就是样本矩本身：`b_i = mean(resid_i × instrument_residual)`**（**协方差，即 proxy SVAR 的「代理」**）。**
+
+**实现（`src/westata/estimators/ivsvar.py`，约 470 行）**：
+| 组成 | 内容 |
+|---|---|
+| **`IVSVAR`** | **类形式，`from_variables(...).fit()`** |
+| **`ivsvar(...)`** | **函数形式，薄包装 `from_variables`** |
+| **`IvSvarResults`** | **持有真实 `VARResults`，`params`/`sigma_u`/`stata_cov_params`/`endog` 全部转发** |
+
+**实测验证**：
+| 项 | 结果 |
+|---|---|
+| **`sigma_u` vs Stata `e(Sigma)`** | **逐位相同**（`.34427928`/`.44075686`/`.2283607`）|
+| **Stata 自己的 ivsvar vs var 预测** | **`+0.00e+00`**（六个数全同）|
+| **本包 ivsvar `fcast` vs Stata ivsvar `fcast`** | **最差 `6.11e-16`** |
+
+**其中「Stata ivsvar 与 var 预测逐位相同」是本轮最重要的测量**：**它证明 `ivsvar` 的 `fcast` 就是**简化式预测**，**结构约束只改变冲击的解释、不改变条件均值**——**故实现只需保留内部 `VARResults`，无需重建预测逻辑。**
+
+**明确不做并记录理由**：**`mdist` 估计器（多目标冲击，需 A/B 约束矩阵）抛 `UnsupportedError`；**多目标冲击抛 `UnsupportedError`；**结构冲击标准误为 `None`**——**Stata 从编译的 `gmm` 机制导出，**本包宁可不报也不编造一个数字，`summary()` 里明写这一点。**
+
+**检查器**：**`check_naming.py` 0 findings；`check_api_conventions.py` **41 findings，41 allowed，0 to fix****（**其中 `ivsvar` 一项登记为例外：类名 `IVSVAR` 沿用本包 `VAR`/`VECM`/`IV2SLS` 的全大写风格，**而检查器的候选集只试 `Ivsvar` 式拼写——类确实存在，是检查器找不到**）。** **测试**：**`test_ivsvar.py` 13 项；四个新测试文件共 **48 项全通过**。** **本轮源码改动**：**新增 `estimators/ivsvar.py`、`tests/test_ivsvar.py`，修改两个 `__init__.py` 与 `scripts/check_api_conventions.py`。** | 

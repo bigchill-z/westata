@@ -109,6 +109,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     # ------------------------------------------------------------------ #
     # R2.7: renamed e-class functions still have no class form, as before the rename.
     ("R2.7", "df_gls"): "renamed e-class function; class form unchanged by the migration",
+        # `IVSVAR` is ALL-CAPS because this package already spells the whole family that way
+        # (`VAR`, `VECM`, `IV2SLS`, `IVGMM`); the candidate list above only tries
+        # `Ivsvar`-style capitalisation, so the class exists but is not found.
+        ("R2.7", "ivsvar"): "class form is IVSVAR, matching VAR/VECM/IV2SLS capitalisation",
     ("R2.7", "newey_west"): "renamed e-class function; class form unchanged by the migration",
     ("R2.7", "panel_describe"): "renamed e-class function; class form unchanged by the migration",
     ("R2.7", "panel_serial"): "renamed e-class function; class form unchanged by the migration",

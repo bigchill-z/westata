@@ -103,6 +103,7 @@ from westata.estimators.panel import (
 from westata.estimators.tobit import Tobit
 from westata.estimators.synth import Synth, SynthResults, synth
 from westata.estimators.synth2 import Synth2, Synth2Results, synth2
+from westata.estimators.ivsvar import IVSVAR, IvSvarResults, ivsvar
 from westata.estimators.tseries import (
     ARIMA,
     GARCH,
@@ -243,4 +244,7 @@ __all__ = [
     "GARCH",
     "UnitRootResults",
     "unitroot",
+    "IVSVAR",
+    "IvSvarResults",
+    "ivsvar",
 ]

@@ -166,6 +166,7 @@ from westata.diagnostic_plots import (
     rvf_table,
     rvp_table,
 )
+from westata.estimators.ivsvar import IVSVAR, IvSvarResults, ivsvar
 from westata.postestimation import (
     BgTestResults,
     Correlogram,
@@ -607,6 +608,9 @@ __all__ = [
     "FcastResult",
     "fcast_compute",
     "fcast_graph",
+    "IVSVAR",
+    "IvSvarResults",
+    "ivsvar",
 ]
 
 # Result types returned by the commands above (R5.2): a caller can receive one of

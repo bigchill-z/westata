@@ -444,9 +444,17 @@ def _rcm_impl(
             "materially different estimate (MEASURED att .58500067 against the forward search's .24171544 on a "
             "10x20 panel), so it is refused rather than answered with the forward-search result."
         )
-    x = np.asarray(predictors, dtype=float)
-    if x.ndim == 1:
-        x = x.reshape(-1, 1)
+    # `predictors` IS A PLACEHOLDER (see the note below) -- it is accepted for API compatibility and
+    # does not enter the estimate, so None is a meaningful value ("no covariates"). Without this
+    # branch, np.asarray(None) is 0-d and the length check below raised IndexError on .shape[0].
+    if predictors is None:
+        x = np.empty((np.asarray(response).size, 0), dtype=float)
+    else:
+        x = np.asarray(predictors, dtype=float)
+        if x.ndim == 1:
+            x = x.reshape(-1, 1)
+        if x.ndim == 0:
+            x = x.reshape(-1, 1)
     units = np.asarray(unit)
     periods = np.asarray(time, dtype=float).reshape(-1)
     if not (y.size == units.size == periods.size == x.shape[0]):

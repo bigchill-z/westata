@@ -35,10 +35,12 @@ import westata as ws
 #: absence guard used to cover it.
 POSTESTIMATION_ESTAT = (
     "estat_trendplots",
-    "estat_granger",
+    # "estat_granger" MOVED OUT OF THIS GUARD: implemented in tseries-round 10 as
+    # `estat_granger` (F(6,59) with the ado's design); tests/test_estat_granger.py holds it to
+    # Stata's numbers.
     "estat_grangerplot",
     # "estat_bdecomp" MOVED OUT OF THIS GUARD: it landed as
-    # `estat_treatment_effect_decomposition` (the R-N5 rename), and
+    # `estat_bdecomp` (the R-N5 rename), and
     # `tests/test_did_bdecomp.py` now holds it to Stata's cells instead.
 )
 
@@ -71,7 +73,7 @@ def test_estat_ptrends_returns_the_linear_trend_test() -> None:
     frame = pd.DataFrame(rows, columns=["unit", "period", "d", "y"])
 
     fit = ws.DIDRegress.from_formula("y", "d", frame, group="unit", time="period").fit()
-    reported = ws.estat_parallel_trends(fit)
+    reported = ws.estat_ptrends(fit)
 
     assert reported["df_numerator"] == 1.0, "the test is ONE linear-trend interaction"
     assert reported["df_denominator"] == 59.0, "Stata uses n_groups - 1"

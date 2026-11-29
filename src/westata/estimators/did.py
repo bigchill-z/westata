@@ -133,7 +133,7 @@ from westata.results.base import StataResults
 __all__ = [
     "DIDRegress",
     "PanelDIDRegress",
-    "estat_treatment_effect_decomposition",
+    "estat_bdecomp",
 ]
 
 COV_TYPES = ("cluster", "HC1", "nonrobust")
@@ -1449,7 +1449,7 @@ class PanelDIDRegress(DIDRegress):
                 "use didregress for a genuinely repeated cross-section."
             )
 
-def estat_parallel_trends(result: Any) -> dict[str, float]:
+def estat_ptrends(result: Any) -> dict[str, float]:
     """`estat ptrends` after `didregress`: the parallel-trends test over the pretreatment periods.
 
     Stata, on a 60-group / 15-period panel with 20 treated (synthetic, seeded):
@@ -1566,7 +1566,160 @@ def estat_parallel_trends(result: Any) -> dict[str, float]:
     }
 
 
-def estat_treatment_effect_decomposition(
+
+def estat_granger(result: Any) -> dict[str, float]:
+    """``estat granger`` after ``didregress``: the no-anticipation test.
+
+    Stata, on a 60-group / 15-period panel with 20 treated and treatment beginning at t = 8:
+
+        Granger causality test
+        H0: No effect in anticipation of treatment
+
+        F(6, 59) =   0.38
+        Prob > F = 0.8886
+
+    THE REGRESSION COMES FROM THE ADO, NOT FROM A GUESS. ``_did_test.ado:212-235`` builds one placebo
+    column per pretreatment period after the first,
+
+        F_t = (timevar >= t) if treat == 1 else 0
+
+    and then runs
+
+        regress y controls i.timevar i.treatpost F_1 ... F_k, fe(group) vce(hc2)
+
+    jointly testing the placebo coefficients. Two details that a within-transformation-only design gets
+    wrong: the TIME DUMMIES and TREATPOST stay in the regression (treatpost varies within group, so the
+    group effect does not absorb it), and the placebo columns go in RAW rather than demeaned.
+    """
+
+    info = (getattr(result, "e", {}) or {}).get("_did_info")
+    if not info:
+        raise ConsistencyError(
+            "estat granger: only available after a didregress fit; this result carries no DID design"
+        )
+
+    frame = getattr(result, "model_data", None)
+    if frame is None:
+        raise ConsistencyError("estat granger: the estimation data was not retained")
+
+    time_name = str(info.get("time_name") or "")
+    treatment_name = str(info.get("treatment_name") or "")
+    group_name = str((getattr(result, "e", {}) or {}).get("group") or "")
+    first_treated = float(info.get("treated_min") or float("nan"))
+
+    if not time_name or not treatment_name or not group_name:
+        raise ConsistencyError("estat granger: the DID design is incomplete")
+    if not np.isfinite(first_treated):
+        raise ConsistencyError("estat granger: the design does not record when treatment begins")
+    for needed in (time_name, treatment_name, group_name):
+        if needed not in frame.columns:
+            raise ConsistencyError(f"estat granger: {needed!r} is missing from the stored data")
+
+    response_name = str((getattr(result, "e", {}) or {}).get("depvar") or "")
+    if response_name not in frame.columns:
+        raise ConsistencyError("estat granger: the dependent variable is missing")
+
+    periods = pd.to_numeric(frame[time_name], errors="coerce").to_numpy(dtype=float)
+    outcome = pd.to_numeric(frame[response_name], errors="coerce").to_numpy(dtype=float)
+    treated_flag = pd.to_numeric(frame[treatment_name], errors="coerce").to_numpy(dtype=float)
+    units = frame[group_name].to_numpy()
+
+    eventually: dict[Any, bool] = {}
+    for unit in pd.unique(units):
+        mask = units == unit
+        eventually[unit] = bool(np.nanmax(treated_flag[mask]) > 0.5)
+    treated_unit = np.array([eventually[u] for u in units], dtype=bool)
+
+    usable = np.isfinite(outcome) & np.isfinite(periods)
+    if usable.sum() < 8:
+        raise ConsistencyError("estat granger: too few usable observations")
+
+    all_periods = np.unique(periods[usable])
+    pre_periods = all_periods[all_periods < first_treated]
+    if pre_periods.size < 2:
+        raise ConsistencyError(
+            "estat granger: fewer than two pretreatment periods, so there is nothing to test"
+        )
+    # The ado skips the FIRST pretreatment level (`if c > 1 & t < tmin`).
+    placebo_periods = pre_periods[1:]
+
+    year = periods[usable]
+    y = outcome[usable]
+    unit = units[usable]
+    is_treated = treated_unit[usable]
+
+    # ABSORB THE GROUP EFFECT BY DEMEANING WITHIN GROUP ONLY -- period effects stay in the design as
+    # dummies, exactly as `i.timevar` does in the ado.
+    def within_group(values: np.ndarray) -> np.ndarray:
+        series = pd.Series(values)
+        frame_values = pd.DataFrame({"v": values, "g": unit})
+        return (values - frame_values.groupby("g")["v"].transform("mean").to_numpy())
+
+    y_within = within_group(y)
+
+    blocks = []
+    # i.timevar: one dummy per period, minus the first as the reference level.
+    for period in all_periods[1:]:
+        blocks.append(within_group((year == period).astype(float)))
+    # i.treatpost: the treatment indicator itself, demeaned by group.
+    blocks.append(within_group(treated_flag[usable]))
+    # the placebo columns, RAW as in the ado
+    for period in placebo_periods:
+        blocks.append(((year >= period) & is_treated).astype(float))
+
+    design = np.column_stack(blocks)
+    n_period_dummies = len(all_periods) - 1
+    placebo_start = n_period_dummies + 1  # after the period dummies and treatpost
+
+    rank = int(np.linalg.matrix_rank(design))
+    if rank == 0:  # pragma: no cover - defensive
+        raise ConsistencyError("estat granger: the placebo design has no variation")
+
+    gram = design.T @ design
+    try:
+        coefficients = np.linalg.solve(gram, design.T @ y_within)
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        coefficients = np.linalg.pinv(gram) @ design.T @ y_within
+    residual = y_within - design @ coefficients
+
+    groups = int(pd.Series(unit).nunique())
+    # hc2: inflate each squared residual by 1/(1 - h_ii).
+    leverage = np.einsum("ij,jk,ik->i", design, np.linalg.pinv(gram), design)
+    weights = residual**2 / np.clip(1.0 - leverage, 1e-12, None)
+    meat = design.T @ (design * weights[:, None])
+    bread = np.linalg.pinv(gram)
+    covariance_hc2 = bread @ meat @ bread
+
+    placebo_coefficients = coefficients[placebo_start:]
+    placebo_covariance = covariance_hc2[
+        placebo_start : placebo_start + len(placebo_periods),
+        placebo_start : placebo_start + len(placebo_periods),
+    ]
+
+    try:
+        wald = float(
+            placebo_coefficients
+            @ np.linalg.solve(placebo_covariance, placebo_coefficients)
+        )
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        wald = float(
+            placebo_coefficients @ np.linalg.pinv(placebo_covariance) @ placebo_coefficients
+        )
+
+    from scipy import stats as _stats
+
+    numerator_df = float(len(placebo_periods))
+    denominator_df = max(groups - 1, 1)
+    statistic = wald / numerator_df
+    return {
+        "statistic": statistic,
+        "df_numerator": numerator_df,
+        "df_denominator": float(denominator_df),
+        "pvalue": float(_stats.f.sf(statistic, numerator_df, denominator_df)),
+    }
+
+
+def estat_bdecomp(
     data: pd.DataFrame,
     outcome: str,
     treatment: str,

@@ -45,29 +45,32 @@ PREFIX_EXPANSIONS = {
     "TEFFECTS": "TreatmentEffects",
 }
 
-#: estat_* suffix expansions: the `estat_` prefix is KEPT, only the suffix expands
-#: (R-N5).  Suffixes that are a person's name or a familiar acronym are exempt.
-ESTAT_SUFFIX_EXPANSIONS = {
-    "bdecomp": "treatment_effect_decomposition",
-    "bootstrap": "bootstrap_interval_table",
-    "ptrends": "parallel_trends",
-    "esize": "effect_size",
-    "firststage": "first_stage",
-    "hettest": "heteroskedasticity_test",
-    "imtest": "information_matrix_test",
-    "overid": "overidentification",
-    "ovtest": "omitted_variables_test",
-    "corrgram": "correlogram",
-    "weakrobust": "weak_instrument_robust",
+#: estat_* functions keep BOTH the `estat_` prefix AND the Stata suffix verbatim
+#: (user decision 2026-11-29).  This reverses the 0.3.41 suffix-expansion migration:
+#: the canonical name is the Stata short form (estat_esize, estat_ptrends, ...), and
+#: the expanded form (estat_effect_size, estat_parallel_trends, ...) becomes a
+#: deprecated alias.  Map key = current (expanded) name, value = canonical Stata name.
+ESTAT_REVERSE = {
+    "estat_treatment_effect_decomposition": "estat_bdecomp",
+    "estat_bootstrap_interval_table": "estat_bootstrap",
+    "estat_parallel_trends": "estat_ptrends",
+    "estat_effect_size": "estat_esize",
+    "estat_first_stage": "estat_firststage",
+    "estat_heteroskedasticity_test": "estat_hettest",
+    "estat_information_matrix_test": "estat_imtest",
+    "estat_overidentification": "estat_overid",
+    "estat_omitted_variables_test": "estat_ovtest",
+    "estat_correlogram": "estat_corrgram",
+    "estat_weak_instrument_robust": "estat_weakrobust",
 }
-ESTAT_SUFFIX_KEEP = {
-    # person names (user: keep)
-    "bgodfrey", "moran", "mundlak", "szroeter", "dwatson",
-    # familiar acronyms (user: keep)
-    "auc", "gof", "ic", "vce", "vif",
-    # already whole words
-    "classification", "endogenous", "summarize",
-}
+#: All canonical estat_* names (short Stata suffix). Any estat_* not in ESTAT_REVERSE
+#: and not here would be an unregistered estimate.
+ESTAT_CANONICAL = {
+    "estat_auc", "estat_gof", "estat_ic", "estat_vce", "estat_vif",
+    "estat_bgodfrey", "estat_moran", "estat_mundlak", "estat_szroeter",
+    "estat_dwatson", "estat_classification", "estat_endogenous", "estat_summarize",
+    "estat_granger",
+} | set(ESTAT_REVERSE.values())
 
 #: Result suffix rule (R-N3/R-N6): every singular *Result becomes plural *Results.
 #: These two are semantic opposites and each already exists -> keep both (exception).
@@ -173,26 +176,12 @@ FUNCTION_RENAMES = [
     Rename("dfgls", "df_gls", "function"),
     Rename("pwcompare", "pairwise_compare", "function"),
     Rename("tebalance_summarize", "treatment_balance_summarize", "function"),
-    # estat_* suffix expansions (prefix kept)
-    Rename("estat_ptrends", "estat_parallel_trends", "function"),
-    Rename("estat_esize", "estat_effect_size", "function"),
-    Rename("estat_firststage", "estat_first_stage", "function"),
-    Rename("estat_hettest", "estat_heteroskedasticity_test", "function"),
-    Rename("estat_imtest", "estat_information_matrix_test", "function"),
-    Rename("estat_overid", "estat_overidentification", "function"),
-    Rename("estat_ovtest", "estat_omitted_variables_test", "function"),
-    Rename("estat_bdecomp", "estat_treatment_effect_decomposition", "function"),
-    Rename("estat_bootstrap", "estat_bootstrap_interval_table", "function"),
-    Rename("estat_corrgram", "estat_correlogram", "function"),
-    Rename("estat_weakrobust", "estat_weak_instrument_robust", "function"),
+    # estat_* suffix expansion REVERSED (2026-11-29): expanded -> Stata short form
+    *[Rename(old, new, "function") for old, new in ESTAT_REVERSE.items()],
 ]
 
-#: estat_* kept as-is (person names / familiar / whole words).
-ESTAT_KEEP = {
-    "estat_auc", "estat_gof", "estat_ic", "estat_vce", "estat_vif",
-    "estat_bgodfrey", "estat_moran", "estat_mundlak", "estat_szroeter",
-    "estat_dwatson", "estat_classification", "estat_endogenous", "estat_summarize",
-}
+#: estat_* names that stay unchanged (already canonical Stata short form).
+ESTAT_KEEP = set(ESTAT_CANONICAL)
 
 #: Functions kept as-is (command-shaped / familiar / descriptive).
 FUNCTION_KEEP = {

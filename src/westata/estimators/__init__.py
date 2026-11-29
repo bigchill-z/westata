@@ -66,7 +66,7 @@ from westata.estimators.panel_iv import (
     PanelPcse,
     PanelUnitroot,
 )
-from westata.estimators.did import DIDRegress, estat_treatment_effect_decomposition, PanelDIDRegress, estat_treatment_effect_decomposition, estat_parallel_trends
+from westata.estimators.did import DIDRegress, estat_bdecomp, PanelDIDRegress, estat_bdecomp, estat_ptrends, estat_granger
 from westata.estimators.treatreg_effects import (
     AIPW,
     IPW,
@@ -75,7 +75,7 @@ from westata.estimators.treatreg_effects import (
     TreatmentEffectResults,
 )
 from westata.estimators.nonlinear import Frontier, Nl
-from westata.estimators.resample import Bootstrap, estat_bootstrap_interval_table, Jackknife, Permute
+from westata.estimators.resample import Bootstrap, estat_bootstrap, Jackknife, Permute
 from westata.estimators.xtunitroot_llc import LlcResults, levin_lin_chu
 from westata.estimators.xtunitroot_ht import HarrisTzavalis, HarrisTzavalisResults, harris_tzavalis
 from westata.estimators.xtunitroot_breitung import Breitung, BreitungResults, breitung
@@ -126,7 +126,8 @@ __all__ = [
     "TreatmentEffectsRa",
     "Prais",
     "Newey",
-    "estat_parallel_trends",
+    "estat_ptrends",
+    "estat_granger",
     "JohansenResults",
     "VECMResults",
     "VARResults",
@@ -149,7 +150,7 @@ __all__ = [
     "im_pesaran_shin",
     "Permute",
     "Bootstrap",
-    "estat_bootstrap_interval_table",
+    "estat_bootstrap",
     "Jackknife",
     "SurveyLogit",
     "SurveyRegress",
@@ -164,7 +165,7 @@ __all__ = [
     "RegressionAdjustment",
     "PanelDIDRegress",
     "DIDRegress",
-    "estat_treatment_effect_decomposition",
+    "estat_bdecomp",
     "Frontier",
     "Nl",
     "ManovaResults",

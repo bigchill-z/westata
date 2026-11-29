@@ -214,6 +214,7 @@ class TreatmentEffectsPsmatch:
         caliper: float | None = None,
         treatment_model: str = "logit",
         fweight: Any = None,
+        nn_variance: int = 2,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -224,6 +225,9 @@ class TreatmentEffectsPsmatch:
         self.caliper = caliper
         self.treatment_model = treatment_model
         self.fweight = fweight
+        # The variance pass's match count, Stata's `nn()` inside `vce(robust, nn(#))`. It is separate
+        # from `nneighbor` (the point estimate's `nn()`) and defaults to Stata's 2.
+        self.nn_variance = int(nn_variance)
 
     @classmethod
     def from_variables(
@@ -238,6 +242,7 @@ class TreatmentEffectsPsmatch:
         caliper: float | None = None,
         treatment_model: str = "logit",
         fweight: Any = None,
+        nn_variance: int = 2,
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -283,6 +288,7 @@ class TreatmentEffectsPsmatch:
                 outcome=self.outcome,
                 caliper=self.caliper,
                 tmodel=self.treatment_model,
+                nn_variance=self.nn_variance,
             )
         weights = np.asarray(self.fweight, dtype=float).reshape(-1)
         if weights.size != np.asarray(self.response, dtype=float).size:
@@ -305,6 +311,7 @@ class TreatmentEffectsPsmatch:
             outcome=self.outcome,
             caliper=self.caliper,
             tmodel=self.treatment_model,
+            nn_variance=self.nn_variance,
         )
 
 

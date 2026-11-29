@@ -313,9 +313,31 @@ docs/              design spec and implementation plans
   levels come from.
 - Design spec: [`docs/superpowers/specs/2026-10-22-westata-design.md`](docs/superpowers/specs/2026-10-22-westata-design.md)
 
+## What 0.4.1 added
+
+Six commands gained functionality, and two behaviours changed in ways that can
+move a number:
+
+| Feature | What it does | Measured against Stata |
+|---|---|---|
+| `GARCH(archm=True)` | ARCH-in-mean. The regressor is the LAGGED conditional variance; the mean and variance equations are mutually recursive, so this runs on a self-built likelihood rather than the `arch` package. | Three variance parameters to `6e-4`; `e(ll)` `-1151.762` vs `-1151.836`. |
+| `GARCH` with negative `beta` | `arch` constrains `beta >= 0`, which parks the estimate on that boundary when the data want it negative. The model is refitted on the self-built likelihood instead. | `beta -.0775982` vs `-.07730527`. |
+| `ARIMA`'s default trend | Now includes a constant for **every** differencing order. The old rule dropped it when `d > 0`; Stata fits one regardless, and with `d = 1` it is the drift. | Four orders agree to `1.2e-7`. |
+| `regress(mse1=True)` | Asserts the error mean square at 1, so `e(rmse)` becomes exactly `1.0`. `e(mss)`, `e(rss)`, `e(r2)` and the coefficients are untouched. | `e(rmse)` `1.0000000` vs `1.0000000`. |
+| `nl` with missing responses | Drops those rows instead of failing. Only the columns the expression NAMES are considered — dropping across the whole frame also discarded rows missing a WEIGHT, which is legitimate outside the sample. | `e(ll)` to `1e-10`, `e(N)` exact. |
+| `nl(hasconstant=)` | Declares a constant term when the automatic inference does not recognise one. The name is validated and the option is refused alongside `noconstant`. | `df_m`/`r2` exact. |
+| `teffects psmatch(nn_variance=)` | The variance pass's match count, separate from the point estimate's `nn()`. Defaults to Stata's 2. | `.1046302` at `nn_variance=2`. |
+| `estat granger` | The no-anticipation test after `didregress`. | `F(6, 59)` df exact; statistic see the deviations table. |
+
+Two limitations, both measured rather than assumed, are stated plainly in
+[the changelog](CHANGELOG.md): `didregress vce(hc2)` stays refused because
+reverse-solving its finite-sample factor produces a negative absorbed-variable
+count, and ARIMA's `diffuse`/`condition` are not offered because the default
+already reproduces Stata's `plain` likelihood to `2e-7`.
+
 ## Known deviations
 
-Nine commands match Stata less closely than the rest. Each figure is the worst
+Eleven commands match Stata less closely than the rest. Each figure is the worst
 case across an independent 386-point sweep against live Stata; 250 of those 386
 points are at machine precision, so these are the outliers rather than the norm.
 
@@ -330,9 +352,15 @@ points are at machine precision, so these are the outliers rather than the norm.
 | `rreg` | 1.0e-03 | Final biweight case weights. |
 | `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling. |
 | `heckman` | 1.9e-05 | Two-step standard errors. The ML path added later is a separate, exact estimate. |
+| `estat granger` | 5.5e-01 | **Statistic only** — `F(6, 59)` degrees of freedom match Stata exactly. The residual is `_abs_hat_correct`, whose definition is inside `lmataado.mlib`. |
+| `teffects psmatch` | 2.8e-02 | **Standard error only** — the ATE is exact. The gap sits in the `xi^2` term: an exact match needs a `0.9109` scale on it, which is not any clean constant. |
 
-One capability is **absent rather than approximate**: `teffects nnmatch,
-biasadj()` raises `UnsupportedError`.
+Three capabilities are **absent rather than approximate**: `teffects nnmatch,
+biasadj()`, `didregress vce(hc2)`, and `arima, diffuse`/`arima, condition` —
+all raise rather than answering with something close.  The `hc2` refusal is
+the strongest of the three: solving its finite-sample factor across four
+Stata-generated fixtures returns a NEGATIVE absorbed-variable count, so the
+formula we have does not describe the path Stata takes.
 
 ## Known gaps
 

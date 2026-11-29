@@ -15,6 +15,8 @@ can mirror a specific nn(#) themselves.
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -61,3 +63,36 @@ def test_it_does_not_move_the_point_estimate() -> None:
     three = _teffects_psmatch_impl(y, tr, x, nn_variance=3)
 
     assert float(two.ate) == pytest.approx(float(three.ate), abs=1e-12)
+
+def test_nn_variance_is_reachable_from_the_public_class() -> None:
+    """IT USED TO LIVE ONLY ON THE INTERNAL FUNCTION.
+
+    `_teffects_psmatch_impl` accepted nn_variance while `TreatmentEffectsPsmatch.__init__` did not, so the
+    parameter existed and no caller could reach it. The API generator made that visible by printing the
+    class signature without it.
+    """
+
+    from westata.estimators.psmatch import TreatmentEffectsPsmatch
+
+    assert "nn_variance" in inspect.signature(TreatmentEffectsPsmatch.__init__).parameters
+    assert "nn_variance" in inspect.signature(TreatmentEffectsPsmatch.from_variables).parameters
+
+
+def test_the_public_class_forwards_it_to_the_variance_pass() -> None:
+    """A signature that accepts the value and then drops it would pass the check above."""
+
+    rng = np.random.default_rng(4401)
+    n = 400
+    x1 = rng.normal(size=n)
+    x2 = rng.normal(size=n)
+    p = 1 / (1 + np.exp(-(0.5 * x1 + 0.3 * x2)))
+    tr = (rng.uniform(size=n) < p).astype(float)
+    y = 1 + 0.5 * x1 + 0.8 * tr + rng.normal(size=n)
+    frame = pd.DataFrame({"y": y, "tr": tr, "x1": x1, "x2": x2})
+
+    from westata.estimators.psmatch import TreatmentEffectsPsmatch
+
+    two = TreatmentEffectsPsmatch(frame["y"], frame["tr"], frame[["x1", "x2"]], nn_variance=2).fit()
+    three = TreatmentEffectsPsmatch(frame["y"], frame["tr"], frame[["x1", "x2"]], nn_variance=3).fit()
+
+    assert abs(float(three.se) - float(two.se)) > 1e-6

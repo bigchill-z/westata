@@ -1364,6 +1364,73 @@ print(render_esttab_table(fits, names=names, options=options))
 > Conditional Poisson: only slopes compare.
 
 
+## 0.4.1 新增了什么
+
+八项功能，其中两项**改变数字**而不只是扩展接口。
+
+### ARCH-in-mean 与负 GARCH 权重
+
+`arch` 包没有 ARCH-in-mean，且强制 `beta >= 0`。两者出于同一原因重要：当数据要求 V 形方差或负的 GARCH 权重时，
+走那个包会把估计压在边界上。
+
+```python
+rng = np.random.default_rng(9901)
+n = 400
+y = np.zeros(n)
+e = rng.normal(size=n)
+h = np.zeros(n)
+h[0] = 1.0
+for t in range(1, n):
+    h[t] = 1.0 + 0.30 * e[t - 1] ** 2 - 0.12 * h[t - 1]
+    if h[t] <= 1e-8:
+        h[t] = 1e-8
+    y[t] = np.sqrt(h[t]) * e[t]
+
+fitted_beta = ws.GARCH(y, p=1, q=1).fit()
+print(round(float(fitted_beta.params["beta[1]"]), 7))
+```
+
+当 `beta` 落在边界上时，模型改用自建似然重新拟合，达到 `beta -.0775982` 对 Stata 的 `-.07730527`。
+在普通数据上这条路径不会触发——有测试断言 `beta` 为内点时回退不启动。
+
+`GARCH(archm=True)` 用同一个引擎：ARCHM 回归元是**滞后**条件方差，故均值方程与方差方程互相递归，
+没有库模型能表达它。
+
+### ARIMA 的默认 trend 变了
+
+Stata 的裸 `arima` 无论差分阶数都含常数，且 `d = 1` 时那是漂移项。本包过去在 `d > 0` 时丢掉它，
+理由是 statsmodels 对积分模型拒绝 `trend="c"`——那是关于后端的事实，却与 Stata 不符。
+
+```python
+trended_fit = ws.ARIMA(np.cumsum(np.random.default_rng(7).normal(size=200)), order=(1, 1, 0)).fit()
+print("const" in list(trended_fit.param_names))
+```
+
+`arima(1,0,0)`、`arima(1,1,0)`、`arima(0,0,1)` 与 `arima(1,0,1)` 现在都与 Stata 吻合到 `1.2e-7`。
+
+### `nl` 的缺失响应
+
+响应含 `NaN` 时 `nl` 过去会抛「Residuals are not finite in the initial point」。现在按 Stata 的做法剔除该行。
+只按**表达式引用**的列判断——按整帧剔除也会删掉缺失在**权重**列的行，而那在估计样本外是合法的，
+这个错误在被发现前破坏了 23 项权重测试。
+
+### 较小的新增
+
+`regress(mse1=True)` 把误差均方断言为 1，故 `e(rmse)` 精确为 `1.0`，而 `e(mss)`/`e(rss)`/`e(r2)` 与系数不变。
+`nl(hasconstant=)` 在自动推断未识别常数项时手工声明。`teffects psmatch(nn_variance=)` 暴露方差阶段的匹配数——
+即 `vce(robust, nn(#))` 里的 `nn()`，与点估计的 `nn()` 分开——默认为 Stata 的 2。
+
+`estat granger` 是新功能：`didregress` 之后的无预期效应检验，可通过 `ws.estat_granger(fit)` 或 `fit.estat_granger()` 调用。
+
+### 0.4.1 不做什么
+
+`didregress vce(hc2)` 保持拒绝。在四个 Stata 生成的夹具上反解其有限样本因子会得到**负的**吸收变量数，
+故我们手上的公式不是 Stata 走的那条路——用它作答会给出一个在某些数据上正确、在另一些上偏 62% 的标准误。
+
+ARIMA 的 `diffuse` 与 `condition` 未提供。默认路径已复现 Stata 的 `plain` 似然（AR 模型差 `2e-7`、
+含 MA 项差 `8e-8`）；另两个需要自建 Kalman 滤波。
+
+
 ## 已知偏差
 
 上表里的差异分三类，性质完全不同。

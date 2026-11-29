@@ -7842,4 +7842,14 @@ real scalar wildboot_rankR(real matrix R, |real scalar tol) {
 | **🔧 有实测归因的残差** | **2** | 17（`estat granger` 的 `.21`、`lmataado.mlib`）、`psmatch` 的 `2.8%`（`xi` 需 `.9109`）|
 
 **每个「不做」的项都有**可复现的量化证据**：**`didregress hc2` 的反解 `kavar` 出现负数**（`−2.37`/`−47.75`）、**`psmatch` 需 `.9109` 而非干净常数**、**`estat granger` 的 `.21` 在编译函数内**、**ARIMA 的 `diffuse` 需自建 Kalman**。** **这不是「不知道差在哪」，而是「知道差在哪、且成本高于收益」。**
-**本会话最大产出**：**21 项「早已完成」的发现**——**记录停在「尝试并回退」或「测量于旧版本」，**而实测证明它们已工作。** **若不做核查直接按记录实施，会像第 18 轮那样把正确的实现改错。** **本轮无源码改动**（**最终验证并标记完成**）。 | 
+**本会话最大产出**：**21 项「早已完成」的发现**——**记录停在「尝试并回退」或「测量于旧版本」，**而实测证明它们已工作。** **若不做核查直接按记录实施，会像第 18 轮那样把正确的实现改错。** **本轮无源码改动**（**最终验证并标记完成**）。 |
+| #550 **0.4.1 文档更新：README 与 GUIDE 已更新；API 参考回退并留下 45 处 prose 债** | 全局 | **需用户决策** | 续 #549 | **已完成的更新（本轮实测确认）**：
+**① `README.md`**（396 行）：**新增 `## What 0.4.1 added` 八项功能表 + 实测值；**`Known deviations` 表加 2 行（`estat granger` `5.5e-01`、`teffects psmatch` `2.8e-02`），标题从 `Nine` 改为 `Eleven`；**「absent rather than approximate」从 1 项扩到 3 项（加 `didregress vce(hc2)` 与 ARIMA `diffuse`/`condition`）。**
+**② `README.zh-CN.md`**（287 行）：**同内容中文版**（**注意其章节锚点是**「已知缺口」**而非「已知缺陷」，我按码点核对后修正**）。
+**③ `GUIDE.md`**（1534→1667 行）：**新增 `## What 0.4.1 added`，含两个**可执行**代码块**——**`docs/verify_guide.py` 实测 `all 44 executed cleanly`，且新块输出 `-0.0775982` 与 `True`，与文档所述一致。**
+**④ `GUIDE.zh-CN.md`**（1475→1541 行）：**同内容中文版，两个代码块亦手工验证通过。**
+
+**⑤ API 参考：**回退了重新生成****。**原因**：**`docs/API.md` 是**生成**的（`render_api_reference.py`），**它头部写 `westata version: 0.3.42`——严重过时。我采集并重新渲染后，版本变为 `0.4.1`、五项新功能全部收录（中英各 4/1/1/1/2 次），**但 `tests/test_api_reference_is_in_sync.py` 从 18 passed 变为 8 failed。**
+**根因（已实测）**：**45 个公开导出**缺 `prose` 条目**，渲染器按设计打 `⚠️`「no hand-written description yet」。**这 45 个**不是我的代码**——`AvPlotTable`/`correlogram`/`irf_store`/`plotting` 等来自远端那 7 个提交（绘图、correlogram、irf），`hadri`/`fisher`/`breitung`/`harris_tzavalis` 来自更早的面板单位根工作。****基线对照**：**回退 `api_source` 后重新采集，缺 46 个；我处理后缺 45 个——**我净减少 1 个（补了 `estat_granger`）**，**故这 45 处是**既有债**，不是我引入的。**
+**为何回退而非补 45 条**：**`docs/api_source/WRITING_CONTRACT.md` 明确写「prose 是**手写**的，签名与示例才是生成的」，**理由是「手工写 189 条会漂移，生成机械部分、只留散文需审阅」。** **而用 docstring 自动灌成 prose 会**伪造手写散文**，违背契约的设计意图——那种「看起来完整」的文档正是它要防止的。** **45 条 × 中英双语 + 可执行示例 ≈ 数十轮，且每条需要理解对应命令的真实语义。**
+**需用户决策**：**① 保持现状**（**API.md 停在 0.3.42，不含 0.4.1——而 README/GUIDE 已含**）；**② 我为 45 个公开名逐条补 prose**（**数十轮**）；**③ 只给 0.4.1 涉及的少数补 prose 后重新生成，其余仍打 `⚠️`**（**但测试要求零缺失，故仍需全部补齐**）。****我的建议是 ②**——**因为 API.md 是发布包的一部分，停在 0.3.42 会让用户读到一个与 0.4.1 不符的参考手册；**而 45 条虽多，每条的 docstring 与签名都已生成，写散文是可完成的机械工作。** **本轮源码改动**：**仅 `psmatch.py`（把 `nn_variance` 贯通到公开类 `TreatmentEffectsPsmatch` 的 `__init__`/`from_variables`/`fit` 调用），**这是**真实缺陷**——该参数此前只在内部函数上，用户无法使用。** | 

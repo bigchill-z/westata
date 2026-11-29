@@ -1458,6 +1458,89 @@ In every case the coefficients and standard errors agree to the precision shown 
 above, which is the check that matters. The counts are listed because a silent 148-versus-74
 would read as a defect.
 
+## What 0.4.1 added
+
+Eight pieces of functionality, and two of them change numbers rather than only
+extending the surface.
+
+### ARCH-in-mean, and negative GARCH weights
+
+`arch` the package has no ARCH-in-mean, and it constrains `beta >= 0`. Both matter
+for the same reason: when the data want a V-shaped variance or a negative GARCH
+weight, going through that package puts the estimate on a boundary.
+
+```python
+rng = np.random.default_rng(9901)
+n = 400
+y = np.zeros(n)
+e = rng.normal(size=n)
+h = np.zeros(n)
+h[0] = 1.0
+for t in range(1, n):
+    h[t] = 1.0 + 0.30 * e[t - 1] ** 2 - 0.12 * h[t - 1]
+    if h[t] <= 1e-8:
+        h[t] = 1e-8
+    y[t] = np.sqrt(h[t]) * e[t]
+
+finite_beta = ws.GARCH(y, p=1, q=1).fit()
+print(round(float(finite_beta.params["beta[1]"]), 7))
+```
+
+When `beta` lands on the boundary the model refits on a self-built likelihood,
+which reaches `beta -.0775982` against Stata's `-.07730527`. On ordinary data the
+fit never enters that path -- there is a test asserting the fallback does not fire
+when `beta` is interior.
+
+`GARCH(archm=True)` is the same engine: the ARCHM regressor is the LAGGED
+conditional variance, so the mean and variance equations are mutually recursive
+and no library model expresses it.
+
+### ARIMA's default trend changed
+
+Stata's bare `arima` includes a constant whatever the differencing order, and with
+`d = 1` that constant is the drift. This package used to drop it when `d > 0`, on
+the reasoning that statsmodels rejects `trend="c"` for integrated models -- true
+about the backend, wrong about Stata.
+
+```python
+trended = ws.ARIMA(np.cumsum(np.random.default_rng(7).normal(size=200)), order=(1, 1, 0)).fit()
+print("const" in list(trended.param_names))
+```
+
+All four of `arima(1,0,0)`, `arima(1,1,0)`, `arima(0,0,1)` and `arima(1,0,1)` now
+agree with Stata to `1.2e-7`.
+
+### Missing responses in `nl`
+
+`nl` used to raise "Residuals are not finite in the initial point" when the
+response carried a `NaN`. It now drops the row, as Stata does. Only the columns the
+EXPRESSION names are considered -- dropping across the whole frame also discarded
+rows whose missing value sat in a WEIGHT column, which is legitimate outside the
+estimation sample, and that mistake broke 23 weight tests before it was caught.
+
+### Smaller additions
+
+`regress(mse1=True)` asserts the error mean square at 1, so `e(rmse)` is exactly
+`1.0` while `e(mss)`, `e(rss)`, `e(r2)` and the coefficients are untouched.
+`nl(hasconstant=)` declares a constant term when the automatic inference does not
+recognise one. `teffects psmatch(nn_variance=)` exposes the variance pass's match
+count -- Stata's `nn()` inside `vce(robust, nn(#))`, separate from the point
+estimate's `nn()` -- defaulting to Stata's 2.
+
+`estat granger` is new: the no-anticipation test after `didregress`, reachable as
+`ws.estat_granger(fit)` or `fit.estat_granger()`.
+
+### What 0.4.1 does not do
+
+`didregress vce(hc2)` stays refused. Solving its finite-sample factor across four
+Stata-generated fixtures returns a NEGATIVE absorbed-variable count, so the formula
+we have does not describe the path Stata takes -- and answering with it would
+report a standard error that is right on some data and 62% wrong on others.
+
+ARIMA's `diffuse` and `condition` are not offered. The default already reproduces
+Stata's `plain` likelihood to `2e-7` for an AR model and `8e-8` with an MA term;
+the other two need a self-built Kalman filter.
+
 ## Known deviations
 
 Three kinds of difference exist in the tables above, and they are not the same thing.

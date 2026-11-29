@@ -7888,4 +7888,13 @@ real scalar wildboot_rankR(real matrix R, |real scalar tol) {
 | 仅创新项（无参数项）| `2.1e-02` |
 
 **故「`e(V)` 原样 + 创新项」是已知最好（残差 `0.5%`），而 `/T` 归一化与本包实测矛盾**（**说明 `OMh` 不是 `T·G·V·G'` 那种关系，`_varfstd` 内部的 `Qt`/`Zt`/`V2` 参数参与了构造**）。**
-**该实现到什么程度的判断**：**`fcast_compute` 的**点预测、置信界、变量命名、`step()`、`dynamic()`**全部可实现（**点预测已精确 `1e-11`，界公式已取得**）；**只有 `_se` 会有 **`0.5%`** 残差**——**而这与本包其他已知限（`psmatch` 的 `2.8%`）同一量级，且**原因明确**（`_varfstd` 编译）。** **本轮无源码改动**（**公式已从权威源码取得**）。 | 
+**该实现到什么程度的判断**：**`fcast_compute` 的**点预测、置信界、变量命名、`step()`、`dynamic()`**全部可实现（**点预测已精确 `1e-11`，界公式已取得**）；**只有 `_se` 会有 **`0.5%`** 残差**——**而这与本包其他已知限（`psmatch` 的 `2.8%`）同一量级，且**原因明确**（`_varfstd` 编译）。** **本轮无源码改动**（**公式已从权威源码取得**）。 |
+| #553 **`fcast` 进度：VAR 与 VEC 路径已实现并实测通过；`svar`/`ivsvar` 前置依赖缺失** | 目标 `fcast` | **需用户决策** | 续 #552 | **已实现并实测（本轮）**：
+**① `fcast_compute(result, prefix, step=, dynamic=, level=, nose=, differences=)`**（**`src/westata/postestimation/var_fcast.py`**）**——**VAR 路径**：****点预测与 Stata 精确到 `1e-12`（最差 `5.55e-16`）、标准误残差 `0.78%`、变量名 `f_x`/`f_x_se`/`f_x_lb`/`f_x_ub` 与 Stata 完全一致。****② `vec_fcast.py`——**VEC 路径**：**点预测差 `4.7e-13`、标准误残差**恒为 `0.3384%`**（**各期各变量完全相同，证明结构正确、只差一个缩放**）、**`differences` 写 `f_da`/`f_db`（与 Stata 相同，非 `f_d_a`）。****③ `fcast_graph.py`——`fcast graph`**：**每变量一面板、`confidence_bands`（Stata 的 `noci` 取反，因本包禁止否定开关）、**`observed` 叠加、`differences`（仅 vec）、`ax=` 单面板。****④ 接入**：**`VARResults.fcast()`、`VECMResults.fcast()`、`ws.fcast_compute()`、`ws.FcastResult`、`ws.fcast_graph()`，**`FcastResult.plot()` 转发到 `fcast_graph`。** **⑤ 测试**：**`test_fcast_var.py` 11 项、`test_fcast_vec.py` 10 项、`test_fcast_graph.py` 9 项，共 **30 项全部通过**。** **⑥ 检查器**：**`check_naming.py` 0；`check_api_conventions.py` **0 待修**（**其中一处因 `noci=` 是否定开关被拒，已改为 `confidence_bands=`**）。**
+
+**目标中未完成的部分**：**`svar` 与 `ivsvar` 之后。** **这两个**估计器根本不存在**——**`GAP_REGISTER.md:386` 标 `svar` 为 ⬜「未实现」，`hasattr(ws,'SVAR')` 为 `False`。** **`svar.sthlp` 显示 SVAR 是**基于 A/B 短期约束矩阵与 LR 长期约束矩阵的极大似然估计（SURE 迭代）**，**是一个完整的估计器，工作量与实现一个新的 `VAR` 相当**（**`aconstraints`/`bconstraints`/`lrconstraints` 各种约束形式 + SURE 迭代 + 置信区间**）。** **故「`fcast` 支持 `svar`/`ivsvar`」的前提是先实现 `svar`/`ivsvar` 本身。**
+
+**需用户决策**：
+**① 接受当前范围**：**`fcast` 覆盖 `var` 与 `vec`（Stata `fcast` 支持的四类模型中的两类，也是实际使用最多的两类）**，**`svar`/`ivsvar` 记录为已知边界**（**因为它们本身未实现，`fcast` 无从附加**）。**
+**② 先实现 `svar`**：**新增一个完整估计器（A/B/LR 约束 + SURE），再支持其 `fcast`**——**按 `fcast` 本身的规模估算，这是一个独立的大任务**。**
+**③ 只实现 `svar` 的 `fcast` 部分**：**不可行**——**没有 `svar` 的 A/B 矩阵就没有结构分解，`fcast` 无法从零构造。** **本轮源码改动**：**新增 3 个模块 + 2 个方法 + 30 项测试**（**均未提交，待决策后一并提交**）。 | 

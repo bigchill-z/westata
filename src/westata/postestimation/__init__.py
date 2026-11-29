@@ -66,6 +66,9 @@ from westata.postestimation.irf_graph import (
     irf_ograph,
     irf_series,
 )
+from westata.postestimation.fcast import FcastResult
+from westata.postestimation.var_fcast import fcast_compute
+from westata.postestimation.fcast_graph import fcast_graph
 from westata.postestimation.varwle import VarWleResults, var_wle
 from westata.postestimation.bgodfrey import BgTestResults, estat_bgodfrey
 from westata.postestimation.dfgls import DFGLSResults, df_gls
@@ -216,4 +219,7 @@ __all__ = [
     "predict",
     "supported_types",
     "test_as_stata",
+    "FcastResult",
+    "fcast_compute",
+    "fcast_graph",
 ]

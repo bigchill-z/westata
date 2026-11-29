@@ -170,6 +170,7 @@ from westata.postestimation import (
     BgTestResults,
     Correlogram,
     DFGLSResults,
+    FcastResult,
     DurbinWatsonResults,
     KpssResults,
     LmarResults,
@@ -186,6 +187,8 @@ from westata.postestimation import (
     PanelTest0Results,
     PanelSerialResults,
     PanelOveridResults,
+    fcast_compute,
+    fcast_graph,
     panel_overid,
     adjust_pvalues,
     lincom_as_stata,
@@ -600,7 +603,11 @@ __all__ = [
     "FormulaError",
     "UnsupportedError",
     "WeightError",
-    "__version__",]
+    "__version__",
+    "FcastResult",
+    "fcast_compute",
+    "fcast_graph",
+]
 
 # Result types returned by the commands above (R5.2): a caller can receive one of
 # these objects, so it must be nameable from the top level.

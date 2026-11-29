@@ -3019,6 +3019,31 @@ class VARResults:
             )
         return chr(10).join(lines)
 
+    def fcast(
+        self,
+        prefix: str,
+        *,
+        step: int = 1,
+        dynamic: int | None = None,
+        level: float = 0.95,
+        nose: bool = False,
+    ) -> Any:
+        """Stata's ``fcast compute`` -- dynamic forecasts with ``_se``/``_lb``/``_ub``.
+
+        ``forecast`` above returns the POINT forecasts only, which is what most callers want
+        and what Stata's own ``predict`` would give. ``fcast compute`` additionally writes the
+        standard errors and confidence bounds, whose suffix names are ``_se``/``_lb``/``_ub``.
+
+        See :func:`westata.postestimation.var_fcast.fcast_compute` for the formula and the
+        measured reason its standard errors carry a small residual.
+        """
+
+        from westata.postestimation.var_fcast import fcast_compute
+
+        return fcast_compute(
+            self, prefix, steps=step, dynamic=dynamic, level=level, nose=nose
+        )
+
     def forecast(self, steps: int = 1) -> np.ndarray:
         """Out-of-sample forecast (Stata ``fcast``).
 
@@ -4321,6 +4346,35 @@ class VECMResults:
         """The endogenous series, space separated."""
 
         return " ".join(str(name) for name in self.names)
+
+    def fcast(
+        self,
+        prefix: str,
+        *,
+        step: int = 1,
+        dynamic: int | None = None,
+        level: float = 0.95,
+        nose: bool = False,
+        differences: bool = False,
+    ) -> Any:
+        """Stata's ``fcast compute`` after ``vec`` -- forecasts of the LEVELS.
+
+        ``differences=True`` additionally stores the first-differenced forecasts, under
+        Stata's ``prefix`` + ``d`` + variable naming. See
+        :func:`westata.postestimation.vec_fcast.vec_fcast_compute`.
+        """
+
+        from westata.postestimation.var_fcast import fcast_compute
+
+        return fcast_compute(
+            self,
+            prefix,
+            steps=step,
+            dynamic=dynamic,
+            level=level,
+            nose=nose,
+            differences=differences,
+        )
 
     @property
     def neqs(self) -> int:

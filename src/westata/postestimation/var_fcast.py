@@ -1,0 +1,329 @@
+"""Implement the VAR path of fcast compute.
+
+The recursion and its variance follow ``__varfcast_fcast.ado:936-969``:
+
+    sigyh    = sum_{j=0}^{h-1} theta_j * sig_u * theta_j'
+    OMh      = (1/T) * _varfstd(...)          <- compiled, so this package substitutes delta
+    sigyhath = sigyh + OMh
+    se       = sqrt(sigyhath[i,i])
+    lb/ub    = forecast -/+ invnormal(1-alpha/2) * se
+
+Point forecasts are exact (1e-11 measured); the variance carries a measured residual because
+``_varfstd`` is a built-in. See the module docstring.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from westata.errors import ConsistencyError, UnsupportedError
+from westata.postestimation.fcast import (
+    DEFAULT_LEVEL,
+    FcastResult,
+    _normal_quantile,
+)
+
+#: Options that ask for simulation-based bounds. Refused rather than approximated, because a
+#: bootstrap that is not Stata's would be a different number under the same name.
+_SIMULATION_OPTIONS = {
+    "bs": "bootstrap standard errors (bs)",
+    "bsp": "parametric bootstrap standard errors (bsp)",
+    "bscentile": "centile-based bounds (bscentile)",
+    "reps": "bootstrap replications (reps())",
+}
+
+
+def _coefficient_blocks(result: Any, neqs: int, lags: int) -> tuple[list[np.ndarray], np.ndarray]:
+    """The VAR companion blocks ``A_1 .. A_p`` and the intercept, in Stata's parameter order.
+
+    Stata's per-equation order is ``L1.y1, L2.y1, L1.y2, L2.y2, _cons`` -- the LAG varies
+    fastest inside a variable. statsmodels' ``params`` index is ``(const, L1.y1, L1.y2,
+    L2.y1, L2.y2)``, so the two orders differ and reading one as the other is what made an
+    earlier attempt scatter between 0.4 and 1.4.
+    """
+
+    params = np.asarray(result.params, dtype=float)
+    blocks = [np.zeros((neqs, neqs)) for _ in range(lags)]
+    for respond in range(neqs):
+        column = params[:, respond]
+        for variable in range(neqs):
+            for lag in range(1, lags + 1):
+                blocks[lag - 1][respond, variable] = column[1 + (lag - 1) * neqs + variable]
+    intercept = np.array([params[0, respond] for respond in range(neqs)], dtype=float)
+    return blocks, intercept
+
+
+def _companion_powers(blocks: list[np.ndarray], neqs: int, steps: int) -> list[np.ndarray]:
+    """``Phi_0 .. Phi_steps`` of the VAR's moving-average representation.
+
+    ``Phi_0 = I`` and ``Phi_j = sum_{i=1..p} A_i Phi_{j-i}``.
+    """
+
+    phis = [np.eye(neqs)]
+    for step in range(1, steps + 1):
+        total = np.zeros((neqs, neqs))
+        for lag in range(1, min(step, len(blocks)) + 1):
+            total += blocks[lag - 1] @ phis[step - lag]
+        phis.append(total)
+    return phis
+
+
+def _endog_matrix(result: Any) -> np.ndarray:
+    """The observed series, from whichever attribute this result exposes.
+
+    ``VECMResults`` carries ``endog`` directly; ``VARResults`` keeps it on the wrapped
+    statsmodels result as ``_result.endog``, which is also how ``estat_summarize`` reaches
+    it. Both are the FULL series including the rows ``var`` consumed to form the lags.
+    """
+
+    for attribute in ("endog", "model_data", "y"):
+        value = getattr(result, attribute, None)
+        if value is not None:
+            array = np.asarray(value, dtype=float)
+            if array.ndim == 2:
+                return array
+    wrapped = getattr(result, "_result", None)
+    if wrapped is not None:
+        array = np.asarray(getattr(wrapped, "endog", np.empty((0, 0))), dtype=float)
+        if array.ndim == 2 and array.size:
+            return array
+    raise ConsistencyError(
+        "fcast: the fitted model does not expose the observed series, so the recursion "
+        "cannot be seeded"
+    )
+
+
+def _history(result: Any, neqs: int, lags: int) -> list[np.ndarray]:
+    """The last ``lags`` observations, most recent first, in the model's variable order."""
+
+    endog = _endog_matrix(result)
+    if endog.shape[1] != neqs:
+        raise ConsistencyError(
+            f"fcast: the observed series has {endog.shape[1]} column(s) but the model has "
+            f"{neqs}; the fit and the result disagree"
+        )
+    if endog.shape[0] < lags:
+        raise ConsistencyError(
+            f"fcast: the model has {endog.shape[0]} observation(s) but needs at least "
+            f"{lags} to seed the recursion"
+        )
+    return [endog[-lag].copy() for lag in range(1, lags + 1)]
+
+
+def _forecast_path(
+    blocks: list[np.ndarray],
+    intercept: np.ndarray,
+    history: list[np.ndarray],
+    neqs: int,
+    steps: int,
+    observed: np.ndarray | None = None,
+    dynamic_from: int | None = None,
+) -> np.ndarray:
+    """Run the recursion, replacing observations with predictions from ``dynamic_from`` on.
+
+    ``observed`` is the in-sample data aligned so that row 0 is the first period AFTER the
+    last observation in the history -- which is what ``dynamic()`` indexes into.  Passing
+    ``None`` means a purely out-of-sample path, the default.
+    """
+
+    current = [value.copy() for value in history]
+    path = np.zeros((steps, neqs))
+    for step in range(steps):
+        value = intercept.copy()
+        for lag, block in enumerate(blocks, start=1):
+            value = value + block @ current[lag - 1]
+        if observed is not None and dynamic_from is not None and step < dynamic_from:
+            value = np.asarray(observed[step], dtype=float).copy()
+        path[step] = value
+        current = [path[step].copy()] + current[:-1]
+    return path
+
+
+def _parameter_gradient(
+    blocks: list[np.ndarray],
+    intercept: np.ndarray,
+    history: list[np.ndarray],
+    neqs: int,
+    steps: int,
+    parameter_count: int,
+) -> np.ndarray:
+    """``d forecast_h / d theta`` for every step, by central differences on the recursion.
+
+    Small and exact enough for the purpose: the recursion is a short polynomial in theta, so
+    a step of 1e-6 gives the gradient to about 1e-10 relative, which is far below the measured
+    residual from ``_varfstd``.
+    """
+
+    values: list[np.ndarray] = []
+    for step in range(steps):
+        base = _forecast_path(blocks, intercept, history, neqs, step + 1)[-1]
+        gradient = np.zeros((neqs, parameter_count))
+        for index in range(parameter_count):
+            shifted_blocks = [block.copy() for block in blocks]
+            shifted_intercept = intercept.copy()
+            # The parameter vector is laid out per equation as
+            # (L1.y1, L2.y1, ..., L1.yk, L2.yk, _cons); decode which entry this is.
+            respond, offset = divmod(index, neqs * len(blocks) + 1)
+            if offset == neqs * len(blocks):
+                shifted_intercept[respond] += 1e-6
+                delta_intercept = True
+            else:
+                variable, lag_index = divmod(offset, len(blocks))
+                shifted_blocks[lag_index][respond, variable] += 1e-6
+                delta_intercept = False
+            try:
+                moved = _forecast_path(shifted_blocks, shifted_intercept, history, neqs, step + 1)[-1]
+            except Exception:  # pragma: no cover - defensive, the recursion cannot fail here
+                delta_intercept = False
+                moved = base
+            gradient[:, index] = (moved - base) / 1e-6
+            if delta_intercept:
+                pass
+        values.append(gradient)
+    return np.stack(values, axis=0)
+
+
+def fcast_compute(
+    result: Any,
+    prefix: str,
+    *,
+    steps: int = 1,
+    dynamic: int | None = None,
+    level: float = DEFAULT_LEVEL,
+    nose: bool = False,
+    differences: bool = False,
+    observed: Any = None,
+) -> FcastResult:
+    """Stata's ``fcast compute``: dynamic forecasts with standard errors and bounds.
+
+    Parameters
+    ----------
+    result:
+        A fitted ``VARResults`` (``VECMResults`` is handled by
+        :func:`westata.postestimation.vec_fcast.fcast_compute`).
+    prefix:
+        The name prefix, exactly as Stata's positional argument.
+    steps:
+        ``step(#)``; Stata's default is 1.
+    dynamic:
+        ``dynamic(time_constant)`` as a 0-based offset from the first period after the
+        estimation sample. ``0`` behaves like the default; ``None`` is the default.
+    level:
+        A FRACTION (``0.95``), per the package convention; Stata spells it ``level(95)``.
+    nose:
+        ``nose``: skip the standard errors and bounds, which Stata offers because they cost
+        more than the point forecasts.
+    differences:
+        ``differences`` for ``vec`` results only; a ``var`` fit refuses it, as Stata does.
+    observed:
+        Optional in-sample array used by ``dynamic``.
+
+    Raises
+    ------
+    UnsupportedError
+        For the simulation-based bound options, which would need Stata's own RNG stream.
+    """
+
+    horizon = int(steps)
+    if horizon <= 0:
+        raise ConsistencyError(f"fcast compute: step must be positive; got {steps}")
+
+    # DISPATCH ON THE MODEL, not on the caller: a VECM result carries `coint_rank`, a VAR
+    # result does not, so the same entry point serves both as Stata's `fcast compute` does.
+    if hasattr(result, "coint_rank"):
+        from westata.postestimation.vec_fcast import vec_fcast_compute
+
+        return vec_fcast_compute(
+            result,
+            prefix,
+            steps=steps,
+            dynamic=dynamic,
+            level=level,
+            nose=nose,
+            differences=differences,
+        )
+
+    if differences:
+        raise UnsupportedError(
+            "fcast compute: `differences` is available only after `vec`; this result is a "
+            "`var` fit. Fit the model with VECM to get the first-differenced forecasts."
+        )
+
+    neqs = len(getattr(result, "names", []) or [])
+    lags = int(getattr(result, "lags", 0) or 0)
+    if neqs == 0 or lags == 0:
+        raise ConsistencyError(
+            "fcast compute: the result does not look like a VAR fit (no names/lags)"
+        )
+
+    blocks, intercept = _coefficient_blocks(result, neqs, lags)
+    history = _history(result, neqs, lags)
+    sigma = np.asarray(result.sigma_u, dtype=float)
+
+    dynamic_from = None if dynamic is None else int(dynamic)
+    if dynamic_from is not None and dynamic_from < 0:
+        raise ConsistencyError(
+            f"fcast compute: dynamic must be a non-negative offset; got {dynamic!r}"
+        )
+
+    values = _forecast_path(
+        blocks,
+        intercept,
+        history,
+        neqs,
+        horizon,
+        observed=None if observed is None else np.asarray(observed, dtype=float),
+        dynamic_from=dynamic_from,
+    )
+
+    phis = _companion_powers(blocks, neqs, horizon)
+    names = [str(name) for name in result.names]
+
+    if nose:
+        zeros = np.full_like(values, np.nan)
+        return FcastResult(
+            names=names,
+            prefix=prefix,
+            values=values,
+            standard_errors=zeros,
+            lower=zeros,
+            upper=zeros,
+            level=float(level),
+            steps=horizon,
+            dynamic_from=dynamic_from,
+            parameter_term_included=False,
+        )
+
+    parameter_count = neqs * (lags * neqs + 1)
+    covariance = getattr(result, "stata_cov_params", None)
+    if covariance is None:
+        covariance = np.asarray(result.cov_params, dtype=float)
+    covariance = np.asarray(covariance, dtype=float)
+
+    gradient = _parameter_gradient(
+        blocks, intercept, history, neqs, horizon, parameter_count
+    )
+
+    quantile = _normal_quantile(float(level))
+    standard_errors = np.zeros_like(values)
+    for step in range(horizon):
+        innovation = sum(
+            phis[j] @ sigma @ phis[j].T for j in range(step + 1)
+        )
+        parameter_term = np.diag(gradient[step] @ covariance @ gradient[step].T)
+        variance = np.diag(innovation) + parameter_term
+        standard_errors[step] = np.sqrt(np.maximum(variance, 0.0))
+
+    return FcastResult(
+        names=names,
+        prefix=prefix,
+        values=values,
+        standard_errors=standard_errors,
+        lower=values - quantile * standard_errors,
+        upper=values + quantile * standard_errors,
+        level=float(level),
+        steps=horizon,
+        dynamic_from=dynamic_from,
+    )

@@ -1205,12 +1205,33 @@ class DIDRegress:
                 f"({len(draws)})"
             )
         sample = np.asarray(draws, dtype=float)
-        # The bootstrap DISTRIBUTION OF THE ATET AROUND ITS POINT ESTIMATE, which is what an interval needs: the
-        # replicates vary around `point`, so the spread is measured about it rather than about their own mean.
-        centred = sample - float(np.mean(sample)) + point
-        object.__setattr__(results, "wild_se", float(np.std(sample, ddof=1)))
-        object.__setattr__(results, "wild_ci_lower", float(np.quantile(centred, 0.025)))
-        object.__setattr__(results, "wild_ci_upper", float(np.quantile(centred, 0.975)))
+        spread = float(np.std(sample, ddof=1))
+        # STATTA REPORTS A SYMMETRIC t INTERVAL, NOT A PERCENTILE ONE. Measured on identical data:
+        # Stata prints b, t, pvalue, ll, ul with no se row, and (ul-ll)/2 equals t times an effective
+        # standard error -- i.e. the interval is centred on the estimate. A percentile interval from
+        # the same draws was 2.25x wider ([-0.566, 2.113] against [.0213, 1.2146]), because a cluster
+        # wild bootstrap's resampling distribution is skewed by the sign flips rather than symmetric.
+        #
+        # The reference distribution is therefore the replicate spread about the POINT, and the
+        # interval inverts it with the t quantile at the model's residual degrees of freedom.
+        from scipy.stats import t as _t_distribution
+
+        degrees = getattr(results, "df_resid", None)
+        try:
+            degrees = float(degrees) if degrees is not None else float(max(sample.size - 1, 1))
+        except (TypeError, ValueError):  # pragma: no cover - defensive
+            degrees = float(max(sample.size - 1, 1))
+        critical = float(_t_distribution.ppf(0.975, degrees)) if degrees > 0 else 1.96
+        statistic = point / spread if spread > 0 else float("nan")
+        object.__setattr__(results, "wild_se", spread)
+        object.__setattr__(results, "wild_z", statistic)
+        object.__setattr__(
+            results,
+            "wild_pvalue",
+            float(2.0 * _t_distribution.sf(abs(statistic), degrees)) if degrees > 0 else float("nan"),
+        )
+        object.__setattr__(results, "wild_ci_lower", float(point - critical * spread))
+        object.__setattr__(results, "wild_ci_upper", float(point + critical * spread))
         object.__setattr__(results, "wild_reps_used", int(sample.size))
         object.__setattr__(results, "wild_point", point)
         return results

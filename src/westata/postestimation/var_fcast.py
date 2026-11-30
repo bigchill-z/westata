@@ -104,13 +104,41 @@ def _coefficient_blocks(result: Any, neqs: int, lags: int) -> tuple[list[np.ndar
     """
 
     params = np.asarray(result.params, dtype=float)
+    # A ONE-DIMENSIONAL params IS IrfResults's SHAPE, and it is (regressor, equation) flattened:
+    # `params[g*neqs + e]` is regressor g's coefficient in equation e. Reshape it to (k, neqs) so the
+    # equation-major slicing below applies unchanged. Measured on a varbasic fit: `coefficients.ravel()`
+    # (C order) equals `params` element for element, while the column-major ravel does not.
+    if params.ndim == 1:
+        expected = params.size // neqs if neqs else 0
+        if neqs <= 0 or params.size % neqs != 0:
+            raise ConsistencyError(
+                f"fcast: the flat params vector has {params.size} entries, which is not a multiple "
+                f"of the {neqs} equation(s); the model and the result disagree"
+            )
+        params = params.reshape(expected, neqs)
+    elif params.ndim != 2:
+        raise ConsistencyError(
+            f"fcast: params has {params.ndim} dimensions; expected 1 (IrfResults) or 2 (VARResults)"
+        )
+    # WHERE IS THE CONSTANT? The two result types disagree:
+    #   VARResults.params  -> rows are (const, L1.y1, L1.y2, ..., Lp.yk)          const FIRST
+    #   IrfResults.params  -> rows are (L1.y1, L1.y2, ..., Lp.yk, _cons) measured  const LAST
+    # `varbasic` reports regressor_names ('L2.', 'L2.', '_cons'), which is how the second case is
+    # identified; a result without that attribute keeps the statsmodels convention.
+    names = tuple(str(name) for name in getattr(result, "regressor_names", ()) or ())
+    const_last = bool(names) and names[-1] == "_cons"
+    # A lag-only model (lags=1) has one block of neqs lag rows either way; with the constant last the
+    # lag rows start at 0 instead of 1.
+    offset = 0 if const_last else 1
+
     blocks = [np.zeros((neqs, neqs)) for _ in range(lags)]
     for respond in range(neqs):
         column = params[:, respond]
         for variable in range(neqs):
             for lag in range(1, lags + 1):
-                blocks[lag - 1][respond, variable] = column[1 + (lag - 1) * neqs + variable]
-    intercept = np.array([params[0, respond] for respond in range(neqs)], dtype=float)
+                blocks[lag - 1][respond, variable] = column[offset + (lag - 1) * neqs + variable]
+    const_row = -1 if const_last else 0
+    intercept = np.array([params[const_row, respond] for respond in range(neqs)], dtype=float)
     return blocks, intercept
 
 

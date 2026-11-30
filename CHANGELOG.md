@@ -7,6 +7,52 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.5.0] - 2026-11-30
+
+### Added
+
+- **`fcast compute` and `fcast graph`** for `var` and `vec`, reachable as `ws.fcast_compute(fit, prefix, ...)`,
+  `fit.fcast(...)`, `ws.fcast_graph(...)` and `result.plot()`. Writes the four variables Stata writes —
+  `prefix_varname` plus `_se`/`_lb`/`_ub` (**not** `_lo`/`_hi`, which the help file's prose makes easy to
+  guess wrong). `step()`, `dynamic()`, `level()`, `nose` and (for `vec`) `differences` are supported.
+  `dynamic()` accepts a negative offset to start inside the estimation sample, as Stata allows.
+
+- **`ivsvar`**, the instrumental-variables (proxy) SVAR, as `ws.ivsvar(...)` and
+  `ws.IVSVAR.from_variables(...).fit()`. Stata's syntax is `ivsvar gmm (target = instruments) other_vars`;
+  the first token is the ESTIMATOR, not a variable. The reduced-form VAR is fitted first and its
+  `e(Sigma)`/`e(b)` reused (`_ivsvar_gmm.ado:79-94`), then the GMM moment at `:199` is solved for the
+  structural impact coefficients. `fcast` works after it, as Stata allows.
+
+### Measured against Stata
+
+| quantity | difference |
+|---|---|
+| `var` point forecasts | `5.55e-16` (machine precision) |
+| `dynamic()` | `4.3e-13` |
+| `vec` point forecasts | `4.7e-13` |
+| `ivsvar` forecast | `6.11e-16` |
+| `ivsvar` `e(Sigma)` | identical to every digit |
+
+Stata's own `ivsvar` and `var` forecasts agree to `+0.00e+00`, which is why one reduced-form
+implementation serves both: structural constraints change how shocks are INTERPRETED, not the
+conditional mean.
+
+### Known limits
+
+- **`fcast` after `svar` is refused — by Stata itself** (`r(498)`: "may not be used after fitting an
+  overidentified SVAR model … fit it with var, then run fcast compute"). Stata refuses even an exactly
+  identified model, so the gate is the model type. This package raises with the same advice.
+- **Forecast standard errors** carry a measured residual: `0.78%` for `var`, a constant `0.3384%` for
+  `vec`. Stata computes the parameter-uncertainty term in `_varfstd`, which `which _varfstd` reports as
+  a built-in command; this package substitutes the delta method over `stata_cov_params` and a
+  finite-sample scale respectively. The exact `vec` factor lies between `N/(N-1)` and `(N-1)/(N-2)`;
+  recorded rather than guessed.
+- **`ivsvar`'s `mdist` estimator, multiple target shocks, and structural impact standard errors** are
+  not implemented. The first two need A/B constraint matrices; the third comes from Stata's compiled
+  `gmm` machinery. Each raises or reports `None` with its reason rather than inventing a number.
+
+---
+
 ## [0.4.1] - 2026-11-29
 
 ### Added

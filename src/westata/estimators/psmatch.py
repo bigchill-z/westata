@@ -629,22 +629,23 @@ def _teffects_psmatch_impl(
         if finite.any():
             xi2[~finite] = float(np.mean(xi2[finite]))
 
-        # THE WEIGHTS w_i ARE THE ESTIMAND. causal.pdf:549 writes the sum with a w_i on every term;
-        # for the ATE every observation contributes (w_i = 1, denominator n^2), while for the ATET only
-        # the treated do. Applying the ATE's denominator and tau to the ATET mixes two estimands, and
-        # measured it put the ATET standard error 16.3% high while the ATE's was only 2.8% off.
-        treated_mask = np.isin(np.arange(y.size), np.asarray(sorted(treated_set), dtype=int))
-        if str(estimand).strip().lower() == "ate":
-            weights = np.ones(y.size, dtype=float)
-        else:
-            weights = treated_mask.astype(float)
-        total_weight = float(np.sum(weights))
-        if total_weight <= 0.0:  # pragma: no cover - a treated set is never empty here
-            weights = np.ones(y.size, dtype=float)
-            total_weight = float(y.size)
-        tau_value = float(np.sum(weights * (yhat1 - yhat0)) / total_weight)
+        # THE ATET VARIANCE IS NOT THIS FORMULA WITH DIFFERENT WEIGHTS. MEASURED on nsw_dw.dta (445 rows):
+        # the ATE form applied to the ATET gives se 1512.611837 against Stata's 714.775825 -- 112% high.
+        # Two hypotheses were ruled out by measurement, not by argument:
+        #   * re-matching with h = nneighbor: 1.839 of Stata on nsw_dw, so the 0.996 that appeared on a
+        #     synthetic 400-row fixture was a coincidence of that fixture's treated fraction;
+        #   * re-weighting the sum to the treated: 1.267 on the synthetic fixture, 2.116 on nsw_dw.
+        # Stata's own ATET/ATE ratio is 0.9648 -- barely below the ATE -- while the ATE formula applied to
+        # the ATET is more than twice the ATE. The difference is therefore in the xi^2 MATCHING DOMAIN,
+        # which is inside Stata's compiled Mata, not in weights or h.
+        #
+        # Until that is solved the ATET reports nan: a number 112% off, presented as an interval, is the
+        # "plausible wrong number" failure this project logs, and an honest blank is strictly better.
+        if str(estimand).strip().lower() != "ate":
+            return float("nan")
+        tau_value = float(np.mean(yhat1 - yhat0))
         inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * (km**2 + 2.0 * km - kp)
-        return float(np.sum(weights * inside) / total_weight**2)
+        return float(np.sum(inside) / count**2)
 
     robust_variance = _robust_variance()
     chosen = ate if str(estimand).strip().lower() == "ate" else atet

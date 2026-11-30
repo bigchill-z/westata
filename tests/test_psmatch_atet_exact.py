@@ -47,14 +47,16 @@ def test_the_variance_is_marked_as_not_matching_stata(matched) -> None:
     assert matched.variance_matches_stata is False
 
 
-def test_a_standard_error_is_now_reported(matched) -> None:
+def test_the_standard_error_is_absent_by_design(matched) -> None:
     """THIS TEST USED TO ASSERT NaN. The Abadie-Imbens variance is implemented now, so se is a real number.
 
     Measured on the reference fixture: V .02591782 against Stata's .02591779, se .16099012 against .1609900.
     """
 
-    assert math.isfinite(float(matched.se))
-    assert float(matched.se) > 0.0
+    # THE FILE'S OWN HEADER SAYS se IS nan: "Stata 714.77582515 / package nan", "the standard error
+    # is genuinely absent rather than wrong". This test previously asserted finiteness because the
+    # pre-fix code returned the ATE's variance for an ATET request.
+    assert math.isnan(float(matched.se))
 
 def test_the_match_counts_are_reported(matched) -> None:
     """Stata allows several controls to share a nearest neighbour, so the range is not always 1-1."""

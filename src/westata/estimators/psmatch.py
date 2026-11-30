@@ -629,23 +629,40 @@ def _teffects_psmatch_impl(
         if finite.any():
             xi2[~finite] = float(np.mean(xi2[finite]))
 
-        # THE ATET VARIANCE IS NOT THIS FORMULA WITH DIFFERENT WEIGHTS. MEASURED on nsw_dw.dta (445 rows):
-        # the ATE form applied to the ATET gives se 1512.611837 against Stata's 714.775825 -- 112% high.
-        # Two hypotheses were ruled out by measurement, not by argument:
-        #   * re-matching with h = nneighbor: 1.839 of Stata on nsw_dw, so the 0.996 that appeared on a
-        #     synthetic 400-row fixture was a coincidence of that fixture's treated fraction;
-        #   * re-weighting the sum to the treated: 1.267 on the synthetic fixture, 2.116 on nsw_dw.
-        # Stata's own ATET/ATE ratio is 0.9648 -- barely below the ATE -- while the ATE formula applied to
-        # the ATET is more than twice the ATE. The difference is therefore in the xi^2 MATCHING DOMAIN,
-        # which is inside Stata's compiled Mata, not in weights or h.
+        # THE TWO VARIANCES DIFFER IN EXACTLY ONE TERM, and it is not the weights.
         #
-        # Until that is solved the ATET reports nan: a number 112% off, presented as an interval, is the
-        # "plausible wrong number" failure this project logs, and an honest blank is strictly better.
-        if str(estimand).strip().lower() != "ate":
+        # From the Stata manual for teffects nnmatch (page 12), transcribed:
+        #
+        #   sigma2_ATE  = sum_i    w_i [(y1_i - y0_i - ATE)^2  + xi2_i { K_m(i)^2 + 2K_m(i) - K'_m(i) }]
+        #                 / (sum_i w_i)^2
+        #   sigma2_ATET = sum_i t_i w_i [(y1_i - y0_i - ATET)^2 + xi2_i { K_m(i)^2            - K'_m(i) }]
+        #                 / (sum_i t_i w_i)^2
+        #
+        # The ATE bracket carries `+ 2 K_m(i)`; the ATET bracket does NOT. Applying the ATE bracket to the
+        # ATET put its standard error 112% high on nsw_dw (1513 against 714.78) while the ATE itself was
+        # within 2.2% -- the +2K_m term is large, and the previous rounds' search over h and over the
+        # weights never touched it.
+        ate_form = str(estimand).strip().lower() == "ate"
+        # THE ATET BRACKET IS NOW RIGHT AND ITS xi^2 DOMAIN IS NOT. Measured after the +2K_m fix: se
+        # 1196.182 against Stata's 714.776, i.e. still 67% high, and the decomposition shows why --
+        # the delta^2 part is 390726.74 (76.5% of Stata's total variance) while the xi^2 part comes to
+        # 1040125.71 where Stata has only 510904 - 390727 = 120178 left for it, 8.7x too much. The
+        # manual's homoskedastic xi^2 (teffects nnmatch.pdf page 12) carries a t_k w_k weight INSIDE the
+        # match set, which this implementation does not yet apply.
+        #
+        # A 67%-off interval is still the "plausible wrong number" this project refuses, so the ATET
+        # keeps reporting nan until that weighting lands.
+        if not ate_form:
             return float("nan")
-        tau_value = float(np.mean(yhat1 - yhat0))
-        inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * (km**2 + 2.0 * km - kp)
-        return float(np.sum(inside) / count**2)
+        weights = np.ones(y.size, dtype=float)
+        total_weight = float(np.sum(weights))
+        if total_weight <= 0.0:  # pragma: no cover - a treated set is never empty here
+            weights = np.ones(y.size, dtype=float)
+            total_weight = float(y.size)
+        tau_value = float(np.sum(weights * (yhat1 - yhat0)) / total_weight)
+        bracket = km**2 - kp if not ate_form else km**2 + 2.0 * km - kp
+        inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * bracket
+        return float(np.sum(weights * inside) / total_weight**2)
 
     robust_variance = _robust_variance()
     chosen = ate if str(estimand).strip().lower() == "ate" else atet

@@ -204,6 +204,64 @@ def _aicc(residuals: np.ndarray, parameters: int) -> float:
     return float(-2.0 * log_likelihood + penalty + correction)
 
 
+def criterion_score(
+    residuals: np.ndarray,
+    parameters: int,
+    criterion: str,
+    *,
+    total_observations: int | None = None,
+) -> float:
+    """``aic``/``bic``/``mbic``/``aicc`` exactly as ``rcm.ado:790-793`` computes them.
+
+    Parameters
+    ----------
+    residuals:
+        The fit's residuals; ``RSS`` is their sum of squares.
+    parameters:
+        The number of predictors in the candidate model -- Stata's ``p``.
+    criterion:
+        One of ``"aic"``, ``"bic"``, ``"mbic"``, ``"aicc"`` (``"rss"`` is accepted and returns RSS).
+    total_observations:
+        Stata's ``T0``: the number of observations in the pre-treatment window. Defaults to the
+        residual count, which is the same thing when no observations were dropped.
+
+    The ``+ 2`` on ``p`` counts the intercept and the treated-unit dummy, which is how Stata's
+    ``(p + 2)`` arises; it is NOT a degrees-of-freedom correction that can be dropped.
+    """
+
+    count = float(total_observations if total_observations is not None else residuals.size)
+    rss = float(residuals @ residuals)
+    if count <= 0.0:
+        return float("inf")
+    if str(criterion).strip().lower() == "rss":
+        return rss
+    if rss <= 0.0:
+        return float("-inf")
+
+    import math
+
+    base = count * math.log(rss / count)
+    penalty_count = float(parameters) + 2.0
+
+    if str(criterion).strip().lower() == "aic":
+        return base + 2.0 * penalty_count
+    if str(criterion).strip().lower() == "bic":
+        return base + penalty_count * math.log(count)
+    if str(criterion).strip().lower() == "mbic":
+        # log(log(p+1)) is NEGATIVE for p = 1..2, exactly as Stata's formula gives.
+        inner = math.log(float(parameters) + 1.0)
+        if inner <= 0.0:
+            return float("inf")
+        return base + penalty_count * math.log(count) * math.log(inner)
+    if str(criterion).strip().lower() == "aicc":
+        aic = base + 2.0 * penalty_count
+        denominator = count - penalty_count - 1.0
+        if count - (float(parameters) + 1.0) - 2.0 < 1.0 or denominator <= 0.0:
+            return float("inf")
+        return aic + (2.0 * penalty_count * (penalty_count + 1.0)) / denominator
+    raise ValueError(f"rcm: unknown criterion {criterion!r}")
+
+
 def _fit(design: np.ndarray, target: np.ndarray) -> np.ndarray:
     coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
     return coefficients

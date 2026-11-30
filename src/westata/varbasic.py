@@ -218,6 +218,10 @@ class IrfResults(ResultSerialisation):
     responses: tuple[ImpulseResponse, ...] = ()
     #: The estimated regressor matrix, needed to rebuild each equation's coefficient covariance.
     design: np.ndarray = field(default=None, repr=False)  # type: ignore[assignment]
+    #: The FULL observed series (rows x variables), including the rows the lags consumed.
+    #: ``fcast_compute`` seeds its recursion from the last ``lags`` rows of THIS rather than from
+    #: the estimation sample: on data with a gap the sample does not end where the series does.
+    endog: np.ndarray = field(default=None, repr=False)  # type: ignore[assignment]
     #: Regressor names in design order -- ``["L1.dlny", "_cons"]`` for a one-lag VAR(1).
     regressor_names: tuple[str, ...] = ()
     #: The lag argument VERBATIM: an ``int`` p for a single block at distance p, or the tuple of
@@ -226,6 +230,16 @@ class IrfResults(ResultSerialisation):
     lag_orders: "int | tuple[int, ...]" = 1
 
     # ---------------------------------------------------------------- R4 result surface
+    @property
+    def sigma_u(self) -> "np.ndarray":
+        """The residual covariance, Stata's ``e(Sigma)``.
+
+        ``VARResults`` calls this ``sigma_u`` and ``IrfResults`` stores it as ``sigma``; ``fcast_compute``
+        reads ``sigma_u``, so this is the alias that keeps one name in the forecast code.
+        """
+
+        return np.asarray(self.sigma, dtype=float)
+
     @property
     def params(self) -> "np.ndarray":
         """The VAR coefficients, flattened in Stata's (regressor, equation) order."""
@@ -249,6 +263,28 @@ class IrfResults(ResultSerialisation):
             for column in range(np.asarray(self.coefficients).shape[1])
         ]
         return np.concatenate(per_equation)
+
+    def cov_params(self) -> "np.ndarray":
+        """The VAR coefficient covariance, ``Sigma (x) (X'X)^-1`` in this class's normalisation.
+
+        `bse` above already reads ``sigma`` as normalised by T rather than T-k, so the Kronecker product
+        uses the same convention: the two must agree or the standard errors and the covariance would
+        disagree by a factor of T/(T-k).
+
+        Layout: STATTA's, i.e. equation-major, matching ``params``. Row ``e*k + r`` is regressor ``r`` of
+        equation ``e``, which is the order ``fcast``'s gradient walks.
+        """
+
+        sigma = np.asarray(self.sigma, dtype=float)
+        design = np.asarray(self.design, dtype=float)
+        xtx_inv = np.linalg.pinv(design.T @ design)
+        return np.kron(sigma, xtx_inv)
+
+    @property
+    def stata_cov_params(self) -> "np.ndarray":
+        """``cov_params`` under the name ``fcast_compute`` reads, since it is already in Stata order."""
+
+        return self.cov_params()
 
     @property
     def e(self) -> "dict[str, float]":
@@ -916,6 +952,7 @@ def varbasic(
         chi2_p=tuple(chi2_p),
         parms=parms,
         design=design,
+        endog=raw,
     )
 
 # ---------------------------------------------------------------- IRF

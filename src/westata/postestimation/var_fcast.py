@@ -182,8 +182,24 @@ def _endog_matrix(result: Any) -> np.ndarray:
     )
 
 
+def _lag_distances(result: Any, lags: int) -> list[int]:
+    """The DISTANCES the model's lag blocks sit at, in block order.
+
+    A VAR(2) sits at 1 and 2; `varbasic(..., lags=2)` sits at 2 alone. Reading only ``lags`` cannot tell
+    them apart because the lag argument is verbatim, so ``lag_orders`` is consulted when present.
+    """
+
+    orders = getattr(result, "lag_orders", None)
+    if isinstance(orders, (tuple, list)) and orders:
+        return [int(order) for order in orders]
+    if isinstance(orders, int) and orders > 0:
+        # A single int is the verbatim lag argument: one block at that distance.
+        return [int(orders)]
+    return list(range(1, lags + 1))
+
+
 def _history(result: Any, neqs: int, lags: int) -> list[np.ndarray]:
-    """The last ``lags`` observations, most recent first, in the model's variable order."""
+    """The observations the lag blocks read, most recent first, in the model's variable order."""
 
     endog = _endog_matrix(result)
     if endog.shape[1] != neqs:
@@ -191,12 +207,14 @@ def _history(result: Any, neqs: int, lags: int) -> list[np.ndarray]:
             f"fcast: the observed series has {endog.shape[1]} column(s) but the model has "
             f"{neqs}; the fit and the result disagree"
         )
-    if endog.shape[0] < lags:
+    distances = _lag_distances(result, lags)
+    deepest = max(distances) if distances else lags
+    if endog.shape[0] < deepest:
         raise ConsistencyError(
-            f"fcast: the model has {endog.shape[0]} observation(s) but needs at least "
-            f"{lags} to seed the recursion"
+            f"fcast: the model has {endog.shape[0]} observation(s) but its deepest lag needs "
+            f"{deepest} to seed the recursion"
         )
-    return [endog[-lag].copy() for lag in range(1, lags + 1)]
+    return [endog[-distance].copy() for distance in distances]
 
 
 def _forecast_path(

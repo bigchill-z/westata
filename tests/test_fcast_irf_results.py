@@ -103,3 +103,75 @@ def test_the_irf_result_carries_the_lag_count_in_lag_orders(frame) -> None:
     irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
     assert int(irf.lags) == 1
     assert int(irf.lag_orders) == 2
+
+# ---------------------------------------------------------------- fcast on IrfResults
+
+
+def test_irf_results_carry_the_full_series(frame) -> None:
+    """fcast seeds from the observed values, so IrfResults must keep them, not just the design."""
+
+    irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
+    assert np.asarray(irf.endog).shape == frame.shape
+
+
+def test_irf_results_expose_sigma_under_both_names(frame) -> None:
+    """`VARResults` calls the residual covariance `sigma_u`, `IrfResults` stores it as `sigma`."""
+
+    irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
+    assert np.allclose(np.asarray(irf.sigma_u), np.asarray(irf.sigma))
+
+
+def test_irf_results_provide_cov_params(frame) -> None:
+    """fcast's parameter term needs the coefficient covariance; it is Sigma (x) (X'X)^-1 here."""
+
+    irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
+    covariance = np.asarray(irf.cov_params())
+    rows = np.asarray(irf.design).shape[1]
+    neqs = len(irf.names)
+    assert covariance.shape == (rows * neqs, rows * neqs)
+
+
+def test_fcast_runs_to_completion_on_irf_results(frame) -> None:
+    from westata.postestimation.var_fcast import fcast_compute
+
+    irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
+    outcome = fcast_compute(irf, "f_", steps=3)
+    assert outcome.values.shape == (3, 2)
+    assert np.all(np.isfinite(outcome.values))
+    assert np.all(np.isfinite(outcome.standard_errors))
+
+
+def test_the_irf_seed_uses_the_lag_distance_not_consecutive_rows(frame) -> None:
+    """THE BUG THIS FIXED: `varbasic(..., lags=2)` is `y_t = c + A y_{t-2}`, so the seed is y_{n-2}.
+
+    Reading the last `lags` (= 1) consecutive rows gives y_{n-1} and a forecast that looks plausible while
+    being wrong. Measured before the fix: the forecast matched the y_{n-1} formula ([.21905, .01894])
+    instead of the y_{n-2} one ([.00219, -.08565]).
+    """
+
+    from westata.postestimation.var_fcast import fcast_compute
+
+    irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
+    coefficients = np.asarray(irf.coefficients, dtype=float)
+    series = np.asarray(irf.endog, dtype=float)
+    constant = coefficients[2, :]
+    matrix = np.array([
+        [coefficients[0, 0], coefficients[1, 0]],
+        [coefficients[0, 1], coefficients[1, 1]],
+    ])
+    hand_lag2 = constant + matrix @ series[-2, :]
+    hand_lag1 = constant + matrix @ series[-1, :]
+
+    ours = fcast_compute(irf, "f_", steps=1, nose=True).values[0]
+    assert np.allclose(ours, hand_lag2), "must seed from y_(n-2) for a lag-2 block"
+    assert not np.allclose(ours, hand_lag1), "y_(n-1) is the wrong seed here"
+
+
+def test_an_ordinary_var_still_seeds_with_consecutive_lags(frame) -> None:
+    """VAR(2) has blocks at 1 and 2, so the two readings coincide and nothing may change."""
+
+    from westata.postestimation.var_fcast import fcast_compute
+
+    fitted = ws.VAR(frame, lags=2).fit()
+    outcome = fcast_compute(fitted, "f_", steps=1, nose=True)
+    assert np.allclose(outcome.values[0], [0.817802, 0.30476473], atol=1e-5)

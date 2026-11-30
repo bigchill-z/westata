@@ -120,15 +120,13 @@ def _coefficient_blocks(result: Any, neqs: int, lags: int) -> tuple[list[np.ndar
         raise ConsistencyError(
             f"fcast: params has {params.ndim} dimensions; expected 1 (IrfResults) or 2 (VARResults)"
         )
-    # WHERE IS THE CONSTANT? The two result types disagree:
-    #   VARResults.params  -> rows are (const, L1.y1, L1.y2, ..., Lp.yk)          const FIRST
-    #   IrfResults.params  -> rows are (L1.y1, L1.y2, ..., Lp.yk, _cons) measured  const LAST
-    # `varbasic` reports regressor_names ('L2.', 'L2.', '_cons'), which is how the second case is
-    # identified; a result without that attribute keeps the statsmodels convention.
-    names = tuple(str(name) for name in getattr(result, "regressor_names", ()) or ())
-    const_last = bool(names) and names[-1] == "_cons"
-    # A lag-only model (lags=1) has one block of neqs lag rows either way; with the constant last the
-    # lag rows start at 0 instead of 1.
+    # WHERE IS THE CONSTANT?
+    #   VARResults (no `lag_orders` attribute) -> params always start with the constant.
+    #   IrfResults carries `lag_orders`; its params put the constant FIRST when a tuple of lag
+    #     blocks was retained (lags=(1,2)) and LAST for Stata's single-block `lags(2)`.
+    # `regressor_names` cannot distinguish these: it always ends in '_cons' (printed order).
+    orders = getattr(result, "lag_orders", None)
+    const_last = isinstance(orders, (int, np.integer))
     offset = 0 if const_last else 1
 
     blocks = [np.zeros((neqs, neqs)) for _ in range(lags)]
@@ -137,8 +135,9 @@ def _coefficient_blocks(result: Any, neqs: int, lags: int) -> tuple[list[np.ndar
         for variable in range(neqs):
             for lag in range(1, lags + 1):
                 blocks[lag - 1][respond, variable] = column[offset + (lag - 1) * neqs + variable]
-    const_row = -1 if const_last else 0
-    intercept = np.array([params[const_row, respond] for respond in range(neqs)], dtype=float)
+    intercept = np.array(
+        [params[-1 if const_last else 0, respond] for respond in range(neqs)], dtype=float
+    )
     return blocks, intercept
 
 
@@ -434,8 +433,32 @@ def fcast_compute(
     parameter_count = neqs * (lags * neqs + 1)
     covariance = getattr(result, "stata_cov_params", None)
     if covariance is None:
-        covariance = np.asarray(result.cov_params, dtype=float)
+        covariance = getattr(result, "cov_params", None)
+        # `IrfResults.cov_params` is a method here; `VARResults.cov_params` is already an array.
+        if callable(covariance):
+            covariance = covariance()
     covariance = np.asarray(covariance, dtype=float)
+
+    # Only IrfResults with a TUPLE of lag orders (lags(1/2), several blocks) needs the permutation.
+    # Verified on that shape: its `stata_cov_params` is equation-major with the constant first,
+    # while `_parameter_gradient` expects lag-major within each equation (L1y1,L2y1,L1y2,L2y2,
+    # const). Brute-forced on a two-variable VAR(2), the needed permutation is (1,3,2,4,0,6,8,7,
+    # 9,5), reproduced by the formula below. Without it the SE inflates from Stata's .014 to .35.
+    # VARResults and IrfResults with a scalar `lag_orders` (Stata's single-block lags(2)) keep the
+    # covariance as stored -- neither has a Stata SE capture here to justify rearranging it.
+    orders = getattr(result, "lag_orders", None)
+    if isinstance(orders, tuple):
+        slots = lags * neqs + 1
+        permutation = np.empty(neqs * slots, dtype=int)
+        for equation in range(neqs):
+            base = equation * slots
+            position = 0
+            for _lag in range(lags):
+                for variable in range(neqs):
+                    permutation[base + position] = base + 1 + variable * lags + _lag
+                    position += 1
+            permutation[base + lags * neqs] = base
+        covariance = covariance[np.ix_(permutation, permutation)]
 
     gradient = _parameter_gradient(
         blocks, intercept, history, neqs, horizon, parameter_count

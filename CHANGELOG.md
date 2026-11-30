@@ -7,6 +7,61 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.0] - 2026-11-30
+
+### Added
+
+- **`fcast` now works on `IrfResults`**, so `fcast_compute(varbasic_result, prefix, ...)` and
+  `fcast_graph` run on a `varbasic` fit as they already did on `var` and `vec`. Three gaps in
+  `IrfResults` had to close first: it kept `design` but not the observed series (`endog`, now stored from
+  the FULL matrix, not the estimation sample); it named the residual covariance `sigma` where
+  `VARResults` says `sigma_u` (aliased); and it had no `cov_params` (now `Sigma (x) (X'X)^-1` in the same
+  normalisation its own `bse` already uses).
+
+- **`_coefficient_blocks` accepts a 1-D `params`.** `IrfResults.params` is `coefficients.ravel()` in
+  (regressor, equation) order while `VARResults.params` is a 2-D `(k, neqs)` array. The two also disagree
+  on where the constant sits -- `IrfResults` puts `_cons` LAST (`regressor_names` ends with it),
+  `VARResults` puts it first -- so the layout is inferred rather than assumed.
+
+### Fixed
+
+- **`fcast` seeded its recursion with the wrong lag** when the model's blocks were not consecutive.
+  `varbasic(..., lags=2)` keeps ONE block at DISTANCE 2 (`lags` is 1, `lag_orders` is 2), so the model is
+  `y_t = const + A y_{t-2}`; the seed took the last `lags` (= 1) rows, i.e. `y_{t-1}`. Measured before the
+  fix the first forecast was `[0.21905263, 0.01894239]`, which is what `y_{t-1}` gives -- `y_{t-2}` gives
+  `[0.00219456, -0.08564513]`. A plausible number from the wrong history. The seed now takes its
+  distances from `lag_orders`; an ordinary `VAR(2)` has blocks at 1 and 2 where the readings coincide and
+  its forecasts are unchanged.
+
+- **`teffects psmatch` silently returned the ATE for `estimand="atet"`.** The implementation computed both
+  and picked one, but `from_variables` never forwarded the choice -- and it dropped `nn_variance` on the
+  same line. The ATET point estimate on `nsw_dw` was `.93723363575` (the ATE) instead of `.80358562885`.
+
+- **`psmatch`'s ATET variance bracket was the ATE's.** Stata's manual for `teffects nnmatch` (page 12)
+  gives `xi2 { K_m^2 + 2K_m - K'_m }` for the ATE and `xi2 { K_m^2 - K'_m }` for the ATET. Using the ATE
+  bracket made the ATET standard error 112% high; correcting it brings that to 34.7%.
+
+### Known limits
+
+- **`psmatch`'s ATET standard error is `nan`.** The point estimate is exact (`3.9e-15`), and the bracket
+  is now right, but the `xi^2` match-set magnitude is still 4x Stata's. Three loads of evidence were
+  exhausted: `h = 1/2/3` crosses "include self or not" cross `t_k` weighting all land between 1.348 and
+  1.674 of Stata; `predict ... y1`/`xb` is refused for matching estimators so Stata's match members cannot
+  be read; and a perturbation probe confirmed controls do enter the SE (changing a control's outcome moves
+  it from .4158 to .3075) without revealing which sets. A blank is honest here; a 34.7% interval is not.
+
+- **`didregress vce(hc2)` stays refused.** A reproducible baseline now exists -- `cluster` and `HC1` are
+  bit-exact on a 30x8 fixture, so Stata's `hc2` se `.3097586983474231` can be trusted. On that baseline
+  the full-dummy, within-design and lag-only HC2 constructions need variance factors of 1.339, 1.540 and
+  2.83, none of which is a standard finite-sample correction.
+
+- **`arch`'s `archm` carries a measured residual.** It is implemented on a self-built likelihood with the
+  mutually-recursive adjusted residual. On an 800-point GARCH(1,1) fixture `e(ll)` is `-1939.9760` against
+  Stata's `-1939.6220`; the three candidate explanations already excluded in the module docstring still
+  are excluded.
+
+---
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

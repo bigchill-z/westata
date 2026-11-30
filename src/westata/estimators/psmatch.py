@@ -215,6 +215,7 @@ class TreatmentEffectsPsmatch:
         treatment_model: str = "logit",
         fweight: Any = None,
         nn_variance: int = 2,
+        estimand: str = "ate",
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -228,6 +229,10 @@ class TreatmentEffectsPsmatch:
         # The variance pass's match count, Stata's `nn()` inside `vce(robust, nn(#))`. It is separate
         # from `nneighbor` (the point estimate's `nn()`) and defaults to Stata's 2.
         self.nn_variance = int(nn_variance)
+        # `ate` or `atet`. The implementation computes BOTH and picks one, so this is only a choice
+        # of which number to report -- but it must reach the implementation, or `atet` silently
+        # returns the ATE, which is what happened before this parameter existed.
+        self.estimand = str(estimand).strip().lower()
 
     @classmethod
     def from_variables(
@@ -243,6 +248,7 @@ class TreatmentEffectsPsmatch:
         treatment_model: str = "logit",
         fweight: Any = None,
         nn_variance: int = 2,
+        estimand: str = "ate",
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -268,6 +274,11 @@ class TreatmentEffectsPsmatch:
             fweight=(
                 frame[str(fweight)].to_numpy(dtype=float) if fweight is not None else None
             ),
+            # BOTH OF THESE WERE DROPPED HERE. Every argument above was forwarded, so the omission
+            # was invisible: a caller asking for `estimand="atet"` silently got the ATE, and one
+            # asking for `nn_variance=3` silently got 2.
+            nn_variance=nn_variance,
+            estimand=estimand,
         )
 
     def fit(self) -> PsmatchResults:
@@ -289,6 +300,7 @@ class TreatmentEffectsPsmatch:
                 caliper=self.caliper,
                 tmodel=self.treatment_model,
                 nn_variance=self.nn_variance,
+                estimand=self.estimand,
             )
         weights = np.asarray(self.fweight, dtype=float).reshape(-1)
         if weights.size != np.asarray(self.response, dtype=float).size:
@@ -312,6 +324,7 @@ class TreatmentEffectsPsmatch:
             caliper=self.caliper,
             tmodel=self.treatment_model,
             nn_variance=self.nn_variance,
+            estimand=self.estimand,
         )
 
 
@@ -616,9 +629,22 @@ def _teffects_psmatch_impl(
         if finite.any():
             xi2[~finite] = float(np.mean(xi2[finite]))
 
-        tau_value = float(np.mean(yhat1 - yhat0))
+        # THE WEIGHTS w_i ARE THE ESTIMAND. causal.pdf:549 writes the sum with a w_i on every term;
+        # for the ATE every observation contributes (w_i = 1, denominator n^2), while for the ATET only
+        # the treated do. Applying the ATE's denominator and tau to the ATET mixes two estimands, and
+        # measured it put the ATET standard error 16.3% high while the ATE's was only 2.8% off.
+        treated_mask = np.isin(np.arange(y.size), np.asarray(sorted(treated_set), dtype=int))
+        if str(estimand).strip().lower() == "ate":
+            weights = np.ones(y.size, dtype=float)
+        else:
+            weights = treated_mask.astype(float)
+        total_weight = float(np.sum(weights))
+        if total_weight <= 0.0:  # pragma: no cover - a treated set is never empty here
+            weights = np.ones(y.size, dtype=float)
+            total_weight = float(y.size)
+        tau_value = float(np.sum(weights * (yhat1 - yhat0)) / total_weight)
         inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * (km**2 + 2.0 * km - kp)
-        return float(np.sum(inside) / count**2)
+        return float(np.sum(weights * inside) / total_weight**2)
 
     robust_variance = _robust_variance()
     chosen = ate if str(estimand).strip().lower() == "ate" else atet

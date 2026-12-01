@@ -7,6 +7,36 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.1] - 2026-12-01
+
+### Fixed
+
+- **`varbasic -> fcast_compute -> fcast_graph` now reproduces Stata's numbers.** The chain was accepted
+  but gave wrong values from a `varbasic` result. Two layout bugs, both measured against a StataNow 19.5
+  capture:
+
+  1. `_coefficient_blocks` found the constant from `regressor_names`, but that tuple follows the PRINTED
+     table (constant last) while the coefficient matrix puts it first when several lag blocks are kept
+     (`lags(1/2)`). Every lag block was read one row off and the forecasts scattered between 2 and 50
+     where Stata gives .008 to .056. The discriminator is now `lag_orders`: a tuple means `lags(1/2)`
+     (constant first), a scalar means Stata's single-block `lags(2)` (constant last). `VARResults` has no
+     `lag_orders` and keeps the constant first.
+  2. `IrfResults`'s coefficient covariance is equation-major while `_parameter_gradient` walks
+     lag-major within each equation. Pairing them inflated the step-1 SE from Stata's .014 to .35. The
+     permutation is now applied and gated on the tuple `lag_orders` shape that was actually verified.
+
+  All 20 point estimates now match Stata within `4.9e-09`, and the two result types produce identical
+  values and standard errors. Step-1 SEs are `.014154`/`.002566` against Stata's `.014250`/`.002584` --
+  the same small degrees-of-freedom difference the `VARResults` path already had.
+
+### Verified
+
+Full suite: 11102 passed, 0 failed, 22 skipped. Five new tests pin the chain: acceptance of `IrfResults`,
+all 20 point estimates, the SE scale, agreement between the `VARResults` and `IrfResults` paths, and
+`fcast_graph` with `observed`.
+
+---
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

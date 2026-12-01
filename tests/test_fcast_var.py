@@ -164,11 +164,19 @@ def test_the_companion_blocks_follow_statas_parameter_order(fitted) -> None:
     reproduce the point forecasts, which they cannot do under the wrong order.
     """
 
-    from westata.postestimation.var_fcast import _coefficient_blocks, _forecast_path, _history
+    from westata.postestimation.var_fcast import (
+        _coefficient_blocks,
+        _forecast_path,
+        _history,
+        _lag_distances,
+    )
 
-    blocks, intercept = _coefficient_blocks(fitted, 2, 2)
-    history = _history(fitted, 2, 2)
-    path = _forecast_path(blocks, intercept, history, 2, 4)
+    distances = _lag_distances(fitted, int(fitted.lags))
+    blocks, intercept = _coefficient_blocks(fitted, 2, len(distances))
+    history = _history(fitted, 2, distances)
+    path = _forecast_path(
+        blocks, intercept, history, 2, 4, distances=distances
+    )
     assert np.max(np.abs(path - STATA_POINT)) < 1e-12
 
 # Stata `fcast compute d_, step(3) dynamic(118)` on the same fixture, with `var y1 y2, lags(1/2)`.

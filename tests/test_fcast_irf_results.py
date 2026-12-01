@@ -1,15 +1,16 @@
 """Tests for _coefficient_blocks accepting a 1-D params vector (IrfResults's shape).
 
-Two result types expose a fitted VAR and they disagree on the layout of `params`:
+Two result types expose a fitted VAR with the SAME row order:
 
     VARResults.params   (k, neqs), rows = (const, L1.y1, L1.y2, ..., Lp.yk)   const FIRST
-    IrfResults.params   FLAT, params[g*neqs + e], reshaped to (k, neqs)        const LAST
+    IrfResults.params   FLAT, params[g*neqs + e], reshaped to (k, neqs)        const FIRST
 
 Measured on `varbasic(frame, ['y1','y2'], lags=2)`: `coefficients` is (3, 2) with rows
-(L2.y1, L2.y2, _cons), `params` is those 6 numbers, and `regressor_names` ends with '_cons'.
+(_cons, L2.y1, L2.y2), `params` is those 6 numbers, and `regressor_names` still ends with
+'_cons' because that tuple follows the PRINTED table, not the coefficient rows.
 
-The lag structure also comes from IrfResults.lag_orders, not its `lags` attribute -- `lags` is 1 while
-`lag_orders` is 2 on that fit, so the L2 rows are the single lag block.
+The lag structure comes from IrfResults.lag_orders, not its `lags` attribute -- `lags` is 1 while
+`lag_orders` is 2 on that fit, so the L2 row is the single lag block whose DISTANCE is 2.
 """
 
 from __future__ import annotations
@@ -51,16 +52,21 @@ def test_a_flat_params_vector_is_reshaped_regressor_major(frame) -> None:
     assert np.allclose(np.asarray(irf.params).reshape(coefficients.shape), coefficients)
 
 
-def test_the_irf_layout_places_the_constant_last(frame) -> None:
+def test_the_irf_layout_places_the_constant_first_for_scalar_lags(frame) -> None:
+    """The coefficient rows are (_cons, L2.y1, L2.y2), the same as VARResults.
+
+    ``regressor_names`` ends with ``_cons`` because it follows the PRINTED
+    table; the coefficient matrix puts the deterministic term FIRST.  An earlier
+    version of this test asserted the constant LAST and then built its expected
+    values from the same wrong row, which is how the reader and the test agreed
+    with each other and neither agreed with Stata.
+    """
+
     irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
     coefficients = np.asarray(irf.coefficients, dtype=float)
     blocks, intercept = _coefficient_blocks(irf, 2, 1)
-    # rows are (L2.y1, L2.y2, _cons): the two lag rows feed A1, the last row is the constant
-    assert np.allclose(blocks[0][0, 0], coefficients[0, 0])
-    assert np.allclose(blocks[0][0, 1], coefficients[1, 0])
-    assert np.allclose(blocks[0][1, 0], coefficients[0, 1])
-    assert np.allclose(blocks[0][1, 1], coefficients[1, 1])
-    assert np.allclose(intercept, coefficients[2, :])
+    assert np.allclose(intercept, coefficients[0, :])
+    assert np.allclose(blocks[0], coefficients[1:, :].T)
 
 
 def test_the_varresults_layout_keeps_the_constant_first(frame) -> None:
@@ -154,11 +160,10 @@ def test_the_irf_seed_uses_the_lag_distance_not_consecutive_rows(frame) -> None:
     irf = ws.varbasic(frame, ["y1", "y2"], lags=2)
     coefficients = np.asarray(irf.coefficients, dtype=float)
     series = np.asarray(irf.endog, dtype=float)
-    constant = coefficients[2, :]
-    matrix = np.array([
-        [coefficients[0, 0], coefficients[1, 0]],
-        [coefficients[0, 1], coefficients[1, 1]],
-    ])
+    # rows are (_cons, L2.y1, L2.y2): the lag block is rows 1: and its matrix
+    # is (response, variable) = coefficients[1:, :].
+    constant = coefficients[0, :]
+    matrix = coefficients[1:, :].T
     hand_lag2 = constant + matrix @ series[-2, :]
     hand_lag1 = constant + matrix @ series[-1, :]
 

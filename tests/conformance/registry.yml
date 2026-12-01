@@ -1215,6 +1215,18 @@
   date: 2026-11-17
   notes: "E3 for the command's own printed block, which is byte-identical on both captures (39 lines, zero differences). Four behaviours are load-bearing and each was measured: (1) the residual covariance is normalised by T, not T-k -- /(T-k) gives se 0.1514890 against Stata's 0.1468267, a 3.2% gap that shifts every band; (2) `lags(p)` keeps ONLY lag p, not the range 1..p, so the response is exactly zero on every step that is not a multiple of p, while a bare `varbasic` keeps L1 AND L2 (varbasic.ado:19 sets `local lags \"1 2\"`); (3) `varbasic ..., irf` prints only the estimation block -- the responses need `irf table`, which is what irf_table() does; (4) THE LAG IS TAKEN ON THE TIME AXIS, NOT ON ROW POSITION. Measured defect fixed this round: with `drop if year == 1989` the row-position shift kept 33 observations (Stata 32) and paired 1990 with 1988, i.e. with a different year entirely, moving L1 to .5017/.0495 under the wrong sample; the estimates now reproduce Stata's 32-row sample exactly. Related refusals, all matching `tsset`: a `time` naming a missing column (previously silently degraded to `Sample: (not recorded)`), a time axis with missing values, and duplicate periods. Evidence level is scoped to the single-equation case the captures cover; `varbasic` accepts a single variable where statsmodels refuses one, so the SEs and the IRF are computed here rather than delegated."
 
+- command: fcast compute
+  level: E2
+  tolerance: 4.5e-3
+  sources:
+    - type: published_output
+      ref: "__varfcast_fcast.ado v1.6.7 (StataNow 19.5), Note 1 at :1004-1033 documents the compiled _varfstd. Five live captures by scripts/capture_fcast_fixtures.py into tests/conformance/stata_fixtures/fcast_var.json: univariate VAR(1) and VAR(2), bivariate VAR(1) and VAR(2), and bivariate `var ..., lags(2)` (one block at distance 2). Each case stores the input observations, e(b), e(V), e(Sigma), e(G), and the fcast compute forecasts and standard errors at %24.17g."
+    - type: invariant
+      ref: "tests/test_fcast_var_standard_errors.py replays all five cases. The univariate VAR(1) and the bivariate VAR(1) standard errors match BIT-IDENTICALLY (1.9e-16 and 2.1e-16) and the point forecasts match to 3.1e-15 in every case. The other three cases agree within 4.5e-3 relative. The file also asserts that the swapped Kronecker product (Phi on the RIGHT) FAILS, so it is sensitive to the defect it documents."
+  verified_by: lead
+  date: 2026-12-02
+  notes: "E2 rather than E3 because the multi-lag and sparse-lag standard errors carry a measured residual (worst 4.5e-3), and both directions are shown: the VAR(1) cases are exact, so this is not a single unexplained scale factor. Six independent defects were fixed, and each one alone leaves a plausible residual of its own: (1) the parameter term is the sample-averaged Qt V2 Qt'/T from Note 1, not the delta derivative of one forecast path (the old form was 20% low by horizon 5); (2) Phi_i multiplies the Kronecker block from the LEFT (0.4% at h=2, 25% by h=5 otherwise); (3) Z_t uses the ORIGINAL row numbers (0.3-0.7% otherwise); (4) IrfResults' coefficient rows put the constant FIRST for scalar lag orders too (one row off for every lag otherwise); (5) a sparse lags(2) block sits at distance 2 (11-17% otherwise); (6) the equation-major to variable-major Kronecker permutation must be one reshape, because a per-equation copy drops every cross-equation covariance (0.4% otherwise). The remaining residual on multi-lag and sparse-lag models is not attributed; options.md and GAP_REGISTER.md record the measurements rather than claiming bit-identity."
+
 - command: irf graph / irf ograph / irf cgraph
   level: E3
   tolerance: 1.0e-9

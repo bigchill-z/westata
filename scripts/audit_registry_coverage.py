@@ -85,6 +85,13 @@ NO_TABLE = {
     # StataNow 19.5 captures (plain and gapped) in tests/test_varbasic_*.py, which is a stronger
     # check than a column sweep.
     "varbasic": "VAR estimation block compared byte-for-byte against two Stata captures",
+    # fcast compute writes VARIABLES (prefix_var plus _se/_lb/_ub) and prints nothing, so the
+    # TABLE-layout sweep has nothing to compare. Its forecasts and standard errors are pinned
+    # in tests/test_fcast_var_standard_errors.py against five live StataNow 19.5 captures.
+    "fcast compute": (
+        "writes variables, no table; forecasts and standard errors compared against five "
+        "committed full-precision Stata captures in test_fcast_var_standard_errors.py"
+    ),
     # irf graph produces GRAPHS, so there is no table for the layout sweep to compare. The
     # series behind each figure is pinned instead: tests/test_irf_graph.py checks all five
     # statistics against a live `irf table <stat>, noci` capture at steps 0..4 (within 5e-6,

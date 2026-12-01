@@ -222,7 +222,11 @@ class IrfResults(ResultSerialisation):
     #: ``fcast_compute`` seeds its recursion from the last ``lags`` rows of THIS rather than from
     #: the estimation sample: on data with a gap the sample does not end where the series does.
     endog: np.ndarray = field(default=None, repr=False)  # type: ignore[assignment]
-    #: Regressor names in design order -- ``["L1.dlny", "_cons"]`` for a one-lag VAR(1).
+    #: Original row positions of the estimation sample.  ``fcast_compute`` needs these to build
+    #: Stata's standard-error regressors on the FULL series instead of a compacted sample.
+    sample_rows: tuple[int, ...] = ()
+    #: Regressor names in PRINTED table order -- ``["L1.dlny", "_cons"]`` for a one-lag VAR(1).
+    #: The coefficient/design rows themselves put the constant first.
     regressor_names: tuple[str, ...] = ()
     #: The lag argument VERBATIM: an ``int`` p for a single block at distance p, or the tuple of
     #: retained lags. The IRF needs the distinction -- Stata's ``lags(2)`` alone is a 2-period
@@ -953,6 +957,7 @@ def varbasic(
         parms=parms,
         design=design,
         endog=raw,
+        sample_rows=tuple(int(position) for position in kept_positions),
     )
 
 # ---------------------------------------------------------------- IRF

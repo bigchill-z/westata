@@ -291,9 +291,9 @@ try:  # pragma: no cover - the fallback is exercised only from an uninstalled tr
     try:
         __version__ = _distribution_version("westata")
     except PackageNotFoundError:
-        __version__ = "0.6.1"
+        __version__ = "0.6.2"
 except Exception:  # pragma: no cover - very old interpreters
-    __version__ = "0.6.1"
+    __version__ = "0.6.2"
 
 
 def ssc(**kwargs: object) -> SSC:

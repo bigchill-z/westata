@@ -7,6 +7,31 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.2] - 2026-12-01
+
+### Fixed
+
+- **`fcast_graph` now draws comparable panels and one image per call.** Three presentation defects,
+  reported from a real session:
+
+  - Every subgraph picked its own y range, so on `dinf`/`unem` one panel read `-0.04..0.04` while the
+    next read `0.00..0.08`. Equal-sized movements looked unequal and the panels could not be compared
+    by eye. A new `same_y` argument (**default `True`**) unifies the scale, matching Stata and this
+    package's own `irf_graph`. Pass `same_y=False` for independent scales.
+  - The figure title read `Dynamic forecasts, prefix 'f_', 10 step(s)` -- the internal prefix and the
+    horizon, which restate the request instead of describing the plot. It now names the forecasted
+    variables: `Forecasts of dinf, unem`.
+  - In Jupyter (VS Code's extension included) the figure appeared **twice**. `plt.subplots` left it
+    registered with pyplot, so the inline backend drew it and the returned `Figure` was displayed as
+    well. It now goes through `westata.plotting.make_axes`, the same helper the other twelve plot
+    entry points use, leaving `plt.get_fignums() == []`.
+
+- **`FcastResults.summary()` carries the same wording.** Its header was the second place with the
+  meaningless text; it now reads `Forecasts of dinf, unem, 10 step(s), 95% bounds`. `prefix` still
+  controls the `to_frame()` column names (`f_dinf`, `f_dinf_se`, ...), so it is unchanged.
+
+---
+
 ## [0.6.1] - 2026-12-01
 
 ### Fixed

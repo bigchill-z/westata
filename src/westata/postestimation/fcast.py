@@ -142,10 +142,17 @@ class FcastResults:
         return fcast_graph(self, **kwargs)
 
     def summary(self) -> str:
-        """Stata's ``fcast compute`` does not print a table, so this is our own report."""
+        """A readable report of the forecasts.
+
+        Stata's ``fcast compute`` writes variables and prints nothing, so this is our own report;
+        its header names what is being forecast, matching the figure title. It used to read
+        "Dynamic forecasts, prefix 'f_', 10 step(s), 95% bounds", which restated the request
+        arguments -- the internal prefix and the horizon -- instead of saying what the numbers
+        are.
+        """
 
         header = (
-            f"Dynamic forecasts, prefix {self.prefix!r}, {self.steps} step(s), "
+            f"Forecasts of {', '.join(self.names)}, {self.steps} step(s), "
             f"{int(round(self.level * 100))}% bounds"
         )
         lines = [header, ""]

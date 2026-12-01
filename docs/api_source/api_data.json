@@ -1,6 +1,6 @@
 {
   "generated_by": "docs/collect_api_reference.py",
-  "westata_version": "0.4.1",
+  "westata_version": "0.6.1",
   "exports": [
     {
       "name": "AIPW",
@@ -884,10 +884,14 @@
       "kind": "class",
       "module": "westata.varbasic",
       "docstring": "The fitted VAR plus everything ``irf table`` needs.",
-      "signature": "(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, regressor_names: 'tuple[str, ...]' = (), lag_orders: \"'int | tuple[int, ...]'\" = 1) -> None",
+      "signature": "(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, endog: 'np.ndarray' = None, regressor_names: 'tuple[str, ...]' = (), lag_orders: \"'int | tuple[int, ...]'\" = 1) -> None",
       "from_formula": null,
       "fit": null,
       "methods": [
+        {
+          "name": "cov_params",
+          "signature": "(self) -> \"'np.ndarray'\""
+        },
         {
           "name": "to_dict",
           "signature": "(self) -> 'dict[str, Any]'"
@@ -2840,13 +2844,13 @@
       "kind": "class",
       "module": "westata.estimators.psmatch",
       "docstring": "``teffects psmatch (depvar) (treatment) (covariates)`` -- propensity matching.\n\nClass form of :func:`westata.teffects_psmatch` (R2.7).  Stata writes this subcommand\nwith a VARIABLE LIST, so construction goes through :meth:`from_variables` rather than\n``from_formula`` (R3.2).\n\n``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option.",
-      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2) -> 'None'",
+      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate') -> 'None'",
       "from_formula": null,
       "fit": "(self, *, level: 'float | None' = None) -> 'PsmatchResults'",
       "methods": [
         {
           "name": "from_variables",
-          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2) -> \"'TreatmentEffectsPsmatch'\""
+          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate') -> \"'TreatmentEffectsPsmatch'\""
         }
       ]
     },
@@ -3654,8 +3658,8 @@
       "name": "fcast_graph",
       "kind": "function",
       "module": "westata.postestimation.fcast_graph",
-      "docstring": "Graph dynamic forecasts, their confidence bands and optionally the observed values.\n\nParameters\n----------\nresult:\n    The :class:`~westata.postestimation.fcast.FcastResult` from ``fcast_compute``.\nvariables:\n    Which forecasted variables to draw; ``None`` means every one. Stata takes this as the\n    positional ``forecast_varlist``.\nconfidence_bands:\n    Whether to draw the confidence bands. Stata spells the off switch ``noci``; this package\n    names the positive side, as ``irf_graph`` does.\nobserved:\n    ``observed``: an array of observed values to overlay, aligned so that row 0 is the\n    first forecast period, OR the number of pre-forecast observations to append from a\n    frame. When omitted, no observed series is drawn -- Stata's default.\ndifferences:\n    ``differences``: draw the first-differenced forecasts instead. Refused when the\n    result has none, because a ``var`` fit cannot produce them.\nax:\n    Draw into this ``Axes`` (one variable only), instead of building a figure.\ntitle:\n    Override the figure title.\n\nReturns\n-------\nThe matplotlib ``Figure``, or the ``Axes`` when ``ax=`` was supplied.",
-      "signature": "(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'"
+      "docstring": "Graph dynamic forecasts, their confidence bands and optionally the observed values.\n\nParameters\n----------\nresult:\n    The :class:`~westata.postestimation.fcast.FcastResult` from ``fcast_compute``.\nvariables:\n    Which forecasted variables to draw; ``None`` means every one. Stata takes this as the\n    positional ``forecast_varlist``.\nconfidence_bands:\n    Whether to draw the confidence bands. Stata spells the off switch ``noci``; this package\n    names the positive side, as ``irf_graph`` does.\nobserved:\n    ``observed``: an array of observed values to overlay, aligned so that row 0 is the\n    first forecast period, OR the number of pre-forecast observations to append from a\n    frame. When omitted, no observed series is drawn -- Stata's default.\ndifferences:\n    ``differences``: draw the first-differenced forecasts instead. Refused when the\n    result has none, because a ``var`` fit cannot produce them.\nsame_y:\n    Share one y range across every panel. ON by default, matching Stata and this package's\n    ``irf_graph``: with independent scales one panel may read -.04..04 while the next reads\n    0..08, so equal-sized movements look unequal and the panels cannot be compared by eye.\n    Pass ``same_y=False`` for independent scales.\nax:\n    Draw into this ``Axes`` (one variable only), instead of building a figure.\ntitle:\n    Override the figure title.\n\nReturns\n-------\nThe matplotlib ``Figure``, or the ``Axes`` when ``ax=`` was supplied.",
+      "signature": "(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, same_y: 'bool' = True, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'"
     },
     {
       "name": "fisher",

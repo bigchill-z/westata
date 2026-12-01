@@ -26,6 +26,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from westata.errors import ConsistencyError
+from westata.plotting import make_axes, release
 from westata.postestimation.fcast import FcastResults
 
 
@@ -36,6 +37,7 @@ def fcast_graph(
     confidence_bands: bool = True,
     observed: Any = None,
     differences: bool = False,
+    same_y: bool = True,
     ax: Any = None,
     title: str | None = None,
 ) -> Any:
@@ -58,6 +60,11 @@ def fcast_graph(
     differences:
         ``differences``: draw the first-differenced forecasts instead. Refused when the
         result has none, because a ``var`` fit cannot produce them.
+    same_y:
+        Share one y range across every panel. ON by default, matching Stata and this package's
+        ``irf_graph``: with independent scales one panel may read -.04..04 while the next reads
+        0..08, so equal-sized movements look unequal and the panels cannot be compared by eye.
+        Pass ``same_y=False`` for independent scales.
     ax:
         Draw into this ``Axes`` (one variable only), instead of building a figure.
     title:
@@ -107,10 +114,12 @@ def fcast_graph(
         axes = [ax]
         figure = ax.figure
     else:
-        figure, axes = plt.subplots(
-            1, len(chosen), figsize=(4.2 * len(chosen), 3.4), squeeze=False
+        # GOES THROUGH westata.plotting so the figure is DEREGISTERED from pyplot. Building it with
+        # plt.subplots left it registered, and the inline backend then drew it a second time when
+        # the cell returned the same figure -- the duplicate that `plot()` already had to fix.
+        figure, axes = make_axes(
+            1, len(chosen), figsize=(4.2 * len(chosen), 3.4)
         )
-        axes = list(axes[0])
 
     for axis, position, name in zip(axes, positions, chosen):
         line, = axis.plot(steps, values[:, position], marker="o", markersize=3, label="forecast")
@@ -145,13 +154,29 @@ def fcast_graph(
     if title is not None:
         figure.suptitle(title)
     elif not differences:
+        # THE SUPTITLE MUST SAY WHAT THE PANELS SHOW. The old text repeated the internal prefix and
+        # the step count -- "Dynamic forecasts, prefix 'f_', 10 step(s)" -- which restates the
+        # request instead of describing the content. Name the forecasted variables, which is what
+        # a reader needs, and keep the horizon as a subordinate detail.
         figure.suptitle(
-            f"Dynamic forecasts, prefix {result.prefix!r}, {result.steps} step(s)"
+            f"Forecasts of {', '.join(chosen)}" if chosen else "Dynamic forecasts"
         )
     else:
         figure.suptitle("Dynamic forecasts of the first differences")
 
     if ax is None:
-        figure.tight_layout()
+        # ONE Y AXIS FOR EVERY PANEL, which is what Stata's `fcast graph` does and what
+        # `irf_graph(same_y=...)` already does in this package. Without it each panel picks its own
+        # range: on dinf/unem one panel reads -.04..04 and the other reads 0..08, so equal-sized
+        # movements look different and a reader cannot compare panels by eye. Pass same_y=False for
+        # independent scales.
+        if same_y and len(axes) > 1:
+            lows = [axis.get_ylim()[0] for axis in axes]
+            highs = [axis.get_ylim()[1] for axis in axes]
+            for axis in axes:
+                axis.set_ylim(min(lows), max(highs))
+        # EQUAL PANEL HEIGHT AS WELL. `constrained_layout` gives every axes the same box; plain
+        # tight_layout leaves them unequal when the y-tick labels differ in width.
+        figure.set_layout_engine("constrained")
         return figure
     return ax

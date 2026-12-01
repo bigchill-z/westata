@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.4.1 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.6.1 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -7724,7 +7724,7 @@ None
 **签名**
 
 ```python
-ws.IrfResults(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, regressor_names: 'tuple[str, ...]' = (), lag_orders: "'int | tuple[int, ...]'" = 1) -> None
+ws.IrfResults(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, endog: 'np.ndarray' = None, regressor_names: 'tuple[str, ...]' = (), lag_orders: "'int | tuple[int, ...]'" = 1) -> None
 ```
 
 **示例**
@@ -9318,7 +9318,7 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2) -> 'None'
+ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate') -> 'None'
 ```
 
 **`TreatmentEffectsPsmatch.fit`**
@@ -10204,7 +10204,7 @@ None
 **签名**
 
 ```python
-ws.fcast_graph(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'
+ws.fcast_graph(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, same_y: 'bool' = True, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'
 ```
 
 **示例**

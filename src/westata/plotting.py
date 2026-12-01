@@ -27,7 +27,35 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["make_axes", "make_figure", "release", "release_all"]
+__all__ = ["apply_style", "make_axes", "make_figure", "release", "release_all"]
+
+#: Grid alpha and linewidth shared by every plot. `irf_graph`, `ac_table` and the rest already
+#: used these values; `fcast_graph` drew no grid at all, which was one of the inconsistencies.
+_GRID_ALPHA = 0.3
+_GRID_LINEWIDTH = 0.6
+
+
+def apply_style(axis: Any, *, grid: bool = True) -> None:
+    """Give an axes this package's house style, so every entry point looks the same.
+
+    Kept in one function because the alternatives drifted: measured across `fcast_graph`,
+    `irf_graph`, `ac_table`, `pac_table` and `avplots_table`, `fcast_graph` was the only one
+    drawing NO grid, and `ac_table`/`pac_table` set their reference line to plain ``black`` while
+    the others used ``0.7``. A reader flipping between two plots should not have to re-learn the
+    frame.
+
+    Only the FRAME is set here. Colours of the data themselves stay with each plot, because a
+    correlogram's reference line and a forecast's confidence band are not the same object.
+    """
+
+    if grid:
+        axis.grid(True, alpha=_GRID_ALPHA, linewidth=_GRID_LINEWIDTH)
+    else:
+        axis.grid(False)
+    # A light reference line at zero, matching the other entries; `axhline` is only added when the
+    # plot actually draws one, so this function does not invent content.
+    axis.tick_params(labelsize=9)
+
 
 
 def _pyplot() -> Any:

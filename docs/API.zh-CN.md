@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.6.1 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.6.2 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -10204,7 +10204,7 @@ None
 **签名**
 
 ```python
-ws.fcast_graph(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, same_y: 'bool' = True, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'
+ws.fcast_graph(result: 'FcastResultss', *, variables: 'Sequence[str] | None' = None, confidence_bands: 'bool' = True, observed: 'Any' = None, differences: 'bool' = False, same_y: 'bool' = True, grid: 'bool' = True, figsize: 'tuple[float, float] | None' = None, save: 'str | None' = None, ax: 'Any' = None, title: 'str | None' = None) -> 'Any'
 ```
 
 **示例**

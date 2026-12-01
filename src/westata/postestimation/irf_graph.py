@@ -754,7 +754,7 @@ def irf_graph(
         style = dict(plot_kwds)
         style.setdefault("linewidth", 1.6)
         axis.plot(steps, values, label=label, **style)
-        axis.axhline(0.0, color="black", linewidth=0.8)
+        axis.axhline(0.0, color="0.7", linewidth=0.8)
         if grid:
             axis.grid(True, alpha=0.3, linewidth=0.6)
         irf_label = series_list[name_index][0]
@@ -979,7 +979,7 @@ def irf_ograph(
             label = f"{impulse_name}→{response_name} {statistic_name}"
         axis.plot(steps, values, label=label, **style)
 
-    axis.axhline(0.0, color="black", linewidth=0.8)
+    axis.axhline(0.0, color="0.7", linewidth=0.8)
     if grid:
         axis.grid(True, alpha=0.3, linewidth=0.6)
     axis.set_xlabel("step")
@@ -1128,7 +1128,7 @@ def irf_cgraph(
                 )
             axis.plot(steps, values, label=label, **style)
 
-        axis.axhline(0.0, color="black", linewidth=0.8)
+        axis.axhline(0.0, color="0.7", linewidth=0.8)
         if grid:
             axis.grid(True, alpha=0.3, linewidth=0.6)
         axis.set_xlabel("step")

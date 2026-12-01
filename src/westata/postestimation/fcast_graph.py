@@ -26,7 +26,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from westata.errors import ConsistencyError
-from westata.plotting import make_axes, release
+from westata.plotting import apply_style, make_axes, release
 from westata.postestimation.fcast import FcastResults
 
 
@@ -38,6 +38,9 @@ def fcast_graph(
     observed: Any = None,
     differences: bool = False,
     same_y: bool = True,
+    grid: bool = True,
+    figsize: tuple[float, float] | None = None,
+    save: str | None = None,
     ax: Any = None,
     title: str | None = None,
 ) -> Any:
@@ -65,6 +68,13 @@ def fcast_graph(
         ``irf_graph``: with independent scales one panel may read -.04..04 while the next reads
         0..08, so equal-sized movements look unequal and the panels cannot be compared by eye.
         Pass ``same_y=False`` for independent scales.
+    grid:
+        Light grid in each panel. ON by default, as in every other plot in this package;
+        ``fcast_graph`` was the one entry point that drew without one.
+    figsize:
+        Figure size. Defaults to a row sized to the number of panels.
+    save:
+        Write the figure to this path before returning it.
     ax:
         Draw into this ``Axes`` (one variable only), instead of building a figure.
     title:
@@ -118,7 +128,7 @@ def fcast_graph(
         # plt.subplots left it registered, and the inline backend then drew it a second time when
         # the cell returned the same figure -- the duplicate that `plot()` already had to fix.
         figure, axes = make_axes(
-            1, len(chosen), figsize=(4.2 * len(chosen), 3.4)
+            1, len(chosen), figsize=figsize or (4.2 * len(chosen), 3.4)
         )
 
     for axis, position, name in zip(axes, positions, chosen):
@@ -149,6 +159,7 @@ def fcast_graph(
         axis.set_xlabel("step")
         axis.set_ylabel(name)
         axis.axhline(0.0, color="0.7", linewidth=0.6, zorder=0)
+        apply_style(axis, grid=grid)
         axis.legend(fontsize=7, frameon=False)
 
     if title is not None:
@@ -178,5 +189,7 @@ def fcast_graph(
         # EQUAL PANEL HEIGHT AS WELL. `constrained_layout` gives every axes the same box; plain
         # tight_layout leaves them unequal when the y-tick labels differ in width.
         figure.set_layout_engine("constrained")
+        if save is not None:
+            figure.savefig(save, bbox_inches="tight")
         return figure
     return ax

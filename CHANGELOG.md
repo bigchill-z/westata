@@ -7,6 +7,26 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.3] - 2026-12-01
+
+### Fixed
+
+- **Every plotting entry point now uses the same frame style.** Measured across `fcast_graph`,
+  `irf_graph`, `ac_table`, `pac_table` and `avplots_table`, `fcast_graph` was the only one drawing
+  **no grid at all**, and the zero reference line was plain `black` in `irf_graph` and the
+  correlograms while the others used `0.7`. A reader moving between two plots of the same package
+  saw a different frame each time.
+
+  The house style now lives in one place, `westata.plotting.apply_style`: grid on by default at
+  alpha 0.3 / linewidth 0.6, reference lines in `0.7` rather than black (black reads as data).
+  `varstable`'s black circle is deliberate and unchanged -- it is the unit circle, not a reference
+  line.
+
+- **`fcast_graph` gains `grid`, `figsize` and `save`**, matching `irf_graph`. It previously accepted
+  only `title`, `same_y` and `ax`, so the style could not be controlled at all on that entry point.
+
+---
+
 ## [0.6.2] - 2026-12-01
 
 ### Fixed

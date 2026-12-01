@@ -139,7 +139,9 @@ def _stem_plot(
     # Imported here: matplotlib stays an optional dependency and this module must import without it.
     from matplotlib.ticker import MaxNLocator
 
-    axis.axhline(0.0, color="black", linewidth=0.8)
+    # The zero line is a light guide, coloured `0.7` like every other reference line in the
+    # package (`fcast_graph`, `irf_graph`); it used to be plain black, which read as data.
+    axis.axhline(0.0, color="0.7", linewidth=0.8)
     if band:
         axis.fill_between(lags, lower, upper, color="tab:blue", alpha=0.18, linewidth=0)
         axis.plot(lags, upper, color="tab:blue", linewidth=0.8, alpha=0.7)

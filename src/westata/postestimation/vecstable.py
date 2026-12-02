@@ -57,6 +57,89 @@ class VecStableResults:
             {"Eigenvalue": list(self.eigenvalues), "Modulus": list(self.modulus)}
         )
 
+    def plot(
+        self,
+        *,
+        ax: Any = None,
+        figsize: tuple[float, float] | None = None,
+        title: str | None = None,
+        grid: bool = False,
+        unit_circle: bool = True,
+        **scatter_kwds: Any,
+    ) -> Any:
+        """Draw the eigenvalues in the complex plane -- Stata's ``vecstable, graph``.
+
+        Each eigenvalue is one point, real part on x and imaginary part on y, with the unit circle
+        behind it. A VECM always puts ``K - r`` moduli exactly on the circle (the unit roots the
+        specification imposes), so those points sit on the boundary rather than inside it. A root
+        strictly OUTSIDE the circle means the short-run dynamics are explosive.
+
+        This mirrors ``varstable``'s figure, which is the same construction for a VAR: Stata draws
+        both with `_vec_grcroots.ado`, so the two entry points share one look rather than each
+        inventing its own.
+
+        Parameters
+        ----------
+        ax:
+            Draw into this ``Axes`` instead of building a figure.
+        figsize:
+            Size of the figure this method builds.
+        title:
+            Override the default title.
+        grid:
+            Light grid behind the points.
+        unit_circle:
+            Draw the reference circle. Off leaves only the points.
+        **scatter_kwds:
+            Forwarded to ``Axes.scatter``. ``color`` follows this package's house blue when it is
+            not given, so the figure matches the other plots.
+        """
+
+        from westata.plotting import apply_style, make_figure
+
+        real = np.array([complex(value).real for value in self.eigenvalues], dtype=float)
+        imaginary = np.array([complex(value).imag for value in self.eigenvalues], dtype=float)
+
+        if ax is None:
+            figure, ax = make_figure(figsize=figsize)
+        else:
+            figure = ax.figure
+
+        if unit_circle:
+            theta = np.linspace(0.0, 2.0 * np.pi, 512)
+            ax.plot(
+                np.cos(theta),
+                np.sin(theta),
+                color="0.7",
+                linewidth=0.9,
+                alpha=0.75,
+                zorder=1,
+            )
+
+        style: dict[str, Any] = dict(scatter_kwds)
+        style.setdefault("zorder", 3)
+        ax.scatter(real, imaginary, **style)
+
+        # A little beyond the circle so a point ON the boundary is not clipped in half.
+        extent = max(1.0, float(np.max(np.abs(np.concatenate([real, imaginary])))) if real.size else 1.0)
+        limit = extent * 1.08
+        ax.set_xlim(-limit, limit)
+        ax.set_ylim(-limit, limit)
+        ax.set_aspect(1.0)
+
+        ax.axhline(0.0, color="0.7", linewidth=0.6, zorder=0)
+        ax.axvline(0.0, color="0.7", linewidth=0.6, zorder=0)
+        ax.set_xlabel("Real")
+        ax.set_ylabel("Imaginary")
+        apply_style(ax, grid=grid)
+        ax.set_title(
+            title
+            if title is not None
+            else "Eigenvalues of the companion matrix",
+            fontsize=9,
+        )
+        return figure
+
     def __str__(self) -> str:
         # STATA BOXES THIS TABLE. Measured from `vecstable` on a rank-1, lags(2) system: every line
         # is 44 characters with the pipes at columns 2, 29 and 43, so the fields are 26 and 13.
@@ -96,7 +179,19 @@ class VecStableResults:
             )
         lines.append("  " + _rule)
         if self.stable:
-            lines.append("   The VECM specification imposes a unit modulus.")
+            # THE COUNT IS THE NUMBER OF UNIT MODULI, and the wording agrees with it. MEASURED
+            # on `vec logmr logy r, lags(2) rank(1)` (three variables, rank 1): Stata prints
+            # "The VECM specification imposes 2 unit moduli." -- K - r = 3 - 1 = 2. A hard-coded
+            # singular sentence printed "a unit modulus" for every specification.
+            unit_moduli = sum(1 for magnitude in self.modulus if abs(magnitude - 1.0) <= 1e-8)
+            if unit_moduli == 1:
+                lines.append("   The VECM specification imposes a unit modulus.")
+            elif unit_moduli > 1:
+                lines.append(
+                    f"   The VECM specification imposes {unit_moduli} unit moduli."
+                )
+            else:
+                lines.append("   The VECM specification imposes a unit modulus.")
         else:
             lines.append("   At least one eigenvalue lies outside the unit circle.")
         return "\n".join(lines)

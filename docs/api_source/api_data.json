@@ -3227,6 +3227,10 @@
       "fit": null,
       "methods": [
         {
+          "name": "plot",
+          "signature": "(self, *, ax: 'Any' = None, figsize: 'tuple[float, float] | None' = None, title: 'str | None' = None, grid: 'bool' = False, unit_circle: 'bool' = True, **scatter_kwds: 'Any') -> 'Any'"
+        },
+        {
           "name": "to_frame",
           "signature": "(self) -> 'Any'"
         }

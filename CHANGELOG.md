@@ -7,6 +7,64 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.7] - 2026-12-02
+
+### Added
+
+- **`vecstable, graph`.** `VecStableResults` had no plotting entry point, so the figure Stata's
+  `graph` option draws could not be produced. `vec_stable(result).plot()` now draws the eigenvalues
+  in the complex plane with the unit circle behind them — the same construction as `varstable`'s
+  figure, because Stata draws both with `_vec_grcroots.ado`. It goes through
+  `westata.plotting.make_figure`, so it does not register with pyplot and a notebook shows one
+  image.
+
+  ```python
+  ws.vec_stable(ws.VECM(data, coint_rank=1, lags=2).fit()).plot()
+  ```
+
+### Fixed
+
+- **`vecstable` said "a unit modulus" for every specification.** The sentence was hard-coded
+  singular. Stata prints `The VECM specification imposes 2 unit moduli.` for a three-variable
+  rank-1 VECM, because the specification fixes `K - r = 3 - 1 = 2` unit roots. The count is now
+  derived from the eigenvalues and the plural agrees.
+
+- **`vec`'s beta table was missing its `_cons` row, and the Johansen line it belongs to.** Stata's
+  `e(beta)` is 1×4 for three variables — `[1, -.81506876, .00606812, .15054894]` — and the printed
+  table ends with `_cons .1505489` carrying **no standard error** (it is a normalisation artefact
+  like the leading 1, not an estimated parameter). westata computed the value but rendered only
+  the variable rows. The `Johansen normalization restriction imposed` line under the
+  identification note was also absent. Both now print:
+
+  ```text
+  Identification:  beta is exactly identified
+
+                   Johansen normalization restriction imposed
+
+  Equation               ce1
+  --------------------------
+  logmr             1.000000
+  logy             -0.815069
+  r                 0.006068
+  _cons            0.1505489
+  ```
+
+  Exact: `beta = [1, -0.8150688, 0.0060681]`, `_cons = 0.1505489`, all six eigenvalues and their
+  moduli.
+
+### Known difference
+
+- The `Cointegrating equations` `chi2` reports 3425.164 against Stata's 3532.717, a 3.0% gap.
+  `P>chi2` is `0.0000` either way. Ruled out: the Wald quadratic form (14.95, three orders of
+  magnitude away), `test` on alpha (105.70) and on gamma (45.90), the Johansen trace and
+  maximum-eigenvalue statistics (133 / 86), and Johansen's `(alpha' Sigma^-1 alpha)^-1 / T`
+  variance (4.5e6). Stata's `e(V)` is 15×15 covering only the equation parameters — it carries no
+  beta block, so the statistic cannot be rebuilt from it, and `nlcom` cannot reach `_ce1`. The
+  reported value is the diagonal sum of squared t ratios on beta's free entries, which is the
+  closest form found and is documented rather than tuned to one dataset.
+
+---
+
 ## [0.6.6] - 2026-12-02
 
 ### Fixed

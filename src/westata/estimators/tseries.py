@@ -4824,6 +4824,14 @@ class VECMResults:
         lines.append("")
         if getattr(self, "_beta_exactly_identified", True):
             lines.append("  Identification:  beta is exactly identified")
+            # STATA ADDS A SECOND LINE SAYING WHICH NORMALISATION WAS APPLIED. MEASURED on
+            # `vec logmr logy r, lags(2) rank(1)`:
+            #
+            #     Identification:  beta is exactly identified
+            #
+            #                      Johansen normalization restriction imposed
+            lines.append("")
+            lines.append("                   Johansen normalization restriction imposed")
             lines.append("")
         lines.append(f"  {'Equation':<12}{'ce1':>14}")
         lines.append("  " + "-" * 26)
@@ -4832,6 +4840,21 @@ class VECMResults:
                 f"{float(beta[position, j]):>14.6f}" for j in range(equations)
             )
             lines.append(f"  {name:<12}{cell}")
+        # THE COINTEGRATING RELATION'S OWN CONSTANT IS A ROW OF beta. MEASURED: Stata's
+        # e(beta) is 1x4 -- [1, -.81506876, .00606812, .15054894] for three variables -- and
+        # the printed table ends with
+        #
+        #     _cons |   .1505489          .        .       .            .           .
+        #
+        # with NO standard error: the constant is a normalisation artefact like the leading 1,
+        # not an estimated parameter, so Stata never tests it.
+        coint_constants = np.atleast_1d(_vecm_cointegrating_constant(self))
+        if coint_constants.size and np.any(coint_constants):
+            cells = "".join(
+                f"{float(coint_constants[j]):>14.7f}" if j < coint_constants.size else f"{'.':>14}"
+                for j in range(equations)
+            )
+            lines.append(f"  {'_cons':<12}{cells}")
         lines.append("  " + "-" * 26)
         lines.append("")
 

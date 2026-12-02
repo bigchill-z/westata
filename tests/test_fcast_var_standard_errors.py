@@ -12,11 +12,17 @@ What each test pins, and the defect it exists to catch:
 * point forecasts to machine precision -- the recursion reads its blocks at the
   model's REAL lag distances, so a sparse ``lags(2)`` model is not treated as
   ``lags(1)``;
-* standard errors against Stata within a measured tolerance -- the parameter
-  term is Stata's ``_varfstd`` closed form, not a delta derivative of one
-  forecast path;
+* standard errors against Stata at machine precision -- the parameter term is
+  Stata's ``_varfstd`` closed form, and the companion matrix puts ALL lag blocks
+  in the first row (one column per lag) with shift matrices below, exactly as
+  ``__varfcast_fcast.ado:728-765`` builds it.  Placing each block on its own
+  diagonal is identical for p=1 but diverges exponentially for p>=2;
 * the constant-first coefficient layout of ``IrfResults`` for SCALAR lag
   orders, which an earlier test asserted the wrong way round.
+
+The macro_swatson fixture is a separate live capture of the persistent VAR(2)
+that exposed the companion-matrix defect: its previous standard errors grew to
+0.71 where Stata gives 0.018 at step 10.
 """
 
 from __future__ import annotations
@@ -95,7 +101,7 @@ def test_standard_errors_match_the_capture(key: str) -> None:
     outcome = ws.fcast_compute(_fit(case), "f_", steps=case["steps"])
     expected = np.asarray(case["se"])
     relative = np.abs(outcome.standard_errors - expected) / expected
-    bound = 1e-12 if key == "univariate|var1" else 5e-3
+    bound = 1e-12
     assert np.max(relative) < bound, (key, outcome.standard_errors, expected)
 
 
@@ -218,3 +224,40 @@ def test_nose_still_produces_point_forecasts() -> None:
     assert np.all(np.isnan(outcome.standard_errors))
     assert np.max(np.abs(outcome.values - np.asarray(case["point"]))) < 1e-12
     assert outcome.parameter_term_included is False
+
+# ---------------------------------------------------------------- macro_swatson
+MACRO_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "conformance" / "stata_fixtures" / "fcast_macro_swatson.json"
+)
+
+
+def test_macro_swatson_persistent_var2_matches_stata() -> None:
+    """The companion-matrix defect showed up here, not in the synthetic panel.
+
+    ``varbasic dinf unem if quarter<tq(1999q1), lags(1/2)`` on macro_swatson is
+    persistent: before the fix the SE grew to 0.71 at step 10 against Stata's
+    0.018.  The reference was captured from a live StataNow 19.5 run with
+    ``fcast compute f_, step(10)``.
+    """
+
+    if not MACRO_FIXTURE.exists():
+        pytest.skip("fcast_macro_swatson.json not captured")
+    payload = json.loads(MACRO_FIXTURE.read_text(encoding="utf-8"))
+    case = payload["cases"]["fcast|macro_swatson_var2"]
+    path = payload["dataset"]
+    if not Path(path).exists():
+        pytest.skip("macro_swatson.dta not available")
+    frame = pd.read_stata(path, convert_categoricals=False)
+    frame["quarter"] = pd.to_datetime(frame["quarter"])
+    sample = frame[frame["quarter"] < pd.Timestamp("1999-01-01")]
+    fitted = ws.varbasic(sample, case["variables"], lags=(1, 2))
+    outcome = ws.fcast_compute(fitted, "f_", steps=case["steps"])
+    for column, expected in (
+        (outcome.values, case["point"]),
+        (outcome.standard_errors, case["se"]),
+        (outcome.lower, case["lower"]),
+        (outcome.upper, case["upper"]),
+    ):
+        assert np.max(np.abs(column - np.asarray(expected))) < 1e-12
+

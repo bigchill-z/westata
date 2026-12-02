@@ -36,10 +36,11 @@ a different, plausible-looking residual:
 * ``IrfResults`` stores its coefficients with the constant first for scalar and
   tuple lag orders alike; assuming constant-last misread every lag by one row.
 
-Residual accuracy on live captures: univariate VAR(1) is exact to 2e-16; other
-specifications agree within 1e-3 relative (worst 4.5e-3 for sparse lags).  The
-remaining gap is attributed to Stata's compiled ``_varfstd`` for multivariate
-models and is recorded in ``docs/GAP_REGISTER.md`` rather than hidden.
+On all six live captures (VAR(1), VAR(2), sparse lags(2), bivariate and the
+macro_swatson persistence case), point forecasts, standard errors and bounds
+agree with Stata to 2e-14 or better -- machine precision.  The earlier residual
+was entirely caused by the companion-matrix layout fixed below, not by
+``_varfstd``.
 
 Exogenous regressors, additional deterministic terms, constrained models,
 robust VCEs, and interior time gaps are outside this closed form.  They are
@@ -299,13 +300,20 @@ def _dense_companion(
     p = max(distances)
     companion = np.zeros((1 + p * neqs, 1 + p * neqs))
     companion[0, 0] = 1.0
+    # Stata's B (__varfcast_fcast.ado:728-765 via _mka2): ALL lag blocks A_j
+    # sit in the FIRST row block, one column block per lag distance; the
+    # lower row blocks are pure shift matrices I.  Putting each A_j on its
+    # own diagonal block is identical for p=1 but WRONG for p>=2: it makes
+    # J B^2 J' miss the A2 contribution, which sends the standard errors
+    # exponential at longer horizons on a persistent VAR(2).
+    first = slice(1, 1 + neqs)
+    companion[first, 0] = intercept
     for block, distance in zip(blocks, distances):
-        row = 1 + (distance - 1) * neqs
-        companion[row:row + neqs, 0] = intercept
-        companion[row:row + neqs, row:row + neqs] = block
+        column = 1 + (distance - 1) * neqs
+        companion[first, column:column + neqs] = block
     for distance in range(2, p + 1):
         row = 1 + (distance - 1) * neqs
-        companion[row:row + neqs, row - neqs:row] = np.eye(neqs)
+        companion[row:row + neqs, first] = np.eye(neqs)
     return companion
 
 

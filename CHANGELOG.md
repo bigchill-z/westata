@@ -7,6 +7,45 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.5] - 2026-12-02
+
+### Fixed
+
+- **`dfuller y, lags(#) trend reg` now runs and reproduces Stata's regression table.** The
+  specification a reader reaches for from the printed documentation failed outright. Two defects,
+  measured on `nelson_plosser.dta` against StataNow 19.5:
+
+  - The design columns had different lengths, so `regress=True` raised *"all the input array
+    dimensions except for the concatenation axis must match exactly: the array at index 2 has
+    size 60"*. `lrgnp` opens with 49 missing values; the code differenced the raw column and the
+    lag slices did not shrink with the lag, so with `lags(9)` the level column had 61 rows against
+    60 for the lags. The sample is now built once — 62 usable observations, `lags(9)` leaves
+    `N = 52`, which is what Stata reports.
+  - The labels did not match Stata. Rows read `L2.`..`L10.` where Stata prints `LD.`..`L9D.` (the
+    operator is `L.<lag>D.<var>`), the header said `D.y` instead of `D.lrgnp`, and `_cons` was
+    emitted before `_trend` where Stata puts `_trend` first.
+
+  ```python
+  ws.dfuller(frame["lrgnp"], lags=9, trend=True, regress=True)
+  ```
+
+  ```text
+  Number of obs = 52     Number of lags = 9
+  Z(t) -2.308    crit 1% -4.146  5% -3.498  10% -3.179    p = 0.4296
+
+  D.lrgnp | Coefficient  Std. err.      t    P>|t|
+  lrgnp L1. |  -.2431874   .1053744    -2.31   0.026
+         LD. |   .4268154   .1533028     2.78   0.008
+        L9D. |  -.1339387   .1441335    -0.93   0.358
+      _trend |   .0083664    .003355     2.49   0.017
+       _cons |   1.1670584   .4958604     2.35   0.024
+  ```
+
+  The statistic, the three critical values, the MacKinnon p-value and all twelve coefficient rows
+  agree with the capture.
+
+---
+
 ## [0.6.4] - 2026-12-02
 
 ### Fixed

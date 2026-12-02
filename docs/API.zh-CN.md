@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.6.2 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.6.4 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -7724,7 +7724,7 @@ None
 **签名**
 
 ```python
-ws.IrfResults(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, endog: 'np.ndarray' = None, regressor_names: 'tuple[str, ...]' = (), lag_orders: "'int | tuple[int, ...]'" = 1) -> None
+ws.IrfResults(names: 'list[str]', lags: 'int', nobs: 'int', sample_first: 'Any' = None, sample_last: 'Any' = None, sample_has_gap: 'bool' = False, coefficients: 'np.ndarray' = None, sigma: 'np.ndarray' = None, sigma_se: 'np.ndarray' = None, ll: 'float' = nan, aic: 'float' = nan, hqic: 'float' = nan, sbic: 'float' = nan, fpe: 'float' = nan, det_sigma: 'float' = nan, rmse: 'tuple[float, ...]' = (), r2: 'tuple[float, ...]' = (), chi2: 'tuple[float, ...]' = (), chi2_p: 'tuple[float, ...]' = (), parms: 'tuple[int, ...]' = (), responses: 'tuple[ImpulseResponse, ...]' = (), design: 'np.ndarray' = None, endog: 'np.ndarray' = None, sample_rows: 'tuple[int, ...]' = (), regressor_names: 'tuple[str, ...]' = (), lag_orders: "'int | tuple[int, ...]'" = 1) -> None
 ```
 
 **示例**
@@ -10164,7 +10164,7 @@ Standard errors in parentheses
 
 **Stata 指令:** `fcast compute`
 
-Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）；标准误带有一个实测残差，因为 Stata 在 `_varfstd` 里算参数不确定性项，而 `which _varfstd` 报告它是编译内置命令。
+Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）。标准误按 `_varfstd` 的闭式实现（`__varfcast_fcast.ado` 末尾 Note 1 的伪代码）：单变量 VAR(1) 与双变量 VAR(1) 与 Stata **逐位相同**，多滞后与稀疏 `lags(2)` 残差 ≤ `4.5e-03`（相对差），已在 `docs/GAP_REGISTER.md` 登记。
 
 **签名**
 

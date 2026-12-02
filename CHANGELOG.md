@@ -7,6 +7,45 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.9] - 2026-12-02
+
+### Fixed
+
+- **`VECMResults.summary()` printed a different cointegrating `_cons` from `str()`.** The beta
+  table is rendered by two separate code paths, and only `str()` was updated when the constant
+  moved to a least-squares solve. `summary()` still computed
+
+  ```python
+  constant = det_coef[0] / alpha[0, relation]
+  ```
+
+  which is the ratio from **equation 0 alone**. `det_coef` holds `alpha_i * c`, so every equation's
+  ratio estimates the same `c` and the scalar has to be fitted across all of them.
+
+  Measured on `mpyr.dta` (`vec logmr logy r, lags(2) rank(1)`), where the per-equation ratios are
+  `0.38075368 / 1.25690669 / 0.72999687`:
+
+  | | `_cons` |
+  |---|---|
+  | Stata | `.7299535` |
+  | westata `str()` | `0.7299535` |
+  | westata `summary()` before | **`.3807537`** |
+  | westata `summary()` now | `.7299535` |
+
+  The shortcut was invisible on the earlier synthetic data, where the three ratios were `0.15088 /
+  0.14902 / 0.15041` — a 0.2% error at six decimals. `mpyr.dta` spreads them by a factor of three
+  and exposed it. `summary()` now calls `_vecm_cointegrating_constant`, the same helper `str()`
+  uses.
+
+  Verified against StataNow 19.5 on three datasets: `mpyr.dta` `.7299535`, `dinf`/`unem`
+  `-.0066634`, synthetic `.1505489` — all exact.
+
+  Also syncs `src/westata/__init__.py`, which still read 0.6.7 while 0.6.8 had shipped.
+
+  4 new tests, one of which asserts `.3807537` can never appear again.
+
+---
+
 ## [0.6.8] - 2026-12-02
 
 ### Fixed

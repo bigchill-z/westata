@@ -1,6 +1,6 @@
 {
   "generated_by": "docs/collect_api_reference.py",
-  "westata_version": "0.6.4",
+  "westata_version": "0.6.8",
   "exports": [
     {
       "name": "AIPW",

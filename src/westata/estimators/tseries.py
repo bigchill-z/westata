@@ -5256,17 +5256,27 @@ class VECMResults:
                 )
                 lines.append(_beta_row(name, coefficient, se_value, position == 0))
 
-            # THE COINTEGRATING CONSTANT. Stata prints it as a `_cons` row of the beta table and it
-            # is NOT in `beta` -- the relationship is
+            # THE COINTEGRATING CONSTANT. Stata prints it as a `_cons` row of the beta table, and it
+            # is NOT in `beta`.
             #
-            #     _cons = -det_coef[equation] / alpha[equation]
+            # THIS USED TO READ `det_coef[0] / alpha[0, relation]` -- the ratio taken from
+            # EQUATION 0 ONLY -- which is wrong whenever the equations disagree. `det_coef` holds
+            # alpha_i * c, so every equation's ratio estimates the same c and the scalar must be
+            # fitted across all of them; taking entry 0 throws the rest away.
             #
-            # measured here as -0.01247419 / -1.872152 = .006663, printed as -.0066634 with the sign
-            # of the normalisation. Its standard error is a ratio of two estimates, which this
-            # package does not carry, so the row shows the value with dots for the inferential
-            # columns -- the same treatment Stata gives a constrained coefficient.
-            if np.isfinite(alpha[0, relation]) and alpha[0, relation] != 0.0:
-                constant = float(det_coef[0]) / float(alpha[0, relation])
+            # MEASURED on mpyr.dta (`vec logmr logy r, lags(2) rank(1)`), where the per-equation
+            # ratios are 0.38075368 / 1.25690669 / 0.72999687: equation 0 gives .3807537 against
+            # Stata's .7299535. The same shortcut was invisible on the synthetic three-variable
+            # data, where the ratios were 0.15088 / 0.14902 / 0.15041 -- a 0.2% error at six
+            # decimals. `_vecm_cointegrating_constant` already solves this by least squares and
+            # returns .7299535446, matching Stata's e(beta) to every digit, so the rendered row
+            # now uses it instead of re-deriving a ratio here.
+            try:
+                constants = np.atleast_1d(_vecm_cointegrating_constant(self))
+            except Exception:  # pragma: no cover - the helper is best-effort
+                constants = np.zeros(0)
+            if relation < constants.size and np.isfinite(constants[relation]):
+                constant = float(constants[relation])
                 lines.append(
                     f"{'_cons':>12} |{_vec_number(constant, 7):>11}{'.':>11}"
                     f"{'.':>9}{'.':>8}{'.':>13}{'.':>12}"

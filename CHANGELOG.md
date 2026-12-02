@@ -7,6 +7,35 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.8] - 2026-12-02
+
+### Fixed
+
+- **`fcast compute` standard errors now stay at Stata's scale for VAR(p), p>=2.** The companion
+  matrix built by `var_fcast._dense_companion` put each lag block `A_j` on its own diagonal block.
+  Stata puts ALL lag blocks in the FIRST row block (one column per lag distance) with pure shift
+  matrices below (`__varfcast_fcast.ado:728-765`). The layouts coincide for p=1, which is why all
+  earlier captures passed. For p>=2, `J B^2 J'` missed the `A2` term, so the moving-average
+  coefficients exploded (companion eigenvalue 1.60) and the confidence bands widened
+  exponentially: on the persistent `macro_swatson.dta` VAR(2) the step-10 standard error was 0.71
+  where Stata gives 0.018, which made `fcast_graph` look completely different from Stata's
+  `fcast graph`.
+
+  With the corrected layout, all six live captures -- univariate/bivariate VAR(1), VAR(2),
+  sparse `lags(2)` and the persistent macro_swatson VAR(2) -- now match Stata at machine
+  precision (max 2e-14 for point forecasts, standard errors and bounds). The five earlier
+  captures went from 4e-4..4.5e-3 residual to bit-identical.
+
+### Verified
+
+- New live capture `tests/conformance/stata_fixtures/fcast_macro_swatson.json` pins the
+  persistent VAR(2) that exposed the defect; `tests/test_fcast_var_standard_errors.py` now has 18
+  tests at 1e-12 tolerance. The `fcast compute` registry entry is upgraded from E2 to E3.
+- Full suite: 11127 passed, 22 skipped, 10 deselected (the unrelated `rcm`/`sklearn` environment
+  failure).
+
+---
+
 ## [0.6.7] - 2026-12-02
 
 ### Added

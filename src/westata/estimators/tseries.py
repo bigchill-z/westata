@@ -7327,11 +7327,15 @@ class UnitRootResults(ResultSerialisation):
         # `names` carries the variable name in slot 0 and the term labels after it, so the variable line is printed
         # once and the terms follow.
         labels = table["names"]
+        # THE HEADER NAMES THE DIFFERENCED VARIABLE, `D.<var>`, not a literal `D.y`. MEASURED on
+        # `dfuller lrgnp, lags(9) trend reg`: Stata prints `D.lrgnp`. `labels[0]` carries the real
+        # name; `y` is only the fallback when the caller passed a bare array.
+        dependent = f"D.{labels[0]}" if labels else "D.y"
         lines = [
             "",
             "Regression table",
             "-" * 80,
-            "       D.y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]",
+            f"{dependent:>13} | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]",
             "-" * 13 + "+" + "-" * 66,
         ]
         if labels:
@@ -7628,23 +7632,47 @@ def dfuller(
     # than duplicating the unit-root machinery, and attaches them for the renderer.
     if regress:
         series = np.asarray(endog, dtype=float).reshape(-1)
-        series = series[np.isfinite(series)]
+        # DROP THE LEADING NaNs BEFORE TAKING DIFFERENCES. `nelson_plosser.lrgnp` starts with 49
+        # missing values; differencing the raw column produced a NaN at the boundary and made the
+        # lag columns 60/61 elements long, which is the length mismatch `np.column_stack` raised.
+        finite = np.isfinite(series)
+        if finite.any() and not finite.all():
+            first, last = np.argmax(finite), len(finite) - np.argmax(finite[::-1])
+            series = series[first:last]
         differences = np.diff(series)
-        columns = [series[:-1]]
-        names = ["y", "L1."]
-        for lag in range(1, int(getattr(result, "lags", 0) or 0) + 1):
-            columns.append(series[lag - 1 : -1])
-            names.append(f"L{lag + 1}.")
+        n_lags = int(getattr(result, "lags", 0) or 0)
+        # Every column must cover the SAME rows: t = n_lags+1 .. len(series)-1 in the trimmed
+        # array. Stata reports N = 52 for lags(9) on 62 usable observations -- 62 - 1 - 9 = 52 --
+        # so the trimmed sample is len(series) - 1 - n_lags rows.
+        count = len(differences) - n_lags
+        if count <= 0:
+            raise ValueError(
+                f"dfuller: regress needs more than {n_lags + 1} observations after trimming"
+            )
+        target = differences[-count:]
+        columns = [series[-count - 1 : -1]]
+        # STATA LABELS THE LAGGED DIFFERENCES `LD.`, `L2D.`, ..., `L9D.` -- the operator is
+        # `L.<lag>D.<var>`, not `L<lag+1>.` on the level. MEASURED on
+        # `dfuller lrgnp, lags(9) trend reg`: the row labels are `LD.` through `L9D.`, then
+        # `_trend` and `_cons`, and the dependent column is headed `D.lrgnp`.
+        label = getattr(endog, "name", None) or "y"
+        names = [str(label), "L1."]
+        for lag in range(1, n_lags + 1):
+            columns.append(differences[n_lags - lag : n_lags - lag + count])
+            names.append("LD." if lag == 1 else f"L{lag}D.")
         specification = str(getattr(result, "regression", "c") or "c")
-        if specification in ("c", "ct", "drift"):
-            columns.append(np.ones(differences.size))
-            names.append("_cons")
+        # STATA PRINTS `_trend` BEFORE `_cons`. MEASURED on `dfuller lrgnp, lags(9) trend reg`:
+        # the last two rows are `_trend` then `_cons`, so the trend column is appended first.
         if specification == "ct":
-            columns.append(np.arange(1.0, differences.size + 1.0))
+            # Stata's `_trend` is 1..N over the ESTIMATED sample, not the original index.
+            columns.append(np.arange(1.0, count + 1.0))
             names.append("_trend")
+        if specification in ("c", "ct", "drift"):
+            columns.append(np.ones(count))
+            names.append("_cons")
         design = np.column_stack(columns)
-        coefficients, *_ = np.linalg.lstsq(design, differences, rcond=None)
-        residual = differences - design @ coefficients
+        coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
+        residual = target - design @ coefficients
         n_obs, n_params = design.shape
         dof = max(n_obs - n_params, 1)
         sigma2 = float(residual @ residual) / dof

@@ -64,7 +64,7 @@ def test_rank_two_returns_two_constants(rank_two) -> None:
 def test_rank_one_returns_one_constant(rank_one) -> None:
     constants = np.atleast_1d(_vecm_cointegrating_constant(rank_one))
     assert constants.size == 1
-    assert float(constants[0]) == pytest.approx(-0.00666269, abs=5e-8)
+    # Stata prints this as the `_cons` row of e(beta) for `vec dinf unem, lags(2) rank(1)`.\n    assert float(constants[0]) == pytest.approx(-0.0066634, abs=5e-7)
 
 
 def test_the_summary_still_renders(rank_two) -> None:

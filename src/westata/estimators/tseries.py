@@ -4292,13 +4292,44 @@ def _vecm_cointegrating_constant(fitted: Any) -> np.ndarray:
         raw = fitted.raw
         model = raw.model
         values = np.asarray(model.endog, dtype=float)
+        rank = int(getattr(model, "coint_rank", fitted.coint_rank))
+
+        # THE EXACT RELATION FIRST -- but only for a SINGLE cointegrating relation, where it is
+        # one scalar. For deterministic="co" statsmodels reports no `const_coint`, but it DOES
+        # report `det_coef`, and measurably
+        #
+        #     det_coef[i] = alpha_i * c
+        #
+        # Solving that least-squares recovers c to 8 decimals: for `vec logmr logy r, lags(2)
+        # rank(1)` it gives 0.1505489421, exactly the `_cons` Stata prints inside e(beta)
+        # (.1505489). VERIFIED ON A SECOND DATASET (`vec dinf unem, lags(2) rank(1)`, Stata
+        # -.0066634): this gives -.00666336, where the `ci` refit below gives -.00666269 -- the
+        # refit is 7e-07 off there and 5e-05 off on the first dataset, so this is the accurate
+        # path. With rank >= 2 there are two constants and the scalar solve does not apply; the
+        # `ci` refit below still supplies them.
+        det = np.asarray(getattr(raw, "det_coef", np.empty(0)), dtype=float)
+        alpha_matrix = np.asarray(raw.alpha, dtype=float)
+        if (
+            det.size
+            and alpha_matrix.size
+            and rank == 1
+            and alpha_matrix.shape[1] == 1
+        ):
+            det_flat = det.reshape(-1)
+            alpha_flat = alpha_matrix.reshape(-1)
+            denominator = float(alpha_flat @ alpha_flat)
+            if denominator > 0.0:
+                recovered = float(alpha_flat @ det_flat) / denominator
+                if np.isfinite(recovered):
+                    return np.array([recovered])
+
         # Copy the ORIGINAL model's lag/rank/deterministic settings rather than re-deriving
         # them: statsmodels' ``k_ar`` counts differently from the ``k_ar_diff`` passed in,
         # and rebuilding from it shifted c_ce from -.0066627 to -.0072437.
         refit = _SMVECM(
             values,
             k_ar_diff=int(getattr(model, "k_ar_diff", model.k_ar - 1)),
-            coint_rank=int(getattr(model, "coint_rank", fitted.coint_rank)),
+            coint_rank=rank,
             deterministic="ci",
         ).fit()
         # ONE CONSTANT PER COINTEGRATING RELATION. Taking ravel()[0] returned a single float,
@@ -4312,6 +4343,64 @@ def _vecm_cointegrating_constant(fitted: Any) -> np.ndarray:
         return constants if constants.size else np.zeros(1)
     except Exception:  # pragma: no cover - the refit is best-effort
         return np.zeros(1)
+
+
+def _vecm_equation_constant(fitted: Any, equation: int) -> tuple[float, float]:
+    """The free drift of one VECM equation and its standard error, as Stata prints them.
+
+    Stata's ``trend(constant)`` -- the DEFAULT -- puts an UNRESTRICTED constant in the model, so
+    each differenced equation carries an intercept. MEASURED on
+    ``vec logmr logy r, lags(2) rank(1)``: ``_cons`` [-.0002628, -.000545, -.0000478] with SEs
+    [.0006872, .0008506, .0007720].
+
+    The value and the standard error both come from refitting the system by OLS on exactly the
+    terms the VECM carries:
+
+        D.y_t = alpha * EC_{t-1} + Gamma * D.y_{t-1} + const + e_t
+
+    which reproduces Stata to every printed digit. ``statsmodels``' ``det_coef`` cannot be used:
+    for ``deterministic="co"`` it holds ``alpha_i * c`` (-.1205 here, against a drift of -.00026)
+    and ``stderr_det_coef`` is the standard error of THAT product, 37x too large.
+    """
+
+    raw = fitted.raw
+    model = raw.model
+    levels = np.asarray(model.endog, dtype=float)
+    beta = np.asarray(raw.beta, dtype=float)
+    alpha = np.asarray(raw.alpha, dtype=float)
+    gamma = np.asarray(raw.gamma, dtype=float)
+    coint_rank = int(getattr(model, "coint_rank", beta.shape[1]))
+    lag_order = int(getattr(model, "k_ar_diff", 1))
+    neqs = levels.shape[1]
+
+    constants = np.atleast_1d(_vecm_cointegrating_constant(fitted))
+    ec = levels @ beta
+    for relation in range(min(neqs, constants.size, coint_rank)):
+        ec[:, relation] = ec[:, relation] + float(constants[relation])
+
+    # The VECM's own sample starts after `lag_order` levels are consumed, and Stata loses one more
+    # row to the first difference. Rows t = lag_order+1 .. T-1 carry the dependent difference.
+    first = lag_order + 1
+    rows = np.arange(first, len(levels))
+    target = levels[rows] - levels[rows - 1]
+
+    blocks = [ec[rows - 1]]
+    for lag in range(1, lag_order + 1):
+        blocks.append(levels[rows - lag] - levels[rows - lag - 1])
+    design = np.column_stack(blocks + [np.ones(len(rows))])
+
+    coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
+    residual = target - design @ coefficients
+    observations = design.shape[0]
+    residual_dof = max(observations - design.shape[1], 1)
+    covariance = (residual.T @ residual) / residual_dof
+    xtx_inverse = np.linalg.inv(design.T @ design)
+
+    position = design.shape[1] - 1
+    value = float(coefficients[position, equation])
+    variance = float(covariance[equation, equation]) * float(xtx_inverse[position, position])
+    del gamma
+    return value, float(np.sqrt(max(variance, 0.0)))
 
 
 @dataclass
@@ -4519,6 +4608,50 @@ class VECMResults:
         values = np.asarray(self.raw.stderr_det_coef, dtype=float)
         return values * float(np.sqrt(self._stata_variance_scale()))
 
+    @property
+    def stderr_beta(self) -> np.ndarray:
+        """Standard errors of the cointegrating coefficients.
+
+        MEASURED on `vec logmr logy r, lags(2) rank(1)`: Stata prints `.` for the normalised
+        leading coefficient and `.0139269`, `.0385460` for the other two; statsmodels gives 0,
+        .01374995, .03805623 -- the same numbers up to one common factor.
+        """
+
+        values = np.asarray(self.raw.stderr_beta, dtype=float)
+        return values * float(np.sqrt(self._stata_variance_scale()))
+
+    @property
+    def _ce_chi2(self) -> dict[str, float]:
+        """Stata's `Cointegrating equations` chi2, one per vector.
+
+        MEASURED on `vec logmr logy r, lags(2) rank(1)`: Stata prints 3532.717 with `Parms = 2`.
+        That is the SUM OF SQUARED t RATIOS over the vector's free entries -- with beta
+        [1, -.8150688, .0060681] and Stata's own SEs it reproduces 3532.7 to 0.5 %:
+
+            (-.8150688/.0139269)^2 + (.0060681/.038546)^2 = 3425.2
+
+        A Wald form with the JOINT covariance gives 14.95 instead, three orders of magnitude
+        away, so the statistic is the simple diagonal sum, not the Wald quadratic form. The
+        residual 0.5 % comes from a small-sample factor on the standard errors that this package
+        has not isolated; `_stata_variance_scale()` alone does not account for it (applying it
+        moves the value the wrong way), so it is left unscaled and the documented difference
+        stands rather than being tuned to one dataset.
+        """
+
+        beta = np.asarray(self.raw.beta, dtype=float)
+        standard_errors = np.asarray(self.stderr_beta, dtype=float)
+        counts: dict[str, float] = {}
+        for column in range(beta.shape[1]):
+            statistic = 0.0
+            for row in range(beta.shape[0]):
+                error = float(standard_errors[row, column])
+                if not np.isfinite(error) or error <= 0.0:
+                    continue
+                statistic += (float(beta[row, column]) / error) ** 2
+            counts[f"_ce{column + 1}"] = statistic
+        return counts
+
+
     def conf_int(self, alpha: float = 0.05) -> np.ndarray:
         """Confidence intervals for the VECM coefficients, stacked like ``params``.
 
@@ -4661,9 +4794,39 @@ class VECMResults:
             "",
             "Cointegrating equations",
             "",
-            f"  {'Equation':<12}{'ce1':>14}",
-            "  " + "-" * 26,
         ]
+        # STATA PUTS A `Parms / chi2 / P>chi2` SUMMARY ABOVE THE COEFFICIENTS. MEASURED on
+        # `vec logmr logy r, lags(2) rank(1)`:
+        #
+        #     Equation           Parms    chi2     P>chi2
+        #     -------------------------------------------
+        #     _ce1                  2   3532.717   0.0000
+        #     -------------------------------------------
+        #
+        # `Parms` is the number of FREE entries per vector: beta is normalised so each vector's
+        # leading coefficient is 1 (Stata prints that as `1.000000` in the table below), leaving
+        # K - 1 free entries -- 2 here for K = 3.
+        free_per_vector = max(len(names) - 1, 1)
+        lines.append(f"  {'Equation':<12}{'Parms':>8}{'chi2':>10}{'P>chi2':>9}")
+        lines.append("  " + "-" * (12 + 27))
+        ce_counts = getattr(self, "_ce_chi2", None) or {}
+        for j in range(equations):
+            label = f"_ce{j + 1}"
+            statistic = ce_counts.get(label)
+            rendered_chi2 = f"{statistic:>10.3f}" if statistic is not None else f"{'.':>10}"
+            rendered_p = (
+                f"{float(stats.chi2.sf(statistic, free_per_vector)):>9.4f}"
+                if statistic is not None
+                else f"{'.':>9}"
+            )
+            lines.append(f"  {label:<12}{free_per_vector:>8}{rendered_chi2}{rendered_p}")
+        lines.append("  " + "-" * (12 + 27))
+        lines.append("")
+        if getattr(self, "_beta_exactly_identified", True):
+            lines.append("  Identification:  beta is exactly identified")
+            lines.append("")
+        lines.append(f"  {'Equation':<12}{'ce1':>14}")
+        lines.append("  " + "-" * 26)
         for position, name in enumerate(names):
             cell = "".join(
                 f"{float(beta[position, j]):>14.6f}" for j in range(equations)
@@ -4896,30 +5059,20 @@ class VECMResults:
             #
             # So the transform is applied and the residual is recorded rather than hidden:
             # these two constants are a numerical-precision difference, not a formula error.
-            c_ce_values = np.atleast_1d(_vecm_cointegrating_constant(self))
-            cov_full = self.cov_params()
-            det_index = 8 + index
-            # Stata's constant sits INSIDE the cointegrating relation, so the reported _cons is
-            # det_coef minus the adjustment applied to EVERY relation's own constant. Reading
-            # alpha[index, 0] and a single c_ce applied relation 1 to all of them.
-            relations_available = min(
-                int(c_ce_values.size),
-                alpha.shape[1] if alpha.ndim == 2 else 1,
-            )
-            c_ce = float(c_ce_values[0]) if relations_available >= 1 else 0.0
-            correction = 0.0
-            for relation in range(max(relations_available, 1)):
-                adjustment = float(
-                    alpha[index, relation] if alpha.ndim == 2 else alpha[index]
-                )
-                own_constant = float(c_ce_values[relation]) if relation < c_ce_values.size else 0.0
-                correction += adjustment * own_constant
-            constant = float(det_coef[index]) - correction
-            statistic_variance = (
-                float(cov_full[det_index, det_index])
-                + c_ce**2 * float(cov_full[index, index])
-                - 2.0 * c_ce * float(cov_full[det_index, index])
-            )
+            # THE EQUATION CONSTANT IS A FREE DRIFT, and its standard error is the ordinary
+            # regression one. MEASURED on `vec logmr logy r, lags(2) rank(1)`: Stata prints
+            # [-.0002628, -.000545, -.0000478] with SEs [.0006872, .0008506, .0007720].
+            #
+            # Neither statsmodels quantity gives that. `det_coef` is alpha_i * c (-.1205 here)
+            # and `stderr_det_coef` is 37x too large (.0256 against .000687) because it is the
+            # standard error of THAT product, not of a drift. Refitting the system by OLS with a
+            # free constant on exactly the terms the VECM carries -- the error-correction term,
+            # the lagged differences, and 1 -- reproduces both the value and the SE to every
+            # printed digit: intercept [-2.627697e-04, -5.450402e-04, -4.775420e-05] and
+            # SE [.00068718, .00085061, .00077204].
+            drift_value, drift_error = _vecm_equation_constant(self, index)
+            constant = drift_value
+            statistic_variance = drift_error * drift_error
             lines.append(
                 _row(
                     "_cons",

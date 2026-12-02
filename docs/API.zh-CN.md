@@ -10164,7 +10164,7 @@ Standard errors in parentheses
 
 **Stata 指令:** `fcast compute`
 
-Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）。标准误按 `_varfstd` 的闭式实现（`__varfcast_fcast.ado` 末尾 Note 1 的伪代码）：单变量 VAR(1) 与双变量 VAR(1) 与 Stata **逐位相同**，多滞后与稀疏 `lags(2)` 残差 ≤ `4.5e-03`（相对差），已在 `docs/GAP_REGISTER.md` 登记。
+Stata 的 `fcast compute`（`var` 或 `vec` 之后）：动态预测及其标准误与置信界。它写出的变量与 Stata 相同——`prefix` + 变量名，再加 `_se`/`_lb`/`_ub`（**不是** `_lo`/`_hi`，帮助文件的散文极易误读成后者）。`steps=` 即 `step(#)`；`dynamic=` 即 `dynamic()`，**负值**表示进入估计样本（Stata 允许）。点预测与 Stata 精确一致（`5.55e-16`）。标准误按 `_varfstd` 的闭式实现（`__varfcast_fcast.ado` 末尾 Note 1 的伪代码）：六个活体捕获（VAR(1)、VAR(2)、稀疏 `lags(2)` 与持久性 macro_swatson VAR(2)）的点预测、标准误与置信界全部与 Stata **逐位一致**（最大 2e-14）。
 
 **签名**
 

@@ -10165,7 +10165,7 @@ Standard errors in parentheses
 
 **Stata:** `fcast compute`
 
-Stata's ``fcast compute`` after ``var`` or ``vec``: dynamic forecasts with their standard errors and confidence bounds. Writes what Stata writes -- ``prefix`` + varname plus ``_se``/``_lb``/``_ub`` (NOT ``_lo``/``_hi``, which the help file's prose makes easy to guess wrong). ``steps=`` is ``step(#)``; ``dynamic=`` is ``dynamic()`` and a NEGATIVE value reaches into the estimation sample, as Stata allows. The point forecasts are exact against Stata (``5.55e-16``). The standard errors now implement the closed form documented in Note 1 of ``__varfcast_fcast.ado`` (the pseudo-code for the compiled ``_varfstd``): univariate and bivariate VAR(1) match Stata BIT-IDENTICALLY, while multi-lag and sparse ``lags(2)`` models carry a measured residual of at most ``4.5e-3`` relative, recorded in ``docs/GAP_REGISTER.md``.
+Stata's ``fcast compute`` after ``var`` or ``vec``: dynamic forecasts with their standard errors and confidence bounds. Writes what Stata writes -- ``prefix`` + varname plus ``_se``/``_lb``/``_ub`` (NOT ``_lo``/``_hi``, which the help file's prose makes easy to guess wrong). ``steps=`` is ``step(#)``; ``dynamic=`` is ``dynamic()`` and a NEGATIVE value reaches into the estimation sample, as Stata allows. The point forecasts are exact against Stata (``5.55e-16``). The standard errors now implement the closed form documented in Note 1 of ``__varfcast_fcast.ado`` (the pseudo-code for the compiled ``_varfstd``): all six live captures (VAR(1), VAR(2), sparse lags(2) and a persistent macro_swatson VAR(2)) match Stata to machine precision (max 2e-14 for points, standard errors and bounds).
 
 **Signature**
 

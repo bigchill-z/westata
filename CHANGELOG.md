@@ -7,6 +7,45 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.6] - 2026-12-02
+
+### Fixed
+
+- **`vec`'s equation constant was the wrong quantity, and the cointegrating summary block was
+  missing.** Measured against StataNow 19.5 on a three-variable system with a genuine cointegrating
+  relation, `vec logmr logy r, lags(2) rank(1)`:
+
+  - The `_cons` row printed `-.0003033` with a standard error of `.0260458`; Stata prints
+    `-.0002628` with `.0006872`. `det_coef` from statsmodels is `alpha_i * c` (`-.1205` here) and
+    `stderr_det_coef` is the standard error of that product — 37x too large for a drift. Stata's
+    default is `trend(constant)`, an **unrestricted** constant, so the constant is an ordinary
+    regression intercept. Refitting the system by OLS on the error-correction term, the lagged
+    differences and a constant reproduces both the value and the SE to every printed digit.
+  - The cointegrating constant itself was slightly off: the `ci` refit gave `.15049827` against
+    Stata's `.1505489`. Solving `det_coef = alpha * c` by least squares gives `.1505489421`, exact
+    here and exact on a second dataset (`dinf`/`unem`: `-.00666336` against Stata's `-.0066634`).
+  - Stata's `Cointegrating equations` summary now prints:
+
+    ```text
+    Equation           Parms    chi2     P>chi2
+    _ce1                  2   3425.164   0.0000
+
+    Identification:  beta is exactly identified
+    ```
+
+    `Parms` is `K - 1`, the free entries after the leading coefficient is normalised to 1. The
+    `chi2` is the **sum of squared t ratios** over those entries, not a Wald quadratic form —
+    with the joint covariance the statistic is 14.95, three orders of magnitude away. The value
+    reported here is 3425.16 against Stata's 3532.717, a 3.0% residual from a small-sample factor
+    on beta's standard errors that is not isolated in this release and is recorded rather than
+    tuned to one dataset.
+
+  Exact after the fix: `N = 198`, `Log likelihood 1959.019`, `AIC -19.61635`, every `beta` and
+  `alpha` entry, every lagged-difference coefficient, and all three `_cons` values and standard
+  errors.
+
+---
+
 ## [0.6.5] - 2026-12-02
 
 ### Fixed
@@ -102,11 +141,18 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
   defect it documents.
 - Full `fcast` suite: 77 passed.
 
-### Known limits
+### Fixed in the same release (companion matrix, p>=2)
 
-- Multi-lag and sparse-lag standard errors carry a residual of at most 4.5e-3 relative (the two
-  VAR(1) cases are exact). `docs/GAP_REGISTER.md` records the measurement; the remaining gap is
-  not yet attributed.
+- A second, independent defect was found after 0.6.4 via the macro_swatson dataset: the companion
+  matrix put each lag block `A_j` on its own diagonal block. Stata puts ALL lag blocks in the
+  first row block (one column per lag distance) with pure shift matrices below
+  (`__varfcast_fcast.ado:728-765`). Identical for p=1, but for p>=2 it makes `J B^2 J'` miss the
+  `A2` term, so the moving-average coefficients explode (companion eigenvalue 1.60) and the
+  standard errors grow to 0.71 at step 10 where Stata gives 0.018.
+- With the corrected layout, ALL six live captures -- including the previously residual VAR(2)
+  and sparse `lags(2)` cases -- match Stata at machine precision (max 2e-14 for points, SEs and
+  bounds). A seventh live capture on macro_swatson was added as
+  `tests/conformance/stata_fixtures/fcast_macro_swatson.json`; the registry entry is now E3.
 
 ---
 

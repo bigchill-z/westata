@@ -7,6 +7,25 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.10] - 2026-12-03
+
+### Documentation
+
+- Records the accepted VECM cointegrating `chi2` difference. The formula is now confirmed from
+  Stata's `_vecauxdisp.ado`: Stata runs `test [_ce1]:<vars>`, so the statistic is a joint Wald
+  `b' V_beta^-1 b` over beta's free entries, and the OFF-DIAGONAL of `V_beta` matters. Verified
+  on two datasets -- `mpyr.dta` joint 794.115468 vs Stata 794.1155 (this package's diagonal-only
+  sum 927.74), synthetic joint 3532.716610 vs Stata 3532.717 (diagonal-only 3425.16). `P>chi2`
+  is `0.0000` either way, so the inference is unchanged. Stata does not expose `V_beta` through
+  `e()`; four reconstruction attempts were measured and rejected, and fitting a correction to
+  two observations would be tuning rather than implementation, so the diagonal-only value is
+  kept and the difference is documented. See `docs/GUIDE.md` and `docs/GUIDE.zh-CN.md`.
+
+  Updated the `VECM`/`VECMResults` prose entries and the `_ce_chi2` docstring; regenerated
+  `docs/API.md` and `docs/API.zh-CN.md` (prose coverage 357/357). No behaviour changed.
+
+---
+
 ## [0.6.9] - 2026-12-02
 
 ### Fixed

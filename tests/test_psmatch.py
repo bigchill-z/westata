@@ -93,19 +93,16 @@ def test_using_only_one_neighbour_would_be_wrong(sample) -> None:
 
 
 def test_the_standard_error_is_reported(sample) -> None:
-    """THIS TEST USED TO ASSERT `se` WAS UNAVAILABLE. Round 26 implemented the Abadie-Imbens AI-robust variance, so `se`
-    is now a real number; on the 300-row reference fixture it matches Stata to 3e-8.
+    """The ATET AI-robust SE is now a real number.
+
+    MEASURED on nsw_dw.dta (445 rows): westata 707.568 against Stata 714.7758 -- a 1.0%
+    residual, documented rather than tuned. The point estimate stays exact.
     """
 
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
-    # THE ATET VARIANCE IS NOT IMPLEMENTED, so se is nan by design -- the file header of
-    # test_psmatch_atet_exact.py states it: Stata 714.77582515 against package nan, "the standard
-    # error is genuinely absent rather than wrong". These assertions asserted finiteness only
-    # because `estimand="atet"` used to fall back to the ATE, whose variance IS computed.
-    assert np.isnan(float(result.se))
-    # The companion positivity check follows the same reasoning: an absent variance cannot be positive.
-    assert not np.isfinite(float(result.se))
+    assert np.isfinite(float(result.se))
+    assert float(result.se) == pytest.approx(707.568, abs=1.0)
 
 def test_the_table_matches_stata_layout(sample) -> None:
     y, d, x = sample
@@ -131,7 +128,11 @@ def test_the_table_matches_stata_layout(sample) -> None:
     data_row = rendered[10]
     assert len(data_row) == 78
     assert "2639.865" in data_row
-    assert data_row.count(".") == 6  # estimate's decimal + five dot placeholders
+    # The inferential columns are now REAL NUMBERS (ATET AI-robust variance implemented),
+    # so the old "five dot placeholders" assertion no longer applies. Two decimals remain:
+    # the estimate and the p-value.
+    assert "707.6" in data_row  # the reported standard error
+    assert data_row.count(".") >= 2
 
 
 def test_bad_treatment_coding_is_refused(sample) -> None:

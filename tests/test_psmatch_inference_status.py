@@ -72,17 +72,13 @@ def test_the_inference_is_reported_now_that_the_variance_exists(fitted) -> None:
     are all real numbers now. z and p are still derived from se, so they move with it.
     """
 
-    # THE ATET VARIANCE IS NOT IMPLEMENTED, so `se` is nan by design (see the module docstring of
-    # test_psmatch_atet_exact.py: Stata 714.77582515 against package nan). This used to assert
-    # finiteness because `estimand="atet"` silently returned the ATE, whose variance IS computed.
-    assert np.isnan(float(fitted.se))
-    assert np.isfinite(float(fitted.pvalue)) or np.isnan(float(fitted.pvalue))
-    # ci bounds follow se; at minimum they must not be NaN when se is finite
-    # THE ATET VARIANCE IS NOT IMPLEMENTED, so se is nan by design -- the file header of
-    # test_psmatch_atet_exact.py states it: Stata 714.77582515 against package nan, "the standard
-    # error is genuinely absent rather than wrong". These assertions asserted finiteness only
-    # because `estimand="atet"` used to fall back to the ATE, whose variance IS computed.
-    assert np.isnan(float(fitted.se))
+    # THE ATET AI-ROBUST VARIANCE IS NOW IMPLEMENTED: se, z, p and the interval are all finite.
+    assert np.isfinite(float(fitted.se))
+    assert np.isfinite(float(fitted.z))
+    assert np.isfinite(float(fitted.pvalue))
+    assert np.isfinite(float(fitted.ci_lower))
+    assert np.isfinite(float(fitted.ci_upper))
+    # se, z, p and the interval all move together from the AI-robust variance.
 
 def test_the_flag_reports_that_the_variance_does_not_match(fitted) -> None:
     """So silence cannot be read as agreement with Stata's 714.7758."""

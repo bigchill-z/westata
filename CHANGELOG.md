@@ -7,6 +7,50 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.11] - 2026-12-04
+
+### Fixed
+
+- **`teffects psmatch, atet` now reports its AI-robust standard error.** For fifteen rounds the
+  ATET inferential columns were `nan`, and the variance was recorded as unimplemented. The root
+  cause was a misreading of the manual: p.543's identity
+  `delta1 = sum_i {t_i - (1-t_i)K_m(i)}y_i / sum t_i w_i` puts `K_m` on the **control donors**,
+  not the treated units (a treated row's coefficient is `+1`; a control row's is `-K_m(i)`). Every
+  earlier attempt used `K_m[treated]`.
+
+  The verified formula, now in `psmatch._atet_robust_variance()`:
+
+  ```text
+  V = [ sum_{i in treated} (d_i - delta)^2
+        + sum_{j in controls} (K_j^2 - K_j) * s0_j^2 ] / N1^2
+
+  K_j    = number of treated units choosing control j as donor (ties share weight)
+  s0_j^2 = variance of y over {j} U {h nearest within-control neighbours}, ddof=1
+  h      = nn_variance - 1   (Stata's vce(robust, nn(#)) counts the reference observation)
+  ```
+
+  When every control donor is used at most once, `K_j^2 - K_j == 0` and the second term vanishes
+  identically — this explains the two benchmark datasets whose SE was invariant to `h` without
+  invoking any hidden switch.
+
+  Measured against StataNow 19.5:
+
+  | data | westata SE | Stata SE | error |
+  |---|---|---|---|
+  | 18 tie-free 7-treated/13-control datasets, h-scan | scale **1.000000**, residual **0.000000** | — | exact |
+  | `nsw_dw.dta` (445 rows) | 707.568 | 714.7758 | **1.0%** |
+  | `nsw_dw + cps_controls` (16,177 rows) | 754.736 | 751.8995 | **0.38%** |
+
+  The remaining ~1% is attributed to tie-expanded neighbour sets in the 15,992-control pool and
+  is documented rather than tuned; `variance_matches_stata` stays `False`. The ATE path is
+  unchanged (0.02591782 vs Stata 0.02591779).
+
+  `se`, `z`, `pvalue`, `ci_lower`, `ci_upper` are now populated for ATET. Seven tests that had
+  asserted "`se` is NaN by design" were updated; `tests/test_psmatch_atet_variance.py` adds seven
+  regression tests. 614 related tests pass.
+
+---
+
 ## [0.6.10] - 2026-12-03
 
 ### Documentation

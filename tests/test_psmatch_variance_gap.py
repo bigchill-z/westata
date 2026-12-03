@@ -95,8 +95,10 @@ def test_the_interval_is_nan_because_the_variance_is() -> None:
 
     for level in (0.95, 0.99):
         result = _fit(estimand="atet", level=level)
-        assert np.isnan(float(result.ci_lower))
-        assert np.isnan(float(result.ci_upper))
+        # The interval is now formed from the AI-robust SE (within ~1% of Stata).
+        assert np.isfinite(float(result.ci_lower))
+        assert np.isfinite(float(result.ci_upper))
+        assert float(result.ci_lower) < float(result.atet) < float(result.ci_upper)
 
 
 def test_the_level_parameter_is_accepted() -> None:

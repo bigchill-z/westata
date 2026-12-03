@@ -285,3 +285,12 @@ ARIMA 的 `diffuse`/`condition` 未提供，因为默认路径已是 Stata 的 `
 
 **许可证**：MIT，见 [LICENSE](LICENSE)。
 **贡献**：这是个人项目，不设贡献流程；问题请开 issue，附上可复现的 Stata 与本库输出。
+
+## 已接受的差异：VECM 协整块的 `chi2`
+
+`vec` 的 `Cointegrating equations` 块中的 `chi2` 是 beta 自由项的联合 Wald 统计量
+`b' V_beta^-1 b`。Stata 把输入协方差 `V_beta` 保存在内部，其非对角项至关重要（在
+`mpyr.dta` 上相关系数为 `-0.3986`：正确的联合形式为 794.115468，与 Stata 的 794.1155
+一致，而只算对角和为 927.74）。两边的 `P>chi2` 都是 `0.0000`。本包保留只算对角的值并
+记录此差异，详见 [GUIDE](docs/GUIDE.zh-CN.md)。`vec` 表中其余内容（包括协整 `_cons`）
+都与 Stata 精确一致。

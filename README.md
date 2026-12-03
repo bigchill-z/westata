@@ -331,6 +331,14 @@ move a number:
 | `fcast compute` / `fcast graph` | Stata's dynamic forecasts after `var` and `vec`: point forecasts, standard errors, and the `_se`/`_lb`/`_ub` variables Stata writes, plus the graph. `dynamic()` starts the recursion inside the sample. | Point forecasts `5.55e-16`; `dynamic()` `4.3e-13`; `vec` point forecasts `4.7e-13`. Standard errors carry a measured residual (`0.78%` for `var`, a constant `0.3384%` for `vec`) because Stata computes their parameter term in `_varfstd`, a compiled built-in. |
 | `ivsvar` | Instrumental-variables (proxy) SVAR. The reduced-form VAR is fitted first and its `e(Sigma)`/`e(b)` are reused, exactly as Stata does; the GMM stage solves the proxy moment condition for the structural impact. | `e(Sigma)` identical to Stata's to every digit; `fcast` after it `6.11e-16`. Stata's own `ivsvar` and `var` forecasts agree to `+0.00e+00`, which is why one implementation serves both. |
 
+A third measured difference is the `chi2` in `vec`'s `Cointegrating equations` block.
+It is a joint Wald statistic `b' V_beta^-1 b` whose input covariance `V_beta` Stata keeps
+internal; its off-diagonal is essential (`-0.3986` on `mpyr.dta`, where the correct joint form is
+794.115468 against Stata's 794.1155 while a diagonal-only sum reads 927.74). `P>chi2` is
+`0.0000` either way. Here the diagonal-only value is kept and the difference documented --
+see [the GUIDE](docs/GUIDE.md#an-accepted-difference-the-vecm-cointegrating-chi2). Everything
+else in the `vec` table, including the cointegrating `_cons`, matches Stata exactly.
+
 Two limitations, both measured rather than assumed, are stated plainly in
 [the changelog](CHANGELOG.md): `didregress vce(hc2)` stays refused because
 reverse-solving its finite-sample factor produces a negative absorbed-variable

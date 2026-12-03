@@ -1569,6 +1569,55 @@ rounds of this investigation: Stata's `lags(2)` means lag 2 ONLY, while `lags(1/
 and 2. This package's `VAR(..., lags=2)` is the latter, so comparing against `lags(2)` silently
 compares two different models.
 
+
+
+### An accepted difference: the VECM cointegrating `chi2`
+
+`vec`'s `Cointegrating equations` block prints a `chi2` for each cointegrating relation. Stata's
+`_vecauxdisp.ado` produces it with
+
+```stata
+quietly test [_ce1]:`vlist'
+```
+
+so the statistic is a **joint Wald test** on beta's free entries,
+
+```
+chi2 = b_free' V_beta^-1 b_free            (df = K - r)
+```
+
+with `V_beta` the free block of Stata's internal `e(V_beta)`. The OFF-DIAGONAL of that block is
+essential: on `mpyr.dta` (`vec logmr logy r, lags(2) rank(1)`) its correlation is `-0.3986`, so
+
+| | `chi2` |
+|---|---|
+| joint Wald `b'V^-1b` | **794.115468** |
+| Stata | **794.1155** |
+| this package (diagonal sum) | 927.74 |
+
+On a second dataset the same joint form gives 3532.716610 against Stata's 3532.717 (this
+package's diagonal sum: 3425.16). `P>chi2` is `0.0000` on both sides in both datasets, so the
+inference is unchanged.
+
+WHY THIS IS ACCEPTED RATHER THAN FIXED. Stata does not expose `V_beta` through `e()` -- it is an
+internal matrix posted only while `_vecauxdisp.ado` renders the table. Four ways to rebuild it
+were measured and rejected:
+
+* statsmodels' `cov_params_default` beta block has the wrong correlation (`+0.18` against
+  `-0.40` on mpyr, `+0.24` against `+0.17` on the second dataset);
+* the textbook Johansen form `(alpha' Sigma^-1 alpha)^-1` times `Sigma` misses by 775x and
+  9e6x on the two datasets;
+* a numerical Hessian of the concentrated likelihood gives `chi2` 712.34 and 3449.18, with
+  correlations `-0.451` and `0.244` -- the direction is wrong, not just the scale;
+* the printed beta standard errors carry only 6 decimals, too coarse to recover the
+  off-diagonal by inversion.
+
+The formula is therefore KNOWN and VERIFIED (the joint Wald rows above match to 4e-8), but the
+input matrix cannot be obtained here. Fitting a correction to the two observed `chi2` values would
+be tuning, not implementation -- it would fail on the next dataset -- so the diagonal-only value
+is kept and the difference documented. Everything else in the `vec` table, including the
+cointegrating `_cons`, the beta and alpha coefficients, the equation constants and their standard
+errors, matches Stata exactly.
 `fcast` after `svar` is refused -- by Stata, not by this package:
 
     fcast compute may not be used after fitting an overidentified SVAR model

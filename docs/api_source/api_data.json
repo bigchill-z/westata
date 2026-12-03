@@ -5525,8 +5525,8 @@
       "en": "Vector error-correction model, the counterpart of Stata's `vec`. `coint_rank` is the cointegrating rank, normally read off `johansen()` first; that method is the `vec_rank` counterpart and returns trace and max-eigenvalue statistics with the critical values Stata prints. Coefficient accessors are `beta` (cointegrating vectors), `alpha` (adjustment speeds) and `gamma` (short-run terms), and the `e()` payload carries Stata's names such as `k_ce`, `k_ar_diff`, `r2_1` and `r2_2`.",
       "zh": "向量误差修正模型，对应 Stata 的 `vec`。`coint_rank` 是协整秩，通常先由 `johansen()` 读出；该方法对应 `vec_rank`，返回迹统计量与最大特征值统计量，并附上 Stata 打印的临界值。系数入口为 `beta`（协整向量）、`alpha`（调整速度）与 `gamma`（短期项），`e()` 载荷携带 Stata 的命名，如 `k_ce`、`k_ar_diff`、`r2_1`、`r2_2`。",
       "example": "d = np.column_stack([np.cumsum(np.random.default_rng(1).normal(size=100)), np.cumsum(np.random.default_rng(2).normal(size=100))])\nws.VECM(d, coint_rank=1, lags=1, names=['a', 'b']).fit().beta",
-      "notes_en": "The critical values in `johansen()` are Stata's Johansen (1995) tables, not statsmodels' Osterwald-Lenum values, and the difference changes the selected rank on marginal data (3.76 against 3.8415 at 5%). The 90% column is `nan` because Stata's ado hard-codes only 95% and 99%. `VECMResults` has no `.summary()` either -- read `beta`/`alpha`/`gamma` and `e()` directly.",
-      "notes_zh": "`johansen()` 中的临界值是 Stata 使用的 Johansen (1995) 表，而不是 statsmodels 的 Osterwald-Lenum 数值，这个差异会改变临界数据上选出的秩（5% 处 3.76 对 3.8415）。90% 那一列是 `nan`，因为 Stata 的 ado 只硬编码了 95% 与 99%。`VECMResults` 同样没有 `.summary()`——请直接读 `beta`/`alpha`/`gamma` 与 `e()`。"
+      "notes_en": "The critical values in `johansen()` are Stata's Johansen (1995) tables, not statsmodels' Osterwald-Lenum values, and the difference changes the selected rank on marginal data (3.76 against 3.8415 at 5%). The 90% column is `nan` because Stata's ado hard-codes only 95% and 99%. `VECMResults.summary()` now reproduces Stata's full `vec` table, including the cointegrating `_cons`. ONE DIFFERENCE REMAINS AND IS ACCEPTED: the `chi2` in the `Cointegrating equations` block. It is a joint Wald statistic `b' V_beta^-1 b` over beta's free entries; Stata builds `V_beta` internally, and its OFF-DIAGONAL matters (correlation -0.3986 on mpyr.dta, so this package's diagonal-only sum reads 927.74 where Stata prints 794.1155). `P>chi2` is `0.0000` either way. Stata does not expose `V_beta` through `e()` and statsmodels' beta covariance has the wrong correlation (-0.451 against -0.399), so it cannot be reconstructed; see GUIDE.md.",
+      "notes_zh": "`johansen()` 的临界值是 Stata 使用的 Johansen (1995) 表，而非 statsmodels 的 Osterwald-Lenum 值；在临界数据上会改变秩的选择（5% 为 3.76 对 3.8415）。90% 一列为 `nan`，因为 Stata 的 ado 只硬编码了 95% 与 99%。`VECMResults.summary()` 现已复现 Stata 的完整 `vec` 表，包括协整方程的 `_cons`。仍有一处**已接受的差异**：`Cointegrating equations` 块中的 `chi2`。它是 beta 自由项的联合 Wald 统计量 `b' V_beta^-1 b`；Stata 在内部构造 `V_beta`，其**非对角项**至关重要（mpyr.dta 上相关系数为 -0.3986，因此本包只算对角和得到 927.74，而 Stata 打印 794.1155）。两边的 `P>chi2` 都是 `0.0000`。Stata 不通过 `e()` 暴露 `V_beta`，而 statsmodels 的 beta 协方差相关性不符（-0.451 对 -0.399），故无法重建；详见 GUIDE.zh-CN.md。"
     },
     "PanelUnitroot": {
       "stata": "xtunitroot ips ypanel   /   xtunitroot llc ypanel",
@@ -5718,8 +5718,8 @@
     },
     "VECMResults": {
       "stata": "vec",
-      "en": "The fitted VECM: `alpha` and `beta` blocks, `cov_params()`, `conf_int()`, `summary()` and the underlying statsmodels result. The reported drift differs from Stata's printed `_cons`; see the `VECM` entry.",
-      "zh": "拟合好的 VECM：`alpha` 与 `beta` 块、`cov_params()`、`conf_int()`、`summary()` 及底层 statsmodels 结果。所报漂移与 Stata 打印的 `_cons` 不同，见 `VECM` 条目。",
+      "en": "The fitted VECM: `alpha` and `beta` blocks, `cov_params()`, `conf_int()`, `summary()` and the underlying statsmodels result. `summary()` and `__str__` share the same cointegrating `_cons`; both match Stata. The `chi2` in the cointegrating block is an accepted difference (joint Wald against a diagonal sum); see the `VECM` entry.",
+      "zh": "拟合后的 VECM：`alpha` 与 `beta` 块、`cov_params()`、`conf_int()`、`summary()` 及底层 statsmodels 结果。`summary()` 与 `__str__` 共用同一协整 `_cons`，两者都与 Stata 一致。协整块的 `chi2` 是已接受的差异（联合 Wald 对对角和）；详见 `VECM` 条目。",
       "example": "r = ws.VECM(base[['y', 'x1']].to_numpy(), coint_rank=1, lags=2).fit()\nprint(r.conf_int().shape)"
     },
     "fcast_compute": {

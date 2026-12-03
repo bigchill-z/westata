@@ -2679,7 +2679,7 @@ ws.VECM(d, coint_rank=1, lags=1, names=['a', 'b']).fit().beta
  [3.174865]]
 ```
 
-**Notes:** The critical values in `johansen()` are Stata's Johansen (1995) tables, not statsmodels' Osterwald-Lenum values, and the difference changes the selected rank on marginal data (3.76 against 3.8415 at 5%). The 90% column is `nan` because Stata's ado hard-codes only 95% and 99%. `VECMResults` has no `.summary()` either -- read `beta`/`alpha`/`gamma` and `e()` directly.
+**Notes:** The critical values in `johansen()` are Stata's Johansen (1995) tables, not statsmodels' Osterwald-Lenum values, and the difference changes the selected rank on marginal data (3.76 against 3.8415 at 5%). The 90% column is `nan` because Stata's ado hard-codes only 95% and 99%. `VECMResults.summary()` now reproduces Stata's full `vec` table, including the cointegrating `_cons`. ONE DIFFERENCE REMAINS AND IS ACCEPTED: the `chi2` in the `Cointegrating equations` block. It is a joint Wald statistic `b' V_beta^-1 b` over beta's free entries; Stata builds `V_beta` internally, and its OFF-DIAGONAL matters (correlation -0.3986 on mpyr.dta, so this package's diagonal-only sum reads 927.74 where Stata prints 794.1155). `P>chi2` is `0.0000` either way. Stata does not expose `V_beta` through `e()` and statsmodels' beta covariance has the wrong correlation (-0.451 against -0.399), so it cannot be reconstructed; see GUIDE.md.
 
 ### `PanelUnitroot`
 
@@ -9426,7 +9426,7 @@ None
 
 **Stata:** `vec`
 
-The fitted VECM: `alpha` and `beta` blocks, `cov_params()`, `conf_int()`, `summary()` and the underlying statsmodels result. The reported drift differs from Stata's printed `_cons`; see the `VECM` entry.
+The fitted VECM: `alpha` and `beta` blocks, `cov_params()`, `conf_int()`, `summary()` and the underlying statsmodels result. `summary()` and `__str__` share the same cointegrating `_cons`; both match Stata. The `chi2` in the cointegrating block is an accepted difference (joint Wald against a diagonal sum); see the `VECM` entry.
 
 **Signature**
 

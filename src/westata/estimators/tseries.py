@@ -4624,18 +4624,26 @@ class VECMResults:
     def _ce_chi2(self) -> dict[str, float]:
         """Stata's `Cointegrating equations` chi2, one per vector.
 
-        MEASURED on `vec logmr logy r, lags(2) rank(1)`: Stata prints 3532.717 with `Parms = 2`.
-        That is the SUM OF SQUARED t RATIOS over the vector's free entries -- with beta
-        [1, -.8150688, .0060681] and Stata's own SEs it reproduces 3532.7 to 0.5 %:
+        ACCEPTED DIFFERENCE, with the formula CONFIRMED from Stata's `_vecauxdisp.ado`: Stata
+        runs `test [_ce1]:<vars>`, so the statistic is a JOINT Wald over the free beta entries,
 
-            (-.8150688/.0139269)^2 + (.0060681/.038546)^2 = 3425.2
+            chi2 = b_free' V_beta^-1 b_free          (df = K - r)
 
-        A Wald form with the JOINT covariance gives 14.95 instead, three orders of magnitude
-        away, so the statistic is the simple diagonal sum, not the Wald quadratic form. The
-        residual 0.5 % comes from a small-sample factor on the standard errors that this package
-        has not isolated; `_stata_variance_scale()` alone does not account for it (applying it
-        moves the value the wrong way), so it is left unscaled and the documented difference
-        stands rather than being tuned to one dataset.
+        and the OFF-DIAGONAL of V_beta is essential. MEASURED on two datasets:
+
+            mpyr.dta    joint 794.115468  Stata 794.1155   this diagonal-only sum 927.74
+            synthetic   joint 3532.716610 Stata 3532.717   this diagonal-only sum 3425.16
+
+        `P>chi2` is 0.0000 on all sides, so inference is unchanged. Stata does NOT expose
+        V_beta through e() -- it is an internal matrix posted while the table is rendered --
+        and none of the reconstructions tried (statsmodels' beta block, the textbook Johansen
+        form, a numerical Hessian of the concentrated likelihood) reproduces its correlation.
+        Fitting a correction to two observed values would be tuning, not implementation, and
+        would fail on a third dataset. So this property retains the diagonal sum:
+
+            chi2 = sum (b_i / se_i)^2
+
+        rather than pretending to the joint form. See GUIDE.md / CHANGELOG.md.
         """
 
         beta = np.asarray(self.raw.beta, dtype=float)

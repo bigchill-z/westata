@@ -122,14 +122,27 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ### Known difference
 
-- The `Cointegrating equations` `chi2` reports 3425.164 against Stata's 3532.717, a 3.0% gap.
-  `P>chi2` is `0.0000` either way. Ruled out: the Wald quadratic form (14.95, three orders of
-  magnitude away), `test` on alpha (105.70) and on gamma (45.90), the Johansen trace and
-  maximum-eigenvalue statistics (133 / 86), and Johansen's `(alpha' Sigma^-1 alpha)^-1 / T`
-  variance (4.5e6). Stata's `e(V)` is 15×15 covering only the equation parameters — it carries no
-  beta block, so the statistic cannot be rebuilt from it, and `nlcom` cannot reach `_ce1`. The
-  reported value is the diagonal sum of squared t ratios on beta's free entries, which is the
-  closest form found and is documented rather than tuned to one dataset.
+- The `Cointegrating equations` `chi2` is ACCEPTED as a known difference. The FORMULA IS
+  CONFIRMED, from Stata's `_vecauxdisp.ado`, which runs `test [_ce1]:<vars>`: it is a joint Wald
+  statistic `b_free' V_beta^-1 b_free` (df = K - r), and the OFF-DIAGONAL of `V_beta` matters.
+  Verified against StataNow 19.5 on two datasets:
+
+  | | joint `b'V^-1b` | Stata | this package (diagonal sum) |
+  |---|---|---|---|
+  | `mpyr.dta` | 794.115468 | 794.1155 | 927.74 |
+  | synthetic | 3532.716610 | 3532.717 | 3425.16 |
+
+  `P>chi2` is `0.0000` on both sides in both datasets, so the inference is unchanged.
+
+  The fix cannot be completed here: Stata does NOT expose `V_beta` through `e()` -- it is an
+  internal 4x4 matrix posted only while `_vecauxdisp.ado` renders the table. Four ways to rebuild
+  it were measured and rejected: statsmodels' `cov_params_default` beta block has the wrong
+  correlation (+0.18 vs -0.40 on `mpyr.dta`), the textbook Johansen form
+  `(alpha' Sigma^-1 alpha)^-1` times `Sigma` misses by 775x / 9e6x, a numerical Hessian of the
+  concentrated likelihood gives chi2 712.34 / 3449.18 with correlations -0.451 / 0.244 (wrong
+  direction, not just scale), and the printed beta SEs carry only 6 decimals. Fitting a
+  correction to two observed chi2 values would be tuning rather than implementation and would
+  fail on a third dataset, so the diagonal-only value is kept.
 
 ---
 

@@ -2678,7 +2678,7 @@ ws.VECM(d, coint_rank=1, lags=1, names=['a', 'b']).fit().beta
  [3.174865]]
 ```
 
-**注意:** `johansen()` 中的临界值是 Stata 使用的 Johansen (1995) 表，而不是 statsmodels 的 Osterwald-Lenum 数值，这个差异会改变临界数据上选出的秩（5% 处 3.76 对 3.8415）。90% 那一列是 `nan`，因为 Stata 的 ado 只硬编码了 95% 与 99%。`VECMResults` 同样没有 `.summary()`——请直接读 `beta`/`alpha`/`gamma` 与 `e()`。
+**注意:** `johansen()` 的临界值是 Stata 使用的 Johansen (1995) 表，而非 statsmodels 的 Osterwald-Lenum 值；在临界数据上会改变秩的选择（5% 为 3.76 对 3.8415）。90% 一列为 `nan`，因为 Stata 的 ado 只硬编码了 95% 与 99%。`VECMResults.summary()` 现已复现 Stata 的完整 `vec` 表，包括协整方程的 `_cons`。仍有一处**已接受的差异**：`Cointegrating equations` 块中的 `chi2`。它是 beta 自由项的联合 Wald 统计量 `b' V_beta^-1 b`；Stata 在内部构造 `V_beta`，其**非对角项**至关重要（mpyr.dta 上相关系数为 -0.3986，因此本包只算对角和得到 927.74，而 Stata 打印 794.1155）。两边的 `P>chi2` 都是 `0.0000`。Stata 不通过 `e()` 暴露 `V_beta`，而 statsmodels 的 beta 协方差相关性不符（-0.451 对 -0.399），故无法重建；详见 GUIDE.zh-CN.md。
 
 ### `PanelUnitroot`
 
@@ -9425,7 +9425,7 @@ None
 
 **Stata 指令:** `vec`
 
-拟合好的 VECM：`alpha` 与 `beta` 块、`cov_params()`、`conf_int()`、`summary()` 及底层 statsmodels 结果。所报漂移与 Stata 打印的 `_cons` 不同，见 `VECM` 条目。
+拟合后的 VECM：`alpha` 与 `beta` 块、`cov_params()`、`conf_int()`、`summary()` 及底层 statsmodels 结果。`summary()` 与 `__str__` 共用同一协整 `_cons`，两者都与 Stata 一致。协整块的 `chi2` 是已接受的差异（联合 Wald 对对角和）；详见 `VECM` 条目。
 
 **签名**
 

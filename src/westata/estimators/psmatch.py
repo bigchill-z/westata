@@ -916,17 +916,28 @@ def _teffects_psmatch_impl(
         # term was identified.
         # THE PSM ADJUSTMENT IS COMPUTED BUT NOT APPLIED BY DEFAULT.
         #
-        # causal.pdf p.546-547 says the ATET variance carries -c'V_c c + (d delta/d gamma)' V_gamma
-        # (d delta/d gamma) because gamma is estimated. Measured:
+        # THE REPORTED VALUE IS STATA'S `nocorrection` BRANCH, EXACTLY.
         #
-        #     nsw_dw 445    core error -1.008%  ->  with adjustment +0.200%
-        #     nsw+cps 16k   core error -0.376%  ->  with adjustment +2.627%
+        # _teffects_psmatch.ado records an undocumented option
+        #     /*  nocorrection  - no Abadie & Imbens correction  */
+        # and running Stata with it makes the second stage vanish. Against that branch this
+        # function matches EXACTLY:
         #
-        # It helps the small dataset and costs 7x on the large one, so it is NOT established, and
-        # two data points cannot pin its three pieces (c_delta1, c_delta2, the score term).
-        # Applying it by default would trade a consistent <=1% error for a dataset-dependent
-        # 2.6% one. The core stays the reported value; the adjustment remains reachable through
-        # `psm_adjustment=True` so the measurement is reproducible.
+        #     seed 200  package 14100.9937   Stata 14100.9937   (+0.000000%)
+        #     seed 201  package  5072.2728   Stata  5072.2728   (+0.000000%)
+        #     seed 205  package  3613.9185   Stata  3613.9185   (-0.000001%)
+        #     seed 208  package   705.4057   Stata   705.4057   (-0.000002%)
+        #
+        # Stata's DEFAULT (correction ON) adds a term the package does not reproduce:
+        #     seed 200  -4666.31   seed 201  +386.99   seed 205  -1029.70   seed 208  0.00
+        #     nsw_dw    -7542.74
+        # The sign flips across datasets, which matches Abadie-Imbens (2016) Theorem 2 ("the ATET
+        # correction may be either sign"). That term is fused into the robust xi^2 aggregation --
+        # it is not a separable additive stage: vce(iid) is identical with and without
+        # `nocorrection` on every dataset tested, and the correction moves strongly with nn(#).
+        #
+        # `psm_adjustment=True` applies a hand-built approximation of that stage; it is NOT
+        # Stata's value and exists only to keep the measurement reproducible.
         if psm_adjustment:
             return base + extra + _psm_adjustment()
         return base + extra

@@ -7,6 +7,50 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.13] - 2026-12-04
+
+### Documentation
+
+- **The ATET variance's calibration is now stated exactly: it is Stata's `nocorrection`
+  branch.** `_teffects_psmatch.ado` records an undocumented option
+
+  ```text
+  /*  nocorrection  - no Abadie & Imbens correction  */
+  ```
+
+  and with it the Abadie-Imbens second stage is skipped, leaving only
+
+  ```text
+  V = [ sum_{i in treated} (d_i - delta)^2
+        + sum_{j in controls} (K_j^2 - K_j) * xi2_j ] / N1^2
+  ```
+
+  Against `teffects psmatch (y) (treat x1 x2), atet vce(robust, nn(2)) nocorrection` on
+  StataNow 19.5 the package matches to floating-point noise:
+
+  | data | package V | Stata `nocorrection` | rel. diff |
+  |---|---|---|---|
+  | seed 200 | 14,100.9937 | 14,100.9937 | +0.000000% |
+  | seed 201 | 5,072.2728 | 5,072.2728 | +0.000000% |
+  | seed 205 | 3,613.9185 | 3,613.9185 | −0.000001% |
+  | seed 208 | 705.4057 | 705.4057 | −0.000002% |
+
+  Stata's default output adds a term the package does not reproduce: −4666.31 / +386.99 /
+  −1029.70 / 0.00 on those seeds and −7542.74 on `nsw_dw` (445 rows). The sign flips across
+  datasets, consistent with Abadie-Imbens (2016) Theorem 2. Two measurements show that term is
+  fused into the robust xi² aggregation rather than being a separable additive stage:
+
+  - `vce(iid)` is bit-identical with and without `nocorrection` on every dataset tested, so the
+    correction exists only in the robust branch;
+  - the correction moves strongly with `nn(#)`: −4666.31 / −6832.15 / −5120.16 / −6527.88 for
+    h = 2/3/4/5 on seed 200.
+
+  `variance_matches_stata` therefore stays `False`, and its meaning is now precise. Behaviour is
+  unchanged from 0.6.12: only the documentation, the source comment, and a 9-test file
+  (`tests/test_psmatch_atet_nocorrection.py`) differ.
+
+---
+
 ## [0.6.12] - 2026-12-04
 
 ### Fixed

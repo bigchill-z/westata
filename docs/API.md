@@ -11464,7 +11464,7 @@ ATET by propensity-score nearest-neighbour matching. The propensity score comes 
 **Signature**
 
 ```python
-ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate') -> 'PsmatchResults'
+ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = False) -> 'PsmatchResults'
 ```
 
 **Example**

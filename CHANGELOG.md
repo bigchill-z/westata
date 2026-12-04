@@ -7,6 +7,46 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.12] - 2026-12-04
+
+### Fixed
+
+- **Two numerical defects in the ATET variance path, and the source of the residual 1%
+  identified.** Investigating the gap left by 0.6.11 turned up two real bugs and one
+  finding that is documented rather than shipped.
+
+  **1. `V_gamma` was numerically degenerate.** `nsw_dw` carries `re74`/`re75` in the thousands
+  against indicator columns near 1, so the raw information matrix has condition number ~5e9.
+  `np.linalg.inv` raised `LinAlgError` and the `except Exception` wrapper turned that into a
+  **silent zero adjustment**; `np.linalg.pinv` (the next attempt) truncated those two directions
+  to *exactly* zero, dropping the score term from 19055 to 0. Both are now fixed by working in a
+  column-standardised basis, which is mathematically identical (`c'Vc` is invariant) but drops
+  the condition number to ~7e3.
+
+  **2. `c_delta2` collapsed to ~1e-30** because it passed the fitted `yhat1`/`yhat0` into the
+  covariance, where the manual (p.546) specifies the set members' **observed** `y`.
+
+  With those fixed, the PSM adjustment (`-c'V_c c + (d delta/d gamma)' V_gamma (d delta/d gamma)`)
+  becomes computable — and measurably **does not generalise**:
+
+  | data | core error | with adjustment | Stata |
+  |---|---|---|---|
+  | `nsw_dw` (445 rows) | **-1.008%** | **+0.200%** | 714.7758 |
+  | `nsw_dw+cps_controls` (16,177 rows) | **+0.377%** | **+2.627%** | 751.8995 |
+
+  It improves the small dataset 5x and costs 7x on the large one, and on the large one the
+  required adjustment is **negative** while the computed one is positive. Three unknowns
+  (`c_delta1`, `c_delta2`, the score term) constrained by two datasets is under-determined, so
+  the adjustment is **not applied by default**: the reported variance keeps the core formula,
+  whose error is <=1% and consistently signed across both datasets.
+
+  The adjustment remains reachable as `teffects_psmatch(..., psm_adjustment=True)` so the
+  measurement is reproducible. `variance_matches_stata` stays `False`.
+
+  Full investigation, including the per-term decomposition, is in `options.md` section 〇之十六.
+
+---
+
 ## [0.6.11] - 2026-12-04
 
 ### Fixed

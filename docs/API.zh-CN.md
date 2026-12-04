@@ -11463,7 +11463,7 @@ NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneig
 **签名**
 
 ```python
-ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate') -> 'PsmatchResults'
+ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = False) -> 'PsmatchResults'
 ```
 
 **示例**

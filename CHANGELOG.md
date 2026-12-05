@@ -7,6 +7,54 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.23] - 2026-12-05
+
+### Added
+
+- **`teoverlap`, `tebalance box` and `tebalance density`** -- the last three `teffects` postestimation
+  graphics, exposed as `ws.teoverlap`, `ws.tebalance_box`, `ws.tebalance_density`.
+
+  Stata's data behind them was measured on nsw_dw (`atet nn(4) gen(m)`). `teoverlap, ptlevel(1)` plots the
+  propensity score by arm:
+
+      treat=0  N 260  mean .599896651  sd .093348425  min .356719196  p50 .623668879
+      treat=1  N 185  mean .562307400  sd .095522018  min .324438989  p50 .590348244
+
+  `ptlevel()` names a TREATMENT LEVEL, not a percentile: `ptlevel(1)` runs, `ptlevel(0.5)` exits `r(198)`.
+  `tebalance box`/`density` announce "refitting the model using the generate() option" and draw a
+  covariate's spread before and after matching; `... box education` narrows to one covariate.
+
+### Fixed
+
+- **An orientation trap in `teoverlap`.** `predict p, ps tlevel(1)` gives `P(treat = 1)` (mean `.415730341`,
+  the plain logit) while plain `predict p, ps` gives `P(treat = 0)` (mean `.584269659`). `teoverlap` draws
+  the DEFAULT series, so it must use `1 - propensity_score`. Using the estimator's field directly produced
+  arm means `.4001033` / `.4376926` instead of Stata's `.5998967` / `.5623074`.
+
+### Changed
+
+- **A caliper shortfall now WARNS with Stata's sentence instead of raising**, per the user's requirement
+  that the console show Stata's message while the code does not fail, so the marker stays reachable from
+  the result:
+
+      34 observations have fewer than 4 propensity-score matches within caliper 0.0135;
+      they are flagged in result.osample  r(459)
+
+  The count, the `nn`, the caliper and the `r(459)` tag are Stata's own; only the final clause differs,
+  because Stata points at an `osample()` variable that westata never creates -- following that instruction
+  literally would fail. The estimate is returned with `result.osample` carrying the 34 flags.
+
+  `osample=` remains absent from every entry point: it had been removed deliberately (the marker is a
+  result field; an argument that only suppresses an error is the R2.6 defect), and re-adding it as an
+  opt-out would have been a regression.
+
+### Note
+
+485 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.22] - 2026-12-05
 
 ### Fixed

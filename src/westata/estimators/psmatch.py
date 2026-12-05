@@ -1137,11 +1137,15 @@ def _teffects_psmatch_impl(
         ate_mode = label == "ate"
         atc_mode = label == "atc"
 
-        # Point estimate for the selected estimand.
+        # Point estimate for the selected estimand, on the SAME m-neighbour sets the fit reports:
+        # `gap.min()` here would silently be nn(1) whatever `nneighbor` says, so the correction would be
+        # built against a different estimate than the one printed (measured: target_mean 1793.97 at
+        # nn(2), where the reported ATET is 1855.66).
         omega1: list[np.ndarray] = []
         for index in treated:
             gap = np.abs(score[controls] - score[index])
-            omega1.append(controls[gap <= gap.min() + tie_tolerance])
+            kth = np.partition(gap, min(m_point, gap.size) - 1)[min(m_point, gap.size) - 1]
+            omega1.append(controls[gap <= kth])
         atet_differences = np.array(
             [float(y[index]) - float(np.mean(y[s])) for index, s in zip(treated, omega1)]
         )
@@ -1152,7 +1156,8 @@ def _teffects_psmatch_impl(
             atc_differences = []
             for index in controls:
                 gap = np.abs(score[treated] - score[index])
-                picked = treated[gap <= gap.min() + tie_tolerance]
+                kth = np.partition(gap, min(m_point, gap.size) - 1)[min(m_point, gap.size) - 1]
+                picked = treated[gap <= kth]
                 atc_differences.append(float(np.mean(y[picked])) - float(y[index]))
             target_mean = float(np.mean(atc_differences))
         elif ate_mode:
@@ -1209,7 +1214,17 @@ def _teffects_psmatch_impl(
             design = raw_design
         else:
             derivative = score * (1.0 - score)
-            information_inv = np.linalg.inv(design.T @ (design * derivative[:, None]))
+            # THE SAME OBJECT THE REFERENCE USES. `inv(design' W design)` on the STANDARDISED design is a
+            # different estimator from the fitted model's `cov_params()`, which is why their diagonals
+            # disagree by factors from 8 to 9e7 on this fixture and the two bases do not cancel: for a
+            # random vector, g_raw'V_raw g_raw = 142719.9 while g_std'V_std g_std = 1.7e13.
+            #
+            # MEASURED consequence on nsw_dw + cps_controls (atet, nn(2)): using the raw cov_params gives
+            # g'Vg = 35472.3378, matching the reference to 1e-4, against 34875.11 from the standardised
+            # inverse.
+            information_inv = np.asarray(fit.cov_params(), dtype=float)
+            # cov_params() lives in the RAW design basis, so the c/d vectors must be built there too.
+            design = raw_design
 
         def score_set(index: int, count: int, same_arm: bool, exclude_self: bool) -> np.ndarray:
             arm = (treated if index in treated_set else controls) if same_arm else \

@@ -321,6 +321,18 @@ class TreatmentEffectsPsmatch:
         nn_variance: int = 2,
         estimand: str = "ate",
         psm_adjustment: bool = True,
+        # R2.7 / R3.2 parity with __init__: this is the documented entry point, so it must be able
+        # to express everything the constructor can.
+        vce: str = "robust",
+        level: float = 0.95,
+        noci: bool = False,
+        nopvalues: bool = False,
+        pstolerance: float = 1e-5,
+        generate: str | None = None,
+        control: Any = None,
+        tlevel: Any = None,
+        variance: bool = True,
+        hetprobit_covariates: Any = None,
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -353,6 +365,17 @@ class TreatmentEffectsPsmatch:
             nn_variance=nn_variance,
             estimand=estimand,
             psm_adjustment=psm_adjustment,
+            # R2.7 / R3.2 parity: forwarded so the documented entry point is not a subset either.
+            vce=vce,
+            level=level,
+            noci=noci,
+            nopvalues=nopvalues,
+            pstolerance=pstolerance,
+            generate=generate,
+            control=control,
+            tlevel=tlevel,
+            variance=variance,
+            hetprobit_covariates=hetprobit_covariates,
         )
 
     def fit(self) -> PsmatchResults:

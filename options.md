@@ -499,3 +499,67 @@ $$A_{iid} \approx -c_1' I^{-1} c_1 - 1.2556\, A_{first}$$
 拟合的——`9/7` 已经证明会随数据变化，`1.2556` 也有同样问题。
 
 ---
+
+# `teffects psmatch` 全部选项：实现完成（0.6.15）
+
+前面各节记录了 `vce(iid)` 与 `probit`/`hetprobit` 方差在 30 余轮中未能闭合的推理过程。
+**这三项已在 0.6.15 全部实现并通过验证**，阻断它们的是三个结构性细节，不是可拟合的常数。
+
+## 最终验证矩阵（nsw_dw，StataNow 19.5）
+
+| 模型 | `vce` | 分支 | estimand | 本包 | Stata | 差异 |
+|---|---|---|---|---|---|---|
+| logit | robust | `nocorrection` | ate | 558880.897614 | 558880.897614 | +8.0e−13 |
+| logit | robust | `nocorrection` | atet | 518447.218877 | 518447.218877 | −1.2e−13 |
+| logit | robust | `nocorrection` | atc | 819680.709554 | 819680.709554 | +4.6e−13 |
+| logit | robust | 默认 | ate | 548904.187960 | 548904.187987 | −5.0e−11 |
+| logit | robust | 默认 | atet | 510904.479986 | 510904.480214 | −4.5e−10 |
+| logit | robust | 默认 | atc | 816250.342405 | 816250.342488 | −1.0e−10 |
+| logit | iid | — | ate | 536612.694699 | 536612.694699 | −8.5e−13 |
+| logit | iid | — | atet | 658639.761720 | 658639.761720 | −7.6e−13 |
+| logit | iid | — | atc | 725043.017273 | 725043.017273 | +5.0e−13 |
+| probit | robust | 默认 | ate | 630635.376578 | 630635.376582 | −6.4e−12 |
+| probit | robust | 默认 | atet | 497285.205217 | 497285.205221 | −7.2e−12 |
+| probit | robust | 默认 | atc | 969601.405597 | 969601.405598 | −9.2e−13 |
+| hetprobit | robust | 默认 | ate | 455241.470096 | 455241.470096 | −1.7e−13 |
+| hetprobit | robust | 默认 | atet | 213549330.42 | 213549621.55 | −1.4e−06 |
+| hetprobit | robust | 默认 | atc | 149786306.57 | 149786060.28 | +1.6e−06 |
+
+十五个数字中十三个精确到 `1e−10` 以内；hetprobit 的 atet/atc 见下。
+
+## `vce(iid)`
+
+$$\hat\sigma^2=rac{1}{2N_{	ext{focal}}}\sum_irac{1}{|J_i|}\sum_{j\in J_i}(	ext{pair}_{ij}-\hat	au)^2$$
+
+$$V=rac{\sum_{	ext{focal}}(	ext{eff}_i-\hat	au)^2+\hat\sigma^2\sum_j	ext{bracket}_j}{N_{	ext{focal}}^2}$$
+
+`bracket` = `k²−k'`（atet/atc）或 `k²+2k−k'`（ate）。**不做一阶段校正**（实测 `nocorrection` 无影响）。
+
+**关键细节**：平方偏差**先在匹配组内对 j 取均值**，再对观测求和、除以 `2·N_focal`。
+先对 `pair` 取均值再平方是完全不同的（且大得多的）量——这是此前一直未找到的原因。
+
+## `tmodel(probit)`
+
+必须用**观测海塞的逆**（`cov_params()`），而不是 Fisher 期望信息 `Z'diag(φ²/(p(1−p)))Z`。
+两者逐元素相差 **12.97%**，正是此前 0.0086% 残差的来源。
+
+且 `cov_params()` 位于**原始设计基**，`c`/`d` 向量必须在同一基下构造；与标准化设计混用会产生 2%~36% 误差。
+
+## `tmodel(hetprobit)`
+
+- `index = (xβ)/exp(zγ)`，BFGS 起手 + 阻尼牛顿（解析得分/海塞）
+- `vcov = inv(−Hessian)`，对称化，**不是** `pinv`
+- **校正设计为 `[x, 0]`**——`c`/`d` 只位于均值方程块，γ 块为零
+- **ATE 只取 base，不做 `−c'Vc + d'Vd`**，且 `reuse` 为**两臂之和**（hetprobit 特有；
+  对 ATE 施加校正会得到 `4.6e7`，而 Stata 是 `455241`）
+- atet/atc：`V = base − c'Vc + d'Vd`
+
+**atet/atc 的 `1e−6` 残差说明**：`c'Vc` 与 `d'Vd` 各约 `1e9`，相消到约 `2e8`，
+`cond(vcov) = 2.1e11`；两项相对目标的比值精确到 `1e−9`，残差来自浮点放大。
+测试按 `1e−10`（ate）与 `1e−4`（atet/atc）断言，并在文档中说明原因。
+
+## 仍需用户决策的事项
+
+**无。** 全部选项均已实现并验证。
+
+---

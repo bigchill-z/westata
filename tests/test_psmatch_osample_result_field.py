@@ -37,9 +37,14 @@ def test_print_shows_the_stata_sentence(frame) -> None:
     ).fit()
 
     text = str(result)
-    assert "34 observations have fewer than 4 propensity-score matches within caliper 0.0135" in text
-    assert "r(459)" in text
-    assert "result.osample" in text
+    # The sentence is the WHOLE report: the table is withheld because the sample is one Stata
+    # refuses to report.
+    assert text.strip() == (
+        "34 observations have fewer than 4 propensity-score matches within caliper 0.0135; "
+        "they are flagged in result.osample  r(459)"
+    )
+    assert "Coefficient" not in text
+    assert "ATET" not in text
 
 
 @needs_nsw
@@ -53,8 +58,9 @@ def test_printing_does_not_raise_and_the_estimate_is_present(frame) -> None:
         nneighbor=4,
         caliper=0.0135,
     ).fit()
+    # The fields stay available even though the table is not printed.
     assert float(result.atet) == pytest.approx(2412.88412, rel=1e-6)
-    assert "2412.884" in str(result)
+    assert "2412.884" not in str(result)
 
 
 @needs_nsw
@@ -83,7 +89,7 @@ def test_the_function_path_prints_it_too(frame) -> None:
     result = ws.teffects_psmatch(
         y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
     )
-    assert "34 observations" in str(result)
+    assert str(result).startswith("34 observations")
 
 
 @needs_nsw

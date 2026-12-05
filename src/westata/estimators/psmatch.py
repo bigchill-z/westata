@@ -243,9 +243,10 @@ class PsmatchResults:
             "-" * 78,
         ]
         if self.caliper_notice:
-            # Stata prints this after its table; it belongs to the rendered report, not to a warning.
-            lines.append("")
-            lines.append(self.caliper_notice)
+            # The sample is one Stata refuses to report, so the table is withheld: printing the
+            # estimate next to the warning invites using a number the tool itself has flagged. The
+            # fields remain on the object for a caller who wants them deliberately.
+            return self.caliper_notice
         return "\n".join(lines)
 
     def predict(self, what: str = "ps", *, tlevel: Any = None) -> np.ndarray:

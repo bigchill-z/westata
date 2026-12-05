@@ -108,7 +108,7 @@ class PsmatchResults:
     #: variance 510904.48 -- all to Stata's printed digits.
     variance_matches_stata: bool = True
     #: Confidence level used for ``ci_lower``/``ci_upper`` (Stata's `level()`).
-    level: float = 95.0
+    level: float = 0.95
     #: True when the caller passed `noci` -- the interval fields are then NaN.
     noci: bool = False
     #: True when the caller passed `nopvalues` -- ``pvalue`` is then NaN.
@@ -361,7 +361,7 @@ def treatment_effects_psmatch(
     caliper: float | None = None,
     estimand: str = "ate",
     psm_adjustment: bool = False,
-    level: float = 95.0,
+    level: float = 0.95,
     noci: bool = False,
     nopvalues: bool = False,
     control: Any = None,
@@ -387,8 +387,8 @@ def treatment_effects_psmatch(
         levels; by default the lower level is the control. ``tlevel`` may not be combined with
         ``estimand="ate"`` (Stata raises r(184)).
     level:
-        Confidence level for the reported interval, in percent (default 95). Uses the normal
-        quantile ``qnorm((1 + level/100)/2)``, as Stata does.
+        Confidence level for the reported interval, as a FRACTION (default 0.95). Uses the
+        normal quantile ``qnorm((1 + level)/2)``, as Stata's ``level()`` does.
     noci, nopvalues:
         Stata's display switches. ``noci`` clears ``ci_lower``/``ci_upper``, ``nopvalues`` clears
         ``pvalue``; each leaves the other intact.
@@ -446,8 +446,8 @@ def treatment_effects_psmatch(
         ``variance_matches_stata``.
         """
 
-    if not 0.0 < float(level) < 100.0:
-        raise ValueError(f"level must lie strictly between 0 and 100, got {level!r}")
+    if not 0.0 < float(level) < 1.0:
+        raise ValueError(f"level must lie strictly between 0 and 1, got {level!r}")
 
     if str(vce).strip().lower() not in ("robust", "iid", ""):
         raise UnsupportedError(
@@ -521,7 +521,7 @@ def _teffects_psmatch_impl(
     tmodel: str = "logit",
     nn_variance: int = 2,
     psm_adjustment: bool = False,
-    level: float = 95.0,
+    level: float = 0.95,
     noci: bool = False,
     nopvalues: bool = False,
     control_level: Any = None,
@@ -1726,7 +1726,7 @@ def _teffects_psmatch_impl(
     chosen = {"ate": ate, "atet": atet, "atc": atc}.get(label, ate)
     # Stata's `level()` uses the normal quantile qnorm((1 + level/100)/2); the 95% default is
     # 1.959963984540054, which this replaces.
-    critical = float(stats.norm.ppf(0.5 + float(level) / 200.0))
+    critical = float(stats.norm.ppf(0.5 + 0.5 * float(level)))
     return PsmatchResults(
         ate=chosen,
         atet=atet,

@@ -359,6 +359,8 @@ STATA_NEGATIVE_OPTIONS = {
     "nofigure",     # synth2, nofigure -- graphics; westata refuses graphics outright
     "nonrtolerance",# synth, forwarded to mlopts; pairs with nrtolerance (synth.py:804-808)
     "customV",      # synth/synth2, Stata option `customV()` (synth2.ado:253-256)
+    "noci",         # teffects psmatch, noci -- suppresses the confidence interval
+    "nopvalues",    # teffects psmatch, nopvalues -- suppresses the p-values
     # DEPRECATION SHIM, not a Stata option: `Areg(noabsorb=)` was renamed to
     # `absorb_test=` because it turns off the absorbed-indicator TEST, not absorption
     # itself.  Kept for one release; delete this entry with the shim.

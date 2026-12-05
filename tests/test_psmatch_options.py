@@ -39,13 +39,14 @@ def nsw():
 
 
 @needs_nsw
-@pytest.mark.parametrize("level", [90.0, 95.0, 99.0])
+@pytest.mark.parametrize("level", [0.90, 0.95, 0.99])
 def test_level_controls_the_interval(nsw, level: float) -> None:
+    """`level` is a FRACTION per the house convention (R3.3); Stata's `level(95)` is 0.95 here."""
     y, d, x = nsw
     result = ws.teffects_psmatch(
         y, d, x, estimand="atet", psm_adjustment=True, level=level
     )
-    critical = float(stats.norm.ppf(0.5 + level / 200.0))
+    critical = float(stats.norm.ppf(0.5 + 0.5 * level))
     point = float(result.atet)
     se = float(result.se)
     assert result.ci_lower == pytest.approx(point - critical * se, rel=0, abs=1e-6)

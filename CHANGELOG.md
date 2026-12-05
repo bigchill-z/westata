@@ -7,6 +7,45 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.24] - 2026-12-05
+
+### Fixed
+
+- **The tie tolerance is now proportional to the threshold, not a fixed `1e-9`.** On the large-sample
+  workflow (nsw_dw treated + cps_controls, 16,177 rows, `caliper(0.0135)` flagging 179, refit on the
+  15,998 survivors) westata gave ATET `1485.241` against Stata's `1488.198` -- a 0.2% gap.
+
+  Root cause: the tie comparison used an absolute slack,
+
+      selected = donors[distance <= threshold + tie_tolerance]      # 1e-9 always
+
+  On that sample the scores run down to `5.1e-06`, and one treated unit's 4th and 5th nearest controls sit
+  `5.5e-10` apart. They are distinct values, but an absolute `1e-9` merged them, giving 5 matches where
+  Stata takes 4 -- and that single row moved the ATET by `2.96`. All fifteen tie comparisons now share
+  `_tie_slack(threshold, tolerance) = tolerance * |threshold|`.
+
+### Changed
+
+- **`print(res)` shows Stata's caliper sentence, and nothing raises and nothing warns.** The notice belongs
+  to the rendered report:
+
+      34 observations have fewer than 4 propensity-score matches within caliper 0.0135;
+      they are flagged in result.osample  r(459)
+
+- **When the sample is short, that sentence IS the report.** The estimate rests on a sample Stata refuses
+  to report, so printing the numbers beside the warning invites using a figure the tool itself has
+  flagged. The fields stay on the object for a caller who wants them deliberately -- `res.atet` is
+  `2412.88412` and `res.osample` carries the 34 flags -- and the subset workflow is unchanged: masking
+  with the marker and refitting gives `atet 1697.0699928748`, `se 767.9970785940`, N 411, which is
+  Stata's `if outside == 0`.
+
+### Note
+
+488 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.23] - 2026-12-05
 
 ### Added

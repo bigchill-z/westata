@@ -260,6 +260,17 @@ class TreatmentEffectsPsmatch:
         nn_variance: int = 2,
         estimand: str = "ate",
         psm_adjustment: bool = True,
+        # --- parity with the function (R2.7): these were absent and could not be expressed ---
+        vce: str = "robust",
+        level: float = 0.95,
+        noci: bool = False,
+        nopvalues: bool = False,
+        pstolerance: float = 1e-5,
+        generate: str | None = None,
+        control: Any = None,
+        tlevel: Any = None,
+        variance: bool = True,
+        hetprobit_covariates: Any = None,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -282,6 +293,17 @@ class TreatmentEffectsPsmatch:
         # corrected branch: measured on the 16177-row fixture, False gave se 765.7108 against Stata's
         # 751.8995 (1.84% high) while True gave 751.8907 -- with the same point estimate either way.
         self.psm_adjustment = bool(psm_adjustment)
+        # Parity parameters (R2.7). Each is forwarded verbatim to the implementation in `fit()`.
+        self.vce = vce
+        self.level = level
+        self.noci = bool(noci)
+        self.nopvalues = bool(nopvalues)
+        self.pstolerance = pstolerance
+        self.generate = generate
+        self.control = control
+        self.tlevel = tlevel
+        self.variance = bool(variance)
+        self.hetprobit_covariates = hetprobit_covariates
 
     @classmethod
     def from_variables(
@@ -354,6 +376,16 @@ class TreatmentEffectsPsmatch:
                 nn_variance=self.nn_variance,
                 estimand=self.estimand,
                 psm_adjustment=self.psm_adjustment,
+                vce=self.vce,
+                level=self.level,
+                noci=self.noci,
+                nopvalues=self.nopvalues,
+                pstolerance=self.pstolerance,
+                generate=self.generate,
+                control_level=self.control,
+                treated_level=self.tlevel,
+                variance=self.variance,
+                hetprobit_covariates=self.hetprobit_covariates,
             )
         weights = np.asarray(self.fweight, dtype=float).reshape(-1)
         if weights.size != np.asarray(self.response, dtype=float).size:
@@ -373,6 +405,16 @@ class TreatmentEffectsPsmatch:
             np.asarray(self.covariates, dtype=float)[index],
             nneighbor=self.nneighbor,
             tie_tolerance=self.tie_tolerance,
+            vce=self.vce,
+            level=self.level,
+            noci=self.noci,
+            nopvalues=self.nopvalues,
+            pstolerance=self.pstolerance,
+            generate=self.generate,
+            control_level=self.control,
+            treated_level=self.tlevel,
+            variance=self.variance,
+            hetprobit_covariates=self.hetprobit_covariates,
             outcome=self.outcome,
             caliper=self.caliper,
             tmodel=self.treatment_model,

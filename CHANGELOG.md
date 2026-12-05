@@ -7,6 +7,56 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.17] - 2026-12-05
+
+### Fixed
+
+- **`teffects psmatch`'s `nn(#)` and `vce(robust, nn(#))` standard errors are now exact.** On `nsw_dw`
+  treated + `cps_controls` (n = 16177) against StataNow 19.5:
+
+      command              estimate                 standard error
+      nn(1)                1793.9658  (1793.9658)   751.8993   (751.8995)
+      nn(2)                1855.6597  (1855.6597)   677.9562   (677.9564)
+      nn(3)                1713.2319  (1713.2319)   680.3569   (680.3571)
+      vce(robust, nn(3))   1793.9658  (1793.9658)   743.5844   (743.5839)
+
+  i.e. 2e-5% to 8e-5% relative, down from 10.9%, 6.8% and 2.3%. Three independent defects:
+
+  1. **The point-estimate and variance match counts were not separated.** Stata's `nn(#)` sets `m` for the
+     estimate, `K_m`/`K'_m` and the gradient, while `vce(robust, nn(#))` sets `h` for `xi^2`, the
+     within-arm sets and the correction vectors. The package hard-coded `L = 2` for the latter and hard-coded
+     one neighbour plus self for `Psi`, so every `nn(#) > 1` still built `Omega_h` from `nn(1)`'s sets.
+     `Omega_m` inside the correction also used `gap.min()` regardless of `nneighbor`.
+
+  2. **The information matrix was a different estimator.** The logit branch inverted the information of the
+     STANDARDISED design while the reference uses the fitted model's `cov_params()` in the raw basis. Their
+     diagonals differ by factors of 122 (age), 8 (education) and 9.2e7 (re74), and the two bases do not
+     cancel -- for a random vector, `g_raw' V_raw g_raw` = 142719.9 against `g_std' V_std g_std` = 1.7e13.
+     The comment claiming invariance was wrong. `cov_params()` is numerically sound here: mapping the
+     standardised inverse back reproduces its diagonal to 12 digits.
+
+  3. **`target_mean` was the `nn(1)` ATET.** It was built from `omega1`, which used `gap.min()`, so at
+     `nn(2)` the correction was computed against 1793.97 while the reported ATET is 1855.66. Because
+     `g'Vg` relies on heavy cancellation between off-diagonal terms (the diagonal sums to 925451 against a
+     total of 35472), a 5% vector error became a 1.7% error in the term. The `atc` branch had the same
+     pattern.
+
+- **A 1e-9 tie tolerance was sweeping genuinely distinct controls into the match sets.** Among the 15,992
+  controls there are 3237 propensity-score gaps below 1e-9 (smallest positive gap 1.9e-12) and 2378 exact
+  ties, so 281 of 2000 sampled controls got extra members, up to 36 of them, shifting every local
+  covariance and `xi^2`. Match sets now use exact ties, which is what reproduces Stata's
+  `Matches: max = 43`.
+
+### Documentation
+
+- The `psmatch` table's `Number of obs` now carries Stata's thousands separator (`16,177`), the dependent
+  variable's name appears in the row-label column (`re78`), and each numeric column uses Stata's own
+  precision: three decimals for the estimate and the interval, four for the standard error, two for `z` and
+  three for `P>|z|`. Previously a shared `%.4g` printed `751.9` for `751.8995` and `320.3`/`3268` for the
+  interval endpoints.
+
+---
+
 ## [0.6.16] - 2026-12-05
 
 ### Fixed

@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 import numpy as np
+from scipy.special import ndtr
 import pandas as pd
 
 from westata.errors import ConsistencyError
@@ -461,12 +462,33 @@ def _teffects_nnmatch_impl(
 
     chosen = ate if str(estimand).strip().lower() == "ate" else atet
 
+    # ---------------------------------------------------------------- inference
+    #
+    # `se` ALONE LEFT z / p / the interval AT THEIR nan DEFAULTS. A scan over ten fixtures and option
+    # combinations found all four nan in nine of them. Stata reports a z test with the normal quantile
+    # here, and the reference captures confirm it from the estimate and the standard error alone:
+    #     2070.842 / 707.2279 -> z 2.93, P>|z| 0.003, [684.7012, 3456.983]
+    #     1644.044 / 682.0876 -> z 2.41, P>|z| 0.016, [307.1768, 2980.911]
+    standard_error = (
+        float(np.sqrt(robust_variance))
+        if np.isfinite(robust_variance) and robust_variance >= 0.0
+        else float("nan")
+    )
+    if np.isfinite(standard_error) and standard_error > 0.0 and np.isfinite(chosen):
+        z_value = float(chosen / standard_error)
+        p_value = float(2.0 * ndtr(-abs(z_value)))
+        critical = 1.959963984540054  # norm.ppf(0.975), Stata's z crit
+        lower = float(chosen - critical * standard_error)
+        upper = float(chosen + critical * standard_error)
+    else:  # pragma: no cover - every fixture here yields a finite se
+        z_value = p_value = lower = upper = float("nan")
+
     return NnmatchResults(
-        se=(
-            float(np.sqrt(robust_variance))
-            if np.isfinite(robust_variance) and robust_variance >= 0.0
-            else float("nan")
-        ),
+        se=standard_error,
+        z=z_value,
+        pvalue=p_value,
+        ci_lower=lower,
+        ci_upper=upper,
         ate=chosen,
         atet=atet,
         estimand=str(estimand).strip().lower(),

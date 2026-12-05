@@ -132,7 +132,7 @@ def test_the_table_matches_stata_layout(sample) -> None:
     # The inferential columns are now REAL NUMBERS (ATET AI-robust variance implemented),
     # so the old "five dot placeholders" assertion no longer applies. Two decimals remain:
     # the estimate and the p-value.
-    assert "714.8" in data_row  # Stata's reported standard error, 714.7758
+    assert "714.7758" in data_row  # Stata prints four decimals in the std. err. column
     assert data_row.count(".") >= 2
 
 

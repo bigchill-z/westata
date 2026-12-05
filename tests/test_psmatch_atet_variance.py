@@ -89,7 +89,7 @@ def test_the_rendered_table_shows_the_se_not_a_dot(sample) -> None:
     y, d, x = sample
     text = str(ws.treatment_effects_psmatch(y, d, x, estimand="atet"))
     data_row = next(line for line in text.splitlines() if "(1 vs 0)" in line)
-    assert "714.8" in data_row
+    assert "714.7758" in data_row
     assert "       .       ." not in data_row  # no dot placeholders left
 
 

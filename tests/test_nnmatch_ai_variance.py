@@ -78,3 +78,51 @@ def test_the_variance_pass_uses_three_neighbours_not_nneighbor(sample) -> None:
     # nneighbor=2 changes the POINT estimate and hence the variance, but the xi^2 count stays 3; the
     # number must not coincide with what an xi^2 count of 2 would give.
     assert float(two.se) != pytest.approx(float(one.se), rel=1e-4)
+
+
+# ---------------------------------------------------------------- inference fields
+
+# The four fields below were nan in every case until they were filled from the standard error. A scan over
+# ten fixtures and option combinations found all four nan in nine of them, which is why these assertions
+# cover every option combination rather than one fixture.
+
+
+@pytest.mark.parametrize("estimand", ["ate", "atet"])
+@pytest.mark.parametrize("nneighbor", [1, 2, 3])
+def test_every_inference_field_is_finite(sample, estimand: str, nneighbor: int) -> None:
+    y, treat, x = sample
+    result = ws.treatment_effects_nnmatch(y, treat, x, estimand=estimand, nneighbor=nneighbor)
+    for name in ("ate", "atet", "se", "z", "pvalue", "ci_lower", "ci_upper"):
+        value = getattr(result, name)
+        assert np.isfinite(value), f"{name} is {value} for {estimand} nn({nneighbor})"
+
+
+def test_the_atet_inference_matches_stata(sample) -> None:
+    """Stata prints z 2.93, P>|z| 0.003, [684.7012, 3456.983] beside 2070.842 / 707.2279."""
+
+    y, treat, x = sample
+    result = ws.treatment_effects_nnmatch(y, treat, x, estimand="atet")
+    assert float(result.z) == pytest.approx(2.93, abs=5e-3)
+    assert float(result.pvalue) == pytest.approx(0.003, abs=5e-4)
+    assert float(result.ci_lower) == pytest.approx(684.7012, abs=1e-3)
+    assert float(result.ci_upper) == pytest.approx(3456.983, abs=1e-2)
+
+
+def test_the_ate_inference_matches_stata(sample) -> None:
+    """Stata prints z 2.41, P>|z| 0.016, [307.1768, 2980.911] beside 1644.044 / 682.0876."""
+
+    y, treat, x = sample
+    result = ws.treatment_effects_nnmatch(y, treat, x, estimand="ate")
+    assert float(result.z) == pytest.approx(2.41, abs=5e-3)
+    assert float(result.pvalue) == pytest.approx(0.016, abs=5e-4)
+    assert float(result.ci_lower) == pytest.approx(307.1768, abs=1e-3)
+    assert float(result.ci_upper) == pytest.approx(2980.911, abs=1e-2)
+
+
+def test_the_interval_is_symmetric_about_the_estimate(sample) -> None:
+    """A hand-built interval that forgot the estimate on one side would fail this."""
+
+    y, treat, x = sample
+    result = ws.treatment_effects_nnmatch(y, treat, x, estimand="atet")
+    midpoint = (float(result.ci_lower) + float(result.ci_upper)) / 2.0
+    assert midpoint == pytest.approx(float(result.atet), rel=1e-12)

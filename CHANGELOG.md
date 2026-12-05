@@ -7,6 +7,52 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.19] - 2026-12-05
+
+### Fixed
+
+- **`teffects nnmatch` reported `nan` for its standard error.** `_teffects_nnmatch_impl` built
+  `NnmatchResults` without passing `se`, so the field kept its dataclass default. The point estimates were
+  already exact and the match counts already right (`min 1`, `max 10`), which made the gap easy to miss.
+  Both branches are now implemented from the measured formulas:
+
+      atet   ATET 2070.842  se 707.2279        ate   ATE 1644.044  se 682.0876
+      (nsw_dw, `teffects nnmatch (re78 age education) (treat), <estimand> nneighbor(1)`)
+
+  i.e. `6.7e-08` and `3.4e-08` relative.
+
+  **The ATE and ATET branches differ in exactly one place, and reusing one for the other costs 32%.** The
+  ATE counts each observation as its own donor at weight 1, so `K_j = 1 + sum_i 1{j in Omega(i)}/|Omega(i)|`
+  summed over BOTH arms, while the ATET has no self term and sums only over the treated. The first attempt
+  reused the ATET accumulation: `max|K_all - (1 + K_treated_only)|` was `8.0` and the variance came out
+  `462.8878` against Stata's `682.0876`.
+
+  `xi^2` uses THREE same-arm neighbours independently of `nneighbor` -- the same point-estimate/variance
+  separation that 0.6.17 established for `psmatch`.
+
+- **`z`, `P>|z|` and the confidence interval were `nan` even after `se` was filled.** A scan over ten
+  fixtures and option combinations found all four fields non-finite in nine of them: `se` was passed to the
+  result but nothing derived from it was. They are now computed with the normal quantile Stata reports, and
+  reproduce its printed figures exactly:
+
+      atet  z 2.93  P>|z| 0.003  [684.7012, 3456.983]
+      ate   z 2.41  P>|z| 0.016  [307.1768, 2980.911]
+
+  A re-scan of nine cases across seven fields now finds zero non-finite values; the only `nan` left is
+  `caliper` when no caliper was given, which is an echo of the input and matches Stata's "no limit".
+
+- **`psmatch`'s rendered table** now carries Stata's four-decimal standard error (`714.7758`, not `714.8`),
+  following the column-precision work in 0.6.17.
+
+### Tests
+
+Thirteen tests in `tests/test_nnmatch_ai_variance.py`: both estimand baselines, the fact that the two
+estimands report different numbers (a `chosen` that ignored `estimand` would have made them equal, as
+`psmatch` once did), the `xi^2` count, every inference field finite across `ate`/`atet` × `nn(1..3)`, the
+z/p/interval figures against Stata, and the interval's midpoint. 63 nnmatch tests pass.
+
+---
+
 ## [0.6.18] - 2026-12-05
 
 ### Documentation

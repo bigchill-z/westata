@@ -7,6 +7,33 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.20] - 2026-12-05
+
+### Fixed
+
+- **`teffects nnmatch` reports `caliper = inf` when no caliper was given.** It was `nan`, which reads as
+  "unknown" and invites a caller to treat a documented no-limit as a missing value -- it was the last
+  non-finite field in the result after 0.6.19 filled the standard error, the z statistic, the p-value and
+  the interval. Stata's `caliper()` caps the match distance and its absence means no cap, so `inf` states
+  the fact directly. An explicitly supplied caliper is echoed unchanged.
+
+- **`TreatmentEffectsPsmatch.from_variables` accepted only 12 of the constructor's 22 parameters**, so
+  `generate`, `vce`, `level`, `noci`, `nopvalues`, `pstolerance`, `control`, `tlevel`, `variance` and
+  `hetprobit_covariates` were unreachable through the entry point R3.2 designates for variable-list
+  commands -- the `atet nn(4) gen(match)` command could not be expressed with `from_variables` even though
+  the constructor accepted it. All ten are now in the signature and forwarded. Verified end to end against
+  StataNow 19.5 on nsw_dw: `atet 2330.1077394606`, `se 680.0514690127`, matched ids identical to the
+  constructor, and the first matched row `208 272 395 209` the same as Stata's.
+
+### Tests
+
+`tests/test_nnmatch_ai_variance.py` gains a case for the `inf` caliper, and
+`tests/test_psmatch_from_variables_parity.py` pins the two signature comparisons (against the constructor
+and against the function, with the R3.2 `response` -> `outcome` rename recorded), the `gen(match)`
+reproduction, and per-option forwarding.
+
+---
+
 ## [0.6.19] - 2026-12-05
 
 ### Fixed

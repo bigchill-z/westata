@@ -58,7 +58,10 @@ class NnmatchResults(ResultSerialisation):
     matches_min: int
     matches_max: int
     metric: str = "mahalanobis"
-    caliper: float = float("nan")
+    #: ``inf`` when no caliper was given. Stata's `caliper()` caps the match distance and its absence means
+    #: NO CAP, which `inf` states directly; `nan` read as "unknown" and invited callers to treat a
+    #: documented no-limit as a missing value.
+    caliper: float = float("inf")
     #: The OTHER estimand. `ate` holds whichever `estimand` selected (Stata's default is the ATE);
     #: this always holds the average over the TREATED. The two differ materially -- measured on
     #: StataNow 19.5, ATE 2.16753379 against ATET 2.06749004 -- which is why a single field labelled
@@ -498,5 +501,5 @@ def _teffects_nnmatch_impl(
         nneighbor=nneighbor,
         matches_min=int(min(match_counts)),
         matches_max=int(max(match_counts)),
-        caliper=float("nan") if caliper is None else caliper,
+        caliper=float("inf") if caliper is None else caliper,
     )

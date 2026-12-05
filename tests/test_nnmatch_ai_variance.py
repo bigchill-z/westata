@@ -126,3 +126,18 @@ def test_the_interval_is_symmetric_about_the_estimate(sample) -> None:
     result = ws.treatment_effects_nnmatch(y, treat, x, estimand="atet")
     midpoint = (float(result.ci_lower) + float(result.ci_upper)) / 2.0
     assert midpoint == pytest.approx(float(result.atet), rel=1e-12)
+
+
+def test_an_absent_caliper_reports_infinity_not_nan(sample) -> None:
+    """No `caliper()` means NO CAP, which `inf` states directly.
+
+    It used to be `nan`, which reads as "unknown" and invited callers to treat a documented no-limit as a
+    missing value -- the one non-finite field left in the result after the inference fix.
+    """
+
+    y, treat, x = sample
+    default = ws.treatment_effects_nnmatch(y, treat, x, estimand="atet")
+    assert np.isinf(default.caliper) and default.caliper > 0
+
+    explicit = ws.treatment_effects_nnmatch(y, treat, x, estimand="atet", caliper=1e9)
+    assert float(explicit.caliper) == pytest.approx(1e9)

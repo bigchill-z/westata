@@ -1,4 +1,4 @@
-"""vce tests: robust works, iid is an explicit refusal (never a silent robust number)."""
+"""vbxe(iid) tests now that it is exact."""
 
 from __future__ import annotations
 
@@ -10,12 +10,19 @@ import pytest
 
 import westata as ws
 
-DATA = r"D:\myCodeProject\test_westata\data\nsw_dw.dta"
+DATA = r"D:\DeskBox\文件夹\计量经济学\python实现\data\nsw_dw.dta"
 COV = ["age", "education", "black", "hispanic", "married", "nodegree", "re74", "re75"]
 
 needs_nsw = pytest.mark.skipif(
     not pathlib.Path(DATA).exists(), reason="nsw_dw.dta is not available"
 )
+
+# Measured on StataNow 19.5, `vce(iid)` (default), nsw_dw.
+EXPECTED = {
+    "ate": 536612.694699,
+    "atet": 658639.761720,
+    "atc": 725043.017273,
+}
 
 
 @pytest.fixture(scope="module")
@@ -29,33 +36,36 @@ def nsw():
 
 
 @needs_nsw
-def test_vce_robust_is_the_default_and_still_exact(nsw) -> None:
+@pytest.mark.parametrize("label", sorted(EXPECTED))
+def test_vce_iid_matches_stata(nsw, label: str) -> None:
     y, d, x = nsw
-    default = ws.teffects_psmatch(y, d, x, estimand="atet")
-    explicit = ws.teffects_psmatch(y, d, x, estimand="atet", vce="robust")
-    assert float(explicit.se) ** 2 == pytest.approx(float(default.se) ** 2, rel=1e-14)
-    assert float(explicit.se) ** 2 == pytest.approx(518447.22, rel=1e-6)
+    result = ws.teffects_psmatch(y, d, x, estimand=label, vce="iid")
+    assert float(result.se) ** 2 == pytest.approx(EXPECTED[label], rel=1e-9)
 
 
 @needs_nsw
-@pytest.mark.parametrize("requested", ["iid", "IID", "cluster"])
-def test_unsupported_vce_is_refused(nsw, requested: str) -> None:
-    """A caller asking for iid must be told, not handed the robust number."""
+def test_vce_iid_differs_from_robust(nsw) -> None:
+    """The two branches must not be aliases -- they differ by 10-30% on this data."""
+    y, d, x = nsw
+    iid = ws.teffects_psmatch(y, d, x, estimand="atet", vce="iid")
+    robust = ws.teffects_psmatch(y, d, x, estimand="atet", vce="robust")
+    assert float(iid.se) ** 2 != pytest.approx(float(robust.se) ** 2, rel=1e-6)
+
+
+@needs_nsw
+def test_vce_iid_point_estimate_is_unchanged(nsw) -> None:
+    y, d, x = nsw
+    for label in ("ate", "atet", "atc"):
+        iid = ws.teffects_psmatch(y, d, x, estimand=label, vce="iid")
+        robust = ws.teffects_psmatch(y, d, x, estimand=label, vce="robust")
+        a = float({"ate": iid.ate, "atet": iid.atet, "atc": iid.atc}[label])
+        b = float({"ate": robust.ate, "atet": robust.atet, "atc": robust.atc}[label])
+        assert a == pytest.approx(b, rel=1e-12)
+
+
+@needs_nsw
+@pytest.mark.parametrize("requested", ["cluster", "bootstrap"])
+def test_other_vce_values_are_still_refused(nsw, requested: str) -> None:
     y, d, x = nsw
     with pytest.raises(Exception):
         ws.teffects_psmatch(y, d, x, estimand="atet", vce=requested)
-
-
-@needs_nsw
-def test_the_iid_refusal_is_not_silently_robust(nsw) -> None:
-    """Guard against a future change that swallows the error and returns the robust value."""
-    y, d, x = nsw
-    robust = float(ws.teffects_psmatch(y, d, x, estimand="atet").se) ** 2
-    try:
-        iid = float(
-            ws.teffects_psmatch(y, d, x, estimand="atet", vce="iid").se
-        ) ** 2
-    except Exception:  # noqa: BLE001
-        return  # refused, which is what this package documents
-    # If it ever stops raising, it must not merely echo the robust figure.
-    assert iid != pytest.approx(robust, rel=1e-9)

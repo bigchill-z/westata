@@ -420,9 +420,12 @@ def treatment_effects_psmatch(
           1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not
           implemented and raises. Pass ``variance=False`` to obtain the point estimate.
     vce:
-        ``"robust"`` only (the default). ``vce(iid)`` raises :class:`UnsupportedError` -- see the
-        message for why: its variance is a structurally different operator, not a reparameterisation
-        of the robust one.
+        ``"robust"`` (default) or ``"iid"``. Both reproduce Stata on nsw_dw for all three estimands:
+
+        * ``robust`` -- exact in both branches (``nocorrection`` and the default);
+        * ``iid``    -- exact to 1e-15. The estimator is
+          ``sigma2 = (1/(2*N_focal)) sum_i mean_{j in J_i}(pair_ij - coef)^2``, with the match-set
+          mean taken INSIDE each observation before averaging, and no first-stage correction.
     hetprobit_covariates:
         Stata's ``hetprobit(varlist)``: the regressors of the VARIANCE equation, which are not
         necessarily the mean equation's. With ``hetprobit(age education)`` on nsw_dw the atet is
@@ -446,13 +449,9 @@ def treatment_effects_psmatch(
     if not 0.0 < float(level) < 100.0:
         raise ValueError(f"level must lie strictly between 0 and 100, got {level!r}")
 
-    if str(vce).strip().lower() not in ("robust", ""):
+    if str(vce).strip().lower() not in ("robust", "iid", ""):
         raise UnsupportedError(
-            f"teffects psmatch: vce({vce!r}) is not implemented. Only vce(robust) is supported. "
-            "vce(iid) was investigated for six rounds: its variance is a different operator (rank 6, "
-            "negative semidefinite, with no +g'Vg term) and no definition in the natural family "
-            "(first part + xi^2 * bracket, 36 combinations) fits four independent datasets -- the "
-            "best is 13.9% off. Returning the robust number instead would be wrong by 20-30%."
+            f"teffects psmatch: vce({vce!r}) is not implemented; supported: robust, iid"
         )
 
     if fweights is not None:
@@ -505,6 +504,7 @@ def treatment_effects_psmatch(
         nn_variance=nn_variance,
         variance=variance,
         hetprobit_covariates=hetprobit_covariates,
+        vce=vce,
     )
 
 
@@ -531,6 +531,7 @@ def _teffects_psmatch_impl(
     fweights: Any = None,
     variance: bool = True,
     hetprobit_covariates: Any = None,
+    vce: str = "robust",
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -1323,6 +1324,72 @@ def _teffects_psmatch_impl(
             return base + extra + _psm_adjustment()
         return base + extra
 
+    def _iid_variance() -> float:
+        """``vce(iid)``: the homoskedastic variance.
+
+        MEASURED on nsw_dw against StataNow 19.5 (residual < 1e-15 for all three estimands):
+
+            sigma2_hat = (1 / (2 * N_focal)) * sum_i mean_{j in J_i} (pair_ij - coef)^2
+            V = [ sum_focal (eff_i - coef)^2 + sigma2_hat * sum_j bracket_j ] / N_focal^2
+
+        with ``bracket = k^2 - k'`` for atet/atc and ``k^2 + 2k - k'`` for ate. The focal set is the
+        estimand's own arm (ate: every observation). No first-stage correction applies -- measured:
+        identical with and without ``nocorrection``.
+
+        The mean over the MATCH SET inside each observation is the detail that took many rounds to
+        find: it is NOT the same as squaring the averaged pair difference.
+        """
+
+        label = str(estimand).strip().lower()
+        is_ate = label == "ate"
+        if label == "atc":
+            focal = controls
+            divisor = float(controls.size)
+        elif is_ate:
+            focal = np.arange(y.size)
+            divisor = float(y.size)
+        else:
+            focal = treated
+            divisor = float(treated.size)
+
+        # match sets and per-observation effects, on the point-estimate neighbourhoods
+        point_sets: dict[int, np.ndarray] = {}
+        for index in focal:
+            donors = controls if d[index] == 1.0 else treated
+            gap = np.abs(score[donors] - score[index])
+            kth = np.partition(gap, min(nneighbor, donors.size) - 1)[min(nneighbor, donors.size) - 1]
+            picked = donors[gap <= kth + tie_tolerance]
+            point_sets[int(index)] = picked
+
+        direction = np.where(d == 1.0, 1.0, -1.0)
+        effects = np.array([
+            direction[index] * (float(y[index]) - float(np.mean(y[point_sets[int(index)]])))
+            for index in focal
+        ])
+        coefficient = float(np.mean(effects))
+
+        # sigma2_hat: average INSIDE each match set, then across focal observations
+        inside = np.empty(focal.size, dtype=float)
+        for position, index in enumerate(focal):
+            picked = point_sets[int(index)]
+            pair = direction[index] * (float(y[index]) - y[picked])
+            inside[position] = float(np.mean((pair - coefficient) ** 2))
+        sigma2 = float(np.sum(inside) / (2.0 * focal.size))
+
+        k_ctrl = np.zeros(y.size, dtype=float)
+        k_prime = np.zeros(y.size, dtype=float)
+        for index in focal:
+            picked = point_sets[int(index)]
+            share = 1.0 / picked.size
+            for member in picked:
+                k_ctrl[member] += share
+                k_prime[member] += share * share
+
+        bracket = k_ctrl**2 + 2.0 * k_ctrl - k_prime if is_ate else k_ctrl**2 - k_prime
+        return float(
+            (np.sum((effects - coefficient) ** 2) + sigma2 * np.sum(bracket)) / divisor**2
+        )
+
     def _robust_variance() -> float:
         """ATE keeps the verified causal.pdf:549 formula; ATET and ATC use their own branches."""
 
@@ -1332,6 +1399,8 @@ def _teffects_psmatch_impl(
                 "variance needs the joint (gamma, delta) score and Hessian, which are not "
                 "implemented; pass psmatch variance=False or use tmodel(logit)/tmodel(probit)."
             )
+        if str(vce).strip().lower() == "iid":
+            return _iid_variance()
         label = str(estimand).strip().lower()
         if label == "atet":
             return _atet_robust_variance()

@@ -48,7 +48,12 @@ from westata.estimators.newey import Newey, NeweyWestResults, check_time_spacing
 from westata.estimators.prais import Prais, PraisResults, prais, prais_winsten
 from westata.estimators.rdrobust import RdFuzzy, RdFuzzyResults, RdRobustResults, RDRobust, rd_fuzzy, rd_robust
 from westata.estimators.teffects_ra import TreatmentEffectsRaResults, TreatmentEffectsRa, treatment_effects_ra
-from westata.estimators.psmatch import PsmatchResults, TreatmentEffectsPsmatch, treatment_effects_psmatch
+from westata.estimators.psmatch import (
+    PsmatchResults,
+    TreatmentEffectsPsmatch,
+    psmatch_osample,
+    treatment_effects_psmatch,
+)
 from westata.estimators.nnmatch import NnmatchResults, TreatmentEffectsNnmatch, treatment_effects_nnmatch
 from westata.estimators.panel_dynamic import PanelAbond
 from westata.estimators.panel_nonlinear import (
@@ -211,6 +216,7 @@ __all__ = [
     "TreatmentEffectsRaResults",
     "treatment_effects_ra",
     "PsmatchResults",
+    "psmatch_osample",
     "treatment_effects_psmatch",
     "NnmatchResults",
     "treatment_effects_nnmatch",

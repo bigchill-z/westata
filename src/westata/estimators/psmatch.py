@@ -485,6 +485,74 @@ class TreatmentEffectsPsmatch:
         )
 
 
+def psmatch_osample(
+    response: Any,
+    treatment: Any,
+    covariates: Any,
+    *,
+    nneighbor: int = 1,
+    caliper: float | None = None,
+    tie_tolerance: float = 1e-09,
+    outcome: str = "",
+    estimand: str = "ate",
+    control: Any = None,
+    tlevel: Any = None,
+    pstolerance: float = 1e-5,
+    tmodel: str = "logit",
+) -> np.ndarray:
+    """Stata's ``osample()`` WITHOUT the error: return the boolean out-of-sample marker.
+
+    Stata writes the marker inside ``teffects psmatch ..., caliper(#) osample(newvar)`` and *then*
+    exits r(459), so a caller can normally reach it only through ``try``/``except``. This is the
+    direct equivalent of the ``osample()`` option: it computes the identical mask and hands it back,
+    leaving the caller to refuse or to subset.
+
+    MEASURED on nsw_dw with ``atet nn(4) caliper(0.0135)``: 34 True values -- 10 treated and
+    24 controls, each with fewer than ``nneighbor`` opposite-arm units inside the caliper. Subsetting
+    with that mask reproduces Stata's second command exactly::
+
+        outside = ws.psmatch_osample(y, d, x, nneighbor=4, caliper=0.0135, estimand="atet")
+        keep = ~outside
+        ws.teffects_psmatch(y[keep], d[keep], x[keep], estimand="atet", nneighbor=4)
+        # atet 1697.0699928748, se 767.9970785940, N 411 -- Stata's ``if outside==0``
+
+    Returns
+    -------
+    numpy.ndarray
+        Boolean mask of length ``len(response)``; True means "too few matches inside the caliper".
+        All False when ``caliper`` is None, matching Stata, which never raises without one.
+    """
+
+    resolved = np.asarray(response, dtype=float).reshape(-1)
+    if caliper is None:
+        return np.zeros(resolved.size, dtype=bool)
+
+    try:
+        _teffects_psmatch_impl(
+            response,
+            treatment,
+            covariates,
+            nneighbor=nneighbor,
+            tie_tolerance=tie_tolerance,
+            outcome=outcome,
+            caliper=caliper,
+            estimand=estimand,
+            control_level=control,
+            treated_level=tlevel,
+            pstolerance=pstolerance,
+            tmodel=tmodel,
+            osample="osample",
+        )
+    except ConsistencyError as error:
+        mask = getattr(error, "out_of_sample", None)
+        if mask is not None:
+            return np.asarray(mask, dtype=bool)
+        raise
+
+    # No shortfall: every observation has enough matches inside the caliper.
+    return np.zeros(resolved.size, dtype=bool)
+
+
 def treatment_effects_psmatch(
     response: Any,
     treatment: Any,

@@ -7,6 +7,28 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.18] - 2026-12-05
+
+### Documentation
+
+- **The API reference is regenerated from the live signatures.** `docs/api_source/api_data.json` was stale:
+  it recorded `psm_adjustment: bool = False` and omitted `nn_variance`, `level`, `noci`/`nopvalues`,
+  `tmodel` and `vce`. `API.md` and `API.zh-CN.md` now carry the real defaults (`psm_adjustment = True`,
+  `nn_variance = 2`); prose coverage is 357/357.
+
+- **`psm_adjustment` is documented in both guides** -- it is a public parameter whose default decides
+  whether a caller gets the branch `teffects psmatch` prints or Stata's undocumented `nocorrection`, and it
+  appeared on no user-facing page before.
+
+- **The deviation table's psmatch row said `2.8e-02`** and described the gap as needing a `0.9109` scale on
+  the `xi^2` term. Re-measured after 0.6.17 across five fixtures (the 16,177-row cps frame at default,
+  `nn(2)`, `nn(3)` and `vce(robust, nn(3))`, plus `nsw_dw`), the worst relative deviation is `1.3e-12` on
+  the estimate and `7.6e-07` on the standard error. `README.md` and `README.zh-CN.md` report that, and the
+  `nn_variance` row now gives a Stata-comparable figure (`677.9562` against Stata's `677.9564`) rather than
+  the synthetic `.1046302`.
+
+---
+
 ## [0.6.17] - 2026-12-05
 
 ### Fixed

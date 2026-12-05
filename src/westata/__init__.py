@@ -168,6 +168,10 @@ from westata.diagnostic_plots import (
 )
 from westata.estimators.ivsvar import IVSVAR, IvSvarResults, ivsvar
 from westata.postestimation import (
+    OverlapTable,
+    tebalance_box,
+    tebalance_density,
+    teoverlap,
     BgTestResults,
     Correlogram,
     DFGLSResults,
@@ -611,6 +615,10 @@ __all__ = [
     "IVSVAR",
     "IvSvarResults",
     "ivsvar",
+    "OverlapTable",
+    "tebalance_box",
+    "tebalance_density",
+    "teoverlap",
 ]
 
 # Result types returned by the commands above (R5.2): a caller can receive one of
@@ -678,7 +686,8 @@ del _install_aliases, _sys
 from westata._level import install_level_option as _install_level_option
 
 _install_level_option(
-    [_value for _value in tuple(globals().values()) if isinstance(_value, type)]
+    [_value for _value in tuple(globals().values()) if isinstance(_value, type)
+]
 )
 del _install_level_option
 if "_value" in dir():

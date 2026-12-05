@@ -30,6 +30,12 @@ from westata.postestimation.rcm import (
     RcmResults,
     rcm,
 )
+from westata.postestimation.teoverlap import (
+    OverlapTable,
+    tebalance_box,
+    tebalance_density,
+    teoverlap,
+)
 from westata.postestimation.tebalance import (
     BalanceRow,
     BalanceSummary,
@@ -222,4 +228,8 @@ __all__ = [
     "FcastResults",
     "fcast_compute",
     "fcast_graph",
+    "teoverlap",
+    "tebalance_box",
+    "tebalance_density",
+    "OverlapTable",
 ]

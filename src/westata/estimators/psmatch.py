@@ -408,9 +408,13 @@ def treatment_effects_psmatch(
 
         * ``logit``  -- exact in both variance branches;
         * ``probit`` -- the POINT estimate is exact (2616.757819 against Stata's 2616.757819 on
-          nsw_dw) but the VARIANCE is +0.041% high (497488.81 against 497285.21) and is NOT
-          claimed. A grid of (derivative, information) candidates misses the required adjustment by
-          30x-200x, so the probit base variance itself still differs;
+          nsw_dw). The VARIANCE is +0.0086% high (497327.97 against 497285.21) and is NOT claimed.
+          That is 4.8x closer than the previous +0.041%, obtained by giving the probit its correct
+          pair -- the score derivative F' = phi and the information weight F'^2/(F(1-F)) =
+          phi^2/(p(1-p)) -- instead of reusing the logit's p(1-p) for both. A separate defect was
+          also fixed: eta was being recovered as log(p/(1-p)), which is the LOGIT link and differs
+          from Phi^-1(p) by up to 0.578 on nsw_dw (distorting phi by 49%). The residual 0.0086% is
+          structural, not numerical -- fit tolerance from 1e-8 to 1e-14 does not move it;
         * ``hetprobit`` -- the POINT estimate is exact for all three estimands (measured
           1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not
           implemented and raises. Pass ``variance=False`` to obtain the point estimate.
@@ -1030,13 +1034,36 @@ def _teffects_psmatch_impl(
         spread = x.std(axis=0, ddof=1)
         column_scale[1:] = np.where(spread > 0.0, spread, 1.0)
         design = raw_design / column_scale
-        # F'(X'th) for the treatment model. The logit is the documented default and this form is
-        # exact for it. The probit path is NOT verified: measured 497488.81 against Stata's
-        # 497285.21 (+0.041%), but a full grid of (derivative, information) candidates misses the
-        # required adjustment by 30x-200x, so the probit base variance itself differs and the
-        # correction cannot be diagnosed from it yet.
-        derivative = score * (1.0 - score)
-        information_inv = np.linalg.inv(design.T @ (design * derivative[:, None]))
+        # TWO DISTINCT QUANTITIES, which coincide only for the logit:
+        #   derivative  = F'(X'th)              -- multiplies X in c_delta and in the gradient
+        #   score_var   = E[(F')^2 / (F(1-F))]  -- builds the information matrix
+        # For the logit both equal p(1-p). For the probit F' = phi and F'^2/(F(1-F)) =
+        # phi^2/(p(1-p)), which are different functions.
+        #
+        # MEASURED on nsw_dw against Stata's 497285.2052 (probit, atet, vce(robust, nn(2))):
+        #     p(1-p) / p(1-p)      497488.8105   +0.040943%   (the previous form)
+        #     phi    / phi         487845.0259   -1.898343%
+        #     phi    / phi^2/(1-p) 497327.9688   +0.008599%   (this one)
+        # Not exact yet, so the probit variance is documented as unverified.
+        kind = str(tmodel_kind).strip().lower()
+        if kind == "probit":
+            from scipy.stats import norm as _norm
+
+            # eta MUST come from the fitted linear index. Recovering it as log(p/(1-p)) uses the
+            # LOGIT link: on nsw_dw that differs from Phi^-1(p) by up to 0.578, which distorts phi
+            # by up to 49% and moved the probit variance from +0.0086% to +0.2008%.
+            params = getattr(fit, "params", None)
+            if params is not None:
+                eta = raw_design @ np.asarray(params, dtype=float)
+            else:  # pragma: no cover - the fitted models always expose params
+                eta = _norm.ppf(np.clip(score, 1e-300, 1.0 - 1e-16))
+            clipped = np.clip(score, 1e-300, 1.0 - 1e-16)
+            derivative = _norm.pdf(eta)
+            score_variance = (derivative**2) / (clipped * (1.0 - clipped))
+        else:
+            derivative = score * (1.0 - score)
+            score_variance = derivative
+        information_inv = np.linalg.inv(design.T @ (design * score_variance[:, None]))
 
         def score_set(index: int, count: int, same_arm: bool, exclude_self: bool) -> np.ndarray:
             arm = (treated if index in treated_set else controls) if same_arm else \

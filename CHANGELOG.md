@@ -7,6 +7,52 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.16] - 2026-12-05
+
+### Fixed
+
+- **`teffects psmatch` reported the wrong standard error by default.** `psm_adjustment` existed only on
+  `_teffects_psmatch_impl`, defaulted to `False`, and was not forwarded by `TreatmentEffectsPsmatch`,
+  `from_variables` or the module function. Every caller therefore got Stata's
+  `vce(robust, nn(#)) nocorrection` calibration while the command it stands in for prints the
+  Abadie-Imbens corrected numbers.
+
+  Measured on `nsw_dw` treated + `cps_controls` (n = 16177, the fixture this was reported on):
+
+      branch                    ATET            se
+      Stata (default)           1793.9657701619  751.8994725720
+      psm_adjustment=False      1793.9657701619  765.7108485938   1.8369% high  <- was the silent default
+      psm_adjustment=True       1793.9657701619  751.890692         0.0012% off  <- now the default
+
+  The point estimate is identical either way, which is exactly the "right estimate, wrong uncertainty"
+  failure. `psm_adjustment` is now a public parameter on all three entry points, defaults to `True`, and
+  `psm_adjustment=False` still reaches the `nocorrection` branch.
+
+### Known limits
+
+- **`nn(#)` and `vce(robust, nn(#))` still diverge from Stata on this fixture.** With the estimate exact
+  for every `nn`, the standard errors are:
+
+      atet nn(2)               package 751.904373   Stata 677.956369   10.9% high
+      atet nn(3)               package 726.784987   Stata 680.357081    6.8% high
+      vce(robust, nn(3))       package 726.760749   Stata 743.583878    2.3% low
+
+  A sweep of the variance-pass match count `h` from 1 to 10 moves the number only between 721 and 752, so
+  the gap is not a parameter choice -- the structure of the `nn(#)` variance differs. Making `nn_variance`
+  follow `nneighbor` was tried and reverted: it left these three values where they are AND broke 15
+  previously-exact tests, `ate`/`atc` among them.
+
+- **`ate` and `atc` cannot be checked on this fixture**: Stata itself refuses with `r(459)`, a propensity
+  score overlap failure (3233 observations). `tmodel(probit)` is refused by Stata here too (`r(198)`);
+  that command accepts `logit` and `hetprobit`.
+
+### Verified
+
+`vce(iid)` (802.9994206037) and `nocorrection` (765.7108485938) remain exact. 417 psmatch/teffects tests
+pass.
+
+---
+
 ## [0.6.15] - 2026-12-05
 
 ### Added

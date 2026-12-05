@@ -35,7 +35,7 @@ def _nsw():
 @needs_nsw
 def test_adjustment_leaves_the_point_estimate_unchanged():
     y, d, x = _nsw()
-    plain = ws.teffects_psmatch(y, d, x, estimand="atet")
+    plain = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=True)
     assert float(adjusted.atet) == pytest.approx(float(plain.atet), rel=0, abs=1e-9)
 
@@ -53,17 +53,27 @@ def test_adjustment_returns_a_finite_positive_variance():
 def test_adjustment_changes_the_variance():
     """The adjustment must not be a no-op -- an earlier version was never actually applied."""
     y, d, x = _nsw()
-    plain = ws.teffects_psmatch(y, d, x, estimand="atet")
+    plain = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=True)
     assert float(adjusted.se) ** 2 != pytest.approx(float(plain.se) ** 2, rel=1e-12)
 
 
 @needs_nsw
-def test_adjustment_is_default_off():
+def test_adjustment_is_the_default():
+    """`teffects psmatch` PRINTS the corrected numbers, so that branch is the default.
+
+    It used to be off: `psm_adjustment` existed only on the implementation and nothing forwarded it, so
+    every caller silently got Stata's `nocorrection` calibration. On the 16177-row cps fixture that read
+    se 765.7108 against Stata's 751.8995 while the point estimate was identical.
+    """
+
     y, d, x = _nsw()
     default = ws.teffects_psmatch(y, d, x, estimand="atet")
+    explicit_on = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=True)
     explicit_off = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=False)
-    assert float(default.se) == pytest.approx(float(explicit_off.se), rel=0, abs=1e-12)
+    assert float(default.se) == pytest.approx(float(explicit_on.se), rel=0, abs=1e-12)
+    # And the two branches genuinely differ, so the equality above is not vacuous.
+    assert float(explicit_off.se) != pytest.approx(float(explicit_on.se), rel=1e-9)
 
 
 @pytest.mark.parametrize(

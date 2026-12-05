@@ -238,6 +238,7 @@ class TreatmentEffectsPsmatch:
         fweight: Any = None,
         nn_variance: int = 2,
         estimand: str = "ate",
+        psm_adjustment: bool = True,
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -255,6 +256,11 @@ class TreatmentEffectsPsmatch:
         # of which number to report -- but it must reach the implementation, or `atet` silently
         # returns the ATE, which is what happened before this parameter existed.
         self.estimand = str(estimand).strip().lower()
+        # THE ABADIE-IMBENS FIRST-STAGE CORRECTION, which is what `teffects psmatch` PRINTS. `False`
+        # selects Stata's `nocorrection` branch. It defaults to True because Stata's default is the
+        # corrected branch: measured on the 16177-row fixture, False gave se 765.7108 against Stata's
+        # 751.8995 (1.84% high) while True gave 751.8907 -- with the same point estimate either way.
+        self.psm_adjustment = bool(psm_adjustment)
 
     @classmethod
     def from_variables(
@@ -271,6 +277,7 @@ class TreatmentEffectsPsmatch:
         fweight: Any = None,
         nn_variance: int = 2,
         estimand: str = "ate",
+        psm_adjustment: bool = True,
     ) -> "TreatmentEffectsPsmatch":
         """Build from a frame and column names."""
 
@@ -301,6 +308,7 @@ class TreatmentEffectsPsmatch:
             # asking for `nn_variance=3` silently got 2.
             nn_variance=nn_variance,
             estimand=estimand,
+            psm_adjustment=psm_adjustment,
         )
 
     def fit(self) -> PsmatchResults:
@@ -323,6 +331,7 @@ class TreatmentEffectsPsmatch:
                 tmodel=self.treatment_model,
                 nn_variance=self.nn_variance,
                 estimand=self.estimand,
+                psm_adjustment=self.psm_adjustment,
             )
         weights = np.asarray(self.fweight, dtype=float).reshape(-1)
         if weights.size != np.asarray(self.response, dtype=float).size:
@@ -347,6 +356,7 @@ class TreatmentEffectsPsmatch:
             tmodel=self.treatment_model,
             nn_variance=self.nn_variance,
             estimand=self.estimand,
+            psm_adjustment=self.psm_adjustment,
         )
 
 
@@ -360,7 +370,7 @@ def treatment_effects_psmatch(
     outcome: str = "",
     caliper: float | None = None,
     estimand: str = "ate",
-    psm_adjustment: bool = False,
+    psm_adjustment: bool = True,
     level: float = 0.95,
     noci: bool = False,
     nopvalues: bool = False,
@@ -520,7 +530,7 @@ def _teffects_psmatch_impl(
     estimand: str = "ate",
     tmodel: str = "logit",
     nn_variance: int = 2,
-    psm_adjustment: bool = False,
+    psm_adjustment: bool = True,
     level: float = 0.95,
     noci: bool = False,
     nopvalues: bool = False,
@@ -627,6 +637,7 @@ def _teffects_psmatch_impl(
     nneighbor = int(nneighbor)
     if nneighbor < 1:
         raise ValueError(f"teffects psmatch: nneighbor must be >= 1; got {nneighbor}")
+
     tie_tolerance = float(tie_tolerance)
     if tie_tolerance < 0:
         raise ValueError("teffects psmatch: tie_tolerance must be non-negative")

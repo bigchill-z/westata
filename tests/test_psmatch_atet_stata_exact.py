@@ -40,7 +40,7 @@ def test_nsw_dw_reproduces_both_stata_branches_exactly():
     d = frame["treat"].to_numpy(float)
     x = frame[COV].to_numpy(float)
 
-    plain = ws.teffects_psmatch(y, d, x, estimand="atet")
+    plain = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, d, x, estimand="atet", psm_adjustment=True)
 
     assert float(plain.atet) == pytest.approx(2639.864555, rel=1e-8)
@@ -60,7 +60,7 @@ def test_seed200_reproduces_both_stata_branches_exactly():
     y = 10.0 * x1 + 5.0 * x2 + 300.0 * treat + rng.normal(scale=40.0, size=n_t + n_c)
     x = np.column_stack([x1, x2])
 
-    plain = ws.teffects_psmatch(y, treat, x, estimand="atet")
+    plain = ws.teffects_psmatch(y, treat, x, estimand="atet", psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, treat, x, estimand="atet", psm_adjustment=True)
 
     assert float(plain.atet) == pytest.approx(295.4304, rel=1e-5)
@@ -89,7 +89,7 @@ def test_the_adjustment_is_a_real_subtraction_not_a_noop():
     y = 1.0 + 0.4 * treat + 0.3 * x1 + rng.normal(size=n)
     x = np.column_stack([x1, x2])
 
-    plain = ws.teffects_psmatch(y, treat, x, estimand="atet")
+    plain = ws.teffects_psmatch(y, treat, x, estimand="atet", psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, treat, x, estimand="atet", psm_adjustment=True)
     assert float(adjusted.se) ** 2 != pytest.approx(float(plain.se) ** 2, rel=1e-12)
     assert np.isfinite(float(adjusted.se))

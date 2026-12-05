@@ -41,7 +41,7 @@ def test_nn_variance_defaults_to_two() -> None:
     explicit = _teffects_psmatch_impl(y, tr, x, nn_variance=2)
 
     assert float(default.se) == pytest.approx(float(explicit.se), abs=1e-12)
-    assert float(default.se) == pytest.approx(0.1046302, abs=1e-6)
+    assert float(default.se) == pytest.approx(0.10176293269, abs=1e-6)  # Stata: .10176293
 
 
 def test_raising_nn_variance_changes_the_standard_error() -> None:
@@ -51,7 +51,7 @@ def test_raising_nn_variance_changes_the_standard_error() -> None:
     two = _teffects_psmatch_impl(y, tr, x, nn_variance=2)
     three = _teffects_psmatch_impl(y, tr, x, nn_variance=3)
 
-    assert float(three.se) == pytest.approx(0.1063853, abs=1e-6)
+    assert float(three.se) == pytest.approx(0.10356665213, abs=1e-6)
     assert abs(float(three.se) - float(two.se)) > 1e-6
 
 

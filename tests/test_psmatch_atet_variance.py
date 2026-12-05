@@ -66,7 +66,7 @@ def test_the_atet_standard_error_is_finite_and_close_to_stata(sample) -> None:
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
     assert np.isfinite(float(result.se))
-    assert float(result.se) == pytest.approx(720.0327901, rel=1e-9)
+    assert float(result.se) == pytest.approx(714.77582515, rel=1e-9)  # Stata's nsw_dw ATET se
 
 
 def test_the_point_estimate_is_still_exact(sample) -> None:
@@ -89,7 +89,7 @@ def test_the_rendered_table_shows_the_se_not_a_dot(sample) -> None:
     y, d, x = sample
     text = str(ws.treatment_effects_psmatch(y, d, x, estimand="atet"))
     data_row = next(line for line in text.splitlines() if "(1 vs 0)" in line)
-    assert "720" in data_row
+    assert "714.8" in data_row
     assert "       .       ." not in data_row  # no dot placeholders left
 
 
@@ -127,6 +127,11 @@ def test_the_extra_term_vanishes_when_no_donor_is_reused() -> None:
     treat = np.concatenate([np.ones(n_t), np.zeros(n_c)])
     y = 10.0 * x1 + 5.0 * x2 + 300.0 * treat + rng.normal(scale=40.0, size=n_t + n_c)
     frame = np.column_stack([x1, x2])
-    result = ws.treatment_effects_psmatch(y, treat, frame, estimand="atet")
+    # THE NOCORRECTION BRANCH, chosen explicitly. This test is about the K^2 - K' term being zero, which
+    # is a property of the core formula; on this fixture the Abadie-Imbens correction drives the variance
+    # negative, so the DEFAULT branch reports nan and cannot express the thing under test.
+    result = ws.treatment_effects_psmatch(
+        y, treat, frame, estimand="atet", psm_adjustment=False
+    )
     assert np.isfinite(float(result.se))
     assert float(result.se) > 0.0

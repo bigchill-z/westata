@@ -47,7 +47,7 @@ def test_both_variance_branches_match_stata(label: str) -> None:
     d = frame["treat"].to_numpy(float)
     x = frame[COV].to_numpy(float)
 
-    plain = ws.teffects_psmatch(y, d, x, estimand=label)
+    plain = ws.teffects_psmatch(y, d, x, estimand=label, psm_adjustment=False)
     adjusted = ws.teffects_psmatch(y, d, x, estimand=label, psm_adjustment=True)
 
     # Stata's `nocorrection` branch.

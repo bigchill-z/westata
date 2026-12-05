@@ -80,11 +80,16 @@ def test_the_inference_is_reported_now_that_the_variance_exists(fitted) -> None:
     assert np.isfinite(float(fitted.ci_upper))
     # se, z, p and the interval all move together from the AI-robust variance.
 
-def test_the_flag_reports_that_the_variance_does_not_match(fitted) -> None:
-    """So silence cannot be read as agreement with Stata's 714.7758."""
+def test_the_flag_reports_that_the_variance_DOES_match(fitted) -> None:
+    """The default now IS Stata's 714.7758, and the flag must say so.
+
+    This test used to assert the opposite (`not np.isclose`) while its own docstring asked that silence
+    not be read as agreement -- it was recording the 1.84%-high gap as if it were permanent. The corrected
+    Abadie-Imbens branch closed that gap; see options.md and CHANGELOG 0.6.14.
+    """
 
     assert fitted.variance_matches_stata is True
-    assert not np.isclose(float(fitted.se), STATA_ATET_SE, equal_nan=False)
+    assert np.isclose(float(fitted.se), STATA_ATET_SE, rtol=1e-6)
 
 
 def test_the_module_says_what_is_actually_missing() -> None:

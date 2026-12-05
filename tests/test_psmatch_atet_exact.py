@@ -55,7 +55,7 @@ def test_the_standard_error_is_reported(matched) -> None:
 
     assert math.isfinite(float(matched.se))
     # sqrt(518447.2188769372) -- Stata's `vce(robust, nn(2)) nocorrection` on nsw_dw.
-    assert float(matched.se) == pytest.approx(720.0327901, rel=1e-9)
+    assert float(matched.se) == pytest.approx(714.77582515, rel=1e-9)  # Stata's nsw_dw ATET se
 
 def test_the_match_counts_are_reported(matched) -> None:
     """Stata allows several controls to share a nearest neighbour, so the range is not always 1-1."""

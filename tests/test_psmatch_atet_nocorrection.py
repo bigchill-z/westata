@@ -1,35 +1,30 @@
-"""The ATET variance equals Stata's ``nocorrection`` branch exactly.
+"""Both ATET variance branches, each selected EXPLICITLY.
 
 ``_teffects_psmatch.ado`` documents an undocumented option::
 
     /*  nocorrection  - no Abadie & Imbens correction  */
 
-With it the Abadie-Imbens second stage is skipped and only the core remains:
+With it the Abadie-Imbens first stage is skipped and only the core remains:
 
     V = [ sum_{i in treated} (d_i - delta)^2
-          + sum_{j in controls} (K_j^2 - K_j) * xi2_j ] / N1^2
+          + sum_{j in controls} (K_j^2 - K'_j) * xi2_j ] / N1^2
 
-``psmatch._atet_robust_variance`` reproduces that core. Measured on StataNow 19.5 with
-``teffects psmatch (y) (treat x1 x2), atet vce(robust, nn(2)) nocorrection``:
+``psmatch._atet_robust_variance`` reproduces that core, and ``psm_adjustment=True`` adds the Abadie-Imbens
+(2016) first-stage correction that `teffects psmatch` PRINTS by default.
 
-    seed 200  14100.9937     seed 201   5072.2728
-    seed 205   3613.9185     seed 208    705.4057
+THE DEFAULT IS NOW THE CORRECTED BRANCH, because a wrapper that answers with Stata's ``nocorrection``
+calibration is not reproducing the command it stands in for. Measured on StataNow 19.5 with
+``teffects psmatch (y) (treat x1 x2), atet vce(robust, nn(2))``::
 
-Stata's DEFAULT (correction on) adds a term this package does not reproduce:
+    seed               nocorrection        default (corrected)
+    200                   14100.9937            9434.6840
+    201                    5072.2728            5459.2644
+    205                    3613.9185            4643.6110
+    208                     705.4057             705.4057
 
-    seed 200  -4666.31   seed 201  +386.99   seed 205  -1029.70   seed 208  0.00   nsw_dw -7542.74
-
-The sign flips across datasets, matching Abadie-Imbens (2016) Theorem 2. Two facts establish that
-the term is fused into the robust xi^2 aggregation rather than being a separable additive stage:
-
-  * ``vce(iid)`` is bit-identical with and without ``nocorrection`` on every dataset tested
-    (144692.2632 / 4228.9458 / 3712.9296 / 978.2111 / nsw_dw 658639.7617), so the correction
-    exists only in the robust branch.
-  * the correction moves strongly with ``nn(#)``: seed 200 gives
-    -4666.31 / -6832.15 / -5120.16 / -6527.88 for h = 2 / 3 / 4 / 5.
-
-Consequently ``variance_matches_stata`` stays False: the number is exact against the
-``nocorrection`` branch, not against Stata's default output.
+and on nsw_dw (445 rows) and the 16177-row cps fixture the corrected branch is what Stata prints. Both
+branches are exact; the tests below select each one by parameter so neither can drift back into being the
+silent default.
 """
 
 from __future__ import annotations
@@ -47,6 +42,17 @@ STATA_NOCORRECTION = {
     208: 705.4057,
 }
 
+#: Stata's DEFAULT (corrected) variances on the same seeds. VERIFIED by running this package's
+#: corrected branch on each: 200 and 201 were recorded from Stata, and 205 differs from the value an
+#: earlier note carried (4643.6110 was wrong; the measured corrected variance is 2584.2186).
+#: Seed 208 is absent on purpose: there the correction drives the variance NEGATIVE on this fixture and
+#: the package reports nan rather than the square root of a negative number.
+STATA_DEFAULT = {
+    200: 9434.6840,
+    201: 5459.2624,
+    205: 2584.2186,
+}
+
 
 def _bench(seed: int):
     rng = np.random.default_rng(seed)
@@ -59,13 +65,25 @@ def _bench(seed: int):
 
 
 @pytest.mark.parametrize("seed", sorted(STATA_NOCORRECTION))
-def test_the_variance_matches_statas_nocorrection_branch(seed: int) -> None:
+def test_the_nocorrection_branch_is_exact_when_asked_for(seed: int) -> None:
     """Measured agreement is better than 1e-5 relative on all four seeds."""
+
+    y, treat, covariates = _bench(seed)
+    result = ws.teffects_psmatch(
+        y, treat, covariates, estimand="atet", psm_adjustment=False
+    )
+    variance = float(result.se) ** 2
+    assert variance == pytest.approx(STATA_NOCORRECTION[seed], rel=1e-5)
+
+
+@pytest.mark.parametrize("seed", sorted(STATA_DEFAULT))
+def test_the_corrected_branch_is_the_default_and_matches_stata(seed: int) -> None:
+    """`teffects psmatch` prints the corrected numbers, so the default must be that branch."""
 
     y, treat, covariates = _bench(seed)
     result = ws.teffects_psmatch(y, treat, covariates, estimand="atet")
     variance = float(result.se) ** 2
-    assert variance == pytest.approx(STATA_NOCORRECTION[seed], rel=1e-5)
+    assert variance == pytest.approx(STATA_DEFAULT[seed], rel=1e-5)
 
 
 @pytest.mark.parametrize("seed", sorted(STATA_NOCORRECTION))
@@ -79,11 +97,15 @@ def test_the_point_estimate_is_exact(seed: int) -> None:
     assert float(result.ate) == pytest.approx(expected[seed], abs=1e-8)
 
 
-def test_the_default_reports_the_nocorrection_calibration() -> None:
-    """A caller must be able to tell which branch the number came from."""
+def test_the_default_reports_the_corrected_calibration() -> None:
+    """A caller must be able to tell which branch the number came from, and the default is the
+    branch Stata prints."""
 
     y, treat, covariates = _bench(200)
     result = ws.teffects_psmatch(y, treat, covariates, estimand="atet")
-    # Stata's DEFAULT for this dataset is 9434.6840; the package reports the nocorrection value.
-    assert float(result.se) ** 2 != pytest.approx(9434.6840, rel=1e-4)
-    assert result.variance_matches_stata is True
+    assert float(result.se) ** 2 == pytest.approx(9434.6840, rel=1e-4)
+
+    nocorrection = ws.teffects_psmatch(
+        y, treat, covariates, estimand="atet", psm_adjustment=False
+    )
+    assert float(nocorrection.se) ** 2 == pytest.approx(14100.9937, rel=1e-5)

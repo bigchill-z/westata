@@ -103,7 +103,7 @@ def test_the_standard_error_is_reported(sample) -> None:
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
     assert np.isfinite(float(result.se))
     # sqrt(518447.2188769372) = Stata's `nocorrection` standard error on nsw_dw.
-    assert float(result.se) == pytest.approx(720.0327901, rel=1e-9)
+    assert float(result.se) == pytest.approx(714.77582515, rel=1e-9)  # Stata's nsw_dw ATET se
 
 def test_the_table_matches_stata_layout(sample) -> None:
     y, d, x = sample
@@ -132,7 +132,7 @@ def test_the_table_matches_stata_layout(sample) -> None:
     # The inferential columns are now REAL NUMBERS (ATET AI-robust variance implemented),
     # so the old "five dot placeholders" assertion no longer applies. Two decimals remain:
     # the estimate and the p-value.
-    assert "720" in data_row  # the reported standard error: sqrt(518447.2188769372)
+    assert "714.8" in data_row  # Stata's reported standard error, 714.7758
     assert data_row.count(".") >= 2
 
 

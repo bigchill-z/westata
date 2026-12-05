@@ -373,6 +373,7 @@ def treatment_effects_psmatch(
     nn_variance: int = 2,
     variance: bool = True,
     hetprobit_covariates: Any = None,
+    vce: str = "robust",
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
@@ -418,6 +419,10 @@ def treatment_effects_psmatch(
         * ``hetprobit`` -- the POINT estimate is exact for all three estimands (measured
           1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not
           implemented and raises. Pass ``variance=False`` to obtain the point estimate.
+    vce:
+        ``"robust"`` only (the default). ``vce(iid)`` raises :class:`UnsupportedError` -- see the
+        message for why: its variance is a structurally different operator, not a reparameterisation
+        of the robust one.
     hetprobit_covariates:
         Stata's ``hetprobit(varlist)``: the regressors of the VARIANCE equation, which are not
         necessarily the mean equation's. With ``hetprobit(age education)`` on nsw_dw the atet is
@@ -440,6 +445,15 @@ def treatment_effects_psmatch(
 
     if not 0.0 < float(level) < 100.0:
         raise ValueError(f"level must lie strictly between 0 and 100, got {level!r}")
+
+    if str(vce).strip().lower() not in ("robust", ""):
+        raise UnsupportedError(
+            f"teffects psmatch: vce({vce!r}) is not implemented. Only vce(robust) is supported. "
+            "vce(iid) was investigated for six rounds: its variance is a different operator (rank 6, "
+            "negative semidefinite, with no +g'Vg term) and no definition in the natural family "
+            "(first part + xi^2 * bracket, 36 combinations) fits four independent datasets -- the "
+            "best is 13.9% off. Returning the robust number instead would be wrong by 20-30%."
+        )
 
     if fweights is not None:
         # STATA'S FREQUENCY WEIGHTS = PHYSICAL REPLICATION. Measured on nsw_dw with weights in {1,2}

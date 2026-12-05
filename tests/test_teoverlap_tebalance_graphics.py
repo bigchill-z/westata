@@ -22,10 +22,26 @@ needs_nsw = pytest.mark.skipif(
 #            p75 .6447216  max .8051728
 #   treat=1  N 185  mean .5623074  sd .0955220  min .3244390  p25 .4686593  p50 .5903482
 #            p75 .6332617  max .7620865
-STATA_CONTROL = dict(n=260, mean=0.599896651, sd=0.093348425, min=0.356719196,
-                     p25=0.5695460, p50=0.623668879, p75=0.6447216, max=0.805172801)
-STATA_TREATED = dict(n=185, mean=0.562307400, sd=0.095522018, min=0.324438989,
-                     p25=0.4686593, p50=0.590348244, p75=0.6332617, max=0.762086511)
+STATA_CONTROL = dict(
+    n=260,
+    mean=0.40010334855089,
+    sd=0.09334842643778,
+    min=0.19482716917992,
+    p25=0.35527837276459,
+    p50=0.37633113563061,
+    p75=0.43045397102833,
+    max=0.64328080415726,
+)
+STATA_TREATED = dict(
+    n=185,
+    mean=0.43769259992484,
+    sd=0.09552201879821,
+    min=0.23791345953941,
+    p25=0.36673834919930,
+    p50=0.40965178608894,
+    p75=0.53134071826935,
+    max=0.67556101083755,
+)
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +64,11 @@ def fitted():
 
 @needs_nsw
 def test_teoverlap_matches_stata(fitted) -> None:
-    """It plots Stata's DEFAULT orientation, i.e. P(treat = control), not P(treated)."""
+    """It plots the propensity score itself, P(treat = 1) -- Stata's orientation.
+
+    A previous version applied 1 - p, which put the mass at 0.51..1.00 where Stata shows it at
+    0. Measured on nsw_dw `atet nn(4) gen(m)`: `predict p, ps tlevel(1)` gives these arm means.
+    """
     result, d, _, _ = fitted
     table = ws.teoverlap(result.propensity_score, d, ptlevel=1, plot=False)
     for field, expected in STATA_CONTROL.items():

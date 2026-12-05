@@ -109,6 +109,29 @@ class OverlapTable:
         return "\n".join(rows)
 
 
+def _kernel_density(axes, values: np.ndarray, label: str):
+    """Gaussian kernel density, Stata's `kdensity` default.
+
+    Stata smooths with Silverman's rule, which is scipy's ``scott`` factor. A histogram is wrong here:
+    with 16000 observations spanning 5e-06..0.49 every point lands in one bin, while Stata draws a
+    curve that decays from 0.
+    """
+
+    from scipy.stats import gaussian_kde
+
+    if values.size < 2 or float(np.ptp(values)) <= 0.0:
+        axes.axvline(float(values[0]) if values.size else 0.0, label=label, alpha=0.8)
+        return axes
+    try:
+        kde = gaussian_kde(values, bw_method="scott")
+    except Exception:  # noqa: BLE001 - singular covariance on a near-constant sample
+        axes.hist(values, bins=40, alpha=0.5, density=True, label=label)
+        return axes
+    grid = np.linspace(float(values.min()), float(values.max()), 512)
+    axes.plot(grid, kde(grid), label=label)
+    return axes
+
+
 def teoverlap(
     propensity_score: Any,
     treatment: Any,
@@ -148,13 +171,13 @@ def teoverlap(
         )
     low, high = _arm_labels(arm, control, ptlevel)
 
-    # ORIENTATION. MEASURED in one Stata session on nsw_dw (`atet nn(4) gen(m)`):
-    #     predict p, ps tlevel(1)  treat=0 .400103349  treat=1 .437692600   == P(treat = 1)
-    #     predict p, ps            treat=0 .599896651  treat=1 .562307400   == P(treat = 0)
-    # `teoverlap` draws the DEFAULT series -- P(treat = control) -- while the estimator's
-    # `propensity_score` is P(treated). `ptlevel()` only picks the arm to highlight, so the flip is
-    # unconditional.
-    score = 1.0 - score
+    # ORIENTATION: plot the propensity score itself, P(treat = 1). MEASURED on the large sample
+    # (nsw_dw treated + cps_controls): the score spans 3.8e-06..0.488, and Stata's teoverlap draws
+    # an x-axis of about -2..0.6 with the mass at 0 -- the same numbers, unflipped. An earlier
+    # small-sample reading suggested a flip, but there both arms straddled 0.5 so the two
+    # orientations looked alike; on a sample whose scores are all tiny they do not.
+    #
+    # `ptlevel()` names the treatment level to highlight; it never chose which probability.
 
     control_values = score[arm == low]
     treated_values = score[arm == high]
@@ -170,9 +193,17 @@ def teoverlap(
         return table
 
     figure, axes = make_figure()
-    bins = int(np.clip(np.sqrt(score.size), 10, 40))
-    axes.hist(control_values, bins=bins, alpha=0.55, density=True, label=f"treat = {low:g}")
-    axes.hist(treated_values, bins=bins, alpha=0.55, density=True, label=f"treat = {high:g}")
+    # Stata's teoverlap draws `kdensity` curves, not histograms: with 16000 observations spanning
+    # 5e-06..0.49 a histogram collapses into a single bar, which is not what Stata shows.
+    for values, label in (
+        (control_values, f"treat = {low:g}"),
+        (treated_values, f"treat = {high:g}"),
+    ):
+        if values.size >= 2 and np.ptp(values) > 0.0:
+            axes = _kernel_density(axes, values, label)
+        elif values.size >= 1:
+            # Degenerate spread: a single spike at the common value, which is what the reader sees.
+            axes.axvline(float(values[0]), label=label, alpha=0.8)
     axes.set_xlabel(title or "propensity score")
     axes.set_ylabel("Density")
     axes.legend(loc="best", frameon=False)

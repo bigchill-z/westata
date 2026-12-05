@@ -122,6 +122,8 @@ class PsmatchResults:
     #: out of sample. Assign it straight into a frame to reproduce ``teffects psmatch ... if x==0``:
     #: ``frame["outside"] = result.osample``.
     osample: Any = None
+    #: Stata's caliper-shortfall sentence, printed by ``__str__``. Empty when nothing is short.
+    caliper_notice: str = ""
     #: Deprecated alias of :attr:`osample`, kept because earlier releases used this name.
     overlap_violations: Any = None
     #: Stata's `generate(stub)` output: ``(nobs, max_matches)`` array of 1-based matched
@@ -240,6 +242,10 @@ class PsmatchResults:
             row,
             "-" * 78,
         ]
+        if self.caliper_notice:
+            # Stata prints this after its table; it belongs to the rendered report, not to a warning.
+            lines.append("")
+            lines.append(self.caliper_notice)
         return "\n".join(lines)
 
     def predict(self, what: str = "ps", *, tlevel: Any = None) -> np.ndarray:
@@ -990,15 +996,13 @@ def _teffects_psmatch_impl(
 
 
     short = int(out_of_sample.sum())
+    # Stata prints this sentence when the caliper leaves observations short. It is carried on the
+    # result and printed by `__str__`, not raised, so the caller keeps the estimate and the marker.
+    caliper_notice = ""
     if short:
-        # Stata's exact wording, emitted as a warning rather than as a refusal: the estimate is
-        # still returned and `result.osample` carries the marker, so the caller can act on it
-        # without exception handling.
-        warnings.warn(
+        caliper_notice = (
             f"{short} observations have fewer than {nneighbor} propensity-score matches within "
-            f"caliper {caliper:g}; they are flagged in result.osample  r(459)",
-            UserWarning,
-            stacklevel=2,
+            f"caliper {caliper:g}; they are flagged in result.osample  r(459)"
         )
 
     matched_by_row: dict[int, list[int]] = {}
@@ -2016,6 +2020,7 @@ def _teffects_psmatch_impl(
         # A boolean mask: `~result.osample` must be logical negation. An integer array would turn
         # that into bitwise ~ and yield -479 instead of the complement.
         osample=np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool),
+        caliper_notice=caliper_notice,
         overlap_violations=(
             np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool)
         ),

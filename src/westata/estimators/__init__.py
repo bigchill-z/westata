@@ -51,7 +51,6 @@ from westata.estimators.teffects_ra import TreatmentEffectsRaResults, TreatmentE
 from westata.estimators.psmatch import (
     PsmatchResults,
     TreatmentEffectsPsmatch,
-    psmatch_osample,
     treatment_effects_psmatch,
 )
 from westata.estimators.nnmatch import NnmatchResults, TreatmentEffectsNnmatch, treatment_effects_nnmatch
@@ -216,7 +215,6 @@ __all__ = [
     "TreatmentEffectsRaResults",
     "treatment_effects_ra",
     "PsmatchResults",
-    "psmatch_osample",
     "treatment_effects_psmatch",
     "NnmatchResults",
     "treatment_effects_nnmatch",

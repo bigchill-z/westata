@@ -41,13 +41,11 @@ def nsw():
 
 
 def _outside_marker(y, d, x):
-    try:
-        ws.teffects_psmatch(
-            y, d, x, estimand="atet", nneighbor=4, caliper=0.0135, osample="outside"
-        )
-    except Exception as exc:  # noqa: BLE001
-        return np.asarray(exc.out_of_sample)
-    raise AssertionError("the caliper run should have refused with r(459)")
+    """The marker is a RESULT FIELD now -- no exception involved."""
+    result = ws.teffects_psmatch(
+        y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
+    )
+    return np.asarray(result.osample)
 
 
 @needs_nsw

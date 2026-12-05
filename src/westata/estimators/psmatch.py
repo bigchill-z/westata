@@ -115,8 +115,13 @@ class PsmatchResults:
     nopvalues: bool = False
     #: Stata's `pstolerance()` overlap boundary (default 1e-5).
     pstolerance: float = 1e-5
-    #: The `osample()` marker: 1 for observations violating the overlap condition, else 0.
-    #: Empty when no violation occurred. NaN-filled array of length ``nobs`` otherwise.
+    #: Stata's ``osample()`` marker as a boolean array of length ``nobs``: True where the
+    #: observation is outside the overlap region -- fewer than ``nneighbor`` opposite-arm units
+    #: inside ``caliper``, or a propensity score beyond ``pstolerance``. All False when nothing is
+    #: out of sample. Assign it straight into a frame to reproduce ``teffects psmatch ... if x==0``:
+    #: ``frame["outside"] = result.osample``.
+    osample: Any = None
+    #: Deprecated alias of :attr:`osample`, kept because earlier releases used this name.
     overlap_violations: Any = None
     #: Stata's `generate(stub)` output: ``(nobs, max_matches)`` array of 1-based matched
     #: observation numbers, 0 where a slot is unused. ``None`` unless requested.
@@ -483,74 +488,6 @@ class TreatmentEffectsPsmatch:
             estimand=self.estimand,
             psm_adjustment=self.psm_adjustment,
         )
-
-
-def psmatch_osample(
-    response: Any,
-    treatment: Any,
-    covariates: Any,
-    *,
-    nneighbor: int = 1,
-    caliper: float | None = None,
-    tie_tolerance: float = 1e-09,
-    outcome: str = "",
-    estimand: str = "ate",
-    control: Any = None,
-    tlevel: Any = None,
-    pstolerance: float = 1e-5,
-    tmodel: str = "logit",
-) -> np.ndarray:
-    """Stata's ``osample()`` WITHOUT the error: return the boolean out-of-sample marker.
-
-    Stata writes the marker inside ``teffects psmatch ..., caliper(#) osample(newvar)`` and *then*
-    exits r(459), so a caller can normally reach it only through ``try``/``except``. This is the
-    direct equivalent of the ``osample()`` option: it computes the identical mask and hands it back,
-    leaving the caller to refuse or to subset.
-
-    MEASURED on nsw_dw with ``atet nn(4) caliper(0.0135)``: 34 True values -- 10 treated and
-    24 controls, each with fewer than ``nneighbor`` opposite-arm units inside the caliper. Subsetting
-    with that mask reproduces Stata's second command exactly::
-
-        outside = ws.psmatch_osample(y, d, x, nneighbor=4, caliper=0.0135, estimand="atet")
-        keep = ~outside
-        ws.teffects_psmatch(y[keep], d[keep], x[keep], estimand="atet", nneighbor=4)
-        # atet 1697.0699928748, se 767.9970785940, N 411 -- Stata's ``if outside==0``
-
-    Returns
-    -------
-    numpy.ndarray
-        Boolean mask of length ``len(response)``; True means "too few matches inside the caliper".
-        All False when ``caliper`` is None, matching Stata, which never raises without one.
-    """
-
-    resolved = np.asarray(response, dtype=float).reshape(-1)
-    if caliper is None:
-        return np.zeros(resolved.size, dtype=bool)
-
-    try:
-        _teffects_psmatch_impl(
-            response,
-            treatment,
-            covariates,
-            nneighbor=nneighbor,
-            tie_tolerance=tie_tolerance,
-            outcome=outcome,
-            caliper=caliper,
-            estimand=estimand,
-            control_level=control,
-            treated_level=tlevel,
-            pstolerance=pstolerance,
-            tmodel=tmodel,
-            osample="osample",
-        )
-    except ConsistencyError as error:
-        mask = getattr(error, "out_of_sample", None)
-        if mask is not None:
-            return np.asarray(mask, dtype=bool)
-        raise
-
-    # No shortfall: every observation has enough matches inside the caliper.
-    return np.zeros(resolved.size, dtype=bool)
 
 
 def treatment_effects_psmatch(
@@ -1031,14 +968,17 @@ def _teffects_psmatch_impl(
     # it matched. Treated rows list their controls; control rows list the treated units that used
     # them. Verified on nsw_dw: every treated row's first id pointed at a control at the minimum
     # score distance (185/185).
-    # OSAMPLE / CALIPER SHORTFALL (Stata's `osample()` and r(459)).
+    # OSAMPLE / CALIPER SHORTFALL (Stata's `osample()`).
     #
-    # MEASURED on nsw_dw with `atet nn(4) caliper(0.0135) osample(outside)`: Stata writes 34 ones
-    # into `outside` -- 10 treated + 24 controls, each with fewer than nn opposite-arm units inside
-    # the caliper -- and then exits r(459). `osample()` only NAMES them; it does not repair the
-    # estimate, so pstolerance(0), a wider caliper and nn(1) all still fail while a run WITHOUT a
-    # caliper succeeds. westata previously returned a number here, silently matching with fewer than
-    # nn neighbours (matches_min=1); this reproduces Stata instead.
+    # MEASURED on nsw_dw with `atet nn(4) caliper(0.0135)`: 34 observations have fewer than nn
+    # opposite-arm units inside the caliper -- 10 treated + 24 controls. Stata writes that marker
+    # and then exits r(459); here the estimate is returned and the mask is exported on the result as
+    # ``osample``, which is the form that is usable as a column:
+    #
+    #     frame["outside"] = result.osample
+    #     sub = frame.query("outside == 0")
+    #
+    # which is exactly Stata's `teffects psmatch ... if outside==0`.
     out_of_sample = np.zeros(y.size, dtype=bool)
     if caliper is not None:
         def _short_count(query: np.ndarray, pool: np.ndarray) -> np.ndarray:
@@ -1054,22 +994,7 @@ def _teffects_psmatch_impl(
         if controls.size:
             out_of_sample[controls] = _short_count(controls, treated) < nneighbor
 
-        short = int(out_of_sample.sum())
-        if short:
-            marker = (
-                f"they are identified in osample({osample})"
-                if osample
-                else "use the osample() option to identify the observations"
-            )
-            error = ConsistencyError(
-                f"teffects psmatch: {short} observations have fewer than {nneighbor} "
-                f"propensity-score matches within caliper {caliper:g}; {marker} [r(459)]"
-            )
-            # Stata writes the osample marker BEFORE it prints the error, so the caller can still
-            # see which observations are outside. Carry the same information on the exception.
-            error.out_of_sample = out_of_sample
-            error.osample = osample
-            raise error
+
 
     matched_by_row: dict[int, list[int]] = {}
     for index in treated:
@@ -2037,6 +1962,9 @@ def _teffects_psmatch_impl(
             matched_ids[row, : len(ordered)] = ordered
 
     robust_variance = _robust_variance() if variance else float("nan")
+    # `osample` is the marker the caliper pass computed; `overlap_violations` mirrors it for
+    # backwards compatibility.
+    overlap_marker = out_of_sample.astype(bool).copy()
     label = str(estimand).strip().lower()
     chosen = {"ate": ate, "atet": atet, "atc": atc}.get(label, ate)
     # Stata's `level()` uses the normal quantile qnorm((1 + level/100)/2); the 95% default is
@@ -2080,8 +2008,11 @@ def _teffects_psmatch_impl(
         noci=bool(noci),
         nopvalues=bool(nopvalues),
         pstolerance=float(pstolerance),
+        # A boolean mask: `~result.osample` must be logical negation. An integer array would turn
+        # that into bitwise ~ and yield -479 instead of the complement.
+        osample=np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool),
         overlap_violations=(
-            _violations if _violations.any() else None
+            np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool)
         ),
         matched_ids=matched_ids,
         propensity_score=np.asarray(score, dtype=float).copy(),

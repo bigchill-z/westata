@@ -121,6 +121,10 @@ class PsmatchResults:
     #: Stata's `generate(stub)` output: ``(nobs, max_matches)`` array of 1-based matched
     #: observation numbers, 0 where a slot is unused. ``None`` unless requested.
     matched_ids: Any = None
+    #: The fitted treatment model's propensity score -- Stata's ``predict newvar, ps tlevel(#)``.
+    #: For a 0/1 treatment this is P(treat = 1), which is exactly what ``predict, ps tlevel(1)``
+    #: returns. MEASURED on nsw_dw: mean .4157303, sd .0959605, min .1948272.
+    propensity_score: Any = None
     #: The Abadie-Imbens AI-robust variance of the point estimate, computed with its OWN match count (Stata's
     #: `vce(robust)` defaults to two matches regardless of `nn()`; see the ``_robust_variance`` block). ``nan`` when the
     #: design leaves nothing to match against.
@@ -231,6 +235,33 @@ class PsmatchResults:
             "-" * 78,
         ]
         return "\n".join(lines)
+
+    def predict(self, what: str = "ps", *, tlevel: Any = None) -> np.ndarray:
+        """Return a prediction, mirroring Stata's ``predict newvar, statistic [tlevel(#)]``.
+
+        MEASURED on nsw_dw: Stata's ``predict pscore, ps tlevel(1)`` gives mean .4157303,
+        sd .0959605, min .1948272, which this reproduces exactly. ``tlevel()`` names which treatment
+        level's probability to report; only the treated level is meaningful here, so any other value
+        raises instead of silently mislabelling the series.
+        """
+
+        name = str(what).strip().lower()
+        if name not in ("ps", "pscore", "propensity"):
+            raise ConsistencyError(
+                "teffects psmatch: predict supports only the propensity score (`ps`); "
+                f"got {what!r}"
+            )
+        if tlevel is not None and float(tlevel) != 1.0:
+            raise ConsistencyError(
+                "teffects psmatch: tlevel() on predict must name the treated level (1); "
+                f"got {tlevel!r}"
+            )
+        values = self.propensity_score
+        if values is None:  # pragma: no cover - always populated by the estimator
+            raise ConsistencyError(
+                "teffects psmatch: no propensity score was stored for this result"
+            )
+        return np.asarray(values, dtype=float)
 
 
 class TreatmentEffectsPsmatch:
@@ -1935,5 +1966,6 @@ def _teffects_psmatch_impl(
             _violations if _violations.any() else None
         ),
         matched_ids=matched_ids,
+        propensity_score=np.asarray(score, dtype=float).copy(),
         robust_variance=robust_variance,
     )

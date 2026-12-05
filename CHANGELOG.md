@@ -7,6 +7,62 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.15] - 2026-12-05
+
+### Added
+
+- **`tmodel(hetprobit)` for `teffects psmatch`** -- the heteroskedastic probit treatment model
+  `P(W=1|X,Z) = Phi(X'gamma / exp(Z'delta))`, fitted by BFGS from a plain-probit start and then damped.
+  Point estimates are exact for all three estimands.
+
+- **Every remaining `teffects psmatch` option**: `level(#)` (normal quantile, matching Stata at 90/95/99
+  to 1e-6), `noci`/`nopvalues`, `control()`/`tlevel()`, `pstolerance()`/`osample()`, and `generate()`.
+  `tmodel` and `nn_variance` were implemented but unreachable -- the public wrapper did not forward them;
+  both are now exposed.
+
+- **`vce` as a parameter.** `vce="robust"` (the default) is unchanged and exact. `vce="iid"` is
+  implemented and exact for all three estimands, using the reference estimator
+  `sigma2_hat = (1/(2*N_focal)) * sum_i mean_{j in J_i} (pair_ij - coef)^2`. Rounds 9cb13666 through
+  a1ef1026 record six refuted operator identities before that form was pinned.
+
+- **Frequency weights for `teffects psmatch`.** Stata's `[fw=w]` replicates each observation `w` times;
+  the unweighted estimator on the physically expanded sample reproduces all six numbers.
+
+### Fixed
+
+- **`tmodel(probit)` variance is now exact.** The information matrix is the OBSERVED HESSIAN inverse
+  (`fit.cov_params()`), not the Fisher information -- a differenced loss had been standing in for an
+  analytic gradient.
+
+- **Six API-convention violations** introduced by the `psmatch` work (`level` as a fraction per R3.3;
+  `noci`/`nopvalues` registered per R3.1). The checker is back to its documented baseline of 41 findings
+  with 0 to fix.
+
+## [0.6.14] - 2026-12-04
+
+### Fixed
+
+- **`teffects psmatch` now reproduces Stata's default ATET robust variance exactly.** Two defects, each
+  verified against StataNow 19.5:
+
+  1. **The repeated-matching term is `K^2 - K'`**, where `K_j` is the sum of `1/|match set|` weights and
+     `K'_j` the sum of their SQUARES -- not `K^2 - K`. The two forms coincide only when every match set is
+     a singleton, i.e. only when the propensity score carries no ties. That is why every tie-free
+     benchmark matched while `nsw_dw` (445 rows, 336 distinct covariate patterns, match sets up to 8) came
+     out 3.4324% low: 500652.15 instead of 518447.22.
+  2. **`d(delta)/d(gamma)` matches on raw covariate EUCLIDEAN distance, not Mahalanobis.** Substituting
+     Mahalanobis flips the adjustment on `nsw_dw` from -7542.74 to +2126.
+
+  `psmatch._psm_adjustment` is rewritten to the Abadie-Imbens (2016) Theorem 2 recipe and wired through
+  `psm_adjustment=True`. Measured: `nsw_dw` ATET 2639.864555 with `nocorrection` 518447.22 and default
+  510904.48; seed 200 ATET 295.430435 with 14100.9937 and 9434.6840 -- all matching Stata to the printed
+  digits, and `variance_matches_stata` is now `True`.
+
+- **`teffects psmatch` ate / atet / atc are exact in both variance branches**, established on `nsw_dw`
+  against StataNow 19.5 with `vce(robust, nn(2))`.
+
+---
+
 ## [0.6.13] - 2026-12-04
 
 ### Documentation

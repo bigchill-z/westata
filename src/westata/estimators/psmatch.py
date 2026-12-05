@@ -369,6 +369,8 @@ def treatment_effects_psmatch(
     pstolerance: float = 1e-5,
     generate: str | None = None,
     fweights: Any = None,
+    tmodel: str = "logit",
+    nn_variance: int = 2,
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
@@ -397,6 +399,19 @@ def treatment_effects_psmatch(
         integer array of 1-based matched observation numbers, 0 in unused slots. On nsw_dw every
         treated row's first entry is a control at the minimum score distance (185/185, matching
         Stata's ``_m1``).
+    tmodel:
+        The treatment model: ``"logit"`` (default) or ``"probit"``. ``"hetprobit"`` is not
+        implemented and raises :class:`UnsupportedError`.
+
+        VERIFIED RANGE: the logit path is exact in both variance branches. The probit POINT estimate
+        is also exact -- measured 2616.757819 against StataNow 19.5's 2616.757819 on nsw_dw -- but
+        the probit VARIANCE is +0.041% high (497488.81 against 497285.21) and is NOT claimed as
+        reproduced. A full grid of (derivative, information) candidates misses the required
+        adjustment by 30x-200x, so the probit base variance itself still differs.
+    nn_variance:
+        Stata's ``nn(#)`` inside ``vce(robust, nn(#))`` -- the match count used for the variance,
+        independent of ``nneighbor``. Default 2, as Stata. It does not apply to ``vce(iid)``, which
+        rejects ``nn()``.
     psm_adjustment:
         Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.
         ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
@@ -457,6 +472,8 @@ def treatment_effects_psmatch(
         pstolerance=pstolerance,
         generate=generate,
         fweights=fweights,
+        tmodel=tmodel,
+        nn_variance=nn_variance,
     )
 
 

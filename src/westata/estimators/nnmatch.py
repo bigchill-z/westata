@@ -99,6 +99,7 @@ class TreatmentEffectsNnmatch:
         tie_tolerance: float = 1e-10,
         weights: Any = None,
         weight_type: str | None = None,
+        estimand: str = "ate",
     ) -> None:
         self.response = response
         self.treatment = treatment
@@ -108,6 +109,9 @@ class TreatmentEffectsNnmatch:
         self.tie_tolerance = tie_tolerance
         self.weights = weights
         self.weight_type = weight_type
+        # R2.7 parity: the function accepts `estimand`, which decides whether the ATE or the ATET
+        # lands in `results.ate`. Without it the class could only ever report the ATE.
+        self.estimand = str(estimand).strip().lower()
 
     @classmethod
     def from_variables(
@@ -120,6 +124,7 @@ class TreatmentEffectsNnmatch:
         nneighbor: int = 1,
         caliper: float | None = None,
         tie_tolerance: float = 1e-10,
+        estimand: str = "ate",
     ) -> "TreatmentEffectsNnmatch":
         """Build from a frame and column names."""
 
@@ -184,6 +189,7 @@ class TreatmentEffectsNnmatch:
                 nneighbor=self.nneighbor,
                 caliper=self.caliper,
                 tie_tolerance=self.tie_tolerance,
+                estimand=self.estimand,
             )
 
         return _teffects_nnmatch_impl(
@@ -193,6 +199,7 @@ class TreatmentEffectsNnmatch:
             nneighbor=self.nneighbor,
             caliper=self.caliper,
             tie_tolerance=self.tie_tolerance,
+            estimand=self.estimand,
         )
 
 
@@ -318,6 +325,64 @@ def _teffects_nnmatch_impl(
     # reports ATE = 2.16753379 while `..., atet` reports 2.06749004, and this package's number was
     # the latter. Both are now computed and `estimand` selects which lands in `ate`.
     atet = float(np.mean(differences))
+
+    # ---------------------------------------------------------------- AI-robust variance
+    #
+    # Transcribed from teffects_nnmatch_atet.py, whose output reproduces Stata's 707.2279 for
+    # `teffects nnmatch (re78 age education) (treat), atet nneighbor(1)` on nsw_dw:
+    #
+    #     V = [ sum_{i:treat=1} (y_i - ybar_Omega(i) - ATET)^2
+    #           + sum_{j:treat=0} xi2_j (K_j^2 - K'_j) ] / N1^2
+    #
+    #     K_j  = sum_i 1{j in Omega(i)} / |Omega(i)|        (how often control j is reused)
+    #     K'_j = sum_i 1{j in Omega(i)} / |Omega(i)|^2      (sum of SQUARED shares)
+    #
+    # THE xi^2 COUNT IS 3 AND DOES NOT FOLLOW nneighbor. The reference names it VAR_NEIGHBOR = 3 and says
+    # "Stata 默认 vce(robust) 的做法"; tying it to nneighbor would be wrong for every nneighbor but 3.
+    # (0.6.17 established the same separation for psmatch.)
+    xi2_neighbors = 3
+    reuse = np.zeros(y.size, dtype=float)
+    reuse_squared = np.zeros(y.size, dtype=float)
+    donor_sets: dict[int, np.ndarray] = {}
+    for position, index in enumerate(treated):
+        delta = x[controls] - x[index]
+        distance = np.einsum("ij,jk,ik->i", delta, inverse, delta)
+        if caliper is not None:
+            distance = np.where(distance <= caliper, distance, np.inf)
+        kth = min(nneighbor, distance.size)
+        threshold = np.partition(distance, kth - 1)[kth - 1]
+        selected = controls[distance <= threshold + tie_tolerance]
+        donor_sets[int(index)] = selected
+        share = 1.0 / selected.size
+        reuse[selected] += share
+        reuse_squared[selected] += share * share
+
+    xi2 = np.zeros(y.size, dtype=float)
+    for arm in (1, 0):
+        same = treated if arm == 1 else controls
+        if same.size < 2:  # pragma: no cover - both arms are populated here
+            continue
+        gap = np.empty((same.size, same.size), dtype=float)
+        for row, member in enumerate(same):
+            delta = x[same] - x[member]
+            gap[row] = np.einsum("ij,jk,ik->i", delta, inverse, delta)
+        kth_column = min(xi2_neighbors, same.size) - 1
+        threshold = np.partition(gap, kth_column, axis=1)[:, kth_column]
+        for row, member in enumerate(same):
+            picked = same[gap[row] <= threshold[row] + tie_tolerance]
+            if picked.size >= 2:
+                xi2[member] = float(np.var(y[picked], ddof=1))
+
+    if str(estimand).strip().lower() == "atet" and treated.size > 0:
+        matched = np.array([float(np.mean(y[donor_sets[int(i)]])) for i in treated])
+        first = float(np.sum((y[treated] - matched - atet) ** 2))
+        second = float(
+            np.sum(xi2[controls] * (reuse[controls] ** 2 - reuse_squared[controls]))
+        )
+        robust_variance = (first + second) / float(treated.size) ** 2
+    else:
+        robust_variance = float("nan")
+
     all_differences: list[float] = []
     for index in range(y.size):
         if index in treated_set:
@@ -341,6 +406,11 @@ def _teffects_nnmatch_impl(
     chosen = ate if str(estimand).strip().lower() == "ate" else atet
 
     return NnmatchResults(
+        se=(
+            float(np.sqrt(robust_variance))
+            if np.isfinite(robust_variance) and robust_variance >= 0.0
+            else float("nan")
+        ),
         ate=chosen,
         atet=atet,
         estimand=str(estimand).strip().lower(),

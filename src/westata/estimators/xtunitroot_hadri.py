@@ -295,6 +295,7 @@ class Hadri:
         trend: bool = False,
         robust: bool = False,
         hac_lags: int | None = None,
+        kernel: str | None = None,
     ) -> None:
         self.data = data
         self.variable = variable
@@ -303,6 +304,9 @@ class Hadri:
         self.trend = trend
         self.robust = robust
         self.hac_lags = hac_lags
+        # R2.7 parity: `hadri(..., kernel=)` selects the HAC kernel; without it the class could not
+        # reproduce anything but the default.
+        self.kernel = kernel
 
     @classmethod
     def from_variables(
@@ -362,4 +366,5 @@ class Hadri:
             trend=self.trend,
             robust=self.robust,
             hac_lags=self.hac_lags,
+            kernel=self.kernel,
         )

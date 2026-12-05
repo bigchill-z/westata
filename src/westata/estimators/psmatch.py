@@ -1844,16 +1844,25 @@ def _teffects_psmatch_impl(
             raise ConsistencyError(
                 f"teffects psmatch: generate({generate!r}) must be a valid variable-name stub"
             )
+        # The width is the largest OWN match set; a control's reuse count does not widen the
+        # output. Verified: nsw_dw `atet nn(4)` creates 11 variables (the largest treated own set)
+        # while control 433 is reused by 12 treated units -- folding that in gave 12 columns.
         width = max((len(v) for v in matched_by_row.values()), default=0)
-        width = max(width, max((len(v) for v in used_by_control.values()), default=0))
         matched_ids = np.zeros((y.size, max(width, 1)), dtype=np.int64)
-        for row, ids in matched_by_row.items():
-            ordered = sorted(ids, key=lambda v: abs(score[v - 1] - score[row]))
+        # EVERY row writes its OWN match set, ordered by distance. Stata's `gen()` for a control
+        # under `atet nn(4)` (nsw_dw row 433) is [152 156 155 166] -- that row's own 4 nearest
+        # treated -- not the 12 treated units that happened to reuse it.
+        for row in range(y.size):
+            own = matched_by_row.get(row)
+            if own is None:
+                donors = treated if d[row] == 0.0 else controls
+                gap = np.abs(score[donors] - score[row])
+                kth = np.partition(gap, min(nneighbor, donors.size) - 1)[
+                    min(nneighbor, donors.size) - 1
+                ]
+                own = [int(v) + 1 for v in donors[gap <= kth + tie_tolerance]]
+            ordered = sorted(own, key=lambda v: abs(score[v - 1] - score[row]))
             matched_ids[row, : len(ordered)] = ordered
-        for row, ids in used_by_control.items():
-            if row in matched_by_row:
-                continue  # a treated row keeps its control list
-            matched_ids[row, : len(ids)] = ids
 
     robust_variance = _robust_variance() if variance else float("nan")
     label = str(estimand).strip().lower()

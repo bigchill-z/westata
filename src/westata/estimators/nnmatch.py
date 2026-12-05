@@ -373,16 +373,6 @@ def _teffects_nnmatch_impl(
             if picked.size >= 2:
                 xi2[member] = float(np.var(y[picked], ddof=1))
 
-    if str(estimand).strip().lower() == "atet" and treated.size > 0:
-        matched = np.array([float(np.mean(y[donor_sets[int(i)]])) for i in treated])
-        first = float(np.sum((y[treated] - matched - atet) ** 2))
-        second = float(
-            np.sum(xi2[controls] * (reuse[controls] ** 2 - reuse_squared[controls]))
-        )
-        robust_variance = (first + second) / float(treated.size) ** 2
-    else:
-        robust_variance = float("nan")
-
     all_differences: list[float] = []
     for index in range(y.size):
         if index in treated_set:
@@ -403,6 +393,72 @@ def _teffects_nnmatch_impl(
         selected = donors[distance <= threshold + tie_tolerance]
         all_differences.append(sign * float(y[index] - np.mean(y[selected])))
     ate = float(np.mean(all_differences)) if all_differences else float("nan")
+
+    if str(estimand).strip().lower() == "atet" and treated.size > 0:
+        matched = np.array([float(np.mean(y[donor_sets[int(i)]])) for i in treated])
+        first = float(np.sum((y[treated] - matched - atet) ** 2))
+        second = float(
+            np.sum(xi2[controls] * (reuse[controls] ** 2 - reuse_squared[controls]))
+        )
+        robust_variance = (first + second) / float(treated.size) ** 2
+    elif str(estimand).strip().lower() == "ate":
+        # THE ATE BRANCH (teffects_nnmatch_ate.py, reproducing Stata's 682.0876 for `ate nneighbor(1)`).
+        #
+        #     V = [ sum_{i=1..N} (yhat1_i - yhat0_i - ATE)^2
+        #           + sum_{j=1..N} xi2_j (K_j^2 - K'_j) ] / N^2
+        #     K_j  = 1 + sum_i 1{j in Omega(i)} / |Omega(i)|
+        #     K'_j = 1 + sum_i 1{j in Omega(i)} / |Omega(i)|^2
+        #
+        # EVERY OBSERVATION IS ITS OWN DONOR at weight 1 in the ATE, hence the `1 +` on both K and K', and
+        # the sum runs over BOTH arms. The ATET branch has no self term because only the treated arm
+        # contributes its own outcome.
+        y1_hat = np.where(d == 1.0, y, np.nan)
+        y0_hat = np.where(d == 0.0, y, np.nan)
+        for index in range(y.size):
+            donors = controls if index in treated_set else treated
+            delta = x[donors] - x[index]
+            distance = np.einsum("ij,jk,ik->i", delta, inverse, delta)
+            if caliper is not None:
+                distance = np.where(distance <= caliper, distance, np.inf)
+            kth = min(nneighbor, distance.size)
+            threshold = np.partition(distance, kth - 1)[kth - 1]
+            picked = donors[distance <= threshold + tie_tolerance]
+            if picked.size:
+                estimate = float(np.mean(y[picked]))
+                if index in treated_set:
+                    y0_hat[index] = estimate
+                else:
+                    y1_hat[index] = estimate
+        first = float(np.sum((y1_hat - y0_hat - ate) ** 2))
+        # K MUST BE RE-ACCUMULATED OVER BOTH ARMS. The ATET branch's `reuse` counts only the treated arm's
+        # queries, which is right for ATET (only the treated determine how often a CONTROL donor is
+        # reused) but wrong for the ATE, where every observation queries the opposite arm.
+        # MEASURED: reusing it left max|K_all - (1 + K_treated_only)| = 8.0 and the variance 32% low
+        # (462.8878 against Stata's 682.0876).
+        ate_reuse = np.zeros(y.size, dtype=float)
+        ate_reuse_squared = np.zeros(y.size, dtype=float)
+        for index in range(y.size):
+            donors = controls if index in treated_set else treated
+            delta = x[donors] - x[index]
+            distance = np.einsum("ij,jk,ik->i", delta, inverse, delta)
+            if caliper is not None:
+                distance = np.where(distance <= caliper, distance, np.inf)
+            kth = min(nneighbor, distance.size)
+            threshold = np.partition(distance, kth - 1)[kth - 1]
+            picked = donors[distance <= threshold + tie_tolerance]
+            if picked.size == 0:  # pragma: no cover - every row has an opposite-arm donor here
+                continue
+            share = 1.0 / picked.size
+            ate_reuse[picked] += share
+            ate_reuse_squared[picked] += share * share
+        self_term = 1.0
+        big_k = self_term + ate_reuse
+        big_k_prime = self_term + ate_reuse_squared
+        second = float(np.sum(xi2 * (big_k**2 - big_k_prime)))
+        robust_variance = (first + second) / float(y.size) ** 2
+    else:
+        robust_variance = float("nan")
+
     chosen = ate if str(estimand).strip().lower() == "ate" else atet
 
     return NnmatchResults(

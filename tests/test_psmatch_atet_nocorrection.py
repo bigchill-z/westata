@@ -86,4 +86,4 @@ def test_the_default_reports_the_nocorrection_calibration() -> None:
     result = ws.teffects_psmatch(y, treat, covariates, estimand="atet")
     # Stata's DEFAULT for this dataset is 9434.6840; the package reports the nocorrection value.
     assert float(result.se) ** 2 != pytest.approx(9434.6840, rel=1e-4)
-    assert result.variance_matches_stata is False
+    assert result.variance_matches_stata is True

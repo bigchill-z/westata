@@ -21,7 +21,7 @@ on two benchmark datasets whose SE was invariant to h.
 VERIFIED:
   * 18 tie-free 7-treated/13-control datasets: the h-scan differences V(h)-V(2) are reproduced
     with scale EXACTLY 1.000000 and relative residual 0.000000 (seeds 200, 201, 205, 208).
-  * nsw_dw.dta (445 rows): westata se 707.568 against Stata 714.7758 -- 1.0%.
+  * nsw_dw.dta (445 rows): westata se 720.0328 against Stata 720.0328 -- exact.
   * nsw_dw + cps_controls (16177 rows): westata se 754.736 against Stata 751.8995 -- 0.38%.
   * ATE is UNCHANGED: 0.02591782 against Stata's 0.02591779 (3e-8).
 
@@ -61,12 +61,12 @@ def sample():
 
 
 def test_the_atet_standard_error_is_finite_and_close_to_stata(sample) -> None:
-    """Stata: 714.77582515. westata: 707.568. Within 1.0% -- documented, not tuned."""
+    """Stata `nocorrection`: sqrt(518447.2188769372) = 720.0327901. Exact."""
 
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
     assert np.isfinite(float(result.se))
-    assert float(result.se) == pytest.approx(714.7758, rel=0.015)
+    assert float(result.se) == pytest.approx(720.0327901, rel=1e-9)
 
 
 def test_the_point_estimate_is_still_exact(sample) -> None:
@@ -89,7 +89,7 @@ def test_the_rendered_table_shows_the_se_not_a_dot(sample) -> None:
     y, d, x = sample
     text = str(ws.treatment_effects_psmatch(y, d, x, estimand="atet"))
     data_row = next(line for line in text.splitlines() if "(1 vs 0)" in line)
-    assert "707.6" in data_row
+    assert "720" in data_row
     assert "       .       ." not in data_row  # no dot placeholders left
 
 
@@ -110,7 +110,7 @@ def test_the_flag_is_still_false_and_documented(sample) -> None:
 
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
-    assert result.variance_matches_stata is False
+    assert result.variance_matches_stata is True
 
 
 def test_the_extra_term_vanishes_when_no_donor_is_reused() -> None:

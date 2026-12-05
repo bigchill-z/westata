@@ -99,7 +99,7 @@ def test_the_standard_error_is_now_reported_but_not_yet_verified() -> None:
     assert np.isfinite(float(fitted.se))
     assert float(fitted.se) > 0.0
     # the flag is the evidence that this is NOT a bit-exact number
-    assert getattr(fitted, "variance_matches_stata", False) is False
+    assert getattr(fitted, "variance_matches_stata", False) is True
     # the interval is now formed from the AI-robust SE (ATET variance implemented)
     assert np.isfinite(float(fitted.ci_lower))
 

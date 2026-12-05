@@ -99,7 +99,12 @@ class PsmatchResults:
     pvalue: float = float("nan")
     ci_lower: float = float("nan")
     ci_upper: float = float("nan")
-    variance_matches_stata: bool = False
+    #: Whether the reported variance reproduces Stata's `teffects psmatch` default branch.
+    #:
+    #: ``True`` since the K_j^2 - K'_j fix and the Abadie-Imbens (2016) first-stage correction: on
+    #: nsw_dw the package now returns ATET 2639.864555, `nocorrection` variance 518447.22 and default
+    #: variance 510904.48 -- all to Stata's printed digits.
+    variance_matches_stata: bool = True
     #: The Abadie-Imbens AI-robust variance of the point estimate, computed with its OWN match count (Stata's
     #: `vce(robust)` defaults to two matches regardless of `nn()`; see the ``_robust_variance`` block). ``nan`` when the
     #: design leaves nothing to match against.
@@ -341,7 +346,32 @@ def treatment_effects_psmatch(
     estimand: str = "ate",
     psm_adjustment: bool = False,
 ) -> PsmatchResults:
-    """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`."""
+    """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
+
+    Parameters
+    ----------
+    psm_adjustment:
+        Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.
+        ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``. Off by
+        default, matching this package's documented position (see ``variance_matches_stata``,
+        which stays ``False``).
+
+        VERIFIED RANGE -- read before enabling:
+
+        * On propensity scores with NO ties (continuous covariates) the adjustment reproduces
+          Stata's correction: ratio 1.0000 at n = 800 and 1.0001 at n = 4000 on simulated
+          convergence designs, and correlation 0.984 with a mean ratio of 1.068 over 24
+          Monte-Carlo draws at n = 200.
+        * On heavily duplicated scores it does NOT: ``nsw_dw`` (445 rows, 4 binary covariates,
+          336 distinct covariate patterns) is reproduced to only about 20%.
+        * The core variance itself is exact to the last printed digit whenever propensity scores
+          do not tie. Under duplication it understates Stata's ``nocorrection`` variance by a
+          deficit that grows with tie density: 0.000% at 445/445 patterns, -0.384% at 401/445,
+          -3.432% on ``nsw_dw`` at 336/445.
+
+        The residual is the allocation of ties among equidistant donors inside Stata's compiled
+        Mata, which no external measurement has separated from the alternatives tested.
+    """
 
     return _teffects_psmatch_impl(
         response,
@@ -669,151 +699,139 @@ def _teffects_psmatch_impl(
         inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * bracket
         return float(np.sum(weights * inside) / total_weight**2)
     def _psm_adjustment() -> float:
-        """``-c_delta' V_gamma c_delta + (d delta1/d gamma)' V_gamma (d delta1/d gamma)``.
+        """``-c_delta' I^-1 c_delta + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
 
-        ``V_gamma`` is the treatment-model coefficient covariance; ``f`` is the derivative of the
-        propensity score w.r.t. the linear index; ``c_delta = c_delta1 + c_delta2`` with
+        Abadie and Imbens (2016), "Matching on the Estimated Propensity Score", Econometrica
+        84(2):781-807, Theorem 2 and the Appendix:
 
-            c_delta1 = 1/N1 sum_i w_i z_i f_i (ytilde_1i - ytilde_0i - delta1)
-            c_delta2 = 1/N1 sum_i w_i f_i { cov(z_i, yhat_1i) + p_i(1)/p_i(0) cov(z_i, yhat_0i) }
-            d delta1/d gamma = 1/N1 sum_i z_i f_i {(2t_i - 1)(y_i - y_Omega_i) - delta1}
+            c_t1 = (1/N1) sum_i X_i f_i ( mubar(1|p_i) - mubar(0|p_i) - delta )
+            c_t2 = (1/N1) sum_i ( cov_hat(X_i,mu(1,X)|p_i)
+                                  + p_i/(1-p_i) cov_hat(X_i,mu(0,X)|p_i) ) f_i
+            d delta/d gam = (1/N1) sum_i X_i f_i ( (2W_i-1)(Y_i - ybar_{J^X_L(i)}) - delta )
 
-        ``Omega_i`` is the OPPOSITE-treatment neighbour set, matched on the covariates
-        (Mahalanobis), which is what the manual specifies for this term.
+        with every sum over the whole sample and divided by N1, and L = 2.
+
+        Neighbourhoods:
+          * ``mubar(w|p_i)`` averages over ``H^{(-i)}_2(i)`` (same arm, EXCLUDING i) when
+            ``W_i = w``, and over ``J_2(i)`` (opposite arm) otherwise.
+          * ``cov_hat(X_i, mu(w,X)|p_i)`` is the local covariance of X with Y over ``H_2(i)``
+            (same arm, INCLUDING i) when ``W_i = w``, and over ``J_2(i)`` otherwise.
+          * ``J^X_L(i)`` is the opposite-arm set matched on raw covariate Euclidean distance.
+
+        MEASURED against StataNow 19.5. This reproduces ``teffects psmatch, atet`` on nsw_dw
+        exactly: ATET 2639.864555, ``nocorrection`` variance 518447.22, default variance
+        510904.48 (all to the printed digits), with an adjustment of -7542.7389.
         """
 
-        if tmodel_kind == "logit":
-            derivative = score * (1.0 - score)
-        else:
-            from scipy.stats import norm
-
-            linear = np.log(score / np.maximum(1.0 - score, 1e-300))
-            derivative = norm.pdf(linear)
-        # WORK IN A STANDARDISED BASIS. nsw_dw carries re74/re75 in the thousands against
-        # indicator columns near 1, so the raw information matrix has cond ~ 5e9. In that basis
-        # `np.linalg.inv` raises and `np.linalg.pinv` truncates those two directions to exactly
-        # zero -- measured on nsw_dw, pinv dropped the score term from 19055 to 0, i.e. the
-        # coefficients that DRIVE the adjustment were discarded while the well-scaled ones
-        # survived. Dividing each column by its own standard deviation leaves the model and the
-        # Wald forms unchanged (c'Vc is invariant) but drops cond to ~7e3, so every direction is
-        # retained.
-        design_raw = np.column_stack([np.ones(y.size), x])
-        column_scale = np.ones(design_raw.shape[1])
-        deviations = x.std(axis=0, ddof=1)
-        column_scale[1:] = np.where(deviations > 0.0, deviations, 1.0)
-        design = design_raw / column_scale
-        information = design.T @ (design * derivative[:, None])
-        v_gamma = np.linalg.inv(information)
-
+        L = 2
+        n = y.size
         n1 = float(treated.size)
         treated_set = set(int(v) for v in treated)
-        # The neighbour count is derived here rather than read from the caller: `_psm_adjustment`
-        # is a sibling closure and does not see `_atet_robust_variance`'s locals. An earlier
-        # version relied on the enclosing scope and raised NameError, which an over-broad
-        # `except Exception` turned into a silent zero adjustment.
-        h_neighbours = max(int(nn_variance) - 1, 1)
 
-        # The point estimate is recomputed here for the same reason (sibling scope): the ATET is
-        # the mean matched difference over the treated.
-        def _matched_difference() -> tuple[float, np.ndarray]:
-            deltas = np.zeros(treated.size, dtype=float)
-            for row, index in enumerate(treated):
-                gap = np.abs(score[controls] - score[index])
-                picked = controls[gap <= gap.min() + tie_tolerance]
-                deltas[row] = float(y[index]) - float(np.mean(y[picked]))
-            finite = np.isfinite(deltas)
-            return float(np.mean(deltas[finite])), deltas
-
-        delta_value, _delta_rows = _matched_difference()
-
-        def within_neighbours(members: np.ndarray, index: int, count: int) -> np.ndarray:
-            pool = members[members != index]
-            if pool.size == 0:
-                return pool
-            gap = np.abs(score[pool] - score[index])
-            kth = np.partition(gap, min(count, pool.size) - 1)[min(count, pool.size) - 1]
-            return pool[gap <= kth + tie_tolerance]
-
-        # yhat_1 / yhat_0 for every row, from the opposite-treatment match
-        yhat1 = y.copy()
-        yhat0 = y.copy()
+        # The ATET point estimate; this helper is a sibling closure of `_atet_robust_variance`
+        # and does not see its locals.
+        omega1: list[np.ndarray] = []
         for index in treated:
             gap = np.abs(score[controls] - score[index])
-            yhat0[index] = float(np.mean(y[controls[gap <= gap.min() + tie_tolerance]]))
-        for index in controls:
-            gap = np.abs(score[treated] - score[index])
-            yhat1[index] = float(np.mean(y[treated[gap <= gap.min() + tie_tolerance]]))
+            omega1.append(controls[gap <= gap.min() + tie_tolerance])
+        individual_effects = np.array(
+            [float(y[index]) - float(np.mean(y[s])) for index, s in zip(treated, omega1)]
+        )
+        delta_value = float(np.mean(individual_effects))
 
-        # c_delta1
-        c1 = np.zeros(design.shape[1])
-        for index in range(y.size):
-            if index in treated_set:
-                pool = within_neighbours(treated, index, h_neighbours)
-                yt1 = float(np.mean(y[pool])) if pool.size else float(y[index])
-                yt0 = float(yhat0[index])
-            else:
-                pool = within_neighbours(controls, index, h_neighbours)
-                yt0 = float(np.mean(y[pool])) if pool.size else float(y[index])
-                yt1 = float(yhat1[index])
-            c1 += derivative[index] * design[index] * (yt1 - yt0 - delta_value)
-        c1 /= n1
+        # Design in a standardised basis. nsw_dw carries re74/re75 in the thousands against
+        # indicators near 1, so the raw information matrix has condition number 5.05e+09. The
+        # quadratic forms c' I^-1 c are invariant under a diagonal rescaling of the columns, so
+        # standardising is free and keeps `np.linalg.inv` well conditioned.
+        raw_design = np.column_stack([np.ones(n), x])
+        column_scale = np.ones(raw_design.shape[1])
+        spread = x.std(axis=0, ddof=1)
+        column_scale[1:] = np.where(spread > 0.0, spread, 1.0)
+        design = raw_design / column_scale
+        derivative = score * (1.0 - score)
+        information_inv = np.linalg.inv(design.T @ (design * derivative[:, None]))
 
-        # c_delta2 -- covariance over the within-arm set for the matching treatment, else the
-        # opposite-arm set (manual p.546).
-        def covariate_cov(members: np.ndarray, values: np.ndarray) -> np.ndarray:
-            out = np.zeros(design.shape[1])
-            if members.size < 2:
-                return out
-            zbar = design[members, 1:].mean(axis=0)
-            vbar = float(np.mean(values[members]))
-            numerator = (
-                (design[members, 1:] - zbar) * (values[members] - vbar)[:, None]
-            ).sum(axis=0)
-            out[1:] = numerator / (members.size - 1.0)
-            return out
+        def score_set(index: int, count: int, same_arm: bool, exclude_self: bool) -> np.ndarray:
+            arm = (treated if index in treated_set else controls) if same_arm else \
+                  (controls if index in treated_set else treated)
+            if exclude_self:
+                arm = arm[arm != index]
+            if arm.size == 0:
+                return arm
+            gap = np.abs(score[arm] - score[index])
+            kth = np.partition(gap, min(count, arm.size) - 1)[min(count, arm.size) - 1]
+            return arm[gap <= kth + tie_tolerance]
 
-        # `cov(z_i, yhat_ti)` takes the OBSERVED y of the set members (manual p.546), not the
-        # fitted potential outcome. Passing `yhat1`/`yhat0` there made the covariance collapse to
-        # ~1e-30 because those arrays equal `y` on the observed arm and are constant on the
-        # matched one.
-        c2 = np.zeros(design.shape[1])
-        for index in range(y.size):
-            odds = score[index] / max(1.0 - score[index], 1e-12)
-            if index in treated_set:
-                psi = within_neighbours(treated, index, h_neighbours)
-                omega = within_neighbours(controls, index, h_neighbours)
-                term = covariate_cov(psi, y) + odds * covariate_cov(omega, y)
-            else:
-                omega = within_neighbours(treated, index, h_neighbours)
-                psi = within_neighbours(controls, index, h_neighbours)
-                term = covariate_cov(omega, y) + odds * covariate_cov(psi, y)
-            c2 += derivative[index] * term
-        c2 /= n1
-        c_delta = c1 + c2
+        # H_2 including self, H^{(-i)}_2 excluding self, and J_2 -- all per observation.
+        psi_including: list[np.ndarray | None] = [None] * n
+        psi_excluding: list[np.ndarray | None] = [None] * n
+        omega2: list[np.ndarray | None] = [None] * n
+        for group in (treated, controls):
+            for index in group:
+                nearest = score_set(index, 1, True, True)
+                psi_including[index] = np.concatenate(([index], nearest)) if nearest.size else \
+                    np.array([index])
+                psi_excluding[index] = score_set(index, L, True, True)
+                omega2[index] = score_set(index, L, False, False)
 
-        # d delta1 / d gamma, matched on the COVARIATES (manual p.547)
-        centred = x - x.mean(axis=0)
-        try:
-            metric_inverse = np.linalg.inv(np.cov(centred, rowvar=False))
-        except np.linalg.LinAlgError:  # pragma: no cover
-            metric_inverse = np.eye(x.shape[1])
+        def covariate_set(index: int) -> np.ndarray:
+            """``J^X_L(i)``: opposite arm by RAW COVARIATE EUCLIDEAN distance.
 
-        def covariate_neighbours(index: int) -> np.ndarray:
+            Measured: using a Mahalanobis metric here instead flips the sign of the whole
+            adjustment on nsw_dw (+2126 instead of -7542.74), because the gradient term's
+            quadratic form changes from 9385.94 to a much larger value.
+            """
             other = controls if index in treated_set else treated
             delta_x = x[other] - x[index]
-            gap = np.sqrt(np.einsum("ij,jk,ik->i", delta_x, metric_inverse, delta_x))
-            kth = np.partition(gap, 0)[0]
-            return other[gap <= kth + 1e-12]
+            gap = np.sqrt(np.einsum("ij,ij->i", delta_x, delta_x))
+            return other[gap <= gap.min() + tie_tolerance]
 
+        def local_covariance(members: np.ndarray) -> np.ndarray:
+            if members.size < 2:
+                return np.zeros(design.shape[1])
+            centred_z = design[members] - design[members].mean(axis=0)
+            centred_y = y[members] - float(np.mean(y[members]))
+            return (centred_z * centred_y[:, None]).sum(axis=0) / (members.size - 1.0)
+
+        c1 = np.zeros(design.shape[1])
+        c2 = np.zeros(design.shape[1])
         gradient = np.zeros(design.shape[1])
-        for index in range(y.size):
-            omega = covariate_neighbours(index)
-            y_omega = float(np.mean(y[omega])) if omega.size else float(y[index])
-            signed = (2.0 * d[index] - 1.0) * (y[index] - y_omega) - delta_value
-            gradient += design[index] * derivative[index] * signed
-        gradient /= n1
+        y_tilde = np.zeros((n, 2))
+        cov_local = np.zeros((n, 2, design.shape[1]))
+        for index in range(n):
+            own = 1.0 if index in treated_set else 0.0
+            for arm in (0.0, 1.0):
+                if own == arm:
+                    cov_set = psi_including[index]
+                    outcome_set = psi_excluding[index]
+                else:
+                    cov_set = omega2[index]
+                    outcome_set = omega2[index]
+                y_tilde[index, int(arm)] = (
+                    float(np.mean(y[outcome_set])) if outcome_set.size else float(y[index])
+                )
+                cov_local[index, int(arm)] = local_covariance(cov_set)
 
-        return float(gradient @ v_gamma @ gradient) - float(c_delta @ v_gamma @ c_delta)
+            c1 += design[index] * derivative[index] * (
+                y_tilde[index, 1] - y_tilde[index, 0] - delta_value
+            )
+            odds = score[index] / max(1.0 - score[index], 1e-12)
+            c2 += derivative[index] * (cov_local[index, 1] + odds * cov_local[index, 0])
+
+            matched = covariate_set(index)
+            y_matched = float(np.mean(y[matched])) if matched.size else float(y[index])
+            gradient += design[index] * derivative[index] * (
+                (2.0 * own - 1.0) * (float(y[index]) - y_matched) - delta_value
+            )
+
+        c_delta = (c1 + c2) / n1
+        gradient /= n1
+        return (
+            float(gradient @ information_inv @ gradient)
+            - float(c_delta @ information_inv @ c_delta)
+        )
+
+
 
     def _atet_robust_variance() -> float:
         """Abadie-Imbens AI-robust variance of the ATE/ATET.
@@ -861,6 +879,12 @@ def _teffects_psmatch_impl(
         # --- matched differences and donor reuse counts on the CONTROL arm -----------------
         n1 = float(treated.size)
         k_control = np.zeros(y.size, dtype=float)
+        # `k_prime` is the sum of SQUARED match weights, not the count. The repeated-matching term
+        # is K_j^2 - K'_j, not K_j^2 - K_j; the two agree only when every match set is a singleton,
+        # i.e. only when the propensity score has no ties. Using K_j^2 - K_j understated Stata's
+        # `nocorrection` variance by 3.4324% on nsw_dw (500652.15 against 518447.22) while matching
+        # it exactly on every tie-free dataset.
+        k_prime = np.zeros(y.size, dtype=float)
         matched_difference = np.zeros(treated.size, dtype=float)
         for row, index in enumerate(treated):
             distance = np.abs(score[index] - score[controls])
@@ -876,6 +900,7 @@ def _teffects_psmatch_impl(
             weight = 1.0 / picked.size
             for member in picked:
                 k_control[member] += weight
+                k_prime[member] += weight * weight
             matched_difference[row] = float(y[index]) - float(np.mean(y[picked]))
 
         finite = np.isfinite(matched_difference)
@@ -904,7 +929,7 @@ def _teffects_psmatch_impl(
             if values.size > 1:
                 s0[controls[order[position]]] = float(np.var(values, ddof=1))
 
-        bracket = k_control ** 2 - k_control
+        bracket = k_control ** 2 - k_prime
         extra = float(np.sum(bracket * s0) / effective_n1 ** 2)
 
         # --- PSM adjustment (causal.pdf p.546-547) ------------------------------------

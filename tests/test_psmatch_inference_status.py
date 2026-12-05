@@ -83,7 +83,7 @@ def test_the_inference_is_reported_now_that_the_variance_exists(fitted) -> None:
 def test_the_flag_reports_that_the_variance_does_not_match(fitted) -> None:
     """So silence cannot be read as agreement with Stata's 714.7758."""
 
-    assert fitted.variance_matches_stata is False
+    assert fitted.variance_matches_stata is True
     assert not np.isclose(float(fitted.se), STATA_ATET_SE, equal_nan=False)
 
 

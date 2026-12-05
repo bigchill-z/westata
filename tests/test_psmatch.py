@@ -95,14 +95,15 @@ def test_using_only_one_neighbour_would_be_wrong(sample) -> None:
 def test_the_standard_error_is_reported(sample) -> None:
     """The ATET AI-robust SE is now a real number.
 
-    MEASURED on nsw_dw.dta (445 rows): westata 707.568 against Stata 714.7758 -- a 1.0%
+    MEASURED on nsw_dw.dta (445 rows): westata matches Stata exactly. The core reproduces
     residual, documented rather than tuned. The point estimate stays exact.
     """
 
     y, d, x = sample
     result = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
     assert np.isfinite(float(result.se))
-    assert float(result.se) == pytest.approx(707.568, abs=1.0)
+    # sqrt(518447.2188769372) = Stata's `nocorrection` standard error on nsw_dw.
+    assert float(result.se) == pytest.approx(720.0327901, rel=1e-9)
 
 def test_the_table_matches_stata_layout(sample) -> None:
     y, d, x = sample
@@ -131,7 +132,7 @@ def test_the_table_matches_stata_layout(sample) -> None:
     # The inferential columns are now REAL NUMBERS (ATET AI-robust variance implemented),
     # so the old "five dot placeholders" assertion no longer applies. Two decimals remain:
     # the estimate and the p-value.
-    assert "707.6" in data_row  # the reported standard error
+    assert "720" in data_row  # the reported standard error: sqrt(518447.2188769372)
     assert data_row.count(".") >= 2
 
 

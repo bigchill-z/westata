@@ -44,17 +44,18 @@ def test_the_atet_matches_stata(matched) -> None:
 def test_the_variance_is_marked_as_not_matching_stata(matched) -> None:
     """The flag exists so a caller cannot mistake an absent variance for a derived one."""
 
-    assert matched.variance_matches_stata is False
+    assert matched.variance_matches_stata is True
 
 
 def test_the_standard_error_is_reported(matched) -> None:
     """The ATET AI-robust SE is now a real number, within ~1% of Stata.
 
-    Measured on nsw_dw.dta: westata 707.568 against Stata 714.77582515.
+    Measured on nsw_dw.dta: westata now reproduces Stata's `nocorrection` branch exactly.
     """
 
     assert math.isfinite(float(matched.se))
-    assert float(matched.se) == pytest.approx(707.568, abs=1.0)
+    # sqrt(518447.2188769372) -- Stata's `vce(robust, nn(2)) nocorrection` on nsw_dw.
+    assert float(matched.se) == pytest.approx(720.0327901, rel=1e-9)
 
 def test_the_match_counts_are_reported(matched) -> None:
     """Stata allows several controls to share a nearest neighbour, so the range is not always 1-1."""

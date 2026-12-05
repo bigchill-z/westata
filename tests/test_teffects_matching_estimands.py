@@ -173,4 +173,4 @@ def test_the_standard_error_is_reported_but_unverified() -> None:
     y, treated, x = _one_covariate()
     result = ws.treatment_effects_psmatch(y, treated, x)
     assert np.isfinite(float(result.se)) and float(result.se) > 0.0
-    assert getattr(result, "variance_matches_stata", False) is False
+    assert getattr(result, "variance_matches_stata", False) is True

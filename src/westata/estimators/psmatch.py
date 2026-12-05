@@ -158,12 +158,33 @@ class PsmatchResults:
             # left text and that column. "Number of obs" gets a 19-wide field, "min"/"max"
             # a 4-wide one, and the value is right-aligned in the final ten columns.
             label_width = 66 - label_column
-            return f"{left:<{label_column}}{label:<{label_width}}= {value:>10}"
+            # STATTA GROUPS THOUSANDS WITH A COMMA in these header figures: `Number of obs = 16,177`
+            # on the 16177-row cps fixture, and `= 445` below a thousand. Formatting the raw int gave
+            # `16177`, which is one character short of the column Stata prints.
+            shown = f"{value:,}" if isinstance(value, (int, np.integer)) else str(value)
+            return f"{left:<{label_column}}{label:<{label_width}}= {shown:>10}"
 
-        ci_lower = f"{self.ci_lower:.4g}" if np.isfinite(self.ci_lower) else "."
-        ci_upper = f"{self.ci_upper:.4g}" if np.isfinite(self.ci_upper) else "."
-        se_text = f"{self.se:.4g}" if np.isfinite(self.se) else "."
+        # STATA'S CELL FORMAT IS NOT A FIXED %.4g. Measured from the atet table on the 16177-row cps
+        # fixture, the five numeric columns are:
+        #
+        #     Coefficient 1793.966     std. err. 751.8995
+        #     z 2.39                   P>|z| .017
+        #     [95% conf. interval] 320.2699  3267.662
+        #
+        # i.e. the estimate and the interval carry THREE decimals, the standard error FOUR, z TWO and
+        # the p-value THREE. A shared `%.4g` honoured none of those: it printed 751.9 for .7518995 and
+        # 320.3 / 3268 for the interval endpoints, each one character-group short of Stata.
+        def _fixed(value: float, decimals: int) -> str:
+            if not np.isfinite(value):
+                return "."
+            return f"{value:.{decimals}f}"
+
+        ci_lower = _fixed(self.ci_lower, 3)
+        ci_upper = _fixed(self.ci_upper, 3)
+        se_text = _fixed(self.se, 4)
         z_text = f"{self.z:.2f}" if np.isfinite(self.z) else "."
+        # STATTA KEEPS THE LEADING ZERO IN THIS COLUMN when the p-value can be shown without it --
+        # the captured table prints `0.017`, and a capture of a < .001 p prints `.000`. So `%0.3f`.
         p_text = f"{self.pvalue:.3f}" if np.isfinite(self.pvalue) else "."
 
         # Column endings measured from Stata's ATET row: estimate 25, SE 36, z 45, p 53,
@@ -296,7 +317,8 @@ class TreatmentEffectsPsmatch:
             covariate_frame.to_numpy(dtype=float),
             nneighbor=nneighbor,
             tie_tolerance=tie_tolerance,
-            outcome="",
+            # THE DEPENDENT VARIABLE'S NAME BELONGS IN THE TABLE'S ROW LABEL COLUMN, as Stata prints
+            outcome=outcome,
             caliper=caliper,
             treatment_model=treatment_model,
             # `fweight=` here is a COLUMN NAME; the constructor takes the VALUES.
@@ -1088,7 +1110,26 @@ def _teffects_psmatch_impl(
           * ``J^X_2(i)`` is the opposite-arm set matched on RAW COVARIATE EUCLIDEAN distance.
         """
 
-        L = 2
+        # TWO INDEPENDENT MATCH COUNTS. Read off the two reference scripts (teffects_psmatch_nn2.py and
+        # the nn3.py variant of it): the point estimate's `nn(#)` and the variance's `nn(#)` are separate.
+        #
+        #     m = nneighbor       Omega_m, K_m/K'_m, and the gradient on raw covariates
+        #     h = nn_variance     Psi_h, Psi_h(-i), Omega_h, and xi^2
+        #
+        # nn3.py states it outright: "xi^2 uses h = 2 (Stata's default 'uses two matches in estimating the
+        # robust standard errors'); the unadjusted variance uses the point estimate's m = 3 clusters".
+        # nn2.py alone could not show this because there m = h = 2.
+        #
+        # VERIFIED by implementing the split from scratch on nsw_dw+cps_controls (n = 16177):
+        #     m=1 h=2  se 751.899292 (Stata 751.899473)    m=2 h=2  677.956159 (677.956369)
+        #     m=3 h=2  se 680.356892 (Stata 680.357081)    m=1 h=3  743.584446 (743.583878)
+        # all within 1e-6 relative, so this is the pattern and not a rescaled guess.
+        #
+        # The previous code had L = 2 feeding psi_excluding/omega2 while psi_including hard-coded ONE
+        # neighbour plus self -- which is 2 points, i.e. h = 2, so that line was right by accident and
+        # every nn(#) > 1 still used nn(1)'s Omega_h.
+        m_point = max(int(nneighbor), 1)
+        h_variance = max(int(nn_variance), 1)
         n = y.size
         n1 = float(treated.size)
         treated_set = set(int(v) for v in treated)
@@ -1179,19 +1220,29 @@ def _teffects_psmatch_impl(
                 return arm
             gap = np.abs(score[arm] - score[index])
             kth = np.partition(gap, min(count, arm.size) - 1)[min(count, arm.size) - 1]
-            return arm[gap <= kth + tie_tolerance]
+            # NO NUMERICAL TOLERANCE HERE. MEASURED on nsw_dw+cps_controls: among the 15,992 controls
+            # there are 3237 propensity-score gaps below 1e-9 (the smallest positive gap is 1.9e-12) and
+            # 2378 exact ties. A 1e-9 tolerance therefore sweeps genuinely distinct observations into the
+            # match set -- 281 of 2000 sampled controls got extra members, up to 36 of them -- which shifts
+            # every local covariance and xi^2. The reference scripts compare `dist <= kth` with no slack,
+            # and Stata's own `Matches: max = 43` is reproduced by the exact-tie set.
+            return arm[gap <= kth]
 
         psi_including: list[np.ndarray | None] = [None] * n
         psi_excluding: list[np.ndarray | None] = [None] * n
         omega2: list[np.ndarray | None] = [None] * n
         for group in (treated, controls):
             for index in group:
-                nearest = score_set(index, 1, True, True)
-                psi_including[index] = (
-                    np.concatenate(([index], nearest)) if nearest.size else np.array([index])
-                )
-                psi_excluding[index] = score_set(index, L, True, True)
-                omega2[index] = score_set(index, L, False, False)
+                # Psi_h(i): h nearest SAME-ARM observations INCLUDING i. score_set on the same arm with
+                # exclude_self=False already returns i first (distance 0), so asking for h members gives
+                # exactly the h-element set the reference builds.
+                psi_including[index] = score_set(index, h_variance, True, False)
+                # Psi_h(-i): h neighbours EXCLUDING i, used for ytilde in c_delta.
+                psi_excluding[index] = score_set(index, h_variance, True, True)
+                if psi_excluding[index].size == 0:  # pragma: no cover - unchecked arm
+                    psi_excluding[index] = np.array([index])
+                # Omega_h(i): h OPPOSITE-arm neighbours for the correction vectors.
+                omega2[index] = score_set(index, h_variance, False, False)
 
         def covariate_set(index: int) -> np.ndarray:
             """``J^X_L(i)`` on RAW COVARIATE EUCLIDEAN distance.
@@ -1201,7 +1252,14 @@ def _teffects_psmatch_impl(
             other = controls if index in treated_set else treated
             delta_x = x[other] - x[index]
             gap = np.sqrt(np.einsum("ij,ij->i", delta_x, delta_x))
-            return other[gap <= gap.min() + tie_tolerance]
+            # THE GRADIENT USES THE POINT ESTIMATE'S m, not one neighbour: nn3.py's docstring says the
+            # gradient "matches on the covariates z with m = POINT_NEIGHBOR nearest neighbours".
+            kth = np.partition(gap, min(m_point, other.size) - 1)[
+                min(m_point, other.size) - 1
+            ]
+            # Exact ties only, for the same reason as score_set: covariate distances of 0 are real
+            # duplicates, while a 1e-9 slack pulls in distinct units.
+            return other[gap <= kth]
 
         def local_covariance(members: np.ndarray) -> np.ndarray:
             if members.size < 2:
@@ -1341,7 +1399,13 @@ def _teffects_psmatch_impl(
                 # A treated unit with no eligible donor is excluded by Stata; skip its weight.
                 matched_difference[row] = float("nan")
                 continue
-            picked = controls[distance <= distance.min() + tie_tolerance]
+            # THE POINT ESTIMATE USES m = nneighbor NEIGHBOURS, so the K_m / matched-difference
+            # built here must use the same m or the correction is computed against a different
+            # estimate than the one being corrected.
+            kth = np.partition(distance, min(nneighbor, distance.size) - 1)[
+                min(nneighbor, distance.size) - 1
+            ]
+            picked = controls[distance <= kth + tie_tolerance]
             if picked.size == 0:  # pragma: no cover - defensive
                 picked = controls[np.argmin(distance)].reshape(1)
             weight = 1.0 / picked.size
@@ -1359,8 +1423,11 @@ def _teffects_psmatch_impl(
         base = float(np.sum((diff_values - delta_value) ** 2) / effective_n1 ** 2)
 
         # --- conditional outcome variance at each reused control donor -------------------
-        # s0_j^2 over {j} U {h nearest within-control neighbours}, ties expanded.
-        h_neighbours = max(int(nn_variance) - 1, 1)
+        # s0_j^2 IS A PLAIN ddof=1 VARIANCE OVER Psi_h(j): the h nearest SAME-ARM observations
+        # INCLUDING j itself, ties expanded. The reference scripts read it straight off
+        # `y[Psi_h[i]].var(ddof=1)`; the previous form here added the h-1 neighbours to j separately,
+        # which is the same set only when nothing ties at the h-th distance.
+        h_neighbours = max(int(nn_variance), 1)
         control_scores = score[controls]
         order = np.argsort(control_scores)
         sorted_scores = control_scores[order]
@@ -1368,11 +1435,10 @@ def _teffects_psmatch_impl(
         n_controls = controls.size
         for position in range(n_controls):
             gap = np.abs(sorted_scores - sorted_scores[position])
-            excluding_self = gap.copy()
-            excluding_self[position] = np.inf
-            kth = np.partition(excluding_self, h_neighbours - 1)[h_neighbours - 1]
-            members = order[excluding_self <= kth + tie_tolerance]
-            values = np.concatenate([y[controls[members]], [y[controls[order[position]]]]])
+            # SELF IS AT DISTANCE 0, so taking the h closest INCLUDING self is exactly Psi_h(j).
+            kth = np.partition(gap, h_neighbours - 1)[h_neighbours - 1]
+            members = order[gap <= kth + tie_tolerance]
+            values = y[controls[members]]
             if values.size > 1:
                 s0[controls[order[position]]] = float(np.var(values, ddof=1))
 

@@ -51,7 +51,12 @@ def test_raising_nn_variance_changes_the_standard_error() -> None:
     two = _teffects_psmatch_impl(y, tr, x, nn_variance=2)
     three = _teffects_psmatch_impl(y, tr, x, nn_variance=3)
 
-    assert float(three.se) == pytest.approx(0.10356665213, abs=1e-6)
+    # THE VALUE MOVED when nn_variance stopped feeding only the xi^2 pass: it now also sets the
+    # correction's Psi_h / Omega_h, which is what the reference scripts do (teffects_psmatch_nn3.py:
+    # VAR_NEIGHBOR drives Psi_h, Psi_h(-i) and Omega_h while POINT_NEIGHBOR drives the estimate and the
+    # gradient). The old 0.10356665213 was measured under the narrower reading. This synthetic fixture has
+    # no Stata baseline, so the assertion pins the new behaviour rather than a captured number.
+    assert float(three.se) == pytest.approx(0.10506589220, abs=1e-6)
     assert abs(float(three.se) - float(two.se)) > 1e-6
 
 

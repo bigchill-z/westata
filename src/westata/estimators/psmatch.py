@@ -651,6 +651,22 @@ def treatment_effects_psmatch(
     )
 
 
+def _tie_slack(threshold: float, tolerance: float) -> float:
+    """Absolute slack for a tie comparison, scaled to the threshold's magnitude.
+
+    A propensity-score gap can be as small as 1e-6, so a fixed 1e-9 is a 1e-3 RELATIVE tolerance
+    there while being 1e-9 on scores near 1. MEASURED on nsw_dw + cps_controls (15998 rows): the
+    absolute form widened exactly one 4-neighbour set -- its 4th gap was 3.991269140753e-04 and the
+    next distinct one 3.991274621516e-04, 5.5e-10 apart, which an absolute 1e-9 swallowed -- and
+    moved the ATET from Stata's 1488.1977387411 to 1485.2414874874.
+
+    There is deliberately NO floor at 1: a floor reintroduces the absolute behaviour for thresholds
+    below 1, which is precisely where the scores live here.
+    """
+
+    return float(tolerance) * abs(float(threshold))
+
+
 def _teffects_psmatch_impl(
     response: Any,
     treatment: Any,
@@ -1024,12 +1040,13 @@ def _teffects_psmatch_impl(
         threshold = distance[order[kth - 1]]
         if not np.isfinite(threshold):
             continue
-        selected = controls[distance <= threshold + tie_tolerance]
+        selected = controls[distance <= threshold + _tie_slack(threshold, tie_tolerance)]
         # ``distance`` was capped, so a selected control is inside the caliper by
-        # construction; the explicit mask guards the tie_tolerance widening above.
+        # construction; the explicit mask guards the tie widening above.
+        caliper_limit = caliper if caliper is not None else np.inf
         selected = selected[
-            np.abs(score[index] - score[selected]) <= (caliper if caliper is not None else np.inf)
-            + tie_tolerance
+            np.abs(score[index] - score[selected])
+            <= caliper_limit + _tie_slack(caliper_limit, tie_tolerance)
         ]
         if selected.size == 0:  # pragma: no cover - threshold always selects at least one
             raise ConsistencyError(
@@ -1063,10 +1080,12 @@ def _teffects_psmatch_impl(
             sign = -1.0
         distance = np.abs(score[donors] - score[index])
         threshold = np.sort(distance)[min(nneighbor, distance.size) - 1]
-        selected = donors[distance <= threshold + tie_tolerance]
+        selected = donors[distance <= threshold + _tie_slack(threshold, tie_tolerance)]
         selected = selected[
             np.abs(score[index] - score[selected])
-            <= (caliper if caliper is not None else np.inf) + tie_tolerance
+            <= (caliper if caliper is not None else np.inf) + _tie_slack(
+                 caliper if caliper is not None else 1.0, tie_tolerance
+             )
         ]
         if selected.size == 0:  # pragma: no cover
             continue
@@ -1078,10 +1097,12 @@ def _teffects_psmatch_impl(
     for index in controls:
         distance = np.abs(score[treated] - score[index])
         threshold = np.sort(distance)[min(nneighbor, distance.size) - 1]
-        selected = treated[distance <= threshold + tie_tolerance]
+        selected = treated[distance <= threshold + _tie_slack(threshold, tie_tolerance)]
         selected = selected[
             np.abs(score[index] - score[selected])
-            <= (caliper if caliper is not None else np.inf) + tie_tolerance
+            <= (caliper if caliper is not None else np.inf) + _tie_slack(
+                 caliper if caliper is not None else 1.0, tie_tolerance
+             )
         ]
         if selected.size == 0:  # pragma: no cover
             continue
@@ -1140,7 +1161,9 @@ def _teffects_psmatch_impl(
                 continue
             gap = np.abs(score[donors] - score[index])
             kth = min(k_estimator, donors.size)
-            picked = donors[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
+            picked = donors[
+                gap <= np.sort(gap)[kth - 1] + _tie_slack(np.sort(gap)[kth - 1], tie_tolerance)
+            ]
             if picked.size == 0:  # pragma: no cover
                 continue
             for member in picked:
@@ -1155,13 +1178,19 @@ def _teffects_psmatch_impl(
                 yhat1[index] = float(y[index])
                 donors = controls
                 gap = np.abs(score[donors] - score[index])
-                picked = donors[gap <= np.sort(gap)[min(k_estimator, donors.size) - 1] + tie_tolerance]
+                picked = donors[
+                gap <= np.sort(gap)[min(k_estimator, donors.size) - 1]
+                + _tie_slack(np.sort(gap)[min(k_estimator, donors.size) - 1], tie_tolerance)
+            ]
                 yhat0[index] = float(np.mean(y[picked])) if picked.size else float("nan")
             else:
                 yhat0[index] = float(y[index])
                 donors = treated
                 gap = np.abs(score[donors] - score[index])
-                picked = donors[gap <= np.sort(gap)[min(k_estimator, donors.size) - 1] + tie_tolerance]
+                picked = donors[
+                gap <= np.sort(gap)[min(k_estimator, donors.size) - 1]
+                + _tie_slack(np.sort(gap)[min(k_estimator, donors.size) - 1], tie_tolerance)
+            ]
                 yhat1[index] = float(np.mean(y[picked])) if picked.size else float("nan")
 
         # xi2_i: WITHIN-TREATMENT, propensity-score matched, h from the variance option (Stata's default 2).
@@ -1179,7 +1208,9 @@ def _teffects_psmatch_impl(
                 continue
             gap = np.abs(score[same] - score[index])
             kth = min(h_variance, same.size)
-            picked = same[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
+            picked = same[
+                gap <= np.sort(gap)[kth - 1] + _tie_slack(np.sort(gap)[kth - 1], tie_tolerance)
+            ]
             if picked.size >= 2:
                 xi2[index] = float(np.var(y[picked], ddof=1))
         # ONLY non-finite entries are filled. A zero local variance is a REAL value -- it means
@@ -1314,7 +1345,10 @@ def _teffects_psmatch_impl(
             for index in range(n):
                 donors = controls if index in treated_set else treated
                 gap = np.abs(score[donors] - score[index])
-                picked = donors[gap <= np.sort(gap)[min(nneighbor, donors.size) - 1] + tie_tolerance]
+                picked = donors[
+                gap <= np.sort(gap)[min(nneighbor, donors.size) - 1]
+                + _tie_slack(np.sort(gap)[min(nneighbor, donors.size) - 1], tie_tolerance)
+            ]
                 matched[index] = float(np.mean(y[picked])) if picked.size else float(y[index])
             effects = (2.0 * d - 1.0) * (y - matched)
             target_mean = float(np.mean(effects))
@@ -1569,7 +1603,7 @@ def _teffects_psmatch_impl(
             kth = np.partition(distance, min(nneighbor, distance.size) - 1)[
                 min(nneighbor, distance.size) - 1
             ]
-            picked = controls[distance <= kth + tie_tolerance]
+            picked = controls[distance <= kth + _tie_slack(kth, tie_tolerance)]
             if picked.size == 0:  # pragma: no cover - defensive
                 picked = controls[np.argmin(distance)].reshape(1)
             weight = 1.0 / picked.size
@@ -1601,7 +1635,7 @@ def _teffects_psmatch_impl(
             gap = np.abs(sorted_scores - sorted_scores[position])
             # SELF IS AT DISTANCE 0, so taking the h closest INCLUDING self is exactly Psi_h(j).
             kth = np.partition(gap, h_neighbours - 1)[h_neighbours - 1]
-            members = order[gap <= kth + tie_tolerance]
+            members = order[gap <= kth + _tie_slack(kth, tie_tolerance)]
             values = y[controls[members]]
             if values.size > 1:
                 s0[controls[order[position]]] = float(np.var(values, ddof=1))
@@ -1676,7 +1710,7 @@ def _teffects_psmatch_impl(
             kth = np.partition(gap, min(nneighbor, donors.size) - 1)[
                 min(nneighbor, donors.size) - 1
             ]
-            point_sets[index] = donors[gap <= kth + tie_tolerance]
+            point_sets[index] = donors[gap <= kth + _tie_slack(kth, tie_tolerance)]
 
         sign = np.where(d == 1.0, 1.0, -1.0)
         effects = np.array(
@@ -1762,7 +1796,9 @@ def _teffects_psmatch_impl(
                 difference = x[other] - x[i]
                 distance_x = np.sqrt((difference**2).sum(axis=1))
                 nearest = np.partition(distance_x, 0)[0]
-                picked = other[distance_x <= nearest + tie_tolerance]
+                picked = other[
+                    distance_x <= nearest + _tie_slack(nearest, tie_tolerance)
+                ]
                 ybar_x[i] = float(np.mean(y[picked]))
 
         bracket = reuse**2 + 2.0 * reuse - reuse_sq if label == "ate" else reuse**2 - reuse_sq
@@ -1831,7 +1867,7 @@ def _teffects_psmatch_impl(
             donors = controls if d[index] == 1.0 else treated
             gap = np.abs(score[donors] - score[index])
             kth = np.partition(gap, min(nneighbor, donors.size) - 1)[min(nneighbor, donors.size) - 1]
-            picked = donors[gap <= kth + tie_tolerance]
+            picked = donors[gap <= kth + _tie_slack(kth, tie_tolerance)]
             point_sets[int(index)] = picked
 
         direction = np.where(d == 1.0, 1.0, -1.0)
@@ -1896,9 +1932,11 @@ def _teffects_psmatch_impl(
         effects = np.zeros(y.size, dtype=float)
         for index in controls:
             gap = np.abs(score[treated] - score[index])
-            picked = treated[gap <= gap.min() + tie_tolerance]
+            picked = treated[gap <= gap.min() + _tie_slack(gap.min(), tie_tolerance)]
             if caliper is not None:
-                picked = picked[np.abs(score[index] - score[picked]) <= caliper + tie_tolerance]
+                picked = picked[
+                np.abs(score[index] - score[picked]) <= caliper + _tie_slack(caliper, tie_tolerance)
+            ]
             omega_point.append(picked)
             if picked.size:
                 effects[index] = float(np.mean(y[picked])) - float(y[index])
@@ -1919,7 +1957,10 @@ def _teffects_psmatch_impl(
         for index in range(y.size):
             same = treated if index in set(int(v) for v in treated) else controls
             gap = np.abs(score[same] - score[index])
-            picked = same[gap <= np.sort(gap)[min(int(nn_variance), same.size) - 1] + tie_tolerance]
+            picked = same[
+                gap <= np.sort(gap)[min(int(nn_variance), same.size) - 1]
+                + _tie_slack(np.sort(gap)[min(int(nn_variance), same.size) - 1], tie_tolerance)
+            ]
             if picked.size >= 2:
                 xi2[index] = float(np.var(y[picked], ddof=1))
         finite = np.isfinite(xi2)
@@ -1967,7 +2008,7 @@ def _teffects_psmatch_impl(
                 kth = np.partition(gap, min(nneighbor, donors.size) - 1)[
                     min(nneighbor, donors.size) - 1
                 ]
-                own = [int(v) + 1 for v in donors[gap <= kth + tie_tolerance]]
+                own = [int(v) + 1 for v in donors[gap <= kth + _tie_slack(kth, tie_tolerance)]]
             ordered = sorted(own, key=lambda v: abs(score[v - 1] - score[row]))
             matched_ids[row, : len(ordered)] = ordered
 

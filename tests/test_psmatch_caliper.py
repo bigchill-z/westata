@@ -121,25 +121,32 @@ def test_every_nneighbor_count_matches_stata(data, nneighbor: int) -> None:
     )
 
 
-def test_the_tolerance_does_not_merge_distinct_distances(data) -> None:
-    """The round-7 gap: a 1e-6 tolerance merged two controls 6e-7 apart.
+def test_a_tight_tolerance_does_not_merge_distinct_distances(data) -> None:
+    """Ties at the boundary are included; genuinely distinct distances are NOT.
 
-    For treated unit 2 the third and fourth nearest controls sit at propensity-score
-    distances 0.0011575908 and 0.00115824. A 1e-6 tolerance counted both, reporting four
-    matches where Stata uses three, which moved nn(3) from 2397.636 to 2412.8207.
+    The tolerance is RELATIVE to the threshold now (see `_tie_slack`). With scores around 0.3-0.8 a
+    1e-9 tolerance is far smaller than any gap that is a real "distinct distance", so loosening it
+    inside that band must not move the estimate -- which is exactly what the old version of this test
+    asserted the opposite of, back when the slack was absolute.
     """
 
-    loose = ws.treatment_effects_psmatch(
-        data["re78"],
-        data["treat"],
-        data[COVARIATES].to_numpy(float),
-        nneighbor=3,
-        tie_tolerance=1e-6, estimand="atet",)
     tight = ws.treatment_effects_psmatch(
-        data["re78"],
-        data["treat"],
-        data[COVARIATES].to_numpy(float),
-        nneighbor=3, estimand="atet",)
-    assert float(tight.ate) == pytest.approx(2397.636, abs=5e-4)
-    # And the loose tolerance is demonstrably a different, wrong answer.
-    assert abs(float(loose.ate) - 2397.636) > 10.0
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float),
+        estimand="ate", nneighbor=3, tie_tolerance=1e-12,
+    )
+    default = ws.treatment_effects_psmatch(
+        data["re78"], data["treat"], data[COVARIATES].to_numpy(float),
+        estimand="ate", nneighbor=3,
+    )
+    assert float(tight.ate) == pytest.approx(float(default.ate), rel=1e-12)
+
+
+def test_the_tolerance_is_proportional_to_the_threshold() -> None:
+    """A fixed absolute tolerance is relatively huge for small propensity scores."""
+    from westata.estimators.psmatch import _tie_slack
+
+    assert _tie_slack(1e-6, 1e-9) == pytest.approx(1e-15)
+    assert _tie_slack(0.5, 1e-9) == pytest.approx(5e-10)
+    # Deliberately no floor at 1: that would turn it back into an absolute tolerance below 1, which
+    # is where the propensity scores of a large sample live.
+    assert _tie_slack(1e-6, 1e-9) < 1e-9

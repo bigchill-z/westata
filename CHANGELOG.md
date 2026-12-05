@@ -7,6 +7,51 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.22] - 2026-12-05
+
+### Fixed
+
+- **A caliper shortfall now refuses like Stata (`r(459)`).** `teffects psmatch (y) (t, ...), atet nn(4)
+  caliper(0.0135) osample(outside)` exits `r(459)` in StataNow 19.5, while westata returned
+  `atet 2412.884120` with `matches_min = 1` -- it silently matched with FEWER than `nn` neighbours, a
+  wrong answer where Stata gives none.
+
+  Stata's rule was measured before implementing: 34 observations fall short (10 treated and 24 controls,
+  so BOTH arms are checked even under `atet`); the marker variable is written BEFORE the error so a caller
+  can still see the 34; and `osample()` only NAMES them -- `pstolerance(0)`, a wider caliper and `nn(1)`
+  all still fail, and only a run without a caliper succeeds.
+
+### Added
+
+- **`ws.psmatch_osample(...)`** returns the out-of-sample marker directly. Before this the only route was
+
+      try:
+          ws.teffects_psmatch(..., caliper=..., osample="outside")
+      except Exception as exc:
+          outside = exc.out_of_sample
+
+  which is backwards: in Stata the marker is a product of the first step, not a side effect of an error.
+
+- **The `if`-conditional rerun is locked.** After the `r(459)`, Stata's
+  `atet nn(4) if outside == 0` gives `atet 1697.0699928748`, `se 767.9970785940` on 411 rows.
+  Measured that this is exactly "drop those rows and re-estimate" -- dropping them by hand reproduces the
+  numbers, so the propensity model is refit on the 411-row subsample rather than weighted. Both steps are
+  reproduced through the marker.
+
+### Changed
+
+- **`osample=` is a RESULT field, not a parameter, on all three entry points.** Keeping it as an accepted
+  and ignored keyword would have been the silent no-op parameter R2.6 forbids; the class previously also
+  differed from the function on it. `tests/test_psmatch_osample_signature.py` pins that no entry point
+  carries the parameter and that all three return the marker.
+
+### Note
+
+463 psmatch/teffects tests pass; `check_naming` 0 findings; `check_api_conventions` 41 findings, 41
+allowed, 0 to fix.
+
+---
+
 ## [0.6.21] - 2026-12-05
 
 ### Added

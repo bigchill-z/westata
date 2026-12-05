@@ -368,6 +368,7 @@ def treatment_effects_psmatch(
     tlevel: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
+    fweights: Any = None,
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
@@ -410,6 +411,34 @@ def treatment_effects_psmatch(
     if not 0.0 < float(level) < 100.0:
         raise ValueError(f"level must lie strictly between 0 and 100, got {level!r}")
 
+    if fweights is not None:
+        # STATA'S FREQUENCY WEIGHTS = PHYSICAL REPLICATION. Measured on nsw_dw with weights in {1,2}
+        # (149 rows doubled, sum 594): replicating the rows and running the unweighted estimator
+        # reproduces Stata's coefficient AND standard error for ate/atet/atc to the last digit
+        # (1802.449127/569.037388, 2206.689236/664.031525, 1514.704726/653.841480). So there is no
+        # separate weighted algebra to derive: expand, then estimate.
+        weights = np.asarray(fweights, dtype=float).reshape(-1)
+        if weights.size != np.asarray(treatment).reshape(-1).size:
+            raise ConsistencyError(
+                "teffects psmatch: fweights must have the same length as the treatment variable"
+            )
+        if not np.all(np.isfinite(weights)):
+            raise ConsistencyError("teffects psmatch: fweights must be finite")
+        if not np.allclose(weights, np.round(weights)):
+            raise ConsistencyError(
+                "teffects psmatch: fweights must be integer-valued (Stata refuses non-integers)"
+            )
+        if np.any(weights <= 0.0):
+            raise ConsistencyError(
+                "teffects psmatch: fweights must be positive; drop zero-weight rows instead"
+            )
+        counts = np.round(weights).astype(np.int64)
+        repeat_index = np.repeat(np.arange(counts.size), counts)
+        response = np.asarray(response, dtype=float).reshape(-1)[repeat_index]
+        treatment = np.asarray(treatment).reshape(-1)[repeat_index]
+        covariates = np.asarray(covariates, dtype=float)
+        covariates = covariates.reshape(counts.size, -1)[repeat_index]
+
     return _teffects_psmatch_impl(
         response,
         treatment,
@@ -427,6 +456,7 @@ def treatment_effects_psmatch(
         treated_level=tlevel,
         pstolerance=pstolerance,
         generate=generate,
+        fweights=fweights,
     )
 
 
@@ -450,6 +480,7 @@ def _teffects_psmatch_impl(
     treated_level: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
+    fweights: Any = None,
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 

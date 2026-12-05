@@ -129,6 +129,9 @@ class PsmatchResults:
     #: Stata's `generate(stub)` output: ``(nobs, max_matches)`` array of 1-based matched
     #: observation numbers, 0 where a slot is unused. ``None`` unless requested.
     matched_ids: Any = None
+    #: The treatment indicator the fit used, so postestimation can rebuild masks without the
+    #: caller passing it again.
+    treatment: Any = None
     #: The fitted treatment model's propensity score -- Stata's ``predict newvar, ps tlevel(#)``.
     #: For a 0/1 treatment this is P(treat = 1), which is exactly what ``predict, ps tlevel(1)``
     #: returns. MEASURED on nsw_dw: mean .4157303, sd .0959605, min .1948272.
@@ -137,6 +140,33 @@ class PsmatchResults:
     #: `vce(robust)` defaults to two matches regardless of `nn()`; see the ``_robust_variance`` block). ``nan`` when the
     #: design leaves nothing to match against.
     robust_variance: float = float("nan")
+
+    @property
+    def match_weights(self) -> np.ndarray:
+        """Control-side matching weights, the input ``tebalance_summarize`` expects.
+
+        MEASURED against Stata's ``tebalance summarize`` on nsw_dw (``atet nn(4)``): the treated side
+        carries weight 1 and each matched control accumulates ``1 / |matching set|``, so the control
+        weights sum to exactly ``N_treated`` (185 there) while spreading over more distinct donors
+        (227). A plain "was this control used" indicator gives the wrong control count and the wrong
+        matched columns.
+
+        Returns zeros when ``generate`` was not requested, since the match sets are what the weights
+        are built from.
+        """
+
+        weights = np.zeros(self.nobs, dtype=float)
+        if self.matched_ids is None:
+            return weights
+        ids = np.asarray(self.matched_ids)
+        for row in range(ids.shape[0]):
+            picked = ids[row][ids[row] > 0]
+            if picked.size == 0:
+                continue
+            share = 1.0 / picked.size
+            for member in picked:
+                weights[int(member) - 1] += share
+        return weights
 
     @property
     def statistic(self) -> float:
@@ -2061,6 +2091,7 @@ def _teffects_psmatch_impl(
         pstolerance=float(pstolerance),
         # A boolean mask: `~result.osample` must be logical negation. An integer array would turn
         # that into bitwise ~ and yield -479 instead of the complement.
+        treatment=np.asarray(d, dtype=float).copy(),
         osample=np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool),
         caliper_notice=caliper_notice,
         overlap_violations=(

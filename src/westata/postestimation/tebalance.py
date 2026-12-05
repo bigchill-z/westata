@@ -212,7 +212,7 @@ def _weighted_mean_variance(
 
 def treatment_balance_summarize(
     treatment: Any,
-    covariates: Any,
+    covariates: Any = None,
     *,
     match_weights: Any = None,
     names: list[str] | None = None,
@@ -221,10 +221,41 @@ def treatment_balance_summarize(
 ) -> BalanceSummary:
     """Balance table comparing raw and matched means/variances.
 
-    ``covariates`` is an ``(n, k)`` array; ``match_weights`` holds the control-side matching
-    weights (one per observation, zero for untreated controls that were never used, and zero
-    for all treated rows). ``names`` labels the columns.
+    Two calling forms:
+
+    ``treatment_balance_summarize(result, covariates=X, names=cov)``
+        ``result`` is a :class:`westata.PsmatchResults` that was fitted with ``generate=``. The
+        match weights come from ``result.match_weights``, so the reuse arithmetic does not have to
+        be repeated by hand::
+
+            res = ws.teffects_psmatch(y, d, X, estimand="atet", nneighbor=4, generate="match")
+            ws.tebalance_summarize(res, covariates=X, names=cov)
+
+    ``treatment_balance_summarize(treatment, covariates, match_weights=w)``
+        The explicit form. ``match_weights`` holds the control-side matching weights (one per
+        observation: zero for controls never used and for all treated rows).
+
+    ``names`` labels the columns.
     """
+
+    result_weights = None
+    if hasattr(treatment, "match_weights"):
+        estimate = treatment
+        result_weights = np.asarray(estimate.match_weights, dtype=float)
+        if covariates is None:
+            raise ValueError(
+                "tebalance summarize: covariates must be supplied with a PsmatchResults"
+            )
+        treatment = np.asarray(estimate.treatment, dtype=float) if hasattr(
+            estimate, "treatment"
+        ) else None
+        if treatment is None:
+            raise ValueError(
+                "tebalance summarize: the result does not carry its treatment vector; "
+                "pass (treatment, covariates) instead"
+            )
+        if match_weights is None:
+            match_weights = result_weights
 
     status = np.asarray(treatment, dtype=float).reshape(-1)
     values = np.asarray(covariates, dtype=float)

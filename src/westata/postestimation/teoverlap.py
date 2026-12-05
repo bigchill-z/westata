@@ -239,6 +239,21 @@ def tebalance_box(
 ):
     """Stata's ``tebalance box [varlist]``: covariate spread before and after matching."""
 
+    if hasattr(treatment, "match_weights"):
+        estimate = treatment
+        if covariates is None:
+            raise ConsistencyError(
+                "tebalance: covariates must be supplied together with a PsmatchResults"
+            )
+        if match_weights is None:
+            match_weights = np.asarray(estimate.match_weights, dtype=float)
+        treatment = getattr(estimate, "treatment", None)
+        if treatment is None:
+            raise ConsistencyError(
+                "tebalance: the result does not carry its treatment vector; "
+                "pass (treatment, covariates) instead"
+            )
+
     arm = np.asarray(treatment).reshape(-1)
     values, label = _covariate_block(covariates, names, variable)
     low, high = _arm_labels(arm, None, None)
@@ -287,6 +302,21 @@ def tebalance_density(
     plot: bool = True,
 ):
     """Stata's ``tebalance density [varlist]``: covariate density before and after matching."""
+
+    if hasattr(treatment, "match_weights"):
+        estimate = treatment
+        if covariates is None:
+            raise ConsistencyError(
+                "tebalance: covariates must be supplied together with a PsmatchResults"
+            )
+        if match_weights is None:
+            match_weights = np.asarray(estimate.match_weights, dtype=float)
+        treatment = getattr(estimate, "treatment", None)
+        if treatment is None:
+            raise ConsistencyError(
+                "tebalance: the result does not carry its treatment vector; "
+                "pass (treatment, covariates) instead"
+            )
 
     arm = np.asarray(treatment).reshape(-1)
     values, label = _covariate_block(covariates, names, variable)

@@ -136,8 +136,45 @@ def test_the_table_matches_stata_layout(sample) -> None:
     assert data_row.count(".") >= 2
 
 
-def test_bad_treatment_coding_is_refused(sample) -> None:
+def test_a_two_level_coding_is_accepted(sample) -> None:
+    """Stata accepts any two distinct levels (measured: rc=0 for {1,2}, same ATET).
+
+    `control()`/`tlevel()` name which level is which; with neither given the LOWER level is the
+    control. So recoding control->1 and treated->2 must reproduce the {0,1} estimate exactly, while
+    the reversed recode swaps the roles and must give the mirror (the ATC with a minus sign).
+    """
     y, d, x = sample
-    bad = np.where(d > 0, 1, 2)
+    baseline = ws.treatment_effects_psmatch(y, d, x, estimand="atet")
+
+    faithful = ws.treatment_effects_psmatch(
+        y, np.where(d > 0, 2.0, 1.0), x, estimand="atet"
+    )
+    assert float(faithful.atet) == pytest.approx(float(baseline.atet), rel=1e-12)
+
+    # Reversing the roles makes the "treated" the old controls, so the ATET of that recode is the
+    # ATC of the original with a minus sign -- NOT the negated ATET.
+    reversed_roles = ws.treatment_effects_psmatch(
+        y, np.where(d > 0, 1.0, 2.0), x, estimand="atet"
+    )
+    atc = ws.teffects_psmatch(y, d, x, estimand="atc")
+    assert float(reversed_roles.atet) == pytest.approx(-float(atc.atc), rel=1e-12)
+
+    explicit = ws.treatment_effects_psmatch(
+        y, np.where(d > 0, 1.0, 2.0), x, estimand="atet", control=2, tlevel=1
+    )
+    assert float(explicit.atet) == pytest.approx(float(baseline.atet), rel=1e-12)
+
+
+def test_three_treatment_levels_are_refused(sample) -> None:
+    """Stata refuses r(459); so must this package."""
+    y, d, x = sample
+    bad = d + (np.arange(y.size) % 3 == 0)
     with pytest.raises(Exception):
         ws.treatment_effects_psmatch(y, bad, x, estimand="atet")
+
+
+def test_tlevel_with_ate_is_refused(sample) -> None:
+    """Stata refuses r(184): tlevel() may not be combined with ate."""
+    y, d, x = sample
+    with pytest.raises(Exception):
+        ws.treatment_effects_psmatch(y, d, x, estimand="ate", tlevel=1)

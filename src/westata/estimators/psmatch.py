@@ -107,6 +107,20 @@ class PsmatchResults:
     #: nsw_dw the package now returns ATET 2639.864555, `nocorrection` variance 518447.22 and default
     #: variance 510904.48 -- all to Stata's printed digits.
     variance_matches_stata: bool = True
+    #: Confidence level used for ``ci_lower``/``ci_upper`` (Stata's `level()`).
+    level: float = 95.0
+    #: True when the caller passed `noci` -- the interval fields are then NaN.
+    noci: bool = False
+    #: True when the caller passed `nopvalues` -- ``pvalue`` is then NaN.
+    nopvalues: bool = False
+    #: Stata's `pstolerance()` overlap boundary (default 1e-5).
+    pstolerance: float = 1e-5
+    #: The `osample()` marker: 1 for observations violating the overlap condition, else 0.
+    #: Empty when no violation occurred. NaN-filled array of length ``nobs`` otherwise.
+    overlap_violations: Any = None
+    #: Stata's `generate(stub)` output: ``(nobs, max_matches)`` array of 1-based matched
+    #: observation numbers, 0 where a slot is unused. ``None`` unless requested.
+    matched_ids: Any = None
     #: The Abadie-Imbens AI-robust variance of the point estimate, computed with its OWN match count (Stata's
     #: `vce(robust)` defaults to two matches regardless of `nn()`; see the ``_robust_variance`` block). ``nan`` when the
     #: design leaves nothing to match against.
@@ -347,11 +361,41 @@ def treatment_effects_psmatch(
     caliper: float | None = None,
     estimand: str = "ate",
     psm_adjustment: bool = False,
+    level: float = 95.0,
+    noci: bool = False,
+    nopvalues: bool = False,
+    control: Any = None,
+    tlevel: Any = None,
+    pstolerance: float = 1e-5,
+    generate: str | None = None,
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
     Parameters
     ----------
+    estimand:
+        ``"ate"`` (default), ``"atet"`` or ``"atc"``. All three reproduce Stata on nsw_dw in both
+        variance branches (see ``variance_matches_stata``).
+    control, tlevel:
+        Stata's ``control()`` / ``tlevel()``. The treatment array may carry ANY two distinct numeric
+        levels; by default the lower level is the control. ``tlevel`` may not be combined with
+        ``estimand="ate"`` (Stata raises r(184)).
+    level:
+        Confidence level for the reported interval, in percent (default 95). Uses the normal
+        quantile ``qnorm((1 + level/100)/2)``, as Stata does.
+    noci, nopvalues:
+        Stata's display switches. ``noci`` clears ``ci_lower``/``ci_upper``, ``nopvalues`` clears
+        ``pvalue``; each leaves the other intact.
+    pstolerance:
+        Stata's overlap boundary (default ``1e-5``). Observations beyond it are flagged in
+        ``overlap_violations``. Which tail is checked depends on the estimand, measured on nsw_dw:
+        ``ate`` flags ``p < tol`` or ``p > 1-tol``; ``atc`` flags only ``p < tol``; ``atet`` flags
+        only ``p > 1-tol``.
+    generate:
+        Stata's ``generate(stub)``. When given, ``matched_ids`` holds a ``(nobs, max_matches)``
+        integer array of 1-based matched observation numbers, 0 in unused slots. On nsw_dw every
+        treated row's first entry is a control at the minimum score distance (185/185, matching
+        Stata's ``_m1``).
     psm_adjustment:
         Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.
         ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
@@ -363,6 +407,9 @@ def treatment_effects_psmatch(
         ``variance_matches_stata``.
         """
 
+    if not 0.0 < float(level) < 100.0:
+        raise ValueError(f"level must lie strictly between 0 and 100, got {level!r}")
+
     return _teffects_psmatch_impl(
         response,
         treatment,
@@ -373,6 +420,13 @@ def treatment_effects_psmatch(
         caliper=caliper,
         estimand=estimand,
         psm_adjustment=psm_adjustment,
+        level=level,
+        noci=noci,
+        nopvalues=nopvalues,
+        control_level=control,
+        treated_level=tlevel,
+        pstolerance=pstolerance,
+        generate=generate,
     )
 
 
@@ -389,6 +443,13 @@ def _teffects_psmatch_impl(
     tmodel: str = "logit",
     nn_variance: int = 2,
     psm_adjustment: bool = False,
+    level: float = 95.0,
+    noci: bool = False,
+    nopvalues: bool = False,
+    control_level: Any = None,
+    treated_level: Any = None,
+    pstolerance: float = 1e-5,
+    generate: str | None = None,
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -432,6 +493,36 @@ def _teffects_psmatch_impl(
 
     y = np.asarray(response, dtype=float).reshape(-1)
     d = np.asarray(treatment, dtype=float).reshape(-1)
+    # control()/tlevel(): Stata requires exactly two levels and lets the caller name which is the
+    # control and which is the treated. Defaults are the lower level as control, the higher as
+    # treated. The rest of the estimator works on a 0/1 indicator, so recode here once.
+    _levels = sorted(set(np.unique(d).tolist()))
+    if len(_levels) != 2:
+        raise ConsistencyError(
+            f"teffects psmatch: the treatment variable must have exactly two levels, "
+            f"found {len(_levels)}: {_levels}"
+        )
+    _control = _levels[0] if control_level is None else float(control_level)
+    _treated = _levels[1] if treated_level is None else float(treated_level)
+    if _control not in _levels:
+        raise ConsistencyError(
+            f"teffects psmatch: control({control_level!r}) is not a level of the treatment "
+            f"variable; valid levels are {_levels}"
+        )
+    if _treated not in _levels:
+        raise ConsistencyError(
+            f"teffects psmatch: tlevel({treated_level!r}) is not a level of the treatment "
+            f"variable; valid levels are {_levels}"
+        )
+    if _control == _treated:
+        raise ConsistencyError(
+            "teffects psmatch: control() and tlevel() must name DIFFERENT levels"
+        )
+    if treated_level is not None and str(estimand).strip().lower() == "ate":
+        raise ConsistencyError(
+            "teffects psmatch: tlevel() may not be specified with ate"
+        )
+    d = np.where(d == _treated, 1.0, 0.0)
     x = np.asarray(covariates, dtype=float)
     if x.ndim == 1:
         x = x.reshape(-1, 1)
@@ -478,6 +569,28 @@ def _teffects_psmatch_impl(
         )
     tmodel_kind = _model
     score = np.asarray(fit.predict(), dtype=float)
+    # OVERLAP (Stata's `pstolerance()` / `osample()`): an observation with a propensity score within
+    # `pstolerance` of 0 or 1 sits on the boundary and has no reliable opposite-arm match. Which
+    # observations are REQUIRED to satisfy the condition depends on the estimand:
+    #   ate  -> every observation (both arms are averaged over)
+    #   atet -> only the treated
+    #   atc  -> only the controls
+    # Stata then reports an error; the `osample` marker is what lets a caller drop the offenders.
+    # MEASURED (nsw_dw, pstolerance sweep 0.20/0.25/0.30/0.40):
+    #   ate  flags (p < tol) + (p > 1 - tol)   -> 1/20/36/268
+    #   atc  flags (p < tol)                   -> 1/20/36/249
+    #   atet flags (p > 1 - tol)               -> 0/0/0/19
+    # so the two tails are NOT symmetric across estimands, and neither is restricted to one arm.
+    _lower = score < pstolerance
+    _upper = score > 1.0 - pstolerance
+    _label = str(estimand).strip().lower()
+    if _label == "ate":
+        _boundary = _lower | _upper
+    elif _label == "atc":
+        _boundary = _lower
+    else:  # atet
+        _boundary = _upper
+    _violations = _boundary.astype(np.int8)
 
     controls = np.flatnonzero(d == 0.0)
     treated = np.flatnonzero(d == 1.0)
@@ -491,6 +604,11 @@ def _teffects_psmatch_impl(
 
     differences: list[float] = []
     match_counts: list[int] = []
+    # Stata's generate(stub): for each observation, the OBSERVATION NUMBERS (1-based) of the units
+    # it matched. Treated rows list their controls; control rows list the treated units that used
+    # them. Verified on nsw_dw: every treated row's first id pointed at a control at the minimum
+    # score distance (185/185).
+    matched_by_row: dict[int, list[int]] = {}
     for index in treated:
         distance = np.abs(score[index] - score[controls])
         if caliper is not None:
@@ -521,6 +639,7 @@ def _teffects_psmatch_impl(
             )
         differences.append(float(y[index] - np.mean(y[selected])))
         match_counts.append(int(selected.size))
+        matched_by_row[int(index)] = [int(v) + 1 for v in selected]
 
     # THE MATCHED DIFFERENCE ABOVE ONLY VISITS THE TREATED, so it IS the ATET -- and it was
     # labelled `ate`. MEASURED on StataNow 19.5 (400 rows, 151 treated) the two differ a lot:
@@ -788,6 +907,11 @@ def _teffects_psmatch_impl(
         spread = x.std(axis=0, ddof=1)
         column_scale[1:] = np.where(spread > 0.0, spread, 1.0)
         design = raw_design / column_scale
+        # F'(X'th) for the treatment model. The logit is the documented default and this form is
+        # exact for it. The probit path is NOT verified: measured 497488.81 against Stata's
+        # 497285.21 (+0.041%), but a full grid of (derivative, information) candidates misses the
+        # required adjustment by 30x-200x, so the probit base variance itself differs and the
+        # correction cannot be diagnosed from it yet.
         derivative = score * (1.0 - score)
         information_inv = np.linalg.inv(design.T @ (design * derivative[:, None]))
 
@@ -1107,9 +1231,35 @@ def _teffects_psmatch_impl(
 
 
 
+    # Reverse map: which treated units used each control, in treated order.
+    used_by_control: dict[int, list[int]] = {}
+    for treated_row, ids in matched_by_row.items():
+        for identifier in ids:
+            used_by_control.setdefault(identifier - 1, []).append(treated_row + 1)
+
+    matched_ids = None
+    if generate is not None:
+        if not isinstance(generate, str) or not generate.isidentifier():
+            raise ConsistencyError(
+                f"teffects psmatch: generate({generate!r}) must be a valid variable-name stub"
+            )
+        width = max((len(v) for v in matched_by_row.values()), default=0)
+        width = max(width, max((len(v) for v in used_by_control.values()), default=0))
+        matched_ids = np.zeros((y.size, max(width, 1)), dtype=np.int64)
+        for row, ids in matched_by_row.items():
+            ordered = sorted(ids, key=lambda v: abs(score[v - 1] - score[row]))
+            matched_ids[row, : len(ordered)] = ordered
+        for row, ids in used_by_control.items():
+            if row in matched_by_row:
+                continue  # a treated row keeps its control list
+            matched_ids[row, : len(ids)] = ids
+
     robust_variance = _robust_variance()
     label = str(estimand).strip().lower()
     chosen = {"ate": ate, "atet": atet, "atc": atc}.get(label, ate)
+    # Stata's `level()` uses the normal quantile qnorm((1 + level/100)/2); the 95% default is
+    # 1.959963984540054, which this replaces.
+    critical = float(stats.norm.ppf(0.5 + float(level) / 200.0))
     return PsmatchResults(
         ate=chosen,
         atet=atet,
@@ -1131,18 +1281,26 @@ def _teffects_psmatch_impl(
         z=(float(chosen / np.sqrt(robust_variance)) if robust_variance > 0 else float("nan")),
         pvalue=(
             float(2.0 * stats.norm.sf(abs(chosen / np.sqrt(robust_variance))))
-            if robust_variance > 0
+            if robust_variance > 0 and not nopvalues
             else float("nan")
         ),
         ci_lower=(
-            float(chosen - 1.959963984540054 * np.sqrt(robust_variance))
-            if robust_variance > 0
+            float(chosen - critical * np.sqrt(robust_variance))
+            if robust_variance > 0 and not noci
             else float("nan")
         ),
         ci_upper=(
-            float(chosen + 1.959963984540054 * np.sqrt(robust_variance))
-            if robust_variance > 0
+            float(chosen + critical * np.sqrt(robust_variance))
+            if robust_variance > 0 and not noci
             else float("nan")
         ),
+        level=float(level),
+        noci=bool(noci),
+        nopvalues=bool(nopvalues),
+        pstolerance=float(pstolerance),
+        overlap_violations=(
+            _violations if _violations.any() else None
+        ),
+        matched_ids=matched_ids,
         robust_variance=robust_variance,
     )

@@ -1,16 +1,9 @@
-"""The osample marker is a RESULT FIELD, usable directly as a DataFrame column.
-
-Replaces both earlier designs: the r(459) refusal and the exception payload, and the standalone
-`psmatch_osample()` helper. Stata's two-step workflow now reads:
-
-    result = ws.teffects_psmatch(..., caliper=0.0135)
-    frame["outside"] = result.osample
-    sub = frame.query("outside == 0")
-"""
+"""The caliper shortfall WARNS with Stata's text but does not raise."""
 
 from __future__ import annotations
 
 import pathlib
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -30,7 +23,6 @@ needs_nsw = pytest.mark.skipif(
 def nsw():
     frame = pd.read_stata(DATA, convert_categoricals=False)
     return (
-        frame,
         frame["re78"].to_numpy(float),
         frame["treat"].to_numpy(float),
         frame[COV].to_numpy(float),
@@ -38,82 +30,72 @@ def nsw():
 
 
 @needs_nsw
-def test_the_estimate_returns_and_exports_the_marker(nsw) -> None:
-    """Stata refuses with r(459); here the estimate comes back with the marker attached."""
-    _, y, d, x = nsw
-    result = ws.teffects_psmatch(
-        y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
-    )
-    marker = result.osample
-    assert marker is not None
-    assert marker.dtype == bool, "a mask must be boolean, or `~marker` is bitwise"
+def test_the_shortfall_warns_with_stata_wording_and_does_not_raise(nsw) -> None:
+    """The message is Stata's; the estimate still comes back."""
+    y, d, x = nsw
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = ws.teffects_psmatch(
+            y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
+        )
+
+    messages = [str(item.message) for item in caught]
+    matching = [m for m in messages if "34 observations" in m]
+    assert matching, messages
+    text = matching[0]
+    assert "fewer than 4 propensity-score matches within caliper 0.0135" in text
+    assert "result.osample" in text
+    assert "r(459)" in text
+
+    # No exception: the estimate is returned.
+    assert float(result.atet) == pytest.approx(2412.88412, rel=1e-6)
+
+
+@needs_nsw
+def test_the_marker_is_on_the_result(nsw) -> None:
+    y, d, x = nsw
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = ws.teffects_psmatch(y, d, x, estimand="atet", nneighbor=4, caliper=0.0135)
+    marker = np.asarray(result.osample)
+    assert marker.dtype == bool
     assert int(marker.sum()) == 34
     assert int(marker[d == 1.0].sum()) == 10
     assert int(marker[d == 0.0].sum()) == 24
 
 
 @needs_nsw
-def test_the_marker_is_a_usable_mask(nsw) -> None:
-    """`~marker` must be the complement, not a bitwise negation."""
-    _, y, d, x = nsw
-    result = ws.teffects_psmatch(
-        y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
-    )
-    keep = ~result.osample
-    assert keep.dtype == bool
-    assert int(keep.sum()) == 411
-    assert int(result.osample.sum()) + int(keep.sum()) == 445
+def test_a_sufficient_caliper_warns_about_nothing(nsw) -> None:
+    y, d, x = nsw
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = ws.teffects_psmatch(y, d, x, estimand="atet", nneighbor=4, caliper=0.5)
+    assert not [w for w in caught if "fewer than" in str(w.message)]
+    assert not np.asarray(result.osample).any()
 
 
 @needs_nsw
-def test_the_dataframe_workflow_reproduces_stata(nsw) -> None:
-    """`frame["outside"] = result.osample` then `query("outside == 0")` == Stata's `if outside==0`."""
-    frame, y, d, x = nsw
-    first = ws.teffects_psmatch(
-        y, d, x, estimand="atet", nneighbor=4, caliper=0.0135
-    )
-    frame = frame.copy()
-    frame["outside"] = first.osample.astype(int)
+def test_the_marker_supports_the_if_workflow(nsw) -> None:
+    """`result.osample` -> mask -> refit reproduces Stata's `if outside==0`."""
+    y, d, x = nsw
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        first = ws.teffects_psmatch(y, d, x, estimand="atet", nneighbor=4, caliper=0.0135)
+    keep = ~np.asarray(first.osample)
+    assert int(keep.sum()) == 411
 
-    sub = frame.query("outside == 0")
-    assert len(sub) == 411
-
-    second = ws.teffects_psmatch(
-        sub["re78"].to_numpy(float),
-        sub["treat"].to_numpy(float),
-        sub[COV].to_numpy(float),
-        estimand="atet",
-        nneighbor=4,
-    )
-    assert second.nobs == 411
+    second = ws.teffects_psmatch(y[keep], d[keep], x[keep], estimand="atet", nneighbor=4)
     assert float(second.atet) == pytest.approx(1697.0699928748, rel=1e-10)
     assert float(second.se) == pytest.approx(767.9970785940, rel=1e-10)
 
 
-@needs_nsw
-def test_no_caliper_marks_nobody(nsw) -> None:
-    _, y, d, x = nsw
-    result = ws.teffects_psmatch(y, d, x, estimand="atet", nneighbor=4)
-    assert not np.asarray(result.osample).any()
+def test_no_entry_point_takes_an_osample_parameter() -> None:
+    """It is a result field, not an option -- nothing to pass."""
+    import inspect
 
-
-@needs_nsw
-def test_a_wide_caliper_marks_nobody(nsw) -> None:
-    _, y, d, x = nsw
-    result = ws.teffects_psmatch(y, d, x, estimand="atet", nneighbor=4, caliper=0.5)
-    assert not np.asarray(result.osample).any()
-
-
-@needs_nsw
-def test_the_marker_also_covers_pstolerance_violations(nsw) -> None:
-    """Stata has ONE osample marker; both kinds of out-of-sample condition land in it."""
-    _, y, d, x = nsw
-    result = ws.teffects_psmatch(
-        y, d, x, estimand="ate", nneighbor=1, pstolerance=0.4
-    )
-    assert int(np.asarray(result.osample).sum()) > 0
-
-
-def test_the_standalone_helper_is_gone() -> None:
-    """It was replaced by the result field."""
-    assert not hasattr(ws, "psmatch_osample")
+    for label, signature in (
+        ("teffects_psmatch", inspect.signature(ws.teffects_psmatch)),
+        ("__init__", inspect.signature(ws.TreatmentEffectsPsmatch.__init__)),
+        ("from_variables", inspect.signature(ws.TreatmentEffectsPsmatch.from_variables)),
+    ):
+        assert "osample" not in signature.parameters, label

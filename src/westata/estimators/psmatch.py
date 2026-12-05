@@ -64,6 +64,7 @@ problem: the formula is known, it is the implementation that is not written.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -336,6 +337,7 @@ class TreatmentEffectsPsmatch:
         self.nopvalues = bool(nopvalues)
         self.pstolerance = pstolerance
         self.generate = generate
+
 
         self.control = control
         self.tlevel = tlevel
@@ -986,6 +988,18 @@ def _teffects_psmatch_impl(
             out_of_sample[controls] = _short_count(controls, treated) < nneighbor
 
 
+
+    short = int(out_of_sample.sum())
+    if short:
+        # Stata's exact wording, emitted as a warning rather than as a refusal: the estimate is
+        # still returned and `result.osample` carries the marker, so the caller can act on it
+        # without exception handling.
+        warnings.warn(
+            f"{short} observations have fewer than {nneighbor} propensity-score matches within "
+            f"caliper {caliper:g}; they are flagged in result.osample  r(459)",
+            UserWarning,
+            stacklevel=2,
+        )
 
     matched_by_row: dict[int, list[int]] = {}
     for index in treated:

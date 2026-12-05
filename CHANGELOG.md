@@ -7,6 +7,35 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.21] - 2026-12-05
+
+### Added
+
+- **`teffects psmatch` now exposes the propensity score**, Stata's `predict newvar, ps tlevel(#)`.
+  `PsmatchResults` carries `propensity_score` and a `predict(what, tlevel=)` method.
+
+  Semantics were measured before implementing: `predict pscore, ps tlevel(1)` reports mean `.4157303`,
+  sd `.0959605`, min `.1948272` on nsw_dw, which is exactly the fitted logit's `P(treat = 1)`. So
+  `tlevel(#)` selects the probability of level `#`, and only the treated level is meaningful here.
+  Reproduced as `.4157303371` / `.0959604571` / `.1948271579`.
+
+  `predict` accepts only `ps`/`pscore`/`propensity` and only `tlevel=1`; anything else raises rather than
+  returning a mislabelled series.
+
+### Fixed
+
+- **The `statistic` property had become a bound method.** The new method's first parameter was named
+  `statistic`, shadowing the existing `statistic` `@property`; an earlier insertion also consumed that
+  decorator. Renamed to `what`, and the property is restored.
+
+### Note
+
+- The `from_variables` parity work that closed the last of the ten unreachable `psmatch` parameters
+  (`generate`, `vce`, `level`, `noci`, `nopvalues`, `pstolerance`, `control`, `tlevel`, `variance`,
+  `hetprobit_covariates`) went out in 0.6.20. 449 psmatch/teffects tests pass and both checkers are clean.
+
+---
+
 ## [0.6.20] - 2026-12-05
 
 ### Fixed

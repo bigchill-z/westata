@@ -1527,6 +1527,14 @@ recognise one. `teffects psmatch(nn_variance=)` exposes the variance pass's matc
 count -- Stata's `nn()` inside `vce(robust, nn(#))`, separate from the point
 estimate's `nn()` -- defaulting to Stata's 2.
 
+`teffects psmatch(psm_adjustment=)` selects the Abadie-Imbens (2016) first-stage
+correction. It is **on by default**, because that is the branch `teffects psmatch`
+prints; `psm_adjustment=False` gives Stata's undocumented `nocorrection` branch.
+Measured on `nsw_dw` + `cps_controls` (n = 16,177): `751.8994` with the correction
+against `765.7108` without, for Stata's `751.8995` and `765.7108`. Getting this
+default wrong is not cosmetic -- every caller saw a standard error 1.84% high while
+the point estimate was identical.
+
 `estat granger` is new: the no-anticipation test after `didregress`, reachable as
 `ws.estat_granger(fit)` or `fit.estat_granger()`.
 

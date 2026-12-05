@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.6.8 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.6.17 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -8707,7 +8707,7 @@ None
 **签名**
 
 ```python
-ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, robust_variance: 'float' = nan) -> None
+ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, atc: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, overlap_violations: 'Any' = None, matched_ids: 'Any' = None, robust_variance: 'float' = nan) -> None
 ```
 
 **示例**
@@ -9318,7 +9318,7 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate') -> 'None'
+ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True) -> 'None'
 ```
 
 **`TreatmentEffectsPsmatch.fit`**
@@ -11463,7 +11463,7 @@ NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneig
 **签名**
 
 ```python
-ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = False) -> 'PsmatchResults'
+ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, control: 'Any' = None, tlevel: 'Any' = None, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, fweights: 'Any' = None, tmodel: 'str' = 'logit', nn_variance: 'int' = 2, variance: 'bool' = True, hetprobit_covariates: 'Any' = None, vce: 'str' = 'robust') -> 'PsmatchResults'
 ```
 
 **示例**
@@ -11486,7 +11486,7 @@ Treatment model: logit                                        max =          1
 -------------+----------------------------------------------------------------
 ATET         |
        treat |
-   (1 vs 0)  |      1.736     0.3014     5.76   0.000        1.145       2.327
+   (1 vs 0)  |      1.736     0.2443     7.11   0.000        1.257       2.215
 ------------------------------------------------------------------------------
 ```
 

@@ -248,7 +248,8 @@ docs/               GUIDE.md、对照数据、生成脚本
 | `regress(mse1=True)` | 把误差均方断言为 1，故 `e(rmse)` 精确为 `1.0`。`e(mss)`/`e(rss)`/`e(r2)` 与系数均不变。 | `e(rmse)` `1.0000000` 对 `1.0000000`。 |
 | `nl` 响应含缺失 | 剔除这些行而非报错。只按**表达式引用**的列判断——按整帧剔除也会删掉缺失在**权重**列的行，而那在样本外是合法的。 | `e(ll)` 差 `1e-10`、`e(N)` 精确。 |
 | `nl(hasconstant=)` | 当自动推断未识别常数项时手工声明。名字受校验，且与 `noconstant` 互斥。 | `df_m`/`r2` 逐位。 |
-| `teffects psmatch(nn_variance=)` | 方差阶段的匹配数，与点估计的 `nn()` 分开。默认为 Stata 的 2。 | `nn_variance=2` 时 `.1046302`。 |
+| `teffects psmatch(nn_variance=)` | 方差阶段的匹配数，即 `vce(robust, nn(#))` 里的 `nn()`，与点估计的 `nn()` 分开。默认为 Stata 的 2。 | `nn_variance=2` 时 `677.9562`；Stata `677.9564`。 |
+| `teffects psmatch(psm_adjustment=)` | Abadie-Imbens (2016) 第一阶段修正，即 `teffects psmatch` 打印的那一支。**默认开启**，因为 Stata 的默认就是带修正的分支；`False` 选中 Stata 的 `nocorrection`。 | 默认 `751.8994`，`nocorrection` `765.7108`；Stata `751.8995` / `765.7108`。 |
 | `estat granger` | `didregress` 后的无预期效应检验。 | `F(6, 59)` 自由度精确；统计量见下表。 |
 
 两项限制**有实测依据**而非假设，已写入 [CHANGELOG](CHANGELOG.md)：
@@ -260,7 +261,7 @@ ARIMA 的 `diffuse`/`condition` 未提供，因为默认路径已是 Stata 的 `
 | 命令 | 最差相对差 | 原因 |
 |---|---|---|
 | `estat granger` | `5.5e-01` | **仅统计量**——`F(6, 59)` 自由度与 Stata 精确相同。残差来自 `_abs_hat_correct`，其定义在 `lmataado.mlib` 内。 |
-| `teffects psmatch` | `2.8e-02` | **仅标准误**——ATE 精确。缺口在 `xi^2` 项：精确匹配需要 `0.9109` 的缩放，而那**不是**任何干净常数。 |
+| `teffects psmatch` | `7.6e-07` | **仅标准误，现已到舍入级别。** `nn(#)` 与 `vce(robust, nn(#))` 的方差把点估计的 `nn()` 与方差阶段的 `nn()` 当作两个独立计数。残差：在 16,177 行的 cps 夹具上 ATET 精确到 `1.3e-12`、标准误到 `7.6e-07`，在 nsw_dw 上为 `2.3e-10`。 |
 ## 已知缺口
 
 9 条 E1 命令见开头的表格，详细排查过程在 `docs/GAP_REGISTER.md`。此外：

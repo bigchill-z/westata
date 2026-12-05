@@ -1420,6 +1420,12 @@ print("const" in list(trended_fit.param_names))
 `nl(hasconstant=)` 在自动推断未识别常数项时手工声明。`teffects psmatch(nn_variance=)` 暴露方差阶段的匹配数——
 即 `vce(robust, nn(#))` 里的 `nn()`，与点估计的 `nn()` 分开——默认为 Stata 的 2。
 
+`teffects psmatch(psm_adjustment=)` 选择 Abadie-Imbens (2016) 第一阶段修正。它**默认开启**，
+因为 `teffects psmatch` 打印的正是这一支；`psm_adjustment=False` 给出 Stata 未公开的
+`nocorrection` 分支。在 `nsw_dw` + `cps_controls`（n = 16,177）上实测：带修正 `751.8994`，
+不带 `765.7108`，对应 Stata 的 `751.8995` 与 `765.7108`。把默认值弄错不是外观问题——
+每个调用方都会拿到高 1.84% 的标准误，而点估计完全相同。
+
 `estat granger` 是新功能：`didregress` 之后的无预期效应检验，可通过 `ws.estat_granger(fit)` 或 `fit.estat_granger()` 调用。
 
 ### 0.4.1 不做什么

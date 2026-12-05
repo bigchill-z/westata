@@ -326,7 +326,8 @@ move a number:
 | `regress(mse1=True)` | Asserts the error mean square at 1, so `e(rmse)` becomes exactly `1.0`. `e(mss)`, `e(rss)`, `e(r2)` and the coefficients are untouched. | `e(rmse)` `1.0000000` vs `1.0000000`. |
 | `nl` with missing responses | Drops those rows instead of failing. Only the columns the expression NAMES are considered — dropping across the whole frame also discarded rows missing a WEIGHT, which is legitimate outside the sample. | `e(ll)` to `1e-10`, `e(N)` exact. |
 | `nl(hasconstant=)` | Declares a constant term when the automatic inference does not recognise one. The name is validated and the option is refused alongside `noconstant`. | `df_m`/`r2` exact. |
-| `teffects psmatch(nn_variance=)` | The variance pass's match count, separate from the point estimate's `nn()`. Defaults to Stata's 2. | `.1046302` at `nn_variance=2`. |
+| `teffects psmatch(nn_variance=)` | The variance pass's match count, Stata's `nn()` inside `vce(robust, nn(#))`, separate from the point estimate's `nn()`. Defaults to Stata's 2. | `677.9562` at `nn_variance=2`; Stata `677.9564`. |
+| `teffects psmatch(psm_adjustment=)` | The Abadie-Imbens (2016) first-stage correction, which is what `teffects psmatch` PRINTS. **On by default** because Stata's default is the corrected branch; `False` selects Stata's `nocorrection`. | `751.8994` default vs `765.7108` with `nocorrection`; Stata `751.8995` / `765.7108`. |
 | `estat granger` | The no-anticipation test after `didregress`. | `F(6, 59)` df exact; statistic see the deviations table. |
 | `fcast compute` / `fcast graph` | Stata's dynamic forecasts after `var` and `vec`: point forecasts, standard errors, and the `_se`/`_lb`/`_ub` variables Stata writes, plus the graph. `dynamic()` starts the recursion inside the sample. | Point forecasts `5.55e-16`; `dynamic()` `4.3e-13`; `vec` point forecasts `4.7e-13`. Standard errors carry a measured residual (`0.78%` for `var`, a constant `0.3384%` for `vec`) because Stata computes their parameter term in `_varfstd`, a compiled built-in. |
 | `ivsvar` | Instrumental-variables (proxy) SVAR. The reduced-form VAR is fitted first and its `e(Sigma)`/`e(b)` are reused, exactly as Stata does; the GMM stage solves the proxy moment condition for the structural impact. | `e(Sigma)` identical to Stata's to every digit; `fcast` after it `6.11e-16`. Stata's own `ivsvar` and `var` forecasts agree to `+0.00e+00`, which is why one implementation serves both. |
@@ -370,7 +371,7 @@ points are at machine precision, so these are the outliers rather than the norm.
 | `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling. |
 | `heckman` | 1.9e-05 | Two-step standard errors. The ML path added later is a separate, exact estimate. |
 | `estat granger` | 5.5e-01 | **Statistic only** — `F(6, 59)` degrees of freedom match Stata exactly. The residual is `_abs_hat_correct`, whose definition is inside `lmataado.mlib`. |
-| `teffects psmatch` | 2.8e-02 | **Standard error only** — the ATE is exact. The gap sits in the `xi^2` term: an exact match needs a `0.9109` scale on it, which is not any clean constant. |
+| `teffects psmatch` | 7.6e-07 | **Standard error only, and now at rounding level.** The `nn(#)` and `vce(robust, nn(#))` variances use the point estimate's `nn()` and the variance pass's `nn()` as separate counts. Residuals: ATET exact to 1.3e-12 and the se to 7.6e-07 on the 16,177-row cps fixture, 2.3e-10 on nsw_dw. |
 
 Three capabilities are **absent rather than approximate**: `teffects nnmatch,
 biasadj()`, `didregress vce(hc2)`, and `arima, diffuse`/`arima, condition` —

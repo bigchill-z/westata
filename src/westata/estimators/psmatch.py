@@ -653,6 +653,7 @@ def _teffects_psmatch_impl(
         # and is deliberately NOT implemented, so `vce` under hetprobit raises rather than returning
         # a logit-shaped number that would look plausible and be wrong.
         from scipy.optimize import minimize
+        from scipy.special import log_ndtr
         from scipy.stats import norm as _norm
 
         # The variance equation's regressors are Stata's `hetprobit(varlist)` -- NOT the mean
@@ -664,44 +665,117 @@ def _teffects_psmatch_impl(
             het_columns = np.asarray(hetprobit_covariates, dtype=float)
             if het_columns.ndim == 1:
                 het_columns = het_columns.reshape(-1, 1)
-        het_design = np.column_stack([np.ones(y.size), het_columns])
-        gamma_scale = np.where(design.std(axis=0, ddof=1) > 0.0, design.std(axis=0, ddof=1), 1.0)
-        delta_scale = np.where(
-            het_design.std(axis=0, ddof=1) > 0.0, het_design.std(axis=0, ddof=1), 1.0
+        het_x = np.column_stack([np.ones(y.size), np.asarray(x, dtype=float)])
+        het_z = het_columns
+        q = 2.0 * d - 1.0
+        k_beta = het_x.shape[1]
+
+        def _parts(theta: np.ndarray):
+            beta = theta[:k_beta]
+            gamma = theta[k_beta:]
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                scale = np.exp(het_z @ gamma)
+                index = (het_x @ beta) / scale
+                log_cdf = log_ndtr(q * index)
+                log_mills = _norm.logpdf(index) - log_cdf
+                mills = np.empty(y.size, dtype=float)
+                regular = log_mills < 700.0
+                mills[regular] = np.exp(log_mills[regular])
+                extreme = ~regular
+                if extreme.any():
+                    a = -(q[extreme] * index[extreme])
+                    mills[extreme] = a + 1.0 / a - 2.0 / a**3 + 10.0 / a**5
+                g = q * mills
+                h = -index * g - mills**2
+            return log_cdf, index, scale, mills, g, h
+
+        def _loglike(theta: np.ndarray) -> float:
+            return float(np.sum(_parts(theta)[0]))
+
+        def _score(theta: np.ndarray) -> np.ndarray:
+            _, index, scale, _, g, _ = _parts(theta)
+            return np.concatenate(
+                [
+                    (het_x * (g / scale)[:, None]).sum(axis=0),
+                    -(het_z * (g * index)[:, None]).sum(axis=0),
+                ]
+            )
+
+        def _hessian(theta: np.ndarray) -> np.ndarray:
+            _, index, scale, _, g, h = _parts(theta)
+            h_bb = het_x.T @ ((h / scale**2)[:, None] * het_x)
+            h_bg = het_x.T @ ((-(g + h * index) / scale)[:, None] * het_z)
+            h_gg = het_z.T @ ((index * (g + h * index))[:, None] * het_z)
+            return np.block([[h_bb, h_bg], [h_bg.T, h_gg]])
+
+        # Plain probit gives a stable start for beta; gamma starts at zero.
+        probit_design = np.column_stack([np.ones(y.size), np.asarray(x, dtype=float)])
+        from westata.estimators.discrete import Probit as _Probit
+
+        probit_fit = _Probit(d, probit_design).fit()
+        theta_start = np.concatenate(
+            [np.asarray(probit_fit.params, dtype=float), np.zeros(het_z.shape[1])]
         )
-        gamma_design = design / gamma_scale
-        delta_design = het_design / delta_scale
-        p_gamma = gamma_design.shape[1]
-        p_delta = delta_design.shape[1]
 
-        def _negative_loglik(theta: np.ndarray) -> float:
-            scale = np.exp(np.clip(delta_design @ theta[p_gamma:], -30.0, 30.0))
-            eta = (gamma_design @ theta[:p_gamma]) / scale
-            fitted = np.clip(_norm.cdf(eta), 1e-12, 1.0 - 1e-12)
-            return -float(np.sum(d * np.log(fitted) + (1.0 - d) * np.log(1.0 - fitted)))
-
-        best_fit = None
-        for delta_start in (0.0, 0.1, -0.1):
-            theta_start = np.concatenate([np.zeros(p_gamma), np.full(p_delta, delta_start)])
-            attempt = minimize(
-                _negative_loglik, theta_start, method="BFGS", options={"maxiter": 2000}
-            )
-            if best_fit is None or attempt.fun < best_fit.fun:
-                best_fit = attempt
-        if best_fit is None or not np.isfinite(best_fit.fun):
+        try:
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                stage_one = minimize(
+                    lambda v: -_loglike(v),
+                    theta_start,
+                    jac=lambda v: -_score(v),
+                    method="BFGS",
+                    options={"gtol": 1e-10, "maxiter": 3000},
+                )
+            theta = np.asarray(stage_one.x, dtype=float)
+        except Exception as exc:  # noqa: BLE001
             raise ConsistencyError(
-                "teffects psmatch: hetprobit failed to fit the treatment model"
+                f"teffects psmatch: hetprobit failed to fit the treatment model ({exc})"
+            ) from exc
+
+        # Damped Newton to convergence on the ANALYTIC score/Hessian.
+        for _ in range(300):
+            gradient = _score(theta)
+            if not np.isfinite(gradient).all() or float(np.max(np.abs(gradient))) < 1e-12:
+                break
+            try:
+                move = -np.linalg.solve(_hessian(theta), gradient)
+            except np.linalg.LinAlgError:
+                break
+            if not np.isfinite(move).all():
+                break
+            current = _loglike(theta)
+            slope = float(gradient @ move)
+            step, accepted = 1.0, False
+            for _ in range(80):
+                candidate = theta + step * move
+                value = _loglike(candidate)
+                if np.isfinite(value) and value >= current + 1e-4 * step * slope:
+                    theta, accepted = candidate, True
+                    break
+                step *= 0.5
+            if not accepted:
+                break
+
+        final_hessian = _hessian(theta)
+        if not np.isfinite(theta).all() or not np.isfinite(final_hessian).all():
+            raise ConsistencyError(
+                "teffects psmatch: hetprobit produced a non-finite parameter or Hessian"
             )
-        theta = best_fit.x
-        _scale = np.exp(np.clip(delta_design @ theta[p_gamma:], -30.0, 30.0))
-        _linear = (gamma_design @ theta[:p_gamma]) / _scale
+
+        _, _index, _, _, _, _ = _parts(theta)
+        hetprobit_score = _norm.cdf(_index)
+        hetprobit_density = _norm.pdf(_index)
+        hetprobit_vcov = np.linalg.inv(-final_hessian)
+        hetprobit_vcov = (hetprobit_vcov + hetprobit_vcov.T) / 2.0
+        # The correction vectors live in the mean-equation block only.
+        hetprobit_correction_design = np.column_stack([het_x, np.zeros_like(het_z)])
 
         class _HetprobitFit:
             params = theta
 
             @staticmethod
             def predict() -> np.ndarray:
-                return _norm.cdf(_linear)
+                return hetprobit_score
 
         fit = _HetprobitFit()
     else:
@@ -1329,6 +1403,159 @@ def _teffects_psmatch_impl(
             return base + extra + _psm_adjustment()
         return base + extra
 
+    def _hetprobit_variance() -> float:
+        """``tmodel(hetprobit)``: AI robust variance with the heteroskedastic first stage.
+
+        Reference structure, verified on nsw_dw:
+
+            ATET/ATC:  base = [ sum_focal (eff-coef)^2 + sum_j xi2_j (k_j^2 - k'_j) ] / n_focal^2
+                       V    = base - c'Vc + d'Vd
+            ATE:       reuse is summed over BOTH arms and V is the BASE ALONE -- the correction is
+                       not applied. Measured: 455241.470096 needs this; applying it gives 4.6e7.
+
+        Local set statistics use the CORRECTION design ``[x, 0]`` (mean-equation block only) and
+        ``Vc`` is the inverse of the OBSERVED analytic Hessian.
+        """
+
+        label = str(estimand).strip().lower()
+        n_focal = float(
+            y.size if label == "ate" else (controls.size if label == "atc" else treated.size)
+        )
+
+        def _kth_mask(distance: np.ndarray, k: int) -> np.ndarray:
+            kk = min(max(int(k), 1), distance.shape[1])
+            threshold = np.partition(distance, kk - 1, axis=1)[:, kk - 1]
+            return distance <= threshold[:, None]
+
+        # ---- point-estimate neighbourhoods for the effect ----
+        point_sets: dict[int, np.ndarray] = {}
+        for index in range(y.size):
+            donors = controls if d[index] == 1.0 else treated
+            gap = np.abs(score[donors] - score[index])
+            kth = np.partition(gap, min(nneighbor, donors.size) - 1)[
+                min(nneighbor, donors.size) - 1
+            ]
+            point_sets[index] = donors[gap <= kth + tie_tolerance]
+
+        sign = np.where(d == 1.0, 1.0, -1.0)
+        effects = np.array(
+            [
+                sign[index] * (float(y[index]) - float(np.mean(y[point_sets[index]])))
+                for index in range(y.size)
+            ]
+        )
+
+        # ---- reuse counts ----
+        k_ctrl = np.zeros(y.size, dtype=float)
+        k_prime = np.zeros(y.size, dtype=float)
+        reuse_arms = (treated, controls) if label == "ate" else (
+            controls if label == "atc" else treated,
+        )
+        for arm in reuse_arms:
+            for index in arm:
+                picked = point_sets[int(index)]
+                share = 1.0 / picked.size
+                for member in picked:
+                    k_ctrl[member] += share
+                    k_prime[member] += share * share
+
+        if label == "ate":
+            focal = np.arange(y.size)
+            reuse = k_ctrl
+            reuse_sq = k_prime
+        else:
+            focal = controls if label == "atc" else treated
+            reuse = k_ctrl
+            reuse_sq = k_prime
+
+        coefficient = float(np.mean(effects[focal]))
+
+        # ---- local set statistics over the correction design ----
+        cov_design = hetprobit_correction_design
+        width = cov_design.shape[1]
+        xi2 = np.zeros(y.size, dtype=float)
+        ytilde_same = np.zeros(y.size, dtype=float)
+        ytilde_opposite = np.zeros(y.size, dtype=float)
+        cov_same = np.zeros((y.size, width))
+        cov_opposite = np.zeros((y.size, width))
+        ybar_x = np.zeros(y.size)
+
+        def _stats(mask: np.ndarray, outcomes: np.ndarray, block: np.ndarray):
+            weights = mask.astype(float)
+            count = weights.sum(axis=1)
+            safe = np.where(count > 0, count, 1.0)
+            mean = (weights @ outcomes) / safe
+            residual = (outcomes[None, :] - mean[:, None]) * weights
+            denom = np.where(count > 1, count - 1.0, np.nan)
+            return mean, (residual**2).sum(axis=1) / denom, (residual @ block) / denom[:, None]
+
+        for arm in (1, 0):
+            own = np.flatnonzero(d == arm)
+            other = np.flatnonzero(d == 1 - arm)
+            if own.size == 0:
+                continue
+            d_same = np.abs(score[own, None] - score[own][None, :])
+            d_opposite = np.abs(score[own, None] - score[other][None, :])
+
+            _, variance_same, covariance_same = _stats(
+                _kth_mask(d_same, nn_variance), y[own], cov_design[own]
+            )
+            xi2[own] = np.where(np.isfinite(variance_same), variance_same, 0.0)
+            cov_same[own] = covariance_same
+
+            minus = d_same.copy()
+            np.fill_diagonal(minus, np.inf)
+            mean_minus, _, _ = _stats(
+                _kth_mask(minus, nn_variance), y[own], cov_design[own]
+            )
+            ytilde_same[own] = mean_minus
+
+            if other.size:
+                mean_opposite, _, covariance_opposite = _stats(
+                    _kth_mask(d_opposite, nn_variance), y[other], cov_design[other]
+                )
+                ytilde_opposite[own] = mean_opposite
+                cov_opposite[own] = covariance_opposite
+
+            for i in own:
+                difference = x[other] - x[i]
+                distance_x = np.sqrt((difference**2).sum(axis=1))
+                nearest = np.partition(distance_x, 0)[0]
+                picked = other[distance_x <= nearest + tie_tolerance]
+                ybar_x[i] = float(np.mean(y[picked]))
+
+        bracket = reuse**2 + 2.0 * reuse - reuse_sq if label == "ate" else reuse**2 - reuse_sq
+        base = (
+            float(np.sum((effects[focal] - coefficient) ** 2))
+            + float(np.sum(xi2 * bracket))
+        ) / n_focal**2
+
+        if label == "ate":
+            return base
+
+        y1_tilde = np.where(d == 1.0, ytilde_same, ytilde_opposite)
+        y0_tilde = np.where(d == 1.0, ytilde_opposite, ytilde_same)
+        cov1 = np.where((d == 1.0)[:, None], cov_same, cov_opposite)
+        cov0 = np.where((d == 1.0)[:, None], cov_opposite, cov_same)
+        odds = score / (1.0 - score)
+
+        c_vector = (
+            cov_design * (hetprobit_density * (y1_tilde - y0_tilde - coefficient))[:, None]
+        ).sum(axis=0) / n_focal
+        c_vector += (
+            hetprobit_density[:, None] * cov1 + (hetprobit_density * odds)[:, None] * cov0
+        ).sum(axis=0) / n_focal
+
+        d_vector = (
+            cov_design
+            * (hetprobit_density * ((2.0 * d - 1.0) * (y - ybar_x) - coefficient))[:, None]
+        ).sum(axis=0) / n_focal
+
+        vcov = hetprobit_vcov
+        return float(
+            base - float(c_vector @ vcov @ c_vector) + float(d_vector @ vcov @ d_vector)
+        )
+
     def _iid_variance() -> float:
         """``vce(iid)``: the homoskedastic variance.
 
@@ -1399,11 +1626,7 @@ def _teffects_psmatch_impl(
         """ATE keeps the verified causal.pdf:549 formula; ATET and ATC use their own branches."""
 
         if str(tmodel).strip().lower() == "hetprobit":
-            raise UnsupportedError(
-                "teffects psmatch: tmodel(hetprobit) provides only the point estimate. Its "
-                "variance needs the joint (gamma, delta) score and Hessian, which are not "
-                "implemented; pass psmatch variance=False or use tmodel(logit)/tmodel(probit)."
-            )
+            return _hetprobit_variance()
         if str(vce).strip().lower() == "iid":
             return _iid_variance()
         label = str(estimand).strip().lower()

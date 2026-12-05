@@ -69,10 +69,14 @@ def test_probit_variance_matches_stata(nsw, label: str, expected: float) -> None
 
 
 @needs_nsw
-def test_hetprobit_is_refused(nsw) -> None:
+def test_hetprobit_runs_now_that_its_variance_is_implemented(nsw) -> None:
+    """It used to raise; the variance is implemented, so it must return a finite SE."""
     y, d, x = nsw
-    with pytest.raises(Exception):
-        ws.teffects_psmatch(y, d, x, estimand="atet", tmodel="hetprobit")
+    het = np.column_stack([x[:, 0], x[:, 1]])
+    result = ws.teffects_psmatch(
+        y, d, x, estimand="atet", tmodel="hetprobit", hetprobit_covariates=het
+    )
+    assert np.isfinite(float(result.se)) and float(result.se) > 0.0
 
 
 @needs_nsw

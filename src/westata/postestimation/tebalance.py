@@ -1,6 +1,6 @@
 """Stata's ``tebalance summarize``: covariate balance after a matching fit.
 
-Reference from a live ``teffects psmatch (re78) (treat <8 covariates>), atet`` followed by
+Reference from a live ``teffects psmatch (re78) (treat <8 covariates>), atet nn(4)`` followed by
 ``tebalance summarize`` on nsw_dw.dta::
 
     Covariate balance summary
@@ -14,32 +14,38 @@ Reference from a live ``teffects psmatch (re78) (treat <8 covariates>), atet`` f
                     |Standardized differences          Variance ratio
                     |        Raw     Matched           Raw    Matched
     ----------------+------------------------------------------------
-                age |   .1072771   -.0030807      1.027755   1.081843
-          education |   .1412198    .1041542      1.551284   1.213356
-              black |   .0438866   -.0769979      .9250286   1.170807
-           hispanic |  -.1745611    .0476934      .5828804   1.208333
-            married |   .0936407    .0278399      1.180212   1.046651
-           nodegree |  -.3039864   -.1223973      1.499755   1.140232
-               re74 |  -.0021599   -.0172992      .7380953   .7524242
-               re75 |   .0838632   -.1507322      1.076344   .5813152
+                age |   .1072771     .061887      1.027755   1.153742
+          education |   .1412198    .0607686      1.551284   1.243725
+              black |   .0438866   -.0149333      .9250286   1.029117
+           hispanic |  -.1745611   -.0331603      .5828804   .8876522
+            married |   .0936407    .0034457      1.180212   1.005518
+           nodegree |  -.3039864   -.0540638      1.499755    1.05468
+               re74 |  -.0021599    .0510653      .7380953   1.058297
+               re75 |   .0838632   -.0539357      1.076344   .7848183
     -----------------------------------------------------------------
 
-THE FORMULAS, from ``_tebalance_summarize.ado`` (readable, 489 lines):
+THE FORMULAS, from ``_tebalance_summarize.ado``:
 
     standardized difference = (m1 - m0) / sqrt((v1 + v0) / 2)
     variance ratio          = v1 / v0
 
-where m0/v0 are the CONTROL mean and variance, m1/v1 the treated ones, and the matched
-columns use the matching weights on the control side.
+where m0/v0 are the CONTROL mean and variance, m1/v1 the treated ones.
 
-VERIFIED: every RAW value matches to all printed digits (8/8), and every MATCHED value
-matches for 7 of the 8 covariates. ``age`` is the exception -- this module reproduces
--.0000000 against Stata's -.0030807 for the difference and 1.078052 against 1.081843 for the
-variance ratio. The cause is NOT the formulas, which are pinned by the other seven: matching
-on the propensity score makes the weighted control age mean exactly equal the treated mean
-here (difference 0.0 to sixteen digits), while Stata's differs by 0.0219 on an unmatched gap
-of 0.762. Stata must be distributing the tie weights slightly differently for this
-integer-valued covariate. Reported alongside the matching values rather than hidden.
+THE MATCHING WEIGHTS, which is where the difficulty lives:
+
+    w[treated]           = 1
+    w[matched control j] += 1 / |Omega_m(i)|          for every i whose set contains j
+    weighted mean         = sum(w * x) / sum(w)
+    weighted variance     = sum(w * (x - mean)^2) / (sum(w) - 1)
+
+so the control weights sum to exactly N_treated (185 above) while spreading over more distinct
+donors. A plain indicator "was this control used" gives the wrong control count and the wrong
+matched columns.
+
+VERIFIED: all 32 cells reproduce to every printed digit, including ``age``. An earlier version of
+this docstring claimed 7 of 8, reported ``age``'s matched difference as ``-.0030807``, and speculated
+that Stata distributed tie weights differently -- that was a stale reference table plus an earlier
+weighted-variance definition, not a real discrepancy.
 """
 
 from __future__ import annotations

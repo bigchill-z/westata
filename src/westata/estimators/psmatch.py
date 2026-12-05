@@ -1065,20 +1065,25 @@ def _teffects_psmatch_impl(
             from scipy.stats import norm as _norm
 
             # eta MUST come from the fitted linear index. Recovering it as log(p/(1-p)) uses the
-            # LOGIT link: on nsw_dw that differs from Phi^-1(p) by up to 0.578, which distorts phi
-            # by up to 49% and moved the probit variance from +0.0086% to +0.2008%.
+            # LOGIT link: on nsw_dw that differs from Phi^-1(p) by up to 0.578, distorting phi by
+            # up to 49%.
+            #
+            # THE INFORMATION MATRIX IS THE OBSERVED HESSIAN INVERSE, not the Fisher expectation.
+            # The two differ by up to 12.97% elementwise on nsw_dw, and that was the last 0.0086%
+            # of error: with cov_params() the ATET variance becomes 497285.205217 against Stata's
+            # 497285.205221 (gap -7.2e-12). z' diag(phi^2/(p(1-p))) z is the WRONG object here.
             params = getattr(fit, "params", None)
             if params is not None:
                 eta = raw_design @ np.asarray(params, dtype=float)
             else:  # pragma: no cover - the fitted models always expose params
                 eta = _norm.ppf(np.clip(score, 1e-300, 1.0 - 1e-16))
-            clipped = np.clip(score, 1e-300, 1.0 - 1e-16)
             derivative = _norm.pdf(eta)
-            score_variance = (derivative**2) / (clipped * (1.0 - clipped))
+            # cov_params() lives in the RAW design basis, so the c/d vectors must be built there too.
+            information_inv = np.asarray(fit.cov_params(), dtype=float)
+            design = raw_design
         else:
             derivative = score * (1.0 - score)
-            score_variance = derivative
-        information_inv = np.linalg.inv(design.T @ (design * score_variance[:, None]))
+            information_inv = np.linalg.inv(design.T @ (design * derivative[:, None]))
 
         def score_set(index: int, count: int, same_arm: bool, exclude_self: bool) -> np.ndarray:
             arm = (treated if index in treated_set else controls) if same_arm else \

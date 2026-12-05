@@ -47,16 +47,25 @@ def test_probit_is_exposed_and_its_point_estimate_is_exact(nsw) -> None:
 
 
 @needs_nsw
-def test_probit_variance_is_reported_but_not_claimed(nsw) -> None:
-    """Stata: 497285.2052. This package gives 497488.81 (+0.041%) -- finite, documented, unclaimed."""
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("ate", 630635.376582),
+        ("atet", 497285.205221),
+        ("atc", 969601.405598),
+    ],
+)
+def test_probit_variance_matches_stata(nsw, label: str, expected: float) -> None:
+    """Probit needs the OBSERVED Hessian inverse (cov_params) in the RAW design basis.
+
+    Using the Fisher expectation z' diag(phi^2/(p(1-p))) z instead leaves 0.0086% error; the two
+    differ by up to 12.97% elementwise on nsw_dw.
+    """
     y, d, x = nsw
     result = ws.teffects_psmatch(
-        y, d, x, estimand="atet", tmodel="probit", psm_adjustment=True
+        y, d, x, estimand=label, tmodel="probit", psm_adjustment=True
     )
-    variance = float(result.se) ** 2
-    assert np.isfinite(variance) and variance > 0.0
-    # Deliberately loose: outside the exact band, so this cannot be mistaken for a verified match.
-    assert not (abs(variance / 497285.2052 - 1) < 1e-5)
+    assert float(result.se) ** 2 == pytest.approx(expected, rel=1e-9)
 
 
 @needs_nsw

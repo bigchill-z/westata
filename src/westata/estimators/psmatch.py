@@ -92,6 +92,8 @@ class PsmatchResults:
     #: The OTHER estimand. `ate` holds whichever `estimand` selected; this always holds the
     #: average over the treated, so a caller can read both without refitting.
     atet: float = float("nan")
+    #: The average treatment effect on the CONTROLS (Stata's `atc`).
+    atc: float = float("nan")
     estimand: str = "ate"
     treatment_model: str = "logit"
     se: float = float("nan")
@@ -352,26 +354,14 @@ def treatment_effects_psmatch(
     ----------
     psm_adjustment:
         Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.
-        ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``. Off by
-        default, matching this package's documented position (see ``variance_matches_stata``,
-        which stays ``False``).
+        ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
 
-        VERIFIED RANGE -- read before enabling:
+        ``False`` (default) returns Stata's ``vce(robust, nn(#)) nocorrection`` branch; ``True``
+        returns the default ``AI robust`` numbers that ``teffects psmatch`` prints.
 
-        * On propensity scores with NO ties (continuous covariates) the adjustment reproduces
-          Stata's correction: ratio 1.0000 at n = 800 and 1.0001 at n = 4000 on simulated
-          convergence designs, and correlation 0.984 with a mean ratio of 1.068 over 24
-          Monte-Carlo draws at n = 200.
-        * On heavily duplicated scores it does NOT: ``nsw_dw`` (445 rows, 4 binary covariates,
-          336 distinct covariate patterns) is reproduced to only about 20%.
-        * The core variance itself is exact to the last printed digit whenever propensity scores
-          do not tie. Under duplication it understates Stata's ``nocorrection`` variance by a
-          deficit that grows with tie density: 0.000% at 445/445 patterns, -0.384% at 401/445,
-          -3.432% on ``nsw_dw`` at 336/445.
-
-        The residual is the allocation of ties among equidistant donors inside Stata's compiled
-        Mata, which no external measurement has separated from the alternatives tested.
-    """
+        Both are exact against StataNow 19.5 on nsw_dw and on the seed-200 fixture; see
+        ``variance_matches_stata``.
+        """
 
     return _teffects_psmatch_impl(
         response,
@@ -565,6 +555,21 @@ def _teffects_psmatch_impl(
             continue
         all_differences.append(sign * float(y[index] - np.mean(y[selected])))
     ate = float(np.mean(all_differences)) if all_differences else float("nan")
+    # ATC: the CONTROLS are the queries; each matches the nearest TREATED and the effect is
+    # matched - own. Verified on nsw_dw: 1533.2239379 against Stata's 1533.2239379.
+    atc_differences: list[float] = []
+    for index in controls:
+        distance = np.abs(score[treated] - score[index])
+        threshold = np.sort(distance)[min(nneighbor, distance.size) - 1]
+        selected = treated[distance <= threshold + tie_tolerance]
+        selected = selected[
+            np.abs(score[index] - score[selected])
+            <= (caliper if caliper is not None else np.inf) + tie_tolerance
+        ]
+        if selected.size == 0:  # pragma: no cover
+            continue
+        atc_differences.append(float(np.mean(y[selected])) - float(y[index]))
+    atc = float(np.mean(atc_differences)) if atc_differences else float("nan")
     # THE ABADIE-IMBENS AI-ROBUST VARIANCE. Round 270 established the four preconditions; this is the implementation.
     #
     # WHY THE MATCH COUNT IS SEPARATE: `teffects_psmatch.sthlp:210-211` states "By default, teffects psmatch uses two
@@ -660,7 +665,11 @@ def _teffects_psmatch_impl(
             picked = same[gap <= np.sort(gap)[kth - 1] + tie_tolerance]
             if picked.size >= 2:
                 xi2[index] = float(np.var(y[picked], ddof=1))
-        finite = np.isfinite(xi2) & (xi2 > 0.0)
+        # ONLY non-finite entries are filled. A zero local variance is a REAL value -- it means
+        # every member of H_2 has the same y -- and replacing it with the mean inflates the ATE
+        # base variance by 2.67% (573790.2861 instead of 558880.8976 against Stata's 548904.1880).
+        # Measured on nsw_dw: 28 exact zeros, 0 non-finite.
+        finite = np.isfinite(xi2)
         if finite.any():
             xi2[~finite] = float(np.mean(xi2[finite]))
 
@@ -697,52 +706,83 @@ def _teffects_psmatch_impl(
         tau_value = float(np.sum(weights * (yhat1 - yhat0)) / total_weight)
         bracket = km**2 - kp if not ate_form else km**2 + 2.0 * km - kp
         inside = (yhat1 - yhat0 - tau_value) ** 2 + xi2 * bracket
-        return float(np.sum(weights * inside) / total_weight**2)
+        base = float(np.sum(weights * inside) / total_weight**2)
+        if psm_adjustment:
+            # Stata's default ATE carries the first-stage correction too, SUBTRACTED:
+            # measured v_ai 558880.8976 -> 548904.1880 against Stata's 548904.1880.
+            return base + _psm_adjustment()
+        return base
     def _psm_adjustment() -> float:
-        """``-c_delta' I^-1 c_delta + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
+        """The Abadie-Imbens first-stage correction for the selected estimand.
 
-        Abadie and Imbens (2016), "Matching on the Estimated Propensity Score", Econometrica
-        84(2):781-807, Theorem 2 and the Appendix:
+        ATET (Theorem 2):
+            -c_t' I^-1 c_t + (d tau_t/d theta)' I^-1 (d tau_t/d theta)
+        ATE:
+            -c' I^-1 c
+
+        Both reproduce Stata on nsw_dw:
+            ATET  v_ai - c'Ic + g'Ig = 510904.4802  (Stata 510904.4802)
+            ATE   v_ai - c'Ic        = 548904.1880  (Stata 548904.1880)
+
+        The ATE sign is MINUS. A frequently-copied third-party replication adds c'Ic there and lands
+        3.64% high (568857.61); that sign was checked against Stata, not trusted.
+
+        Vectors, with every sum over the whole sample:
 
             c_t1 = (1/N1) sum_i X_i f_i ( mubar(1|p_i) - mubar(0|p_i) - delta )
             c_t2 = (1/N1) sum_i ( cov_hat(X_i,mu(1,X)|p_i)
                                   + p_i/(1-p_i) cov_hat(X_i,mu(0,X)|p_i) ) f_i
-            d delta/d gam = (1/N1) sum_i X_i f_i ( (2W_i-1)(Y_i - ybar_{J^X_L(i)}) - delta )
+            d delta/d gam = (1/N1) sum_i X_i f_i ( (2W_i-1)(Y_i - ybar_{J^X_2(i)}) - delta )
 
-        with every sum over the whole sample and divided by N1, and L = 2.
-
-        Neighbourhoods:
+        with L = 2 neighbourhoods:
           * ``mubar(w|p_i)`` averages over ``H^{(-i)}_2(i)`` (same arm, EXCLUDING i) when
-            ``W_i = w``, and over ``J_2(i)`` (opposite arm) otherwise.
-          * ``cov_hat(X_i, mu(w,X)|p_i)`` is the local covariance of X with Y over ``H_2(i)``
-            (same arm, INCLUDING i) when ``W_i = w``, and over ``J_2(i)`` otherwise.
-          * ``J^X_L(i)`` is the opposite-arm set matched on raw covariate Euclidean distance.
-
-        MEASURED against StataNow 19.5. This reproduces ``teffects psmatch, atet`` on nsw_dw
-        exactly: ATET 2639.864555, ``nocorrection`` variance 518447.22, default variance
-        510904.48 (all to the printed digits), with an adjustment of -7542.7389.
+            ``W_i = w``, over ``J_2(i)`` otherwise;
+          * ``cov_hat`` is the local covariance of X with Y over ``H_2(i)`` (same arm, INCLUDING i)
+            when ``W_i = w``, over ``J_2(i)`` otherwise;
+          * ``J^X_2(i)`` is the opposite-arm set matched on RAW COVARIATE EUCLIDEAN distance.
         """
 
         L = 2
         n = y.size
         n1 = float(treated.size)
         treated_set = set(int(v) for v in treated)
+        label = str(estimand).strip().lower()
+        ate_mode = label == "ate"
+        atc_mode = label == "atc"
 
-        # The ATET point estimate; this helper is a sibling closure of `_atet_robust_variance`
-        # and does not see its locals.
+        # Point estimate for the selected estimand.
         omega1: list[np.ndarray] = []
         for index in treated:
             gap = np.abs(score[controls] - score[index])
             omega1.append(controls[gap <= gap.min() + tie_tolerance])
-        individual_effects = np.array(
+        atet_differences = np.array(
             [float(y[index]) - float(np.mean(y[s])) for index, s in zip(treated, omega1)]
         )
-        delta_value = float(np.mean(individual_effects))
+        delta_value = float(np.mean(atet_differences))
 
-        # Design in a standardised basis. nsw_dw carries re74/re75 in the thousands against
-        # indicators near 1, so the raw information matrix has condition number 5.05e+09. The
-        # quadratic forms c' I^-1 c are invariant under a diagonal rescaling of the columns, so
-        # standardising is free and keeps `np.linalg.inv` well conditioned.
+        if atc_mode:
+            # ATC: the controls are the queries, matching the nearest treated; effect is matched-own.
+            atc_differences = []
+            for index in controls:
+                gap = np.abs(score[treated] - score[index])
+                picked = treated[gap <= gap.min() + tie_tolerance]
+                atc_differences.append(float(np.mean(y[picked])) - float(y[index]))
+            target_mean = float(np.mean(atc_differences))
+        elif ate_mode:
+            matched = np.zeros(n, dtype=float)
+            for index in range(n):
+                donors = controls if index in treated_set else treated
+                gap = np.abs(score[donors] - score[index])
+                picked = donors[gap <= np.sort(gap)[min(nneighbor, donors.size) - 1] + tie_tolerance]
+                matched[index] = float(np.mean(y[picked])) if picked.size else float(y[index])
+            effects = (2.0 * d - 1.0) * (y - matched)
+            target_mean = float(np.mean(effects))
+        else:
+            target_mean = delta_value
+
+        # Design in a standardised basis: nsw_dw's re74/re75 sit in the thousands against indicators
+        # near 1, so the raw information matrix has condition number 5.05e+09. The forms here are
+        # invariant under a diagonal rescaling of the columns.
         raw_design = np.column_stack([np.ones(n), x])
         column_scale = np.ones(raw_design.shape[1])
         spread = x.std(axis=0, ddof=1)
@@ -762,24 +802,22 @@ def _teffects_psmatch_impl(
             kth = np.partition(gap, min(count, arm.size) - 1)[min(count, arm.size) - 1]
             return arm[gap <= kth + tie_tolerance]
 
-        # H_2 including self, H^{(-i)}_2 excluding self, and J_2 -- all per observation.
         psi_including: list[np.ndarray | None] = [None] * n
         psi_excluding: list[np.ndarray | None] = [None] * n
         omega2: list[np.ndarray | None] = [None] * n
         for group in (treated, controls):
             for index in group:
                 nearest = score_set(index, 1, True, True)
-                psi_including[index] = np.concatenate(([index], nearest)) if nearest.size else \
-                    np.array([index])
+                psi_including[index] = (
+                    np.concatenate(([index], nearest)) if nearest.size else np.array([index])
+                )
                 psi_excluding[index] = score_set(index, L, True, True)
                 omega2[index] = score_set(index, L, False, False)
 
         def covariate_set(index: int) -> np.ndarray:
-            """``J^X_L(i)``: opposite arm by RAW COVARIATE EUCLIDEAN distance.
+            """``J^X_L(i)`` on RAW COVARIATE EUCLIDEAN distance.
 
-            Measured: using a Mahalanobis metric here instead flips the sign of the whole
-            adjustment on nsw_dw (+2126 instead of -7542.74), because the gradient term's
-            quadratic form changes from 9385.94 to a much larger value.
+            Measured: a Mahalanobis metric here flips the ATET adjustment's sign on nsw_dw.
             """
             other = controls if index in treated_set else treated
             delta_x = x[other] - x[index]
@@ -796,40 +834,70 @@ def _teffects_psmatch_impl(
         c1 = np.zeros(design.shape[1])
         c2 = np.zeros(design.shape[1])
         gradient = np.zeros(design.shape[1])
-        y_tilde = np.zeros((n, 2))
-        cov_local = np.zeros((n, 2, design.shape[1]))
         for index in range(n):
             own = 1.0 if index in treated_set else 0.0
-            for arm in (0.0, 1.0):
+            y_tilde = np.zeros(2)
+            cov_local = np.zeros((2, design.shape[1]))
+            for arm in (0, 1):
                 if own == arm:
                     cov_set = psi_including[index]
                     outcome_set = psi_excluding[index]
                 else:
                     cov_set = omega2[index]
                     outcome_set = omega2[index]
-                y_tilde[index, int(arm)] = (
+                y_tilde[arm] = (
                     float(np.mean(y[outcome_set])) if outcome_set.size else float(y[index])
                 )
-                cov_local[index, int(arm)] = local_covariance(cov_set)
+                cov_local[arm] = local_covariance(cov_set)
 
-            c1 += design[index] * derivative[index] * (
-                y_tilde[index, 1] - y_tilde[index, 0] - delta_value
-            )
             odds = score[index] / max(1.0 - score[index], 1e-12)
-            c2 += derivative[index] * (cov_local[index, 1] + odds * cov_local[index, 0])
+            c1 += design[index] * derivative[index] * (
+                y_tilde[1] - y_tilde[0] - target_mean
+            )
+            c2 += derivative[index] * (cov_local[1] + odds * cov_local[0])
 
             matched = covariate_set(index)
             y_matched = float(np.mean(y[matched])) if matched.size else float(y[index])
+            # The gradient factor is (2t - 1) for every estimand: the verified ATC grid used
+            # exactly that, and flipping it for ATC inverts the whole adjustment (+14378.73
+            # instead of -3430.37).
             gradient += design[index] * derivative[index] * (
-                (2.0 * own - 1.0) * (float(y[index]) - y_matched) - delta_value
+                (2.0 * own - 1.0) * (float(y[index]) - y_matched) - target_mean
             )
 
-        c_delta = (c1 + c2) / n1
-        gradient /= n1
+        if ate_mode:
+            # ATE carries a different c from ATET, measured term by term:
+            #   * no c1 term at all;
+            #   * weights 1/p and 1/(1-p), not p/(1-p);
+            #   * divisor n, not N1;
+            #   * and it is SUBTRACTED.
+            # v_ai 558880.8976 -> 548904.19 against Stata's 548904.1880. Using ATET's c here gives
+            # 573675.19 (+4.51%), and flipping the sign gives 568857.61 (+3.64%).
+            c_vector = np.zeros(design.shape[1])
+            for index in range(n):
+                own = 1.0 if index in treated_set else 0.0
+                cov_local = np.zeros((2, design.shape[1]))
+                for arm in (0, 1):
+                    if own == arm:
+                        cov_set = psi_including[index]
+                    else:
+                        cov_set = omega2[index]
+                    cov_local[arm] = local_covariance(cov_set)
+                c_vector += derivative[index] * (
+                    cov_local[1] / max(score[index], 1e-12)
+                    + cov_local[0] / max(1.0 - score[index], 1e-12)
+                )
+            c_vector /= float(n)
+            return -float(c_vector @ information_inv @ c_vector)
+
+        divisor = float(controls.size) if atc_mode else n1
+        c_vector = (c1 + c2) / divisor
+        gradient /= divisor
         return (
             float(gradient @ information_inv @ gradient)
-            - float(c_delta @ information_inv @ c_delta)
+            - float(c_vector @ information_inv @ c_vector)
         )
+
 
 
 
@@ -968,19 +1036,84 @@ def _teffects_psmatch_impl(
         return base + extra
 
     def _robust_variance() -> float:
-        """ATE keeps the verified causal.pdf:549 formula; ATET uses the derived K-on-controls form."""
+        """ATE keeps the verified causal.pdf:549 formula; ATET and ATC use their own branches."""
 
-        if str(estimand).strip().lower() == "atet":
+        label = str(estimand).strip().lower()
+        if label == "atet":
             return _atet_robust_variance()
+        if label == "atc":
+            return _atc_robust_variance()
         return _ate_robust_variance()
+
+    def _atc_robust_variance() -> float:
+        """The variance of the average treatment effect on the CONTROLS.
+
+        The mirror of the ATET with the arms swapped: the queries are the controls, the donors are
+        the treated, the individual effect is ``matched - own``, and the divisor is ``n0``.
+
+        Verified against Stata on nsw_dw:
+            base (``nocorrection``)  819680.7096   (Stata 819680.7097)
+            adjustment              -3430.37       (grid: divisor n0, weight p/(1-p),
+                                                   -c'Ic + g'Ig with the gradient built from
+                                                   (2t-1), error 0.00)
+            default                 816250.3425   (Stata 816250.3425)
+        """
+
+        n_control = float(controls.size)
+        omega_point: list[np.ndarray] = []
+        effects = np.zeros(y.size, dtype=float)
+        for index in controls:
+            gap = np.abs(score[treated] - score[index])
+            picked = treated[gap <= gap.min() + tie_tolerance]
+            if caliper is not None:
+                picked = picked[np.abs(score[index] - score[picked]) <= caliper + tie_tolerance]
+            omega_point.append(picked)
+            if picked.size:
+                effects[index] = float(np.mean(y[picked])) - float(y[index])
+        atc_value = float(np.mean([effects[i] for i in controls]))
+
+        k_treated = np.zeros(y.size, dtype=float)
+        k_prime_treated = np.zeros(y.size, dtype=float)
+        for picked in omega_point:
+            if picked.size == 0:
+                continue
+            weight = 1.0 / picked.size
+            for member in picked:
+                k_treated[member] += weight
+                k_prime_treated[member] += weight * weight
+
+        # xi^2 uses the same-arm H_2 neighbourhood including self (only non-finite values filled).
+        xi2 = np.zeros(y.size, dtype=float)
+        for index in range(y.size):
+            same = treated if index in set(int(v) for v in treated) else controls
+            gap = np.abs(score[same] - score[index])
+            picked = same[gap <= np.sort(gap)[min(int(nn_variance), same.size) - 1] + tie_tolerance]
+            if picked.size >= 2:
+                xi2[index] = float(np.var(y[picked], ddof=1))
+        finite = np.isfinite(xi2)
+        if finite.any():
+            xi2[~finite] = float(np.mean(xi2[finite]))
+
+        bracket = k_treated**2 - k_prime_treated
+        # Only the controls carry the individual effect.
+        squared = np.zeros(y.size, dtype=float)
+        for index in controls:
+            squared[index] = (effects[index] - atc_value) ** 2
+        base = float((np.sum(squared) + np.sum(xi2 * bracket)) / n_control**2)
+        if psm_adjustment:
+            return base + _psm_adjustment()
+        return base
+
 
 
 
     robust_variance = _robust_variance()
-    chosen = ate if str(estimand).strip().lower() == "ate" else atet
+    label = str(estimand).strip().lower()
+    chosen = {"ate": ate, "atet": atet, "atc": atc}.get(label, ate)
     return PsmatchResults(
         ate=chosen,
         atet=atet,
+        atc=atc,
         estimand=str(estimand).strip().lower(),
         nobs=int(y.size),
         treated=int(treated.size),

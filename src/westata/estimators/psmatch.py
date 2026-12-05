@@ -371,6 +371,8 @@ def treatment_effects_psmatch(
     fweights: Any = None,
     tmodel: str = "logit",
     nn_variance: int = 2,
+    variance: bool = True,
+    hetprobit_covariates: Any = None,
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
@@ -400,14 +402,23 @@ def treatment_effects_psmatch(
         treated row's first entry is a control at the minimum score distance (185/185, matching
         Stata's ``_m1``).
     tmodel:
-        The treatment model: ``"logit"`` (default) or ``"probit"``. ``"hetprobit"`` is not
-        implemented and raises :class:`UnsupportedError`.
+        The treatment model: ``"logit"`` (default), ``"probit"`` or ``"hetprobit"``.
 
-        VERIFIED RANGE: the logit path is exact in both variance branches. The probit POINT estimate
-        is also exact -- measured 2616.757819 against StataNow 19.5's 2616.757819 on nsw_dw -- but
-        the probit VARIANCE is +0.041% high (497488.81 against 497285.21) and is NOT claimed as
-        reproduced. A full grid of (derivative, information) candidates misses the required
-        adjustment by 30x-200x, so the probit base variance itself still differs.
+        VERIFIED RANGE:
+
+        * ``logit``  -- exact in both variance branches;
+        * ``probit`` -- the POINT estimate is exact (2616.757819 against Stata's 2616.757819 on
+          nsw_dw) but the VARIANCE is +0.041% high (497488.81 against 497285.21) and is NOT
+          claimed. A grid of (derivative, information) candidates misses the required adjustment by
+          30x-200x, so the probit base variance itself still differs;
+        * ``hetprobit`` -- the POINT estimate is exact for all three estimands (measured
+          1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not
+          implemented and raises. Pass ``variance=False`` to obtain the point estimate.
+    hetprobit_covariates:
+        Stata's ``hetprobit(varlist)``: the regressors of the VARIANCE equation, which are not
+        necessarily the mean equation's. With ``hetprobit(age education)`` on nsw_dw the atet is
+        1096.977494, matching Stata; putting all eight covariates in the variance equation gives
+        1587.02 instead.
     nn_variance:
         Stata's ``nn(#)`` inside ``vce(robust, nn(#))`` -- the match count used for the variance,
         independent of ``nneighbor``. Default 2, as Stata. It does not apply to ``vce(iid)``, which
@@ -474,6 +485,8 @@ def treatment_effects_psmatch(
         fweights=fweights,
         tmodel=tmodel,
         nn_variance=nn_variance,
+        variance=variance,
+        hetprobit_covariates=hetprobit_covariates,
     )
 
 
@@ -498,6 +511,8 @@ def _teffects_psmatch_impl(
     pstolerance: float = 1e-5,
     generate: str | None = None,
     fweights: Any = None,
+    variance: bool = True,
+    hetprobit_covariates: Any = None,
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -610,10 +625,70 @@ def _teffects_psmatch_impl(
         from westata.estimators.discrete import Probit
 
         fit = Probit(d, design).fit()
+    elif _model == "hetprobit":
+        # HETEROSKEDASTIC PROBIT: P(W=1|X,Z) = Phi(X'gamma / exp(Z'delta)).
+        #
+        # The maximum-likelihood fit reproduces Stata's POINT estimate exactly on nsw_dw
+        # (atet 1096.977494 with hetprobit(age education), against Stata's 1096.977494). The
+        # VARIANCE is a separate derivation -- it needs the joint (gamma, delta) score and Hessian --
+        # and is deliberately NOT implemented, so `vce` under hetprobit raises rather than returning
+        # a logit-shaped number that would look plausible and be wrong.
+        from scipy.optimize import minimize
+        from scipy.stats import norm as _norm
+
+        # The variance equation's regressors are Stata's `hetprobit(varlist)` -- NOT the mean
+        # equation's. Using all eight covariates here gave atet 1587.02 where Stata reports
+        # 1096.977494 with `hetprobit(age education)`.
+        if hetprobit_covariates is None:
+            het_columns = np.asarray(x, dtype=float)
+        else:
+            het_columns = np.asarray(hetprobit_covariates, dtype=float)
+            if het_columns.ndim == 1:
+                het_columns = het_columns.reshape(-1, 1)
+        het_design = np.column_stack([np.ones(y.size), het_columns])
+        gamma_scale = np.where(design.std(axis=0, ddof=1) > 0.0, design.std(axis=0, ddof=1), 1.0)
+        delta_scale = np.where(
+            het_design.std(axis=0, ddof=1) > 0.0, het_design.std(axis=0, ddof=1), 1.0
+        )
+        gamma_design = design / gamma_scale
+        delta_design = het_design / delta_scale
+        p_gamma = gamma_design.shape[1]
+        p_delta = delta_design.shape[1]
+
+        def _negative_loglik(theta: np.ndarray) -> float:
+            scale = np.exp(np.clip(delta_design @ theta[p_gamma:], -30.0, 30.0))
+            eta = (gamma_design @ theta[:p_gamma]) / scale
+            fitted = np.clip(_norm.cdf(eta), 1e-12, 1.0 - 1e-12)
+            return -float(np.sum(d * np.log(fitted) + (1.0 - d) * np.log(1.0 - fitted)))
+
+        best_fit = None
+        for delta_start in (0.0, 0.1, -0.1):
+            theta_start = np.concatenate([np.zeros(p_gamma), np.full(p_delta, delta_start)])
+            attempt = minimize(
+                _negative_loglik, theta_start, method="BFGS", options={"maxiter": 2000}
+            )
+            if best_fit is None or attempt.fun < best_fit.fun:
+                best_fit = attempt
+        if best_fit is None or not np.isfinite(best_fit.fun):
+            raise ConsistencyError(
+                "teffects psmatch: hetprobit failed to fit the treatment model"
+            )
+        theta = best_fit.x
+        _scale = np.exp(np.clip(delta_design @ theta[p_gamma:], -30.0, 30.0))
+        _linear = (gamma_design @ theta[:p_gamma]) / _scale
+
+        class _HetprobitFit:
+            params = theta
+
+            @staticmethod
+            def predict() -> np.ndarray:
+                return _norm.cdf(_linear)
+
+        fit = _HetprobitFit()
     else:
         raise UnsupportedError(
             f"teffects psmatch: tmodel={tmodel!r} is not implemented; "
-            "supported: logit, probit"
+            "supported: logit, probit, hetprobit"
         )
     tmodel_kind = _model
     score = np.asarray(fit.predict(), dtype=float)
@@ -1210,6 +1285,12 @@ def _teffects_psmatch_impl(
     def _robust_variance() -> float:
         """ATE keeps the verified causal.pdf:549 formula; ATET and ATC use their own branches."""
 
+        if str(tmodel).strip().lower() == "hetprobit":
+            raise UnsupportedError(
+                "teffects psmatch: tmodel(hetprobit) provides only the point estimate. Its "
+                "variance needs the joint (gamma, delta) score and Hessian, which are not "
+                "implemented; pass psmatch variance=False or use tmodel(logit)/tmodel(probit)."
+            )
         label = str(estimand).strip().lower()
         if label == "atet":
             return _atet_robust_variance()
@@ -1302,7 +1383,7 @@ def _teffects_psmatch_impl(
                 continue  # a treated row keeps its control list
             matched_ids[row, : len(ids)] = ids
 
-    robust_variance = _robust_variance()
+    robust_variance = _robust_variance() if variance else float("nan")
     label = str(estimand).strip().lower()
     chosen = {"ate": ate, "atet": atet, "atc": atc}.get(label, ate)
     # Stata's `level()` uses the normal quantile qnorm((1 + level/100)/2); the 95% default is

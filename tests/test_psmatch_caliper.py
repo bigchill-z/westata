@@ -74,9 +74,18 @@ def test_matches_stay_inside_the_caliper(data) -> None:
     uncapped = ws.treatment_effects_psmatch(
         data["re78"], data["treat"], data[COVARIATES].to_numpy(float), estimand="atet")
     for limit in (0.05, 0.01, 1e-3):
-        capped = ws.treatment_effects_psmatch(
-            data["re78"], data["treat"], data[COVARIATES].to_numpy(float), caliper=limit, estimand="atet")
+        try:
+            capped = ws.treatment_effects_psmatch(
+                data["re78"], data["treat"], data[COVARIATES].to_numpy(float),
+                caliper=limit, estimand="atet")
+        except Exception as exc:  # noqa: BLE001
+            # Stata's r(459): some observation has fewer than nn matches inside the caliper.
+            assert "r(459)" in str(exc) or "fewer than" in str(exc), exc
+            continue
         assert capped.matches_max <= uncapped.matches_max
+        # A SUCCESSFUL caliper run guarantees every match set has at least nneighbor members, because
+        # a shorter one would have been refused with r(459). These calls use the default nneighbor=1,
+        # so the guarantee is `>= 1`, not `>= 4`.
         assert capped.matches_min >= 1
 
 

@@ -298,6 +298,7 @@ class TreatmentEffectsPsmatch:
         nopvalues: bool = False,
         pstolerance: float = 1e-5,
         generate: str | None = None,
+        osample: str | None = None,
         control: Any = None,
         tlevel: Any = None,
         variance: bool = True,
@@ -331,6 +332,8 @@ class TreatmentEffectsPsmatch:
         self.nopvalues = bool(nopvalues)
         self.pstolerance = pstolerance
         self.generate = generate
+        # Stata's `osample()`: names the observations with too few matches inside the caliper.
+        self.osample = osample
         self.control = control
         self.tlevel = tlevel
         self.variance = bool(variance)
@@ -360,6 +363,7 @@ class TreatmentEffectsPsmatch:
         nopvalues: bool = False,
         pstolerance: float = 1e-5,
         generate: str | None = None,
+        osample: str | None = None,
         control: Any = None,
         tlevel: Any = None,
         variance: bool = True,
@@ -403,6 +407,7 @@ class TreatmentEffectsPsmatch:
             nopvalues=nopvalues,
             pstolerance=pstolerance,
             generate=generate,
+            osample=osample,
             control=control,
             tlevel=tlevel,
             variance=variance,
@@ -436,6 +441,7 @@ class TreatmentEffectsPsmatch:
                 nopvalues=self.nopvalues,
                 pstolerance=self.pstolerance,
                 generate=self.generate,
+                osample=self.osample,
                 control_level=self.control,
                 treated_level=self.tlevel,
                 variance=self.variance,
@@ -465,6 +471,7 @@ class TreatmentEffectsPsmatch:
             nopvalues=self.nopvalues,
             pstolerance=self.pstolerance,
             generate=self.generate,
+            osample=self.osample,
             control_level=self.control,
             treated_level=self.tlevel,
             variance=self.variance,
@@ -496,6 +503,7 @@ def treatment_effects_psmatch(
     tlevel: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
+    osample: str | None = None,
     fweights: Any = None,
     tmodel: str = "logit",
     nn_variance: int = 2,
@@ -627,6 +635,7 @@ def treatment_effects_psmatch(
         treated_level=tlevel,
         pstolerance=pstolerance,
         generate=generate,
+        osample=osample,
         fweights=fweights,
         tmodel=tmodel,
         nn_variance=nn_variance,
@@ -656,6 +665,7 @@ def _teffects_psmatch_impl(
     treated_level: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
+    osample: str | None = None,
     fweights: Any = None,
     variance: bool = True,
     hetprobit_covariates: Any = None,
@@ -953,6 +963,46 @@ def _teffects_psmatch_impl(
     # it matched. Treated rows list their controls; control rows list the treated units that used
     # them. Verified on nsw_dw: every treated row's first id pointed at a control at the minimum
     # score distance (185/185).
+    # OSAMPLE / CALIPER SHORTFALL (Stata's `osample()` and r(459)).
+    #
+    # MEASURED on nsw_dw with `atet nn(4) caliper(0.0135) osample(outside)`: Stata writes 34 ones
+    # into `outside` -- 10 treated + 24 controls, each with fewer than nn opposite-arm units inside
+    # the caliper -- and then exits r(459). `osample()` only NAMES them; it does not repair the
+    # estimate, so pstolerance(0), a wider caliper and nn(1) all still fail while a run WITHOUT a
+    # caliper succeeds. westata previously returned a number here, silently matching with fewer than
+    # nn neighbours (matches_min=1); this reproduces Stata instead.
+    out_of_sample = np.zeros(y.size, dtype=bool)
+    if caliper is not None:
+        def _short_count(query: np.ndarray, pool: np.ndarray) -> np.ndarray:
+            counts = np.empty(query.size, dtype=np.int64)
+            for position, index in enumerate(query):
+                counts[position] = int(
+                    (np.abs(score[pool] - score[index]) <= caliper).sum()
+                )
+            return counts
+
+        if treated.size:
+            out_of_sample[treated] = _short_count(treated, controls) < nneighbor
+        if controls.size:
+            out_of_sample[controls] = _short_count(controls, treated) < nneighbor
+
+        short = int(out_of_sample.sum())
+        if short:
+            marker = (
+                f"they are identified in osample({osample})"
+                if osample
+                else "use the osample() option to identify the observations"
+            )
+            error = ConsistencyError(
+                f"teffects psmatch: {short} observations have fewer than {nneighbor} "
+                f"propensity-score matches within caliper {caliper:g}; {marker} [r(459)]"
+            )
+            # Stata writes the osample marker BEFORE it prints the error, so the caller can still
+            # see which observations are outside. Carry the same information on the exception.
+            error.out_of_sample = out_of_sample
+            error.osample = osample
+            raise error
+
     matched_by_row: dict[int, list[int]] = {}
     for index in treated:
         distance = np.abs(score[index] - score[controls])

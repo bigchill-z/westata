@@ -303,7 +303,6 @@ class TreatmentEffectsPsmatch:
         nopvalues: bool = False,
         pstolerance: float = 1e-5,
         generate: str | None = None,
-        osample: str | None = None,
         control: Any = None,
         tlevel: Any = None,
         variance: bool = True,
@@ -337,8 +336,7 @@ class TreatmentEffectsPsmatch:
         self.nopvalues = bool(nopvalues)
         self.pstolerance = pstolerance
         self.generate = generate
-        # Stata's `osample()`: names the observations with too few matches inside the caliper.
-        self.osample = osample
+
         self.control = control
         self.tlevel = tlevel
         self.variance = bool(variance)
@@ -368,7 +366,6 @@ class TreatmentEffectsPsmatch:
         nopvalues: bool = False,
         pstolerance: float = 1e-5,
         generate: str | None = None,
-        osample: str | None = None,
         control: Any = None,
         tlevel: Any = None,
         variance: bool = True,
@@ -412,7 +409,6 @@ class TreatmentEffectsPsmatch:
             nopvalues=nopvalues,
             pstolerance=pstolerance,
             generate=generate,
-            osample=osample,
             control=control,
             tlevel=tlevel,
             variance=variance,
@@ -446,7 +442,6 @@ class TreatmentEffectsPsmatch:
                 nopvalues=self.nopvalues,
                 pstolerance=self.pstolerance,
                 generate=self.generate,
-                osample=self.osample,
                 control_level=self.control,
                 treated_level=self.tlevel,
                 variance=self.variance,
@@ -476,7 +471,6 @@ class TreatmentEffectsPsmatch:
             nopvalues=self.nopvalues,
             pstolerance=self.pstolerance,
             generate=self.generate,
-            osample=self.osample,
             control_level=self.control,
             treated_level=self.tlevel,
             variance=self.variance,
@@ -508,7 +502,6 @@ def treatment_effects_psmatch(
     tlevel: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
-    osample: str | None = None,
     fweights: Any = None,
     tmodel: str = "logit",
     nn_variance: int = 2,
@@ -640,7 +633,6 @@ def treatment_effects_psmatch(
         treated_level=tlevel,
         pstolerance=pstolerance,
         generate=generate,
-        osample=osample,
         fweights=fweights,
         tmodel=tmodel,
         nn_variance=nn_variance,
@@ -670,7 +662,6 @@ def _teffects_psmatch_impl(
     treated_level: Any = None,
     pstolerance: float = 1e-5,
     generate: str | None = None,
-    osample: str | None = None,
     fweights: Any = None,
     variance: bool = True,
     hetprobit_covariates: Any = None,

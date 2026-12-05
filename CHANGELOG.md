@@ -7,6 +7,36 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.25] - 2026-12-06
+
+### Fixed
+
+- **`teoverlap` draws `P(treat = 1)` itself, not its complement.** A side-by-side against Stata made the
+  error visible: westata drew the mass between 0.51 and 1.00 while Stata drew it at 0 with an x-axis of
+  roughly -2..0.6. The score on that sample (nsw_dw treated + cps_controls) spans `3.8e-06 .. 0.488`, so
+  Stata plots the propensity score directly.
+
+  An earlier commit applied `1 - p` on the strength of a small-sample measurement where both arms straddled
+  0.5 -- there the two orientations look alike, so the reading was wrong, and only a sample with tiny
+  scores exposes it. The flip is gone.
+
+- **`teoverlap` draws a kernel density, not a histogram.** Stata uses `kdensity`. A histogram collapses
+  16,000 observations spanning `5e-06 .. 0.49` into a single bar, which is not what the reference shows.
+  It now draws a gaussian kernel density with Scott's bandwidth (Silverman's rule, Stata's default),
+  falling back to a spike for a degenerate arm.
+
+  On that sample the two now agree on shape and x-range -- a sharp peak at 0 decaying across 0..0.5, with
+  the control curve the higher of the two near the origin. The y-axis magnitudes still differ because
+  Stata's `kdensity` scaling depends on its bandwidth; the shape and x-range, which is what the plot is
+  read for, match.
+
+### Note
+
+488 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.24] - 2026-12-05
 
 ### Fixed

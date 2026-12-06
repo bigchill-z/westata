@@ -74,7 +74,6 @@ def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
     [
         ("firststage", [1.0] * 200),
         ("dropmissing", True),
-        ("nwindows", 5),
     ],
 )
 def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
@@ -88,7 +87,6 @@ def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
     "option, value",
     [
         ("dropmissing", True),
-        ("nwindows", 5),
     ],
 )
 def test_rdwinselect_refuses_what_it_cannot_honour(option, value) -> None:
@@ -432,3 +430,12 @@ def test_rdrandinf_interfci_rejects_statistics_it_cannot_serve() -> None:
             Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=20, seed=1,
             interfci=0.95, statistic="all",
         )
+
+
+def test_rdwinselect_nwindows_is_an_alias_for_windows() -> None:
+    """rdwinselect.ado line 19: `NWindows(real 10)` is the window count, same default as `windows`."""
+
+    named = ws.rdwinselect(X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1)
+    aliased = ws.rdwinselect(X, cutoff=0.0, obsmin=10, obsstep=5, nwindows=5, reps=50, seed=1)
+    assert named.windows == aliased.windows
+    assert len(aliased.windows) == 5

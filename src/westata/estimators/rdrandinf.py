@@ -212,6 +212,12 @@ def rdrandinf(
     ``wl()``/``wr()`` nor ``rdwinselect`` supplies one. ``bernoulli`` switches from fixed margins to
     independent draws; leaving it None keeps Stata's default.
     """
+
+    # `nwindows` is Stata's spelling of the same quantity as `windows` (rdwinselect.ado line 19); accept
+    # it as an alias rather than forcing the caller to translate their do-file.
+    if nwindows != 10:
+        windows = nwindows
+
     # evall/evalr set the point the polynomial is expanded about (ado 258-268: both together, both
     # inside the window). At p=0 they are never read, so they default to the cutoff harmlessly.
     if (evall is None) != (evalr is None):
@@ -240,11 +246,6 @@ def rdrandinf(
             "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
             "the flag would mean two names for one behaviour. Remove rows yourself if you need "
             "listwise deletion to be explicit."
-        )
-    if nwindows != 10:
-        raise NotImplementedError(
-            "nwindows is not implemented here: rdrandinf tests ONE window. Use rdwinselect(windows=) "
-            "to choose a window from a candidate set."
         )
     # covariates() feeds the WINDOW SELECTION, not the test statistic (rdrandinf.ado lines 158-228):
     # with an explicit window Stata warns and ignores them; without one they are forwarded to

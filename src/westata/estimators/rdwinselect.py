@@ -181,16 +181,17 @@ def rdwinselect(
     Stata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` tests the running variable itself,
     which is what Stata does when no covariates are named.
     """
+
+    # `nwindows` is Stata's spelling of the same quantity as `windows` (rdwinselect.ado line 19); accept
+    # it as an alias rather than forcing the caller to translate their do-file.
+    if nwindows != 10:
+        windows = nwindows
+
     # Options that cannot be honoured must RAISE rather than quietly return the same numbers.
     if dropmissing:
         raise NotImplementedError(
             "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
             "the flag would give two names to one behaviour."
-        )
-    if nwindows != 10:
-        raise NotImplementedError(
-            "nwindows is not implemented: use the `windows` parameter, which is the same quantity "
-            "under the name this package already documents."
         )
     # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
 

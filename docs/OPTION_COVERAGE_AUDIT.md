@@ -1106,7 +1106,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 切换到渐近 p 值；实测 0.420000 → 0.511252 |
 | `INTERFci(#)` | `interfci=` | ✅ | 本轮 | 置换分布的中央分位数区间（ado 751–759）；**它是 alpha**（ado 881 显示 `(1-interfci)*100`%）；仅 diffmeans/ksmirnov/ranksum |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
-| `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `rdwinselect(windows=)` |
+| `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量的另一种拼写**（ado 第 19 行，默认均为 10） |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |
 | `FIRSTstage()` | `firststage=` | ⛔ | 本轮 | 拒绝：未实现模糊设计 |
 | `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
@@ -1126,7 +1126,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | 左右各自推进，不做最后的对齐步骤（ado 181–190） |
 | `WMASSpoints` | `wmasspoints=` | ✅ | 本轮 | 三条规则（ado 136/144/171/249）：与 `obsmin`/`obsstep` 互斥、无重复值报错、每步推进**一个 mass point**并强制非对称搜索 |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上理由） |
-| `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `windows=` |
+| `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量**（ado 第 37 行），只转发给 `rdwinselect` |
 | `NOWARN` | 无 | ➖ | | **本包不发该警告**，故不提供该开关（负面开关，API 检查器会拦） |
 | `plot` | 无 | ➖ | | 绘图 |
 

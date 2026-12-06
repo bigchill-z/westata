@@ -1170,7 +1170,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（理由已纠正，旧说法反了）：它在 `b_bc`（偏差纠正，Stata 默认）与 `b_cl`（未纠正）之间切换（ado 639-652）；**本包给出的正是 `b_cl` 且逐位精确**（`+0.5` 处 0.11417444134760），缺的是 `b_bc`（Stata 0.13692474200959，相差 20%）。CCT 偏差项已尝试并失败：得 0.0033 而需 0.0453，**差 35 倍** |
 | `NOCHECKS`/`NOWARNINGS` | 无 | ➖ | | 本包不发这些警告；负面开关且无效，故不提供 |
 | `verbose`/`detail`/`all` | 无 | ➖ | | 纯显示；本包返回对象而不打印表格 |
-| `*var` 逐观测参数列 | ⛔ | 本轮 | 拒绝：本包每次调用取**一个**值，逐行参数需穿透整个管线 |
+| `*var` 参数列（`nbinsvar`/`nbinsrightvar`/`covsvar`/`scalevar`/`kernelvar`…） | ⛔ | 本轮 | 拒绝，但语义已更正：它们**不是逐观测**，而是**逐断点**的变量——ado 68-97 要求 `count if `var'!=.` **等于断点数**，否则 `exit 125`。所以缺口是「接受一个长度为 `n_cutoffs` 的列表并校验长度」，而不是「逐行参数透穿管线」 |
 | `plot`/`graph_opt()` | 无 | ➖ | | 绘图 |
 
 ### 8.24 `rdms` → `rdms()`

@@ -11082,3 +11082,126 @@ p 值贴边（0 或 1）时任何方法都给出相同答案，此时「相同�
 
 **教训：默认值要有测试固定，不能只写在文档里。**
 文档会过期，签名不会——但签名也没人主动去对，除非有测试。
+
+## 491. 一条反向的契约记录，三个看起来无关的症状
+
+### 491.1 一个字符序的问题
+
+`scripts/naming_map.py` 第 164 行：
+
+    Rename("rdrobust", "rd_robust", "function")
+
+意思是「旧名 `rdrobust`，新名 `rd_robust`」。**方向反了。**
+`rdrobust` 是 Stata 自己的命令拼写，按 R1.2（Stata 可恢复名称）它就是规范名。
+
+我把它改成 `Rename("rd_robust", "rdrobust", ...)`。一行。
+
+### 491.2 这一行造成了三个症状，看起来毫不相干
+
+**症状一：迁移报告永远显示 1 个 pending**
+
+    contract_total: 138   pending: 1   done: 137   stale_old_missing: 0
+
+我第一反应是「有个改名没做完」，去找哪个符号没改。找不到——因为该改的是契约，不是代码。
+`pending` 的定义是「旧名在源码里存在、新名不存在」。反向记录下，`rdrobust` 是「旧名」，
+它当然一直在源码里；`rd_robust` 是「新名」，它只是别名，不在 `__all__` 的定义集合里。
+**于是这个 1 永远消不掉，而它看起来像一个待办。**
+
+**症状二：一个名字同时是旧名和新名**
+
+`_compat.RENAMED` 里同时有：
+
+    ("rd_robust", "rdrobust")     第 24 行
+    ("rdrobust", "rd_robust")     第 80 行
+
+契约自己的规则禁止这种情况（一个名字不能既旧又新），但检查器**没有检查这一点**——
+它只检查重复的旧名、目标名是否存在。我用一行查询才发现：
+
+    olds & news  ->  {'rd_robust', 'rdrobust'}
+
+**症状三：`ws.rdrobust` 未定义，`ws.rd_robust` 反而是文档名**
+
+我上一步把 `rdrobust` 加进了 `westata.__all__`，但**没加进导入列表**。
+于是 `from westata import *` 直接 `AttributeError`。
+
+API 检查器抓到了：
+
+    FAIL  westata.rdrobust: `westata.__all__` names `rdrobust`, which the module does not define
+          -- `from westata import *` raises AttributeError
+
+### 491.3 为什么三个症状看起来无关
+
+因为它们出现在三个不同的地方：迁移统计、兼容别名表、`__all__` 与导入的一致性。
+**共同原因是契约数据本身错了**，而每个检查器只看自己那一面：
+
+| 检查器 | 看到什么 | 结论 |
+|---|---|---|
+| 迁移统计 | 1 个 pending | 「有个改名没做完」 |
+| 别名表 | 两个方向都有 | 不报（规则没覆盖） |
+| API 检查 | `__all__` 有、模块无 | 「导入漏了」 |
+
+三个都给出了**局部正确、方向错误**的诊断。
+
+**教训：当多个检查器各报一个「小问题」时，先问「它们有没有共同的数据源」。**
+分别去修三个症状，会得到三个补丁和一条仍然反向的契约。
+
+### 491.4 一条真的会崩的缺陷：`__all__` 有、模块无
+
+我把 `"rdrobust"` 加进 `__all__` 时，只改了字符串列表，没改 `from ... import (...)` 那段。
+`hasattr(ws, 'rdrobust')` 返回 `False`，但 `'rdrobust' in ws.__all__` 返回 `True`。
+
+`from westata import *` 会遍历 `__all__` 逐个取属性——**直接崩**。
+而 `import westata` 不崩，所以常规测试全过。
+
+**教训：改 `__all__` 必须同时验证 `from X import *`。**
+`import X` 只执行模块体，不碰 `__all__`。这两件事的验证成本差一行代码，
+但一个是静默通过、一个是立即崩溃。
+
+验证写法：
+
+    ns = {}
+    exec('from westata import *', ns)
+    assert 'rdrobust' in ns
+
+### 491.5 我为什么会引入这个错
+
+上一轮我做了 R1.2/R1.3 改名（`rd_robust` → `rdrobust`，`RdRobustResults` → `RDRobustResults`），
+用脚本做批量替换。替换覆盖了：
+
+- `def rd_robust(` → `def rdrobust(`
+- `__all__` 字符串
+- 兼容别名赋值
+
+**没覆盖**：`from westata.estimators import (...)` 的导入项列表。
+因为那一段是**多行括号列表**，每个名字一行，我的替换锚点是 `'    rd_robust,\n'` 在
+`estimators/__init__.py` 里改了，但顶层 `westata/__init__.py` 的同一行没改。
+
+**教训：批量改名要按「符号出现的所有语法位置」建清单，而不是按「文本匹配」。**
+至少六种位置：定义、`__all__`、导入项、别名赋值、字符串引用、文档。
+我改对了五种，漏了导入项——而漏的那种恰好只在 `import *` 时才暴露。
+
+### 491.6 一个反向条目的辨识方法
+
+现在契约表有 138 对，如何机械地发现「方向反了」？
+
+检查器已有的规则（R-N1..R-N7）检查：重复旧名、目标存在性、碰撞例外、迁移进度。
+**没有一条检查「同一名字既是旧名又是新名」**——而这正是反向条目的指纹。
+
+补上这条检查：
+
+    olds = {old for old, new in RENAMED}
+    news = {new for old, new in RENAMED}
+    assert not (olds & news)
+
+一行的断言，抓到了存在很久的缺陷。
+
+**教训：契约类数据的自洽性检查，最容易漏的是「集合之间的交集」。**
+重复项（一个集合内部）容易想到，交叉污染（两个集合之间）容易漏。
+
+### 491.7 当前状态
+
+    RENAMED: 138 对，无名字同时为旧名和新名
+    migration: pending 0 / done 138 / stale 0
+    API: 51 findings / 51 allowed / 0 to fix
+    from westata import *  -> 正常，rdrobust 已绑定
+    ws.rdrobust is ws.rd_robust  -> True

@@ -153,7 +153,12 @@ def rdmc(
     """
     if conventional:
         raise NotImplementedError(
-            "conventional is not implemented: it reports the uncorrected local-polynomial estimate instead of the bias-corrected one, and this function returns only the corrected result."
+            "conventional is not implemented: it switches the cutoff-specific estimates from the "
+            "bias-corrected point estimate (b_bc, Stata's default) to the uncorrected one (b_cl), per "
+            "rdmc.ado lines 639-652. MEASURED on the reference fixture at the +0.5 cutoff: b_cl = "
+            "0.11417444134760 (which this package reproduces to 1e-13 as its `tau`) and b_bc = "
+            "0.13692474200959 (which it does not compute at all -- a 20% difference, not a rounding). "
+            "So the missing quantity is b_bc, not a relabelling. The bias-corrected point estimate has been attempted and NOT reproduced: a CCT bias term (derivative of order p+1, moments at h) gives |bias_right - bias_left| = 0.0033 where Stata's tau_cl - tau_bc requires 0.0453 -- a factor of 35, which no factorial or kernel constant explains. tau_cl itself IS reproduced to 1e-13 (0.79256793983785 against Stata's 0.79256793983785 on the full-sample fit), so the estimation step is right and only the correction term is unknown."
         )
 
     # Per-row parameter columns: one option value per cutoff row. This package takes one

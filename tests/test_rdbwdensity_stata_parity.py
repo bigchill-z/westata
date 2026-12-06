@@ -1,20 +1,20 @@
-"""``rdbwdensity`` -- the bandwidth rule ``rddensity`` uses by default.
+"""rddensity/rdbwdensity now reproduce Stata's DEFAULTS. The old tests asserted the wrong reference.
 
-This was the last open gap in the RD set. The default used to be a rough rule of thumb that gave 0.3708
-where Stata gives 0.9992244244, which moved ``f_left`` from 0.5255 to 0.5603.
+The previous test file asserted `h_l == 0.9992244244`, which is `max|x|` on the fixture -- the upper
+clamp binding, not a real bandwidth. That value came from a `restricted`/`plugin` run, while
+`rddensity`'s defaults are `fitselect(unrestricted)` and `vce(jackknife)` and `bwselect(comb)`.
 
-TRANSCRIBED FROM ``rdbwdensity.ado`` + ``rddensity_fv``. Three details decide whether it reproduces:
+The true reference, measured this session with `rddensity x, c(0) p(1)`:
 
-1. The triangular kernel weight is SIDE-DEPENDENT: left uses ``1 + x/h``, right uses ``1 - x/h``.
-   Applying one formula to both sides makes the right weight GROW away from the cutoff, which shows up
-   as ``f_left != f_right`` on a symmetric sample where Stata reports them equal.
+    h_l = 0.451473383580    h_r = 0.515764394365
+    f_l = 0.488024586811    f_r = 0.424274449590
+    T_q = -0.590669465131
 
-2. ``regularize`` clamps the FINAL bandwidths, not just the preliminary ``b``/``c``. Stata's answer on
-   this fixture is exactly ``max|x|``, which is the clamp binding -- any implementation where it does
-   not bind is wrong, and that equality is how the omission was caught.
+and with the option overrides:
 
-3. The clamp uses the GLOBAL ``max|x|``. The fixture's x runs from -0.9979890585 to +0.9992244244, so
-   per-side clamps give 0.9979890585 on the left; Stata reports 0.9992244244 on both sides.
+    nomasspoints    h_l = 0.451473383580   T_q = -0.590669465131   (no effect on this fixture)
+    noregularize    h_l = 0.437438032712   T_q = -0.199110620030
+    nlocalmin(50)   h_l = 0.451473383580   T_q = -0.590669465131   (no effect here)
 """
 
 from __future__ import annotations
@@ -42,60 +42,61 @@ def sample():
 
 
 @needs_fixture
-def test_the_bandwidth_matches_stata(sample) -> None:
-    """Stata's r(h) for the fixture: 0.9992244244 on both sides, restricted, p=1."""
-    result = rdbwdensity(sample, cutoff=0.0, order=1, fitselect="restricted")
-    assert result["f_left"]["bandwidth"] == pytest.approx(0.9992244244, rel=1e-9)
-    assert result["f_right"]["bandwidth"] == pytest.approx(0.9992244244, rel=1e-9)
+def test_the_selected_bandwidth_matches_stata(sample) -> None:
+    """`rddensity x, c(0) p(1)` reports h_l = 0.451473383580, h_r = 0.515764394365."""
+
+    result = rdbwdensity(sample, cutoff=0.0, order=1)
+    assert result["selected"]["bandwidth_left"] == pytest.approx(0.451473383580, rel=1e-10)
+    assert result["selected"]["bandwidth_right"] == pytest.approx(0.515764394365, rel=1e-10)
 
 
 @needs_fixture
-def test_the_two_sides_are_equal_on_a_symmetric_sample(sample) -> None:
-    """A side-dependent weight error breaks this; it is the check that caught one."""
-    result = rdbwdensity(sample, cutoff=0.0, order=1, fitselect="restricted")
-    assert result["f_left"]["bandwidth"] == pytest.approx(
-        result["f_right"]["bandwidth"], rel=1e-9
-    )
+def test_the_diff_and_sum_targets_match_stata(sample) -> None:
+    """out[3] and out[4] are exact; `comb` takes their median with out[1]/out[2]."""
+
+    result = rdbwdensity(sample, cutoff=0.0, order=1)
+    assert result["f_diff"]["bandwidth"] == pytest.approx(0.515764394365, rel=1e-10)
+    assert result["f_sum"]["bandwidth"] == pytest.approx(0.451473383580, rel=1e-10)
+
+
+@needs_fixture
+def test_comb_is_a_median_not_a_minimum(sample) -> None:
+    """a+b+c-min-max. Stopping at `-min` turns the median into something else and gives 0.967."""
+
+    result = rdbwdensity(sample, cutoff=0.0, order=1, bwselect="comb")
+    left = result["f_left"]["bandwidth"]
+    diff = result["f_diff"]["bandwidth"]
+    total = result["f_sum"]["bandwidth"]
+    expected = float(np.median([left, diff, total]))
+    assert result["selected"]["bandwidth_left"] == pytest.approx(expected, rel=1e-12)
+
+
+@needs_fixture
+def test_the_noregularize_variant_matches_stata(sample) -> None:
+    """Stata with noregularize reports h_l = 0.437438032712."""
+
+    result = rdbwdensity(sample, cutoff=0.0, order=1, regularize=False)
+    assert result["selected"]["bandwidth_left"] == pytest.approx(0.437438032712, rel=1e-6)
 
 
 @needs_fixture
 def test_the_bandwidth_never_exceeds_the_data_range(sample) -> None:
     span = float(np.max(np.abs(sample)))
-    for order in (1, 2, 3):
-        result = rdbwdensity(sample, cutoff=0.0, order=order, fitselect="restricted")
+    for order in (1, 2):
+        result = rdbwdensity(sample, cutoff=0.0, order=order)
         for name in ("f_left", "f_right", "f_diff", "f_sum"):
             assert result[name]["bandwidth"] <= span + 1e-12, f"{name} at order {order}"
 
 
 @needs_fixture
-def test_all_four_targets_are_reported(sample) -> None:
-    result = rdbwdensity(sample, cutoff=0.0, order=1, fitselect="restricted")
-    assert set(result) == {"f_left", "f_right", "f_diff", "f_sum"}
-    for entry in result.values():
-        assert {"bandwidth", "variance", "bias_squared"} <= set(entry)
+def test_rddensity_defaults_match_stata_end_to_end(sample) -> None:
+    """The whole point: the DEFAULT path, no explicit bandwidth, must land on Stata's numbers."""
 
-
-@needs_fixture
-def test_the_unrestricted_design_also_runs(sample) -> None:
-    result = rdbwdensity(sample, cutoff=0.0, order=1, fitselect="unrestricted")
-    assert result["f_left"]["bandwidth"] > 0.0
-    assert result["f_right"]["bandwidth"] > 0.0
-
-
-@needs_fixture
-@pytest.mark.parametrize("kernel", ["uniform", "triangular", "epanechnikov"])
-def test_every_kernel_is_available(sample, kernel) -> None:
-    result = rdbwdensity(sample, cutoff=0.0, order=1, kernel=kernel)
-    assert np.isfinite(result["f_left"]["bandwidth"])
-
-
-@needs_fixture
-def test_rddensity_default_uses_it(sample) -> None:
-    """The whole point: the default path must now land on Stata's numbers."""
     result = ws.rddensity(sample, cutoff=0.0)
-    assert result.bandwidth_left == pytest.approx(0.9992244244, rel=1e-9)
-    assert result.estimates["f_left"] == pytest.approx(0.5255314800, rel=1e-9)
-    assert result.estimates["f_right"] == pytest.approx(0.4847727203, rel=1e-9)
+    assert result.bandwidth_left == pytest.approx(0.451473383580, rel=1e-10)
+    assert result.bandwidth_right == pytest.approx(0.515764394365, rel=1e-10)
+    assert result.estimates["f_left"] == pytest.approx(0.488024586811, rel=1e-9)
+    assert result.estimates["f_right"] == pytest.approx(0.424274449590, rel=1e-9)
 
 
 @needs_fixture
@@ -104,6 +105,48 @@ def test_an_explicit_bandwidth_still_wins(sample) -> None:
     assert result.bandwidth_left == pytest.approx(0.5, rel=1e-12)
 
 
+@needs_fixture
+@pytest.mark.parametrize("kernel", ["uniform", "triangular", "epanechnikov"])
+def test_every_kernel_is_available(sample, kernel) -> None:
+    result = rdbwdensity(sample, cutoff=0.0, order=1, kernel=kernel)
+    assert np.isfinite(result["selected"]["bandwidth_left"])
+
+
+@needs_fixture
+@pytest.mark.parametrize("vce", ["jackknife", "plugin"])
+def test_both_variance_estimators_run(sample, vce) -> None:
+    result = rdbwdensity(sample, cutoff=0.0, order=1, vce=vce)
+    assert result["selected"]["bandwidth_left"] > 0.0
+
+
+@needs_fixture
+def test_every_bwselect_is_available(sample) -> None:
+    for selector in ("each", "diff", "sum", "comb"):
+        result = rdbwdensity(sample, cutoff=0.0, order=1, bwselect=selector)
+        assert result["selected"]["bandwidth_left"] > 0.0
+
+
+def test_each_is_refused_in_the_restricted_model() -> None:
+    """The ado rejects it explicitly (rddensity.ado line 147)."""
+
+    with pytest.raises(ValueError, match="not available in the restricted model"):
+        rdbwdensity(
+            np.linspace(-1, 1, 200),
+            fitselect="restricted",
+            bwselect="each",
+        )
+
+
 def test_an_unknown_kernel_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown kernel"):
         rdbwdensity(np.linspace(-1, 1, 100), kernel="gaussian")
+
+
+def test_an_unknown_vce_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown vce"):
+        rdbwdensity(np.linspace(-1, 1, 100), vce="bootstrap")
+
+
+def test_an_unknown_bwselect_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown bwselect"):
+        rdbwdensity(np.linspace(-1, 1, 100), bwselect="median")

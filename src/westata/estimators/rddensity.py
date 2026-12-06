@@ -274,10 +274,16 @@ def rddensity(
     *,
     cutoff: float = 0.0,
     order: int = 1,
-    fitselect: str = "restricted",
+    fitselect: str = "unrestricted",
     kernel: str = "triangular",
     bandwidth: float | tuple[float, float] | None = None,
     test_order: int | None = None,
+    vce: str = "jackknife",
+    bwselect: str = "comb",
+    masspoints: bool = True,
+    regularize: bool = True,
+    nlocalmin: int = -1,
+    nuniquemin: int = -1,
 ) -> RDDensityResults:
     """Stata's ``rddensity``: test whether the running variable's density is continuous at ``cutoff``.
 
@@ -312,11 +318,23 @@ def rddensity(
         # rough rule of thumb (C * sd * n^-0.2) that gave 0.3708 where Stata gives 0.9992244244.
         from westata.estimators.rdbwdensity import rdbwdensity
 
+        # rddensity uses bwselect(comb), whose value is the MEDIAN of three targets -- reading
+        # f_left/f_right directly gives the raw rows and is off by 14% on the fixture.
         selection = rdbwdensity(
-            x, cutoff=0.0, order=fitted_degree, fitselect=fitselect, kernel=kernel
+            x,
+            cutoff=0.0,
+            order=order,   # rdbwdensity takes p, NOT the q=p+1 the fit uses
+            fitselect=fitselect,
+            kernel=kernel,
+            vce=vce,
+            bwselect=bwselect,
+            masspoints=masspoints,
+            regularize=regularize,
+            nlocalmin=nlocalmin,
+            nuniquemin=nuniquemin,
         )
-        bandwidth_left = selection["f_left"]["bandwidth"]
-        bandwidth_right = selection["f_right"]["bandwidth"]
+        bandwidth_left = selection["selected"]["bandwidth_left"]
+        bandwidth_right = selection["selected"]["bandwidth_right"]
     elif isinstance(bandwidth, (int, float)):
         bandwidth_left = bandwidth_right = float(bandwidth)
     else:

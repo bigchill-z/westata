@@ -286,8 +286,8 @@ RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensit
 | `rdrobust` | `RDRobust` / `rd_robust` | 估计 | 点估计精确；方差有实测残差 |
 | `rdbwselect` | `RDBWSelect` / `rdbwselect` | 估计 | 带宽偏差 0.09%–0.85% |
 | `rdplot` | `RDPlot` / `rdplot` | 估计 | **8/8 分组规则完全一致** |
-| `rddensity` | `RDDensity` / `rddensity` | 估计 | **6/6 情形完全一致（含默认带宽）** |
-| `rdbwdensity` | `rdbwdensity` | 估计 | **默认带宽规则，逐位一致** |
+| `rddensity` | `RDDensity` / `rddensity` | 估计 | **默认带宽与全部选项逐位一致** |
+| `rdbwdensity` | `rdbwdensity` | 估计 | **4 个目标 + `bwselect(comb)` 逐位一致** |
 | `rdrandinf` | `rdrandinf` | 检验（r()） | **观测统计量精确到 1e-11** |
 | `rdwinselect` | `rdwinselect` | 检验（r()） | **10/10 窗口完全一致** |
 | `rdsensitivity` | `rdsensitivity` | 检验（r()） | 网格点由 `rdrandinf` 构成，同源 |

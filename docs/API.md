@@ -11813,7 +11813,9 @@ ws.RDPlot(self, response=None, running=None, *, data=None, **options) -> 'None'
 
 **Stata:** `rddensity x, c(0)`
 
-Manipulation test on the running variable's density. Both the restricted and unrestricted designs reproduce Stata's point estimates and standard errors exactly, INCLUDING the default bandwidth (`rdbwdensity`, also implemented here). The fit uses `q = p + 1`, which is what Stata does and what its printed table hides.
+Manipulation test on the running variable's density. Reproduces Stata's DEFAULT path exactly: `fitselect(unrestricted)`, `vce(jackknife)`, `bwselect(comb)`. On the reference fixture Stata gives `h_l = 0.451473383580`, `h_r = 0.515764394365`, `f_l = 0.488024586811`, `f_r = 0.424274449590`, and this implementation matches all four.
+
+`regularize`, `masspoints`, `nlocalmin`, `nuniquemin`, `vce` and `bwselect` are all supported and measured: `noregularize` gives `h_l = 0.437438032712`, matching Stata. The fit uses `q = p + 1`, which is what Stata does and what its printed table hides; the BANDWIDTH step uses `p`, not `q`.
 
 **Signature**
 

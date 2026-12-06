@@ -11813,7 +11813,9 @@ ws.RDPlot(self, response=None, running=None, *, data=None, **options) -> 'None'
 
 **Stata:** `rddensity x, c(0)`
 
-Manipulation test on the running variable's density. Both the restricted and unrestricted designs reproduce Stata's point estimates and standard errors. The fit uses `q = p + 1`, which is what Stata does and what its printed table hides.
+Manipulation test on the running variable's density. With the bandwidth supplied explicitly, the restricted and unrestricted designs reproduce Stata's point estimates and standard errors exactly; the fit uses `q = p + 1`, which is what Stata does and what its printed table hides.
+
+**Known gap:** the DEFAULT bandwidth comes from Stata's `rdbwdensity` rule, which is not transcribed. On the reference fixture the default is 0.3708 against Stata's 0.9992, which moves `f_left` from 0.5255 to 0.5603. Pass `bandwidth=(h_left, h_right)` for an exact result.
 
 **Signature**
 

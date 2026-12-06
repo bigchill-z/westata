@@ -7,6 +7,31 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.30] - 2026-12-06
+
+### Reverted
+
+- **The weighted box in `tebalance box` is withdrawn.** 0.6.29 built the Matched panel's control box from
+  the WEIGHTED quantiles of the propensity-score distribution, on the strength of a measurement against
+  Stata's figure 15.7 (weighted median `.2565` versus unweighted donors' `.1239`). That change has been
+  reverted deliberately, and `tebalance box` draws the plain donor sample again.
+
+  **The reason was not recorded in the revert commit, which carries only "This reverts commit 349ad1f9".**
+  This entry exists so the withdrawal is visible in the release history rather than silently reversed; the
+  measured motivation above is preserved for whoever revisits it, along with the finding that reproducing
+  Stata by REPLICATING controls by rounded weight does not work (the reuse weights reach 3221, so rounding
+  loses most of the mass).
+
+  The revert also removes `tests/test_tebalance_weighted_box.py` and the treated-side weight-1 default.
+  psmatch/teffects/teoverlap/tebalance tests go from 510 to 505.
+
+### Note
+
+The one-panel-scale fix from 0.6.28 stands. `check_naming` 0 findings; `check_api_conventions` 41 findings,
+41 allowed, 0 to fix.
+
+---
+
 ## [0.6.29] - 2026-12-06
 
 ### Fixed

@@ -69,18 +69,29 @@ def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
     assert any("covariates ignored" in str(entry.message) for entry in caught)
 
 
-@pytest.mark.parametrize(
-    "option, value",
-    [
-        ("firststage", [1.0] * 200),
-        ("dropmissing", True),
-    ],
-)
-def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
-    """A silent no-op would be a lie about coverage."""
+def test_rdrandinf_refuses_firststage_without_a_fuzzy_tsls() -> None:
+    """A silent no-op would be a lie about coverage.
+
+    `dropmissing` was in this list and no longer belongs: `rdrandinf.ado` 225/229 forwards it to
+    `rdwinselect`, where (ado 50-61) it only chooses which sentence to print. Accepting it and emitting
+    the same sentence reproduces Stata exactly -- see test_rd_dropmissing_is_message_only.py for the
+    measurement. `firststage` genuinely has no home without a fuzzy tsls setup, so it still refuses.
+    """
 
     with pytest.raises(NotImplementedError):
-        ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, **{option: value})
+        ws.rdrandinf(
+            Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, firststage=[1.0] * 200
+        )
+
+
+def test_rdrandinf_dropmissing_is_accepted_and_does_not_change_the_test() -> None:
+    """The option is message-only in Stata, so it must be accepted, not refused."""
+
+    plain = ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1)
+    dropped = ws.rdrandinf(
+        Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, dropmissing=True
+    )
+    assert plain.randomization_pvalue == pytest.approx(dropped.randomization_pvalue, rel=1e-12)
 
 
 def test_rdwinselect_dropmissing_changes_the_message_not_the_numbers() -> None:

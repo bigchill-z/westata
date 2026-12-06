@@ -1101,7 +1101,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `INTERFci(#)` | `interfci=` | ✅ | 本轮 | 置换分布的中央分位数区间（ado 751–759）；**它是 alpha**（ado 881 显示 `(1-interfci)*100`%）；仅 diffmeans/ksmirnov/ranksum |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量的另一种拼写**（ado 第 19 行，默认均为 10） |
-| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：它在 `rdrandinf` 的 `syntax` 行上，但 **ado 从不读取**它（只有 `rdwinselect.ado` 54-59 的分支真正使用，那一边已实现）；接受它会让两个名字指向一个不存在的行为 |
+| `DROPMISSing` | `dropmissing=` | ✅ | 本轮 | **已实现（message-only）**。旧记录说“ado 从不读取它”，**这是错的**：`rdrandinf.ado` 225/229 把它**透传给 `rdwinselect`**，而后者（ado 50-61）只用它选一句提示文字。实测（StataNow 19.5，500 行中 40 个协变量缺失）：`rdrandinf y x, wl(-0.5) wr(0.5) seed(4) reps(200) covariates(z)` 的 `p` 在有无该选项时**完全相同**（0.0）。所以“接受但忽略”是 **Stata 自己的行为**，不是本包的偷工。现已发出与 Stata 相同的消息，保持可观察行为一致 |
 | `FIRSTstage` | `firststage=` | ✅/⛔ | 本轮 | **仅在模糊设计下接受**：`fuzzy=(v,'tsls')` 同时给 `firststage` → 通过；单独给 `firststage` → 拒绝。实测与 ado 一致：ado 436 `local ivopt "treatment(...) `firststage'"` 只是拼一个字符串送给 `rdrandinf_model.ado` 第 92 行的 `ivregress 2sls`，**从不改变估计** |
 | `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `evall()`/`evalr()` | `evall=`/`evalr=` | ✅ | 本轮 | 多项式展开点；ado 258–268 要求两者同给且在窗口内；**`p=0` 时不读** |

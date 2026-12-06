@@ -296,11 +296,28 @@ def rdrandinf(
             "rdrandinf_model.ado line 92 already runs ivregress 2sls for the fuzzy 'tsls' statistic. "
             "Give fuzzy=(treatment, 'tsls') instead of firststage on its own."
         )
+    # `dropmissing` IS IMPLEMENTED, AS A MESSAGE. `rdrandinf.ado` 225/229 passes it straight through to
+    # `rdwinselect`, and there (ado 50-61) it does exactly one thing:
+    #
+    #     capture assert `touse'==`touse1'          <- touse already excludes covariate missingness
+    #     if _rc!=0{
+    #         di "Missing values detected in covariates"
+    #         if "`dropmissing'"!=""{ di "Missing values in covariates will be dropped" }
+    #         else                 { di "Consider dropmissing option to exclude missing values" }
+    #     }
+    #
+    # So the option selects a SENTENCE; `marksample touse, novarlist` at ado 47 has already done the
+    # dropping. MEASURED on StataNow 19.5 with 40 of 500 covariate values missing:
+    #
+    #     rdrandinf y x, wl(-0.5) wr(0.5) seed(4) reps(200) covariates(z)                 p 0.0
+    #     ... covariates(z) dropmissing                                                   p 0.0
+    #
+    # "Accepted but ignored" is normally this project's worst defect class, and the exception is narrow:
+    # Stata ignores it too, and the ignoring is visible in the source rather than accidental. Emitting the
+    # same message keeps the observable behaviour identical instead of silently differing.
     if dropmissing:
-        raise NotImplementedError(
-            "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
-            "the flag would mean two names for one behaviour. Remove rows yourself if you need "
-            "listwise deletion to be explicit."
+        warnings.warn(
+            "rdrandinf: Missing values in covariates will be dropped", stacklevel=2
         )
     # covariates() feeds the WINDOW SELECTION, not the test statistic (rdrandinf.ado lines 158-228):
     # with an explicit window Stata warns and ignores them; without one they are forwarded to

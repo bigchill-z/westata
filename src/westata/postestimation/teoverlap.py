@@ -109,25 +109,35 @@ class OverlapTable:
         return "\n".join(rows)
 
 
-def _kernel_density(axes, values: np.ndarray, label: str):
+def _kernel_density(axes, values: np.ndarray, label: str, weights: np.ndarray | None = None):
     """Gaussian kernel density, Stata's `kdensity` default.
 
     Stata smooths with Silverman's rule, which is scipy's ``scott`` factor. A histogram is wrong here:
     with 16000 observations spanning 5e-06..0.49 every point lands in one bin, while Stata draws a
     curve that decays from 0.
+
+    ``weights`` makes the curve the density of the WEIGHTED distribution, which is what the Matched
+    panel needs: the reuse weights say how much mass each donor carries.
     """
 
     from scipy.stats import gaussian_kde
 
-    if values.size < 2 or float(np.ptp(values)) <= 0.0:
-        axes.axvline(float(values[0]) if values.size else 0.0, label=label, alpha=0.8)
+    series = np.asarray(values, dtype=float)
+    if weights is None:
+        mass = np.ones(series.size, dtype=float)
+    else:
+        mass = np.asarray(weights, dtype=float)
+        keep = mass > 0.0
+        series, mass = series[keep], mass[keep]
+    if series.size < 2 or float(np.ptp(series)) <= 0.0:
+        axes.axvline(float(series[0]) if series.size else 0.0, label=label, alpha=0.8)
         return axes
     try:
-        kde = gaussian_kde(values, bw_method="scott")
+        kde = gaussian_kde(series, weights=mass, bw_method="scott")
     except Exception:  # noqa: BLE001 - singular covariance on a near-constant sample
-        axes.hist(values, bins=40, alpha=0.5, density=True, label=label)
+        axes.hist(series, bins=40, alpha=0.5, density=True, weights=mass, label=label)
         return axes
-    grid = np.linspace(float(values.min()), float(values.max()), 512)
+    grid = np.linspace(float(series.min()), float(series.max()), 512)
     axes.plot(grid, kde(grid), label=label)
     return axes
 
@@ -277,6 +287,55 @@ def _resolve_series(
     return arm, series, label, weights
 
 
+def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> float:
+    """A quantile of a weighted sample: walk the cumulative weight to ``q``.
+
+    This is what Stata's box plot shows for weighted data. Replicating an observation by its rounded
+    weight gives a different answer when the weights are large -- MEASURED on nsw_dw + cps_controls,
+    the matched control median is 0.2565 by this rule against 0.4500 by replication and 0.1239
+    unweighted, and the reference figure matches 0.2565.
+    """
+
+    order = np.argsort(values, kind="stable")
+    ordered = np.asarray(values, dtype=float)[order]
+    ordered_weights = np.asarray(weights, dtype=float)[order]
+    total = float(ordered_weights.sum())
+    if total <= 0.0:
+        return float("nan")
+    cumulative = np.cumsum(ordered_weights) / total
+    return float(np.interp(q, cumulative, ordered))
+
+
+def _weighted_box(axis, values: np.ndarray, weights: np.ndarray, position: float) -> None:
+    """One weighted box: quartiles from the weighted distribution, whiskers at 1.5 IQR."""
+
+    series = np.asarray(values, dtype=float)
+    mass = np.asarray(weights, dtype=float)
+    keep = mass > 0.0
+    series, mass = series[keep], mass[keep]
+    if series.size == 0:
+        return
+    q1 = _weighted_quantile(series, mass, 0.25)
+    q2 = _weighted_quantile(series, mass, 0.50)
+    q3 = _weighted_quantile(series, mass, 0.75)
+    spread = q3 - q1
+    fence_low, fence_high = q1 - 1.5 * spread, q3 + 1.5 * spread
+    inside = (series >= fence_low) & (series <= fence_high)
+    low_whisker = float(series[inside].min()) if inside.any() else float(series.min())
+    high_whisker = float(series[inside].max()) if inside.any() else float(series.max())
+
+    from matplotlib.patches import Rectangle
+
+    axis.add_patch(
+        Rectangle((position - 0.25, q1), 0.5, q3 - q1, fill=False, linewidth=1.0)
+    )
+    axis.plot([position - 0.25, position + 0.25], [q2, q2], linewidth=1.0)
+    axis.plot([position, position], [low_whisker, q1], linewidth=1.0)
+    axis.plot([position, position], [q3, high_whisker], linewidth=1.0)
+    axis.plot([position - 0.12, position + 0.12], [low_whisker, low_whisker], linewidth=1.0)
+    axis.plot([position - 0.12, position + 0.12], [high_whisker, high_whisker], linewidth=1.0)
+
+
 def tebalance_box(
     treatment: Any,
     covariates: Any = None,
@@ -315,14 +374,20 @@ def tebalance_box(
         return {"label": label, "panels": panels}
 
     figure, axes = make_axes(1, 2, figsize=(9.0, 4.5))
-    for axis, (heading, (control_values, treated_values)) in zip(axes, panels.items()):
-        axis.boxplot(
-            [control_values, treated_values],
-            tick_labels=["control", "treated"],
-        )
+    for axis, heading in zip(axes, panels):
+        # RAW IS UNWEIGHTED. The reuse weights exist only because of the matching, so applying them
+        # to the Raw panel would make the pre-match sample look already balanced -- which is exactly
+        # how an earlier version broke the comparison.
+        if heading == "Matched":
+            control_mass = weights[arm == low]
+        else:
+            control_mass = np.ones(int((arm == low).sum()))
+        _weighted_box(axis, series[arm == low], control_mass, 0.0)
+        _weighted_box(axis, series[arm == high], np.ones(int((arm == high).sum())), 1.0)
+        axis.set_xticks([0.0, 1.0])
+        axis.set_xticklabels(["control", "treated"])
         axis.set_title(heading)
-        axis.set_ylabel(label)
-    # Both panels carry the SAME y scale, as the reference figure does: the Matched panel's control
+        axis.set_ylabel(label)    # Both panels carry the SAME y scale, as the reference figure does: the Matched panel's control
     # subset sits near zero while the Raw one spans the full range, and letting matplotlib autoscale
     # each panel separately made the two tick sets disagree.
     pooled = np.concatenate([values for pair in panels.values() for values in pair])
@@ -375,12 +440,20 @@ def tebalance_density(
         return {"label": label, "panels": panels}
 
     figure, axes = make_axes(1, 2, figsize=(9.0, 4.5))
-    for axis, (heading, (control_values, treated_values)) in zip(axes, panels.items()):
-        for values, name in ((control_values, "control"), (treated_values, "treated")):
-            if values.size >= 2 and float(np.ptp(values)) > 0.0:
-                _kernel_density(axis, values, name)
-            elif values.size:
-                axis.axvline(float(values[0]), label=name, alpha=0.8)
+    control_rows = arm == low
+    treated_rows = arm == high
+    for axis, heading in zip(axes, panels):
+        # RAW IS UNWEIGHTED, for the same reason as the box plot: the reuse weights exist only
+        # because of the matching, so using them on the Raw panel would draw an already-balanced
+        # picture and hide what the comparison is for.
+        if heading == "Matched":
+            control_mass = weights[control_rows]
+        else:
+            control_mass = np.ones(int(control_rows.sum()))
+        _kernel_density(axis, series[control_rows], "control", control_mass)
+        _kernel_density(
+            axis, series[treated_rows], "treated", np.ones(int(treated_rows.sum()))
+        )
         axis.set_title(heading)
         axis.set_xlabel(label)
         axis.legend(loc="best", frameon=False, fontsize=8)

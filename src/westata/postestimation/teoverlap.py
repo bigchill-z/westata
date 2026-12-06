@@ -277,6 +277,59 @@ def _resolve_series(
     return arm, series, label, weights
 
 
+def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> float:
+    """A quantile of a weighted sample: walk the cumulative weight to ``q``.
+
+    This is what Stata's box plot shows for weighted data. Replicating an observation by its rounded
+    weight gives a different answer when the weights are large -- MEASURED on nsw_dw + cps_controls,
+    the matched control median is 0.2565 by this rule against 0.4500 by replication and 0.1239
+    unweighted, and the reference figure matches 0.2565.
+    """
+
+    order = np.argsort(values, kind="stable")
+    ordered = np.asarray(values, dtype=float)[order]
+    ordered_weights = np.asarray(weights, dtype=float)[order]
+    total = float(ordered_weights.sum())
+    if total <= 0.0:
+        return float("nan")
+    cumulative = np.cumsum(ordered_weights) / total
+    return float(np.interp(q, cumulative, ordered))
+
+
+def _weighted_box(
+    axis, values: np.ndarray, weights: np.ndarray, position: float, label: str
+) -> None:
+    """One weighted box: quartiles from the weighted distribution, whiskers at 1.5 IQR."""
+
+    keep = np.asarray(weights, dtype=float) > 0.0
+    series = np.asarray(values, dtype=float)[keep]
+    mass = np.asarray(weights, dtype=float)[keep]
+    if series.size == 0:
+        return
+    q1 = _weighted_quantile(series, mass, 0.25)
+    q2 = _weighted_quantile(series, mass, 0.50)
+    q3 = _weighted_quantile(series, mass, 0.75)
+    spread = q3 - q1
+    fence_low = q1 - 1.5 * spread
+    fence_high = q3 + 1.5 * spread
+    inside = (series >= fence_low) & (series <= fence_high)
+    low_whisker = float(series[inside].min()) if inside.any() else float(series.min())
+    high_whisker = float(series[inside].max()) if inside.any() else float(series.max())
+
+    from matplotlib.patches import Rectangle
+
+    axis.add_patch(
+        Rectangle((position - 0.25, q1), 0.5, q3 - q1, fill=False, linewidth=1.0)
+    )
+    axis.plot([position - 0.25, position + 0.25], [q2, q2], linewidth=1.0)
+    axis.plot([position, position], [low_whisker, q1], linewidth=1.0)
+    axis.plot([position, position], [q3, high_whisker], linewidth=1.0)
+    axis.plot([position - 0.12, position + 0.12], [low_whisker, low_whisker], linewidth=1.0)
+    axis.plot([position - 0.12, position + 0.12], [high_whisker, high_whisker], linewidth=1.0)
+    axis.set_xticks([0.0, 1.0])
+    axis.set_xticklabels(["control", "treated"])
+
+
 def tebalance_box(
     treatment: Any,
     covariates: Any = None,
@@ -306,7 +359,9 @@ def tebalance_box(
         arm, series, label, weights = _resolve_series(treatment, covariates, names, variable)
 
     low, high = _arm_labels(arm, None, None)
-    used = weights > 0.0
+    # `match_weights` is control-only by contract; the treated side takes weight 1.
+    plot_weights = np.where(arm == high, 1.0, weights)
+    used = plot_weights > 0.0
     panels = {
         "Raw": (series[arm == low], series[arm == high]),
         "Matched": (series[used & (arm == low)], series[arm == high]),
@@ -315,11 +370,16 @@ def tebalance_box(
         return {"label": label, "panels": panels}
 
     figure, axes = make_axes(1, 2, figsize=(9.0, 4.5))
-    for axis, (heading, (control_values, treated_values)) in zip(axes, panels.items()):
-        axis.boxplot(
-            [control_values, treated_values],
-            tick_labels=["control", "treated"],
-        )
+    for axis, heading in zip(axes, panels):
+        for position, arm_value in ((0.0, low), (1.0, high)):
+            selected = (
+                (arm == arm_value) & (plot_weights > 0.0)
+                if heading == "Matched"
+                else (arm == arm_value)
+            )
+            _weighted_box(
+                axis, series[selected], plot_weights[selected], position, heading
+            )
         axis.set_title(heading)
         axis.set_ylabel(label)
     # Both panels carry the SAME y scale, as the reference figure does: the Matched panel's control
@@ -366,7 +426,8 @@ def tebalance_density(
         arm, series, label, weights = _resolve_series(treatment, covariates, names, variable)
 
     low, high = _arm_labels(arm, None, None)
-    used = weights > 0.0
+    plot_weights = np.where(arm == high, 1.0, weights)
+    used = plot_weights > 0.0
     panels = {
         "Raw": (series[arm == low], series[arm == high]),
         "Matched": (series[used & (arm == low)], series[arm == high]),

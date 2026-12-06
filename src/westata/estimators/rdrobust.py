@@ -307,23 +307,44 @@ def _covariate_adjusted(
         )
         return target - basis @ coefficients
 
-    numerator = 0.0
-    denominator = 0.0
+    # Frisch-Waugh-Lovell, one covariate at a time: ZWZ_p is the dZ x dZ matrix of covariate
+    # cross-products AFTER partialling out the polynomial basis, and ZWY_p the dZ-vector against y.
+    # rdrobust.ado 946-952 builds exactly these two objects; writing them as matrices rather than
+    # collapsing to scalars is what makes dZ > 1 work.
+    number_of_covariates = d_r.shape[1] - 1
+    z_w_z = np.zeros((number_of_covariates, number_of_covariates))
+    z_w_y = np.zeros(number_of_covariates)
     for basis, weight, design in ((basis_r, w_r, d_r), (basis_l, w_l, d_l)):
-        for column in range(1, d_r.shape[1]):
-            z_tilde = _partial(basis, weight, design[:, column])
-            y_tilde = _partial(basis, weight, design[:, 0])
-            numerator += float(np.sum(weight * z_tilde * y_tilde))
-            denominator += float(np.sum(weight * z_tilde**2))
-    if denominator <= 0.0:
+        partialled = np.column_stack(
+            [
+                _partial(basis, weight, design[:, column])
+                for column in range(1, design.shape[1])
+            ]
+        )
+        z_w_z += partialled.T @ (partialled * weight[:, None])
+        y_tilde = _partial(basis, weight, design[:, 0])
+        z_w_y += partialled.T @ (weight * y_tilde)
+
+    # `covs_drop_coll` selects cholinv / invsym / pinv (ado 952-954). pinv is the one that always
+    # answers, and it agrees with the others when the covariates are not collinear.
+    if not np.any(np.abs(z_w_z) > 0.0):
         raise ConsistencyError(
             "rdrobust: the covariates are collinear with the polynomial terms inside the "
             "bandwidth, so no adjustment can be estimated"
         )
-    gamma = np.array([numerator / denominator])
-    multiplier = np.concatenate(([1.0], -gamma))
-    tau = float(multiplier @ beta_p[0])
-    return tau, used_left, used_right, gamma
+    gamma = np.linalg.pinv(z_w_z) @ z_w_y
+
+    # s_Y = (1, -gamma') -- ado 956. beta_p[(deriv+1), .] is a ROW with one entry per column of the
+    # augmented design, so the multiplier must have that same length.
+    multiplier = np.concatenate(([1.0], -np.ravel(gamma)))
+    row = beta_p[0]
+    if row.size != multiplier.size:
+        raise ConsistencyError(
+            f"rdrobust: the covariate-adjusted design has {row.size} columns but the adjustment "
+            f"vector has {multiplier.size} entries"
+        )
+    tau = float(multiplier @ row)
+    return tau, used_left, used_right, np.ravel(gamma)
 
 
 def _kernel_moment(j: int, kind: str = "triangular") -> float:

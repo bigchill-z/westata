@@ -7,6 +7,51 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.26] - 2026-12-06
+
+### Added
+
+- **`tebalance_summarize`, `tebalance_box` and `tebalance_density` accept the fitted result alone.**
+  Calling them used to require rebuilding Stata's matching weights by hand:
+
+      ids = np.asarray(result.matched_ids)
+      weights = np.zeros(len(df)); weights[treated] = 1.0
+      for i in treated:
+          picked = [v - 1 for v in ids[i] if v > 0]
+          for j in picked:
+              weights[j] += 1.0 / len(picked)
+      ws.tebalance_summarize(d, x, match_weights=weights, names=cov)
+
+  `from_variables` already receives the frame and the column names, so the estimate now keeps them
+  (`covariates`, `covariate_names`) and the postestimation calls need nothing else:
+
+      res = ws.TreatmentEffectsPsmatch.from_variables(
+          outcome="re78", treatment="treat", data=df, covariates=cov,
+          estimand="atet", nneighbor=4, generate="match",
+      ).fit()
+
+      ws.tebalance_summarize(res)
+      ws.tebalance_box(res)
+
+### Fixed
+
+- **The `tebalance` module docstring was stale and its `age` note was wrong.** It claimed 7 of 8 matched
+  values reproduced, reported age's matched standardized difference as `-.0030807`, and speculated that
+  "Stata must be distributing the tie weights slightly differently for this integer-valued covariate".
+  All three were wrong. Checked against the live Stata table for `atet nn(4)` and the reference script's
+  weights:
+
+      w[treated]            = 1
+      w[matched control j] += 1 / |Omega_m(i)|
+      weighted variance     = sum(w (x - mean)^2) / (sum(w) - 1)
+
+### Note
+
+499 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.25] - 2026-12-06
 
 ### Fixed

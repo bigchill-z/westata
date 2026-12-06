@@ -12,8 +12,10 @@ from westata.expressions.explist import (
 from westata.estimators import (
     RDBWSelectResults,
     RDPlotResults,
+    RDDensityResults,
     rdbwselect,
     rdplot,
+    rddensity,
     Synth2,
     Synth,
     RDRobust,

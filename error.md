@@ -10352,3 +10352,295 @@ def _tie_slack(threshold, tolerance):
 
 **为什么小数据从没暴露**：得分在 0.3~0.8 时，`1e-9` 相对量级约 `1e-9`，宽松到无害；得分掉到
 `1e-6` 时它变成 `1e-3`，才会误并。**样本尺度变了，绝对容差的含义就变了。**
+
+## 485. `importlib.metadata` 会按发行版名**全局去重**，「旧 dist-info 在前面」永远压制新的 egg-info
+
+**现象**（2026-12-06 每日巡检）：全量 11295 passed / 22 skipped，唯一稳定失败是
+`test_version_consistency.py::test_runtime_version_matches_pyproject`：
+`westata.__version__ = '0.6.15'`，而 `pyproject.toml` 是 `'0.6.24'`。单独重跑 3 次全失败，不是 flaky。
+
+**#66 已记录「可能有两份同名元数据」，但没讲清「为什么胜出的是旧的那份」**，于是这条很容易被
+误诊成「egg-info 太旧，删了重建就好」。实测结果相反：
+
+```
+sys.path 顺序: .venv  .venv\lib\site-packages  D:\myCodeProject\statapy\src
+候选（按 path 顺序）
+  .venv\lib\site-packages\westata-0.6.15.dist-info   version 0.6.15   ← 胜出
+  D:\myCodeProject\statapy\src\westata.egg-info      version 0.6.24   ← 被丢弃
+```
+
+`src/westata.egg-info` 的 `Version: 0.6.24` 是**正确的、甚至是本次 pytest 刚重建的**，仍然无效：
+`importlib.metadata` 遍历时**按发行版名去重**，同名只保留 `sys.path` 中**最先出现**的那一个。
+`site-packages` 排在 `src` 之前（`westata_src.pth` / `__editable__.westata-0.6.15.pth` 把 `src` 追加在后面），
+于是**陈旧的 dist-info 永远压制新的 egg-info**。根源是：发布 0.6.16 → 0.6.24 期间**没有再跑过 editable 安装**，
+`site-packages` 里那份 dist-info 停在 0.6.15。
+
+**判据（一行定位，别猜）**：
+
+```python
+import importlib.metadata as md, sys
+print('winner:', md.distribution('westata')._path)          # 谁胜出
+for p in sys.path:                                           # 按 path 顺序列出所有候选
+    for d in md.distributions(path=[p]):
+        if (d.metadata['Name'] or '').lower().replace('-', '_') == 'westata':
+            print(p, '->', d._path, d.version)
+```
+
+**修法**：重跑一次 editable 安装让新 dist-info 覆盖旧的
+`python -m pip install -e . --no-deps`（必要时先删掉 `site-packages\westata-<旧版本>.dist-info`）。
+**注意：只刷新 `src/*.egg-info` 无效**——被压制的是它，不是它过时。
+
+**教训**：
+1. 所有「读已安装元数据」的断言（版本、依赖、entry points）本质测的是**`sys.path` 上的解析结果**，
+   而不是源码树的当前状态；这类失败要按**环境问题**处理，别去改源码里的版本字面量把测试「修绿」
+   ——那会把真正的工作交给一个错误的来源。
+2. `pip show` 正常、`importlib.metadata.version()` 正常、`__file__` 指向 `src\`，三者**可以同时成立**，
+   因为 `.pth` 让源码可导入、而 dist-info 另有其物。**`__version__` 读的是 dist-info，不是 `__file__`。**
+3. 环境类失败（陈旧 `.dist-info`）与代码类失败同样必须写进巡检报告，**但不能写进源码**：
+   只读巡检里它属于「要用户决策的修复项」（见 `options.md` 惯例），不是可以顺手 `pip install` 的事。
+## 461. 断点回归实现中踩到的坑（12 个命令，逐条记录）
+
+RD 这一批工作量最大，坑也最集中。按「症状 → 根因 → 教训」记，每条都能在别处复用。
+
+### 461.1 打印出来的表格会骗人：`rdwinselect` 的二项 p 值列整体错行
+
+**症状**：本包的窗口宽度、左右观测数全部与 Stata 精确一致，但二项 p 值整体错开一位：
+
+```
+westata:  1.000  1.000  0.883  0.894  0.905  0.741 ...
+Stata:    1.000  0.883  0.894  0.905  0.741  0.538 ...
+```
+
+**根因**：不是算错，是 **Stata 自己打印错了**。`rdwinselect.ado:605` 的 `output_line` 调用
+把 `pbin` 放在 `nt`/`nc` 之前，所以打印在 `17/16` 那一行的 `0.883` 其实是 `bitest(24/46)` 的 p 值。
+用 Stata **自己打印的观测数**重算 `bitest`，本包序列与它逐个相等。
+
+**教训**：
+1. 对照 Stata 输出时，**先确认那一列和那一行是不是同一件事**。表格是给人看的，
+   不是接口契约；真正的契约在 ado 的参数顺序里。
+2. 发现「系统性错位」而不是「随机偏差」时，先怀疑对应关系，不要怀疑算法——
+   错位说明数据是对的，只是贴错了标签。
+
+### 461.2 窗口漂移：五个独立 off-by-one 叠在一起
+
+**症状**：`rdwinselect` 前两个窗口对，从第三个开始逐渐偏移。
+
+**根因**：五个独立错误，必须逐个找：
+
+1. 长度为 `wobs` 的区间在第 `wobs-1` 次移动后才到达，不是第 `wobs` 次。
+2. 两侧公式**不对称**：左侧 `max(n_control - inside_left, 1)`，
+   右侧 `min(n_control + 1 + inside_right, total)`。
+3. 对称化步骤只能**变宽**，不能变窄。
+4. 第一个窗口来自次序统计量，不是从中心扩张。
+5. **Mata 在每轮循环末尾才做 `posl = max(posl-1,1)`、`posr = min(posr+1,total)`**，
+   下一个窗口继承这个位置。
+
+**教训**：第 5 条是漂移的全部来源。前四条修完后前两个窗口仍然对、后面仍然错，
+就是因为循环末的那一步没做——**「前 N 个对、之后错」几乎总是指向「循环体内某一步位置放错了」**，
+而不是公式错。
+
+### 461.3 唯一可靠的取证方式：从 Stata 里直接调 Mata 打印索引
+
+**症状**：`rdwinselect` 的窗口边界在打印表格里只有 8 位小数，四舍五入后无法判断
+`posl=490` 还是 `491`。
+
+**解法**：在 Stata 里直接调包自己的 Mata 函数：
+
+```stata
+local touse touse          // 必须先设，否则 st_variable 报 3500 无效变量名
+mata: rdlocrand_findwobs_sym(...)
+mata: posl, posr, wlength
+```
+
+**教训**：**当打印精度不足以定位时，去调实现它的那个函数，不要猜。**
+`st_view()` 报 `3500 invalid Stata variable name` 是因为 Mata 里引用的 `touse` 是 local，
+必须在 ado 层先 `local touse touse` 把它变成可见的宏。
+
+### 461.4 `rdrandinf` 的 ranksum：教科书公式错 22 倍，且方向相反
+
+**症状**：本包算出 `+410.56`，Stata 是 `-18.2337`。
+
+**根因**：两个独立错误。
+1. 分母不能用教科书里的 `n0*n1*(N+1)/12`，要用 Stata 的**经验秩方差**：
+   `sqrt(n0*n1/(N(N-1)) * sum((r-(N+1)/2)^2))`。在 506 个观测上两者差 22 倍。
+2. 符号相反：`ranksum y, by(tr)` 把**对照组排在前面**，所以 z 的朝向是反的。
+   正确写法 `z = -(R1 - n1(N+1)/2) / 上述分母`。
+
+**教训**：
+1. 「教科书公式」和「Stata 公式」是两个东西。**凡是 Stata 的 `.ado` 可读，就以 ado 为准**，
+   不要用统计教材的等价形式——它们只在渐近意义上等价，有限样本里差一个常数因子。
+2. 符号错不能靠调 `abs()` 掩盖。**方向是统计量的一部分**（它决定单双侧），必须查清。
+
+### 461.5 `rddensity` 差 1.8%：`q = p+1`，不是 `q = p`
+
+**症状**：点估计稳定偏小 1.8%。
+
+**根因**：Stata 用 `q = p + 1` 阶拟合，本包用了 `p`。
+**决定性线索**：本包 `p=2` 的结果与 Stata `p=1` 的结果八位数字全同——
+这说明**只差一个阶**，不是差一个系数。
+
+**教训**：**当两个不同参数下出现"完全相同"的数字时，那是在告诉你参数映射错了**，
+不是在告诉你算法对。这种"巧合"要当证据用。
+
+### 461.6 `rddensity` 无限制情形的标准误差 100%：Jackknife 分母用全样本
+
+**症状**：受限情形标准误对，无限制情形差一倍以上。
+
+**根因**：Jackknife 的分母是 `N-1`，其中 **N 是全样本**，不是窗口内样本。
+
+**教训**：「窗口内」和「全样本」在 RD 里到处都是。**每个求和/分母都要单独确认它的下标范围**，
+不能因为前面几个都是窗口内就假定这个也是。
+
+### 461.7 `_pilot_fit` 的索引：Mata 的 `beta_B[o+2,]` 不是 `beta_B[o+1,]`
+
+**症状**：`IndexError`，或带宽偏大 1.66 倍。
+
+**根因**：三处。
+1. Mata 用 `beta_B[o+2,]` 和 `[o+2,o+2]`（1-based，因为第 0 阶是截距）。
+2. meat 必须用 `RX = R*w`（w **平方**，不是 w）。
+3. `BConst = (diag(Hp)*(G^-1 v))[nu+1]`，其中 `v = sum_i w_i R_i * ((x-c)/h_V)^(o+1)`，
+   `Hp[j] = h_V^(j-1)`。
+
+**教训**：**Mata 是 1-based，Python 是 0-based，而公式里的阶数从 0 开始**——
+这三套下标混在一起时，`+1`/`+2` 不能靠推理，必须一行一行对着 Mata 抄。
+
+### 461.8 `mserd` 差 2%：三个链条的符号不同
+
+**症状**：`msetwo` 和 `msesum` 都对，`mserd` 高 2%。
+
+**根因**：
+- `msesum`：`d_bw_s = ((C_d_l[1]+C_d_r[1]) / (C_d_r[2]+C_d_l[2])^2)^rate`（**加号**）
+- `mserd`：`d_bw_d = ((C_d_l[1]+C_d_r[1]) / (C_d_r[2]-C_d_l[2])^2)^rate`（**减号**）
+- `msetwo`：逐侧
+
+B 项必须在**平方之前**相加。
+
+**教训**：把三条链条**拆成三个独立函数**之后，`mserd` 从差 2% 降到 0.2%。
+**混在一起实现时，一个符号错误会污染所有情形，拆开后错误立刻现形。**
+
+### 461.9 近邻残差必须处理并列：`dups`/`dupsid`
+
+**症状**：`rdbwselect` 在某些数据上偏差很大。
+
+**根因**：近邻匹配的残差计算忽略了 `x` 的并列值，且必须先 `sort x, stable`。
+
+**教训**：**排序稳定性是数值结果的一部分**。`sort` 默认不稳定，并列元素的顺序可能变，
+导致「同一份数据跑两次结果不同」——这类 bug 极难复现。
+
+### 461.10 `msecomb2` 取中位数，不是取最小
+
+**症状**：组合带宽偏小。
+
+**根因**：Mata 用三个候选的**中位数**，本包取了最小。
+
+**教训**：「组合」这个词在 Stata 里有多种含义（min / median / mean）。
+**看到 `combine_*` 就去 ado 里确认是哪一个**，不要按字面理解。
+
+### 461.11 `rdmc` 的 Pooled 不是加权平均
+
+**症状**：本包把加权平均叫成 pooled，得到 `0.111`，而 Stata 的 `Pooled` 是 `-0.013`。
+
+**根因**：`rdmc.ado` 里 Pooled 是**在归一化运行变量上重跑一次 `rdrobust`**：
+
+```stata
+qui gen double rv_norm = xvar - cvar      // 每个观测减去它自己的断点
+rdrobust y rv_norm                        // 在 0 处做一次拟合
+```
+
+`Weighted` 才是逆方差加权。**两者是不同的估计量，Stata 并排打印。**
+
+**教训**：**Stata 打印两行相似的名字时，先假定它们是两个东西。**
+「加权」和「合并」在中文里像同义词，在 RD 里差一个数量级。
+
+### 461.12 `rdmc` 收的是逐观测的断点列，不是断点列表
+
+**症状**：本包按「最近断点」分配观测，得到 `-0.002/0.1123`，Stata 是 `-0.115/0.419`。
+
+**根因**：Stata 的语法是 `rdmc y x, cvar(cvar)`——**每个观测自己带着断点**。
+分配是数据的一部分，不能从几何距离推断。
+
+**教训**：**接口签名要照抄 Stata 的参数形态**。把 `cvar()` 简化成 `cutoffs=[...]`
+看起来更 Pythonic，实际上丢掉了一整列信息。
+
+### 461.13 `rdrobust` 的 `variance_matches_stata` 标记是过时的
+
+**症状**：`RdRobustResults` 的 docstring 说方差未复现、`se` 为 `NaN`，
+但 `RDMobust(...).fit().se` 返回了 `0.0868`。
+
+**根因**：docstring 写于方差确实未复现的时候，后来补上了但标记没同步。
+
+**教训**：**docstring 里的「未实现」会过期，而代码不会自己提醒你。**
+凡是「已知缺陷」类注释，都要在修复时同步删除或更新，否则它会误导后续判断
+（这次就差点让我以为 `rdmc` 无法算方差而放弃了 pooled 估计）。
+
+### 461.14 检查器误报要修在**机制**上，不要修在**例外表**上
+
+**症状**：`nobs_left`/`nobs_right` 被判定为「否定式开关」（因为以 `no` 开头）。
+
+**第一次修法（错）**：往「已登记例外」表里加三条 `("R1.5", "nobs_left"): ...`。
+结果**一条都没生效**，因为那个表的 key 是 `(规则号, 函数名)`，不是 `(规则号, 参数名)`。
+
+**正确修法**：检查器本来就有 `NEGATIVE_EXEMPT` 集合，里面已有 `nobs`、`nobs_adj`——
+`nobs_left`/`nobs_right`/`nobs_effective` 是**同一个词族的遗漏**，补进去即可。
+
+**教训**：
+1. **加例外之前先读检查器源码**，确认例外的匹配键是什么。键对不上时不会报错，只会静默无效。
+2. **误报的正确修法是补全判据，不是压制判据。** `nobs_*` 是「断点左侧的观测数」，
+   不是「no bs_left」；把整个词族补进豁免集，比逐个压制更接近事实。
+
+### 461.15 R2.7 的判据是 `e()` 还是 `r()`，不是「有没有返回值」
+
+**症状**：10 个 RD 命令被判定「缺类形式」。
+
+**根因**：R2.7 的判据写在 `docs/API_CONVENTIONS.md`：
+
+> 判据不是「它是不是函数」，而是「Stata 里它返回 `e()` 还是 `r()`」
+> - 估计命令（`e()`）→ 类 + `from_formula().fit()`
+> - 检验命令（只有 `r()`）→ 函数
+
+按此分类：
+- **需要类**：`rdbwselect`、`rdplot`、`rddensity`、`rdmc`、`rdmcplot`、`rdms`（返回 `e()`）
+- **不需要类**：`rdrandinf`、`rdwinselect`、`rdsensitivity`、`rdrbounds`（返回 `r()`）
+
+**教训**：**规范里写清了判据时，按判据分类，不要一刀切。**
+给 `r()` 命令硬造 `fit()` 是空壳（违反 R1.5），反而更糟。
+
+### 461.16 类名的候选集是机械生成的，全大写类名会被判「不存在」
+
+**症状**：给 `rdbwselect` 加了 `RDBWSelect` 类，检查器仍然报「缺类形式」。
+
+**根因**：检查器只试三种拼写：
+
+```python
+name.replace("_", " ").title().replace(" ", ""),   # Rdbwselect
+name.capitalize(),                                  # Rdbwselect
+name.title().replace("_", ""),                      # Rdbwselect
+```
+
+`RDBWSelect` 一种都不匹配。**但这不是把类改名成 `Rdbwselect` 的理由**——
+RD 家族已有 `RDRobust`/`RDFuzzy`/`RDBWSelectResults`，改名会让家族内部不一致（违反 R1.3）。
+
+**正确处理**：照 `IVSVAR` 的先例登记例外，并在注释里说明「是家族拼写约定，不是漏改」。
+
+**教训**：**启发式检查器的盲区要用「有记录的例外」处理，不要为了取悦启发式而破坏真实的一致性。**
+
+### 461.17 补全 `__all__` 会连带暴露既有遗漏
+
+**症状**：把 20 个 RD 名字补进 `westata.__all__` 后，`test_cov_type_family_table_covers_every_estimator` 失败，
+报 `RDFuzzy` 缺 R3.7 决策。
+
+**根因**：`RDFuzzy` 早就在 `__all__` 里、早就有 `fit()`，但检查器按 `ws.__all__` 扫描，
+而 R3.7 的决策表一直没登记它——**这个遗漏在本次改动之前就存在**，只是没被扫到。
+
+**教训**：
+1. **补全导出会让此前「看不见」的检查开始生效**，因此补导出后必须重跑全部检查，
+   并把新暴露的问题当作既有技术债处理（登记，而不是临时绕过）。
+2. 修完要能说清楚「这是我引入的」还是「这是暴露出来的」。前者要改代码，后者要补登记。
+
+### 461.18 PowerShell 里写 Python 单行命令必踩引号坑
+
+**症状**：`python -c "..."` 里的三引号和 f-string 反斜杠被 PowerShell 吞掉，
+报 `SyntaxError: unterminated triple-quoted string literal`。
+
+**教训**：**本仓库所有改动脚本一律写成 `.py` 文件再执行**，不要用 `-c` 拼多行代码。
+配合 `$env:PYTHONIOENCODING="utf-8"` 才能正确显示中文。

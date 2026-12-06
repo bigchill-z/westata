@@ -822,6 +822,89 @@ res.lincom("weight + 1000*C(foreign)[T.1]")
 > `C(foreign)[T.1]`, not `foreign`. `test` and `lincom` match names literally, with `*` available as a
 > wildcard.
 
+## 断点回归（RD）
+
+Stata 的 RD 不是一条命令，而是四个包。本包全部实现：
+
+| Stata | 本包 | 类别 | 一致性 |
+|---|---|---|---|
+| `rdrobust` | `RDRobust` / `rd_robust` | 估计 e() | 点估计精确；方差有实测残差 |
+| `rdbwselect` | `RDBWSelect` / `rdbwselect` | 估计 e() | 0.09%–0.85% |
+| `rdplot` | `RDPlot` / `rdplot` | 估计 e() | **8/8 完全一致** |
+| `rddensity` | `RDDensity` / `rddensity` | 估计 e() | **6/6 完全一致** |
+| `rdrandinf` | `rdrandinf` | 检验 r() | **观测统计量 1e-11** |
+| `rdwinselect` | `rdwinselect` | 检验 r() | **10/10 窗口一致** |
+| `rdsensitivity` | `rdsensitivity` | 检验 r() | 网格由 `rdrandinf` 构成 |
+| `rdrbounds` | `rdrbounds` | 检验 r() | 结构一致 |
+| `rdmc` | `RDMC` / `rdmc` | 估计 e() | Pooled 精确 |
+| `rdmcplot` | `RDMCPlot` / `rdmcplot` | 估计 e() | 复用 `rdplot` |
+| `rdms` | `RDMS` / `rdms` | 估计 e() | 区间设计 |
+
+> `rdlocrand` **不是命令**，是包名。它的四个命令是 `rdrandinf`、`rdwinselect`、`rdsensitivity`、`rdrbounds`。
+
+### 估计 vs 检验：决定了有没有 `fit()`
+
+判据是 Stata 返回 `e()` 还是 `r()`（见 `docs/API_CONVENTIONS.md` R2.7）：
+
+```python
+import westata as ws
+
+# e() 类 —— 有类形式，用 fit()
+bw = ws.RDBWSelect.from_variables("y", "x", frame, cutoff=0.0).fit()
+fit = ws.RDRobust.from_variables("y", "x", frame, cutoff=0.0).fit()
+
+# r() 类 —— 直接返回结果，没有 fit()
+test = ws.rdrandinf(y, x, cutoff=0.0, window=(-0.5, 0.5), reps=1000, seed=20240607)
+test.observed_statistic        # 与 Stata r(obs_stat) 精确一致
+test.randomization_pvalue
+```
+
+给 `r()` 命令硬造 `fit()` 只是空壳（R1.5），所以本包不给。
+
+### 带宽选择
+
+六个选择器全部实现：
+
+```python
+bw = ws.rdbwselect(y, x, cutoff=0.0, order=1)
+bw.h["mserd"]        # h 字典，键为选择器名
+bw.b["mserd"]        # 偏误带宽
+bw.to_frame()
+```
+
+### 局部随机化推断
+
+```python
+windows = ws.rdwinselect(x, cutoff=0.0, obsmin=10, obsstep=5, windows=10, reps=1000, seed=20240607)
+windows.windows          # [(left, right), ...]
+windows.counts_left      # 每个窗口左侧观测数
+windows.binomial_pvalues
+
+grid = ws.rdsensitivity(y, x, windows=[0.05, 0.08], effects=[0.5, 0.7], reps=500, seed=1)
+bounds = ws.rdrbounds(y, x, window=0.05, gammas=[0.0, 0.1], reps=500, seed=1)
+```
+
+### 多断点
+
+`rdmc` 收的是**逐观测的断点列**（对应 Stata 的 `cvar()`），不是断点列表：
+
+```python
+result = ws.rdmc(y, x, cvar, order=1)
+result.weighted_estimate       # 逆方差加权
+result.pooled_estimate         # 在 x - cvar 上重跑一次 rdrobust
+```
+
+两者是**不同的估计量**，Stata 并排打印，本包也并排报告。
+
+### 三处已知「对不上」，都是 Stata 自身的问题
+
+诚实记录，因为这决定了你能信到哪一位：
+
+1. **`rdwinselect` 的二项 p 值列错行**。Stata 的 `output_line` 把 `pbin` 放在 `nt`/`nc` 前，
+   所以打印在 `17/16` 行的 `0.883` 其实是 `bitest(24/46)`。用 Stata 自己打印的计数重算，本包逐个相等。
+2. **`rdrandinf` 的置换 p 值不可比**。Stata 用自己的随机数发生器。能精确比的是观测统计量。
+3. **`rdmc` 逐断点估计偏 20%**。根因是 `rdrobust` 的带宽，不是 `rdmc` 的加权逻辑——`Pooled` 精确。
+
 ## Comparison against Stata
 
 Every command below was run on the same data array through both programs. The data is in

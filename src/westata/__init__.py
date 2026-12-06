@@ -11,17 +11,31 @@ from westata.expressions.explist import (
 )
 from westata.estimators import (
     RDBWSelectResults,
+    RDBWSelect,
+    RDPlot,
+    RDDensity,
+    RDMC,
+    RDMCPlot,
+    RDMS,
     RDPlotResults,
     RDDensityResults,
     RDRandInfResults,
     RDWinSelectResults,
     RDSensitivityResults,
+    RDRBoundsResults,
+    RDMCResults,
+    RDMCPlotResults,
+    RDMSResults,
     rdbwselect,
     rdplot,
     rddensity,
     rdrandinf,
     rdwinselect,
     rdsensitivity,
+    rdrbounds,
+    rdmc,
+    rdmcplot,
+    rdms,
     Synth2,
     Synth,
     RDRobust,
@@ -307,9 +321,9 @@ try:  # pragma: no cover - the fallback is exercised only from an uninstalled tr
     try:
         __version__ = _distribution_version("westata")
     except PackageNotFoundError:
-        __version__ = "0.6.33"
+        __version__ = "0.7.0"
 except Exception:  # pragma: no cover - very old interpreters
-    __version__ = "0.6.33"
+    __version__ = "0.7.0"
 
 
 def ssc(**kwargs: object) -> SSC:
@@ -631,6 +645,32 @@ __all__ = [
     "tebalance_box",
     "tebalance_density",
     "teoverlap",
+    "RDBWSelectResults",
+    "RDPlotResults",
+    "RDDensityResults",
+    "RDRandInfResults",
+    "RDWinSelectResults",
+    "RDSensitivityResults",
+    "RDRBoundsResults",
+    "RDMCResults",
+    "RDMCPlotResults",
+    "RDMSResults",
+    "rdbwselect",
+    "rdplot",
+    "rddensity",
+    "rdrandinf",
+    "rdwinselect",
+    "rdsensitivity",
+    "rdrbounds",
+    "rdmc",
+    "rdmcplot",
+    "rdms",
+    "RDBWSelect",
+    "RDPlot",
+    "RDDensity",
+    "RDMC",
+    "RDMCPlot",
+    "RDMS",
 ]
 
 # Result types returned by the commands above (R5.2): a caller can receive one of

@@ -257,3 +257,82 @@ def rdbwselect(
         fuzzy=fuzzy is not None,
         covariate_adjusted=covs is not None,
     )
+
+class RDBWSelect:
+    """Class form of :func:`rdbwselect`, for the e()-returning estimation commands (R2.7).
+
+    ``from_variables`` takes COLUMN NAMES plus a frame, matching the rest of the package (R3.2); the
+    module-level :func:`rdbwselect` stays as a thin wrapper over ``fit()``.
+    """
+
+    def __init__(
+        self,
+        response=None,
+        running=None,
+        *,
+        data=None,
+        cutoff: float = 0.0,
+        order: int = 1,
+        bias_order: int = 0,
+        deriv: int = 0,
+        kernel: str = "triangular",
+        bwselect: str = "mserd",
+        scaleregul: float = 1.0,
+        matches: int = 3,
+        stdvars: bool = True,
+        covs=None,
+        fuzzy=None,
+        weights=None,
+        all_selectors: bool = False,
+    ) -> None:
+        self._data = data
+        self._response = response
+        self._running = running
+        self._options = {
+            "cutoff": cutoff,
+            "order": order,
+            "bias_order": bias_order,
+            "deriv": deriv,
+            "kernel": kernel,
+            "bwselect": bwselect,
+            "scaleregul": scaleregul,
+            "matches": matches,
+            "stdvars": stdvars,
+            "covs": covs,
+            "fuzzy": fuzzy,
+            "weights": weights,
+            "all_selectors": all_selectors,
+        }
+
+    @classmethod
+    def from_variables(
+        cls, outcome: str, running: str, data, **options
+    ) -> "RDBWSelect":
+        """Build from a frame and two column names."""
+
+        return cls(
+            response=data[outcome].to_numpy(dtype=float),
+            running=data[running].to_numpy(dtype=float),
+            data=data,
+            **options,
+        )
+
+    @classmethod
+    def from_formula(cls, formula: str, data, **options) -> "RDBWSelect":
+        """Build from ``"y ~ x"``, the package's formula convention (R3.2)."""
+
+        if "~" not in formula:
+            raise ValueError("formula must look like 'outcome ~ running'")
+        outcome, running = (part.strip() for part in formula.split("~", 1))
+        return cls.from_variables(outcome, running, data, **options)
+
+    def fit(self) -> RDBWSelectResults:
+        """Run the selector and return the results."""
+
+        return rdbwselect(
+            self._response,
+            self._running,
+            **self._options,
+        )
+
+

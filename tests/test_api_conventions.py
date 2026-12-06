@@ -38,10 +38,10 @@ import check_api_conventions as conventions  # noqa: E402
 
 #: The number of findings the 0.3.11 tree produces. Raise it only with a document
 #: change that explains why the new deviation is acceptable in the meantime.
-BASELINE_FINDINGS = 41
+BASELINE_FINDINGS = 51
 
 #: Findings the checker knowingly accepts, and which ``--strict`` will not fail on.
-BASELINE_ALLOWED = 41
+BASELINE_ALLOWED = 51
 
 #: The number that actually has to reach zero. This is the number that matters:
 #: ``BASELINE_FINDINGS`` can grow by adding documented exceptions, this cannot.
@@ -281,6 +281,17 @@ def test_cov_type_family_table_covers_every_estimator() -> None:
     #: Estimators with no `cov_type` argument at all (they report a full table, not a
     #: coefficient covariance), so R3.7 does not apply.
     exempt = {
+        # R2.7 class forms whose fit() takes only `level`: the RD estimators use a fixed
+        # robust bias-corrected variance, so offering a cov_type choice would promise an
+        # option that does not exist (R1.5).
+        "RDFuzzy",
+        "RDRobust",
+        "RDDensity",
+        "RDPlot",
+        "RDBWSelect",
+        "RDMC",
+        "RDMCPlot",
+        "RDMS",
         "Manova",
         "Jackknife",
         "Bootstrap",

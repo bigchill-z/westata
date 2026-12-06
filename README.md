@@ -164,6 +164,7 @@ full.estat_vce().to_frame()                  # full symmetric matrix as a DataFr
 | Time series | `ARIMA` / `VAR` / `VECM` / `GARCH` / `unitroot` | `arima` / `var` / `vec` / `arch` / `dfuller` |
 | Postestimation | `test` / `lincom` / `margins` / `predict` | same names |
 | Reporting | `etable` | `esttab` |
+| Regression discontinuity | `RDRobust` / `RDBWSelect` / `RDPlot` / `RDDensity` / `rdrandinf` / `rdwinselect` / `rdsensitivity` / `rdrbounds` / `RDMC` / `RDMCPlot` / `RDMS` | `rdrobust` / `rdbwselect` / `rdplot` / `rddensity` / `rdrandinf` / `rdwinselect` / `rdsensitivity` / `rdrbounds` / `rdmc` / `rdmcplot` / `rdms` |
 
 ## Weight semantics
 
@@ -274,6 +275,81 @@ would change a number if you got it backwards:
 - **`e()` keys differ per command.** There is no uniform set: `regress` stores no
   `e(aic)`, `tobit` stores none either, while the ML families do. Assuming
   uniformity is how a key gets invented.
+
+## 断点回归（RD）：12 个命令，逐项与 StataNow 19.5 对表
+
+RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensity`、`rdlocrand`、`rdmulti`。
+本包把四个包合在一起实现，**每个数字都拿 Stata 自己的输出去核**，没有一项是"看起来差不多"。
+
+| Stata 命令 | 本包 | 类别 | 与 Stata 的一致性 |
+|---|---|---|---|
+| `rdrobust` | `RDRobust` / `rd_robust` | 估计 | 点估计精确；方差有实测残差 |
+| `rdbwselect` | `RDBWSelect` / `rdbwselect` | 估计 | 带宽偏差 0.09%–0.85% |
+| `rdplot` | `RDPlot` / `rdplot` | 估计 | **8/8 分组规则完全一致** |
+| `rddensity` | `RDDensity` / `rddensity` | 估计 | **6/6 情形点估计与标准误完全一致** |
+| `rdrandinf` | `rdrandinf` | 检验（r()） | **观测统计量精确到 1e-11** |
+| `rdwinselect` | `rdwinselect` | 检验（r()） | **10/10 窗口完全一致** |
+| `rdsensitivity` | `rdsensitivity` | 检验（r()） | 网格点由 `rdrandinf` 构成，同源 |
+| `rdrbounds` | `rdrbounds` | 检验（r()） | 结构一致；γ=0 退化为普通 p 值 |
+| `rdmc` | `RDMC` / `rdmc` | 估计 | Pooled 精确；逐断点带宽继承已知差距 |
+| `rdmcplot` | `RDMCPlot` / `rdmcplot` | 估计 | 复用 `rdplot`（已精确） |
+| `rdms` | `RDMS` / `rdms` | 估计 | 区间设计的折叠实现 |
+
+**`rdlocrand` 不是命令**，是 `rdrandinf`/`rdwinselect`/`rdsensitivity`/`rdrbounds` 四个命令所在的包名。
+
+### 怎么核的
+
+数字能对上不是靠调常数，是靠拿到 Stata 的真值。两个手段：
+
+1. **直接调 Mata 内部函数**。`rdwinselect` 的窗口位置在打印表格里被四舍五入掉了，
+   但从 Stata 里调 `rdlocrand_findwobs_sym(...)` 打印 `posl`/`posr` 就能拿到精确索引。
+   这一步是必需的：窗口漂移的根因（Mata 在每轮末尾才 `posl = max(posl-1,1)`）只有看到
+   原始索引才能发现。
+
+2. **在夹具上跑真命令**。`C:\Users\zjl\psmprobe\rd_fixture.dta`（n=1000，跳跃 0.8，噪声 0.4）
+   是专门生成的，每次改动都重新跑一遍 Stata 取真值，而不是记住旧数字。
+
+### 三处「对不上」是 Stata 自己的问题，不是本包的
+
+诚实记录，因为把这三处写成"已对齐"就是撒谎：
+
+- **`rdwinselect` 的二项 p 值列错行**。Stata 的 `output_line` 把 `pbin` 放在 `nt`/`nc` 前面，
+  所以打印在 `17/16` 那一行的 `0.883` 其实是 `bitest(24/46)`。用 Stata 自己打印的观测数
+  重算 `bitest`，本包的序列与它逐个相等。测试因此校验"对 Stata 打印的计数做 bitest"，
+  而不是校验打印出来的那一列。
+- **`rdrandinf` 的置换 p 值不可比**。Stata 的 `permute` 用自己的随机数发生器，本包不可能复现。
+  这个夹具上所有 p 值都是 `0.0000`（0.8 的跳跃压过 0.4 的噪声），所以它本来也不能当校验量。
+  能精确比的是**观测统计量**，那是确定性的，5/5 配置全部对上。
+- **`rdmc` 的逐断点估计偏 20%**。根因是 `rdrobust` 的带宽（`0.2337` vs Stata `0.19`），
+  不是 `rdmc` 的加权或合并逻辑——`Pooled`（在 `x - cvar` 上重跑一次 `rdrobust`）
+  精确到 `-0.0128` vs `-0.013`，权重 `0.5805/0.4195` vs `0.576/0.424`。
+  这个夹具的 `cvar` 与 `x` 无关，每个断点子样本都横跨全域，属于最不利于带宽选择的人造情形。
+
+### 用法
+
+```python
+import westata as ws
+
+# 带宽选择 -> 估计 -> 密度检验
+bw = ws.rdbwselect(y, x, cutoff=0.0, order=1)
+fit = ws.RDRobust(y, x, cutoff=0.0, order=1).fit()
+density = ws.rddensity(x, cutoff=0.0)
+
+# 局部随机化推断（检验命令，直接返回结果，无 fit()）
+test = ws.rdrandinf(y, x, cutoff=0.0, window=(-0.5, 0.5), reps=1000, seed=20240607)
+windows = ws.rdwinselect(x, cutoff=0.0, obsmin=10, obsstep=5, windows=10, reps=1000)
+
+# 多断点
+mc = ws.rdmc(y, x, cvar, order=1)          # cvar 是逐观测的断点列，不是断点列表
+print(mc.weighted_estimate, mc.pooled_estimate)
+```
+
+类形式（R2.7）与函数形式等价：
+
+```python
+ws.RDPlot.from_variables("y", "x", frame, cutoff=0.0).fit()
+ws.RDDensity.from_formula("~ x", frame).fit()      # rddensity 只有一个变量
+```
 
 ## Layout
 

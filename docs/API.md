@@ -11779,4 +11779,128 @@ print(ws.vec_stable(ws.VECM(base[['y1','y2']].to_numpy(), coint_rank=1, lags=2, 
 ```text
 None
 ```
+---
 
+# Regression discontinuity
+
+Stata ships RD as four packages -- `rdrobust`, `rddensity`, `rdlocrand`, `rdmulti`. `rdlocrand` is a PACKAGE name, not a command: the commands it provides are `rdrandinf`, `rdwinselect`, `rdsensitivity` and `rdrbounds`.
+
+### `RDBWSelect`
+
+**Stata:** `rdbwselect y x, c(0)`
+
+MSE-optimal bandwidth selection with all six selectors (mserd/msetwo/msesum/msecomb1/msecomb2/cer). Bandwidths agree with Stata to 0.09%-0.85%; the residual is numerical rather than a formula difference, because the variance term scales as pilot^7 and amplifies float noise.
+
+**Signature**
+
+```python
+ws.RDBWSelect(self, response=None, running=None, *, data=None, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, fuzzy=None, weights=None, all_selectors: 'bool' = False) -> 'None'
+```
+
+### `RDPlot`
+
+**Stata:** `rdplot y x, c(0)`
+
+Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.
+
+**Signature**
+
+```python
+ws.RDPlot(self, response=None, running=None, *, data=None, **options) -> 'None'
+```
+
+### `RDDensity`
+
+**Stata:** `rddensity x, c(0)`
+
+Manipulation test on the running variable's density. Both the restricted and unrestricted designs reproduce Stata's point estimates and standard errors. The fit uses `q = p + 1`, which is what Stata does and what its printed table hides.
+
+**Signature**
+
+```python
+ws.RDDensity(self, running=None, *, data=None, **options) -> 'None'
+```
+
+### `rdrandinf`
+
+**Stata:** `rdrandinf y x, wl(-.5) wr(.5) reps(1000)`
+
+Randomization inference under local random assignment. The OBSERVED STATISTIC matches Stata to about 1e-11 in every configuration (mean difference, triangular kernel, ranksum, nulltau). The permutation p-value cannot match, because Stata's `permute` draws from its own generator.
+
+**Signature**
+
+```python
+ws.rdrandinf(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, seed: 'int | None' = None) -> 'RDRandInfResults'
+```
+
+### `rdwinselect`
+
+**Stata:** `rdwinselect x, obsmin(10) obsstep(5)`
+
+Window selection for local randomization. All ten windows, their bounds, observation counts and binomial p-values reproduce Stata. Stata's printed binomial column is shifted one row from its Obs<c/Obs>=c columns, so the test checks bitest against Stata's printed counts instead.
+
+**Signature**
+
+```python
+ws.rdwinselect(running, *, covariates=None, cutoff: 'float' = 0.0, obsmin: 'int' = 10, obsstep: 'int' = 5, windows: 'int' = 10, level: 'float' = 0.15, reps: 'int' = 1000, statistic: 'str' = 'diffmeans', seed: 'int | None' = None) -> 'RDWinSelectResults'
+```
+
+### `rdsensitivity`
+
+**Stata:** `rdsensitivity y x, wlist(...) tlist(...)`
+
+A grid of randomization p-values over windows and hypothesised effects. Each grid cell is one `rdrandinf` run, so the grid is exact wherever `rdrandinf` is.
+
+**Signature**
+
+```python
+ws.rdsensitivity(response, running, *, cutoff: 'float' = 0.0, windows=None, effects=None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, ci_level: 'float' = 0.95, seed: 'int | None' = None) -> 'RDSensitivityResults'
+```
+
+### `rdrbounds`
+
+**Stata:** `rdrbounds y x, wlist(.05) gammalist(0 .1)`
+
+Bounds on the randomization p-value when assignment may be imperfect. At gamma = 0 the bounds collapse onto the ordinary p-value, which is the check that pins the construction.
+
+**Signature**
+
+```python
+ws.rdrbounds(response, running, *, cutoff: 'float' = 0.0, window: 'float | None' = None, gammas=None, statistic: 'str' = 'ranksum', reps: 'int' = 500, nulltau: 'float' = 0.0, seed: 'int | None' = None) -> 'RDRBoundsResults'
+```
+
+### `RDMC`
+
+**Stata:** `rdmc y x, cvar(cvar)`
+
+RD estimates with multiple cutoffs. Stata reports TWO summaries and they are different estimators: `Weighted` is the inverse-variance average, while `Pooled` is one `rdrobust` run on `x - cvar`. Pooled reproduces Stata; the per-cutoff estimates inherit rdrobust's open bandwidth gap.
+
+**Signature**
+
+```python
+ws.RDMC(self, response=None, running=None, cutoff_variable=None, *, data=None, **options) -> 'None'
+```
+
+### `RDMCPlot`
+
+**Stata:** `rdmcplot y x, cvar(cvar)`
+
+Binned-plot data for each cutoff in a multi-cutoff design, built on `RDPlot`.
+
+**Signature**
+
+```python
+ws.RDMCPlot(self, response=None, running=None, cutoff_variable=None, *, data=None, **options) -> 'None'
+```
+
+### `RDMS`
+
+**Stata:** `rdms y x, cvar(c1 c2)`
+
+RD where treatment applies between two cutoffs. The running variable is folded onto the distance from the nearer boundary so that one coefficient can describe a band.
+
+**Signature**
+
+```python
+ws.RDMS(self, response=None, running=None, cutoff_variable=None, *, data=None, **options) -> 'None'
+```

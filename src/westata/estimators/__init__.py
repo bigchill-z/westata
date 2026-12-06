@@ -53,6 +53,10 @@ from westata.estimators.rddensity import RDDensityResults, rddensity
 from westata.estimators.rdrandinf import RDRandInfResults, rdrandinf
 from westata.estimators.rdwinselect import RDWinSelectResults, rdwinselect
 from westata.estimators.rdsensitivity import RDSensitivityResults, rdsensitivity
+from westata.estimators.rdrbounds import RDRBoundsResults, rdrbounds
+from westata.estimators.rdmc import RDMCResults, rdmc
+from westata.estimators.rdmcplot import RDMCPlotResults, rdmcplot
+from westata.estimators.rdms import RDMSResults, rdms
 from westata.estimators._rdbwselect_core import rdbwselect
 from westata.estimators.teffects_ra import TreatmentEffectsRaResults, TreatmentEffectsRa, treatment_effects_ra
 from westata.estimators.psmatch import (
@@ -142,6 +146,14 @@ __all__ = [
     "rdwinselect",
     "RDSensitivityResults",
     "rdsensitivity",
+    "RDRBoundsResults",
+    "rdrbounds",
+    "RDMCResults",
+    "rdmc",
+    "RDMCPlotResults",
+    "rdmcplot",
+    "RDMSResults",
+    "rdms",
     "rddensity",
     "rdplot",
     "rdbwselect",
@@ -270,4 +282,17 @@ __all__ = [
     "IVSVAR",
     "IvSvarResults",
     "ivsvar",
+    "RDBWSelect",
+    "RDPlot",
+    "RDDensity",
+    "RDMC",
+    "RDMCPlot",
+    "RDMS",
 ]
+
+from westata.estimators._rdbwselect_core import RDBWSelect
+from westata.estimators.rdplot import RDPlot
+from westata.estimators.rddensity import RDDensity
+from westata.estimators.rdmc import RDMC
+from westata.estimators.rdmcplot import RDMCPlot
+from westata.estimators.rdms import RDMS

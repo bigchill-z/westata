@@ -61,7 +61,7 @@ def _kernel_weight(x: np.ndarray, bandwidth: float, kernel: str) -> np.ndarray:
     raise ValueError(f"unknown kernel {kernel!r}")
 
 
-def _design(
+def _density_design(
     x: np.ndarray, order: int, fitselect: str
 ) -> np.ndarray:
     """The ``Xp`` matrix exactly as the Mata builds it, including its column ORDER.
@@ -103,7 +103,7 @@ def _fitted_values(
     if total_n is None:
         total_n = x.size
     weight = _kernel_weight(x, np.where(x < 0.0, bandwidth_left, bandwidth_right), kernel)
-    design = _design(x, order, fitselect)
+    design = _density_design(x, order, fitselect)
 
     gram = design.T @ (weight[:, None] * design)
     try:
@@ -356,3 +356,38 @@ def rddensity(
         test_order=test_order,
         estimates_p=estimates_p,
     )
+
+class RDDensity:
+    """Class form of :func:`rddensity`, for the e()-returning estimation commands (R2.7).
+
+    Stata's syntax is ``rddensity x`` -- ONE variable. The outcome is not supplied because the
+    estimator works on the running variable's own empirical CDF, so a "response" argument would be
+    meaningless. ``from_formula`` accepts ``"x"`` or ``"~ x"`` and ignores any left-hand side.
+    """
+
+    def __init__(self, running=None, *, data=None, **options) -> None:
+        self._data = data
+        self._running = running
+        self._options = options
+
+    @classmethod
+    def from_variables(cls, running: str, data, **options) -> "RDDensity":
+        """Build from a frame and the running-variable column name (R3.2)."""
+
+        return cls(
+            running=data[running].to_numpy(dtype=float),
+            data=data,
+            **options,
+        )
+
+    @classmethod
+    def from_formula(cls, formula: str, data, **options) -> "RDDensity":
+        """Build from ``"x"`` or ``"~ x"``; a left-hand side is accepted but not used."""
+
+        right = formula.split("~", 1)[1] if "~" in formula else formula
+        return cls.from_variables(right.strip(), data, **options)
+
+    def fit(self):
+        """Run the density test and return the results."""
+
+        return rddensity(self._running, **self._options)

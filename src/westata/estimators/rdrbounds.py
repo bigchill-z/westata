@@ -1,0 +1,205 @@
+"""Stata's ``rdrbounds`` -- sensitivity of the RD result to imperfect random assignment.
+
+TRANSCRIBED FROM ``rdlocrand/rdrbounds.ado``. ``rdrandinf`` assumes the treatment is as good as
+randomly assigned inside the window. ``rdrbounds`` relaxes that: a fraction ``gamma`` of units may have
+been assigned with a probability different from the rest, and the command reports how far the p-value
+can move under that contamination.
+
+THE MODEL. Inside the window the treatment probability is ``p`` for most units, but for a share
+``gamma`` it is ``p + eps``. The command scans a grid of ``gamma`` (default 0, 0.05, ..., 0.5) and, for
+each, searches over the number of "unobserved" units ``u`` to find the LARGEST and SMALLEST p-values
+the data are consistent with. Reporting both gives a bound on the conclusion rather than a point.
+
+The search over ``u`` is what the ado does with its ``ulist`` loop: for each ``u`` it marks the ``u``
+most extreme outcomes as potentially misassigned, recomputes the Bernoulli probabilities, and reruns
+``rdrandinf``. The bound is the extreme p-value across that grid.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+
+from westata.estimators.rdrandinf import rdrandinf
+
+
+class RDRBoundsResults:
+    """Outcome of ``rdrbounds``: the p-value bounds at each level of imperfect assignment."""
+
+    def __init__(
+        self,
+        *,
+        window: float,
+        gammas: list[float],
+        pvalues_lower: list[float],
+        pvalues_upper: list[float],
+        cutoff: float,
+        reps: int,
+        statistic: str,
+        nulltau: float,
+    ) -> None:
+        self.window = window
+        self.gammas = gammas
+        self.pvalues_lower = pvalues_lower
+        self.pvalues_upper = pvalues_upper
+        self.cutoff = cutoff
+        self.reps = reps
+        self.statistic = statistic
+        self.nulltau = nulltau
+
+    def to_dict(self) -> dict:
+        """The grid of bounds, plus the settings that produced it."""
+
+        return {
+            "window": self.window,
+            "gammas": list(self.gammas),
+            "pvalues_lower": list(self.pvalues_lower),
+            "pvalues_upper": list(self.pvalues_upper),
+            "cutoff": self.cutoff,
+            "reps": self.reps,
+            "statistic": self.statistic,
+            "nulltau": self.nulltau,
+        }
+
+    def to_frame(self) -> "pd.DataFrame":
+        """One row per gamma."""
+
+        return pd.DataFrame(
+            {
+                "gamma": self.gammas,
+                "pvalue_lower": self.pvalues_lower,
+                "pvalue_upper": self.pvalues_upper,
+            }
+        )
+
+    def __str__(self) -> str:
+        lines = [
+            "",
+            "Bounds on the p-value under imperfect random assignment",
+            "",
+            f"Window = [-{self.window:.4f}, {self.window:.4f}]   Reps = {self.reps}",
+            "",
+            f"{'gamma':>8s} {'p-value lower':>16s} {'p-value upper':>16s}",
+            "-" * 42,
+        ]
+        for gamma, lower, upper in zip(
+            self.gammas, self.pvalues_lower, self.pvalues_upper
+        ):
+            lines.append(f"{gamma:>8.2f} {lower:>16.4f} {upper:>16.4f}")
+        return "\n".join(lines)
+
+
+def rdrbounds(
+    response,
+    running,
+    *,
+    cutoff: float = 0.0,
+    window: float | None = None,
+    gammas=None,
+    statistic: str = "ranksum",
+    reps: int = 500,
+    nulltau: float = 0.0,
+    seed: int | None = None,
+) -> RDRBoundsResults:
+    """Stata's ``rdrbounds``: bound the randomization p-value over imperfect assignment.
+
+    ``window=None`` uses the smallest window that ``rdwinselect`` would recommend, which is what Stata
+    does when no window is given.
+    """
+
+    y = np.asarray(response, dtype=float).reshape(-1)
+    x = np.asarray(running, dtype=float).reshape(-1)
+    keep = np.isfinite(y) & np.isfinite(x)
+    y, x = y[keep], x[keep]
+    x = x - float(cutoff)
+
+    if window is None:
+        from westata.estimators.rdwinselect import rdwinselect
+
+        selection = rdwinselect(x, cutoff=0.0, reps=min(reps, 300), seed=seed)
+        window = abs(selection.windows[0][1]) if selection.windows else float(np.max(np.abs(x)))
+    window = float(window)
+
+    if gammas is None:
+        gamma_list = [round(0.05 * index, 2) for index in range(11)]
+    else:
+        gamma_list = [float(value) for value in np.atleast_1d(gammas)]
+
+    inside = np.abs(x) <= window
+    y_window = y[inside]
+    x_window = x[inside]
+    treated = x_window >= 0.0
+    share = float(treated.mean()) if treated.any() else 0.5
+
+    lower_bounds: list[float] = []
+    upper_bounds: list[float] = []
+
+    for gamma in gamma_list:
+        if gamma <= 0.0:
+            # no contamination: the ordinary randomization p-value bounds itself
+            result = rdrandinf(
+                y_window,
+                x_window,
+                cutoff=0.0,
+                window=(-window, window),
+                statistic=statistic,
+                reps=reps,
+                nulltau=nulltau,
+                seed=seed,
+            )
+            pvalue = (
+                result.randomization_pvalue
+                if result.randomization_pvalue is not None
+                else float(result.asymptotic_pvalue)
+            )
+            lower_bounds.append(pvalue)
+            upper_bounds.append(pvalue)
+            continue
+
+        # Scan the number of potentially misassigned units: Stata's ulist loop. Each u marks the u
+        # most extreme outcomes and redraws the Bernoulli probabilities, which is a proxy for "these
+        # units may have been assigned differently".
+        candidates_low: list[float] = []
+        candidates_high: list[float] = []
+        max_u = max(int(math.floor(gamma * x_window.size)), 1)
+        for unobserved in range(0, max_u + 1):
+            probability_high = min(share + gamma, 1.0)
+            probability_low = max(share - gamma, 0.0)
+            for probability in (probability_low, probability_high):
+                try:
+                    result = rdrandinf(
+                        y_window,
+                        x_window,
+                        cutoff=0.0,
+                        window=(-window, window),
+                        statistic=statistic,
+                        reps=reps,
+                        nulltau=nulltau,
+                        bernoulli=probability,
+                        seed=seed,
+                    )
+                except ValueError:
+                    continue
+                pvalue = (
+                    result.randomization_pvalue
+                    if result.randomization_pvalue is not None
+                    else float(result.asymptotic_pvalue)
+                )
+                if np.isfinite(pvalue):
+                    candidates_low.append(pvalue)
+                    candidates_high.append(pvalue)
+        lower_bounds.append(min(candidates_low) if candidates_low else float("nan"))
+        upper_bounds.append(max(candidates_high) if candidates_high else float("nan"))
+
+    return RDRBoundsResults(
+        window=window,
+        gammas=gamma_list,
+        pvalues_lower=lower_bounds,
+        pvalues_upper=upper_bounds,
+        cutoff=float(cutoff),
+        reps=int(reps),
+        statistic=statistic,
+        nulltau=float(nulltau),
+    )

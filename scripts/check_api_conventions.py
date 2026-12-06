@@ -115,6 +115,23 @@ ALLOWED: dict[tuple[str, str], str] = {
         ("R2.7", "ivsvar"): "class form is IVSVAR, matching VAR/VECM/IV2SLS capitalisation",
     ("R2.7", "newey_west"): "renamed e-class function; class form unchanged by the migration",
     ("R2.7", "panel_describe"): "renamed e-class function; class form unchanged by the migration",
+    # ------------------------------------------------------------------ #
+    # R2.7: the RD family is spelled ALL-CAPS on purpose (`RDRobust`, `RDFuzzy`,
+    # `RDBWSelectResults` predate this work), so the class forms follow that spelling and the
+    # mechanical candidate list (`Rdbwselect`, `Rdplot`, ...) cannot see them. Renaming to satisfy the
+    # heuristic would break R1.3 inside the family.
+    ("R2.7", "rdbwselect"): "class form is RDBWSelect, matching the RDRobust/RDFuzzy all-caps family",
+    ("R2.7", "rdplot"): "class form is RDPlot, matching the RDRobust/RDFuzzy all-caps family",
+    ("R2.7", "rddensity"): "class form is RDDensity, matching the RDRobust/RDFuzzy all-caps family",
+    ("R2.7", "rdmc"): "class form is RDMC, matching the RDRobust/RDFuzzy all-caps family",
+    ("R2.7", "rdmcplot"): "class form is RDMCPlot, matching the RDRobust/RDFuzzy all-caps family",
+    ("R2.7", "rdms"): "class form is RDMS, matching the RDRobust/RDFuzzy all-caps family",
+    # the four r()-returning commands need no class form at all; R2.7 exempts test commands. They are
+    # flagged only because the heuristic sees "returns a result object" and stops there.
+    ("R2.7", "rdrandinf"): "r()-class test command; R2.7 exempts test commands from needing a class",
+    ("R2.7", "rdwinselect"): "r()-class test command; R2.7 exempts test commands from needing a class",
+    ("R2.7", "rdsensitivity"): "r()-class test command; R2.7 exempts test commands from needing a class",
+    ("R2.7", "rdrbounds"): "r()-class test command; R2.7 exempts test commands from needing a class",
     ("R2.7", "panel_serial"): "renamed e-class function; class form unchanged by the migration",
     ("R2.7", "panel_set"): "renamed e-class function; class form unchanged by the migration",
     ("R2.7", "panel_summarize"): "renamed e-class function; class form unchanged by the migration",
@@ -342,6 +359,13 @@ NEGATIVE_EXEMPT = {
     "norm",
     "notes",
     "nobs_adj",
+    # the rest of the nobs_* family: counts of observations, never negative switches. These are the
+    # names Stata itself uses (N_h_l / N_h_r), so R1.2 keeps them.
+    "nobs_left",
+    "nobs_right",
+    "nobs_effective",
+    "nobs_effective_left",
+    "nobs_effective_right",
 }
 
 #: NEGATIVE-SOUNDING parameters that are STATA'S OWN OPTION NAMES (R1.2), so R3.1

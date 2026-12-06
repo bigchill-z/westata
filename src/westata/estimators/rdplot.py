@@ -327,3 +327,41 @@ def rdplot(
         fit_left=fit_left,
         fit_right=fit_right,
     )
+
+class RDPlot:
+    """Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7)."""
+
+    def __init__(self, response=None, running=None, *, data=None, **options) -> None:
+        self._data = data
+        self._response = response
+        self._running = running
+        self._options = options
+
+    @classmethod
+    def from_variables(cls, outcome: str, running: str, data, **options):
+        """Build from a frame and two column names (R3.2)."""
+
+        return cls(
+            response=data[outcome].to_numpy(dtype=float),
+            running=data[running].to_numpy(dtype=float),
+            data=data,
+            **options,
+        )
+
+    @classmethod
+    def from_formula(cls, formula: str, data, **options):
+        """Build from ``"y ~ x"``."""
+
+        if "~" not in formula:
+            raise ValueError("formula must look like 'outcome ~ running'")
+        outcome, running = (part.strip() for part in formula.split("~", 1))
+        return cls.from_variables(outcome, running, data, **options)
+
+    def fit(self):
+        """Run the estimator and return the results."""
+
+        return rdplot(
+            self._response,
+            self._running,
+            **self._options,
+        )

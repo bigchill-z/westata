@@ -205,11 +205,20 @@ def test_vce_nn_refusal_records_what_was_excluded() -> None:
 
     text = str(caught.value)
     assert "lrdrobust.mlib" in text, "the message must name the compiled boundary"
-    # the measurement that EXCLUDES the family, not just one window width
-    assert "0.09417494245789" in text and "0.09961424382821" in text, (
-        "Stata's nn 1 and nn 3 targets must be quoted"
+    # the IDENTIFIED formula must be stated, not just "not implemented"
+    assert "difference-based" in text, "the estimator family must be named"
+    assert "sigma2_i" in text, "the formula must be written out"
+
+    # the evidence table: k=1 exact, and the alternating-sign argument
+    assert "0.09417494245789   0.09417494245789" in text, (
+        "k=1's exact match must appear as an equality, not a rounded claim"
     )
-    assert "13.5" in text, "the spread argument is what excludes averaging as a family"
-    # and the claim that the plug-in variants are exact must be stated with its number
+    assert "0.09961424382821" in text, "Stata's nn 3 target must be quoted"
+    assert "ALTERNATING SIGN" in text, "the sign argument is what pinpoints the remaining gap"
+
+    # and hc0's exactness stated with its value, to keep "we refuse one estimator" separate from
+    # "we are wrong"
     assert "0.09735433485200" in text, "hc0's exactness must be stated with the value"
-    assert "EXCLUDED" in text, "the refuted neighbourhood form must be named as excluded"
+    assert "Excluded earlier by measurement" in text, (
+        "the refuted residual-averaging family must still be named, with its reason"
+    )

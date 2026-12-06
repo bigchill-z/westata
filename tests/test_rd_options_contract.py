@@ -72,7 +72,6 @@ def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
 @pytest.mark.parametrize(
     "option, value",
     [
-        ("interfci", 0.95),
         ("firststage", [1.0] * 200),
         ("dropmissing", True),
         ("nwindows", 5),
@@ -394,3 +393,42 @@ def test_rdrbounds_expgamma_is_an_alias_for_gammas() -> None:
 
     with pytest.raises(ValueError, match="cannot be specified simultaneously"):
         ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, gammas=grid, expgamma=grid)
+
+
+def test_rdrandinf_interfci_reports_permutation_quantiles() -> None:
+    """ado 751-759 and 881: `interfci` is an ALPHA.
+
+    The interval is displayed as (1-interfci)*100 percent (line 881) and uses the 100*interfci/2
+    quantiles (line 754). So a SMALLER interfci gives a WIDER interval -- the opposite of what a
+    confidence-level reading would predict, and the mistake I made first.
+    """
+
+    rng = np.random.default_rng(7)
+    running = rng.uniform(-1.0, 1.0, 200)
+    response = 0.3 * running + rng.normal(0.0, 1.0, 200)
+
+    plain = ws.rdrandinf(response, running, cutoff=0.0, window=(-0.5, 0.5), reps=100, seed=1)
+    wide = ws.rdrandinf(
+        response, running, cutoff=0.0, window=(-0.5, 0.5), reps=100, seed=1, interfci=0.05
+    )
+    narrow = ws.rdrandinf(
+        response, running, cutoff=0.0, window=(-0.5, 0.5), reps=100, seed=1, interfci=0.50
+    )
+
+    assert plain.permutation_interval is None
+
+    wide_low, wide_high = wide.permutation_interval
+    narrow_low, narrow_high = narrow.permutation_interval
+    assert wide_low < wide_high
+    # 0.05 is a 95% interval, 0.50 a 50% one: the 95% must be wider
+    assert (wide_high - wide_low) > (narrow_high - narrow_low)
+
+
+def test_rdrandinf_interfci_rejects_statistics_it_cannot_serve() -> None:
+    """ado lines 137-139."""
+
+    with pytest.raises(ValueError, match="only allowed with diffmeans"):
+        ws.rdrandinf(
+            Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=20, seed=1,
+            interfci=0.95, statistic="all",
+        )

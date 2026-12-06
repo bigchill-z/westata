@@ -1104,7 +1104,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `kernel()` | `kernel=` | ✅ | 同上 | |
 | `seed(#)` | `seed=` | ✅ | 同上 | |
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 切换到渐近 p 值；实测 0.420000 → 0.511252 |
-| `INTERFci(#)` | `interfci=` | ⛔ | 本轮 | 拒绝：未实现该区间 |
+| `INTERFci(#)` | `interfci=` | ✅ | 本轮 | 置换分布的中央分位数区间（ado 751–759）；**它是 alpha**（ado 881 显示 `(1-interfci)*100`%）；仅 diffmeans/ksmirnov/ranksum |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `rdwinselect(windows=)` |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |

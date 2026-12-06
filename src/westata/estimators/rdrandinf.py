@@ -94,6 +94,7 @@ class RDRandInfResults:
         statistic_name: str,
         observed_statistic: float,
         randomization_pvalue: float | None,
+        permutation_interval: tuple[float, float] | None = None,
         asymptotic_pvalue: float | None,
         asymptotic_se: float | None,
         nobs: int,
@@ -111,6 +112,7 @@ class RDRandInfResults:
         self.statistic_name = statistic_name
         self.observed_statistic = observed_statistic
         self.randomization_pvalue = randomization_pvalue
+        self.permutation_interval = permutation_interval
         self.asymptotic_pvalue = asymptotic_pvalue
         self.asymptotic_se = asymptotic_se
         self.nobs = nobs
@@ -222,10 +224,12 @@ def rdrandinf(
 
     # Options this implementation cannot honour must RAISE. Accepting them and returning the same
     # numbers is worse than not having them: the user would conclude the option works.
-    if interfci > 0:
-        raise NotImplementedError(
-            "interfci is not implemented: Stata additionally reports an interfci interval at that "
-            "level; this package does not compute it."
+    # ado 133: a proportion; ado 137-139: only some statistics support it
+    if interfci and not 0.0 <= float(interfci) <= 1.0:
+        raise ValueError(f"interfci must lie in [0, 1]; got {interfci!r}")
+    if interfci and statistic not in {"diffmeans", "ksmirnov", "ranksum"}:
+        raise ValueError(
+            "interfci is only allowed with diffmeans, ksmirnov or ranksum (ado lines 137-139)"
         )
     if firststage is not None:
         raise NotImplementedError(
@@ -326,6 +330,8 @@ def rdrandinf(
     randomization_pvalue: float | None = None
     asymptotic_pvalue: float | None = None
     asymptotic_se: float | None = None
+    # set on every path: only the permutation branch can fill it (ado 657 saves, 751 reloads)
+    permutation_interval: tuple[float, float] | None = None
 
     if int(order) == 0:
         treated_count = int(treated.sum())
@@ -341,6 +347,17 @@ def rdrandinf(
 
         permuted = np.array([compute(draw) for draw in draws])
         randomization_pvalue = float(np.mean(np.abs(permuted) >= abs(observed)))
+
+        # `interfci` reports the central quantiles of the permutation statistics (ado 751-759).
+        # It is an ALPHA: 0.05 asks for the 2.5% and 97.5% quantiles, and ado line 881 displays the
+        # interval as (1-interfci)*100 percent.
+        if interfci:
+            permutation_interval = (
+                float(np.percentile(permuted, 100.0 * float(interfci) / 2.0)),
+                float(np.percentile(permuted, 100.0 * (1.0 - float(interfci) / 2.0))),
+            )
+        else:
+            permutation_interval = None
 
         if approximate:
             # Stata's large-sample approximation for the same statistic: HC2 t-test on the
@@ -390,6 +407,7 @@ def rdrandinf(
         }[statistic],
         observed_statistic=float(observed),
         randomization_pvalue=randomization_pvalue,
+        permutation_interval=permutation_interval,
         asymptotic_pvalue=asymptotic_pvalue,
         asymptotic_se=asymptotic_se,
         nobs=int(x.size),

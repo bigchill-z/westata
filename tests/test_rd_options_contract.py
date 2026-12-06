@@ -115,3 +115,36 @@ def test_the_default_options_are_the_stata_defaults() -> None:
     assert parameters["nwindows"].default == 10
     assert parameters["dropmissing"].default is False
     assert parameters["approximate"].default is False
+
+
+@pytest.mark.parametrize(
+    "option, value",
+    [
+        ("fmpval", True),
+        ("bound", "upper"),
+        ("expgamma", [1.1]),
+        ("evalat", "means"),
+        ("prob", 0.5),
+    ],
+)
+def test_rdrbounds_refuses_what_it_cannot_honour(option, value) -> None:
+    """`fmpval` names a DIFFERENT quantity (the Fogarty-Minck corrected p-value).
+
+    An option that changes only presentation can be honoured by exposing it. An option that names
+    another quantity cannot be honoured by re-labelling the one we have.
+    """
+
+    with pytest.raises(NotImplementedError):
+        ws.rdrbounds(
+            Y, X, cutoff=0.0, window=0.5, reps=50, seed=1, **{option: value}
+        )
+
+
+def test_rdrbounds_gammas_is_the_gammalist_option() -> None:
+    """Stata calls it GAMMAlist; the concept is the same, so this is a naming difference, not a gap."""
+
+    import inspect
+
+    parameters = inspect.signature(ws.rdrbounds).parameters
+    assert "gammas" in parameters
+    assert parameters["gammas"].default is None

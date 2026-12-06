@@ -102,12 +102,47 @@ def rdrbounds(
     reps: int = 500,
     nulltau: float = 0.0,
     seed: int | None = None,
+    fmpval: bool = False,
+    bound: str | None = None,
+    expgamma=None,
+    evalat: str | None = None,
+    prob=None,
 ) -> RDRBoundsResults:
     """Stata's ``rdrbounds``: bound the randomization p-value over imperfect assignment.
 
     ``window=None`` uses the smallest window that ``rdwinselect`` would recommend, which is what Stata
     does when no window is given.
+
+    ``fmpval``, ``bound``, ``expgamma``, ``evalat`` and ``prob`` are refused rather than ignored: each
+    names a quantity or a scale this implementation does not compute.
     """
+
+    if fmpval:
+        raise NotImplementedError(
+            "fmpval is not implemented: it reports the Fogarty-Minck corrected p-value, which is a "
+            "different quantity from the ordinary one this package computes. Returning the ordinary "
+            "p-value under that name would be wrong, so it is refused."
+        )
+    if bound is not None:
+        raise NotImplementedError(
+            "bound is not implemented: it selects which bound (upper/lower/both) to report; this "
+            "package always reports both."
+        )
+    if expgamma is not None:
+        raise NotImplementedError(
+            "expgamma is not implemented: it supplies Gamma values on the exponentiated scale, which "
+            "needs the transformation this package does not apply."
+        )
+    if evalat is not None:
+        raise NotImplementedError(
+            "evalat is not implemented: it evaluates the running variable at means or at a point "
+            "rather than the cutoff; only the cutoff evaluation is available."
+        )
+    if prob is not None:
+        raise NotImplementedError(
+            "prob is not implemented: it supplies the treatment probability instead of estimating it "
+            "from the window."
+        )
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

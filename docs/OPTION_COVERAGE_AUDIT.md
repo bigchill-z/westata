@@ -1144,8 +1144,14 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdrbounds.py` | 结构正确，无 Stata 数值对拍 |
-| `gammalist()` | `gammalist=` | ❌ | | **缺口** |
-| `fmpval` | `fmpval=` | ❌ | | **缺口** |
+| `GAMMAlist()` | `gammas=` | ✅ | `rdrbounds.py` | 名字不同，同一概念 |
+| `expgamma()` | `expgamma=` | ⛔ | 本轮 | 拒绝：需指数尺度变换 |
+| `bound()` | `bound=` | ⛔ | 本轮 | 拒绝：本包始终报告双侧界 |
+| `evalat()` | `evalat=` | ⛔ | 本轮 | 拒绝：只支持在断点处估值 |
+| `prob()` | `prob=` | ⛔ | 本轮 | 拒绝：未实现外部传入处理概率 |
+| `FMpval` | `fmpval=` | ⛔ | 本轮 | 拒绝：**它命名的是另一个量**（Fogarty-Minck 修正 p 值），不能用普通 p 值改个名字充数 |
+| `reps()`/`seed()` | `reps=`/`seed=` | ✅ | 同上 | |
+| `STATistic()`/`p()`/`NULLtau()` | `statistic=`/`order`未提供 | ⚠️ | 同上 | 结构正确，无 Stata 数值对拍 |
 
 ### 8.23 `rdmc` → `rdmc()`/`RDMC`
 

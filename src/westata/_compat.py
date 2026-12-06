@@ -18,6 +18,10 @@ from typing import Any
 #: (old, new) pairs transcribed from the rename contract at migration time and frozen here so
 #: the compatibility surface is explicit and reviewable.
 RENAMED: tuple[tuple[str, str], ...] = (
+    ("RdFuzzy", "RDFuzzy"),
+    ("RdFuzzyResults", "RDFuzzyResults"),
+    ("RdRobustResult", "RdRobustResults"),
+    ("rd_robust", "rdrobust"),
     ("BetweenOLS", "PanelRegressBE"),
     ("Bsqreg", "BootstrappedQuantileRegress"),
     ("Didregress", "DIDRegress"),

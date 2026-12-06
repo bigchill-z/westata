@@ -37,6 +37,8 @@ with a number that is nearly right.
 
 from __future__ import annotations
 
+import dataclasses
+
 from dataclasses import replace, dataclass
 from typing import Any, Sequence
 
@@ -140,6 +142,34 @@ class RdRobustResults(ResultSerialisation):
         lines.append("-" * 72)
         return "\n".join(lines)
 
+
+    def to_dict(self) -> dict[str, Any]:
+        """Every reported number, as plain Python values.
+
+        ``summary()``/``__str__`` are for reading; this is for code. Nested values (coefficients on
+        covariates, for instance) are converted to lists so the result is JSON-serialisable.
+        """
+
+        out: dict[str, Any] = {}
+        for field in dataclasses.fields(self):
+            value = getattr(self, field.name)
+            if isinstance(value, np.ndarray):
+                out[field.name] = value.tolist()
+            elif isinstance(value, (np.floating, np.integer)):
+                out[field.name] = value.item()
+            elif isinstance(value, (list, tuple)):
+                out[field.name] = [
+                    item.item() if isinstance(item, (np.floating, np.integer)) else item
+                    for item in value
+                ]
+            else:
+                out[field.name] = value
+        return out
+
+    def to_frame(self) -> "pd.DataFrame":
+        """One row per result, one column per reported quantity."""
+
+        return pd.DataFrame([self.to_dict()])
 
 def _triangular(distance: np.ndarray, bandwidth: float) -> np.ndarray:
     """Triangular kernel on ``|distance / bandwidth|``, scaled to vanish at the edge."""
@@ -698,7 +728,7 @@ class RDRobust:
 
 
 @dataclass(frozen=True)
-class RdFuzzyResults:
+class RDFuzzyResults:
     """A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from."""
 
     tau: float
@@ -740,6 +770,11 @@ class RdFuzzyResults:
             "covariance_treated_as_zero": self.covariance_treated_as_zero,
         }
 
+    def to_frame(self) -> "pd.DataFrame":
+        """One row per result, one column per reported quantity."""
+
+        return pd.DataFrame([self.to_dict()])
+
 
 def rd_fuzzy(
     response: Any,
@@ -755,7 +790,7 @@ def rd_fuzzy(
     covs: Any = None,
     weights: Any = None,
     level: float | None = None,
-) -> "RdFuzzyResults":
+) -> "RDFuzzyResults":
     """Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth.
 
     MEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0):
@@ -826,7 +861,7 @@ def rd_fuzzy(
     from scipy import stats as _stats
 
     critical = float(_stats.norm.ppf(0.5 + fraction / 2.0))
-    return RdFuzzyResults(
+    return RDFuzzyResults(
         tau=ratio,
         se=standard_error,
         ci_lower=ratio - critical * standard_error,
@@ -1123,10 +1158,10 @@ def _rdrobust_impl(
         coef_covs=covariate_coefficients,
     )
 
-class RdFuzzy:
+class RDFuzzy:
     """Class form of :func:`rd_fuzzy` (R2.7).
 
-    The plain function returns :class:`RdFuzzyResults`; the other RD entry points expose a class with
+    The plain function returns :class:`RDFuzzyResults`; the other RD entry points expose a class with
     ``from_variables(...).fit()``, so this mirrors them rather than leaving fuzzy as the only function-only command.
     """
 
@@ -1174,7 +1209,7 @@ class RdFuzzy:
         bias_order: int = 2,
         kernel: str = "triangular",
         level: float = 0.95,
-    ) -> "RdFuzzy":
+    ) -> "RDFuzzy":
         """Build from a frame and column names."""
 
         return cls(
@@ -1190,7 +1225,7 @@ class RdFuzzy:
             level=level,
         )
 
-    def fit(self) -> RdFuzzyResults:
+    def fit(self) -> RDFuzzyResults:
         return rd_fuzzy(
             self.response,
             self.running,

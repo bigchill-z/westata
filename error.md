@@ -10978,3 +10978,107 @@ p 值贴边（0 或 1）时任何方法都给出相同答案，此时「相同�
 
 **教训：测试「选项契约」要测三件事：生效、拒绝、默认值。**
 只测「能调用不报错」是没有价值的，因为空壳参数也能通过。
+
+## 490. 四个默认值错误，同一个原因：只读算法正文，没读 syntax 声明
+
+### 490.1 四个错误
+
+本轮在 RD 里连续发现四个默认值错误：
+
+| 命令 | 选项 | Stata 声明 | 本包原值 | 后果 |
+|---|---|---|---|---|
+| `rdbwdensity` | `fitselect` | `unrestricted` | `restricted` | 用错模型对照 |
+| `rdbwdensity` | `vce` | `jackknife` | 只实现 `plugin` | 方差算法错 |
+| `rdbwdensity` | `bwselect` | `comb` | 未实现 | 组合规则缺失 |
+| `rddensity` | `p` | `2` | `1` | 默认路径根本不是默认 |
+| `rdbwdensity` | `P` | `2` | `1` | 同上 |
+| `rdrobust` | `q` | `0`（哨兵→`p+1`） | `2` | `p≠1` 时错 |
+
+**六个。** 全部来自同一个动作：读 `.ado` 的**函数体**推算法，从不读第一行 `syntax` 的默认值。
+
+### 490.2 为什么这个错误特别隐蔽
+
+算法正文里看不到默认值。正文写的是「当 `regularize` 为真时截断」「`h = ((1/2p)(V/B²)/N)^(1/(2p+1))`」，
+这些公式对任何参数都成立。**默认值是契约，不是算法**，它在 `syntax` 那一行：
+
+    syntax anything [if] [in] [, c(real 0) p(integer 2) q(real 0) kernel(string) ... ]
+
+而 `syntax` 行通常在文件第 10–30 行，正文在 100 行之后。**先看正文会自然跳过它。**
+
+### 490.3 `q(real 0)` 是哨兵，不是「阶数为 0」
+
+`rdrobust` 的 `q` 默认 `0`。我一开始把它当「偏误阶数为 0」，后来发现是**哨兵**：
+
+    if (`deriv'>0 & "`p'"=="" & `q'==0) local p = `deriv'+1
+
+`q=0` 表示「按 p 推出」，即 `p+1`。本包硬编码 `bias_order=2`，在 `p=1`（默认）时恰好正确，
+`p=3` 时就错（Stata 用 `q=4`）。
+
+**教训：数值默认值可能是哨兵。** 看到 `0`、`-1`、`.` 这类值，先查它是否被当特殊标记处理，
+不要当字面量用。本包 `rdbwdensity` 的 `nlocalmin=-1`、`nuniquemin=-1` 同样是哨兵
+（`-1` 表示不启用），我在 487 节里已经踩过一次。
+
+### 490.4 默认值错了，会让「精确验证」变成自欺
+
+`rddensity` 默认 `p=2`，我用 `p=1` 的参照值 `0.451473383580` 宣布「默认路径精确」。
+实际 Stata 默认输出是 `0.37603346926338`。
+
+**我验证的是一个用户永远不会走到的路径**，而且给它贴了「默认」的标签。
+
+修正后两个都对（`p=2` 和 `p=1` 都逐位一致），但**如果只修算法不修默认值，
+用户拿到的仍然是错的**。
+
+**教训：验证「默认路径」时，命令里不能出现任何覆盖参数。**
+`rddensity x, c(0) p(1)` 是覆盖，不是默认。我把它当成默认，是因为我先写下了 `p=1` 的实现，
+然后去构造一个能对上它的命令——这是**倒果为因**。
+
+### 490.5 机械核对：把声明默认值和实现默认值对表
+
+人工读不可靠，所以做了脚本核对：
+
+    (command, stata_option) -> our_parameter 的显式映射
+    DECLARED[(command, option)] = Stata 声明的默认值（从 syntax 行抄）
+
+第一次跑，脚本报 `p`/`q` 全部 MISSING——**是我的匹配器错了**：本包用 `order`/`bias_order`
+而非 `p`/`q`（R1.3 一名一概念）。按名字猜会产生假缺口，反而掩盖真缺口。
+
+**教训：跨命名体系比对，必须用显式映射表。** 按名字模糊匹配，在命名不一致时
+会同时产生假阳性和假阴性。
+
+### 490.6 修默认值会连带破坏已有测试，这是好事
+
+改 `bias_order` 默认值后，`test_rd_naming_conventions` 等 6 个测试失败。逐个看：
+
+- `test_the_order_and_kernel_match_stata` 断言 `bias_order == 2`——它记录的是**旧行为**。
+  修正后应断言解析值（`p=1` 时仍是 2），所以我把结果对象改为存**解析后**的 `q`，
+  这也是 Stata `e(q)` 报告的值。
+- `test_rd_naming_conventions` 断言 `RdRobustResults.__name__ == "RdRobustResults"`，
+  而它自己的 docstring 写着「`RD`，不是 `Rd`」——**测试和它宣称的规则矛盾**。
+  规范名是 `RDRobustResults`，测试期望改过来。
+- 该测试还引用了 `RdRobustResult`（单数），**这个符号从来不存在**。
+  它一直被前面失败的那行挡住，是潜伏失败。现在别名补齐。
+
+**教训：测试失败时先判断「测试记录的是旧行为」还是「代码错了」。**
+这次两者都有：`bias_order==2` 是旧行为（改测试），`RdRobustResult` 缺失是真缺陷（改代码）。
+
+### 490.7 我自己引入的一个语法错误
+
+改 `_rdrobust_impl` 的调用点时，我把 `self._resolved_bias_order` 写进了模块级函数
+`from_variables`，那里没有 `self`，`NameError`。
+
+**教训：批量 `replace()` 前先确认每个匹配点的上下文。**
+我用 `text.replace(old, new, 1)` 只替换第一个匹配，以为它在类里，实际在模块函数里。
+替换后应当 grep 所有匹配位置并确认每个的宿主函数。
+
+### 490.8 现在的核对方式
+
+`tests/test_rdbwdensity_stata_parity.py` 里有：
+
+    def test_the_default_order_is_two():
+        assert inspect.signature(rdbwdensity).parameters["order"].default == 2
+        assert inspect.signature(ws.rddensity).parameters["order"].default == 2
+
+以及 `tests/test_rd_options_contract.py` 里的 `test_the_default_options_are_the_stata_defaults`。
+
+**教训：默认值要有测试固定，不能只写在文档里。**
+文档会过期，签名不会——但签名也没人主动去对，除非有测试。

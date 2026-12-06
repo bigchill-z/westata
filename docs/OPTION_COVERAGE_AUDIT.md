@@ -1011,6 +1011,187 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `level(#)` | `fit(level=)` | ✅ | rdrobust.py `RDRobust.fit` | **已修复**：`fit` 原本不接受参数；lv95 [-0.2472859601, 0.1329011544]、lv99 [-0.3070176849, 0.1926328792] 逐位；见 §13.157 |
 | `all`/`detail`/`if`/`in` | `all`/`detail` **纯显示，无需实现** | ✅ | rdrobust.py | **实测三者给出完全相同的 `e()` 标量**：400 行、均匀 running 变量下，`rdrobust y x`、`rdrobust y x, all`、`rdrobust y x, detail` 的 **`e(tau_cl) = .7805277`、`e(h_l) = .34811989` 全部一致**；差别只在**输出行数**（30 / 33 / 31 行）与字符数（1115 / 1229 / 1145）——即它们打印额外诊断表。**故 `all`/`detail` 无需实现**；`if`/`in` 属标准子集语法，泛用支持 |
 
+### 8.15 `rdbwselect` → `rdbwselect()`/`RDBWSelect`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `c(#)` | `cutoff=` | ✅ | `_rdbwselect_core.py` | |
+| `p(#)`/`q(#)` | `order=`/`bias_order=` | ✅ | 同上 | `q=0` 是哨兵（→`p+1`），本包默认即 0 |
+| `deriv(#)` | `deriv=` | ✅ | 同上 | |
+| `kernel()` | `kernel=` | ✅ | 同上 | triangular/epanechnikov/uniform |
+| `bwselect()` | `bwselect=` | ⚠️ | 同上 | 十个选择器均返回；与 Stata 差 0.09%–0.85%，**未逐位** |
+| `covs()` | `covs=` | ✅ | 同上 | |
+| `covs_drop(off\|invsym\|pinv)` | `covs_drop=` | ✅ | 本轮新增 | 默认 `pinv`，与 ado 第 208 行一致 |
+| `precision(double\|single)` | `precision=` | ✅ | 本轮新增 | ado 第 36–41 行 |
+| `scaleregul(#)` | `scaleregul=` | ✅ | 同上 | |
+| `stdvars()` | `stdvars=` | ✅ | 同上 | |
+| `matches(#)` | `matches=` | ✅ | 同上 | |
+| `weights()` | `weights=` | ✅ | 同上 | |
+| `fuzzy()` | `fuzzy=` | ✅ | 同上 | |
+| `all` | `all_selectors=` | ✅ | 同上 | |
+
+### 8.16 `rdplot` → `rdplot()`/`RDPlot`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `c(#)` | `cutoff=` | ✅ | `rdplot.py` | |
+| `p(#)` | `order=` | ✅ | 同上 | 默认 4，与 ado 第 14 行一致 |
+| `nbins()` | `bins=` | ✅ | 同上 | 覆盖 `binselect` 时的语义与 Stata 相同 |
+| `binselect()` | `binselect=` | ✅ | 同上 | **8 条规则全部逐位一致**（esmv/es/qs/…） |
+| `scale()` | `scale=` | ✅ | 同上 | 作用于规则**之后**，与 Stata 相同 |
+| `support()` | `support=` | ✅ | 同上 | |
+| `kernel()` | `kernel=` | ✅ | 同上 | 默认 `uniform` |
+| `ci(#)` | `ci=` | ✅ | 同上 | |
+| `covs()` | `covs=` | ✅ | 本轮新增 | |
+| `covs_eval(mean\|at)` | `covs_eval=` | ✅ | 本轮新增 | 默认 `mean`，ado 第 170 行 |
+| `covs_drop(off\|invsym\|pinv)` | `covs_drop=` | ✅ | 本轮新增 | 默认 `pinv` |
+| `weights()` | `weights=` | ✅ | 本轮新增 | |
+| `graph_options`/`twoway_options` | 无 | ➖ | | 图形，本包不出图 |
+| `precision()` | 无 | ➖ | | 仅影响存储精度，`rdplot` 不报告浮点比较 |
+
+### 8.17 `rddensity` → `rddensity()`/`RDDensity`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `c(#)` | `cutoff=` | ✅ | `rddensity.py` | |
+| `p(#)` | `order=` | ✅ | 同上 | **默认 2**（ado 第 12 行），本轮修正；原为 1 |
+| `q(#)` | `test_order=` | ✅ | 同上 | `None` 表示 `p+1`，对应 ado 的 `q=0` 哨兵 |
+| `h(# #)` | `bandwidth=` | ✅ | 同上 | |
+| `kernel()` | `kernel=` | ✅ | 同上 | |
+| `fitselect(unrestricted\|restricted)` | `fitselect=` | ✅ | 同上 | 默认 `unrestricted` |
+| `vce(jackknife\|plugin)` | `vce=` | ✅ | 本轮新增 | 默认 `jackknife`（ado 第 41 行） |
+| `bwselect(each\|diff\|sum\|comb)` | `bwselect=` | ✅ | 本轮新增 | 默认 `comb`（ado 第 46 行）；`each` 在 restricted 下被拒，与 ado 第 147 行一致 |
+| `masspoints()`/`nomasspoints` | `masspoints=` | ✅ | 本轮新增 | |
+| `regularize()`/`noregularize` | `regularize=` | ✅ | 本轮新增 | |
+| `nlocalmin(#)` | `nlocalmin=` | ✅ | 本轮新增 | `-1` 是哨兵（不启用） |
+| `nuniquemin(#)` | `nuniquemin=` | ✅ | 本轮新增 | 同上 |
+| `all`/`detail`/`plot` | 无 | ➖ | | 显示/绘图 |
+
+**实测**（`rddensity x, c(0)`，StataNow 19.5）：
+
+    h_l = 0.37603346926338   本包 0.37603346926518   差 1.8e-12
+    h_r = 0.32105028320815   本包 0.32105028320913   差 1.0e-12
+    f_l = 0.67374855802635   本包 0.67374855802548   差 8.7e-13
+    f_r = 0.59680215221300   本包 0.59680215221351   差 5.1e-13
+
+### 8.18 `rdbwdensity` → `rdbwdensity()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `C(#)` | `cutoff=` | ✅ | `rdbwdensity.py` | |
+| `P(#)` | `order=` | ✅ | 同上 | **默认 2**（ado 第 12 行），本轮修正；原为 1 |
+| `KERnel()` | `kernel=` | ✅ | 同上 | |
+| `FITselect()` | `fitselect=` | ✅ | 同上 | 默认 `unrestricted`（ado 第 39 行），本轮修正 |
+| `VCE()` | `vce=` | ✅ | 同上 | 默认 `jackknife`（ado 第 41 行），本轮修正 |
+| `BWselect()` | `bwselect=` | ✅ | 同上 | 默认 `comb`（ado 第 46 行），本轮实现 |
+| `masspoints`/`nomasspoints` | `masspoints=` | ✅ | 同上 | |
+| `regularize`/`noregularize` | `regularize=` | ✅ | 同上 | |
+| `nlocalmin(#)`/`nuniquemin(#)` | `nlocalmin=`/`nuniquemin=` | ✅ | 同上 | |
+| `precision()` | 无 | ➖ | | 仅存储精度 |
+
+**实测**：`BW_b = 2.19727007036684`、`BW_c = 1.36623849868571` 逐位一致（读 `st_numscalar`）。
+
+### 8.19 `rdrandinf` → `rdrandinf()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoff`/`window` | `cutoff=`/`window=` | ✅ | `rdrandinf.py` | |
+| `statistic(diffmeans\|ksmirnov\|ranksum)` | `statistic=` | ✅ | 同上 | **5/5 观测统计量与 Stata 一致**（4.3e-11…1.3e-09） |
+| `p(#)` | `order=` | ✅ | 同上 | |
+| `reps(#)` | `reps=` | ✅ | 同上 | 置换 p 值**不可能逐位一致**（Stata 用自己的 RNG） |
+| `nulltau(#)` | `nulltau=` | ✅ | 同上 | |
+| `bernoulli(#)` | `bernoulli=` | ✅ | 同上 | |
+| `kernel()` | `kernel=` | ✅ | 同上 | |
+| `seed(#)` | `seed=` | ✅ | 同上 | |
+| `approximate` | `approximate=` | ✅ | 本轮实现 | 切换到渐近 p 值；实测 0.420000 → 0.511252 |
+| `INTERFci(#)` | `interfci=` | ⛔ | 本轮 | 拒绝：未实现该区间 |
+| `WASYMmetric` | `wasymmetric=` | ⛔ | 本轮 | 拒绝：只算对称窗口统计量 |
+| `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `rdwinselect(windows=)` |
+| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |
+| `FIRSTstage()` | `firststage=` | ⛔ | 本轮 | 拒绝：未实现模糊设计 |
+| `covariates()` | `covariates=` | ❌ | | **缺口** |
+
+### 8.20 `rdwinselect` → `rdwinselect()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoff`/`obsmin`/`obsstep` | `cutoff=`/`obsmin=`/`obsstep=` | ✅ | `rdwinselect.py` | |
+| `wmin`/`wstep`/`wmax` | `windows=` | ✅ | 同上 | |
+| `level(#)` | `level=` | ✅ | 同上 | 默认 0.15（ado 声明） |
+| `reps(#)` | `reps=` | ✅ | 同上 | 默认 1000 |
+| `statistic()` | `statistic=` | ✅ | 同上 | **10/10 窗口与 Stata 一致** |
+| `seed(#)` | `seed=` | ✅ | 同上 | |
+| `approximate` | `approximate=` | ✅ | 本轮实现 | 转发到 `rdrandinf` 的渐近 p 值 |
+| `WASYMmetric` | `wasymmetric=` | ⛔ | 本轮 | 拒绝 |
+| `WMASSpoints` | `wmasspoints=` | ⛔ | 本轮 | 拒绝 |
+| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上理由） |
+| `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `windows=` |
+| `NOWARN` | 无 | ➖ | | **本包不发该警告**，故不提供该开关（负面开关，API 检查器会拦） |
+| `plot` | 无 | ➖ | | 绘图 |
+
+### 8.21 `rdsensitivity` → `rdsensitivity()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdsensitivity.py` | 结构正确，无 Stata 数值对拍 |
+| `statistic()` | `statistic=` | ❌ | | **缺口** |
+| `vce()` | `vce=` | ❌ | | **缺口** |
+| `nodots`/`nodraw` | 无 | ➖ | | 显示 |
+| `ci_alpha(#)` | `ci_alpha=` | ❌ | | **缺口** |
+
+### 8.22 `rdrbounds` → `rdrbounds()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdrbounds.py` | 结构正确，无 Stata 数值对拍 |
+| `gammalist()` | `gammalist=` | ❌ | | **缺口** |
+| `fmpval` | `fmpval=` | ❌ | | **缺口** |
+
+### 8.23 `rdmc` → `rdmc()`/`RDMC`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoffs()` | `cutoffs=` | ✅ | `rdmc.py` | |
+| `cvar()` | ❌ | | | **缺口**：按观测的参数列未实现 |
+| `pooled`/`pooled_opt` | `pooled=` | ⚠️ | 同上 | Pooled 估计 `-0.0128` 对 Stata `-0.013` |
+| `order()`/`kernel()`/`level()` | `order=`/`kernel=`/`level=` | ✅ | 同上 | 本轮从 `**options` 改为显式参数（R2.7） |
+| `conventional` | ❌ | | | **缺口** |
+| `nochecks`/`nowarnings` | ❌ | | | **缺口** |
+| `*var` 逐观测参数列 | ❌ | | | **缺口** |
+
+### 8.24 `rdms` → `rdms()`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoffs()` | `cutoffs=` | ✅ | `rdms.py` | |
+| `cvar()` | `cvar=` | ✅ | 同上 | **注意**：Stata 的 `n_cutoffs = r(N)` 是**非缺失行数**，不是不同取值数；重复的 cvar 会每行打印一行 |
+| `order()`/`kernel()` | `order=`/`kernel=` | ✅ | 同上 | 本轮改为显式参数 |
+| `pooled_opt` | ❌ | | | **缺口** |
+
+### 8.25 `rdmcplot` → `rdmcplot()`/`RDMCPlot`
+
+| Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
+|---|---|---|---|---|
+| `cutoffs()` | `cutoffs=` | ✅ | `rdmcplot.py` | |
+| `order()`/`binselect()`/`bins()` | `order=`/`binselect=`/`bins=` | ✅ | 同上 | 本轮改为显式参数 |
+| `nobins`/`nopoly`/`noscatter`/`noxline`/`nodraw` | 无 | ➖ | | 绘图开关 |
+
+### 8.26 `rdmulti` → `rdmulti()`
+
+`rdmulti` 是**打包命令**（调用 `rdmc`/`rdms`/`rdmcplot`），本身没有独立选项；
+其行为由被调用命令的选项决定，故见 8.23–8.25。
+
+### 8.27 本轮的教训：审计表必须覆盖**全部**命令
+
+`rdrobust` 有 8.13，其余十一个命令**一张表都没有**。
+缺口不是「表里漏了几行」，而是「表根本不存在」——于是没有任何东西会因为不完整而被发现。
+
+四类默认值错误（`fitselect`/`vce`/`bwselect`/`p`/`P`/`q`）全部发生在没有审计表的命令里。
+`rdrobust` 因为有表，它的 `q` 默认值虽然也错了，但至少在表里能看到 `p(#)`/`q(#)` 这一行，
+本轮顺着它查出了哨兵语义。
+
+**结论：给一个命令写审计表，本身就是一次覆盖审计。没有表的命令，缺口是不可见的。**
+
 ### 8.14 `svyset`/`svy:` → SurveyDesign + Survey* 类
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |

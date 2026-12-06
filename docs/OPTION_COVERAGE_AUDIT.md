@@ -1124,7 +1124,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `seed(#)` | `seed=` | ✅ | 同上 | |
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 转发到 `rdrandinf` 的渐近 p 值 |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | 左右各自推进，不做最后的对齐步骤（ado 181–190） |
-| `WMASSpoints` | `wmasspoints=` | ⛔ | 本轮 | 拒绝 |
+| `WMASSpoints` | `wmasspoints=` | ✅ | 本轮 | 三条规则（ado 136/144/171/249）：与 `obsmin`/`obsstep` 互斥、无重复值报错、每步推进**一个 mass point**并强制非对称搜索 |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上理由） |
 | `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `windows=` |
 | `NOWARN` | 无 | ➖ | | **本包不发该警告**，故不提供该开关（负面开关，API 检查器会拦） |

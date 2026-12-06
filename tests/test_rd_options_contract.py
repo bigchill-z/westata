@@ -88,7 +88,6 @@ def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
 @pytest.mark.parametrize(
     "option, value",
     [
-        ("wmasspoints", True),
         ("dropmissing", True),
         ("nwindows", 5),
     ],
@@ -308,3 +307,31 @@ def test_rdwinselect_wasymmetric_lets_each_side_pick_its_own_width() -> None:
     for left, right in asymmetric.windows:
         assert left >= -span - 1e-12
         assert right <= span + 1e-12
+
+
+def test_rdwinselect_wmasspoints_requires_ties() -> None:
+    """rdwinselect.ado lines 144-145: no repeated values means the option is meaningless."""
+
+    continuous = np.linspace(-1.0, 1.0, 300)      # every value distinct
+    with pytest.raises(ValueError, match="No mass points detected"):
+        ws.rdwinselect(continuous, cutoff=0.0, wmasspoints=True)
+
+
+def test_rdwinselect_wmasspoints_conflicts_with_the_observation_controls() -> None:
+    """rdwinselect.ado line 136."""
+
+    tied = np.round(np.linspace(-1.0, 1.0, 300), 1)
+    with pytest.raises(ValueError, match="not allowed with wmasspoints"):
+        ws.rdwinselect(tied, cutoff=0.0, wmasspoints=True, obsmin=5)
+
+
+def test_rdwinselect_wmasspoints_walks_one_mass_point_at_a_time() -> None:
+    """With ties at 0.1 intervals the windows must grow 0.1 at a time, not repeat."""
+
+    tied = np.round(np.linspace(-1.0, 1.0, 300), 1)
+    result = ws.rdwinselect(tied, cutoff=0.0, wmasspoints=True, reps=30, seed=1)
+    rights = [right for _, right in result.windows]
+    # strictly increasing: the walk advances past each block of equal values
+    assert all(later > earlier for earlier, later in zip(rights, rights[1:]))
+    # and the first window is one mass point wide on each side
+    assert rights[0] == pytest.approx(0.1, abs=0.05)

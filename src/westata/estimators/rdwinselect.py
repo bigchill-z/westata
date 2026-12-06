@@ -182,11 +182,6 @@ def rdwinselect(
     which is what Stata does when no covariates are named.
     """
     # Options that cannot be honoured must RAISE rather than quietly return the same numbers.
-    if wmasspoints:
-        raise NotImplementedError(
-            "wmasspoints is not implemented: it treats repeated running-variable values as mass "
-            "points, which this package does not model."
-        )
     if dropmissing:
         raise NotImplementedError(
             "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
@@ -203,6 +198,24 @@ def rdwinselect(
     x = np.asarray(running, dtype=float).reshape(-1)
     keep = np.isfinite(x)
     x = x[keep] - float(cutoff)
+
+    if wmasspoints:
+        # ado 136: the observation-count controls contradict a mass-point walk
+        if int(obsmin) != 10 or int(obsstep) != 5:
+            raise ValueError(
+                "obsmin and obsstep are not allowed with wmasspoints: the walk advances one mass "
+                "point at a time (ado line 136)"
+            )
+        # ado 141-145: the option is meaningless without ties in the running variable
+        unique_values, multiplicities = np.unique(x, return_counts=True)
+        if int(multiplicities.max()) == 1:
+            raise ValueError(
+                "No mass points detected, cannot set wmasspoints (ado line 145)"
+            )
+        # ado 171-173 and 249-251: one observation minimum, per-side search, one mass point per step
+        obsmin = 1
+        obsstep = 1
+        wasymmetric = True
 
     if covariates is None:
         design = x.reshape(-1, 1)
@@ -283,9 +296,19 @@ def rdwinselect(
         Positions are 1-based indices into the sorted x, matching the ado.
         """
 
-        moves = max(int(wobs) - 1, 0)
-        pos_left = max(pos_left - moves, 1)
-        pos_right = min(pos_right + moves, total)
+        if wmasspoints:
+            # one MASS POINT per step: skip the whole block of equal running-variable values, which is
+            # what the ado's `dups` vector is for (rdwinselect.ado line 258 passes it)
+            pos_left = max(pos_left - 1, 1)
+            while pos_left > 1 and x[pos_left - 2] == x[pos_left - 1]:
+                pos_left -= 1
+            pos_right = min(pos_right + 1, total)
+            while pos_right < total and x[pos_right] == x[pos_right - 1]:
+                pos_right += 1
+        else:
+            moves = max(int(wobs) - 1, 0)
+            pos_left = max(pos_left - moves, 1)
+            pos_right = min(pos_right + moves, total)
 
         width_left = abs(float(x[pos_left - 1])) if pos_left <= n_control else 0.0
         width_right = float(x[pos_right - 1]) if pos_right > n_control else 0.0

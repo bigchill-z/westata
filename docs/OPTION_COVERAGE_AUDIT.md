@@ -1167,7 +1167,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `Cvar()` | `cutoff_variable=` | ✅ | `rdmc.py` | **必需参数**（ado 第 10 行在方括号外）；名字不同，同一概念 |
 | `pooled` | 无 | ➖ | | **`pooled` 属于 `rdmc`（多断点加权平均），不属于 `rdms`**；旧表把 `rdmc` 的 `-0.0128` 误记在此 |
 | `order()`/`kernel()`/`level()` | `order=`/`kernel=`/`level=` | ✅ | 同上 | 本轮从 `**options` 改为显式参数（R2.7） |
-| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（理由已纠正，旧说法反了）：它在 `b_bc`（偏差纠正，Stata 默认）与 `b_cl`（未纠正）之间切换（ado 639-652）；**本包给出的正是 `b_cl` 且逐位精确**（`+0.5` 处 0.11417444134760），缺的是 `b_bc`（Stata 0.13692474200959，相差 20%）。CCT 偏差项已尝试并失败：得 0.0033 而需 0.0453，**差 35 倍** |
+| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（理由本轮升级为结构性结论）：它在 `b_bc`（Stata 默认）与 `b_cl` 之间切换，**`tau_cl` 本包已精确复现**（0.79256793983785，误差 **0.00000000%**），缺的只是 `tau_bc`。已对 `Q_q`（ado 864-866）的 4 个自由度做 **32 组穷举**（`q∈{2,3}` × 工作样本∈{h,b,auto} × `R_q` 缩放/原始 × `L` 缩放/原始），最好 +0.456%，**无一组精确**，且最接近的那组需 `q=p+2`（ado 从未要求），属巧合。剩余信息在编译的 `lrdrobust.mlib`（`rdrobust_bc`）。**不取最接近值充当实现**——那就是调常数凑数值 |
 | `NOCHECKS`/`NOWARNINGS` | 无 | ➖ | | 本包不发这些警告；负面开关且无效，故不提供 |
 | `verbose`/`detail`/`all` | 无 | ➖ | | 纯显示；本包返回对象而不打印表格 |
 | `*var` 参数列（`nbinsvar`/`nbinsrightvar`/`covsvar`/`scalevar`/`kernelvar`…） | ⛔ | 本轮 | 拒绝，但语义已更正：它们**不是逐观测**，而是**逐断点**的变量——ado 68-97 要求 `count if `var'!=.` **等于断点数**，否则 `exit 125`。所以缺口是「接受一个长度为 `n_cutoffs` 的列表并校验长度」，而不是「逐行参数透穿管线」 |
@@ -1181,7 +1181,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `cvar()` | `cvar=` | ✅ | 同上 | **注意**：Stata 的 `n_cutoffs = r(N)` 是**非缺失行数**，不是不同取值数；重复的 cvar 会每行打印一行 |
 | `order()`/`kernel()` | `order=`/`kernel=` | ✅ | 同上 | 本轮改为显式参数 |
 | `pooled_opt(string)` | 无 | ➖ | | **它是字符串透传**（ado 第 717 行原样拼进 `rdrobust` 调用），不是独立算法；本包不接受不透明的选项串，请直接用 `rdrobust` 的对应参数 |
-| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（同 `rdmc`：在 `b_bc`/`b_cl` 间切换，本包只有 `b_cl` 且逐位精确） |
+| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（理由本轮升级为结构性结论）：它在 `b_bc`（Stata 默认）与 `b_cl` 之间切换，**`tau_cl` 本包已精确复现**（0.79256793983785，误差 **0.00000000%**），缺的只是 `tau_bc`。已对 `Q_q`（ado 864-866）的 4 个自由度做 **32 组穷举**（`q∈{2,3}` × 工作样本∈{h,b,auto} × `R_q` 缩放/原始 × `L` 缩放/原始），最好 +0.456%，**无一组精确**，且最接近的那组需 `q=p+2`（ado 从未要求），属巧合。剩余信息在编译的 `lrdrobust.mlib`（`rdrobust_bc`）。**不取最接近值充当实现**——那就是调常数凑数值 |
 
 ### 8.25 `rdmcplot` → `rdmcplot()`/`RDMCPlot`
 

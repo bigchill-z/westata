@@ -204,6 +204,7 @@ def rdrandinf(
     dropmissing: bool = False,
     approximate: bool = False,
     firststage=None,
+    fuzzy=None,
     seed: int | None = None,
 ) -> RDRandInfResults:
     """Stata's ``rdrandinf``: a finite-sample randomization test of ``H0: tau = nulltau``.
@@ -211,6 +212,15 @@ def rdrandinf(
     ``window=None`` uses the full range of the running variable, which is what Stata does when neither
     ``wl()``/``wr()`` nor ``rdwinselect`` supplies one. ``bernoulli`` switches from fixed margins to
     independent draws; leaving it None keeps Stata's default.
+
+    ``fuzzy`` runs a fuzzy design: pass the COMPLIANCE vector, optionally paired with a statistic,
+    ``fuzzy=compliance`` or ``fuzzy=(compliance, "tsls")``. ``"ar"`` (the default, also spelled
+    ``"itt"``) uses the difference in means of the outcome -- the same statistic as the sharp design
+    (``rdrandinf_model.ado`` 76-88) -- and ``"tsls"`` uses the 2SLS coefficient, i.e. the Wald ratio of
+    the reduced form over the first stage (ado 90-98). What actually distinguishes the designs is the
+    null: it is imposed on the compliance variable rather than the treatment indicator
+    (ado 417-422), so with ``nulltau`` the statistic shifts by ``nulltau`` times the compliance-rate gap
+    instead of by ``nulltau``. ``statistic`` cannot be combined with ``fuzzy`` (ado 350-353).
     """
 
     # `nwindows` is Stata's spelling of the same quantity as `windows` (rdwinselect.ado line 19); accept
@@ -237,9 +247,54 @@ def rdrandinf(
         raise ValueError(
             "interfci is only allowed with diffmeans, ksmirnov or ranksum (ado lines 137-139)"
         )
-    if firststage is not None:
+    # ---- fuzzy designs (rdrandinf.ado 349-377, rdrandinf_model.ado 76-98) -------------------------
+    # `fuzzy` takes the compliance variable and, optionally, a SECOND token selecting the statistic:
+    #   ""/"ar"/"itt" -> stat_permute "ar"    : the difference in means of Y (rdrandinf_model.ado 76-88)
+    #   "tsls"        -> stat_permute "wald"  : the 2SLS coefficient (rdrandinf_model.ado 90-98)
+    # ado 350-353: statistic() is FORBIDDEN with fuzzy; the statistic comes from the second token instead.
+    fuzzy_treat_name: str | None = None
+    fuzzy_statistic: str | None = None
+    compliance_values = None
+    if fuzzy is not None:
+        # Accept three spellings, because all three are natural in Python:
+        #   fuzzy=<vector>                -> the values, statistic defaults to "ar"
+        #   fuzzy=(<vector>, "tsls")      -> values plus statistic
+        #   fuzzy="name tsls"             -> Stata's spelling; the values must come from elsewhere
+        if isinstance(fuzzy, tuple):
+            if not 1 <= len(fuzzy) <= 2:
+                raise ValueError(f"fuzzy takes a vector and optionally a statistic; got {len(fuzzy)} items")
+            compliance_values = fuzzy[0]
+            fuzzy_statistic = str(fuzzy[1]).lower() if len(fuzzy) == 2 else "ar"
+        elif isinstance(fuzzy, str):
+            tokens = fuzzy.replace(",", " ").split()
+            if not 1 <= len(tokens) <= 2:
+                raise ValueError(f"fuzzy takes at most two names (variable and statistic); got {tokens!r}")
+            fuzzy_treat_name = tokens[0]
+            fuzzy_statistic = tokens[1].lower() if len(tokens) == 2 else "ar"
+        else:
+            compliance_values = fuzzy
+            fuzzy_statistic = "ar"
+
+        if fuzzy_statistic in ("", "itt"):
+            fuzzy_statistic = "ar"
+        if fuzzy_statistic not in ("ar", "tsls"):
+            raise ValueError(f"{fuzzy_statistic!r} not a valid statistic")
+        if statistic not in ("diffmeans", ""):
+            raise ValueError("cannot specify statistic() for fuzzy designs")
+        if fuzzy_treat_name is not None:
+            raise ValueError(
+                f"fuzzy={fuzzy!r} names a variable but supplies no values. Pass the compliance vector, "
+                "e.g. fuzzy=compliance or fuzzy=(compliance, 'tsls')."
+            )
+        if fuzzy_statistic == "tsls" and firststage is None:
+            # rdrandinf_model.ado 92 runs `ivregress 2sls out (endogtr=treatment)`; `firststage` only
+            # adds the option string to that same call (ado 436), so it is not required.
+            firststage = None
+    elif firststage is not None:
         raise NotImplementedError(
-            "firststage is not implemented: it supplies the first stage for a fuzzy design."
+            "firststage is not implemented: it supplies the first stage for a fuzzy design, and "
+            "rdrandinf_model.ado line 92 already runs ivregress 2sls for the fuzzy 'tsls' statistic. "
+            "Give fuzzy=(treatment, 'tsls') instead of firststage on its own."
         )
     if dropmissing:
         raise NotImplementedError(
@@ -266,8 +321,20 @@ def rdrandinf(
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)
+    compliance = None
+    if compliance_values is not None:
+        compliance = np.asarray(compliance_values, dtype=float).reshape(-1)
+        if compliance.size != y.size:
+            raise ValueError(
+                f"fuzzy compliance has {compliance.size} values but the response has {y.size}"
+            )
     keep = np.isfinite(y) & np.isfinite(x)
+    if compliance is not None:
+        # ado 383-384: `qui drop if fuzzy_treat == .`
+        keep = keep & np.isfinite(compliance)
     y, x = y[keep], x[keep]
+    if compliance is not None:
+        compliance = compliance[keep]
     x = x - float(cutoff)
 
     statistic = str(statistic).lower()
@@ -287,6 +354,8 @@ def rdrandinf(
 
     inside = (x >= window_left) & (x <= window_right)
     x, y = x[inside], y[inside]
+    if compliance is not None:
+        compliance = compliance[inside]
     treated = x >= 0.0
 
     nobs_left = int(np.sum(~treated))
@@ -295,11 +364,30 @@ def rdrandinf(
         raise ValueError("not enough observations on one side of the cutoff")
 
     weights = _kernel_weights(x, treated, window_left, window_right, kernel)
-    adjusted = y - float(nulltau) * treated.astype(float)
+    # ado 417-422: the null is imposed on the COMPLIANCE variable in a fuzzy design, not on the
+    # treatment indicator -- that is the whole difference between the sharp and fuzzy permutation.
+    if compliance is None:
+        adjusted = y - float(nulltau) * treated.astype(float)
+    else:
+        adjusted = y - float(nulltau) * compliance
 
     rng = np.random.default_rng(seed)
 
     def compute(assign: np.ndarray) -> float:
+        if fuzzy_statistic == "tsls":
+            # rdrandinf_model.ado 90-98: the 2SLS coefficient of the endogenous treatment on the
+            # instrument, `ivregress 2sls out (endogtr = treatment)`. With a single binary instrument
+            # and no covariates this is the Wald ratio: reduced-form mean difference over the
+            # first-stage mean difference.
+            reduced = _weighted_mean(adjusted, weights, assign) - _weighted_mean(
+                adjusted, weights, ~assign
+            )
+            first_stage = _weighted_mean(
+                compliance, weights, assign
+            ) - _weighted_mean(compliance, weights, ~assign)
+            if first_stage == 0.0 or not np.isfinite(first_stage):
+                return 0.0
+            return float(reduced / first_stage)
         if statistic == "diffmeans":
             return _weighted_mean(adjusted, weights, assign) - _weighted_mean(
                 adjusted, weights, ~assign
@@ -397,15 +485,22 @@ def rdrandinf(
     if approximate and asymptotic_pvalue is not None:
         randomization_pvalue = asymptotic_pvalue
 
+    # ado 362/370: a fuzzy design DISPLAYS "ITT" for ar and "TSLS" for wald, regardless of the
+    # underlying statistic (which is a difference in means in both cases).
+    if fuzzy_statistic is not None:
+        display_name = "TSLS" if fuzzy_statistic == "tsls" else "ITT"
+    else:
+        display_name = {
+            "diffmeans": "Diff. in means",
+            "ksmirnov": "Kolmogorov-Smirnov",
+            "ranksum": "Rank sum z-stat",
+        }[statistic]
+
     return RDRandInfResults(
         cutoff=float(cutoff),
         window_left=window_left,
         window_right=window_right,
-        statistic_name={
-            "diffmeans": "Diff. in means",
-            "ksmirnov": "Kolmogorov-Smirnov",
-            "ranksum": "Rank sum z-stat",
-        }[statistic],
+        statistic_name=display_name,
         observed_statistic=float(observed),
         randomization_pvalue=randomization_pvalue,
         permutation_interval=permutation_interval,

@@ -11829,10 +11829,12 @@ ws.RDDensity(self, running=None, *, data=None, **options) -> 'None'
 
 Randomization inference under local random assignment. The OBSERVED STATISTIC matches Stata to about 1e-11 in every configuration (mean difference, triangular kernel, ranksum, nulltau). The permutation p-value cannot match, because Stata's `permute` draws from its own generator.
 
+**Fuzzy designs** (`fuzzy=`): pass the compliance vector, optionally with a statistic as the second item. `ar`/`itt`/default is the difference in means of the outcome (`rdrandinf_model.ado` 76-88, identical to the sharp statistic), `tsls` is the 2SLS coefficient -- the Wald ratio of the reduced form over the first stage (ado 90-98). Measured against Stata on a 20%-non-compliance fixture at reps(2000): sharp 0.2664189697, `ar` 0.2664189697, `tsls` 0.4844502873, all reproduced to better than 1e-7. The null is imposed on the COMPLIANCE variable, not on the treatment indicator (ado 417-422), which is the only thing that separates the two designs: with `nulltau=2` the sharp statistic shifts by exactly -2.0 while the fuzzy one shifts by -2 x the compliance-rate gap.
+
 **Signature**
 
 ```python
-ws.rdrandinf(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, seed: 'int | None' = None) -> 'RDRandInfResults'
+ws.rdrandinf(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, evall: 'float | None' = None, evalr: 'float | None' = None, covariates=None, interfci: 'float' = 0.0, wasymmetric: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, approximate: 'bool' = False, firststage=None, fuzzy=None, seed: 'int | None' = None) -> 'RDRandInfResults'
 ```
 
 ### `rdwinselect`

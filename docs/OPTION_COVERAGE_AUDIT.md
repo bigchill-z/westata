@@ -1027,7 +1027,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `stdvars()` | `stdvars=` | ✅ | 同上 | |
 | `matches(#)` | `matches=` | ✅ | 同上 | |
 | `weights()` | `weights=` | ✅ | 同上 | |
-| `fuzzy()` | `fuzzy=` | ✅/⛔ | 上同 | **模糊估计已实现**（`rd_fuzzy`，已对拍 Stata）；**模糊随机化推断未实现**——它不是开关：ado 21 取**两个**名字（处理变量 + 统计量名），ado 351 禁用 `statistic()`，ado 359-372 分 `ar`/`itt`/`tsls` 三支（`tsls` 还需 `ivregress` 的 `firststage`），ado 384 丢弃良好性缺失行，ado 417-447 改变零假设施加代数。实测（`|x|<0.4`、20% 不完全遵从、reps(500)）：sharp/fuzzy(ar)/fuzzy(itt) 均 0.0000000000，`fuzzy(tsls)` 返回**缺失** |
+| `fuzzy()` | `fuzzy=` | ✅ | 本轮 | **已实现并对拍**。`fuzzy=` 取依从向量（可选第二项统计量）：`ar`/`itt`/缺省 → 均值差（`rdrandinf_model.ado` 76-88），`tsls` → 2SLS 系数（ado 90-98，Wald 比值）。**实测**（`|x|<0.4`、20% 不完全遵从、reps(2000)、seed 7）：sharp 0.2664189697 / `ar` 0.2664189697（**与 sharp 相同**，证实统计量同一个）/ `tsls` 0.4844502873；本包三者误差均 < 1e-7。零假设施加也对拍：`nulltau=2` 下 sharp 偏移**恰为 -2.0**，fuzzy 偏移**恰为 -2×依从率差**（-1.0998815634）——ado 417-422 对 `fuzzy_treat` 施加零假设 |x|<0.4`、20% 不完全遵从、reps(500)）：sharp/fuzzy(ar)/fuzzy(itt) 均 0.0000000000，`fuzzy(tsls)` 返回**缺失** |
 | `all` | `all_selectors=` | ✅ | 同上 | |
 
 ### 8.16 `rdplot` → `rdplot()`/`RDPlot`
@@ -1143,7 +1143,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | **只在 `p>0` 时生效**（rdrandinf.ado 第 426 行在 `if p>0` 内才读 `evall`/`evalr`）；`p=0` 时接受但无效果，与 Stata 一致 |
 | `kernel()` | `kernel=` | ✅ | 已有 | triangular/epanechnikov/uniform |
 | `p(#)` | `order=` | ✅ | 已有 | |
-| `fuzzy()` | 无 | ⛔ | 本轮 | 拒绝：**模糊随机化推断**未实现；模糊**估计**已存在（`rd_fuzzy`，已对拍 Stata）。实测说明它不是开关：`fuzzy()` 取两个名字、禁用 `statistic()`、开 `ar`/`itt`/`tsls` 三支、丢弃良好性缺失行、改变零假设施加代数；`tsls` 还依赖 `ivregress` 的 `firststage`（实测 `fuzzy(tsls)` 返回缺失） |
+| `fuzzy()` | `fuzzy=` | ✅ | 本轮 | 已实现（见 8.19）：`rdrandinf` 支持 `ar`/`itt`/`tsls` 三种模糊统计量，已与 Stata 逐位对拍（误差 < 1e-7） |
 
 ### 8.22 `rdrbounds` → `rdrbounds()`
 
@@ -1210,7 +1210,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 > **模糊设计的现状**：模糊**估计**已实现，入口是独立函数
 > `rd_fuzzy()`（而非 `rdrobust(fuzzy=)`），已对拍 Stata（`.78915`）。
-> 本表中标⛔ 的 `fuzzy`/`firststage` 指的是**模糊随机化推断**，那一路确实尚未实现。
+> **模糊随机化推断已在本轮实现**（`fuzzy=ar|itt|tsls`），已与 Stata 对拍。仍标⛔ 的 `firststage` 是 `ivregress` 的显示开关，不影响估计（见该行）。
 > 两者不是同一件事，此前的拒绝理由写成「未实现模糊设计」是错的。
 
 

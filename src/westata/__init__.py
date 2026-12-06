@@ -10,6 +10,8 @@ from westata.expressions.explist import (
     parse_exp_list,
 )
 from westata.estimators import (
+    RDBWSelectResults,
+    rdbwselect,
     Synth2,
     Synth,
     RDRobust,

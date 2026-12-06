@@ -318,11 +318,12 @@ def _weighted_box(axis, values: np.ndarray, weights: np.ndarray, position: float
     q1 = _weighted_quantile(series, mass, 0.25)
     q2 = _weighted_quantile(series, mass, 0.50)
     q3 = _weighted_quantile(series, mass, 0.75)
-    spread = q3 - q1
-    fence_low, fence_high = q1 - 1.5 * spread, q3 + 1.5 * spread
-    inside = (series >= fence_low) & (series <= fence_high)
-    low_whisker = float(series[inside].min()) if inside.any() else float(series.min())
-    high_whisker = float(series[inside].max()) if inside.any() else float(series.max())
+    # WHISKERS TO THE EXTREMES, as Stata's tebalance box draws them -- not to a 1.5-IQR fence.
+    # MEASURED: the raw control's IQR is 0.001834 while its maximum is 0.488390, so a 1.5-IQR whisker
+    # would stop at 0.004598 and squash the entire box into a line on the axis, which is the very
+    # symptom this rule fixes. Reference figure 15.7 runs that whisker to about 0.49.
+    low_whisker = float(series.min())
+    high_whisker = float(series.max())
 
     from matplotlib.patches import Rectangle
 

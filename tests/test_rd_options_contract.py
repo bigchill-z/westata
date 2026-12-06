@@ -122,23 +122,25 @@ def test_the_default_options_are_the_stata_defaults() -> None:
     assert parameters["approximate"].default is False
 
 
-@pytest.mark.parametrize(
-    "option, value",
-    [
-        ("fmpval", True),
-    ],
-)
-def test_rdrbounds_refuses_what_it_cannot_honour(option, value) -> None:
-    """`fmpval` names a DIFFERENT quantity (the Fogarty-Minck corrected p-value).
+def test_rdrbounds_fmpval_adds_a_second_row_without_changing_the_first() -> None:
+    """`fmpval` names a SECOND p-value, not a relabelled one -- so it is implementable, and implemented.
 
-    An option that changes only presentation can be honoured by exposing it. An option that names
-    another quantity cannot be honoured by re-labelling the one we have.
+    rdrbounds.ado 208-216: row 1 comes from `rdrandinf ... bernoulli(probs)`, row 2 from the same call
+    with `bernoulli` omitted. ado 495-501 returns row 1 alone unless fmpval is given.
+
+    The contract that matters is that row 1 is UNCHANGED by the option: that is what distinguishes
+    "report another number" from "replace the number". Stata's own output confirms it -- r1 is
+    .10333333 both with and without the option.
     """
 
-    with pytest.raises(NotImplementedError):
-        ws.rdrbounds(
-            Y, X, cutoff=0.0, window=0.5, reps=50, seed=1, **{option: value}
-        )
+    without = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=50, seed=1)
+    with_ = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=50, seed=1, fmpval=True)
+
+    assert with_.pvalues_lower == without.pvalues_lower
+    assert with_.pvalues_upper == without.pvalues_upper
+    assert without.fmpvalues_lower is None, "without the option only row 1 exists"
+    assert with_.fmpvalues_lower is not None, "with the option the twin row is exposed"
+    assert len(with_.fmpvalues_lower) == len(with_.gammas)
 
 
 def test_rdrbounds_gammas_is_the_gammalist_option() -> None:

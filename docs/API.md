@@ -11904,7 +11904,7 @@ Bounds on the randomization p-value when assignment may be imperfect. At gamma =
 **Signature**
 
 ```python
-ws.rdrbounds(response, running, *, cutoff: 'float' = 0.0, window: 'float | None' = None, gammas=None, statistic: 'str' = 'ranksum', reps: 'int' = 500, nulltau: 'float' = 0.0, seed: 'int | None' = None) -> 'RDRBoundsResults'
+ws.rdrbounds(response, running, *, cutoff: 'float' = 0.0, window: 'float | None' = None, gammas=None, statistic: 'str' = 'ranksum', reps: 'int' = 500, order: 'int' = 0, nulltau: 'float' = 0.0, seed: 'int | None' = None, fmpval: 'bool' = False, bound: 'str | None' = None, expgamma=None, evalat: 'str | None' = None, prob=None) -> 'RDRBoundsResults'
 ```
 
 ### `RDMC`

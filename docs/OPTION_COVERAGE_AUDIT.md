@@ -1155,7 +1155,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `bound(both\|upper\|lower)` | `bound=` | ✅ | 本轮 | 只是**过滤哪一侧报告**（ado 278/332/370），计算不变 |
 | `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | 转发给 `rdrandinf` 的 `evall`/`evalr`；**只在 `p>0` 时生效** |
 | `prob(#)` | `prob=` | ✅ | 本轮 | 替代窗口内估计的处理比例（ado 158 vs 273–275）；超出 [0,1] 报错（ado 85–86） |
-| `FMpval` | `fmpval=` | ⛔ | 本轮 | 拒绝：它**不是改名**，而是让命令多报一个 p 值——ado 208-211 带 `bernoulli()` 算出 `Q[1,]`，ado 213-216 **不带** `bernoulli()` 算出 `Q[2,]`；ado 495-501：无该选项只返回 `pvals[1,1...]`，有则返回两行。所以实现它需要**第二次禁用 `bernoulli` 的 `rdrandinf` 运行**，而本包 `rdrbounds` 没有这条路径 |
+| `FMpval` | `fmpval=` | ✅ | 本轮 | **已实现**：它让每个窗口多报**一个不带 `bernoulli` 的 p 值**（ado 208-216：第 1 行带 `bernoulli()`、第 2 行不带），实测确认 `r1` 在有无该选项时**完全相同**——它是**新增**而非**替换**。实测（wlist(0.5) gammalist(0 0.1) reps(300) seed(1)）：无选项 `symmetric r(pvals)[1,1]` = .10333333；有选项 `r(pvals)[2,1]` = .10333333 / .09333333。本包暴露为 `pvalues_lower/upper`（第 1 行）与 `fmpvalues_lower/upper`（第 2 行） |
 | `reps()`/`seed()` | `reps=`/`seed=` | ✅ | 同上 | |
 | `STATistic()`/`p()`/`NULLtau()` | `statistic=`/`order`未提供 | ⚠️ | 同上 | 结构正确，无 Stata 数值对拍 |
 

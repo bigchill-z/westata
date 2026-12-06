@@ -39,6 +39,8 @@ class RDRBoundsResults:
         reps: int,
         statistic: str,
         nulltau: float,
+        fmpvalues_lower: list[float] | None = None,
+        fmpvalues_upper: list[float] | None = None,
     ) -> None:
         self.window = window
         self.gammas = gammas
@@ -48,6 +50,10 @@ class RDRBoundsResults:
         self.reps = reps
         self.statistic = statistic
         self.nulltau = nulltau
+        # The Fogarty-Minck twin: the same scan without `bernoulli` (rdrbounds.ado 213-216). None when
+        # `fmpval` was not requested, matching Stata returning row 1 alone (ado 495-498).
+        self.fmpvalues_lower = fmpvalues_lower
+        self.fmpvalues_upper = fmpvalues_upper
 
     def to_dict(self) -> dict:
         """The grid of bounds, plus the settings that produced it."""
@@ -114,16 +120,15 @@ def rdrbounds(
     ``window=None`` uses the smallest window that ``rdwinselect`` would recommend, which is what Stata
     does when no window is given.
 
-    ``fmpval``, ``bound``, ``expgamma``, ``evalat`` and ``prob`` are refused rather than ignored: each
-    names a quantity or a scale this implementation does not compute.
+    ``fmpval`` adds a SECOND p-value per window, computed without ``bernoulli`` -- that is what
+    ``rdrbounds.ado`` lines 208-216 do: row 1 conditions on the estimated treatment probability, row 2
+    does not, and without the option only row 1 is returned (ado 495-501). The two are exposed as
+    ``pvalues`` (row 1) and ``fmpvalues`` (row 2).
+
+    ``bound``, ``expgamma``, ``evalat`` and ``prob`` are honoured; see their individual notes.
     """
 
-    if fmpval:
-        raise NotImplementedError(
-            "fmpval is not implemented: it reports the Fogarty-Minck corrected p-value, which is a "
-            "different quantity from the ordinary one this package computes. Returning the ordinary "
-            "p-value under that name would be wrong, so it is refused."
-        )
+
     if evalat is not None and evalat not in {"cutoff", "means"}:
         raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")
     if bound is not None and bound not in {"both", "upper", "lower"}:
@@ -175,6 +180,8 @@ def rdrbounds(
 
     lower_bounds: list[float] = []
     upper_bounds: list[float] = []
+    fmp_lower: list[float] = []
+    fmp_upper: list[float] = []
 
     for gamma in gamma_list:
         if gamma <= 0.0:
@@ -200,6 +207,28 @@ def rdrbounds(
             )
             lower_bounds.append(pvalue)
             upper_bounds.append(pvalue)
+            if fmpval:
+                # the same call without `bernoulli` (ado 213-216)
+                twin = rdrandinf(
+                    y_window,
+                    x_window,
+                    cutoff=0.0,
+                    window=(-window, window),
+                    statistic=statistic,
+                    order=int(order),
+                    reps=reps,
+                    nulltau=nulltau,
+                    seed=seed,
+                    evall=evall_value,
+                    evalr=evalr_value,
+                )
+                twin_pvalue = (
+                    twin.randomization_pvalue
+                    if twin.randomization_pvalue is not None
+                    else float(twin.asymptotic_pvalue)
+                )
+                fmp_lower.append(twin_pvalue)
+                fmp_upper.append(twin_pvalue)
             continue
 
         # Scan the number of potentially misassigned units: Stata's ulist loop. Each u marks the u
@@ -207,6 +236,7 @@ def rdrbounds(
         # units may have been assigned differently".
         candidates_low: list[float] = []
         candidates_high: list[float] = []
+        fmp_candidates: list[float] = []
         max_u = max(int(math.floor(gamma * x_window.size)), 1)
         for unobserved in range(0, max_u + 1):
             probability_high = min(share + gamma, 1.0)
@@ -234,8 +264,29 @@ def rdrbounds(
                 if np.isfinite(pvalue):
                     candidates_low.append(pvalue)
                     candidates_high.append(pvalue)
+                if fmpval:
+                    twin = rdrandinf(
+                        y_window,
+                        x_window,
+                        cutoff=0.0,
+                        window=(-window, window),
+                        statistic=statistic,
+                        reps=reps,
+                        nulltau=nulltau,
+                        seed=seed,
+                    )
+                    twin_pvalue = (
+                        twin.randomization_pvalue
+                        if twin.randomization_pvalue is not None
+                        else float(twin.asymptotic_pvalue)
+                    )
+                    if np.isfinite(twin_pvalue):
+                        fmp_candidates.append(twin_pvalue)
         lower_bounds.append(min(candidates_low) if candidates_low else float("nan"))
         upper_bounds.append(max(candidates_high) if candidates_high else float("nan"))
+        if fmpval:
+            fmp_lower.append(min(fmp_candidates) if fmp_candidates else float("nan"))
+            fmp_upper.append(max(fmp_candidates) if fmp_candidates else float("nan"))
 
     # `bound` filters which side is reported (ado 278/332/370); the computation is identical either way
     if bound == "upper":
@@ -252,4 +303,6 @@ def rdrbounds(
         reps=int(reps),
         statistic=statistic,
         nulltau=float(nulltau),
+        fmpvalues_lower=fmp_lower if fmpval else None,
+        fmpvalues_upper=fmp_upper if fmpval else None,
     )

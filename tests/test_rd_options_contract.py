@@ -220,14 +220,35 @@ def test_rdsensitivity_rejects_an_unknown_statistic() -> None:
 
 
 @pytest.mark.parametrize("function_name", ["rdmc", "rdms"])
-def test_rdmulti_conventional_refuses(function_name) -> None:
-    """`conventional` names the UNCORRECTED estimator -- a different quantity, not a display switch."""
+def test_rdmulti_conventional_switches_the_point_estimate(function_name) -> None:
+    """rdmc.ado / rdms.ado 534-537: b_bc = e(tau_bc) by default, b_cl = e(tau_cl) with the flag.
+
+    It IS a different quantity, and that is exactly why the flag must change the number rather than a
+    label. MEASURED on StataNow 19.5 (`rdmc y x, cvar(cvar)` on a two-cutoff fixture):
+
+        e(b) default       -11.084661   .48048276      <- tau_bc
+        e(b) conventional  -11.032502   .3143969       <- tau_cl
+
+    So both modes are reachable now, and they must disagree.
+    """
 
     cutoffs = np.where(np.arange(X.size) < X.size // 2, 0.0, 0.5)
     shifted = np.where(np.arange(X.size) < X.size // 2, X, X + 0.5)
     function = getattr(ws, function_name)
-    with pytest.raises(NotImplementedError):
-        function(Y, shifted, cutoff_variable=cutoffs, conventional=True)
+
+    default = function(Y, shifted, cutoff_variable=cutoffs)
+    flagged = function(Y, shifted, cutoff_variable=cutoffs, conventional=True)
+
+    if function_name == "rdmc":
+        default_values = list(default.estimates)
+        flagged_values = list(flagged.estimates)
+    else:
+        default_values = [default.estimate]
+        flagged_values = [flagged.estimate]
+
+    assert default_values != flagged_values, (
+        "conventional must change the estimate: b_bc is the default and b_cl is the flag"
+    )
 
 
 @pytest.mark.parametrize("function_name", ["rdmc", "rdms"])

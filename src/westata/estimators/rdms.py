@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from westata.estimators.rdrobust import RDRobust
+from westata.errors import ConsistencyError
 
 
 class RDMSResults:
@@ -101,10 +102,8 @@ def rdms(
     scalars. The running variable is folded onto the distance from the nearer boundary, which is what
     lets one coefficient describe a band.
     """
-    if conventional:
-        raise NotImplementedError(
-            "conventional is not implemented: it reports the uncorrected local-polynomial estimate instead of the bias-corrected one, and this function returns only the corrected result."
-        )
+    # `conventional` is honoured below, where each band's rdrobust fit is read: rdms.ado 534-537 shows
+    # b_bc = e(tau_bc) and b_cl = e(tau_cl), exactly like rdmc.
 
     # Per-row parameter columns: one option value per cutoff row. This package takes one
     # value per call, so accepting them would silently apply the first row's value to all.
@@ -174,8 +173,16 @@ def rdms(
 
     result = RDRobust(y, folded, cutoff=0.0, order=order, kernel=kernel).fit()
 
+    # rdms.ado 534-537: b_bc = e(tau_bc) by default, b_cl = e(tau_cl) with `conventional`.
+    chosen = result.tau if conventional else result.tau_bc
+    if chosen is None:
+        raise ConsistencyError(
+            "rdms: the bias-corrected estimate (b_bc) could not be formed, and it is what Stata reports "
+            "by default; pass conventional=True for the uncorrected b_cl"
+        )
+
     return RDMSResults(
-        estimate=float(result.tau),
+        estimate=float(chosen),
         standard_error=float(result.se),
         left_cutoff=left_cutoff,
         right_cutoff=right_cutoff,

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from westata.estimators.rdrobust import RDRobust
+from westata.errors import ConsistencyError
 
 
 class RDMCResults:
@@ -151,16 +152,6 @@ def rdmc(
     but a real multi-cutoff design should supply the column, because the assignment is part of the data
     and not something to infer from distance.
     """
-    if conventional:
-        raise NotImplementedError(
-            "conventional is not implemented: it switches the cutoff-specific estimates from the "
-            "bias-corrected point estimate (b_bc, Stata's default) to the uncorrected one (b_cl), per "
-            "rdmc.ado lines 639-652. MEASURED on the reference fixture at the +0.5 cutoff: b_cl = "
-            "0.11417444134760 (which this package reproduces to 1e-13 as its `tau`) and b_bc = "
-            "0.13692474200959 (which it does not compute at all -- a 20% difference, not a rounding). "
-            "So the missing quantity is b_bc, not a relabelling. The bias-corrected point estimate has been attempted THREE ways and none reproduces it. Stata's tau_cl - tau_bc requires 0.045291616723; the derivations give (a) (p+1) fit at b with h-scaled moments 0.0032686 (ratio 13.9), (b) the same at h 0.0030210 (ratio 15.0), (c) one-sided moments 0.0005533 (ratio -81.9, wrong sign). No consistent factor and no consistent sign means the construction differs structurally rather than by a scaling. Like vce(nn), tau_bc lives in the compiled lrdrobust.mlib (rdrobust_bc). tau_cl itself IS reproduced to 1e-13 (0.79256793983785 against Stata's 0.79256793983785 on the full-sample fit), so the estimation step is right and only the correction term is unknown."
-        )
-
     # Per-row parameter columns: one option value per cutoff row. This package takes one
     # value per call, so accepting them would silently apply the first row's value to all.
     _per_row = {
@@ -226,7 +217,16 @@ def rdmc(
         result = RDRobust(
             y[subset], x[subset], cutoff=cutoff, order=order, kernel=kernel
         ).fit()
-        estimates.append(float(result.tau))
+        # rdmc.ado 639-652: the cutoff-specific estimate is b_bc (the bias-corrected one) by DEFAULT,
+        # and b_cl (the uncorrected one) only with `conventional`. This package's `tau` IS tau_cl --
+        # which is what rdrobust's main table prints -- so the default here must be `tau_bc`.
+        estimate = result.tau_bc if not conventional else result.tau
+        if estimate is None:
+            raise ConsistencyError(
+                "rdmc: the bias-corrected estimate (b_bc) could not be formed for a cutoff, and it is "
+                "what Stata reports by default; pass conventional=True for the uncorrected b_cl"
+            )
+        estimates.append(float(estimate))
         # rdrobust's variance is not reproduced (rdrobust_vce is only in the compiled Mata library),
         # so this is NaN unless that gap is closed. Pooling must not silently invent it.
         errors.append(float(result.se))
@@ -258,7 +258,9 @@ def rdmc(
     recentred = x - per_observation
 
     pooled_result = RDRobust(y, recentred, cutoff=0.0, order=order, kernel=kernel).fit()
-    pooled_estimate = float(pooled_result.tau)
+    # the pooled row follows the same b_bc / b_cl switch (rdmc.ado 727)
+    pooled_value = pooled_result.tau_bc if not conventional else pooled_result.tau
+    pooled_estimate = float(pooled_value) if pooled_value is not None else float(nan)
     pooled_standard_error = float(pooled_result.se)
 
     return RDMCResults(

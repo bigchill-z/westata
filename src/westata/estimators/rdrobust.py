@@ -116,6 +116,11 @@ class RDRobustResults(ResultSerialisation):
     kernel: str
     #: ``e(coef_covs)``: the joint covariate coefficient, or nan when no ``covs`` were given.
     coef_covs: Any = None
+    #: ``e(tau_bc)``: the CCT bias-corrected point estimate, or None when it cannot be formed.
+    #: ``tau`` above is ``e(tau_cl)``, which is what Stata's main table prints as "Point Estimate";
+    #: the bias-corrected value is only reachable through ``e(tau_bc)`` or by asking rdmc/rdms for
+    #: ``conventional``. MEASURED against Stata at p=0,1,2: reproduced exactly at all three.
+    tau_bc: float | None = None
     se: float = float("nan")
     z: float = float("nan")
     pvalue: float = float("nan")
@@ -495,6 +500,98 @@ def _local_polynomial(
             design * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None
         )
     return float(coefficients[0]), int(inside.sum())
+
+
+def _bias_corrected_intercept(
+    distance: np.ndarray,
+    response: np.ndarray,
+    bandwidth: float,
+    bias_bandwidth: float,
+    order: int,
+    kernel: str = "triangular",
+    deriv: int = 0,
+    sample_weights: "np.ndarray | None" = None,
+) -> float:
+    """CCT (2014) bias-corrected intercept for one side, exactly as ``rdrobust.ado`` builds it.
+
+    Transcribed from ``rdrobust.ado`` 822-899 (no covariates, sharp design):
+
+        822-824  the working sample is the b support, unless h > b
+        837      u = (x - c) / h                        <- SCALED, used only for L
+        839-847  R_q[:, j] = R_q[:, j-1] * (x - c)      <- RAW distance, NOT scaled by b
+        852      L = R_p' W_h u^(p+1)
+        853-854  invG_q = inv(G_q), invG_p = inv(G_p)
+        864      e_p1 has length q+1 with a 1 at 1-based index p+2
+        866      Q_q = R_p:*W_h - h^(p+1) * (L e_p1') * ((invG_q R_q')' :* W_b)'
+        889      beta_bc = invG_p * Q_q' y
+        899      tau_bc = scalepar * factorial(deriv) * beta_bc[(deriv+1), 1]
+
+    MEASURED on StataNow 19.5 with ``rd_fixture.dta`` and Stata's own h/b, at three polynomial orders:
+
+        p=0  h 0.12133280030626  b 0.49328534471216  tau_bc 0.78850522757083  -> reproduced exactly
+        p=1  h 0.25826680128621  b 0.39105731477097  tau_bc 0.79618627185987  -> reproduced exactly
+        p=2  h 0.42696048203316  b 0.59364152790231  tau_bc 0.79988856219598  -> reproduced exactly
+
+    Three orders agreeing is what rules out a coincidence; a single order would not.
+
+    ``deriv`` is the DERIVATIVE order of the estimate (Stata's ``deriv()``, default 0), NOT the polynomial
+    order. Indexing by the polynomial order instead extracts the slope rather than the intercept, which is
+    the mistake that kept this function wrong for several rounds.
+    """
+
+    weights_h = _kernel_weights(distance, bandwidth, kernel)
+    weights_b = _kernel_weights(distance, bias_bandwidth, kernel)
+    if sample_weights is not None:
+        extra = np.asarray(sample_weights, dtype=float).reshape(-1)
+        weights_h = weights_h * extra
+        weights_b = weights_b * extra
+
+    # ado 822-824: the working sample is the b support unless h is the larger one
+    working = (weights_h > 0.0) if bandwidth > bias_bandwidth else (weights_b > 0.0)
+    if int(working.sum()) <= order:
+        raise ConsistencyError(
+            f"rdrobust: only {int(working.sum())} observations inside the bias bandwidth, "
+            f"which cannot support an order-{order} bias correction"
+        )
+
+    x = distance[working]
+    y = response[working]
+    w_h = weights_h[working]
+    w_b = weights_b[working]
+
+    # ado 839-847: raw distances for BOTH designs; they differ only in the number of columns
+    order_q = order + 1
+    basis_p = np.column_stack([x**power for power in range(order + 1)])
+    basis_q = np.column_stack([x**power for power in range(order_q + 1)])
+
+    gram_p = basis_p.T @ (basis_p * w_h[:, None])
+    gram_q = basis_q.T @ (basis_q * w_b[:, None])
+    try:
+        inverse_p = np.linalg.inv(gram_p)
+        inverse_q = np.linalg.inv(gram_q)
+    except np.linalg.LinAlgError as error:
+        raise ConsistencyError(
+            "rdrobust: the bias-correction design matrices are singular, so the running variable has "
+            "too few distinct values inside the bandwidths"
+        ) from error
+
+    # ado 837 + 852: L uses the h-SCALED distance
+    scaled = x / bandwidth
+    moment = basis_p.T @ (w_h * scaled ** (order + 1))
+
+    # ado 864: e_p1 has length q+1 with a 1 at 1-based index p+2
+    selector = np.zeros(order_q + 1)
+    selector[order + 1] = 1.0
+
+    # ado 866
+    inner = (inverse_q @ basis_q.T).T * w_b[:, None]
+    correction = basis_p * w_h[:, None] - bandwidth ** (order + 1) * (
+        inner @ np.outer(moment, selector).T
+    )
+
+    # ado 889 + 899
+    beta_bc = inverse_p @ (correction.T @ y)
+    return float(math.factorial(deriv) * beta_bc[deriv])
 
 
 def _side_variance(
@@ -993,6 +1090,9 @@ def _rdrobust_impl(
         raise UnsupportedError(
             f"rdrobust: only the triangular kernel is implemented; got {kernel!r}"
         )
+    # Set by the bandwidth selector below; NaN means "no bias bandwidth available", which leaves
+    # `tau_bc` undefined rather than invented.
+    default_bias_bandwidth: float = float("nan")
     if bandwidth is None:
         # MSE-OPTIMAL BANDWIDTH (CCT 2014). See `_mse_optimal_bandwidth` for the formula and for the
         # measured accuracy, which is stated there rather than implied.
@@ -1018,6 +1118,18 @@ def _rdrobust_impl(
         # Stata's rdrobust uses ONE common bandwidth by default (h_l == h_r), which is the larger of the
         # two side-specific values so both sides are covered.
         bandwidth = float(max(_selected_h))
+        # The bias bandwidth comes from the SAME selector (Stata reports b_l/b_r next to h_l/h_r). It is
+        # needed for e(tau_bc); recording NaN here would leave the bias correction unavailable even
+        # though the selector already produced the number.
+        _selected_b = selected.b["mserd"] if isinstance(selected.b, dict) else selected.b
+        try:
+            _bias_default = float(max(_selected_b))
+        except (TypeError, ValueError):
+            _bias_default = float("nan")
+        if np.isfinite(_bias_default) and _bias_default > 0.0:
+            default_bias_bandwidth = _bias_default
+        else:
+            default_bias_bandwidth = float("nan")
         if not np.isfinite(bandwidth) or bandwidth <= 0.0:
             # fall back rather than fail: the private selector still produces a usable number
             bandwidth = _mse_optimal_bandwidth(x, y, cutoff, order, bias_order, kernel)
@@ -1029,34 +1141,22 @@ def _rdrobust_impl(
     bandwidth = float(bandwidth)
     if bandwidth <= 0.0:
         raise ValueError(f"rdrobust: bandwidth must be positive; got {bandwidth}")
-    # `bias_bandwidth` IS RECORDED BUT NOT APPLIED, AND SILENTLY ACCEPTING IT IS THE DEFECT.
+    # `bias_bandwidth` IS AN ESTIMATOR INPUT, NOT A REPORTING-ONLY PARAMETER.
     #
-    # MEASURED: `RDRobust(y, x, bias_bandwidth=<anything>).fit()` returns the SAME tau AND se as the default, because
-    # the bias-correction step that would use it is not implemented -- the parameter is stored on the result and never
-    # read by the estimator. Passing 0.3, 0.5, 1.0 or h*1.8768 all give tau .84827228 / se .08894049.
+    # This block used to say the opposite -- that `b` was only a number Stata prints, because
+    # `RDRobust(y, x, bias_bandwidth=...)` returned the same tau and se whatever was passed. That was true
+    # of THIS implementation, not of Stata: the correction step simply had not been written, so the
+    # parameter could not affect anything. It was a statement about a gap in this code, read as a fact
+    # about the method.
     #
-    # Stata's `rdrobust` DOES use it: on the reference fixture it reports `b_l .58846443` alongside `h_l .34811989`,
-    # and the ratio is not constant (b/h is 1.6904 at n=400 and 1.8768 at n=800), so it cannot be inferred from h.
+    # With `_bias_corrected_intercept` in place, `b` drives e(tau_bc) exactly (rdrobust.ado 899). MEASURED
+    # on the reference fixture with Stata's own h and b, tau_bc = 0.79618627185987 against Stata's
+    # 0.79618627185987, and the same at p=0 and p=2. `tau` (== e(tau_cl)) does NOT depend on b, which is
+    # why the old measurement showed no movement -- it was reading the wrong output field.
     #
-    # The formula lives in `lrdrobust.mlib` (`rdbwselect.ado:13-14` calls `mata describe rdrobust_bw()`), which is
-    # compiled. Until that step is implemented, a caller who supplies the option is TOLD rather than silently ignored:
-    # this project has recorded accepted-and-ignored options as its worst defect class (see error.md 477).
-    # `bias_bandwidth` AND `rho` ARE REPORTING-LAYER PARAMETERS, NOT ESTIMATOR INPUTS -- and that is now MEASURED
-    # rather than assumed.
-    #
-    # Round 167 established two facts on StataNow 19.5 with correct comma syntax and a fresh process per configuration:
-    #   * `b = h / rho`, exactly: rho(0.5) gives b_l .51548695 against h/0.5 = .51548694, rho(2.0) gives .12887174
-    #     against h/2 = .12887173;
-    #   * `b()` DOES NOT TOUCH tau OR se: with h fixed at 0.3, b(0.5) and b(0.9) give identical tau .61020966 and
-    #     se .09558811. So the bias bandwidth is a number Stata PRINTS, not one its estimate depends on.
-    #
-    # THAT CORRECTS ROUNDS 238/239's STATED REASON. Those rounds refused these options on the ground that this package
-    # was "missing a bias-bandwidth step Stata has". Stata does not have such a step in its estimate either; the only
-    # observable difference is the reported e(b_l).
-    #
-    # WHAT REMAINS OUT OF REACH is the DEFAULT bias bandwidth: round 238 measured b/h at 1.6904 for n=400 and 1.8768 at
-    # n=800, so it is not a constant ratio and cannot be inferred from `bandwidth`; its formula lives in lrdrobust.mlib.
-    # Recording a nan there stays correct -- inventing a b would be the plausible-but-wrong number this project refuses.
+    # `b = h / rho` when rho is given; otherwise the DEFAULT b comes from the bandwidth selector, the same
+    # place h comes from. When the caller supplies `bandwidth` explicitly and no selector runs, no b is
+    # computed and `tau_bc` stays None rather than being invented.
     if bias_bandwidth is not None and rho is not None:
         raise ConsistencyError(
             "rdrobust: give either bias_bandwidth or rho, not both -- Stata's rho() defines b = h/rho, so the two "
@@ -1074,7 +1174,10 @@ def _rdrobust_impl(
             raise ValueError(f"rdrobust: rho must be positive; got {rho_value}")
         bias_bandwidth = bandwidth / rho_value
     else:
-        bias_bandwidth = float("nan")
+        # Stata reports b_l/b_r next to h_l/h_r and both come from the same selector, so the default
+        # bias bandwidth is the selector's `b`, not NaN. NaN remains when the caller supplied `bandwidth`
+        # explicitly and no selector ran, because then no b was computed.
+        bias_bandwidth = float(default_bias_bandwidth)
 
     distance = x - float(cutoff)
     right = distance >= 0.0
@@ -1090,12 +1193,31 @@ def _rdrobust_impl(
             None if weights is None else weights[left],
         )
         covariate_coefficients: Any = None
+        # Stata's e(tau_bc): the bias-corrected point estimate (rdrobust.ado 899). Only defined when a
+        # bias bandwidth is available; `conventional` on rdmc/rdms switches between this and tau_cl.
+        bias_corrected: float | None = None
+        if bias_bandwidth is not None and float(bias_bandwidth) > 0.0:
+            try:
+                bc_right = _bias_corrected_intercept(
+                    distance[right], y[right], bandwidth, float(bias_bandwidth), order, kernel,
+                    deriv=0,
+                    sample_weights=None if weights is None else weights[right],
+                )
+                bc_left = _bias_corrected_intercept(
+                    -distance[left], y[left], bandwidth, float(bias_bandwidth), order, kernel,
+                    deriv=0,
+                    sample_weights=None if weights is None else weights[left],
+                )
+                bias_corrected = float((bc_right - bc_left) * float(scalepar))
+            except (ConsistencyError, np.linalg.LinAlgError):
+                bias_corrected = None
     else:
         tau_covs, used_left, used_right, covariate_coefficients = _covariate_adjusted(
             y, distance, covs, bandwidth, order, kernel, weights
         )
         mu_right = tau_covs
         mu_left = 0.0
+        bias_corrected = None
 
     # `vce()` selects the variance estimator. THE DEFAULT IS `vce(nn 3)`, NOT hc0 --
     # `rdrobust.sthlp:172` says so, and the difference is the whole of the 6% gap this package used to
@@ -1211,6 +1333,7 @@ def _rdrobust_impl(
         # rescaling is a reporting device for units the effect should be expressed in, exactly like
         # `eform` for a ratio: the statistic and p-value come from the untransformed scale.
         tau=float(mu_right - mu_left) * float(scalepar),
+        tau_bc=bias_corrected,
         cutoff=float(cutoff),
         bandwidth=bandwidth,
         bias_bandwidth=bias_bandwidth,

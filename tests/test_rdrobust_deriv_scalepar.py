@@ -140,16 +140,21 @@ def test_rho_is_implemented_as_a_reporting_parameter() -> None:
     b = h / rho exactly (rho(0.5) -> b_l .51548695 against h/0.5 = .51548694; rho(2.0) -> .12887174 against h/2 =
     .12887173) and leaves tau and h_l untouched.
 
-    THE OLD TEST ASSERTED A REFUSAL, on the reasoning that this estimator "has no bias-bandwidth step". Round 167 showed
-    Stata has no such step in its ESTIMATE either -- b is a number it prints, not one tau depends on -- so the refusal was
-    resting on a misreading of the option. What rho genuinely cannot supply is the DEFAULT b, which still comes back nan.
+    THE OLD REASONING WAS HALF RIGHT. "b is not something tau depends on" is true of `tau` (== e(tau_cl)) and
+    false of `tau_bc`: with the CCT correction implemented, b determines e(tau_bc) exactly. The old test read
+    only `tau`, saw no movement, and concluded b was decorative. The default b now comes from the same
+    selector that supplies h, so `tau_bc` is computable without the caller passing anything.
     """
 
     baseline = _fit()
     adjusted = _fit(rho=0.5)
     assert np.isfinite(float(adjusted.bias_bandwidth))
+    # rho(0.5) means b = h / 0.5 = 2h, exactly (measured against Stata's e(b_l))
+    assert float(adjusted.bias_bandwidth) == pytest.approx(float(baseline.bandwidth) / 0.5, rel=1e-12)
+    # tau_cl does NOT depend on b -- that half of the old claim was right
     assert float(adjusted.tau) == pytest.approx(float(baseline.tau), abs=1e-12)
-    assert not np.isfinite(float(baseline.bias_bandwidth)), (
-        "the DEFAULT bias bandwidth is still unavailable -- it is not a constant multiple of h and its formula is in "
-        "the compiled Mata library"
+    # but the DEFAULT b is now available from the selector, so tau_bc is computable
+    assert np.isfinite(float(baseline.bias_bandwidth)), (
+        "the selector returns b alongside h; recording NaN here discarded a number it had produced"
     )
+    assert baseline.tau_bc is not None

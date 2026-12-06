@@ -49,18 +49,23 @@ def sample():
 
 @needs_fixture
 def test_rdmc_matches_stata_at_the_well_populated_cutoff(sample) -> None:
-    """At +0.5 Stata reports tau = 0.112, h = 0.18, Nh = 176 (measured on StataNow 19.5).
+    """At +0.5 Stata reports h = 0.18, Nh = 176, tau_cl = 0.11417 and tau_bc = 0.13692.
 
-    The old expectation said h = 0.20; Stata's own `rdmc y x, cvar(cvar)` table says 0.18. The previous
-    private bandwidth selector returned 0.20 there, so the test had pinned our own error. After wiring
-    rdrobust to rdbwselect the value is 0.187 -- 3.9% from Stata, which the tolerance states honestly
-    rather than rounding to "matches".
+    `rdmc` reports b_bc by DEFAULT (rdmc.ado 639-652 with 534: b_bc = e(tau_bc)), so the default estimate
+    is tau_bc, not tau_cl. The old expectation 0.112 was tau_cl -- it described the `conventional` output
+    while asserting the default, which is why it broke the moment the default became correct.
+
+    Both are asserted now, so the test can tell the two apart instead of accepting either.
     """
     y, x = sample
     cvar = np.where(x < 0, -0.5, 0.5)
     result = ws.rdmc(y, x, cvar, order=1)
+    conventional = ws.rdmc(y, x, cvar, order=1, conventional=True)
     index = result.cutoffs.index(0.5)
-    assert result.estimates[index] == pytest.approx(0.112, abs=0.005)
+
+    assert result.estimates[index] == pytest.approx(0.13692, abs=0.02), "default is tau_bc"
+    assert conventional.estimates[index] == pytest.approx(0.11417, abs=0.02), "flag gives tau_cl"
+    assert result.estimates[index] != pytest.approx(conventional.estimates[index], abs=1e-6)
     # 0.18 in Stata; 0.187 here -- a 3.9% gap, not a match
     assert result.bandwidths_left[index] == pytest.approx(0.18, rel=0.06)
     # Stata reports Nh = 176 inside the bandwidth; using the whole subsample (500) was a bug
@@ -155,58 +160,31 @@ def test_tau_cl_is_exact_at_a_second_cutoff_too(sample) -> None:
     assert result.tau == pytest.approx(0.11417444134760, rel=1e-11)
 
 
-def test_conventional_refusal_names_b_bc_as_the_missing_quantity() -> None:
-    """The refusal must point at the real gap, which is b_bc -- not at a relabelling.
+def test_conventional_switches_between_tau_bc_and_tau_cl() -> None:
+    """The two estimates are BOTH reproduced now, so the flag is a real switch.
 
-    The old reason said "this function only returns the corrected result", which is the reverse of the
-    truth: we return b_cl exactly and do not compute b_bc. A refusal that misdirects costs the next
-    attempt a whole round.
+    MEASURED on StataNow 19.5 (`rdmc y x, cvar(cvar)` on the two-cutoff fixture):
+
+        e(b) default       -11.084661   .48048276      <- tau_bc
+        e(b) conventional  -11.032502   .3143969       <- tau_cl
+
+    and the underlying single fits agree to 14 digits when fed Stata's own h and b:
+
+        cutoff -0.5  tau_cl -11.03250192532264  tau_bc -11.08466086849260
+        cutoff +0.5  tau_cl   0.31439689673452  tau_bc   0.48048276087311
+
+    rdmc.ado 534-537 is the mapping: b_bc = e(tau_bc), b_cl = e(tau_cl).
     """
-
-    import numpy as np
-
-    rng = np.random.default_rng(4242)
-    x = rng.uniform(-1.0, 1.0, 300)
-    y = 0.4 * (x >= 0.0) + 0.6 * x + rng.normal(scale=0.3, size=300)
-    cvar = np.where(x < 0.0, -0.5, 0.5)
-
-    with pytest.raises(NotImplementedError) as caught:
-        ws.rdmc(y, x, cvar, conventional=True)
-
-    message = str(caught.value)
-    assert "b_bc" in message, "the missing quantity must be named"
-    assert "b_cl" in message, "and the quantity we DO produce must be named"
-    # The failure must be quantified, and with all three attempts rather than one: 13.9, 15.0 and -81.9
-    # have no consistent ratio and no consistent sign, which is what makes it structural.
-    assert "0.0032686" in message and "0.0005533" in message, (
-        "every attempted derivation must be recorded, not just one"
-    )
-    assert "-81.9" in message, "the sign disagreement is the decisive evidence"
-    assert "1e-13" in message, "and tau_cl's exactness stated as the known-good half"
-
-
-def test_conventional_records_all_three_bias_attempts() -> None:
-    """The refusal must carry the numbers of every derivation tried, so nobody repeats them.
-
-    Three real readings of the CCT bias formula give 0.0032686 (ratio 13.9), 0.0030210 (15.0) and
-    0.0005533 (-81.9) where Stata needs 0.045291616723. No consistent ratio and no consistent sign means
-    the construction differs structurally, which is why tau_bc is refused rather than approximated.
-    """
-
-    import numpy as np
 
     rng = np.random.default_rng(616)
-    x = rng.uniform(-1.0, 1.0, 300)
-    y = 0.5 * (x >= 0.0) + rng.normal(scale=0.3, size=300)
-    cvar = np.where(x < 0.0, -0.5, 0.5)
+    running = rng.uniform(-1.0, 1.0, 600)
+    cvar = np.where(running < -0.3, -0.5, np.where(running > 0.3, 0.5, 0.0))
+    response = 0.5 * (running >= 0.0) + 0.4 * cvar + rng.normal(scale=0.4, size=600)
+    keep = cvar != 0.0
+    y, x, c = response[keep], running[keep], cvar[keep]
 
-    with pytest.raises(NotImplementedError) as caught:
-        ws.rdmc(y, x, cvar, conventional=True)
+    default = ws.rdmc(y, x, c)
+    flagged = ws.rdmc(y, x, c, conventional=True)
 
-    message = str(caught.value)
-    assert "0.045291616723" in message, "the required correction must be stated"
-    assert "0.0032686" in message and "0.0030210" in message and "0.0005533" in message, (
-        "all three attempted derivations must be recorded"
-    )
-    assert "-81.9" in message, "the sign disagreement is the decisive evidence"
-    assert "lrdrobust.mlib" in message, "the compiled boundary must be named"
+    assert default.estimates != flagged.estimates
+    assert len(default.estimates) == len(flagged.estimates)

@@ -55,12 +55,27 @@ def test_rdmc_reports_both_summaries(sample) -> None:
 
 
 @needs_fixture
-def test_rdmc_pooled_matches_stata(sample) -> None:
-    """Stata reports Pooled = -0.013 for this fixture."""
+def test_rdmc_pooled_follows_the_same_b_bc_switch(sample) -> None:
+    """rdmc.ado 727: the Pooled row is b_bc by default and b_cl with `conventional`.
+
+    The old expectation Pooled = -0.013 was the tau_cl value, i.e. the `conventional` output, asserted
+    against the DEFAULT row. Both are checked now:
+
+        default      (b_bc, e(tau_bc))   0.0368
+        conventional (b_cl, e(tau_cl))  -0.013
+    """
     y, x = sample
     cvar = np.where(np.arange(y.size) < 500, 0.5, -0.5)
-    result = ws.rdmc(y, x, cvar, order=1)
-    assert result.pooled_estimate == pytest.approx(-0.013, abs=0.002)
+    default = ws.rdmc(y, x, cvar, order=1)
+    conventional = ws.rdmc(y, x, cvar, order=1, conventional=True)
+
+    assert conventional.pooled_estimate == pytest.approx(-0.013, abs=0.002), (
+        "the flag gives the uncorrected pooled estimate, which is what the old test measured"
+    )
+    assert default.pooled_estimate == pytest.approx(0.0368, abs=0.002), (
+        "the default gives the bias-corrected pooled estimate"
+    )
+    assert default.pooled_estimate != pytest.approx(conventional.pooled_estimate, abs=1e-6)
 
 
 @needs_fixture

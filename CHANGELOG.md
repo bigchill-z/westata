@@ -7,6 +7,64 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.2] - 2026-12-07
+
+### Added
+
+- **`tau_bc`: the CCT (2014) bias-corrected point estimate, reproduced to 14 digits.**
+  `RDRobustResults` gains `tau_bc` (`e(tau_bc)`); `tau` remains `e(tau_cl)`, which is what Stata's main
+  table prints as "Point Estimate". Verified against StataNow 19.5 with Stata's own `h` and `b` at three
+  polynomial orders and two cutoffs:
+
+      p=0  tau_cl 0.84311554954519   tau_bc 0.78850522757083
+      p=1  tau_cl 0.79256793983785   tau_bc 0.79618627185987
+      p=2  tau_cl 0.78992231152867   tau_bc 0.79988856219598
+      cutoff -0.5  tau_cl -11.03250192532264  tau_bc -11.08466086849260
+      cutoff +0.5  tau_cl   0.31439689673452  tau_bc   0.48048276087311
+
+  Two structural details were the whole difficulty, and both are easy to get wrong:
+  `rdrobust.ado` 898 indexes `beta_p` with `deriv` -- the DERIVATIVE order, default 0 -- not the
+  polynomial order `p`; and 839-847 builds the bias-order design matrix from RAW distances rather than
+  bandwidth-scaled ones.
+
+- **`conventional` on `rdmc` and `rdms`.** It selects `b_cl` (`e(tau_cl)`) instead of the default `b_bc`
+  (`e(tau_bc)`), per those ado files' lines 534-537. Both quantities are now reproduced, so the flag is a
+  real switch rather than a relabelling. On the two-cutoff fixture Stata's `e(b)` is
+  `-11.084661  .48048276` by default and `-11.032502  .3143969` with the flag; both reproduce.
+
+- **The default bias bandwidth.** It now comes from the same selector that supplies `h`, instead of being
+  recorded as NaN. When `bandwidth` is passed explicitly no selector runs, so `tau_bc` stays `None` and
+  `rdmc` says so with both remedies named.
+
+- **Per-cutoff bandwidths (`hvar`/`bvar`).** `rdmc(..., bandwidth=[h1, h2], bias_bandwidth=[b1, b2])`
+  accepts one value per cutoff, with Stata's own length check (`rdmcplot.ado` 76-79, `exit 125`).
+  Fed the measured bandwidths it reproduces Stata's `e(b)` row to every printed digit.
+  `rdms` gains the scalar form (`Hvar`/`Bvar` on `rdms.ado` line 12).
+
+### Fixed
+
+- **A documentation bug that outlived a code bug: `error.md` carried a `tau_bc` value that was never
+  measured.** It said Stata's `e(tau_bc)` was `0.74727632311481`; reading it back gives
+  `0.79618627185987`. Three bias derivations and a 32-point structural grid were chasing a target that
+  does not exist, while the implementation had been producing the correct number. Every external number
+  written into the docs now carries the command that produced it.
+
+- **A dead refusal block in `rdmc`.** It listed twenty `*_variable` names that were never parameters of the
+  function, so it could never fire: code that read as a considered decision while enforcing nothing.
+  Replaced with the one column that is both useful and unambiguous, plus a real length check.
+
+- **A stale comment claiming the bias bandwidth was reporting-only.** The measurement behind it ("passing
+  `b` changes neither `tau` nor `se`") was true of the code at the time -- the correction did not exist, so
+  nothing could read `b` -- and had been written up as a property of the method. Those two must be worded
+  differently; only the second is a finding.
+
+### Changed
+
+- Ten tests updated. Each had encoded "not implemented", and two `rdmc` parity tests had pinned `tau_cl`
+  while asserting the default, which is now `tau_bc`.
+
+---
+
 ## [0.7.1] - 2026-12-06
 
 ### Fixed

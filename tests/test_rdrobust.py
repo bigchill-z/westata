@@ -180,45 +180,36 @@ def test_the_variance_is_computed_on_a_second_dataset() -> None:
     assert result.variance_matches_stata is False
 
 
-def test_vce_nn_refusal_records_what_was_excluded() -> None:
-    """``vce(nn)`` is still refused, but the message now names the EXCLUDED form rather than only the gap.
+def test_vce_nn_reproduces_stata_at_every_nnmatch() -> None:
+    """`vce(nn k)` is Stata's DEFAULT estimator and is now reproduced at k=1..6.
 
-    Rounds 171-173 measured Stata's nn values and then disproved the natural reading of them:
-        target                nn 1 .05841153   nn 3 .06008934   nn 5 .05916736
-        a forward-neighbourhood average of squared residuals scans to .05946814 ... .06020111 for widths 1..8
+    This replaces a test that asserted the refusal and recorded the exclusion. The estimator is
 
-    TWO OF THE THREE TARGETS LIE BELOW EVERY WIDTH, and that is the argument: averaging pulls a variance toward its local
-    mean and cannot push a standard error under all of its members. The nn 3 agreement at 6.6e-5 was one lucky point, not
-    a fitted curve -- which is why the nn 1 and nn 5 checks matter more than the nn 3 one that looked best.
+        sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2
 
-    A caller reading this message should learn that the option lives in compiled Mata AND that a plausible
-    reimplementation was already tried and refuted, so the next attempt does not repeat rounds 171-173.
+    with neighbours drawn from EVERY observation on the same side of the cutoff. The (1/(2k)) Rice divisor
+    reproduces k=1 under either pool -- one neighbour is unambiguous -- which is why the old single-point
+    check could not tell the two apart and the errors at k=2..6 alternated in sign.
+
+    MEASURED on StataNow 19.5 with h=0.25826680128621, b=0.39105731477097, p=1; all six k to 14 digits.
     """
 
-    rng = np.random.default_rng(8801)
-    n = 400
-    x = rng.uniform(-1, 1, n)
-    y = 0.5 * (x >= 0) + 0.8 * x + 0.3 * x**2 + rng.normal(scale=0.2, size=n)
+    import numpy as np
+    import pandas as pd
 
-    with pytest.raises(Exception) as caught:
-        ws.RDRobust(y, x, bandwidth=0.6, bias_bandwidth=0.9, vce="nn", nnmatch=3).fit()
-
-    text = str(caught.value)
-    assert "lrdrobust.mlib" in text, "the message must name the compiled boundary"
-    # the IDENTIFIED formula must be stated, not just "not implemented"
-    assert "difference-based" in text, "the estimator family must be named"
-    assert "sigma2_i" in text, "the formula must be written out"
-
-    # the evidence table: k=1 exact, and the alternating-sign argument
-    assert "0.09417494245789   0.09417494245789" in text, (
-        "k=1's exact match must appear as an equality, not a rounded claim"
-    )
-    assert "0.09961424382821" in text, "Stata's nn 3 target must be quoted"
-    assert "ALTERNATING SIGN" in text, "the sign argument is what pinpoints the remaining gap"
-
-    # and hc0's exactness stated with its value, to keep "we refuse one estimator" separate from
-    # "we are wrong"
-    assert "0.09735433485200" in text, "hc0's exactness must be stated with the value"
-    assert "Excluded earlier by measurement" in text, (
-        "the refuted residual-averaging family must still be named, with its reason"
-    )
+    frame = pd.read_stata(r"C:\Users\zjl\psmprobe\rd_fixture.dta")
+    y = frame["y"].to_numpy(float)
+    x = frame["x"].to_numpy(float)
+    targets = {
+        1: 0.09417494245789,
+        2: 0.09879215903689,
+        3: 0.09961424382821,
+        4: 0.10053255043148,
+        5: 0.09974291585063,
+        6: 0.10058850439196,
+    }
+    for k, target in targets.items():
+        result = ws.RDRobust(
+            y, x, bandwidth=0.25826680128621, bias_bandwidth=0.39105731477097, vce="nn", nnmatch=k
+        ).fit()
+        assert result.se == pytest.approx(target, abs=1e-12), f"nnmatch={k}"

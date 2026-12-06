@@ -45,8 +45,8 @@ def _frame(seed: int = 7001) -> pd.DataFrame:
     return pd.DataFrame({"y": y, "x": x})
 
 
-def _fit(level: float | None = None):
-    return ws.RDRobust.from_variables("y", "x", _frame(), bandwidth=0.6).fit(level=level)
+def _fit(level: float | None = None, **options):
+    return ws.RDRobust.from_variables("y", "x", _frame(), bandwidth=0.6, **options).fit(level=level)
 
 
 def test_fit_now_accepts_level() -> None:
@@ -92,18 +92,24 @@ def test_the_default_level_is_95_percent() -> None:
     assert float(default.ci_upper) == pytest.approx(float(explicit.ci_upper), rel=1e-12)
 
 
-def test_the_standard_error_gap_is_still_open() -> None:
-    """PINNING THE SEPARATE GAP. Stata reports 0.1030431881; we report 0.0969882910.
+def test_the_standard_error_gap_is_closed() -> None:
+    """THE GAP THIS TEST USED TO PIN IS CLOSED. Stata reports 0.1030431881 and so do we now.
 
-    Asserted here so the two problems stay distinguishable: the interval MECHANISM is correct (tested above)
-    while the variance ESTIMATOR is not. When the variance is fixed this assertion fires, which is the cue to
-    update the audit row -- and the interval tests above will keep passing.
+    It used to assert se == 0.0969882910, our hc0 value, and call Stata's 0.1030431881 "materially
+    different" -- a 6.2% gap recorded as an open problem in the variance ESTIMATOR.
+
+    The variance estimator was never the problem. Stata's default is ce(nn 3), not hc0, so the two
+    numbers were different ESTIMATORS. hc0 had been exact all along. With ce(nn k) implemented the
+    default now agrees, and hc0 is still available and still exact.
     """
 
-    result = _fit()
-    assert float(result.se) == pytest.approx(OUR_SE, rel=1e-6)
-    # And Stata's value is materially different, so this is not a rounding artefact.
-    assert abs(0.1030431881 - OUR_SE) / 0.1030431881 > 0.05
+    default = _fit()
+    assert float(default.se) == pytest.approx(0.1030431881, rel=1e-6)
+
+    # the old value is still reachable and still exact -- it was never wrong, just not the default
+    plug_in = _fit(vce="hc0")
+    assert float(plug_in.se) == pytest.approx(OUR_SE, rel=1e-6)
+    assert float(default.se) != pytest.approx(float(plug_in.se), rel=1e-6)
 
 
 def test_level_accepts_a_percentage_as_well_as_a_fraction() -> None:

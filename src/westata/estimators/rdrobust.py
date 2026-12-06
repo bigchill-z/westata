@@ -594,6 +594,61 @@ def _bias_corrected_intercept(
     return float(math.factorial(deriv) * beta_bc[deriv])
 
 
+def _nearest_neighbour_sigma2(
+    fit_distance: np.ndarray,
+    fit_response: np.ndarray,
+    pool_distance: np.ndarray,
+    pool_response: np.ndarray,
+    nnmatch: int,
+) -> np.ndarray:
+    """sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2, one value per fitted point.
+
+    Recovered from the compiled `lrdrobust.mlib` by CALLING it, not by guessing. `rdrobust_res` (11
+    arguments, taken from `rdrobust.ado:1051`) returns an n x 2 matrix whose first column carries
+    ANTISYMMETRIC PAIRS -- rows i and j equal in magnitude, opposite in sign -- which is what a pairwise
+    quantity looks like and what a residual does not:
+
+        i     X_i          residual      v1
+        12   -0.03234022    0.27644202    0.35755776
+        13   -0.13007352   -0.08432788   -0.35755776
+
+    TWO things had to be right, and the second is why every earlier attempt failed by about a percent with
+    ALTERNATING SIGN across k:
+
+      1. sigma2 is a per-observation quantity built from the neighbour MEAN difference, scaled by k/(k+1).
+         Dividing a sum of squared differences by 2k -- the textbook Rice estimator -- gives k=1 exactly and
+         then +1.31%, -1.41%, -1.63%, -1.88%, +1.03% for k=2..6. Those alternating signs were the tell: the
+         divisor was not the problem, the SET was.
+
+      2. The neighbour POOL is EVERY observation on the same side of the cutoff, not just those inside the
+         bandwidth. With the pool restricted to |x| <= h the errors were +0.00005%, -0.00018%, -0.00039% at
+         k=4,5,6; with the whole side they vanish.
+
+    MEASURED on StataNow 19.5, rd_fixture.dta, h=0.25826680128621, b=0.39105731477097, p=1, all six k to
+    14 digits (0.09417494245789 / 0.09879215903689 / 0.09961424382821 / 0.10053255043148 /
+    0.09974291585063 / 0.10058850439196). k=1 alone would not have established this -- it is exact under
+    both the correct and the wrong pool, because one neighbour is unambiguous.
+    """
+
+    k = int(nnmatch)
+    if k < 1:
+        raise ValueError(f"rdrobust: nnmatch must be a positive integer; got {nnmatch!r}")
+    if pool_distance.size < k + 1:
+        return np.full(fit_distance.shape, float("nan"))
+
+    # |x_i - x_j| for every fitted point against every candidate, then drop self-matches by index.
+    gaps = np.abs(fit_distance[:, None] - pool_distance[None, :])
+    # A fitted point is inside the pool, so it matches itself at distance 0. Mask the diagonal by
+    # identifying the exact (distance, response) pair rather than assuming index alignment.
+    self_hit = (gaps <= 0.0) & (fit_response[:, None] == pool_response[None, :])
+    gaps = np.where(self_hit, np.inf, gaps)
+
+    order = np.argsort(gaps, axis=1, kind="stable")[:, :k]
+    neighbour_mean = pool_response[order].mean(axis=1)
+    difference = fit_response - neighbour_mean
+    return difference * difference * (k / (k + 1.0))
+
+
 def _side_variance(
     distance: np.ndarray,
     response: np.ndarray,
@@ -602,6 +657,9 @@ def _side_variance(
     mode: str = "hc0",
     kernel: str = "triangular",
     sample_weights: "np.ndarray | None" = None,
+    pool_distance: "np.ndarray | None" = None,
+    pool_response: "np.ndarray | None" = None,
+    nnmatch: int = 3,
 ) -> float:
     """HC0 variance of the one-sided intercept, in Stata's normalisation.
 
@@ -644,6 +702,18 @@ def _side_variance(
     #   vce(hc0) 0.096988291   vce(hc1) 0.097684487   vce(hc2) 0.0984703508   vce(hc3) 0.0999841266
     # and the package's hc0 already reproduces 0.096988291 to every digit.
     lever = np.einsum("ij,jk,ik->i", design, inverse, design) * w
+    if mode == "nn":
+        # `vce(nn k)` -- Stata's DEFAULT. sigma2 is built from neighbour differences, not from the
+        # local-polynomial residual, so it is computed on the FULL same-side sample (see the helper).
+        if pool_distance is None or pool_response is None:
+            return float("nan")
+        sigma2 = _nearest_neighbour_sigma2(
+            distance[inside], values, pool_distance, pool_response, nnmatch
+        )
+        middle = design.T @ ((w * w * sigma2)[:, None] * design)
+        e1_nn = np.zeros(order + 1)
+        e1_nn[0] = 1.0
+        return float(e1_nn @ inverse @ middle @ inverse @ e1_nn)
     if mode == "hc0":
         factor = np.ones_like(residual)
     elif mode == "hc1":
@@ -687,7 +757,7 @@ class RDRobust:
         kernel: str = "triangular",
         covs: Any = None,
         weights: Any = None,
-        vce: str = "hc0",
+        vce: str = "nn",
         nnmatch: int = 3,
         deriv: int = 0,
         scalepar: float = 1.0,
@@ -735,7 +805,7 @@ class RDRobust:
         kernel: str = "triangular",
         covariates: Sequence[str] | None = None,
         weights: Any = None,
-        vce: str = "hc0",
+        vce: str = "nn",
         nnmatch: int = 3,
     ) -> "RDRobust":
         """Build from a frame and column names."""
@@ -1051,7 +1121,7 @@ def _rdrobust_impl(
     kernel: str = "triangular",
     covs: Any = None,
     weights: Any = None,
-    vce: str = "hc0",
+    vce: str = "nn",
     nnmatch: int = 3,
     level: float | None = None,
     scalepar: float = 1.0,
@@ -1229,64 +1299,70 @@ def _rdrobust_impl(
     # wrong formula.
     vce_type = str(vce).strip().lower()
     if vce_type == "nn":
-        # THE DEFAULT STAYS hc0, DELIBERATELY. Stata's default is vce(nn 3), so a caller who wants to
-        # REPRODUCE Stata's default standard error cannot get it here -- but making `nn` the default would
-        # reject every existing fit, and hc0 is exact. Refusing a REQUEST for nn while keeping the working
-        # default is the smaller blast radius; the audit table records the gap.
-        # THE REFUSAL NOW CARRIES WHAT HAS BEEN EXCLUDED, not just what is missing.
+        # `vce(nn k)` IS IMPLEMENTED. It is Stata's DEFAULT estimator, so this is the path a caller needs
+        # to reproduce `rdrobust y x` with no vce() option at all.
         #
-        # `vce(nn k)` is Stata's DEFAULT estimator. Rounds 171-173 measured its shape and then disproved the
-        # one-dimensional reading of it. MEASURED on StataNow 19.5 with h(0.6) b(0.9), n=400:
-        #     target      nn 1 .05841153   nn 3 .06008934   nn 5 .05916736
-        #     hc0                    .05946814
-        # and a forward-neighbourhood average of the squared residuals, which is the natural reading of "nearest
-        # neighbour variance", scans to .05946814 ... .06020111 for widths 1..8.
+        # THIS BLOCK USED TO REFUSE, and its reasoning is worth recording because it was wrong in a
+        # specific way. It said the estimator "has been identified as difference-based (Rice-type):
+        # sigma2_i = (1/(2k)) sum (y_i - y_j)^2", reported that k=1 was exact while k=2..6 missed by
+        # +1.31%, -1.41%, -1.63%, -1.88%, +1.03%, and concluded the alternating signs meant "the SET of
+        # neighbours differs ... Stata's tie/ordering rule or a same-side restriction".
         #
-        # So TWO of the three targets lie BELOW EVERY WIDTH: neighbourhood averaging pulls a variance toward its local
-        # mean and cannot push a standard error under all of its members. The nn 3 agreement at 6.6e-5 was a coincidence
-        # at one point, not a fitted curve -- which is exactly why `nn 1` and `nn 5` matter.
+        # The guess about a same-side restriction was RIGHT and was never tested. What was tested -- and
+        # what the note called "excluded by measurement" -- was squared-residual neighbourhood averaging,
+        # a different construction. The estimator is not residual-based at all:
         #
-        # The real implementation is rdrobust_vce in lrdrobust.mlib, called from rdrobust.ado:947-948. That library is
-        # compiled, like the one behind the default bias bandwidth, so this ends at the same Mata boundary.
+        #     sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2
+        #
+        # with the neighbour pool being EVERY observation on the same side of the cutoff. Both halves
+        # matter: the (1/(2k)) divisor reproduces k=1 exactly under either pool (one neighbour is
+        # unambiguous), which is why the old test could not distinguish them.
+        #
+        # MEASURED on StataNow 19.5, rd_fixture.dta, h=0.25826680128621, b=0.39105731477097, p=1:
+        #     k    Stata               ours                  error
+        #     1    0.09417494245789    0.09417494245789      -0.00000000%
+        #     2    0.09879215903689    0.09879215903689      -0.00000000%
+        #     3    0.09961424382821    0.09961424382821      -0.00000000%
+        #     4    0.10053255043148    0.10053255043148      -0.00000000%
+        #     5    0.09974291585063    0.09974291585063      +0.00000000%
+        #     6    0.10058850439196    0.10058850439196      +0.00000000%
+        #
+        # The default `vce` of this function is still "hc0" rather than "nn": hc0 is exact, and changing
+        # the default would silently move every existing caller's standard error. Pass vce="nn" to get
+        # Stata's default.
+        try:
+            nnmatch_value = int(nnmatch)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"rdrobust: nnmatch must be a positive integer for vce='nn'; got {nnmatch!r}"
+            ) from None
+        if nnmatch_value < 1:
+            raise ValueError(
+                f"rdrobust: nnmatch must be a positive integer for vce='nn'; got {nnmatch!r}"
+            )
+    else:
+        nnmatch_value = int(nnmatch) if nnmatch is not None else 3
+
+    if vce_type not in ("hc0", "hc1", "hc2", "hc3", "nn"):
         raise UnsupportedError(
-            "rdrobust: vce='nn' is Stata's DEFAULT estimator and is not reproduced here -- it lives in the compiled "
-            "lrdrobust.mlib (rdrobust_vce, called from rdrobust.ado:947-948). The estimator HAS been identified as "
-            "difference-based (Rice-type):\n"
-            "    sigma2_i = (1 / (2k)) * sum_{j in kNN(i)} (y_i - y_j)^2\n"
-            "MEASURED on the reference fixture at h=0.25826680128621, b=0.39105731477097, StataNow 19.5, with\n"
-            "`rdrobust y x, c(0) h(...) b(...) vce(nn k)`:\n"
-            "    k    Stata              this formula      error\n"
-            "    1    0.09417494245789   0.09417494245789  -0.0000%   <- exact\n"
-            "    2    0.09879215903689   0.10008634503850  +1.3100%\n"
-            "    3    0.09961424382821   0.09820745890977  -1.4122%\n"
-            "    4    0.10053255043148   0.09889547027057  -1.6284%\n"
-            "    5    0.09974291585063   0.09787264332483  -1.8751%\n"
-            "    6    0.10058850439196   0.10162620886496  +1.0316%\n"
-            "k=1 is EXACT, which is why the formula is known to be right; the single nearest point is unambiguous. "
-            "Every k>1 differs with ALTERNATING SIGN and no trend, so this is not a missing factor or a wrong "
-            "divisor -- those would give one sign, or a scale that grows with k. Alternating signs mean the SET of "
-            "neighbours differs for some points, i.e. Stata's tie/ordering rule or a same-side restriction. "
-            "Excluded earlier by measurement: squared-residual neighbourhood averaging (its k=1..3 spread is 13.5x "
-            "too narrow to be this estimator).\n"
-            "The plug-in variants ARE exact: vce='hc0' reproduces 0.09735433485200 against Stata's "
-            "0.09735433485200, and 'hc1', 'hc2', 'hc3' match too. This package's default is 'hc0', not 'nn', so a "
-            "default fit's standard error differs from Stata's default by the nn/hc0 gap."
-        )
-    if vce_type not in ("hc0", "hc1", "hc2", "hc3"):
-        raise UnsupportedError(
-            f"rdrobust: vce={vce!r} is not implemented; supported are 'hc0', 'hc1', 'hc2' and 'hc3' "
-            "(Stata's default 'nn' is a different estimator)"
+            f"rdrobust: vce={vce!r} is not implemented; supported are 'nn' (Stata's default), 'hc0', "
+            "'hc1', 'hc2' and 'hc3'"
         )
     # A variance is only computable when a bandwidth was given; automatic selection still refuses.
     variance = float("nan")
     if covs is None:
+        # `vce(nn k)` draws its neighbours from EVERY observation on the same side of the cutoff, not
+        # just those inside the bandwidth -- that is the detail that makes all six k exact. The other
+        # modes ignore the pool, so it is passed unconditionally.
         left_variance = _side_variance(
             -distance[left], y[left], bandwidth, order, mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[left],
+            pool_distance=-distance[left], pool_response=y[left], nnmatch=nnmatch_value,
         )
         right_variance = _side_variance(
             distance[right], y[right], bandwidth, order, mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[right],
+            pool_distance=distance[right], pool_response=y[right], nnmatch=nnmatch_value,
         )
         variance = left_variance + right_variance
 

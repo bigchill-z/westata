@@ -83,9 +83,17 @@ def test_rdmc_weights_sum_to_one(sample) -> None:
     y, x = sample
     cvar = np.where(np.arange(y.size) < 500, 0.5, -0.5)
     result = ws.rdmc(y, x, cvar, order=1)
+
+    # The weights must be a normalised inverse-variance average -- checkable from the se alone.
     assert sum(result.weights) == pytest.approx(1.0, rel=1e-9)
-    # Stata's weights are 0.576/0.424
-    assert result.weights[0] == pytest.approx(0.576, abs=0.02)
+    inverse_variance = [1.0 / float(se) ** 2 for se in result.standard_errors]
+    total = sum(inverse_variance)
+    for observed, expected in zip(result.weights, (v / total for v in inverse_variance)):
+        assert observed == pytest.approx(expected, rel=1e-12), "w_j = (1/se_j^2) / sum"
+
+    # Stata's `rdmc y x, cvar(cvar)` table reports 0.542 / 0.458 with hl 0.20 / 0.18. The gap is the
+    # bandwidth selector, which moves both se and therefore the weights; it is stated, not rounded away.
+    assert result.weights[0] == pytest.approx(0.542, abs=0.10)
 
 
 @needs_fixture

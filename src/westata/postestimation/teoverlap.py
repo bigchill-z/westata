@@ -227,6 +227,56 @@ def _covariate_block(covariates: Any, names: Sequence[str] | None, which: Any):
     return frame[:, index], labels[index]
 
 
+def _resolve_series(
+    treatment: Any,
+    covariates: Any,
+    names: Sequence[str] | None,
+    variable: Any,
+) -> tuple[np.ndarray, np.ndarray, str, np.ndarray]:
+    """Return (arm, series, label, match_weights) for the balance plots.
+
+    With no ``variable`` the series is the PROPENSITY SCORE -- Stata's behaviour when no varlist is
+    given. With one, it is that covariate.
+    """
+
+    weights = None
+    score = None
+    if hasattr(treatment, "match_weights"):
+        estimate = treatment
+        weights = np.asarray(estimate.match_weights, dtype=float)
+        score = getattr(estimate, "propensity_score", None)
+        arm = np.asarray(getattr(estimate, "treatment"), dtype=float).reshape(-1)
+        if variable is not None and covariates is None:
+            covariates = getattr(estimate, "covariates", None)
+        if names is None:
+            names = getattr(estimate, "covariate_names", None)
+    else:
+        arm = np.asarray(treatment, dtype=float).reshape(-1)
+
+    if variable is None:
+        if score is None:
+            raise ConsistencyError(
+                "tebalance: without a variable, the plot is of the propensity score; pass a "
+                "PsmatchResults (which carries it) or name a covariate with variable="
+            )
+        series = np.asarray(score, dtype=float).reshape(-1)
+        label = "Propensity score"
+    else:
+        if covariates is None:
+            raise ConsistencyError(
+                f"tebalance: variable={variable!r} needs covariates=..."
+            )
+        series, label = _covariate_block(covariates, names, variable)
+
+    if weights is None:
+        weights = np.ones(arm.size, dtype=float)
+    if series.size != arm.size or weights.size != arm.size:
+        raise ConsistencyError(
+            "tebalance: treatment, series and match_weights must have the same length"
+        )
+    return arm, series, label, weights
+
+
 def tebalance_box(
     treatment: Any,
     covariates: Any = None,
@@ -237,62 +287,42 @@ def tebalance_box(
     title: str | None = None,
     plot: bool = True,
 ):
-    """Stata's ``tebalance box [varlist]``: covariate spread before and after matching."""
+    """Stata's ``tebalance box [varlist]``: "Balance plot" with Raw and Matched panels.
 
-    if hasattr(treatment, "match_weights"):
-        estimate = treatment
-        if covariates is None:
-            stored = getattr(estimate, "covariates", None)
-            if stored is None:
-                raise ConsistencyError(
-                    "tebalance: this result does not carry its covariates; pass covariates=..."
-                )
-            covariates = stored
-        if names is None:
-            names = getattr(estimate, "covariate_names", None)
-        if match_weights is None:
-            match_weights = np.asarray(estimate.match_weights, dtype=float)
-        treatment = getattr(estimate, "treatment", None)
-        if treatment is None:
+    Without ``variable`` the plotted series is the propensity score, which is what Stata does when no
+    varlist is named. Each panel holds a control box and a treated box.
+    """
+
+    if match_weights is not None:
+        arm = np.asarray(treatment, dtype=float).reshape(-1)
+        if variable is None:
             raise ConsistencyError(
-                "tebalance: the result does not carry its treatment vector; "
-                "pass (treatment, covariates) instead"
+                "tebalance: the propensity score needs a PsmatchResults; pass one, or name a "
+                "covariate with variable="
             )
-
-    arm = np.asarray(treatment).reshape(-1)
-    values, label = _covariate_block(covariates, names, variable)
-    low, high = _arm_labels(arm, None, None)
-
-    if match_weights is None:
-        weights = np.ones(arm.size, dtype=float)
-    else:
+        series, label = _covariate_block(covariates, names, variable)
         weights = np.asarray(match_weights, dtype=float).reshape(-1)
-        if weights.size != arm.size:
-            raise ConsistencyError(
-                "tebalance: match_weights must have one entry per observation"
-            )
+    else:
+        arm, series, label, weights = _resolve_series(treatment, covariates, names, variable)
 
-    raw_treated = values[arm == high]
-    raw_control = values[arm == low]
+    low, high = _arm_labels(arm, None, None)
     used = weights > 0.0
-    matched_control = values[used & (arm == low)]
-
-    data = {
-        "label": label,
-        "raw_treated": raw_treated,
-        "raw_control": raw_control,
-        "matched_control": matched_control,
+    panels = {
+        "Raw": (series[arm == low], series[arm == high]),
+        "Matched": (series[used & (arm == low)], series[arm == high]),
     }
     if not plot:
-        return data
+        return {"label": label, "panels": panels}
 
-    figure, axes = make_figure()
-    axes.boxplot(
-        [raw_control, raw_treated, matched_control],
-        tick_labels=["raw control", "raw treated", "matched control"],
-    )
-    axes.set_title(label if title is None else title)
-    axes.set_ylabel(label)
+    figure, axes = make_axes(1, 2, figsize=(9.0, 4.5))
+    for axis, (heading, (control_values, treated_values)) in zip(axes, panels.items()):
+        axis.boxplot(
+            [control_values, treated_values],
+            tick_labels=["control", "treated"],
+        )
+        axis.set_title(heading)
+        axis.set_ylabel(label)
+    figure.suptitle("Balance plot" if title is None else title)
     return figure, axes
 
 
@@ -306,57 +336,44 @@ def tebalance_density(
     title: str | None = None,
     plot: bool = True,
 ):
-    """Stata's ``tebalance density [varlist]``: covariate density before and after matching."""
+    """Stata's ``tebalance density [varlist]``: "Balance plot" with Raw and Matched panels.
 
-    if hasattr(treatment, "match_weights"):
-        estimate = treatment
-        if covariates is None:
-            stored = getattr(estimate, "covariates", None)
-            if stored is None:
-                raise ConsistencyError(
-                    "tebalance: this result does not carry its covariates; pass covariates=..."
-                )
-            covariates = stored
-        if names is None:
-            names = getattr(estimate, "covariate_names", None)
-        if match_weights is None:
-            match_weights = np.asarray(estimate.match_weights, dtype=float)
-        treatment = getattr(estimate, "treatment", None)
-        if treatment is None:
+    Both panels share the y axis (Density) and the x axis (the plotted series' name), as the
+    reference figure does.
+    """
+
+    if match_weights is not None:
+        arm = np.asarray(treatment, dtype=float).reshape(-1)
+        if variable is None:
             raise ConsistencyError(
-                "tebalance: the result does not carry its treatment vector; "
-                "pass (treatment, covariates) instead"
+                "tebalance: the propensity score needs a PsmatchResults; pass one, or name a "
+                "covariate with variable="
             )
-
-    arm = np.asarray(treatment).reshape(-1)
-    values, label = _covariate_block(covariates, names, variable)
-    low, high = _arm_labels(arm, None, None)
-
-    if match_weights is None:
-        weights = np.ones(arm.size, dtype=float)
-    else:
+        series, label = _covariate_block(covariates, names, variable)
         weights = np.asarray(match_weights, dtype=float).reshape(-1)
-        if weights.size != arm.size:
-            raise ConsistencyError(
-                "tebalance: match_weights must have one entry per observation"
-            )
+    else:
+        arm, series, label, weights = _resolve_series(treatment, covariates, names, variable)
 
+    low, high = _arm_labels(arm, None, None)
     used = weights > 0.0
-    groups = {
-        "raw treated": values[arm == high],
-        "raw control": values[arm == low],
-        "matched control": values[used & (arm == low)],
+    panels = {
+        "Raw": (series[arm == low], series[arm == high]),
+        "Matched": (series[used & (arm == low)], series[arm == high]),
     }
     if not plot:
-        return {"label": label, **groups}
+        return {"label": label, "panels": panels}
 
-    figure, axes = make_figure()
-    for name, sample in groups.items():
-        if sample.size >= 2:
-            axes.hist(sample, bins=int(np.clip(np.sqrt(sample.size), 6, 30)),
-                      alpha=0.45, density=True, label=name)
-    axes.set_title(label if title is None else title)
-    axes.set_xlabel(label)
-    axes.set_ylabel("Density")
-    axes.legend(loc="best", frameon=False)
+    figure, axes = make_axes(1, 2, figsize=(9.0, 4.5))
+    for axis, (heading, (control_values, treated_values)) in zip(axes, panels.items()):
+        for values, name in ((control_values, "control"), (treated_values, "treated")):
+            if values.size >= 2 and float(np.ptp(values)) > 0.0:
+                _kernel_density(axis, values, name)
+            elif values.size:
+                axis.axvline(float(values[0]), label=name, alpha=0.8)
+        axis.set_title(heading)
+        axis.set_xlabel(label)
+        axis.legend(loc="best", frameon=False, fontsize=8)
+    axes[0].set_ylabel("Density")
+    axes[0].sharey(axes[1])
+    figure.suptitle("Balance plot" if title is None else title)
     return figure, axes

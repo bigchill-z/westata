@@ -172,6 +172,63 @@ class PsmatchResults:
                 weights[int(member) - 1] += share
         return weights
 
+    def plot(
+        self,
+        what: str = "balance",
+        *,
+        kind: str = "box",
+        variable: Any = None,
+        title: str | None = None,
+        **kwargs: Any,
+    ):
+        """Stata's postestimation plots, behind the package's usual ``result.plot()``.
+
+        ``what="overlap"``          -> ``teoverlap`` (the propensity score by arm)
+        ``what="balance"``          -> ``tebalance box`` or ``tebalance density`` via ``kind=``
+
+        Without ``variable`` the balance plots show the PROPENSITY SCORE, which is what Stata does
+        when ``tebalance`` is given no varlist. Returns ``(figure, axes)``.
+
+        Examples
+        --------
+        >>> res.plot(what="overlap")                                  # teoverlap, ptlevel(1)
+        >>> res.plot(what="balance", kind="box")                       # tebalance box
+        >>> res.plot(what="balance", kind="density")                   # tebalance density
+        >>> res.plot(what="balance", kind="box", variable="education") # tebalance box education
+        """
+
+        from westata.postestimation.teoverlap import (
+            tebalance_box,
+            tebalance_density,
+            teoverlap,
+        )
+
+        target = str(what).strip().lower()
+        if target in ("overlap", "teoverlap"):
+            return teoverlap(
+                self.propensity_score,
+                self.treatment,
+                ptlevel=1,
+                title=title,
+                **kwargs,
+            )
+        if target in ("balance", "tebalance"):
+            chosen = str(kind).strip().lower()
+            if chosen in ("box", "boxplot"):
+                return tebalance_box(
+                    self, variable=variable, title=title, **kwargs
+                )
+            if chosen in ("density", "kdensity"):
+                return tebalance_density(
+                    self, variable=variable, title=title, **kwargs
+                )
+            raise ConsistencyError(
+                f"teffects psmatch: plot(kind={kind!r}) is not one of box, density"
+            )
+        raise ConsistencyError(
+            f"teffects psmatch: plot(what={what!r}) is not one of overlap, balance"
+        )
+
     @property
     def statistic(self) -> float:
         """Alias Stata uses for the ATET point estimate."""

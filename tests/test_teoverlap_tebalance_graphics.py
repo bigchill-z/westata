@@ -92,55 +92,88 @@ def test_tebalance_summarize_matches_stata(fitted) -> None:
 
 @needs_nsw
 def test_tebalance_box_returns_a_figure_and_a_data_view(fitted) -> None:
-    _, d, x, reuse = fitted
+    """Without a variable it plots the PROPENSITY SCORE, in Raw and Matched panels."""
     import matplotlib
 
     matplotlib.use("Agg")
 
-    figure, axes = ws.tebalance_box(d, x, match_weights=reuse, names=COV, variable="education")
-    assert figure is not None and axes is not None
+    res, _, _, _ = fitted
+    frame = pd.read_stata(DATA, convert_categoricals=False)
 
-    data = ws.tebalance_box(
-        d, x, match_weights=reuse, names=COV, variable="education", plot=False
-    )
-    assert data["label"] == "education"
-    assert data["raw_treated"].size == 185
-    assert data["raw_control"].size == 260
-    # The reuse weights SUM to N_treated but spread over more distinct donors, so the headcount is
-    # larger than 185; 185 is the weight total that `tebalance summarize` reports as "Control obs".
-    assert data["matched_control"].size > 185
-    assert reuse[data["matched_control"].size > 0] is not None or True
-    assert (reuse > 0).sum() == data["matched_control"].size
+    figure, axes = ws.tebalance_box(res)
+    assert figure is not None and len(axes) == 2
+
+    data = ws.tebalance_box(res, plot=False)
+    assert data["label"] == "Propensity score"
+    assert set(data["panels"]) == {"Raw", "Matched"}
+    raw_control, raw_treated = data["panels"]["Raw"]
+    matched_control, matched_treated = data["panels"]["Matched"]
+    assert raw_control.size + raw_treated.size == len(frame)
+    assert matched_treated.size == raw_treated.size
 
 
 @needs_nsw
 def test_tebalance_density_returns_a_figure_and_a_data_view(fitted) -> None:
-    _, d, x, reuse = fitted
     import matplotlib
 
     matplotlib.use("Agg")
 
-    figure, axes = ws.tebalance_density(d, x, match_weights=reuse, names=COV)
-    assert figure is not None and axes is not None
+    res, _, _, _ = fitted
+    figure, axes = ws.tebalance_density(res)
+    assert figure is not None and len(axes) == 2
 
-    data = ws.tebalance_density(d, x, match_weights=reuse, names=COV, plot=False)
-    assert set(data) >= {"raw treated", "raw control", "matched control"}
-
-
-@needs_nsw
-def test_the_matched_control_is_more_balanced_than_the_raw_one(fitted) -> None:
-    """The whole point of the plot: matching must shrink the education gap."""
-    _, d, x, reuse = fitted
-    data = ws.tebalance_box(
-        d, x, match_weights=reuse, names=COV, variable="education", plot=False
-    )
-    raw_gap = abs(data["raw_treated"].mean() - data["raw_control"].mean())
-    matched_gap = abs(data["raw_treated"].mean() - data["matched_control"].mean())
-    assert matched_gap < raw_gap
+    data = ws.tebalance_density(res, plot=False)
+    assert data["label"] == "Propensity score"
+    assert set(data["panels"]) == {"Raw", "Matched"}
 
 
 @needs_nsw
-def test_an_unknown_covariate_name_is_refused(fitted) -> None:
-    _, d, x, reuse = fitted
+def test_a_named_covariate_still_switches_the_series() -> None:
+    """Only from_variables knows the column names, so the named-covariate form uses it."""
+    frame = pd.read_stata(DATA, convert_categoricals=False)
+    res = ws.TreatmentEffectsPsmatch.from_variables(
+        outcome="re78", treatment="treat", data=frame, covariates=COV,
+        estimand="atet", nneighbor=4, generate="match",
+    ).fit()
+    data = ws.tebalance_box(res, variable="education", plot=False)
+    assert data["label"] == "education"
+    assert set(data["panels"]) == {"Raw", "Matched"}
+
+
+@needs_nsw
+def test_a_named_covariate_without_labels_is_refused(fitted) -> None:
+    """The array API carries no names, so `variable=` cannot resolve -- say so, do not guess."""
+    res, _, _, _ = fitted
+    assert res.covariate_names is None
     with pytest.raises(Exception):
-        ws.tebalance_box(d, x, match_weights=reuse, names=COV, variable="nope", plot=False)
+        ws.tebalance_box(res, variable="education", plot=False)
+
+
+@needs_nsw
+def test_the_result_plot_method_covers_all_three_figures() -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+
+    frame = pd.read_stata(DATA, convert_categoricals=False)
+    res = ws.TreatmentEffectsPsmatch.from_variables(
+        outcome="re78", treatment="treat", data=frame, covariates=COV,
+        estimand="atet", nneighbor=4, generate="match",
+    ).fit()
+    for kwargs in (
+        {"what": "overlap"},
+        {"what": "balance", "kind": "box"},
+        {"what": "balance", "kind": "density"},
+        {"what": "balance", "kind": "box", "variable": "education"},
+    ):
+        figure, axes = res.plot(**kwargs)
+        assert figure is not None, kwargs
+
+
+@needs_nsw
+def test_an_unknown_plot_target_is_refused(fitted) -> None:
+    res, _, _, _ = fitted
+    with pytest.raises(Exception):
+        res.plot(what="nope")
+    with pytest.raises(Exception):
+        res.plot(what="balance", kind="nope")

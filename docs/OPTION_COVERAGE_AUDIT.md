@@ -1123,7 +1123,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `statistic()` | `statistic=` | ✅ | 同上 | **10/10 窗口与 Stata 一致** |
 | `seed(#)` | `seed=` | ✅ | 同上 | |
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 转发到 `rdrandinf` 的渐近 p 值 |
-| `WASYMmetric` | `wasymmetric=` | ⛔ | 本轮 | 拒绝 |
+| `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | 左右各自推进，不做最后的对齐步骤（ado 181–190） |
 | `WMASSpoints` | `wmasspoints=` | ⛔ | 本轮 | 拒绝 |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上理由） |
 | `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `windows=` |

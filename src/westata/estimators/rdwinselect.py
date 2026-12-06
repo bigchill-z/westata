@@ -182,11 +182,6 @@ def rdwinselect(
     which is what Stata does when no covariates are named.
     """
     # Options that cannot be honoured must RAISE rather than quietly return the same numbers.
-    if wasymmetric:
-        raise NotImplementedError(
-            "wasymmetric is not implemented: it selects an asymmetric window statistic, and this "
-            "package only computes the symmetric one."
-        )
     if wmasspoints:
         raise NotImplementedError(
             "wmasspoints is not implemented: it treats repeated running-variable values as mass "
@@ -280,6 +275,22 @@ def rdwinselect(
         # the Mata's end-of-loop step, which the NEXT window inherits
         return width, max(pos_left - 1, 1), min(pos_right + 1, total)
 
+    def find_asymmetric(pos_left: int, pos_right: int, wobs: int) -> tuple[float, float, int, int]:
+        """One step of ``rdlocrand_findwobs``: advance both sides by ``wobs-1``, then read each side's
+        own distance. The ONLY difference from the symmetric routine is the absence of the final
+        equalising move (rdwinselect.ado lines 181-190).
+
+        Positions are 1-based indices into the sorted x, matching the ado.
+        """
+
+        moves = max(int(wobs) - 1, 0)
+        pos_left = max(pos_left - moves, 1)
+        pos_right = min(pos_right + moves, total)
+
+        width_left = abs(float(x[pos_left - 1])) if pos_left <= n_control else 0.0
+        width_right = float(x[pos_right - 1]) if pos_right > n_control else 0.0
+        return width_left, width_right, pos_left, pos_right
+
     # ---- stage 1: the minimum window, obsmin observations per side
     # The definition is "the narrowest symmetric window holding at least obsmin observations on each
     # side", so derive it from the order statistics directly instead of from the position walk. The
@@ -311,19 +322,49 @@ def rdwinselect(
     spacing = int(obsstep) if int(obsstep) > 0 else 5
 
     widths: list[float] = [minimum_width]
+    # asymmetric windows are kept as (left, right) pairs; the symmetric path fills both with `width`
+    pairs: list[tuple[float, float]] = [(minimum_width, minimum_width)]
     position_left, position_right = start_left, start_right
     for _ in range(int(windows) - 1):
         if position_left < 1 or position_right > total:
             break
-        width, position_left, position_right = find_symmetric(
-            position_left, position_right, spacing
-        )
-        widths.append(width)
+        if wasymmetric:
+            width_left, width_right, position_left, position_right = find_asymmetric(
+                position_left, position_right, spacing
+            )
+            pairs.append((width_left, width_right))
+            # keep `widths` populated for the symmetric-only code below; the widest side is the
+            # conservative choice if that path is ever reached with the flag set
+            widths.append(max(width_left, width_right))
+        else:
+            width, position_left, position_right = find_symmetric(
+                position_left, position_right, spacing
+            )
+            widths.append(width)
+            pairs.append((width, width))
 
     # The widths above come from the position walk. The walk can land a step short on the side that
     # the symmetry step did not have to extend, so snap each width up to the smallest |x| that covers
     # at least as many observations on BOTH sides as the walk's width did. That is the definition of
     # the window, and it removes the residual one-observation drift.
+    if wasymmetric:
+        # snap each side independently: the left width must cover as many observations on the left as
+        # the walk's left width did, and likewise on the right
+        snapped_pairs: list[tuple[float, float]] = []
+        ordered_left = np.sort(-x[x < 0])        # distances on the control side, ascending
+        ordered_right = np.sort(x[x >= 0])       # distances on the treated side, ascending
+        for width_left, width_right in pairs:
+            # the count must be the INTERSECTION of both conditions; `and` on two sums is not that
+            inside_left = int(((x < 0) & (-x <= width_left)).sum())
+            inside_right = int(((x >= 0) & (x <= width_right)).sum())
+            if 1 <= inside_left <= ordered_left.size:
+                width_left = max(width_left, float(ordered_left[inside_left - 1]))
+            if 1 <= inside_right <= ordered_right.size:
+                width_right = max(width_right, float(ordered_right[inside_right - 1]))
+            snapped_pairs.append((width_left, width_right))
+        pairs = snapped_pairs
+        widths = [max(left, right) for left, right in pairs]
+
     snapped: list[float] = []
     for width in widths:
         inside = np.abs(x) <= width
@@ -337,17 +378,17 @@ def rdwinselect(
         snapped.append(width)
     widths = snapped
 
-    for width in widths:
+    for width, (width_left, width_right) in zip(widths, pairs):
         # the width IS an order statistic of |x|, so the boundary point must be included; a strict
         # comparison can drop it by one ULP after the arithmetic that produced `width`
         tolerance = 1e-12 * max(1.0, abs(width))
-        inside = (x >= -width - tolerance) & (x <= width + tolerance)
+        inside = (x >= -width_left - tolerance) & (x <= width_right + tolerance)
         inside_treated = inside & treated
         n_right = int(inside_treated.sum())
         n_left = int(inside.sum()) - n_right
         if n_left == 0 or n_right == 0:
             continue
-        windows_list.append((-width, width))
+        windows_list.append((-width_left, width_right))
         counts_left.append(n_left)
         counts_right.append(n_right)
         binomial.append(_binomial_pvalue(n_right, int(inside.sum()), share))

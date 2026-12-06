@@ -41,6 +41,17 @@ def test_approximate_changes_the_reported_p_value() -> None:
     )
 
 
+def test_rdrandinf_wasymmetric_warns_and_is_ignored_when_a_window_is_given() -> None:
+    """rdrandinf.ado lines 224-228: wasymmetric feeds window SELECTION, not the statistic."""
+
+    import warnings as warnings_module
+
+    with warnings_module.catch_warnings(record=True) as caught:
+        warnings_module.simplefilter("always")
+        ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, wasymmetric=True)
+    assert any("wasymmetric ignored" in str(entry.message) for entry in caught)
+
+
 def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
     """rdrandinf.ado lines 158-159: covariates feed window SELECTION, not the statistic.
 
@@ -61,7 +72,6 @@ def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
 @pytest.mark.parametrize(
     "option, value",
     [
-        ("wasymmetric", True),
         ("interfci", 0.95),
         ("firststage", [1.0] * 200),
         ("dropmissing", True),
@@ -78,7 +88,6 @@ def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
 @pytest.mark.parametrize(
     "option, value",
     [
-        ("wasymmetric", True),
         ("wmasspoints", True),
         ("dropmissing", True),
         ("nwindows", 5),
@@ -265,3 +274,37 @@ def test_rdrbounds_evalat_acts_at_order_one() -> None:
         statistic="diffmeans",
     )
     assert base.pvalues_lower != means.pvalues_lower
+
+
+def test_rdwinselect_wasymmetric_lets_each_side_pick_its_own_width() -> None:
+    """rdwinselect.ado lines 181-190: the asymmetric routine skips the final equalising move.
+
+    Asserted properties, not just "something changed":
+      * the first window is symmetric, because both sides start from the same obsmin rule
+      * later windows differ between sides
+      * every bound stays inside the data, so the walk cannot run off the end
+    """
+
+    symmetric = ws.rdwinselect(X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1)
+    asymmetric = ws.rdwinselect(
+        X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1, wasymmetric=True
+    )
+
+    # symmetric windows have equal sides
+    for left, right in symmetric.windows:
+        assert left == pytest.approx(-right, rel=1e-12)
+
+    # the asymmetric first window is still symmetric: same starting rule on both sides
+    first_left, first_right = asymmetric.windows[0]
+    assert first_left == pytest.approx(-first_right, rel=1e-12)
+
+    # at least one later window differs between the sides
+    assert any(
+        left != pytest.approx(-right, rel=1e-12) for left, right in asymmetric.windows[1:]
+    )
+
+    # nothing exceeds the data range
+    span = float(np.max(np.abs(X)))
+    for left, right in asymmetric.windows:
+        assert left >= -span - 1e-12
+        assert right <= span + 1e-12

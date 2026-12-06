@@ -222,12 +222,6 @@ def rdrandinf(
 
     # Options this implementation cannot honour must RAISE. Accepting them and returning the same
     # numbers is worse than not having them: the user would conclude the option works.
-    if wasymmetric:
-        raise NotImplementedError(
-            "wasymmetric is not implemented: it selects an asymmetric window for the statistic, and "
-            "this package only computes the symmetric one. Passing it would silently return the "
-            "symmetric result."
-        )
     if interfci > 0:
         raise NotImplementedError(
             "interfci is not implemented: Stata additionally reports an interfci interval at that "
@@ -254,6 +248,12 @@ def rdrandinf(
     if covariates is not None and window is not None:
         warnings.warn(
             "rdrandinf: window specified by the user; covariates ignored",
+            stacklevel=2,
+        )
+    # wasymmetric selects the WINDOW, so with an explicit window Stata warns and ignores it too
+    if wasymmetric and window is not None:
+        warnings.warn(
+            "rdrandinf: window specified by the user; wasymmetric ignored",
             stacklevel=2,
         )
     # `approximate` IS honoured: it selects the large-sample p-value instead of the permutation one.

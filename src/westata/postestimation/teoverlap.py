@@ -322,6 +322,17 @@ def tebalance_box(
         )
         axis.set_title(heading)
         axis.set_ylabel(label)
+    # Both panels carry the SAME y scale, as the reference figure does: the Matched panel's control
+    # subset sits near zero while the Raw one spans the full range, and letting matplotlib autoscale
+    # each panel separately made the two tick sets disagree.
+    pooled = np.concatenate([values for pair in panels.values() for values in pair])
+    if pooled.size:
+        low_edge = float(np.nanmin(pooled))
+        high_edge = float(np.nanmax(pooled))
+        if high_edge > low_edge:
+            margin = 0.05 * (high_edge - low_edge)
+            for axis in axes:
+                axis.set_ylim(low_edge - margin, high_edge + margin)
     figure.suptitle("Balance plot" if title is None else title)
     return figure, axes
 
@@ -374,6 +385,19 @@ def tebalance_density(
         axis.set_xlabel(label)
         axis.legend(loc="best", frameon=False, fontsize=8)
     axes[0].set_ylabel("Density")
-    axes[0].sharey(axes[1])
+
+    # One x range and one y range for both panels, as the reference figure has. Without this each
+    # panel autoscales to its own subset and the two grids do not line up.
+    pooled = np.concatenate([values for pair in panels.values() for values in pair])
+    if pooled.size and float(np.ptp(pooled)) > 0.0:
+        for axis in axes:
+            axis.set_xlim(float(np.nanmin(pooled)), float(np.nanmax(pooled)))
+    top = max(
+        (axis.get_ylim()[1] for axis in axes if axis.get_ylim()[1] > 0.0),
+        default=None,
+    )
+    if top is not None:
+        for axis in axes:
+            axis.set_ylim(0.0, top)
     figure.suptitle("Balance plot" if title is None else title)
     return figure, axes

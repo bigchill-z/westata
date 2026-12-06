@@ -229,7 +229,7 @@ def _covariate_block(covariates: Any, names: Sequence[str] | None, which: Any):
 
 def tebalance_box(
     treatment: Any,
-    covariates: Any,
+    covariates: Any = None,
     *,
     match_weights: Any = None,
     names: Sequence[str] | None = None,
@@ -242,9 +242,14 @@ def tebalance_box(
     if hasattr(treatment, "match_weights"):
         estimate = treatment
         if covariates is None:
-            raise ConsistencyError(
-                "tebalance: covariates must be supplied together with a PsmatchResults"
-            )
+            stored = getattr(estimate, "covariates", None)
+            if stored is None:
+                raise ConsistencyError(
+                    "tebalance: this result does not carry its covariates; pass covariates=..."
+                )
+            covariates = stored
+        if names is None:
+            names = getattr(estimate, "covariate_names", None)
         if match_weights is None:
             match_weights = np.asarray(estimate.match_weights, dtype=float)
         treatment = getattr(estimate, "treatment", None)
@@ -293,7 +298,7 @@ def tebalance_box(
 
 def tebalance_density(
     treatment: Any,
-    covariates: Any,
+    covariates: Any = None,
     *,
     match_weights: Any = None,
     names: Sequence[str] | None = None,
@@ -306,9 +311,14 @@ def tebalance_density(
     if hasattr(treatment, "match_weights"):
         estimate = treatment
         if covariates is None:
-            raise ConsistencyError(
-                "tebalance: covariates must be supplied together with a PsmatchResults"
-            )
+            stored = getattr(estimate, "covariates", None)
+            if stored is None:
+                raise ConsistencyError(
+                    "tebalance: this result does not carry its covariates; pass covariates=..."
+                )
+            covariates = stored
+        if names is None:
+            names = getattr(estimate, "covariate_names", None)
         if match_weights is None:
             match_weights = np.asarray(estimate.match_weights, dtype=float)
         treatment = getattr(estimate, "treatment", None)

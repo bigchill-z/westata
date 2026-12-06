@@ -238,24 +238,27 @@ def treatment_balance_summarize(
     ``names`` labels the columns.
     """
 
-    result_weights = None
     if hasattr(treatment, "match_weights"):
         estimate = treatment
-        result_weights = np.asarray(estimate.match_weights, dtype=float)
+        if match_weights is None:
+            match_weights = np.asarray(estimate.match_weights, dtype=float)
         if covariates is None:
-            raise ValueError(
-                "tebalance summarize: covariates must be supplied with a PsmatchResults"
-            )
-        treatment = np.asarray(estimate.treatment, dtype=float) if hasattr(
-            estimate, "treatment"
-        ) else None
+            # The result remembers the matrix it was fitted on, so the caller need not repeat it.
+            stored = getattr(estimate, "covariates", None)
+            if stored is None:
+                raise ValueError(
+                    "tebalance summarize: this result does not carry its covariates; "
+                    "pass covariates=... explicitly"
+                )
+            covariates = stored
+        if names is None:
+            names = getattr(estimate, "covariate_names", None)
+        treatment = getattr(estimate, "treatment", None)
         if treatment is None:
             raise ValueError(
                 "tebalance summarize: the result does not carry its treatment vector; "
                 "pass (treatment, covariates) instead"
             )
-        if match_weights is None:
-            match_weights = result_weights
 
     status = np.asarray(treatment, dtype=float).reshape(-1)
     values = np.asarray(covariates, dtype=float)

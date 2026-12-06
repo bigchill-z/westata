@@ -70,10 +70,40 @@ def test_the_result_form_still_reproduces_stata(fitted) -> None:
 
 
 @needs_nsw
-def test_a_result_without_covariates_is_refused(fitted) -> None:
-    res, _, _ = fitted
-    with pytest.raises(ValueError):
-        ws.tebalance_summarize(res)
+def test_the_result_alone_is_enough(fitted) -> None:
+    """The estimate remembers its covariate matrix and column names."""
+    frame = pd.read_stata(DATA, convert_categoricals=False)
+    # from_variables knows the column names; the array API does not, so use it here.
+    named = ws.TreatmentEffectsPsmatch.from_variables(
+        outcome="re78", treatment="treat", data=frame, covariates=COV,
+        estimand="atet", nneighbor=4, generate="match",
+    ).fit()
+    assert list(named.covariate_names) == COV
+    assert np.asarray(named.covariates).shape == (len(frame), len(COV))
+
+    one_argument = ws.tebalance_summarize(named)
+    explicit = ws.tebalance_summarize(
+        named, covariates=named.covariates, names=COV
+    )
+    assert str(one_argument) == str(explicit)
+
+
+@needs_nsw
+def test_the_graphics_need_only_the_result(fitted) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+
+    frame = pd.read_stata(DATA, convert_categoricals=False)
+    res = ws.TreatmentEffectsPsmatch.from_variables(
+        outcome="re78", treatment="treat", data=frame, covariates=COV,
+        estimand="atet", nneighbor=4, generate="match",
+    ).fit()
+    for function in (ws.tebalance_box, ws.tebalance_density):
+        figure, axes = function(res)
+        assert figure is not None and axes is not None
+        single = function(res, variable="education", plot=False)
+        assert single["label"] == "education"
 
 
 @needs_nsw

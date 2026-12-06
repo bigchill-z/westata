@@ -132,6 +132,10 @@ class PsmatchResults:
     #: The treatment indicator the fit used, so postestimation can rebuild masks without the
     #: caller passing it again.
     treatment: Any = None
+    #: The ``(n, k)`` covariate matrix the fit used, kept so postestimation does not need it again.
+    covariates: Any = None
+    #: Column labels for :attr:`covariates`, filled by ``from_variables`` where the names are known.
+    covariate_names: Any = None
     #: The fitted treatment model's propensity score -- Stata's ``predict newvar, ps tlevel(#)``.
     #: For a 0/1 treatment this is P(treat = 1), which is exactly what ``predict, ps tlevel(1)``
     #: returns. MEASURED on nsw_dw: mean .4157303, sd .0959605, min .1948272.
@@ -334,6 +338,7 @@ class TreatmentEffectsPsmatch:
         nn_variance: int = 2,
         estimand: str = "ate",
         psm_adjustment: bool = True,
+        covariate_names: Any = None,
         # --- parity with the function (R2.7): these were absent and could not be expressed ---
         vce: str = "robust",
         level: float = 0.95,
@@ -367,6 +372,8 @@ class TreatmentEffectsPsmatch:
         # corrected branch: measured on the 16177-row fixture, False gave se 765.7108 against Stata's
         # 751.8995 (1.84% high) while True gave 751.8907 -- with the same point estimate either way.
         self.psm_adjustment = bool(psm_adjustment)
+        # Column labels when the caller supplied them; postestimation uses them as-is.
+        self.covariate_names = list(covariate_names) if covariate_names else None
         # Parity parameters (R2.7). Each is forwarded verbatim to the implementation in `fit()`.
         self.vce = vce
         self.level = level
@@ -397,6 +404,7 @@ class TreatmentEffectsPsmatch:
         nn_variance: int = 2,
         estimand: str = "ate",
         psm_adjustment: bool = True,
+        covariate_names: Any = None,
         # R2.7 / R3.2 parity with __init__: this is the documented entry point, so it must be able
         # to express everything the constructor can.
         vce: str = "robust",
@@ -429,6 +437,7 @@ class TreatmentEffectsPsmatch:
             tie_tolerance=tie_tolerance,
             # THE DEPENDENT VARIABLE'S NAME BELONGS IN THE TABLE'S ROW LABEL COLUMN, as Stata prints
             outcome=outcome,
+            covariate_names=list(covariates) if covariates else None,
             caliper=caliper,
             treatment_model=treatment_model,
             # `fweight=` here is a COLUMN NAME; the constructor takes the VALUES.
@@ -475,6 +484,7 @@ class TreatmentEffectsPsmatch:
                 nn_variance=self.nn_variance,
                 estimand=self.estimand,
                 psm_adjustment=self.psm_adjustment,
+                covariate_names=self.covariate_names,
                 vce=self.vce,
                 level=self.level,
                 noci=self.noci,
@@ -502,6 +512,7 @@ class TreatmentEffectsPsmatch:
             np.asarray(self.response, dtype=float)[index],
             np.asarray(self.treatment)[index],
             np.asarray(self.covariates, dtype=float)[index],
+            covariate_names=self.covariate_names,
             nneighbor=self.nneighbor,
             tie_tolerance=self.tie_tolerance,
             vce=self.vce,
@@ -547,6 +558,7 @@ def treatment_effects_psmatch(
     variance: bool = True,
     hetprobit_covariates: Any = None,
     vce: str = "robust",
+    covariate_names: Any = None,
 ) -> PsmatchResults:
     """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
 
@@ -678,6 +690,7 @@ def treatment_effects_psmatch(
         variance=variance,
         hetprobit_covariates=hetprobit_covariates,
         vce=vce,
+        covariate_names=covariate_names,
     )
 
 
@@ -721,6 +734,7 @@ def _teffects_psmatch_impl(
     variance: bool = True,
     hetprobit_covariates: Any = None,
     vce: str = "robust",
+    covariate_names: Any = None,
 ) -> PsmatchResults:
     """Average treatment effect by propensity-score matching (``teffects psmatch``).
 
@@ -2092,6 +2106,10 @@ def _teffects_psmatch_impl(
         # A boolean mask: `~result.osample` must be logical negation. An integer array would turn
         # that into bitwise ~ and yield -479 instead of the complement.
         treatment=np.asarray(d, dtype=float).copy(),
+        covariates=np.asarray(x, dtype=float).copy(),
+        covariate_names=(
+            list(covariate_names) if covariate_names else None
+        ),
         osample=np.asarray(_violations, dtype=bool) | np.asarray(overlap_marker, dtype=bool),
         caliper_notice=caliper_notice,
         overlap_violations=(

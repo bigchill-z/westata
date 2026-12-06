@@ -27,6 +27,7 @@ from westata.estimators import (
     RDMCPlotResults,
     RDMSResults,
     rdbwselect,
+    rdbwdensity,
     rdplot,
     rddensity,
     rdrandinf,
@@ -671,6 +672,7 @@ __all__ = [
     "RDMC",
     "RDMCPlot",
     "RDMS",
+    "rdbwdensity",
 ]
 
 # Result types returned by the commands above (R5.2): a caller can receive one of

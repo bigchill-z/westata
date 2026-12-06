@@ -308,10 +308,15 @@ def rddensity(
     n = x.size
 
     if bandwidth is None:
-        # the CCT rule-of-thumb: h = C * sd(x) * n^(-1/5), with the kernel constant
-        constant = {"triangular": 2.576, "uniform": 1.843, "epanechnikov": 2.34}[kernel]
-        rule = constant * float(np.std(x, ddof=1)) * n ** (-0.2)
-        bandwidth_left = bandwidth_right = rule
+        # Stata's own rule: `rdbwdensity`, transcribed in rdbwdensity.py. The old fallback here was a
+        # rough rule of thumb (C * sd * n^-0.2) that gave 0.3708 where Stata gives 0.9992244244.
+        from westata.estimators.rdbwdensity import rdbwdensity
+
+        selection = rdbwdensity(
+            x, cutoff=0.0, order=fitted_degree, fitselect=fitselect, kernel=kernel
+        )
+        bandwidth_left = selection["f_left"]["bandwidth"]
+        bandwidth_right = selection["f_right"]["bandwidth"]
     elif isinstance(bandwidth, (int, float)):
         bandwidth_left = bandwidth_right = float(bandwidth)
     else:

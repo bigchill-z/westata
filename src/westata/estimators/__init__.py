@@ -288,6 +288,7 @@ __all__ = [
     "RDMC",
     "RDMCPlot",
     "RDMS",
+    "rdbwdensity",
 ]
 
 from westata.estimators._rdbwselect_core import RDBWSelect
@@ -296,3 +297,5 @@ from westata.estimators.rddensity import RDDensity
 from westata.estimators.rdmc import RDMC
 from westata.estimators.rdmcplot import RDMCPlot
 from westata.estimators.rdms import RDMS
+
+from westata.estimators.rdbwdensity import rdbwdensity

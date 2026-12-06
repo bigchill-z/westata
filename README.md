@@ -286,7 +286,8 @@ RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensit
 | `rdrobust` | `RDRobust` / `rd_robust` | 估计 | 点估计精确；方差有实测残差 |
 | `rdbwselect` | `RDBWSelect` / `rdbwselect` | 估计 | 带宽偏差 0.09%–0.85% |
 | `rdplot` | `RDPlot` / `rdplot` | 估计 | **8/8 分组规则完全一致** |
-| `rddensity` | `RDDensity` / `rddensity` | 估计 | **给定带宽时 6/6 情形完全一致**；默认带宽规则未移植（见下） |
+| `rddensity` | `RDDensity` / `rddensity` | 估计 | **6/6 情形完全一致（含默认带宽）** |
+| `rdbwdensity` | `rdbwdensity` | 估计 | **默认带宽规则，逐位一致** |
 | `rdrandinf` | `rdrandinf` | 检验（r()） | **观测统计量精确到 1e-11** |
 | `rdwinselect` | `rdwinselect` | 检验（r()） | **10/10 窗口完全一致** |
 | `rdsensitivity` | `rdsensitivity` | 检验（r()） | 网格点由 `rdrandinf` 构成，同源 |
@@ -320,10 +321,6 @@ RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensit
 - **`rdrandinf` 的置换 p 值不可比**。Stata 的 `permute` 用自己的随机数发生器，本包不可能复现。
   这个夹具上所有 p 值都是 `0.0000`（0.8 的跳跃压过 0.4 的噪声），所以它本来也不能当校验量。
   能精确比的是**观测统计量**，那是确定性的，5/5 配置全部对上。
-- **`rddensity` 的默认带宽偏小 2.7 倍**。估计器本身完全精确（传入 Stata 的 `h` 时
-  `f_left`/`f_right`/标准误全部逐位一致），但默认带宽走的是 `rdbwdensity` 的规则，
-  本包尚未移植：夹具上本包给 `0.3708`，Stata 给 `0.9992`。**显式传 `bandwidth=` 即可精确**，
-  不传就会得到不同的密度估计。这是已知缺陷，不是随机误差。
 - **`rdmc` 的逐断点估计偏 20%**。根因是 `rdrobust` 的带宽（`0.2337` vs Stata `0.19`），
   不是 `rdmc` 的加权或合并逻辑——`Pooled`（在 `x - cvar` 上重跑一次 `rdrobust`）
   精确到 `-0.0128` vs `-0.013`，权重 `0.5805/0.4195` vs `0.576/0.424`。

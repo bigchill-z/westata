@@ -7,6 +7,75 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.1] - 2026-12-06
+
+### Fixed
+
+- **`rddensity` / `rdbwdensity` were being compared against a number that was never their output.**
+  The previous release reported `h = 0.9992244244` as "digit-exact". That value is `max|x|` on the
+  fixture -- the `regularize` upper clamp binding, not a bandwidth. Three defaults were also wrong:
+  `fitselect` is `unrestricted` (not `restricted`), `vce` is `jackknife` (only `plugin` existed), and
+  `bwselect` is `comb` (not implemented at all). And the default order is `p = 2` (ado line 12), not 1,
+  so the "default path" being verified was in fact `p(1)` -- an explicit override.
+
+  Against the real defaults, `rddensity x, c(0)`:
+
+      h_l = 0.37603346926338    ours 0.37603346926518    gap 1.8e-12
+      h_r = 0.32105028320815    ours 0.32105028320913    gap 1.0e-12
+      f_l = 0.67374855802635    ours 0.67374855802548    gap 8.7e-13
+      f_r = 0.59680215221300    ours 0.59680215221351    gap 5.1e-13
+
+  The `p(1)` override is exact as well (`h_l 0.451473383580`, `h_r 0.515764394365`), as are
+  `noregularize` (`h_l 0.437438032712`) and the internal `BW_b`/`BW_c` (`2.19727007036684` /
+  `1.36623849868571`, read via `st_numscalar`).
+
+- **`rdrobust`'s `q` default is `0`, a sentinel meaning `p+1`.** It was hard-coded to 2, which is right
+  only when `p=1`. At `p=3` Stata uses `q=4` and this package used `q=2`. `rdbwselect` already had the
+  sentinel, so the two entry points disagreed with each other.
+
+- **The rename contract recorded `rdrobust -> rd_robust` backwards.** One reversed entry produced three
+  unrelated-looking symptoms: a permanently-pending migration, both directions present in
+  `_compat.RENAMED` (so a name was simultaneously old and new), and `ws.rdrobust` being the undocumented
+  alias. `rdrobust` is now canonical per R1.2, with `rd_robust` as the alias.
+
+- **`westata.rdrobust` was in `__all__` but not defined**, so `from westata import *` raised
+  AttributeError while `import westata` worked. The API checker caught it (R5.1).
+
+- **`RdRobustResults` renamed to `RDRobustResults`** (R1.3: the module already had `RDRobust`,
+  `RDFuzzy`, `RDBWSelectResults`). Old spellings remain as aliases.
+
+### Added
+
+- **`rddensity` options:** `vce`, `bwselect`, `masspoints`, `regularize`, `nlocalmin`, `nuniquemin`
+  -- six of the ado's options were missing entirely.
+- **`rdbwselect`:** `covs_drop`, `precision`. **`rdrobust`:** `covs_drop`.
+- **`rdplot`:** `covs`, `covs_eval`, `covs_drop`, `weights`.
+- **`rdrandinf`:** `approximate` (switches the reported p-value from the permutation distribution to the
+  large-sample one -- verified 0.420000 -> 0.511252 on a no-jump sample), and `covariates`, which feeds
+  the WINDOW SELECTION rather than the statistic (ado lines 158-228), so with an explicit window Stata
+  warns and ignores it.
+- **`rdsensitivity`:** `statistic`, `ci_alpha`. Note Stata names the ALPHA (0.05) while this package
+  names the LEVEL (0.95); `ci_alpha=0.10` gives `ci_level=0.9`.
+
+### Changed
+
+- Options that cannot be honoured now **refuse with `NotImplementedError`** naming what is missing,
+  instead of being accepted and silently ignored. Sixteen options had been added by reading the ados'
+  `syntax` lists and pasting parameter names into signatures; measured afterwards, all sixteen changed
+  nothing. Every option is now implemented (with a test asserting what changed), refused, or not offered.
+  Refusals name their replacement where one exists (`nwindows` points at `windows=`; `dropmissing`
+  explains that this package always drops non-finite rows, so two names would mean one behaviour).
+
+### Note
+
+- PyPI push is deferred by the user's earlier decision; the version and changelog are prepared so the
+  release can be published without further edits.
+- Option-audit tables now exist for all twelve RD commands (docs/OPTION_COVERAGE_AUDIT.md 8.13-8.27).
+  Previously only `rdrobust` had one -- and every default-value error found this round was in a command
+  with no table.
+
+---
+
 ## [0.6.33] - 2026-12-06
 
 ### Fixed

@@ -11847,6 +11847,40 @@ Window selection for local randomization. All ten windows, their bounds, observa
 ws.rdwinselect(running, *, covariates=None, cutoff: 'float' = 0.0, obsmin: 'int' = 10, obsstep: 'int' = 5, windows: 'int' = 10, level: 'float' = 0.15, reps: 'int' = 1000, statistic: 'str' = 'diffmeans', seed: 'int | None' = None) -> 'RDWinSelectResults'
 ```
 
+### RD 选项契约：实现 / 拒绝 / 不提供
+
+RD 命令的选项只有三种状态。第四种「接受但忽略」被明确禁止——一个能传进去却不改变任何数字的参数，
+在用户看来就是「已实现」，这是比不实现更糟的谎报。
+
+**已实现**（有测试断言它改变了什么）：`rddensity` 的 `vce`/`bwselect`/`masspoints`/`regularize`/
+`nlocalmin`/`nuniquemin`；`rdbwselect` 的 `covs_drop`/`precision`；`rdrobust` 的 `covs_drop`；
+`rdplot` 的 `covs`/`covs_eval`/`covs_drop`/`weights`；`rdrandinf` 的 `approximate`/`covariates`；
+`rdsensitivity` 的 `statistic`/`ci_alpha`。
+
+**明确拒绝**（`NotImplementedError`，消息说明缺什么）：`rdrandinf` 的 `wasymmetric`/`interfci`/
+`firststage`/`dropmissing`/`nwindows`；`rdwinselect` 的 `wasymmetric`/`wmasspoints`/`dropmissing`/
+`nwindows`；`rdrbounds` 的 `fmpval`/`bound`/`expgamma`/`evalat`/`prob`；`rdmc`/`rdms` 的
+`conventional` 与逐观测参数列；`rdsensitivity` 的 `vce`。
+
+**不提供**（本包无对应行为，提供即为假承诺）：`nowarn`/`nochecks`/`nowarnings`（本包不发这些警告）、
+`verbose`/`detail`/`all`（纯显示，本包返回对象）、`nobins`/`nopoly`/`noscatter`/`noxline`/`nodraw`（绘图）。
+
+其中两个拒绝是**基于原则**而非能力不足：
+
+- `dropmissing`：本包**总是**丢弃非有限行。若接受该 flag，就有两个名字对应同一行为，违反 R1.3。
+- `nwindows`：`rdwinselect` 已有 `windows` 参数，是同一个量。错误消息直接指向 `windows=`。
+
+命名差异**不算缺口**（审计表曾误记为缺口）：
+
+| Stata | 本包 | 说明 |
+|---|---|---|
+| `p(#)` | `order=` | 阶数 |
+| `q(#)` | `bias_order=` | 偏误阶数；Stata 的 `0` 是哨兵（→`p+1`） |
+| `c(#)` / `C(#)` | `cutoff=` | 断点 |
+| `GAMMAlist()` | `gammas=` | 同概念 |
+| `ci_alpha(#)` | `ci_level=` | **Stata 命名 alpha（0.05），本包命名 level（0.95）** |
+| `Cvar()` | `cutoff_variable=` | 逐观测断点（**必需**参数，ado 在方括号外） |
+
 ### `rdsensitivity`
 
 **Stata:** `rdsensitivity y x, wlist(...) tlist(...)`

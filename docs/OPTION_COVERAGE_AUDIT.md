@@ -1136,7 +1136,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdsensitivity.py` | 结构正确，无 Stata 数值对拍 |
 | `STATistic()` | `statistic=` | ✅ | 本轮 | diffmeans/ksmirnov/ranksum |
-| `VCE()` | `vce=` | ⛔ | 本轮 | 拒绝：本包的 `rdsensitivity` 是随机化推断，没有方差估计器可选 |
+| `VCE()` | `vce=` | ✅/⛔ | 本轮 | 实测后修正为**按 `p` 条件**：`p=0` 时**接受且忽略**（Stata 同样忽略，ado 31/369）；`p>0` 时**真实影响结果**（实测 p(1) 下 hc1/hc2/hc3 = 6.967e-10 / 7.505e-10 / 1.367e-09，相差 2 倍），因此拒绝。另：接受集合**仅** `{hc1,hc2,hc3}`，`vce(jackknife)` 会报 Stata 自己的错误“vce must be hc1, hc2, or hc3”（实测）——旧行说“默认 jackknife”是错的 |
 | `ci_alpha(#)` | `ci_alpha=` 或 `ci_level=` | ✅ | 本轮 | **Stata 命名的是 alpha（0.05），本包命名的是 level（0.95）**；`ci_alpha=0.10` → `ci_level=0.9`，已验证 |
 | `noDOTS`/`noDRAW`/`verbose` | 无 | ➖ | | 显示 |
 | `saving()` | 无 | ➖ | | 存盘 |

@@ -158,11 +158,32 @@ def test_rdsensitivity_ci_alpha_is_the_complement_of_ci_level() -> None:
     assert result.ci_level == pytest.approx(0.90)
 
 
-def test_rdsensitivity_refuses_vce() -> None:
-    """Randomization inference has no variance estimator to select."""
+def test_rdsensitivity_vce_is_conditional_on_the_polynomial_case() -> None:
+    """vce is inert at p=0 and decisive at p>0 -- the refusal must match, not blanket-refuse.
 
-    with pytest.raises(NotImplementedError):
-        ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, vce="hc0")
+    MEASURED on StataNow 19.5 (|x| < 0.5, wlist(0.15) tlist(0) reps(200) p(1)):
+
+        vce(hc1)  r(results) = 6.967e-10
+        vce(hc2)  r(results) = 7.505e-10
+        vce(hc3)  r(results) = 1.367e-09      <- 2x, so not cosmetic
+
+    and `vce(jackknife)` errors "vce must be hc1, hc2, or hc3", so the accepted set is exactly those three.
+    """
+
+    # p=0: accepted and ignored, exactly as Stata does
+    accepted = ws.rdsensitivity(Y, X, windows=[0.3], vce="hc1")
+    assert accepted is not None
+
+    # a value outside Stata's accepted set is an error, with Stata's own wording
+    with pytest.raises(ValueError, match="hc1, hc2, or hc3"):
+        ws.rdsensitivity(Y, X, windows=[0.3], vce="jackknife")
+
+    # p>0: it changes the answer, so it must be refused rather than silently ignored
+    with pytest.raises(NotImplementedError) as caught:
+        ws.rdsensitivity(Y, X, windows=[0.3], order=1, vce="hc2")
+    message = str(caught.value)
+    assert "not cosmetic" in message.lower() or "NOT cosmetic" in message
+    assert "6.967e-10" in message, "the measured spread must be stated"
 
 
 def test_rdsensitivity_rejects_an_unknown_statistic() -> None:

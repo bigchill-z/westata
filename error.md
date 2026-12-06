@@ -11475,3 +11475,56 @@ RD Effect |  .79257  | Robust Inference: z 6.7888 ...
    写「差 35 倍，两种放置都失败」能让后来者立刻排除两条路。
 2. 一个公式差 35 倍，说明**结构性错误**，不是漏了常数。此时继续调参数是浪费时间。
 3. 差分定位：先确认哪一半是对的（`tau_cl` 精确），把问题缩到另一半。
+
+## 500. 拒绝选项前先测「它在什么条件下才有作用」—— `rdsensitivity` 的 `vce`
+
+**原拒绝理由**：「本包的 `rdsensitivity` 是随机化推断，没有方差估计器可选」。
+
+**实测**（StataNow 19.5，`|x|<0.5`，`wlist(0.15) tlist(0) reps(200)`）：
+
+```stata
+. rdsensitivity y x, ..., p(1) vce(hc1)
+   r(results) = 6.967e-10
+. rdsensitivity y x, ..., p(1) vce(hc2)
+   r(results) = 7.505e-10
+. rdsensitivity y x, ..., p(1) vce(hc3)
+   r(results) = 1.367e-09      ← 是 hc1 的 2 倍
+```
+
+**`vce` 在 `p>0` 时真实改变结果**，我的「没有方差估计器可选」是错的。
+
+**另一个错误**：审计里写「默认 `jackknife`（ado 第 41 行）」。实测：
+
+```stata
+. rdsensitivity y x, ..., vce(jackknife)
+vce must be hc1, hc2, or hc3
+r(198);
+```
+
+**接受集只有 `{hc1,hc2,hc3}`，`jackknife` 被 Stata 拒绝。** 旧行把一个 `rdrandinf` 的默认值
+错记到了 `rdsensitivity` 头上。
+
+**ado 的结构解释了为什么按 `p` 条件**：
+
+```stata
+31:  rdlocrand_inference, ..., vce(`vce')        ← 传下去
+224: else di "Running large-sample tests, " upper("`vce'")   ← 仅显示
+252: ... rdrandinf ... vce(`vce') ...             ← 真正使用
+369: if `p'>0 return local vce "`vce'"            ← 只在 p>0 回报
+```
+
+**修正为三态**：
+
+| 情形 | 行为 |
+|---|---|
+| `vce` 不在 `{hc1,hc2,hc3}` | `ValueError`，用 Stata 自己的措辞 |
+| `vce` 合法且 `p=0` | **接受并忽略**（Stata 同样忽略） |
+| `vce` 合法且 `p>0` | `NotImplementedError`，附实测的 2 倍差异 |
+
+**规则**：
+
+1. **拒绝前先问「这个选项在什么条件下才起作用」**。一个选项可能在默认路径上完全惰性，
+   却在非默认路径上决定性——一律拒绝和一律接受都是错的。
+2. **不要把一个命令的默认值记到另一个命令头上**。`jackknife` 是 `rdrandinf` 的默认，
+   `rdsensitivity` 根本不接受它。审计行里的每个数字都要能追到它所属的命令。
+3. 条件化拒绝比一律拒绝信息量大：它告诉调用者「你现在这条路可以走，那条路不行」。

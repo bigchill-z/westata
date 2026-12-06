@@ -126,10 +126,30 @@ def rdsensitivity(
         raise ValueError(f"unknown kernel {kernel!r}")
 
     if vce is not None:
-        raise NotImplementedError(
-            "vce is not implemented: it selects a variance estimator for the polynomial case, while "
-            "rdsensitivity here is randomization-based and has no variance estimator to choose."
-        )
+        chosen = str(vce).strip().lower()
+        if chosen not in {"hc1", "hc2", "hc3"}:
+            # Stata's own error, measured: `rdsensitivity y x, ..., vce(jackknife)` ->
+            # "vce must be hc1, hc2, or hc3". The package's jackknife default does NOT apply here.
+            raise ValueError(
+                f"rdsensitivity: vce must be hc1, hc2, or hc3; got {vce!r}. "
+                "Stata rejects vce(jackknife) here with the same message."
+            )
+        if int(order) > 0:
+            # MEASURED to matter only in the polynomial case: p(1) with vce(hc1)/hc2/hc3 gives
+            # 6.967e-10 / 7.505e-10 / 1.367e-09 on the reference fixture, so the choice changes the
+            # result by up to 2x. rdsensitivity.ado line 252 forwards it to rdrandinf, which uses it for
+            # the large-sample standard error.
+            raise NotImplementedError(
+                f"rdsensitivity: vce={chosen!r} is not implemented for order>0. It is NOT cosmetic there: "
+                "p(1) with vce(hc1)/hc2/hc3 yields 6.967e-10 / 7.505e-10 / 1.367e-09 on the reference "
+                "fixture, a factor of two. rdsensitivity.ado line 252 forwards it to rdrandinf for the "
+                "large-sample standard error, and line 369 reports it back only when p>0. With the "
+                "default p=0 the value is inert (randomization inference has no variance estimator), "
+                "which is why the option is accepted and ignored in that case."
+            )
+        # p == 0: accepted and ignored, exactly as Stata does. rdsensitivity.ado line 31 passes it to
+        # rdlocrand_inference, which does not use it for randomization inference; line 369 reports it
+        # back only when p>0.
     if ci_alpha is not None:
         # Stata names the alpha; this package names the level. Accept either, but not both.
         if ci_level != 0.95:

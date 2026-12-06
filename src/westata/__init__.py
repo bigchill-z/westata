@@ -55,6 +55,7 @@ from westata.estimators import (
     prais,
     prais_winsten,
     rd_robust,
+    rdrobust,
     rd_fuzzy,
     treatment_effects_ra,
     treatment_effects_nnmatch,

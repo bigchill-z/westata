@@ -161,7 +161,10 @@ FUNCTION_RENAMES = [
     Rename("teffects_ra", "treatment_effects_ra", "function"),
     Rename("teffects_nnmatch", "treatment_effects_nnmatch", "function"),
     Rename("teffects_psmatch", "treatment_effects_psmatch", "function"),
-    Rename("rdrobust", "rd_robust", "function"),
+    # R1.2: `rdrobust` is Stata's own spelling, so it is the CANONICAL name. It was recorded
+    # backwards (rdrobust -> rd_robust) until round 268, which made the migration report one
+    # permanently-pending rename and put both directions into _compat.RENAMED.
+    Rename("rd_robust", "rdrobust", "function"),
     Rename("xtserial", "panel_serial", "function"),
     Rename("xtoverid", "panel_overid", "function"),
     Rename("xttest0", "panel_test0", "function"),

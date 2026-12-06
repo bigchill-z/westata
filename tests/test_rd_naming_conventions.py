@@ -21,22 +21,28 @@ Y = 2.0 * (X > 0.0) + 0.3 * X + RNG.normal(scale=0.5, size=400)
 
 
 def test_the_canonical_names_exist() -> None:
-    for name in ("rdrobust", "RDRobust", "RDFuzzy", "RdRobustResults", "RDFuzzyResults"):
+    for name in ("rdrobust", "RDRobust", "RDFuzzy", "RDRobustResults", "RDFuzzyResults"):
         assert hasattr(ws, name), name
 
 
 def test_the_abbreviation_is_spelled_the_same_everywhere() -> None:
-    """`RD`, not `Rd` -- the two classes disagreed before."""
+    """`RD`, not `Rd` -- the classes AND their result types must agree.
+
+    `RdRobustResults` used to be the canonical spelling while the estimator class was `RDRobust`, so
+    the module contradicted its own rule. Both are `RD` now.
+    """
     assert ws.RDRobust.__name__ == "RDRobust"
     assert ws.RDFuzzy.__name__ == "RDFuzzy"
-    assert ws.RdRobustResults.__name__ == "RdRobustResults"
+    assert ws.RDRobustResults.__name__ == "RDRobustResults"
+    assert ws.RDFuzzyResults.__name__ == "RDFuzzyResults"
 
 
 def test_the_old_spellings_survive_as_aliases() -> None:
     """Removing them outright would break callers; R1.3 wants one NAME, not one surviving symbol."""
     assert ws.RdFuzzy is ws.RDFuzzy
     assert ws.RdFuzzyResults is ws.RDFuzzyResults
-    assert ws.RdRobustResult is ws.RdRobustResults
+    assert ws.RdRobustResults is ws.RDRobustResults
+    assert ws.RdRobustResult is ws.RDRobustResults
     assert ws.rd_robust is ws.rdrobust
 
 

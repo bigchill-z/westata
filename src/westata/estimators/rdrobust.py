@@ -385,7 +385,9 @@ def _mse_optimal_bandwidth(
     if n <= 0:
         return float("nan")
     p = int(order)
-    q = int(bias_order)
+    # Stata declares `q(real 0)` and treats 0 as "use the order implied by p", which is p+1 for the
+    # bias-corrected estimator. Hard-coding 2 was right only for p=1.
+    q = int(bias_order) if int(bias_order) > 0 else p + 1
     s = p + 1
     exponent = 1.0 / (2.0 * s + 3.0)
 
@@ -584,7 +586,7 @@ class RDRobust:
         bandwidth: float | None = None,
         bias_bandwidth: float | None = None,
         order: int = 1,
-        bias_order: int = 2,
+        bias_order: int = 0,
         kernel: str = "triangular",
         covs: Any = None,
         weights: Any = None,
@@ -601,7 +603,10 @@ class RDRobust:
         self.bandwidth = bandwidth
         self.bias_bandwidth = bias_bandwidth
         self.order = order
+        # keep 0 as the sentinel so the resolved value tracks `order` at fit time
         self.bias_order = bias_order
+        # the RESOLVED order, matching Stata's e(q); `bias_order` keeps the sentinel for re-resolution
+        self._resolved_bias_order = bias_order if bias_order > 0 else self.order + 1
         self.kernel = kernel
         self.vce = vce
         self.nnmatch = nnmatch
@@ -629,7 +634,7 @@ class RDRobust:
         bandwidth: float | None = None,
         bias_bandwidth: float | None = None,
         order: int = 1,
-        bias_order: int = 2,
+        bias_order: int = 0,
         kernel: str = "triangular",
         covariates: Sequence[str] | None = None,
         weights: Any = None,
@@ -718,7 +723,7 @@ class RDRobust:
             bias_bandwidth=self.bias_bandwidth,
             rho=self.rho,
             order=self.order,
-            bias_order=self.bias_order,
+            bias_order=self._resolved_bias_order,
             kernel=self.kernel,
             covs=self.covs,
             weights=self.weights,
@@ -798,7 +803,7 @@ def rd_fuzzy(
     bandwidth: float | None = None,
     bias_bandwidth: float | None = None,
     order: int = 1,
-    bias_order: int = 2,
+    bias_order: int = 0,
     kernel: str = "triangular",
     covs: Any = None,
     weights: Any = None,
@@ -904,7 +909,7 @@ def rdrobust(
     bandwidth: float | None = None,
     bias_bandwidth: float | None = None,
     order: int = 1,
-    bias_order: int = 2,
+    bias_order: int = 0,
     kernel: str = "triangular",
     covs: Any = None,
     weights: Any = None,
@@ -945,7 +950,7 @@ def _rdrobust_impl(
     bias_bandwidth: float | None = None,
     rho: float | None = None,
     order: int = 1,
-    bias_order: int = 2,
+    bias_order: int = 0,
     kernel: str = "triangular",
     covs: Any = None,
     weights: Any = None,
@@ -963,6 +968,11 @@ def _rdrobust_impl(
     MSE-optimal selector is the
     separate, considerably larger piece of work.
     """
+
+    # Stata declares q(real 0); 0 means "use p+1". Resolve once so the result reports what ran.
+    if int(bias_order) <= 0:
+        bias_order = int(order) + 1
+
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)
@@ -1188,7 +1198,7 @@ class RDFuzzy:
         bandwidth: float | None = None,
         bias_bandwidth: float | None = None,
         order: int = 1,
-        bias_order: int = 2,
+        bias_order: int = 0,
         kernel: str = "triangular",
         covs: Any = None,
         weights: Any = None,
@@ -1219,7 +1229,7 @@ class RDFuzzy:
         bandwidth: float | None = None,
         bias_bandwidth: float | None = None,
         order: int = 1,
-        bias_order: int = 2,
+        bias_order: int = 0,
         kernel: str = "triangular",
         level: float = 0.95,
     ) -> "RDFuzzy":

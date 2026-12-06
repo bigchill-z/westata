@@ -751,3 +751,4 @@ if "_value" in dir():
 
 # ---- deprecated spellings kept for compatibility (canonical names are the R1.3 forms)
 RdRobustResults = RDRobustResults
+RdRobustResult = RDRobustResults

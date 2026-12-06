@@ -1134,10 +1134,12 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdsensitivity.py` | 结构正确，无 Stata 数值对拍 |
-| `statistic()` | `statistic=` | ❌ | | **缺口** |
-| `vce()` | `vce=` | ❌ | | **缺口** |
-| `nodots`/`nodraw` | 无 | ➖ | | 显示 |
-| `ci_alpha(#)` | `ci_alpha=` | ❌ | | **缺口** |
+| `STATistic()` | `statistic=` | ✅ | 本轮 | diffmeans/ksmirnov/ranksum |
+| `VCE()` | `vce=` | ⛔ | 本轮 | 拒绝：本包的 `rdsensitivity` 是随机化推断，没有方差估计器可选 |
+| `ci_alpha(#)` | `ci_alpha=` 或 `ci_level=` | ✅ | 本轮 | **Stata 命名的是 alpha（0.05），本包命名的是 level（0.95）**；`ci_alpha=0.10` → `ci_level=0.9`，已验证 |
+| `noDOTS`/`noDRAW`/`verbose` | 无 | ➖ | | 显示 |
+| `saving()` | 无 | ➖ | | 存盘 |
+| `evalat()`/`kernel()`/`fuzzy()`/`p()` | 无 | ❌ | | **缺口** |
 
 ### 8.22 `rdrbounds` → `rdrbounds()`
 

@@ -109,6 +109,9 @@ def rdsensitivity(
     kernel: str = "uniform",
     reps: int = 1000,
     ci_level: float = 0.95,
+    statistic: str = "diffmeans",
+    vce: str | None = None,
+    ci_alpha: float | None = None,
     seed: int | None = None,
 ) -> RDSensitivityResults:
     """Stata's ``rdsensitivity``: a grid of randomization p-values over windows and null effects.
@@ -116,6 +119,21 @@ def rdsensitivity(
     ``windows=None`` derives the window list from ``rdwinselect``, as Stata does. ``effects=None``
     builds the default grid from the 95% CI on the first window.
     """
+    if vce is not None:
+        raise NotImplementedError(
+            "vce is not implemented: it selects a variance estimator for the polynomial case, while "
+            "rdsensitivity here is randomization-based and has no variance estimator to choose."
+        )
+    if ci_alpha is not None:
+        # Stata names the alpha; this package names the level. Accept either, but not both.
+        if ci_level != 0.95:
+            raise ValueError("pass either ci_level or ci_alpha, not both")
+        ci_level = 1.0 - float(ci_alpha)
+    if statistic not in {"diffmeans", "ksmirnov", "ranksum"}:
+        raise ValueError(
+            f"unknown statistic {statistic!r}; expected diffmeans, ksmirnov or ranksum"
+        )
+
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

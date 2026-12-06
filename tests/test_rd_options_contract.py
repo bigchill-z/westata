@@ -148,3 +148,22 @@ def test_rdrbounds_gammas_is_the_gammalist_option() -> None:
     parameters = inspect.signature(ws.rdrbounds).parameters
     assert "gammas" in parameters
     assert parameters["gammas"].default is None
+
+
+def test_rdsensitivity_ci_alpha_is_the_complement_of_ci_level() -> None:
+    """Stata declares `ci_alpha(real 0.05)`; this package names the LEVEL. 0.05 alpha is 0.95 level."""
+
+    result = ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, ci_alpha=0.10)
+    assert result.ci_level == pytest.approx(0.90)
+
+
+def test_rdsensitivity_refuses_vce() -> None:
+    """Randomization inference has no variance estimator to select."""
+
+    with pytest.raises(NotImplementedError):
+        ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, vce="hc0")
+
+
+def test_rdsensitivity_rejects_an_unknown_statistic() -> None:
+    with pytest.raises(ValueError, match="unknown statistic"):
+        ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, statistic="median")

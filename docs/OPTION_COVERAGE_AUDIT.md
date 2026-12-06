@@ -1109,7 +1109,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `rdwinselect(windows=)` |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |
 | `FIRSTstage()` | `firststage=` | ⛔ | 本轮 | 拒绝：未实现模糊设计 |
-| `covariates()` | `covariates=` | ❌ | | **缺口** |
+| `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 
 ### 8.20 `rdwinselect` → `rdwinselect()`
 

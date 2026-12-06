@@ -41,6 +41,23 @@ def test_approximate_changes_the_reported_p_value() -> None:
     )
 
 
+def test_covariates_warns_and_is_ignored_when_a_window_is_given() -> None:
+    """rdrandinf.ado lines 158-159: covariates feed window SELECTION, not the statistic.
+
+    So the honest behaviour with an explicit window is a warning, not a refusal -- refusing would
+    overstate what is missing, since nothing is missing for this half of the option.
+    """
+
+    import warnings as warnings_module
+
+    with warnings_module.catch_warnings(record=True) as caught:
+        warnings_module.simplefilter("always")
+        ws.rdrandinf(
+            Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, covariates=np.ones_like(X)
+        )
+    assert any("covariates ignored" in str(entry.message) for entry in caught)
+
+
 @pytest.mark.parametrize(
     "option, value",
     [

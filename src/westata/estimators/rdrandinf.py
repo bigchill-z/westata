@@ -27,6 +27,8 @@ therefore check the observed statistic and the p-value's location, not its last 
 
 from __future__ import annotations
 
+import warnings
+
 import math
 
 import numpy as np
@@ -191,6 +193,7 @@ def rdrandinf(
     statistic: str = "diffmeans",
     nulltau: float = 0.0,
     bernoulli: float | None = None,
+    covariates=None,
     interfci: float = 0.0,
     wasymmetric: bool = False,
     nwindows: int = 10,
@@ -232,6 +235,14 @@ def rdrandinf(
         raise NotImplementedError(
             "nwindows is not implemented here: rdrandinf tests ONE window. Use rdwinselect(windows=) "
             "to choose a window from a candidate set."
+        )
+    # covariates() feeds the WINDOW SELECTION, not the test statistic (rdrandinf.ado lines 158-228):
+    # with an explicit window Stata warns and ignores them; without one they are forwarded to
+    # rdwinselect. Honour both halves rather than pretending the option adjusts the statistic.
+    if covariates is not None and window is not None:
+        warnings.warn(
+            "rdrandinf: window specified by the user; covariates ignored",
+            stacklevel=2,
         )
     # `approximate` IS honoured: it selects the large-sample p-value instead of the permutation one.
 

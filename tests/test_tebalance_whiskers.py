@@ -48,8 +48,8 @@ def res():
 
 
 @needs_data
-def test_the_raw_control_whisker_reaches_the_maximum(res) -> None:
-    """Before the fix it stopped at 0.0046, forty times too short."""
+def test_the_whisker_stops_at_the_fence_not_the_maximum(res) -> None:
+    """The fence is 0.004599 against a maximum of 0.488390 -- the gap is filled by points."""
     ps = np.asarray(res.propensity_score)
     arm = np.asarray(res.treatment, dtype=float)
     control = ps[arm == 0.0]
@@ -57,23 +57,62 @@ def test_the_raw_control_whisker_reaches_the_maximum(res) -> None:
     q1, q3 = np.percentile(control, 25), np.percentile(control, 75)
     fence = q3 + 1.5 * (q3 - q1)
     assert fence < 0.01, "the fence is expected to be tiny on this sample"
-    assert control.max() > 0.4
 
-    # the drawn whisker must be the maximum, not the fence
     figure, axes = ws.tebalance_box(res)
-    drawn = [value for line in axes[0].get_lines() for value in line.get_ydata()]
-    assert max(drawn) == pytest.approx(float(control.max()), rel=1e-9)
+    # Vertical segments are the two whiskers, drawn at x = 0 (control) and x = 1 (treated).
+    vertical = [
+        line
+        for line in axes[0].get_lines()
+        if line.get_marker() in ("None", "", None)
+        and len(line.get_ydata()) == 2
+        and line.get_ydata()[0] != line.get_ydata()[1]
+    ]
+    assert vertical, "no whisker lines found"
+    control_whiskers = [line for line in vertical if float(line.get_xdata()[0]) < 0.5]
+    assert control_whiskers, "no control whisker found"
+    top = max(float(max(line.get_ydata())) for line in control_whiskers)
+    assert top < 0.01, "the control whisker ran past the fence"
+
+    # The treated whisker does reach its maximum, because its fence lies above it.
+    treated = [line for line in vertical if float(line.get_xdata()[0]) > 0.5]
+    treated_top = max(float(max(line.get_ydata())) for line in treated)
+    assert treated_top > 0.4
 
 
 @needs_data
-def test_the_raw_panel_uses_the_full_vertical_span(res) -> None:
+def test_the_outside_values_are_drawn_as_points(res) -> None:
+    """They carry the vertical span: 2430 points reaching 0.488390."""
+    ps = np.asarray(res.propensity_score)
+    arm = np.asarray(res.treatment, dtype=float)
+    control = ps[arm == 0.0]
+    q1, q3 = np.percentile(control, 25), np.percentile(control, 75)
+    fence = q3 + 1.5 * (q3 - q1)
+    outside = control[control > fence]
+    assert outside.size > 1000
+    assert outside.max() > 0.4
+
     figure, axes = ws.tebalance_box(res)
-    drawn = [value for line in axes[0].get_lines() for value in line.get_ydata()]
-    assert max(drawn) - min(drawn) > 0.4
+    marker_points = [
+        line for line in axes[0].get_lines() if line.get_marker() not in ("None", "", None)
+    ]
+    assert marker_points, "outliers were not plotted"
+    plotted = np.concatenate([np.asarray(line.get_ydata(), dtype=float) for line in marker_points])
+    assert plotted.max() == pytest.approx(float(outside.max()), rel=1e-9)
+
+
+@needs_data
+def test_the_raw_panel_spans_the_full_range(res) -> None:
+    figure, axes = ws.tebalance_box(res)
+    everything = []
+    for line in axes[0].get_lines():
+        everything.extend(np.asarray(line.get_ydata(), dtype=float).ravel().tolist())
+    assert max(everything) - min(everything) > 0.4
 
 
 @needs_data
 def test_the_matched_panel_keeps_both_boxes_visible(res) -> None:
     figure, axes = ws.tebalance_box(res)
-    drawn = [value for line in axes[1].get_lines() for value in line.get_ydata()]
-    assert max(drawn) - min(drawn) > 0.4
+    everything = []
+    for line in axes[1].get_lines():
+        everything.extend(np.asarray(line.get_ydata(), dtype=float).ravel().tolist())
+    assert max(everything) - min(everything) > 0.4

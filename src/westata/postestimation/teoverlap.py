@@ -318,12 +318,15 @@ def _weighted_box(axis, values: np.ndarray, weights: np.ndarray, position: float
     q1 = _weighted_quantile(series, mass, 0.25)
     q2 = _weighted_quantile(series, mass, 0.50)
     q3 = _weighted_quantile(series, mass, 0.75)
-    # WHISKERS TO THE EXTREMES, as Stata's tebalance box draws them -- not to a 1.5-IQR fence.
-    # MEASURED: the raw control's IQR is 0.001834 while its maximum is 0.488390, so a 1.5-IQR whisker
-    # would stop at 0.004598 and squash the entire box into a line on the axis, which is the very
-    # symptom this rule fixes. Reference figure 15.7 runs that whisker to about 0.49.
-    low_whisker = float(series.min())
-    high_whisker = float(series.max())
+    # 1.5-IQR FENCES with the outside values drawn as points -- Stata's box plot, not whiskers to the
+    # extremes. MEASURED on the raw control here: q1 0.000013, q3 0.001847, IQR 0.001834, so the upper
+    # fence is 0.004599 while the maximum is 0.488390. Nearly every control above the fence becomes a
+    # plotted point, which is the dense vertical band the reference figure shows.
+    spread = q3 - q1
+    fence_low, fence_high = q1 - 1.5 * spread, q3 + 1.5 * spread
+    inside = (series >= fence_low) & (series <= fence_high)
+    low_whisker = float(series[inside].min()) if inside.any() else q1
+    high_whisker = float(series[inside].max()) if inside.any() else q3
 
     from matplotlib.patches import Rectangle
 
@@ -335,6 +338,19 @@ def _weighted_box(axis, values: np.ndarray, weights: np.ndarray, position: float
     axis.plot([position, position], [q3, high_whisker], linewidth=1.0)
     axis.plot([position - 0.12, position + 0.12], [low_whisker, low_whisker], linewidth=1.0)
     axis.plot([position - 0.12, position + 0.12], [high_whisker, high_whisker], linewidth=1.0)
+
+    # The values beyond the fences, as points. Their density is what the reference figure shows as a
+    # solid band running from the box up to the maximum.
+    outside = ~inside
+    if outside.any():
+        axis.plot(
+            np.full(int(outside.sum()), position),
+            series[outside],
+            linestyle="none",
+            marker="o",
+            markersize=2.0,
+            markeredgewidth=0.0,
+        )
 
 
 def tebalance_box(

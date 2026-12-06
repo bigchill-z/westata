@@ -1160,12 +1160,14 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
 | `cutoffs()` | `cutoffs=` | ✅ | `rdmc.py` | |
-| `cvar()` | ❌ | | | **缺口**：按观测的参数列未实现 |
+| `Cvar()` | `cutoff_variable=` | ✅ | `rdmc.py` | **必需参数**（ado 第 10 行在方括号外）；名字不同，同一概念 |
 | `pooled`/`pooled_opt` | `pooled=` | ⚠️ | 同上 | Pooled 估计 `-0.0128` 对 Stata `-0.013` |
 | `order()`/`kernel()`/`level()` | `order=`/`kernel=`/`level=` | ✅ | 同上 | 本轮从 `**options` 改为显式参数（R2.7） |
-| `conventional` | ❌ | | | **缺口** |
-| `nochecks`/`nowarnings` | ❌ | | | **缺口** |
-| `*var` 逐观测参数列 | ❌ | | | **缺口** |
+| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝：它命名的是**另一个估计量**（未纠正估计），本函数只返回纠正结果 |
+| `NOCHECKS`/`NOWARNINGS` | 无 | ➖ | | 本包不发这些警告；负面开关且无效，故不提供 |
+| `verbose`/`detail`/`all` | 无 | ➖ | | 纯显示；本包返回对象而不打印表格 |
+| `*var` 逐观测参数列 | ⛔ | 本轮 | 拒绝：本包每次调用取**一个**值，逐行参数需穿透整个管线 |
+| `plot`/`graph_opt()` | 无 | ➖ | | 绘图 |
 
 ### 8.24 `rdms` → `rdms()`
 
@@ -1174,7 +1176,8 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `cutoffs()` | `cutoffs=` | ✅ | `rdms.py` | |
 | `cvar()` | `cvar=` | ✅ | 同上 | **注意**：Stata 的 `n_cutoffs = r(N)` 是**非缺失行数**，不是不同取值数；重复的 cvar 会每行打印一行 |
 | `order()`/`kernel()` | `order=`/`kernel=` | ✅ | 同上 | 本轮改为显式参数 |
-| `pooled_opt` | ❌ | | | **缺口** |
+| `pooled_opt()` | ⛔ | 本轮 | 拒绝：未实现合并方式选项 |
+| `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（同 `rdmc`） |
 
 ### 8.25 `rdmcplot` → `rdmcplot()`/`RDMCPlot`
 

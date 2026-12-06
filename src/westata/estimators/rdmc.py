@@ -140,6 +140,7 @@ def rdmc(
     order: int = 1,
     kernel: str = "triangular",
     level: float = 0.95,
+    conventional: bool = False,
 ) -> RDMCResults:
     """Stata's ``rdmc``: RD estimates with multiple cutoffs.
 
@@ -150,6 +151,43 @@ def rdmc(
     but a real multi-cutoff design should supply the column, because the assignment is part of the data
     and not something to infer from distance.
     """
+    if conventional:
+        raise NotImplementedError(
+            "conventional is not implemented: it reports the uncorrected local-polynomial estimate instead of the bias-corrected one, and this function returns only the corrected result."
+        )
+
+    # Per-row parameter columns: one option value per cutoff row. This package takes one
+    # value per call, so accepting them would silently apply the first row's value to all.
+    _per_row = {
+        "deriv_variable": None,
+        "p_variable": None,
+        "q_variable": None,
+        "h_variable": None,
+        "h_right_variable": None,
+        "b_variable": None,
+        "b_right_variable": None,
+        "rho_variable": None,
+        "covs_variable": None,
+        "covs_drop_variable": None,
+        "kernel_variable": None,
+        "weights_variable": None,
+        "bwselect_variable": None,
+        "vce_variable": None,
+        "scalepar_variable": None,
+        "scaleregul_variable": None,
+        "masspoints_variable": None,
+        "bwcheck_variable": None,
+        "bwrestrict_variable": None,
+        "stdvars_variable": None,
+    }
+    requested = [key for key, value in _per_row.items() if value is not None]
+    if requested:
+        raise NotImplementedError(
+            "per-observation parameter columns are not implemented: "
+            + ", ".join(requested)
+            + ". Pass a single value for the whole run instead."
+        )
+
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

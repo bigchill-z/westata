@@ -68,7 +68,7 @@ def test_all_five_wrappers_warn_with_class_alternative():
             ),
             "Synth2.from_variables",
         ),
-        ("rd_robust", lambda: ws.rd_robust(y, x, bandwidth=0.5), "RDRobust.from_variables"),
+        ("rdrobust", lambda: ws.rdrobust(y, x, bandwidth=0.5), "RDRobust.from_variables"),
     ]
 
     for name, call, alternative in cases:

@@ -167,3 +167,25 @@ def test_rdsensitivity_refuses_vce() -> None:
 def test_rdsensitivity_rejects_an_unknown_statistic() -> None:
     with pytest.raises(ValueError, match="unknown statistic"):
         ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, statistic="median")
+
+
+@pytest.mark.parametrize("function_name", ["rdmc", "rdms"])
+def test_rdmulti_conventional_refuses(function_name) -> None:
+    """`conventional` names the UNCORRECTED estimator -- a different quantity, not a display switch."""
+
+    cutoffs = np.where(np.arange(X.size) < X.size // 2, 0.0, 0.5)
+    shifted = np.where(np.arange(X.size) < X.size // 2, X, X + 0.5)
+    function = getattr(ws, function_name)
+    with pytest.raises(NotImplementedError):
+        function(Y, shifted, cutoff_variable=cutoffs, conventional=True)
+
+
+@pytest.mark.parametrize("function_name", ["rdmc", "rdms"])
+def test_rdmulti_does_not_offer_display_switches(function_name) -> None:
+    """verbose/detail/all print tables in Stata; this package returns objects, so they would do nothing."""
+
+    import inspect
+
+    parameters = inspect.signature(getattr(ws, function_name)).parameters
+    for absent in ("verbose", "detail", "all"):
+        assert absent not in parameters

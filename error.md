@@ -10887,3 +10887,94 @@ ado 里有：
 教训（最重要的一条）：**「逐位一致」这句话必须有明确的对照来源和命令原文。**
 我上一轮之所以敢说精确，是因为我没有记录「这个数字是哪条命令、哪组选项跑出来的」。
 本轮每次测量都记录完整命令和全部选项，才把三个默认值错误和假参照全部挖出来。
+
+## 489. 「选项加上了」不等于「选项实现了」——10 个空壳参数
+
+### 489.1 问题：先加参数，后想语义
+
+审计 RD 命令的选项覆盖时，我用正则从各 `.ado` 的 `syntax` 里抽出选项名，和 Python 签名比对，
+列出「缺失」清单，然后**直接把参数加进签名**。加完我跑了测试，全部通过。
+
+然后我做了一件本该一开始就做的事：**验证这些参数是否真的改变结果**。
+
+    rdrandinf   wasymmetric    observed = 1.0689757331   UNCHANGED (no effect)
+    rdrandinf   approximate    observed = 1.0689757331   UNCHANGED (no effect)
+    rdrandinf   nwindows=5     observed = 1.0689757331   UNCHANGED (no effect)
+    rdrandinf   dropmissing    observed = 1.0689757331   UNCHANGED (no effect)
+    rdwinselect wasymmetric    first window = 0.11104358 UNCHANGED (no effect)
+    ... 共 10 个
+
+**10 个参数，0 个生效。**
+
+### 489.2 为什么这比「没实现」更糟
+
+没实现时，用户会得到 `TypeError: unexpected keyword argument`，立刻知道要自己处理。
+空壳参数下，用户看到 `help()` 里有 `approximate`，传进去，拿到一模一样的数字，
+**然后以为渐近 p 值就是等于置换 p 值**。错误被伪装成了正确。
+
+这直接违反工作区规则「交付说明必须区分已实现/已运行/已验证/未验证」——
+签名里有参数，在用户看来就是「已实现」。
+
+**教训：加参数是一行代码，让参数生效是另一回事。签名不是实现。**
+任何新增参数都必须有一条测试断言「它改变了输出」或「它明确拒绝」。
+
+### 489.3 三种诚实状态
+
+每个选项只能处于三种状态之一：
+
+    IMPLEMENTED  改变计算，且有测试断言改变了什么
+    REFUSED      raise NotImplementedError，消息说明缺什么
+    INERT        接受，但文档说明为什么无事可做
+
+第四种状态「接受但忽略」不存在。
+
+我按这个标准重做：
+
+**IMPLEMENTED**
+- `approximate`：切换置换 p 值 → 渐近 p 值（ado 第 349 行同样切换）。
+  验证：无跳跃样本上置换 `p=0.420000`、`approximate` `p=0.511252`，
+  且等于包内算出的 `asymptotic_pvalue`。
+- `covs_drop`（`off`/`invsym`/`pinv`）、`covs_eval`（`mean`/`at`）、`precision`、`weights`。
+
+**REFUSED**
+- `rdrandinf`：`wasymmetric`、`interfci`、`firststage`、`dropmissing`、`nwindows`
+- `rdwinselect`：`wasymmetric`、`wmasspoints`、`dropmissing`、`nwindows`
+
+**INERT**
+- `nowarn`：本包不发那个警告，无事可做。测试断言它不改变结果。
+
+### 489.4 两个「拒绝」是基于原则，不是偷懒
+
+`dropmissing`：本包**总是**丢弃非有限行。如果接受这个 flag，就有两个名字对应同一行为——
+正是 R1.3（一名一概念）要禁止的。拒绝比接受更正确。
+
+`nwindows`：`rdwinselect` 已经有 `windows` 参数，是同一个量。
+接受 Stata 的拼写等于给同一个概念两个名字。错误消息直接指向 `windows=`。
+
+**教训：拒绝一个选项时，消息要告诉用户「用什么代替」。**
+只说「未实现」会让用户卡住；说「用 `windows=`」让他立刻能继续。
+
+### 489.5 验证手法：用一个「测得出差异」的数据集
+
+第一次验证 `approximate` 时，我用的是效应很强的夹具，两种 p 值都是 `0.000000`，
+看起来「没有效果」。换成**无跳跃**样本（`y = 0.3x + N(0,1)`）后差异立刻显现。
+
+**教训：验证「某个开关是否生效」，必须让数据处在能区分两种方法的位置。**
+p 值贴边（0 或 1）时任何方法都给出相同答案，此时「相同」不构成证据。
+这和 488.1 是同一类错误的另一面：**对照值必须能让被检验的差异显现出来。**
+
+### 489.6 测试固定契约，而不是固定数字
+
+新增 `tests/test_rd_options_contract.py`（12 项）把三种状态全部枚举：
+
+    test_approximate_changes_the_reported_p_value
+    test_rdrandinf_refuses_what_it_cannot_honour[5 个参数]
+    test_rdwinselect_refuses_what_it_cannot_honour[4 个参数]
+    test_nowarn_is_inert_by_construction
+    test_the_default_options_are_the_stata_defaults
+
+最后一条断言默认值等于 ado 的默认值，防止「默认路径悄悄偏离 Stata」——
+这正是 488.2 里三个默认值全错的同类问题。
+
+**教训：测试「选项契约」要测三件事：生效、拒绝、默认值。**
+只测「能调用不报错」是没有价值的，因为空壳参数也能通过。

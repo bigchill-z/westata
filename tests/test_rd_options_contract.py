@@ -74,14 +74,17 @@ def test_rdwinselect_refuses_what_it_cannot_honour(option, value) -> None:
         )
 
 
-def test_nowarn_is_inert_by_construction() -> None:
-    """Accepted because there is no warning to suppress -- and it must not change the result."""
+def test_nowarn_is_not_exposed_at_all() -> None:
+    """
+owarn has nothing to suppress, and a negative switch with no effect is a false promise.
 
-    plain = ws.rdwinselect(X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1)
-    quiet = ws.rdwinselect(
-        X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1, nowarn=True
-    )
-    assert quiet.windows[0][1] == pytest.approx(plain.windows[0][1], rel=1e-12)
+    The API checker flags negative switches by rule; rather than documenting an exception, the honest
+    move is to not offer it. This asserts the absence so it cannot creep back in.
+    """
+
+    import inspect
+
+    assert "nowarn" not in inspect.signature(ws.rdwinselect).parameters
 
 
 def test_the_default_options_are_the_stata_defaults() -> None:

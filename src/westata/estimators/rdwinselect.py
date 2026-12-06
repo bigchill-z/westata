@@ -173,7 +173,6 @@ def rdwinselect(
     nwindows: int = 10,
     dropmissing: bool = False,
     approximate: bool = False,
-    nowarn: bool = False,
     seed: int | None = None,
 ) -> RDWinSelectResults:
     """Stata's ``rdwinselect``: find the smallest window in which the covariates look balanced.
@@ -204,7 +203,6 @@ def rdwinselect(
             "under the name this package already documents."
         )
     # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
-    # `nowarn` is accepted with no effect because this package emits no warning to suppress.
 
 
     x = np.asarray(running, dtype=float).reshape(-1)

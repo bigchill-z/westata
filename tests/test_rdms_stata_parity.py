@@ -129,3 +129,52 @@ def test_rdrobust_uses_rdbwselect_for_its_default_bandwidth(sample) -> None:
     assert result.bandwidth == pytest.approx(float(max(chosen)), rel=1e-12)
     # and that value is close to Stata's 0.25826680128621 (0.18% is the selector's stated accuracy)
     assert result.bandwidth == pytest.approx(0.25826680128621, rel=0.005)
+
+
+@needs_fixture
+def test_tau_is_stata_tau_cl_exactly(sample) -> None:
+    """Our `tau` is Stata's e(tau_cl), to every digit -- the estimation step is correct.
+
+    Stata's `rdrobust` prints tau_cl as the headline "Point Estimate" and labels the standard error
+    column "Robust Inference", so tau_cl is the right quantity for a `tau` field. The bias-corrected
+    tau_bc (0.74727632311481 here) is a separate quantity used by rdmc's default table.
+    """
+
+    y, x = sample
+    result = ws.RDRobust(y, x, cutoff=0.0, bandwidth=0.25826680128621, vce="hc0").fit()
+    assert result.tau == pytest.approx(0.79256793983785, rel=1e-12)
+
+
+@needs_fixture
+def test_tau_cl_is_exact_at_a_second_cutoff_too(sample) -> None:
+    """Same claim on the +0.5 cutoff, so it is not a coincidence of one bandwidth."""
+
+    y, x = sample
+    mask = x >= 0.0
+    result = ws.RDRobust(y[mask], x[mask] - 0.5, cutoff=0.0, bandwidth=0.187, vce="hc0").fit()
+    assert result.tau == pytest.approx(0.11417444134760, rel=1e-11)
+
+
+def test_conventional_refusal_names_b_bc_as_the_missing_quantity() -> None:
+    """The refusal must point at the real gap, which is b_bc -- not at a relabelling.
+
+    The old reason said "this function only returns the corrected result", which is the reverse of the
+    truth: we return b_cl exactly and do not compute b_bc. A refusal that misdirects costs the next
+    attempt a whole round.
+    """
+
+    import numpy as np
+
+    rng = np.random.default_rng(4242)
+    x = rng.uniform(-1.0, 1.0, 300)
+    y = 0.4 * (x >= 0.0) + 0.6 * x + rng.normal(scale=0.3, size=300)
+    cvar = np.where(x < 0.0, -0.5, 0.5)
+
+    with pytest.raises(NotImplementedError) as caught:
+        ws.rdmc(y, x, cvar, conventional=True)
+
+    message = str(caught.value)
+    assert "b_bc" in message, "the missing quantity must be named"
+    assert "b_cl" in message, "and the quantity we DO produce must be named"
+    assert "factor of 35" in message, "the attempted correction's failure must be quantified"
+    assert "1e-13" in message, "and tau_cl's exactness stated as the known-good half"

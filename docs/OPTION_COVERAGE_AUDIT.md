@@ -1107,7 +1107,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `INTERFci(#)` | `interfci=` | ✅ | 本轮 | 置换分布的中央分位数区间（ado 751–759）；**它是 alpha**（ado 881 显示 `(1-interfci)*100`%）；仅 diffmeans/ksmirnov/ranksum |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量的另一种拼写**（ado 第 19 行，默认均为 10） |
-| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：Stata **默认保留**缺失行只警告，给了才丢（ado 65–70）；本包**总是**丢，接受该开关会让两个名字指向同一行为 |
+| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：实测两种模式**输出完全相同**，只改提示文字（ado 54–59 两个分支都只调 `di`；`marksample touse, novarlist` 已在 ado 47 行将协变量缺失排除在协变量检验外）；实测：无该选项→“Consider dropmissing option”，有该选项→“will be dropped”，**窗口推荐结果相同**。接受它会让两个名字指向一个“打印不同句子”的行为 |
 | `FIRSTstage` | `firststage=` | ⛔ | 本轮 | 拒绝：它只是 `ivregress` 的**显示开关**（ado 第 436 行），依赖尚未实现的 `rdrandinf(fuzzy)` |
 | `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `evall()`/`evalr()` | `evall=`/`evalr=` | ✅ | 本轮 | 多项式展开点；ado 258–268 要求两者同给且在窗口内；**`p=0` 时不读** |
@@ -1125,7 +1125,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 转发到 `rdrandinf` 的渐近 p 值 |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | 左右各自推进，不做最后的对齐步骤（ado 181–190） |
 | `WMASSpoints` | `wmasspoints=` | ✅ | 本轮 | 三条规则（ado 136/144/171/249）：与 `obsmin`/`obsstep` 互斥、无重复值报错、每步推进**一个 mass point**并强制非对称搜索 |
-| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上：Stata 默认保留，本包总是丢） |
+| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上：实测两种模式输出相同，只改提示文字） |
 | `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量**（ado 第 37 行），只转发给 `rdwinselect` |
 | `NOWARN` | 无 | ➖ | | **本包不发该警告**，故不提供该开关（负面开关，API 检查器会拦） |
 | `plot` | 无 | ➖ | | 绘图 |

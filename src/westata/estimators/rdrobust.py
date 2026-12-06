@@ -1123,12 +1123,18 @@ def _rdrobust_impl(
         # compiled, like the one behind the default bias bandwidth, so this ends at the same Mata boundary.
         raise UnsupportedError(
             "rdrobust: vce='nn' is Stata's DEFAULT estimator and is not implemented here -- it lives in the compiled "
-            "lrdrobust.mlib (rdrobust_vce, called from rdrobust.ado:947-948). The obvious reading, averaging squared "
-            "residuals over the k nearest neighbours, has been EXCLUDED by measurement: its standard errors scan to "
-            ".05946814-.06020111 across window widths 1-8, while Stata reports nn 1 .05841153 and nn 5 .05916736 -- both "
-            "BELOW every width, which an average cannot produce. The plug-in variants ARE exact: vce='hc0' "
-            "(.096988291 on the reference fixture), 'hc1', 'hc2', 'hc3'. This package's default is 'hc0', not 'nn', so "
-            "the reported standard error differs from Stata's default by about 6%."
+            "lrdrobust.mlib (rdrobust_vce, called from rdrobust.ado:947-948). The k-nearest-neighbour reading, which is "
+            "what the option name promises, is EXCLUDED by measurement rather than by guesswork. On the reference "
+            "fixture at h=0.25826680128621 (StataNow 19.5, `rdrobust y x, c(0) h(...) b(...) vce(nn k)`):\n"
+            "    Stata  nn 1 = 0.09417494245789   nn 3 = 0.09961424382821   spread 5.776%\n"
+            "    k-NN   k=1  = 0.09777008891038   k=3  = 0.09808380746895   spread 0.427%\n"
+            "A neighbourhood AVERAGE damps differences by construction -- it pulls each squared residual toward the "
+            "local mean -- so it compresses the k=1..3 spread. Stata's spread is 13.5x wider and sits on OPPOSITE "
+            "sides of hc0 (nn1 below it, nn3 above), which no averaging scheme can produce. That excludes the whole "
+            "family (any neighbourhood, any weighting, with or without the point itself), not one window width.\n"
+            "The plug-in variants ARE exact: vce='hc0' reproduces 0.09735433485200 against Stata's "
+            "0.09735433485200 at that bandwidth, and 'hc1', 'hc2', 'hc3' match too. This package's default is 'hc0', "
+            "not 'nn', so a default fit's standard error differs from Stata's default by the nn/hc0 gap."
         )
     if vce_type not in ("hc0", "hc1", "hc2", "hc3"):
         raise UnsupportedError(

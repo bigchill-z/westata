@@ -205,5 +205,11 @@ def test_vce_nn_refusal_records_what_was_excluded() -> None:
 
     text = str(caught.value)
     assert "lrdrobust.mlib" in text, "the message must name the compiled boundary"
-    assert ".05841153" in text and ".05916736" in text, "the two displacing targets must be quoted"
+    # the measurement that EXCLUDES the family, not just one window width
+    assert "0.09417494245789" in text and "0.09961424382821" in text, (
+        "Stata's nn 1 and nn 3 targets must be quoted"
+    )
+    assert "13.5" in text, "the spread argument is what excludes averaging as a family"
+    # and the claim that the plug-in variants are exact must be stated with its number
+    assert "0.09735433485200" in text, "hc0's exactness must be stated with the value"
     assert "EXCLUDED" in text, "the refuted neighbourhood form must be named as excluded"

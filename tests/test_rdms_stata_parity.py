@@ -92,3 +92,40 @@ def test_the_number_of_cutoffs_comes_from_distinct_values(sample) -> None:
     result = ws.rdmc(y, x, cvar, order=1)
     assert len(result.cutoffs) == 2
     assert set(result.cutoffs) == {-0.5, 0.5}
+
+
+@needs_fixture
+def test_hc0_variance_is_digit_exact_at_a_given_bandwidth(sample) -> None:
+    """At Stata's own bandwidth the whole estimate is reproduced, not approximated.
+
+    MEASURED on StataNow 19.5:
+
+        rdrobust y x, c(0) h(0.25826680128621) b(0.39105731477097) vce(hc0)
+            tau = 0.79256793983785      se = 0.09735433485200
+
+    so the estimator itself is right and only the DEFAULT vce differs (Stata defaults to `nn`, which is
+    refused). This test states that separation explicitly -- it is the difference between "we are wrong"
+    and "we refuse one estimator".
+    """
+
+    y, x = sample
+    result = ws.RDRobust(
+        y, x, cutoff=0.0, bandwidth=0.25826680128621, vce="hc0"
+    ).fit()
+    assert result.tau == pytest.approx(0.79256793983785, rel=1e-12)
+    assert result.se == pytest.approx(0.09735433485200, rel=1e-9)
+
+
+@needs_fixture
+def test_rdrobust_uses_rdbwselect_for_its_default_bandwidth(sample) -> None:
+    """The two selectors used to disagree by 44%; rdrobust must use the accurate one."""
+
+    y, x = sample
+    selected = ws.rdbwselect(y, x, cutoff=0.0, bwselect="mserd")
+    chosen = selected.h["mserd"] if isinstance(selected.h, dict) else selected.h
+    result = ws.RDRobust(y, x, cutoff=0.0).fit()
+
+    # rdrobust takes the larger of the two side-specific values as its common bandwidth
+    assert result.bandwidth == pytest.approx(float(max(chosen)), rel=1e-12)
+    # and that value is close to Stata's 0.25826680128621 (0.18% is the selector's stated accuracy)
+    assert result.bandwidth == pytest.approx(0.25826680128621, rel=0.005)

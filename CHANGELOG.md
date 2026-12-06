@@ -7,6 +7,35 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.33] - 2026-12-06
+
+### Fixed
+
+- **`tebalance box` draws 1.5-IQR whiskers with the outside values as individual points.** 0.6.32 ran the
+  whiskers all the way to the data's extremes on the reading that figure 15.7's long whisker was the data
+  maximum. That was wrong: the figure stops the whisker at the fence and marks everything beyond as points,
+  and the dense vertical band in the raw control column is those points, not a whisker.
+
+  MEASURED on nsw_dw treated + cps_controls (`atet nn(4)`), raw control propensity score:
+
+      q1 0.000013   q3 0.001847   IQR 0.001834   ->  upper fence 0.004599
+      max 0.488390
+      outside the fence: 2430 of 15992 (15.2%), spanning 0.004599 .. 0.488390
+
+  Those 2430 points are the band; the whisker top is `0.004598`. The treated column looks unaffected either
+  way because its fence (`0.9419`) already exceeds its maximum (`0.4874`), so both rules put the whisker at
+  the maximum there -- which is why only the control column exposed the difference.
+
+### Note
+
+`tebalance box` has now been corrected four times in a row, each time at a different level: shared scale
+(0.6.28), per-panel weights (0.6.31), and whisker rule (0.6.32, then corrected here). The CHANGELOG keeps
+all four so the sequence is auditable.
+
+`check_naming` 0 findings; `check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.32] - 2026-12-06
 
 ### Fixed

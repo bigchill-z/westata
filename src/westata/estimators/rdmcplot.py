@@ -114,13 +114,21 @@ class RDMCPlot:
     """
 
     def __init__(
-        self, response=None, running=None, cutoff_variable=None, *, data=None, **options
+        self,
+        response=None,
+        running=None,
+        cutoff_variable=None,
+        *,
+        data=None,
+        order: int = 1,
+        binselect: str = "esmv",
+        bins=None,
     ) -> None:
         self._data = data
         self._response = response
         self._running = running
         self._cutoff_variable = cutoff_variable
-        self._options = options
+        self._options = {"order": order, "binselect": binselect, "bins": bins}
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, cutoff: str, data, **options):

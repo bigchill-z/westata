@@ -847,14 +847,23 @@ Stata 的 RD 不是一条命令，而是四个包。本包全部实现：
 判据是 Stata 返回 `e()` 还是 `r()`（见 `docs/API_CONVENTIONS.md` R2.7）：
 
 ```python
+import numpy as np
+import pandas as pd
 import westata as ws
 
+# a small RD-shaped sample: the jump is 0.8, the noise 0.4
+rng = np.random.default_rng(20240607)
+x = rng.uniform(-1, 1, 1000)
+y = 0.5 + 0.8 * (x >= 0) + 0.6 * x + rng.normal(0, 0.4, 1000)
+rd_frame = pd.DataFrame({"y": y, "x": x})
+
 # e() 类 —— 有类形式，用 fit()
-bw = ws.RDBWSelect.from_variables("y", "x", frame, cutoff=0.0).fit()
-fit = ws.RDRobust.from_variables("y", "x", frame, cutoff=0.0).fit()
+bw = ws.RDBWSelect.from_variables("y", "x", rd_frame, cutoff=0.0).fit()
+fit = ws.RDRobust.from_variables("y", "x", rd_frame, cutoff=0.0).fit()
+fit.tau
 
 # r() 类 —— 直接返回结果，没有 fit()
-test = ws.rdrandinf(y, x, cutoff=0.0, window=(-0.5, 0.5), reps=1000, seed=20240607)
+test = ws.rdrandinf(y, x, cutoff=0.0, window=(-0.5, 0.5), reps=500, seed=20240607)
 test.observed_statistic        # 与 Stata r(obs_stat) 精确一致
 test.randomization_pvalue
 ```
@@ -889,6 +898,8 @@ bounds = ws.rdrbounds(y, x, window=0.05, gammas=[0.0, 0.1], reps=500, seed=1)
 `rdmc` 收的是**逐观测的断点列**（对应 Stata 的 `cvar()`），不是断点列表：
 
 ```python
+# cvar 是逐观测的断点列（对应 Stata 的 cvar()），不是一个断点列表
+cvar = np.where(np.arange(y.size) < y.size // 2, 0.5, -0.5)
 result = ws.rdmc(y, x, cvar, order=1)
 result.weighted_estimate       # 逆方差加权
 result.pooled_estimate         # 在 x - cvar 上重跑一次 rdrobust

@@ -43,10 +43,20 @@ import westata as ws
 
 
 def test_the_plotting_family_is_out_of_scope() -> None:
-    """Absent, and deliberately so -- the report excludes plotting by name."""
+    """Absent, and deliberately so -- the report excludes graphics-only commands by name.
 
-    for name in ("coefplot", "kdensity", "rdplot", "marginsplot"):
+    `rdplot` USED to be listed here as a plotting command. That was wrong: Stata's `rdplot` returns
+    `e(J_star_l)`, `e(N)`, `e(h_l)` -- binned means, bin counts and a per-side polynomial fit -- and is
+    the standard companion to `rdrobust`. The package implements that estimation half and returns the
+    binned data rather than drawing a figure, so it belongs with the estimators, not with the graphics.
+    """
+
+    for name in ("coefplot", "kdensity", "marginsplot"):
         assert not hasattr(ws, name), name
+
+    # rdplot is implemented, and returns data rather than a figure
+    assert hasattr(ws, "rdplot")
+    assert not hasattr(ws, "graph"), "the graphics command itself stays out of scope"
 
 
 def test_the_data_management_family_is_out_of_scope() -> None:

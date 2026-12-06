@@ -30,6 +30,8 @@ import westata as ws
 
 #: Classes that accept a weight option today (deduplicated by class object).
 SUPPORTED = {
+    # rdbwselect takes weights in Stata (weights() option), and the class form forwards them
+    "RDBWSelect",
     "Areg",
     "BetweenOLS",
     "DIDRegress",
@@ -97,6 +99,13 @@ SUPPORTED = {
 #: r(101), and `permute` only accepts them before its own comma. Recording them here would claim a
 #: capability the class does not implement; the estimator they wrap (`OLS`) is already in SUPPORTED.
 REFUSES_BY_DESIGN = {
+    # Stata's rddensity/rdplot/rdmulti have no weight option: rddensity works on the running
+    # variable's empirical CDF, where a sampling weight would change what the density means
+    "RDPlot",
+    "RDDensity",
+    "RDMC",
+    "RDMCPlot",
+    "RDMS",
     "Bootstrap",
     "BootstrappedQuantileRegress",
     "PanelAbond",
@@ -168,10 +177,10 @@ def test_no_class_is_still_listed_as_remaining_work() -> None:
 
     assert not REFUSES_BY_DESIGN & SUPPORTED
     assert not PASSES_WEIGHTS_THROUGH & SUPPORTED
-    assert len(SUPPORTED) == 45, (
+    assert len(SUPPORTED) == 46, (
         "the supported count changed; update the number here and audit section 13.47 together"
     )
-    assert len(REFUSES_BY_DESIGN) == 15
+    assert len(REFUSES_BY_DESIGN) == 20
     assert len(PASSES_WEIGHTS_THROUGH) == 2
 
 

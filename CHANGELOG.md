@@ -7,6 +7,32 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.32] - 2026-12-06
+
+### Fixed
+
+- **`tebalance box` whiskers reach the data's extremes, so the Raw control box is no longer squashed.**
+  The Raw control collapsed onto the axis because the whiskers were clamped at a 1.5-IQR fence.
+
+  MEASURED on nsw_dw treated + cps_controls (`atet nn(4)`), raw control propensity score:
+
+      q1 0.000013   q3 0.001847   IQR 0.001834   ->  1.5-IQR fence 0.004599
+      max 0.488390
+
+  The entire box and whisker therefore occupied `0 .. 0.0046` on a `0 .. 0.49` axis -- a line at the
+  bottom. Reference figure 15.7 runs that whisker to about `0.49`, i.e. to the data's extreme; Stata's
+  `tebalance box` does not fence. The treated arm hid the problem because its fence (`0.9419`) already
+  exceeded its maximum (`0.4874`), so the two rules agreed there.
+
+  Whiskers now use the weighted minimum and maximum. Rendered: the Raw control keeps its thin box at zero
+  but its upper whisker reaches `0.4884`, matching the reference figure's long whisker.
+
+### Note
+
+`check_naming` 0 findings; `check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.31] - 2026-12-06
 
 ### Fixed

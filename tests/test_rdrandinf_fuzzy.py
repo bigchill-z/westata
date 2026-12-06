@@ -144,3 +144,22 @@ def test_itt_spelling_is_an_alias_for_ar() -> None:
 
     assert ar.observed_statistic == pytest.approx(itt.observed_statistic, rel=1e-12)
     assert ar.observed_statistic == pytest.approx(bare.observed_statistic, rel=1e-12)
+
+
+def test_firststage_is_accepted_only_alongside_fuzzy() -> None:
+    """ado 436: firststage only builds an option string for the ivregress call, so it is meaningful
+    only inside a fuzzy tsls design -- alone it has nothing to attach to."""
+
+    y, x, compliance = _fuzzy_fixture()
+
+    with pytest.raises(NotImplementedError):
+        ws.rdrandinf(y, x, window=(-0.3, 0.3), reps=50, firststage=True)
+
+    accepted = ws.rdrandinf(
+        y, x, window=(-0.3, 0.3), reps=50, seed=1, fuzzy=(compliance, "tsls"), firststage=True
+    )
+    plain = ws.rdrandinf(
+        y, x, window=(-0.3, 0.3), reps=50, seed=1, fuzzy=(compliance, "tsls")
+    )
+    # and it changes nothing, which is the documented behaviour rather than a silent ignore
+    assert accepted.observed_statistic == pytest.approx(plain.observed_statistic, rel=1e-12)

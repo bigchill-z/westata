@@ -7,6 +7,31 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.28] - 2026-12-06
+
+### Fixed
+
+- **The balance plots share one scale across both panels, so the Matched control box is visible.** The
+  Matched panel appeared to have no control group. The data was there -- 415 controls carry positive
+  weight, mean `.1695` -- but each panel called `boxplot` and let matplotlib autoscale it independently.
+  The Matched control subset sits against zero while the Raw control spans the full range, so its box
+  collapsed to an invisible line and the two panels ended up with DIFFERENT tick sets. Stata's figures
+  15.7 and 15.8 share one scale across both panels.
+
+  Both functions now compute a pooled range from all four series and apply it to both panels:
+
+      box     : identical y-limits (-0.0244 .. 0.5128) and identical y-ticks on both panels
+      density : identical x-limits (0 .. 0.4884) and identical y-limits (0 .. 59.6)
+
+### Tests
+
+Four tests pin it: both panels hold a control series, the box panels share one y scale and one tick list,
+the density panels share both scales, and the matched control's mean lies inside the drawn range.
+505 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.27] - 2026-12-06
 
 ### Fixed

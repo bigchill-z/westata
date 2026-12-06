@@ -176,5 +176,37 @@ def test_conventional_refusal_names_b_bc_as_the_missing_quantity() -> None:
     message = str(caught.value)
     assert "b_bc" in message, "the missing quantity must be named"
     assert "b_cl" in message, "and the quantity we DO produce must be named"
-    assert "factor of 35" in message, "the attempted correction's failure must be quantified"
+    # The failure must be quantified, and with all three attempts rather than one: 13.9, 15.0 and -81.9
+    # have no consistent ratio and no consistent sign, which is what makes it structural.
+    assert "0.0032686" in message and "0.0005533" in message, (
+        "every attempted derivation must be recorded, not just one"
+    )
+    assert "-81.9" in message, "the sign disagreement is the decisive evidence"
     assert "1e-13" in message, "and tau_cl's exactness stated as the known-good half"
+
+
+def test_conventional_records_all_three_bias_attempts() -> None:
+    """The refusal must carry the numbers of every derivation tried, so nobody repeats them.
+
+    Three real readings of the CCT bias formula give 0.0032686 (ratio 13.9), 0.0030210 (15.0) and
+    0.0005533 (-81.9) where Stata needs 0.045291616723. No consistent ratio and no consistent sign means
+    the construction differs structurally, which is why tau_bc is refused rather than approximated.
+    """
+
+    import numpy as np
+
+    rng = np.random.default_rng(616)
+    x = rng.uniform(-1.0, 1.0, 300)
+    y = 0.5 * (x >= 0.0) + rng.normal(scale=0.3, size=300)
+    cvar = np.where(x < 0.0, -0.5, 0.5)
+
+    with pytest.raises(NotImplementedError) as caught:
+        ws.rdmc(y, x, cvar, conventional=True)
+
+    message = str(caught.value)
+    assert "0.045291616723" in message, "the required correction must be stated"
+    assert "0.0032686" in message and "0.0030210" in message and "0.0005533" in message, (
+        "all three attempted derivations must be recorded"
+    )
+    assert "-81.9" in message, "the sign disagreement is the decisive evidence"
+    assert "lrdrobust.mlib" in message, "the compiled boundary must be named"

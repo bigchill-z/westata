@@ -1105,7 +1105,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `seed(#)` | `seed=` | ✅ | 同上 | |
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 切换到渐近 p 值；实测 0.420000 → 0.511252 |
 | `INTERFci(#)` | `interfci=` | ⛔ | 本轮 | 拒绝：未实现该区间 |
-| `WASYMmetric` | `wasymmetric=` | ⛔ | 本轮 | 拒绝：只算对称窗口统计量 |
+| `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `NWindows(#)` | `nwindows=` | ⛔ | 本轮 | 拒绝并指向 `rdwinselect(windows=)` |
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |
 | `FIRSTstage()` | `firststage=` | ⛔ | 本轮 | 拒绝：未实现模糊设计 |
@@ -1152,7 +1152,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdrbounds.py` | 结构正确，无 Stata 数值对拍 |
 | `GAMMAlist()` | `gammas=` | ✅ | `rdrbounds.py` | 名字不同，同一概念 |
 | `expgamma()` | `expgamma=` | ⛔ | 本轮 | 拒绝：需指数尺度变换 |
-| `bound()` | `bound=` | ⛔ | 本轮 | 拒绝：本包始终报告双侧界 |
+| `bound(both\|upper\|lower)` | `bound=` | ✅ | 本轮 | 只是**过滤哪一侧报告**（ado 278/332/370），计算不变 |
 | `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | 转发给 `rdrandinf` 的 `evall`/`evalr`；**只在 `p>0` 时生效** |
 | `prob()` | `prob=` | ⛔ | 本轮 | 拒绝：未实现外部传入处理概率 |
 | `FMpval` | `fmpval=` | ⛔ | 本轮 | 拒绝：**它命名的是另一个量**（Fogarty-Minck 修正 p 值），不能用普通 p 值改个名字充数 |

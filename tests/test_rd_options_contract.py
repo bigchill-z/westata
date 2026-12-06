@@ -129,7 +129,6 @@ def test_the_default_options_are_the_stata_defaults() -> None:
     "option, value",
     [
         ("fmpval", True),
-        ("bound", "upper"),
         ("expgamma", [1.1]),
         ("prob", 0.5),
     ],
@@ -335,3 +334,24 @@ def test_rdwinselect_wmasspoints_walks_one_mass_point_at_a_time() -> None:
     assert all(later > earlier for earlier, later in zip(rights, rights[1:]))
     # and the first window is one mass point wide on each side
     assert rights[0] == pytest.approx(0.1, abs=0.05)
+
+
+def test_rdrbounds_bound_filters_the_reported_side() -> None:
+    """ado 278/332/370: the option chooses which side to report, not how to compute it."""
+
+    both = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1)
+    upper = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, bound="upper")
+    lower = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, bound="lower")
+
+    # the requested side is unchanged
+    assert upper.pvalues_upper == both.pvalues_upper
+    assert lower.pvalues_lower == both.pvalues_lower
+
+    # the other side is suppressed
+    assert all(np.isnan(value) for value in upper.pvalues_lower)
+    assert all(np.isnan(value) for value in lower.pvalues_upper)
+
+
+def test_rdrbounds_rejects_an_unknown_bound() -> None:
+    with pytest.raises(ValueError, match="bound must be"):
+        ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, bound="middle")

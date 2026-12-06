@@ -126,11 +126,8 @@ def rdrbounds(
         )
     if evalat is not None and evalat not in {"cutoff", "means"}:
         raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")
-    if bound is not None:
-        raise NotImplementedError(
-            "bound is not implemented: it selects which bound (upper/lower/both) to report; this "
-            "package always reports both."
-        )
+    if bound is not None and bound not in {"both", "upper", "lower"}:
+        raise ValueError(f"bound must be 'both', 'upper' or 'lower'; got {bound!r}")
     if expgamma is not None:
         raise NotImplementedError(
             "expgamma is not implemented: it supplies Gamma values on the exponentiated scale, which "
@@ -239,6 +236,12 @@ def rdrbounds(
                     candidates_high.append(pvalue)
         lower_bounds.append(min(candidates_low) if candidates_low else float("nan"))
         upper_bounds.append(max(candidates_high) if candidates_high else float("nan"))
+
+    # `bound` filters which side is reported (ado 278/332/370); the computation is identical either way
+    if bound == "upper":
+        lower_bounds = [float("nan")] * len(lower_bounds)
+    elif bound == "lower":
+        upper_bounds = [float("nan")] * len(upper_bounds)
 
     return RDRBoundsResults(
         window=window,

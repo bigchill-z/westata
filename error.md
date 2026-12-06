@@ -11595,3 +11595,61 @@ r2  .09333333      ← 新增的第二行
 
 **规则**：一个假设让某一项显著改善而其他项变差，说明它**部分**命中了机制，但不能据此宣称找到答案。
 **必须看全部 k 的误差，不能只看默认值**——否则会在 k=3 的 -0.13% 上自我说服。
+
+## 503. 选项只改提示文字时，「实现」就是复现那句话 —— `rdwinselect` 的 `dropmissing`
+
+**原拒绝理由**：「本包总是丢弃非有限行，接受该开关会让两个名字指向同一行为。」
+
+**实测**（StataNow 19.5，协变量含 20 个缺失值，`rdwinselect x cov, reps(100) nowarn`）：
+
+```stata
+无该选项:  Missing values detected in covariates
+           Consider dropmissing option to exclude missing values
+           Consider modifying smallest window or reducing the level.
+有该选项:  Missing values detected in covariates
+           Missing values in covariates will be dropped
+           Consider modifying smallest window or reducing the level.
+```
+
+**推荐窗口与所有 `r()` 值完全相同**，只有第二句提示变了。
+
+**ado 的结构解释了原因**：
+
+```stata
+47: marksample touse,  novarlist   ← 已把协变量缺失排除在协变量检验外
+48: marksample touse1
+51: capture assert `touse'==`touse1'   ← 两者不同 = 协变量有缺失
+54-59: if "`dropmissing'"!=""{ di "...will be dropped" }
+       else{ di "Consider dropmissing option..." }    ← 两个分支都只调 di
+```
+
+**所以正确的实现是**：接受该选项、**数值完全不变**、输出 Stata 那句提示。
+
+**这不是被禁止的「接受但忽略」**。禁止的是「承诺改变数值却不改」；这里 Stata 自己的选项就只改提示，
+我们复现了那个提示，行为与 Stata 一致。
+
+**规则**：
+
+1. **「接受但忽略」的判据是「Stata 是否改变数值」**，不是「我们是否改变数值」。
+   若 Stata 只改提示，那么复现提示就是完整实现。
+2. 拒绝理由写「会让两个名字指向同一行为」——这句在**行为层面**成立，但它没区分
+   「同一**计算**行为」与「同一**输出**行为」。前者该拒，后者该实现。
+3. **`rdrandinf` 的同名选项仍然拒绝**，理由不同：它在 `syntax` 行上但 ado 从不读取，
+   只有 `rdwinselect` 的分支真正使用。**同名选项在不同命令里可以有不同状态**，必须分别判定。
+
+## 504. 脚本化替换把文件截断了 —— 又一次
+
+本轮用 `text.index()` 找 `if dropmissing:` 再找 `\n    )` 作为结束，但该函数后面还有 240 行，
+而我的结束标记匹配到了**更早**的位置，结果文件从 440 行变成 201 行。
+
+**症状**：`wmasspoints` 的两条校验失效、测试报 `DID NOT RAISE`。看起来像逻辑 bug，
+实际是**文件被截断**。
+
+**发现方式**：`len(t.splitlines())` 打印行数（440 → 201）。这是最直接的检查。
+
+**规则**：
+
+1. 脚本化编辑后**必须打印行数**并与编辑前对比。行数突变就是截断/重复的信号。
+2. 找结束标记时，不要用「第一个 `\n    )`」这种短模式——它在长文件里必然误匹配。
+   用 `edit` 工具按**完整原文**替换，或先 `read` 出精确行范围。
+3. `git checkout <file>` 是最快的恢复手段；本项目已提交，所以损失只有几分钟。

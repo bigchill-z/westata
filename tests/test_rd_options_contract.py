@@ -83,17 +83,43 @@ def test_rdrandinf_refuses_what_it_cannot_honour(option, value) -> None:
         ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), reps=50, seed=1, **{option: value})
 
 
-@pytest.mark.parametrize(
-    "option, value",
-    [
-        ("dropmissing", True),
-    ],
-)
-def test_rdwinselect_refuses_what_it_cannot_honour(option, value) -> None:
-    with pytest.raises(NotImplementedError):
-        ws.rdwinselect(
-            X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1, **{option: value}
+def test_rdwinselect_dropmissing_changes_the_message_not_the_numbers() -> None:
+    """Stata's option is message-only; the implementation must reproduce that exactly.
+
+    MEASURED on StataNow 19.5 with a covariate holding 20 missing values: the recommended window and
+    every r() value are IDENTICAL with and without `dropmissing`. rdwinselect.ado 54-59 puts both
+    branches inside a block that only calls `di`, and `marksample touse, novarlist` (line 47) already
+    keeps the covariate's missing values out of the covariate test either way.
+
+    So asserting "it raises" would be wrong, and asserting "it drops rows" would also be wrong. The
+    contract is: same numbers, plus Stata's sentence.
+    """
+
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        plain = ws.rdwinselect(
+            X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1
         )
+        plain_messages = [str(item.message) for item in caught]
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        flagged = ws.rdwinselect(
+            X, cutoff=0.0, obsmin=10, obsstep=5, windows=5, reps=50, seed=1, dropmissing=True
+        )
+        flagged_messages = [str(item.message) for item in caught]
+
+    assert not any("will be dropped" in message for message in plain_messages)
+    assert any("will be dropped" in message for message in flagged_messages), (
+        "Stata prints 'Missing values in covariates will be dropped' (ado 55)"
+    )
+
+    # the numbers must be untouched by the option
+    assert (plain is None) == (flagged is None)
+    if plain is not None and flagged is not None:
+        assert plain.recommended == pytest.approx(flagged.recommended)
 
 
 def test_nowarn_is_not_exposed_at_all() -> None:

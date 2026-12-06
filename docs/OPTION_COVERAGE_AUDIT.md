@@ -1107,7 +1107,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `INTERFci(#)` | `interfci=` | ✅ | 本轮 | 置换分布的中央分位数区间（ado 751–759）；**它是 alpha**（ado 881 显示 `(1-interfci)*100`%）；仅 diffmeans/ksmirnov/ranksum |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | **只用于选窗**（ado 224–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量的另一种拼写**（ado 第 19 行，默认均为 10） |
-| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：实测两种模式**输出完全相同**，只改提示文字（ado 54–59 两个分支都只调 `di`；`marksample touse, novarlist` 已在 ado 47 行将协变量缺失排除在协变量检验外）；实测：无该选项→“Consider dropmissing option”，有该选项→“will be dropped”，**窗口推荐结果相同**。接受它会让两个名字指向一个“打印不同句子”的行为 |
+| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：它在 `rdrandinf` 的 `syntax` 行上，但 **ado 从不读取**它（只有 `rdwinselect.ado` 54-59 的分支真正使用，那一边已实现）；接受它会让两个名字指向一个不存在的行为 |
 | `FIRSTstage` | `firststage=` | ✅/⛔ | 本轮 | **仅在模糊设计下接受**：`fuzzy=(v,'tsls')` 同时给 `firststage` → 通过；单独给 `firststage` → 拒绝。实测与 ado 一致：ado 436 `local ivopt "treatment(...) `firststage'"` 只是拼一个字符串送给 `rdrandinf_model.ado` 第 92 行的 `ivregress 2sls`，**从不改变估计** |
 | `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
 | `evall()`/`evalr()` | `evall=`/`evalr=` | ✅ | 本轮 | 多项式展开点；ado 258–268 要求两者同给且在窗口内；**`p=0` 时不读** |
@@ -1125,7 +1125,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `approximate` | `approximate=` | ✅ | 本轮实现 | 转发到 `rdrandinf` 的渐近 p 值 |
 | `WASYMmetric` | `wasymmetric=` | ✅ | 本轮 | 左右各自推进，不做最后的对齐步骤（ado 181–190） |
 | `WMASSpoints` | `wmasspoints=` | ✅ | 本轮 | 三条规则（ado 136/144/171/249）：与 `obsmin`/`obsstep` 互斥、无重复值报错、每步推进**一个 mass point**并强制非对称搜索 |
-| `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝（同上：实测两种模式输出相同，只改提示文字） |
+| `DROPMISSing` | `dropmissing=` | ✅ | 本轮 | **已实现**——它本来就只改提示文字：实测（协变量 20 个缺失值）推荐窗口与所有 `r()` 值在有无该选项时**完全相同**，因为 `marksample touse, novarlist`（ado 47）已将协变量缺失排除在协变量检验外，ado 54-59 两个分支都只调 `di`。实现为**相同数值 + Stata 的句子**“Missing values in covariates will be dropped” |
 | `NWindows(#)` | `nwindows=` | ✅ | 本轮 | **与 `windows` 同一个量**（ado 第 37 行），只转发给 `rdwinselect` |
 | `NOWARN` | 无 | ➖ | | **本包不发该警告**，故不提供该开关（负面开关，API 检查器会拦） |
 | `plot` | 无 | ➖ | | 绘图 |

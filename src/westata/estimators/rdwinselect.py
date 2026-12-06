@@ -18,6 +18,7 @@ TWO CRITERIA, both reported per window:
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -187,11 +188,17 @@ def rdwinselect(
     if nwindows != 10:
         windows = nwindows
 
-    # Options that cannot be honoured must RAISE rather than quietly return the same numbers.
+    # Options must be honoured or refused -- never quietly accepted.
     if dropmissing:
-        raise NotImplementedError(
-            "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
-            "the flag would give two names to one behaviour."
+        # Stata's own message (rdwinselect.ado line 55). MEASURED on StataNow 19.5 with a covariate
+        # holding 20 missing values: the recommended window and every r() value are IDENTICAL with and
+        # without the option. The ado explains why -- lines 54-59 are both inside a branch that only
+        # calls `di`, and `marksample touse, novarlist` (line 47) already keeps the covariate's missing
+        # values out of the covariate test either way. The other branch merely suggests considering the
+        # option (line 58). So there is no numeric difference to reproduce, only this sentence.
+        warnings.warn(
+            "rdwinselect: Missing values in covariates will be dropped",
+            stacklevel=2,
         )
     # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
 

@@ -230,7 +230,7 @@ def rdbwdensity(
     running,
     *,
     cutoff: float = 0.0,
-    order: int = 1,
+    order: int = 2,   # the ado default is P(integer 2)
     fitselect: str = "unrestricted",
     kernel: str = "triangular",
     vce: str = "jackknife",

@@ -11813,7 +11813,7 @@ ws.RDPlot(self, response=None, running=None, *, data=None, **options) -> 'None'
 
 **Stata:** `rddensity x, c(0)`
 
-Manipulation test on the running variable's density. Reproduces Stata's DEFAULT path exactly: `fitselect(unrestricted)`, `vce(jackknife)`, `bwselect(comb)`. On the reference fixture Stata gives `h_l = 0.451473383580`, `h_r = 0.515764394365`, `f_l = 0.488024586811`, `f_r = 0.424274449590`, and this implementation matches all four.
+Manipulation test on the running variable's density. Reproduces Stata's DEFAULT path exactly. The defaults are `p = 2` (ado line 12, not 1), `q = p + 1`, `fitselect(unrestricted)`, `vce(jackknife)` and `bwselect(comb)`. On the reference fixture `rddensity x, c(0)` gives `h_l = 0.37603346926338`, `h_r = 0.32105028320815`, `f_l = 0.67374855802635`, `f_r = 0.59680215221300`; this implementation matches all four to 1e-11. The `p = 1` override (`rddensity x, c(0) p(1)`) is also exact: `h_l = 0.451473383580`, `h_r = 0.515764394365`.
 
 `regularize`, `masspoints`, `nlocalmin`, `nuniquemin`, `vce` and `bwselect` are all supported and measured: `noregularize` gives `h_l = 0.437438032712`, matching Stata. The fit uses `q = p + 1`, which is what Stata does and what its printed table hides; the BANDWIDTH step uses `p`, not `q`.
 

@@ -7,6 +7,43 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.31] - 2026-12-06
+
+### Fixed
+
+- **`tebalance box` weights PER PANEL: Raw stays unweighted, only the Matched control is weighted.**
+
+  This is the third attempt at the Matched box, and the earlier two are worth recording because each failed
+  for a different reason:
+
+  1. **0.6.28 and before** drew the plain donor sample in both panels -- Matched showed the *unweighted*
+     controls (median `.1239`) where Stata's figure 15.7 puts a weighted median near `.26`.
+  2. **0.6.29** built the Matched control from weighted quantiles but computed ONE `plot_weights` vector and
+     passed it to BOTH panels. The Raw control box was then drawn with the reuse weights -- weights that
+     exist only *because* of the matching -- so Raw looked already balanced and the figure stopped showing
+     what it is for. That version was withdrawn in 0.6.30.
+
+  MEASURED on nsw_dw treated + cps_controls (`atet nn(4)`), control propensity-score medians:
+
+      weight 1 (true raw)      0.000142
+      reuse weights (the bug)  0.256467
+      treated                  0.256474
+
+  With that bug the Raw and Matched panels were indistinguishable. Each panel now gets its own vector:
+
+      Raw     : control weight 1,                    treated weight 1
+      Matched : control weight = match_weights,      treated weight 1
+
+  Rendered and checked: Raw control median `.000142` against treated `.256474` -- a gap of `.256`, visibly
+  unbalanced, which is what the panel is for.
+
+### Note
+
+511 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.30] - 2026-12-06
 
 ### Reverted

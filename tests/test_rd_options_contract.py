@@ -129,7 +129,6 @@ def test_the_default_options_are_the_stata_defaults() -> None:
     "option, value",
     [
         ("fmpval", True),
-        ("expgamma", [1.1]),
     ],
 )
 def test_rdrbounds_refuses_what_it_cannot_honour(option, value) -> None:
@@ -379,3 +378,19 @@ def test_rdrbounds_rejects_a_probability_outside_the_unit_interval() -> None:
 
     with pytest.raises(ValueError, match="prob must lie in"):
         ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, prob=1.5)
+
+
+def test_rdrbounds_expgamma_is_an_alias_for_gammas() -> None:
+    """ado 110-124: the two spellings feed the SAME grid; giving both is an error.
+
+    My earlier refusal claimed it needed an "exponential scale transformation" -- inferred from the name
+    instead of read from the branch. Four lines of the ado settle it.
+    """
+
+    grid = [1.0, 1.5, 2.0]
+    named = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, gammas=grid)
+    aliased = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, expgamma=grid)
+    assert named.pvalues_lower == aliased.pvalues_lower
+
+    with pytest.raises(ValueError, match="cannot be specified simultaneously"):
+        ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, gammas=grid, expgamma=grid)

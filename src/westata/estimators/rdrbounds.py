@@ -130,11 +130,12 @@ def rdrbounds(
         raise ValueError(f"bound must be 'both', 'upper' or 'lower'; got {bound!r}")
     if prob is not None and not 0.0 <= float(prob) <= 1.0:
         raise ValueError(f"prob must lie in [0, 1]; got {prob!r}")
+    # `expgamma` is the same grid under Stata's other spelling (ado 110-124): accept it as an alias and
+    # refuse only when both are given, which is what the ado does at lines 123-124.
     if expgamma is not None:
-        raise NotImplementedError(
-            "expgamma is not implemented: it supplies Gamma values on the exponentiated scale, which "
-            "needs the transformation this package does not apply."
-        )
+        if gammas is not None:
+            raise ValueError("gammas and expgamma cannot be specified simultaneously")
+        gammas = expgamma
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

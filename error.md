@@ -11236,3 +11236,44 @@ R2.7 要求「Stata 返回 e() 的量」同时提供类和函数两种形式，�
 
 **已修正**：`RDMC`/`RDMS` 构造函数与 `_options` 均有 `conventional`；
 `RDMCResults`/`RDMSResults` 的残留参数已移除。`inspect.signature` 验证通过，55 项相关测试通过。
+
+## 493. 凭选项名猜语义 —— `expgamma` 不是尺度变换，`pooled_opt` 不是参数
+
+**现象**：审计表把三个选项标成 ⛔ 拒绝，理由都是我从名字推断出来的：
+
+| 选项 | 我写的拒绝理由 | 真相 |
+|---|---|---|
+| `expgamma` | 「需要指数尺度变换」 | **就是 `gammas` 的另一种拼写**，同一网格 |
+| `pooled_opt` | 「未实现合并方式选项」 | **字符串透传**，ado 717 行原样拼进 `rdrobust` 调用 |
+| `pooled`（记在 `rdms` 下） | 「已实现，`-0.0128` 对 Stata `-0.013`」 | **`pooled` 属于 `rdmc`，`rdms.py` 里根本没有这个词** |
+
+`expgamma` 的真相在 rdrbounds.ado 110–124 行，四行就看完：
+
+```stata
+110: if gammalist=="" & expgamma==""  → 用默认网格
+113: if gammalist=="" & expgamma!=""  → gamma_list = expgamma
+116: if gammalist!="" & expgamma==""  → gamma_list = gammalist
+123: if both given                   → 报错
+```
+
+它就是同一个列表的第二个名字。我凭 "exp" 前缀猜成「指数变换」，把一个纯别名当成缺失功能。
+
+`pooled_opt` 同理：ado 第 10 行声明 `pooled_opt(string)`，第 717 行 `` `pooled_opt' `` 原样插进
+`rdrobust` 调用。它是透传，不是算法。
+
+**更严重的是第 1168 行**：它声称 `rdms` 的 `pooled=` 已实现并给出了验证过的数值。
+但 `grep pooled src/westata/estimators/rdms.py` **零命中**——那个 `-0.0128` 属于 `rdmc`。
+**错误的审计行比缺失的行更糟**：它宣称了一次从未发生的验证。
+
+**规则**：
+
+1. **选项的语义只从 ado 的 `syntax` 行和使用点读**，绝不从名字推断。名字相似不等于语义相似
+   （`expgamma`/`gammas` 同义；`conventional`/`corrected` 异义）。
+2. 标 ⛔ 之前必须能指出**具体的 ado 行号**说明缺什么。指不出行号，就说明还没读懂，
+   状态应是「未核查」而不是「拒绝」。
+3. 写审计行前 `grep` 一遍代码确认该参数**真的存在**，并确认数值来自**这个命令**。
+4. 同一文件里多个函数都涉及同名概念时（`pooled` 在 `rdmc` 与 `rdms` 都有），
+   数值必须标注来源命令。
+
+**已修正**：`expgamma` 实现为 `gammas` 别名（同时给则报错）；`pooled_opt` 与 `pooled` 两行审计
+改正为「不提供/不属于本命令」并注明原因。

@@ -1151,7 +1151,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdrbounds.py` | 结构正确，无 Stata 数值对拍 |
 | `GAMMAlist()` | `gammas=` | ✅ | `rdrbounds.py` | 名字不同，同一概念 |
-| `expgamma()` | `expgamma=` | ⛔ | 本轮 | 拒绝：需指数尺度变换 |
+| `expgamma(numlist)` | `expgamma=` | ✅ | 本轮 | **与 `gammas` 同一个网格的另一种拼写**（ado 110–124）；两者同时给则报错 |
 | `bound(both\|upper\|lower)` | `bound=` | ✅ | 本轮 | 只是**过滤哪一侧报告**（ado 278/332/370），计算不变 |
 | `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | 转发给 `rdrandinf` 的 `evall`/`evalr`；**只在 `p>0` 时生效** |
 | `prob(#)` | `prob=` | ✅ | 本轮 | 替代窗口内估计的处理比例（ado 158 vs 273–275）；超出 [0,1] 报错（ado 85–86） |
@@ -1165,7 +1165,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `cutoffs()` | `cutoffs=` | ✅ | `rdmc.py` | |
 | `Cvar()` | `cutoff_variable=` | ✅ | `rdmc.py` | **必需参数**（ado 第 10 行在方括号外）；名字不同，同一概念 |
-| `pooled`/`pooled_opt` | `pooled=` | ⚠️ | 同上 | Pooled 估计 `-0.0128` 对 Stata `-0.013` |
+| `pooled` | 无 | ➖ | | **`pooled` 属于 `rdmc`（多断点加权平均），不属于 `rdms`**；旧表把 `rdmc` 的 `-0.0128` 误记在此 |
 | `order()`/`kernel()`/`level()` | `order=`/`kernel=`/`level=` | ✅ | 同上 | 本轮从 `**options` 改为显式参数（R2.7） |
 | `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝：它命名的是**另一个估计量**（未纠正估计），本函数只返回纠正结果 |
 | `NOCHECKS`/`NOWARNINGS` | 无 | ➖ | | 本包不发这些警告；负面开关且无效，故不提供 |
@@ -1180,7 +1180,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `cutoffs()` | `cutoffs=` | ✅ | `rdms.py` | |
 | `cvar()` | `cvar=` | ✅ | 同上 | **注意**：Stata 的 `n_cutoffs = r(N)` 是**非缺失行数**，不是不同取值数；重复的 cvar 会每行打印一行 |
 | `order()`/`kernel()` | `order=`/`kernel=` | ✅ | 同上 | 本轮改为显式参数 |
-| `pooled_opt()` | ⛔ | 本轮 | 拒绝：未实现合并方式选项 |
+| `pooled_opt(string)` | 无 | ➖ | | **它是字符串透传**（ado 第 717 行原样拼进 `rdrobust` 调用），不是独立算法；本包不接受不透明的选项串，请直接用 `rdrobust` 的对应参数 |
 | `CONVentional` | `conventional=` | ⛔ | 本轮 | 拒绝（同 `rdmc`） |
 
 ### 8.25 `rdmcplot` → `rdmcplot()`/`RDMCPlot`

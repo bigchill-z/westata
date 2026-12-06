@@ -7,6 +7,35 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.29] - 2026-12-06
+
+### Fixed
+
+- **The Matched box in `tebalance box` is a WEIGHTED box.** A side-by-side against Stata's figure 15.7
+  showed westata's Matched control box flat near zero where Stata puts it at about `.13 .. .45` with a
+  median near `.26`.
+
+  MEASURED on nsw_dw treated + cps_controls (`atet nn(4)`), matched control propensity score:
+
+      unweighted donors         median 0.1239  q25 0.0136  q75 0.2669
+      replicated by weight      median 0.4500  q25 0.2572  q75 0.4721
+      weighted quantile         median 0.2565  q25 0.1291  q75 0.4568   <- Stata's figure
+
+  westata had been drawing the plain donor sample. Replicating by rounded weight does not work either:
+  the reuse weights reach 3221, so rounding them down loses most of the mass. Stata uses the quantiles of
+  the WEIGHTED distribution, so the box is now built by walking the cumulative weight to q1/q2/q3 with
+  whiskers at the weighted 1.5-IQR fences.
+
+- **The treated box had collapsed to zero.** `match_weights` is control-only by contract, so the treated
+  side fell through to an all-zero weight vector until it was defaulted to weight 1.
+
+### Note
+
+510 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.28] - 2026-12-06
 
 ### Fixed

@@ -1110,6 +1110,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `DROPMISSing` | `dropmissing=` | ⛔ | 本轮 | 拒绝：本包**总是**丢弃非有限行，两个名字一个行为 |
 | `FIRSTstage()` | `firststage=` | ⛔ | 本轮 | 拒绝：未实现模糊设计 |
 | `covariates()` | `covariates=` | ✅ | 本轮 | **只用于选窗**（ado 158–228）：给了窗口则警告并忽略，未给则转交 `rdwinselect` |
+| `evall()`/`evalr()` | `evall=`/`evalr=` | ✅ | 本轮 | 多项式展开点；ado 258–268 要求两者同给且在窗口内；**`p=0` 时不读** |
 
 ### 8.20 `rdwinselect` → `rdwinselect()`
 
@@ -1139,7 +1140,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ci_alpha(#)` | `ci_alpha=` 或 `ci_level=` | ✅ | 本轮 | **Stata 命名的是 alpha（0.05），本包命名的是 level（0.95）**；`ci_alpha=0.10` → `ci_level=0.9`，已验证 |
 | `noDOTS`/`noDRAW`/`verbose` | 无 | ➖ | | 显示 |
 | `saving()` | 无 | ➖ | | 存盘 |
-| `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | ado 240–245：`means` 用窗口内两侧均值作评估点；实测 p 值矩阵改变 |
+| `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | **只在 `p>0` 时生效**（rdrandinf.ado 第 426 行在 `if p>0` 内才读 `evall`/`evalr`）；`p=0` 时接受但无效果，与 Stata 一致 |
 | `kernel()` | `kernel=` | ✅ | 已有 | triangular/epanechnikov/uniform |
 | `p(#)` | `order=` | ✅ | 已有 | |
 | `fuzzy()` | 无 | ⛔ | | 拒绝：未实现模糊设计 |
@@ -1152,7 +1153,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `GAMMAlist()` | `gammas=` | ✅ | `rdrbounds.py` | 名字不同，同一概念 |
 | `expgamma()` | `expgamma=` | ⛔ | 本轮 | 拒绝：需指数尺度变换 |
 | `bound()` | `bound=` | ⛔ | 本轮 | 拒绝：本包始终报告双侧界 |
-| `evalat()` | `evalat=` | ⛔ | 本轮 | 拒绝：只支持在断点处估值 |
+| `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | 转发给 `rdrandinf` 的 `evall`/`evalr`；**只在 `p>0` 时生效** |
 | `prob()` | `prob=` | ⛔ | 本轮 | 拒绝：未实现外部传入处理概率 |
 | `FMpval` | `fmpval=` | ⛔ | 本轮 | 拒绝：**它命名的是另一个量**（Fogarty-Minck 修正 p 值），不能用普通 p 值改个名字充数 |
 | `reps()`/`seed()` | `reps=`/`seed=` | ✅ | 同上 | |

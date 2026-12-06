@@ -100,6 +100,7 @@ def rdrbounds(
     gammas=None,
     statistic: str = "ranksum",
     reps: int = 500,
+    order: int = 0,
     nulltau: float = 0.0,
     seed: int | None = None,
     fmpval: bool = False,
@@ -123,6 +124,8 @@ def rdrbounds(
             "different quantity from the ordinary one this package computes. Returning the ordinary "
             "p-value under that name would be wrong, so it is refused."
         )
+    if evalat is not None and evalat not in {"cutoff", "means"}:
+        raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")
     if bound is not None:
         raise NotImplementedError(
             "bound is not implemented: it selects which bound (upper/lower/both) to report; this "
@@ -132,11 +135,6 @@ def rdrbounds(
         raise NotImplementedError(
             "expgamma is not implemented: it supplies Gamma values on the exponentiated scale, which "
             "needs the transformation this package does not apply."
-        )
-    if evalat is not None:
-        raise NotImplementedError(
-            "evalat is not implemented: it evaluates the running variable at means or at a point "
-            "rather than the cutoff; only the cutoff evaluation is available."
         )
     if prob is not None:
         raise NotImplementedError(
@@ -163,6 +161,17 @@ def rdrbounds(
         gamma_list = [float(value) for value in np.atleast_1d(gammas)]
 
     inside = np.abs(x) <= window
+
+    # evalat(means) evaluates at the within-window means on each side (rdrbounds.ado 163-169). The
+    # option is only read when order > 0, matching rdrandinf, so at the default order=0 it is inert.
+    if evalat == "means" and int(order) > 0:
+        treated_inside = x[inside] >= 0.0
+        left_mean = float(x[inside][~treated_inside].mean()) if (~treated_inside).any() else 0.0
+        right_mean = float(x[inside][treated_inside].mean()) if treated_inside.any() else 0.0
+        evall_value, evalr_value = left_mean, right_mean
+    else:
+        evall_value = evalr_value = 0.0
+
     y_window = y[inside]
     x_window = x[inside]
     treated = x_window >= 0.0
@@ -180,9 +189,12 @@ def rdrbounds(
                 cutoff=0.0,
                 window=(-window, window),
                 statistic=statistic,
+                order=int(order),
                 reps=reps,
                 nulltau=nulltau,
                 seed=seed,
+                evall=evall_value,
+                evalr=evalr_value,
             )
             pvalue = (
                 result.randomization_pvalue

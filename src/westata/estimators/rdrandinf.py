@@ -193,6 +193,8 @@ def rdrandinf(
     statistic: str = "diffmeans",
     nulltau: float = 0.0,
     bernoulli: float | None = None,
+    evall: float | None = None,
+    evalr: float | None = None,
     covariates=None,
     interfci: float = 0.0,
     wasymmetric: bool = False,
@@ -208,6 +210,16 @@ def rdrandinf(
     ``wl()``/``wr()`` nor ``rdwinselect`` supplies one. ``bernoulli`` switches from fixed margins to
     independent draws; leaving it None keeps Stata's default.
     """
+    # evall/evalr set the point the polynomial is expanded about (ado 258-268: both together, both
+    # inside the window). At p=0 they are never read, so they default to the cutoff harmlessly.
+    if (evall is None) != (evalr is None):
+        raise ValueError("evall and evalr must be given together")
+    if evall is None:
+        evall = evalr = float(cutoff)
+    if window is not None:
+        if float(evall) < float(window[0]) or float(evalr) > float(window[1]):
+            raise ValueError("evall and evalr must lie inside the window")
+
     # Options this implementation cannot honour must RAISE. Accepting them and returning the same
     # numbers is worse than not having them: the user would conclude the option works.
     if wasymmetric:
@@ -346,10 +358,13 @@ def rdrandinf(
     else:
         assignment_label = "fixed margins"
         # p>0: the ado reports the large-sample HC p-value and sets randp to missing
+        # expand about evall on the control side and evalr on the treated side (rdlocrand_hc does the
+        # same); with the default eval = cutoff this reduces to x**power, which is the previous behaviour
+        centred = np.where(treated, x - float(evalr), x - float(evall))
         design = np.column_stack(
             [treated.astype(float)]
-            + [(x**power) for power in range(1, int(order) + 1)]
-            + [(treated.astype(float) * x**power) for power in range(1, int(order) + 1)]
+            + [(centred**power) for power in range(1, int(order) + 1)]
+            + [(treated.astype(float) * centred**power) for power in range(1, int(order) + 1)]
         )
         coefficients, *_ = np.linalg.lstsq(design, adjusted, rcond=None)
         residual = adjusted - design @ coefficients

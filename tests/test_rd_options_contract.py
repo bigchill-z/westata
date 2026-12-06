@@ -123,7 +123,6 @@ def test_the_default_options_are_the_stata_defaults() -> None:
         ("fmpval", True),
         ("bound", "upper"),
         ("expgamma", [1.1]),
-        ("evalat", "means"),
         ("prob", 0.5),
     ],
 )
@@ -191,14 +190,78 @@ def test_rdmulti_does_not_offer_display_switches(function_name) -> None:
         assert absent not in parameters
 
 
-def test_rdsensitivity_evalat_changes_the_pvalue_grid() -> None:
-    """`evalat(means)` evaluates at the within-window means instead of the cutoff (ado 240-245)."""
+def test_rdsensitivity_evalat_only_acts_when_the_order_is_positive() -> None:
+    """rdrandinf.ado line 426 reads evall/evalr inside `if p>0` -- at p=0 there is nothing to evaluate.
 
-    at_cutoff = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, evalat="cutoff")
-    at_means = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, evalat="means")
-    assert at_cutoff.pvalues != at_means.pvalues
+    So the honest test has BOTH halves. Asserting only "it changes something" would have passed an
+    implementation that shifted unconditionally, which is what I first wrote.
+    """
+
+    # p = 0 (the default): no effect at all
+    base0 = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, order=0)
+    means0 = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, order=0, evalat="means")
+    assert base0.pvalues == means0.pvalues
+
+    # p = 1: the evaluation point matters
+    base1 = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, order=1)
+    means1 = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, order=1, evalat="means")
+    assert base1.pvalues != means1.pvalues
 
 
 def test_rdsensitivity_rejects_an_unknown_evalat() -> None:
     with pytest.raises(ValueError, match="evalat must be"):
         ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, evalat="median")
+
+
+def test_rdrandinf_evall_defaults_to_the_cutoff_unchanged() -> None:
+    """Passing evall=evalr=cutoff must be identical to not passing them at all."""
+
+    implicit = ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=50, seed=1)
+    explicit = ws.rdrandinf(
+        Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=50, seed=1, evall=0.0, evalr=0.0
+    )
+    assert implicit.observed_statistic == pytest.approx(explicit.observed_statistic, rel=1e-12)
+
+
+def test_rdrandinf_evall_moves_the_expansion_point() -> None:
+    base = ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=50, seed=1)
+    shifted = ws.rdrandinf(
+        Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=50, seed=1, evall=-0.1, evalr=0.1
+    )
+    assert base.observed_statistic != shifted.observed_statistic
+
+
+def test_rdrandinf_requires_both_evaluation_points() -> None:
+    """rdrandinf.ado lines 258-263: giving one without the other is an error."""
+
+    with pytest.raises(ValueError, match="must be given together"):
+        ws.rdrandinf(Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=20, seed=1, evall=0.0)
+
+
+def test_rdrandinf_rejects_evaluation_points_outside_the_window() -> None:
+    """rdrandinf.ado lines 266-268."""
+
+    with pytest.raises(ValueError, match="inside the window"):
+        ws.rdrandinf(
+            Y, X, cutoff=0.0, window=(-0.5, 0.5), order=1, reps=20, seed=1, evall=-0.9, evalr=0.9
+        )
+
+
+def test_rdrbounds_evalat_is_inert_at_order_zero() -> None:
+    """Same rule as rdrandinf: evall/evalr are only read when p>0."""
+
+    base = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, evalat="cutoff")
+    means = ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, evalat="means")
+    assert base.pvalues_lower == means.pvalues_lower
+
+
+def test_rdrbounds_evalat_acts_at_order_one() -> None:
+    base = ws.rdrbounds(
+        Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, evalat="cutoff", order=1,
+        statistic="diffmeans",
+    )
+    means = ws.rdrbounds(
+        Y, X, cutoff=0.0, window=0.5, reps=30, seed=1, evalat="means", order=1,
+        statistic="diffmeans",
+    )
+    assert base.pvalues_lower != means.pvalues_lower

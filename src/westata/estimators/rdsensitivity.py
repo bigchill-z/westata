@@ -146,9 +146,10 @@ def rdsensitivity(
     keep = np.isfinite(y) & np.isfinite(x)
     y, x = y[keep], x[keep]
     # `evalat(means)` evaluates the running variable at the within-window means on each side instead of
-        # at the cutoff (ado lines 240-245). Shifting x by that point is equivalent and keeps the rest of
-        # the pipeline unchanged, because everything downstream is relative to the evaluation point.
-    if evalat == "means":
+    # at the cutoff (rdrbounds.ado 163-169). But rdrandinf.ado line 426 reads evall/evalr ONLY inside
+    # `if p>0`: at p=0 there is no polynomial to evaluate, so the option has no effect at all. Honour
+    # that -- shifting unconditionally made order=0 respond, which Stata does not.
+    if evalat == "means" and int(order) > 0:
         treated_side = x > 0.0
         left_mean = float(x[~treated_side].mean()) if (~treated_side).any() else 0.0
         right_mean = float(x[treated_side].mean()) if treated_side.any() else 0.0

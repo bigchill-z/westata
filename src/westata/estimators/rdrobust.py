@@ -961,12 +961,17 @@ def _rdrobust_impl(
 ) -> RDRobustResults:
     """Sharp RD estimate at ``cutoff``.
 
-    ``bandwidth=None`` USES THE CCT (2014) MSE-OPTIMAL SELECTOR; see :func:`_mse_optimal_bandwidth` for the
-    formula and for its measured accuracy (1.8% high on the informative side of the reference fixture, and
-    why the other side is not informative there). Pass a number to override it. The old behaviour --
-    raising on ``None`` -- was replaced once the selector was derived rather than guessed. Stata's
-    MSE-optimal selector is the
-    separate, considerably larger piece of work.
+    ``bandwidth=None`` delegates to :func:`westata.rdbwselect` with ``bwselect="mserd"`` -- Stata's
+    default selector -- and takes the larger of the two side-specific values as the common bandwidth
+    (Stata reports one h for both sides). MEASURED against ``rdrobust y x, c(0)`` on the reference
+    fixture: h = 0.257797104673779 against Stata's 0.25826680128621, 0.18% apart, which is
+    rdbwselect's stated accuracy. Feeding Stata's exact bandwidth reproduces tau to 1e-14.
+
+    This used to call a private ``_mse_optimal_bandwidth`` that returned 0.37207724756219335 -- 44%
+    high, and the cause of a 0.36% tau error that looked like a formula problem. That function
+    remains only as a fallback when rdbwselect cannot produce a finite value.
+
+    Pass a number to override the selection entirely.
     """
 
     # Stata declares q(real 0); 0 means "use p+1". Resolve once so the result reports what ran.

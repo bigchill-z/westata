@@ -344,7 +344,114 @@ def _covariate_adjusted(
             f"vector has {multiplier.size} entries"
         )
     tau = float(multiplier @ row)
-    return tau, used_left, used_right, np.ravel(gamma)
+    # `gamma` is returned twice on purpose: once as the reported `coef_covs`, once as the adjustment
+    # vector the bias-corrected path needs. They are the same object, but the two callers want
+    # different names for it and collapsing them would make the bias path re-derive it at the wrong
+    # bandwidth.
+    coefficients = np.ravel(gamma)
+    return tau, used_left, used_right, coefficients, coefficients
+
+
+def _covariate_adjusted_bias(
+    response: np.ndarray,
+    distance: np.ndarray,
+    covariates: Any,
+    bandwidth: float,
+    bias_bandwidth: float,
+    order: int,
+    kernel: str,
+    sample_weights: "np.ndarray | None",
+    gamma: np.ndarray,
+    scalepar: float,
+) -> float:
+    """`tau_bc` when covariates are present -- `s_Y' * beta_bc[(deriv+1), ]'` at deriv = 0.
+
+    `beta_bc` IS NOT A FIT AT THE BIAS BANDWIDTH. rdrobust.ado 866/889 build it as a fit at h with a
+    corrected weight matrix:
+
+        866  Q_q   = R_p:*W_h - h^(p+1) * (L e_p1') * ((invG_q R_q')' :* W_b)'
+        889  beta_bc = invG_p * Q_q' D
+
+    and `D` is the AUGMENTED response [y, z1, z2, ...], so the correction is applied column by column.
+    Refitting at b -- which the first version of this function did -- gives a different number entirely.
+
+    `s_Y = (1, -gamma')` is computed ONCE at bandwidth h and reused: ado 956 builds it from `gamma_p` and
+    966 applies the same vector to `beta_bc`. Re-deriving gamma at b would be a different estimator.
+    """
+
+    from westata.errors import ConsistencyError
+
+    z = np.asarray(covariates, dtype=float)
+    if z.ndim == 1:
+        z = z.reshape(-1, 1)
+
+    left = distance < 0.0
+    right = ~left
+    multiplier = np.concatenate(([1.0], -np.ravel(gamma)))
+    difference = 0.0
+
+    for mask, sign in ((right, 1.0), (left, -1.0)):
+        signed = sign * distance[mask]
+        weights_h = _kernel_weights(signed, bandwidth, kernel)
+        weights_b = _kernel_weights(signed, bias_bandwidth, kernel)
+        if sample_weights is not None:
+            extra = np.asarray(sample_weights, dtype=float).reshape(-1)[mask]
+            weights_h = weights_h * extra
+            weights_b = weights_b * extra
+
+        # ado 822-824: the working sample is the b support unless h is the larger one
+        working = (weights_h > 0.0) if bandwidth > bias_bandwidth else (weights_b > 0.0)
+        if int(working.sum()) <= order:
+            raise ConsistencyError(
+                f"rdrobust: only {int(working.sum())} observations inside the bias bandwidth, "
+                f"which cannot support an order-{order} bias correction"
+            )
+
+        x = signed[working]
+        design = np.column_stack([response[mask][working], z[mask][working]])
+        w_h = weights_h[working]
+        w_b = weights_b[working]
+
+        order_q = order + 1
+        basis_p = np.column_stack([x**power for power in range(order + 1)])
+        basis_q = np.column_stack([x**power for power in range(order_q + 1)])
+
+        try:
+            inverse_p = np.linalg.inv(basis_p.T @ (basis_p * w_h[:, None]))
+            inverse_q = np.linalg.inv(basis_q.T @ (basis_q * w_b[:, None]))
+        except np.linalg.LinAlgError as error:
+            raise ConsistencyError(
+                "rdrobust: the bias-correction design matrices are singular, so the running variable "
+                "has too few distinct values inside the bandwidths"
+            ) from error
+
+        # ado 837 + 852: L uses the h-SCALED distance
+        scaled = x / bandwidth
+        moment = basis_p.T @ (w_h * scaled ** (order + 1))
+
+        # ado 864: e_p1 has length q+1 with a 1 at 1-based index p+2
+        selector = np.zeros(order_q + 1)
+        selector[order + 1] = 1.0
+
+        # ado 866
+        inner = (inverse_q @ basis_q.T).T * w_b[:, None]
+        correction = basis_p * w_h[:, None] - bandwidth ** (order + 1) * (
+            inner @ np.outer(moment, selector).T
+        )
+
+        # ado 889: the augmented response goes in whole, so one fit handles every covariate
+        beta_bc = inverse_p @ (correction.T @ design)
+        row = beta_bc[0]
+        if row.size != multiplier.size:
+            raise ConsistencyError(
+                f"rdrobust: bias-corrected design has {row.size} columns but the adjustment vector "
+                f"has {multiplier.size} entries"
+            )
+        # LEFT SUBTRACTS. `beta_bc = beta_bc_r - beta_bc_l` (ado 893), so the loop must carry the same
+        # sign it used to orient the distance. Adding both sides gave +155% against Stata.
+        difference += sign * float(multiplier @ row)
+
+    return difference * scalepar
 
 
 def _kernel_moment(j: int, kind: str = "triangular") -> float:
@@ -1303,12 +1410,24 @@ def _rdrobust_impl(
             except (ConsistencyError, np.linalg.LinAlgError):
                 bias_corrected = None
     else:
-        tau_covs, used_left, used_right, covariate_coefficients = _covariate_adjusted(
+        tau_covs, used_left, used_right, covariate_coefficients, gamma = _covariate_adjusted(
             y, distance, covs, bandwidth, order, kernel, weights
         )
         mu_right = tau_covs
         mu_left = 0.0
+        # `tau_bc` IS DEFINED ON THIS PATH TOO. rdrobust.ado 966:
+        #     tau_bc = scalepar*factorial(deriv)*s_Y'*beta_bc[(deriv'+1),]'
+        # -- the same `s_Y` applied to the bias-corrected coefficients, which sit on the same augmented
+        # design and only differ in the bandwidth. Leaving it None here was a gap, not a limitation.
         bias_corrected = None
+        if bias_bandwidth is not None and float(bias_bandwidth) > 0.0:
+            try:
+                bias_corrected = _covariate_adjusted_bias(
+                    y, distance, covs, bandwidth, float(bias_bandwidth), order, kernel, weights,
+                    gamma, float(scalepar),
+                )
+            except (ConsistencyError, np.linalg.LinAlgError):
+                bias_corrected = None
 
     # `vce()` selects the variance estimator. THE DEFAULT IS `vce(nn 3)`, NOT hc0 --
     # `rdrobust.sthlp:172` says so, and the difference is the whole of the 6% gap this package used to
@@ -1348,9 +1467,9 @@ def _rdrobust_impl(
         #     5    0.09974291585063    0.09974291585063      +0.00000000%
         #     6    0.10058850439196    0.10058850439196      +0.00000000%
         #
-        # The default `vce` of this function is still "hc0" rather than "nn": hc0 is exact, and changing
-        # the default would silently move every existing caller's standard error. Pass vce="nn" to get
-        # Stata's default.
+        # The default `vce` of this function IS "nn" -- it was changed from hc0 in the same release
+        # that implemented this branch, because hc0 and nn are different estimators and Stata's
+        # default is the one a caller reproduces. hc0 remains exact and remains available.
         try:
             nnmatch_value = int(nnmatch)
         except (TypeError, ValueError):

@@ -107,3 +107,49 @@ def test_covariate_coefficients_are_reported_one_per_covariate() -> None:
         f"two covariates must produce two coefficients; got {coefficients.size}"
     )
     assert np.all(np.isfinite(coefficients))
+
+
+@needs_fixture
+@pytest.mark.parametrize(
+    "count, tau_bc",
+    [
+        (1, 0.79618627300139),
+        (2, 0.78933106311568),
+        (3, 0.81070862649452),
+    ],
+)
+def test_bias_corrected_estimate_is_defined_with_covariates(count, tau_bc) -> None:
+    """	au_bc used to be None on this path. It is not a limitation -- ado 966 defines it."""
+
+    y, x, columns = _data()
+    covariates = np.column_stack(columns[:count])
+    result = ws.RDRobust(
+        y, x, bandwidth=H, bias_bandwidth=B, covs=covariates, vce="hc0"
+    ).fit()
+
+    assert result.tau_bc is not None, "the bias-corrected estimate must exist with covariates"
+    assert result.tau_bc == pytest.approx(tau_bc, rel=5e-5)
+
+
+@needs_fixture
+def test_beta_bc_is_a_corrected_fit_at_h_not_a_refit_at_b() -> None:
+    """The distinction that made the first version wrong by +155%.
+
+    rdrobust.ado 866/889 build eta_bc as invG_p * Q_q' D -- a fit at the ESTIMATION bandwidth with a
+    corrected weight matrix. Refitting at the bias bandwidth is a different estimator and gives a number
+    that is not merely imprecise but on a different scale.
+    """
+
+    y, x, columns = _data()
+    result = ws.RDRobust(
+        y, x, bandwidth=H, bias_bandwidth=B, covs=columns[0], vce="hc0"
+    ).fit()
+
+    # Stata's two numbers are close but distinct; a refit-at-b error shows up as a factor of 2 or more.
+    # 1e-8: the covariate path solves a dZ x dZ system where the scalar path solves a scalar, so the
+    # last couple of digits differ from Stata's; the value itself agrees to 1.1e-9 absolute.
+    assert result.tau_bc == pytest.approx(0.79618627300139, rel=1e-8)
+    assert result.tau == pytest.approx(0.78752435733231, rel=1e-8)
+    assert abs(result.tau_bc - result.tau) < 0.05, (
+        "bias correction must be a small adjustment, not a different scale"
+    )

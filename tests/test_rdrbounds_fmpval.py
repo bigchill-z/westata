@@ -76,3 +76,23 @@ def test_fmpval_is_not_a_refusal_any_more() -> None:
     result = ws.rdrbounds(y, x, window=0.5, gammas=[0.0], reps=100, seed=1, fmpval=True)
     assert result is not None
     assert np.isfinite(result.pvalues_lower[0])
+
+
+def test_fmpvalues_reach_to_dict_and_to_frame() -> None:
+    """R1.2/R1.3: a new field must be visible through the standard exports, not only as an attribute."""
+
+    y, x = _null_fixture()
+    flagged = ws.rdrbounds(y, x, window=0.5, gammas=[0.0, 0.1], reps=100, seed=1, fmpval=True)
+    plain = ws.rdrbounds(y, x, window=0.5, gammas=[0.0, 0.1], reps=100, seed=1)
+
+    payload = flagged.to_dict()
+    assert "fmpvalues_lower" in payload and "fmpvalues_upper" in payload
+    assert len(payload["fmpvalues_lower"]) == 2
+
+    frame = flagged.to_frame()
+    assert "fmpvalue_lower" in frame.columns
+    assert "fmpvalue_upper" in frame.columns
+
+    # and without the option the columns must NOT appear, matching Stata's single-row output
+    assert "fmpvalues_lower" not in plain.to_dict()
+    assert "fmpvalue_lower" not in plain.to_frame().columns

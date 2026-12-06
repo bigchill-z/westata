@@ -56,9 +56,13 @@ class RDRBoundsResults:
         self.fmpvalues_upper = fmpvalues_upper
 
     def to_dict(self) -> dict:
-        """The grid of bounds, plus the settings that produced it."""
+        """The grid of bounds, plus the settings that produced it.
 
-        return {
+        The Fogarty-Minck twin appears only when ``fmpval`` was requested, matching Stata returning row 1
+        alone otherwise (``rdrbounds.ado`` 495-501).
+        """
+
+        payload = {
             "window": self.window,
             "gammas": list(self.gammas),
             "pvalues_lower": list(self.pvalues_lower),
@@ -68,17 +72,23 @@ class RDRBoundsResults:
             "statistic": self.statistic,
             "nulltau": self.nulltau,
         }
+        if self.fmpvalues_lower is not None:
+            payload["fmpvalues_lower"] = list(self.fmpvalues_lower)
+            payload["fmpvalues_upper"] = list(self.fmpvalues_upper or [])
+        return payload
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per gamma."""
+        """One row per gamma; the Fogarty-Minck columns appear only when ``fmpval`` was requested."""
 
-        return pd.DataFrame(
-            {
-                "gamma": self.gammas,
-                "pvalue_lower": self.pvalues_lower,
-                "pvalue_upper": self.pvalues_upper,
-            }
-        )
+        payload = {
+            "gamma": self.gammas,
+            "pvalue_lower": self.pvalues_lower,
+            "pvalue_upper": self.pvalues_upper,
+        }
+        if self.fmpvalues_lower is not None:
+            payload["fmpvalue_lower"] = self.fmpvalues_lower
+            payload["fmpvalue_upper"] = self.fmpvalues_upper or []
+        return pd.DataFrame(payload)
 
     def __str__(self) -> str:
         lines = [

@@ -51,11 +51,16 @@ from scipy import stats
 from westata.errors import ConsistencyError, UnsupportedError
 from westata.results.serialisation import ResultSerialisation
 
-__all__ = ["RdRobustResults", "rd_robust"]
+__all__ = [
+    "RDRobustResults",
+    "rdrobust",
+    "rd_robust",
+]
+
 
 
 @dataclass(frozen=True)
-class RdRobustResults(ResultSerialisation):
+class RDRobustResults(ResultSerialisation):
     """``rdrobust``: sharp RD estimate at a cutoff.
 
     ``se``/``z``/``pvalue``/``ci`` are FINITE but carry a measured residual:
@@ -660,7 +665,7 @@ class RDRobust:
             nnmatch=nnmatch,
         )
 
-    def fit(self, *, level: float | None = None) -> RdRobustResults:
+    def fit(self, *, level: float | None = None) -> RDRobustResults:
         """Estimate.  No ``cov_type`` -- see the class docstring.
 
         ``deriv``, ``scalepar`` and ``rho`` ARE APPLIED HERE rather than inside the estimation core, because each is a
@@ -891,7 +896,7 @@ def rd_fuzzy(
 
 
 
-def rd_robust(
+def rdrobust(
     response: Any,
     running: Any,
     *,
@@ -905,11 +910,11 @@ def rd_robust(
     weights: Any = None,
     level: float | None = None,
     scalepar: float = 1.0,
-) -> RdRobustResults:
+) -> RDRobustResults:
     """Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.Rdrobust`."""
     import warnings as _warnings
     _warnings.warn(
-        "westata.rd_robust() is deprecated (R-N5): use RDRobust.from_variables() instead. "
+        "westata.rdrobust() is deprecated (R-N5): use RDRobust.from_variables() instead. "
         "The function wrapper will be removed in the next release.",
         DeprecationWarning,
         stacklevel=2,
@@ -948,7 +953,7 @@ def _rdrobust_impl(
     nnmatch: int = 3,
     level: float | None = None,
     scalepar: float = 1.0,
-) -> RdRobustResults:
+) -> RDRobustResults:
     """Sharp RD estimate at ``cutoff``.
 
     ``bandwidth=None`` USES THE CCT (2014) MSE-OPTIMAL SELECTOR; see :func:`_mse_optimal_bandwidth` for the
@@ -1140,7 +1145,7 @@ def _rdrobust_impl(
         lower_bound = float(mu_right - mu_left - critical * standard_error)
         upper_bound = float(mu_right - mu_left + critical * standard_error)
 
-    return RdRobustResults(
+    return RDRobustResults(
         se=standard_error,
         z=statistic,
         pvalue=probability,
@@ -1248,3 +1253,11 @@ class RDFuzzy:
             weights=self.weights,
             level=self.level,
         )
+
+
+#: Deprecated spelling kept for compatibility; the canonical name is ``rdrobust``.
+rd_robust = rdrobust
+
+
+#: Deprecated spelling kept for compatibility; the canonical name is RDRobustResults.
+RdRobustResults = RDRobustResults

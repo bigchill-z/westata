@@ -46,7 +46,15 @@ from westata.estimators.limited import (
 from westata.estimators.linear import Regress
 from westata.estimators.newey import Newey, NeweyWestResults, check_time_spacing, newey_west
 from westata.estimators.prais import Prais, PraisResults, prais, prais_winsten
-from westata.estimators.rdrobust import RDFuzzy, RDFuzzyResults, RdRobustResults, RDRobust, rd_fuzzy, rd_robust
+from westata.estimators.rdrobust import (
+    RDFuzzy,
+    RDFuzzyResults,
+    RDRobust,
+    RDRobustResults,
+    rd_fuzzy,
+    rd_robust,
+    rdrobust,
+)
 from westata.estimators.rdbwselect import RDBWSelectResults
 from westata.estimators.rdplot import RDPlotResults, rdplot
 from westata.estimators.rddensity import RDDensityResults, rddensity
@@ -238,7 +246,8 @@ __all__ = [
     "PraisResults",
     "prais",
     "prais_winsten",
-    "RdRobustResults",
+    "RDRobustResults",
+    "rdrobust",
     "rd_robust",
     "rd_fuzzy",
     "RDFuzzyResults",

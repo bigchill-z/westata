@@ -49,7 +49,7 @@ from westata.estimators import (
     estat_granger,
     NnmatchResults,
     PsmatchResults,
-    RdRobustResults,
+    RDRobustResults,
     TreatmentEffectsRaResults,
     PraisResults,
     prais,
@@ -423,7 +423,8 @@ __all__ = [
     "ParsedExpressionList",
     "PortmanteauResults",
     "PsmatchResults",
-    "RdRobustResults",
+    "RDRobustResults",
+    "rdrobust",
     "SUPPORTED_TYPES",
     "StataResults",
     "StoredResults",
@@ -746,3 +747,7 @@ _install_level_option(
 del _install_level_option
 if "_value" in dir():
     del _value
+
+
+# ---- deprecated spellings kept for compatibility (canonical names are the R1.3 forms)
+RdRobustResults = RDRobustResults

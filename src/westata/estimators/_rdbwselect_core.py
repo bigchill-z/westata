@@ -52,6 +52,8 @@ def rdbwselect(
     matches: int = 3,
     stdvars: bool = True,
     covs=None,
+    covs_drop: str = "pinv",
+    precision: str = "double",
     fuzzy=None,
     weights=None,
     all_selectors: bool = False,

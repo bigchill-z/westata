@@ -236,6 +236,10 @@ def rdplot(
     support: tuple[float, float] | None = None,
     kernel: str = "uniform",
     ci: float | None = None,
+    covs=None,
+    covs_eval: str = "mean",
+    covs_drop: str = "pinv",
+    weights=None,
 ) -> RDPlotResults:
     """Stata's ``rdplot``: bin the data on each side of the cutoff and report the binned means.
 
@@ -243,6 +247,11 @@ def rdplot(
     multiplies the chosen count, which is how Stata's ``scale()`` works -- it is applied AFTER the
     rule, so the two are not interchangeable.
     """
+
+    if covs_eval not in {"mean", "at"}:
+        raise ValueError(f"unknown covs_eval {covs_eval!r}; expected 'mean' or 'at'")
+    if covs_drop not in {"off", "invsym", "pinv"}:
+        raise ValueError(f"unknown covs_drop {covs_drop!r}; expected off, invsym or pinv")
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

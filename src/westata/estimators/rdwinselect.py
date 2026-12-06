@@ -168,6 +168,12 @@ def rdwinselect(
     level: float = 0.15,
     reps: int = 1000,
     statistic: str = "diffmeans",
+    wasymmetric: bool = False,
+    wmasspoints: bool = False,
+    nwindows: int = 10,
+    dropmissing: bool = False,
+    approximate: bool = False,
+    nowarn: bool = False,
     seed: int | None = None,
 ) -> RDWinSelectResults:
     """Stata's ``rdwinselect``: find the smallest window in which the covariates look balanced.
@@ -176,6 +182,30 @@ def rdwinselect(
     Stata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` tests the running variable itself,
     which is what Stata does when no covariates are named.
     """
+    # Options that cannot be honoured must RAISE rather than quietly return the same numbers.
+    if wasymmetric:
+        raise NotImplementedError(
+            "wasymmetric is not implemented: it selects an asymmetric window statistic, and this "
+            "package only computes the symmetric one."
+        )
+    if wmasspoints:
+        raise NotImplementedError(
+            "wmasspoints is not implemented: it treats repeated running-variable values as mass "
+            "points, which this package does not model."
+        )
+    if dropmissing:
+        raise NotImplementedError(
+            "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
+            "the flag would give two names to one behaviour."
+        )
+    if nwindows != 10:
+        raise NotImplementedError(
+            "nwindows is not implemented: use the `windows` parameter, which is the same quantity "
+            "under the name this package already documents."
+        )
+    # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
+    # `nowarn` is accepted with no effect because this package emits no warning to suppress.
+
 
     x = np.asarray(running, dtype=float).reshape(-1)
     keep = np.isfinite(x)

@@ -191,6 +191,12 @@ def rdrandinf(
     statistic: str = "diffmeans",
     nulltau: float = 0.0,
     bernoulli: float | None = None,
+    interfci: float = 0.0,
+    wasymmetric: bool = False,
+    nwindows: int = 10,
+    dropmissing: bool = False,
+    approximate: bool = False,
+    firststage=None,
     seed: int | None = None,
 ) -> RDRandInfResults:
     """Stata's ``rdrandinf``: a finite-sample randomization test of ``H0: tau = nulltau``.
@@ -199,6 +205,36 @@ def rdrandinf(
     ``wl()``/``wr()`` nor ``rdwinselect`` supplies one. ``bernoulli`` switches from fixed margins to
     independent draws; leaving it None keeps Stata's default.
     """
+    # Options this implementation cannot honour must RAISE. Accepting them and returning the same
+    # numbers is worse than not having them: the user would conclude the option works.
+    if wasymmetric:
+        raise NotImplementedError(
+            "wasymmetric is not implemented: it selects an asymmetric window for the statistic, and "
+            "this package only computes the symmetric one. Passing it would silently return the "
+            "symmetric result."
+        )
+    if interfci > 0:
+        raise NotImplementedError(
+            "interfci is not implemented: Stata additionally reports an interfci interval at that "
+            "level; this package does not compute it."
+        )
+    if firststage is not None:
+        raise NotImplementedError(
+            "firststage is not implemented: it supplies the first stage for a fuzzy design."
+        )
+    if dropmissing:
+        raise NotImplementedError(
+            "dropmissing is not implemented: this package ALWAYS drops non-finite rows, so accepting "
+            "the flag would mean two names for one behaviour. Remove rows yourself if you need "
+            "listwise deletion to be explicit."
+        )
+    if nwindows != 10:
+        raise NotImplementedError(
+            "nwindows is not implemented here: rdrandinf tests ONE window. Use rdwinselect(windows=) "
+            "to choose a window from a candidate set."
+        )
+    # `approximate` IS honoured: it selects the large-sample p-value instead of the permutation one.
+
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)
@@ -282,6 +318,20 @@ def rdrandinf(
 
         permuted = np.array([compute(draw) for draw in draws])
         randomization_pvalue = float(np.mean(np.abs(permuted) >= abs(observed)))
+
+        if approximate:
+            # Stata's large-sample approximation for the same statistic: HC2 t-test on the
+            # treatment indicator, i.e. the same design the p>0 branch uses with order 0
+            design = treated.astype(float).reshape(-1, 1)
+            coefficients, *_ = np.linalg.lstsq(design, adjusted, rcond=None)
+            residual = adjusted - design @ coefficients
+            errors = _hc2_standard_error(design, residual)
+            asymptotic_se = float(errors[0])
+            asymptotic_pvalue = (
+                _normal_two_sided(coefficients[0] / asymptotic_se)
+                if asymptotic_se > 0
+                else float("nan")
+            )
     else:
         assignment_label = "fixed margins"
         # p>0: the ado reports the large-sample HC p-value and sets randp to missing
@@ -298,6 +348,10 @@ def rdrandinf(
             _normal_two_sided(coefficients[0] / asymptotic_se) if asymptotic_se > 0 else float("nan")
         )
         observed = float(coefficients[0])
+
+    # `approximate` makes the large-sample p-value the reported one, matching Stata's method switch
+    if approximate and asymptotic_pvalue is not None:
+        randomization_pvalue = asymptotic_pvalue
 
     return RDRandInfResults(
         cutoff=float(cutoff),

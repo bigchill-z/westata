@@ -1027,7 +1027,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `stdvars()` | `stdvars=` | ✅ | 同上 | |
 | `matches(#)` | `matches=` | ✅ | 同上 | |
 | `weights()` | `weights=` | ✅ | 同上 | |
-| `fuzzy()` | `fuzzy=` | ✅ | 同上 | |
+| `fuzzy()` | `fuzzy=` | ✅/⛔ | 上同 | **模糊估计已实现**（`rd_fuzzy`，已对拍 Stata）；**模糊随机化推断未实现**——它不是开关：ado 21 取**两个**名字（处理变量 + 统计量名），ado 351 禁用 `statistic()`，ado 359-372 分 `ar`/`itt`/`tsls` 三支（`tsls` 还需 `ivregress` 的 `firststage`），ado 384 丢弃良好性缺失行，ado 417-447 改变零假设施加代数。实测（`|x|<0.4`、20% 不完全遵从、reps(500)）：sharp/fuzzy(ar)/fuzzy(itt) 均 0.0000000000，`fuzzy(tsls)` 返回**缺失** |
 | `all` | `all_selectors=` | ✅ | 同上 | |
 
 ### 8.16 `rdplot` → `rdplot()`/`RDPlot`

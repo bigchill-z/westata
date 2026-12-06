@@ -142,6 +142,8 @@ def rdmc(
     kernel: str = "triangular",
     level: float = 0.95,
     conventional: bool = False,
+    bandwidth: float | list[float] | None = None,
+    bias_bandwidth: float | list[float] | None = None,
 ) -> RDMCResults:
     """Stata's ``rdmc``: RD estimates with multiple cutoffs.
 
@@ -151,38 +153,32 @@ def rdmc(
     distinct cutoffs is also accepted, in which case each observation is assigned to the nearest one --
     but a real multi-cutoff design should supply the column, because the assignment is part of the data
     and not something to infer from distance.
+
+    ``bandwidth`` is Stata's ``hvar()``: a scalar applies to every cutoff, or a list of length
+    ``len(cutoffs)`` gives ONE BANDWIDTH PER CUTOFF. Stata's ``*var`` options are per-cutoff columns, not
+    per-observation ones -- ``rdmcplot.ado`` 68-97 requires the variable's non-missing length to equal the
+    cutoff count -- so a list is the natural shape here.
     """
-    # Per-row parameter columns: one option value per cutoff row. This package takes one
-    # value per call, so accepting them would silently apply the first row's value to all.
-    _per_row = {
-        "deriv_variable": None,
-        "p_variable": None,
-        "q_variable": None,
-        "h_variable": None,
-        "h_right_variable": None,
-        "b_variable": None,
-        "b_right_variable": None,
-        "rho_variable": None,
-        "covs_variable": None,
-        "covs_drop_variable": None,
-        "kernel_variable": None,
-        "weights_variable": None,
-        "bwselect_variable": None,
-        "vce_variable": None,
-        "scalepar_variable": None,
-        "scaleregul_variable": None,
-        "masspoints_variable": None,
-        "bwcheck_variable": None,
-        "bwrestrict_variable": None,
-        "stdvars_variable": None,
-    }
-    requested = [key for key, value in _per_row.items() if value is not None]
-    if requested:
-        raise NotImplementedError(
-            "per-observation parameter columns are not implemented: "
-            + ", ".join(requested)
-            + ". Pass a single value for the whole run instead."
-        )
+    # PER-CUTOFF OPTION COLUMNS. Stata's `*var` options (hvar, bvar, pvar, ...) take a VARIABLE whose
+    # non-missing length must EQUAL the number of cutoffs -- one value per cutoff, not per observation
+    # (rdmcplot.ado 68-97: `count if var != .` then `if n != n_cutoffs exit 125`). So the shape this
+    # package needs is a list of length len(cutoffs), which is exactly what `bandwidth` below accepts.
+    #
+    # The previous block listed twenty `*_variable` names that were never parameters of this function, so
+    # it could never fire: dead code that LOOKED like a considered refusal. Replaced with the one column
+    # that is both useful and unambiguous, and a length check that mirrors Stata's own.
+    per_cutoff_bias: list[float] | None = None
+    if bias_bandwidth is not None:
+        supplied_bias = np.asarray(bias_bandwidth, dtype=float).reshape(-1)
+        if supplied_bias.size > 1:
+            per_cutoff_bias = [float(value) for value in supplied_bias]
+    per_cutoff_bandwidth: list[float] | None = None
+    if bandwidth is not None:
+        supplied = np.asarray(bandwidth, dtype=float).reshape(-1)
+        if supplied.size == 1:
+            per_cutoff_bandwidth = None
+        else:
+            per_cutoff_bandwidth = [float(value) for value in supplied]
 
 
     y = np.asarray(response, dtype=float).reshape(-1)
@@ -202,6 +198,14 @@ def rdmc(
             np.abs(x[:, None] - np.asarray(cutoff_list)[None, :]), axis=1
         )
         per_observation = np.asarray(cutoff_list)[nearest]
+    # Stata's own validation: rdmcplot.ado 76-79 raises `exit 125` when the column's non-missing length
+    # differs from the cutoff count. Reproduce the check rather than letting a short list silently apply
+    # one cutoff's bandwidth to another.
+    if per_cutoff_bandwidth is not None and len(per_cutoff_bandwidth) != len(cutoff_list):
+        raise ValueError(
+            f"rdmc: bandwidth must be a scalar or have one value per cutoff "
+            f"({len(cutoff_list)} cutoffs, got {len(per_cutoff_bandwidth)} values)"
+        )
     if min(cutoff_list) <= float(np.min(x)) or max(cutoff_list) >= float(np.max(x)):
         raise ValueError("cutoff variable outside range of running variable")
 
@@ -211,20 +215,36 @@ def rdmc(
     bandwidths_right: list[float] = []
     counts: list[int] = []
 
-    for cutoff in cutoff_list:
+    for index, cutoff in enumerate(cutoff_list):
         # the observations carrying THIS cutoff, re-centred on it
         subset = per_observation == cutoff
+        # `hvar()`: one bandwidth per cutoff when a list was given (see the length check above)
+        this_bandwidth = (
+            None if per_cutoff_bandwidth is None else per_cutoff_bandwidth[index]
+        )
+        if per_cutoff_bias is not None:
+            this_bias_bandwidth = per_cutoff_bias[index]
+        elif bias_bandwidth is not None:
+            this_bias_bandwidth = float(np.asarray(bias_bandwidth, dtype=float).reshape(-1)[0])
+        else:
+            this_bias_bandwidth = None
         result = RDRobust(
-            y[subset], x[subset], cutoff=cutoff, order=order, kernel=kernel
+            y[subset], x[subset], cutoff=cutoff, order=order, kernel=kernel,
+            bandwidth=this_bandwidth,
+            bias_bandwidth=this_bias_bandwidth,
         ).fit()
         # rdmc.ado 639-652: the cutoff-specific estimate is b_bc (the bias-corrected one) by DEFAULT,
         # and b_cl (the uncorrected one) only with `conventional`. This package's `tau` IS tau_cl --
         # which is what rdrobust's main table prints -- so the default here must be `tau_bc`.
         estimate = result.tau_bc if not conventional else result.tau
         if estimate is None:
+            # A caller-supplied bandwidth means no selector ran, so no `b` exists and the bias-corrected
+            # estimate cannot be formed. Falling back silently to tau_cl would report a different
+            # quantity under the default's name, so it is refused with the reason and the remedy.
             raise ConsistencyError(
-                "rdmc: the bias-corrected estimate (b_bc) could not be formed for a cutoff, and it is "
-                "what Stata reports by default; pass conventional=True for the uncorrected b_cl"
+                "rdmc: the bias-corrected estimate (b_bc) could not be formed for a cutoff. This happens "
+                "when a bandwidth is supplied explicitly, because the bias bandwidth then has no selector "
+                "to come from; pass bias_bandwidth as well, or conventional=True for the uncorrected b_cl"
             )
         estimates.append(float(estimate))
         # rdrobust's variance is not reproduced (rdrobust_vce is only in the compiled Mata library),
@@ -298,6 +318,8 @@ class RDMC:
         kernel: str = "triangular",
         level: float = 0.95,
         conventional: bool = False,
+        bandwidth: float | list[float] | None = None,
+        bias_bandwidth: float | list[float] | None = None,
     ) -> None:
         self._data = data
         self._response = response
@@ -308,6 +330,8 @@ class RDMC:
             "kernel": kernel,
             "level": level,
             "conventional": conventional,
+            "bandwidth": bandwidth,
+            "bias_bandwidth": bias_bandwidth,
         }
 
     @classmethod

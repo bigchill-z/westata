@@ -1170,7 +1170,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `CONVentional` | `conventional=` | ✅ | 本轮 | **已实现**。它在 `b_bc`（`e(tau_bc)`，Stata 默认）与 `b_cl`（`e(tau_cl)`）之间切换（ado 534-537）。本轮实现了 CCT 偏差纠正，**`tau_bc` 逐位复现**：在参考数据上 `p=0/1/2` 三个阶数与两个断点均为 **14 位精确**（p=1: tau_cl 0.79256793983785 / tau_bc 0.79618627185987）。根因是 ado 898 的下标用 **`deriv`（导数阶，默认 0）而非 `p`**，用 `p` 会取到**斜率**而非**截距** |
 | `NOCHECKS`/`NOWARNINGS` | 无 | ➖ | | 本包不发这些警告；负面开关且无效，故不提供 |
 | `verbose`/`detail`/`all` | 无 | ➖ | | 纯显示；本包返回对象而不打印表格 |
-| `*var` 参数列（`nbinsvar`/`nbinsrightvar`/`covsvar`/`scalevar`/`kernelvar`…） | ⛔ | 本轮 | 拒绝，但语义已更正：它们**不是逐观测**，而是**逐断点**的变量——ado 68-97 要求 `count if `var'!=.` **等于断点数**，否则 `exit 125`。所以缺口是「接受一个长度为 `n_cutoffs` 的列表并校验长度」，而不是「逐行参数透穿管线」 |
+| `*var` 参数列（`hvar`/`bvar`/`pvar`…） | ✅/⛔ | 本轮 | **`bandwidth`/`bias_bandwidth` 已按逐断点实现**：传长度为断点数的列表即可，并按 Stata 的 `exit 125` 校验长度（ado 76-79）。实测：喂入两个断点的 h/b 后，`e(b)` 两个值与 Stata **逐位相同**（-11.084661 / 0.48048276）。但 `pvar`/`qvar`/`kernelvar`/`vcevar` 等**仍拒绝**：它们会让每个断点用不同的多项式阶数与核，而本包的结果对象只存一个 `order`/`kernel` 字段，强行接受会丢信息 |
 | `plot`/`graph_opt()` | 无 | ➖ | | 绘图 |
 
 ### 8.24 `rdms` → `rdms()`

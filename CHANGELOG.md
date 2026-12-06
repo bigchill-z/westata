@@ -7,6 +7,37 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.6.27] - 2026-12-06
+
+### Fixed
+
+- **`tebalance box` and `tebalance density` now draw what Stata draws.** The reference screenshots
+  (Stata figures 15.7 and 15.8) settle three things the old code had wrong:
+
+  * **`tebalance box` with NO varlist plots the PROPENSITY SCORE** -- the caption says so outright -- not
+    the first covariate. The old code took `covariates[:, 0]` when no variable was named.
+  * **The layout is TWO panels side by side**, headed "Raw" and "Matched", each holding a control box and
+    a treated box; y label "Propensity score", suptitle "Balance plot".
+  * **`tebalance density` uses the same two panels** sharing one y axis, x label "Propensity Score".
+
+  Both functions expose that layout as data: with `plot=False` they return
+  `{"label": ..., "panels": {"Raw": (control, treated), "Matched": (control, treated)}}`.
+
+### Added
+
+- **`PsmatchResults.plot()`**, matching the convention the package already uses for `FcastResults`,
+  `IrfStore`, `Correlogram` and `VarStable`:
+
+      res.plot(what="overlap")                     # teoverlap
+      res.plot(what="balance", kind="box")         # tebalance box
+
+### Note
+
+501 psmatch/teffects/teoverlap/tebalance/parity tests pass; `check_naming` 0 findings;
+`check_api_conventions` 41 findings, 41 allowed, 0 to fix.
+
+---
+
 ## [0.6.26] - 2026-12-06
 
 ### Added

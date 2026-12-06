@@ -128,15 +128,12 @@ def rdrbounds(
         raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")
     if bound is not None and bound not in {"both", "upper", "lower"}:
         raise ValueError(f"bound must be 'both', 'upper' or 'lower'; got {bound!r}")
+    if prob is not None and not 0.0 <= float(prob) <= 1.0:
+        raise ValueError(f"prob must lie in [0, 1]; got {prob!r}")
     if expgamma is not None:
         raise NotImplementedError(
             "expgamma is not implemented: it supplies Gamma values on the exponentiated scale, which "
             "needs the transformation this package does not apply."
-        )
-    if prob is not None:
-        raise NotImplementedError(
-            "prob is not implemented: it supplies the treatment probability instead of estimating it "
-            "from the window."
         )
 
     y = np.asarray(response, dtype=float).reshape(-1)
@@ -172,7 +169,8 @@ def rdrbounds(
     y_window = y[inside]
     x_window = x[inside]
     treated = x_window >= 0.0
-    share = float(treated.mean()) if treated.any() else 0.5
+    # `prob` replaces the within-window treated share (ado 158 vs 273-275)
+    share = float(prob) if prob is not None else (float(treated.mean()) if treated.any() else 0.5)
 
     lower_bounds: list[float] = []
     upper_bounds: list[float] = []
@@ -190,6 +188,7 @@ def rdrbounds(
                 reps=reps,
                 nulltau=nulltau,
                 seed=seed,
+                bernoulli=share,
                 evall=evall_value,
                 evalr=evalr_value,
             )

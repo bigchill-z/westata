@@ -130,7 +130,6 @@ def test_the_default_options_are_the_stata_defaults() -> None:
     [
         ("fmpval", True),
         ("expgamma", [1.1]),
-        ("prob", 0.5),
     ],
 )
 def test_rdrbounds_refuses_what_it_cannot_honour(option, value) -> None:
@@ -355,3 +354,28 @@ def test_rdrbounds_bound_filters_the_reported_side() -> None:
 def test_rdrbounds_rejects_an_unknown_bound() -> None:
     with pytest.raises(ValueError, match="bound must be"):
         ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, bound="middle")
+
+
+def test_rdrbounds_prob_replaces_the_estimated_treatment_share() -> None:
+    """ado 158 vs 273-275: `prob` supplies the share instead of estimating it from the window.
+
+    Uses no-jump data on purpose. On a strong-effect sample every p-value is 0 and the option looks
+    inert regardless of whether it works.
+    """
+
+    rng = np.random.default_rng(11)
+    running = rng.uniform(-1.0, 1.0, 200)
+    response = 0.3 * running + rng.normal(0.0, 1.0, 200)      # deliberately no jump
+
+    estimated = ws.rdrbounds(running, response, cutoff=0.0, window=0.5, reps=100, seed=1)
+    supplied = ws.rdrbounds(
+        running, response, cutoff=0.0, window=0.5, reps=100, seed=1, prob=0.3
+    )
+    assert estimated.pvalues_lower != supplied.pvalues_lower
+
+
+def test_rdrbounds_rejects_a_probability_outside_the_unit_interval() -> None:
+    """ado lines 85-86."""
+
+    with pytest.raises(ValueError, match="prob must lie in"):
+        ws.rdrbounds(Y, X, cutoff=0.0, window=0.5, reps=20, seed=1, prob=1.5)

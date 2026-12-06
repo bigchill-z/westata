@@ -11205,3 +11205,34 @@ API 检查器抓到了：
     API: 51 findings / 51 allowed / 0 to fix
     from westata import *  -> 正常，rdrobust 已绑定
     ws.rdrobust is ws.rd_robust  -> True
+
+## 492. 加参数只加到函数、没加到类 —— R2.7 类/函数参数一致性
+
+**现象**：全量回归 11479 通过 1 失败：
+`R2.7: these class forms cannot express parameters their function accepts: {'RDMC': ['conventional'], 'RDMS': ['conventional']}`
+
+**原因**：我给 `rdmc()`/`rdms()` **函数**加了 `conventional`，忘了 `RDMC`/`RDMS` **类**。
+R2.7 要求「Stata 返回 e() 的量」同时提供类和函数两种形式，且**类必须能表达函数的所有参数**。
+只加函数会让类形式无法复现该调用。
+
+**更糟的是修复过程本身连错三次**：
+
+1. 脚本用 `text.index("def __init__(", class_index)` 定位，插到了 **`RDMCResults`**（结果类）里；
+2. 第二次又在 `) -> None:` 前插入，产生 `kernel: str,,` 双逗号，`import westata` 直接 SyntaxError；
+3. 第三次脚本报错中断，**残留的半个编辑没回滚**，导致 `RDMCResults.__init__` 里留着
+   `conventional: bool = False` 而真正的 `RDMC.__init__` 里没有——签名检查一直失败。
+
+**根因（与前几轮同源）**：`def __init__(` 在一个文件里出现两次（结果类 + 估计器类），
+用文本锚点必然可能命中错的那个。**本轮这是第 5 次非唯一锚点事故。**
+
+**正确做法**：
+
+- 同一文件有多个 `__init__` 时，**不要用脚本按文本锚点插入**；直接 `read` 出目标类的行号区间，
+  用 `edit` 精确替换该区间内的文本。
+- 修改后**必须验证实际签名**（`inspect.signature`），不能只看文件里有这个词。
+- 脚本插入失败时，**先检查是否已产生部分写入**（grep 目标标识符的全部出现位置），
+  不要直接重跑——重跑会叠加第二处错误。
+- 每加一个参数，同时检查：函数签名、类签名、`_options`/转发、测试。
+
+**已修正**：`RDMC`/`RDMS` 构造函数与 `_options` 均有 `conventional`；
+`RDMCResults`/`RDMSResults` 的残留参数已移除。`inspect.signature` 验证通过，55 项相关测试通过。

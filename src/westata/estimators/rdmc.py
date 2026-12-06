@@ -290,12 +290,18 @@ class RDMC:
         order: int = 1,
         kernel: str = "triangular",
         level: float = 0.95,
+        conventional: bool = False,
     ) -> None:
         self._data = data
         self._response = response
         self._running = running
         self._cutoff_variable = cutoff_variable
-        self._options = {"order": order, "kernel": kernel, "level": level}
+        self._options = {
+            "order": order,
+            "kernel": kernel,
+            "level": level,
+            "conventional": conventional,
+        }
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, cutoff: str, data, **options):

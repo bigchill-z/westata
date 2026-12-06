@@ -1154,7 +1154,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `expgamma()` | `expgamma=` | ⛔ | 本轮 | 拒绝：需指数尺度变换 |
 | `bound(both\|upper\|lower)` | `bound=` | ✅ | 本轮 | 只是**过滤哪一侧报告**（ado 278/332/370），计算不变 |
 | `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | 转发给 `rdrandinf` 的 `evall`/`evalr`；**只在 `p>0` 时生效** |
-| `prob()` | `prob=` | ⛔ | 本轮 | 拒绝：未实现外部传入处理概率 |
+| `prob(#)` | `prob=` | ✅ | 本轮 | 替代窗口内估计的处理比例（ado 158 vs 273–275）；超出 [0,1] 报错（ado 85–86） |
 | `FMpval` | `fmpval=` | ⛔ | 本轮 | 拒绝：**它命名的是另一个量**（Fogarty-Minck 修正 p 值），不能用普通 p 值改个名字充数 |
 | `reps()`/`seed()` | `reps=`/`seed=` | ✅ | 同上 | |
 | `STATistic()`/`p()`/`NULLtau()` | `statistic=`/`order`未提供 | ⚠️ | 同上 | 结构正确，无 Stata 数值对拍 |

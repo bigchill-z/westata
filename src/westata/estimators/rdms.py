@@ -95,6 +95,8 @@ def rdms(
     order: int = 1,
     kernel: str = "triangular",
     conventional: bool = False,
+    bandwidth: float | None = None,
+    bias_bandwidth: float | None = None,
 ) -> RDMSResults:
     """Stata's ``rdms``: RD where treatment applies between two cutoffs.
 
@@ -171,7 +173,10 @@ def rdms(
         np.abs(distance_left), np.abs(distance_right)
     ))
 
-    result = RDRobust(y, folded, cutoff=0.0, order=order, kernel=kernel).fit()
+    result = RDRobust(
+        y, folded, cutoff=0.0, order=order, kernel=kernel,
+        bandwidth=bandwidth, bias_bandwidth=bias_bandwidth,
+    ).fit()
 
     # rdms.ado 534-537: b_bc = e(tau_bc) by default, b_cl = e(tau_cl) with `conventional`.
     chosen = result.tau if conventional else result.tau_bc
@@ -210,6 +215,8 @@ class RDMS:
         order: int = 1,
         kernel: str = "triangular",
         conventional: bool = False,
+        bandwidth: float | None = None,
+        bias_bandwidth: float | None = None,
     ) -> None:
         self._data = data
         self._response = response
@@ -219,6 +226,8 @@ class RDMS:
             "order": order,
             "kernel": kernel,
             "conventional": conventional,
+            "bandwidth": bandwidth,
+            "bias_bandwidth": bias_bandwidth,
         }
 
     @classmethod

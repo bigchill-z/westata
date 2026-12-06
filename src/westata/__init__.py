@@ -11,7 +11,9 @@ from westata.expressions.explist import (
 )
 from westata.estimators import (
     RDBWSelectResults,
+    RDPlotResults,
     rdbwselect,
+    rdplot,
     Synth2,
     Synth,
     RDRobust,

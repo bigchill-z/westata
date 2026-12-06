@@ -48,6 +48,7 @@ from westata.estimators.newey import Newey, NeweyWestResults, check_time_spacing
 from westata.estimators.prais import Prais, PraisResults, prais, prais_winsten
 from westata.estimators.rdrobust import RDFuzzy, RDFuzzyResults, RdRobustResults, RDRobust, rd_fuzzy, rd_robust
 from westata.estimators.rdbwselect import RDBWSelectResults
+from westata.estimators.rdplot import RDPlotResults, rdplot
 from westata.estimators._rdbwselect_core import rdbwselect
 from westata.estimators.teffects_ra import TreatmentEffectsRaResults, TreatmentEffectsRa, treatment_effects_ra
 from westata.estimators.psmatch import (
@@ -129,6 +130,8 @@ __all__ = [
     "Synth",
     "RDRobust",
     "RDBWSelectResults",
+    "RDPlotResults",
+    "rdplot",
     "rdbwselect",
     "TreatmentEffectsNnmatch",
     "TreatmentEffectsPsmatch",

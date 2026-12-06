@@ -294,7 +294,7 @@ RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensit
 | `rdrbounds` | `rdrbounds` | 检验（r()） | 结构一致；γ=0 退化为普通 p 值 |
 | `rdmc` | `RDMC` / `rdmc` | 估计 | Pooled 精确；逐断点带宽继承已知差距 |
 | `rdmcplot` | `RDMCPlot` / `rdmcplot` | 估计 | 复用 `rdplot`（已精确） |
-| `rdms` | `RDMS` / `rdms` | 估计 | 区间设计的折叠实现 |
+| `rdms` | `RDMS` / `rdms` | 估计 | 区间折叠实现；逐断点数值见下 |
 
 **`rdlocrand` 不是命令**，是 `rdrandinf`/`rdwinselect`/`rdsensitivity`/`rdrbounds` 四个命令所在的包名。
 
@@ -321,6 +321,18 @@ RD 包在 Stata 里不是一条命令，而是四个包：`rdrobust`、`rddensit
 - **`rdrandinf` 的置换 p 值不可比**。Stata 的 `permute` 用自己的随机数发生器，本包不可能复现。
   这个夹具上所有 p 值都是 `0.0000`（0.8 的跳跃压过 0.4 的噪声），所以它本来也不能当校验量。
   能精确比的是**观测统计量**，那是确定性的，5/5 配置全部对上。
+- **`rdms` 的 `cvar` 是逐观测列，`n_cutoffs` 取的是非缺失行数**（ado 第 47 行
+  `qui count if cvar!=.`），不是唯一值个数。所以给整列填同一个断点值，Stata 会
+  为每个观测打印一行——这是 Stata 的行为，不是缺陷。实测逐断点对照（`cvar` 按
+  `x<0 → -0.5, x>=0 → +0.5`）：
+
+  | 断点 | 本包 tau | Stata tau | 本包 h | Stata h |
+  |---|---|---|---|---|
+  | +0.5 | 0.1136 | 0.112 | 0.2013 | 0.20 |
+  | -0.5 | -0.0103 | 0.064 | 0.1810 | 0.13 |
+
+  +0.5 断点与 `rdrobust` 的带宽差距同量级；-0.5 断点的子样本每侧仅约 250 个观测，
+  带宽选择不稳定，因此差异大。如实记录，未做调整。
 - **`rdmc` 的逐断点估计偏 20%**。根因是 `rdrobust` 的带宽（`0.2337` vs Stata `0.19`），
   不是 `rdmc` 的加权或合并逻辑——`Pooled`（在 `x - cvar` 上重跑一次 `rdrobust`）
   精确到 `-0.0128` vs `-0.013`，权重 `0.5805/0.4195` vs `0.576/0.424`。

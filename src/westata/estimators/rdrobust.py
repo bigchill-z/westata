@@ -58,8 +58,16 @@ __all__ = ["RdRobustResults", "rd_robust"]
 class RdRobustResults(ResultSerialisation):
     """``rdrobust``: sharp RD estimate at a cutoff.
 
-    ``se``/``z``/``pvalue``/``ci`` are ``nan`` when the variance estimator could not be
-    reproduced; ``variance_matches_stata`` records which case applies.
+    ``se``/``z``/``pvalue``/``ci`` are FINITE but carry a measured residual:
+    ``variance_matches_stata`` is ``False`` and records that. Measured on the reference fixture with
+    ``bwselect(mserd)``, StataNow 19.5 gives ``tau_cl = 0.792567939838`` and
+    ``se_tau_cl = 0.099614243828``; this implementation gives ``0.7889566423`` and ``0.086840892116``
+    -- 0.36% and 12.8% respectively. The 0.36% on the point estimate comes from the bandwidth
+    (0.2577971047 against Stata's 0.258266801286), not from the local-polynomial fit.
+
+    Do NOT read the ``border.dta`` result below as saying the estimate is always exact: there the
+    bandwidths were supplied explicitly (``h(5) b(8)``), so the fit was the only thing compared.
+    With ``bwselect`` the bandwidth gap propagates into the estimate.
 
     WHY THE VARIANCE IS NOT REPRODUCED -- and this one IS a hard boundary, unlike several
     earlier gaps in this codebase that turned out to be recoverable. The point estimate

@@ -11899,6 +11899,8 @@ ws.RDMCPlot(self, response=None, running=None, cutoff_variable=None, *, data=Non
 
 RD where treatment applies between two cutoffs. The running variable is folded onto the distance from the nearer boundary so that one coefficient can describe a band.
 
+**Note on `cvar`:** Stata's `rdms` treats it as a PER-OBSERVATION column and sets its cutoff count to `count if cvar!=.` -- the number of non-missing rows, not the number of distinct values. A column filled with one repeated value therefore prints one table row per observation.
+
 **Signature**
 
 ```python

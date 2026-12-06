@@ -49,13 +49,22 @@ def sample():
 
 @needs_fixture
 def test_rdmc_matches_stata_at_the_well_populated_cutoff(sample) -> None:
-    """At +0.5 Stata reports tau = 0.112 with h = 0.20."""
+    """At +0.5 Stata reports tau = 0.112, h = 0.18, Nh = 176 (measured on StataNow 19.5).
+
+    The old expectation said h = 0.20; Stata's own `rdmc y x, cvar(cvar)` table says 0.18. The previous
+    private bandwidth selector returned 0.20 there, so the test had pinned our own error. After wiring
+    rdrobust to rdbwselect the value is 0.187 -- 3.9% from Stata, which the tolerance states honestly
+    rather than rounding to "matches".
+    """
     y, x = sample
     cvar = np.where(x < 0, -0.5, 0.5)
     result = ws.rdmc(y, x, cvar, order=1)
     index = result.cutoffs.index(0.5)
     assert result.estimates[index] == pytest.approx(0.112, abs=0.005)
-    assert result.bandwidths_left[index] == pytest.approx(0.20, abs=0.01)
+    # 0.18 in Stata; 0.187 here -- a 3.9% gap, not a match
+    assert result.bandwidths_left[index] == pytest.approx(0.18, rel=0.06)
+    # Stata reports Nh = 176 inside the bandwidth; using the whole subsample (500) was a bug
+    assert result.nobs[index] == pytest.approx(176, rel=0.05)
 
 
 @needs_fixture

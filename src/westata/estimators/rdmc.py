@@ -227,7 +227,7 @@ def rdmc(
         errors.append(float(result.se))
         bandwidths_left.append(float(result.bandwidth))
         bandwidths_right.append(float(result.bandwidth))
-        counts.append(int(result.nobs))
+        counts.append(int(result.nobs_effective_left + result.nobs_effective_right))
 
     # ---- Weighted: inverse-variance average of the cutoff-specific estimates
     usable = [

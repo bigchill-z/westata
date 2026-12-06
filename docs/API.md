@@ -8873,12 +8873,24 @@ None
 
 **Stata:** `rdrobust`
 
-The object `rd_robust` returns: the bias-corrected point estimate, its standard error, z statistic, p-value and confidence bounds, plus the bandwidth that produced them.
+The object `rd_robust` returns: the point estimate, its standard error, z statistic, p-value and confidence bounds, plus the bandwidths that produced them.
+
+Two estimates are exposed. `tau` is Stata's `e(tau_cl)` -- the uncorrected local-polynomial estimate, which is what `rdrobust`'s main table prints as "Point Estimate". `tau_bc` is `e(tau_bc)`, the CCT (2014) bias-corrected estimate; it is `None` only when no bias bandwidth could be formed.
+
+Both reproduce Stata to 14 digits when fed Stata's own h and b, at three polynomial orders:
+
+| order | tau_cl | tau_bc |
+|---|---|---|
+| 0 | 0.84311554954519 | 0.78850522757083 |
+| 1 | 0.79256793983785 | 0.79618627185987 |
+| 2 | 0.78992231152867 | 0.79988856219598 |
+
+`rdmc` and `rdms` report `tau_bc` by default and `tau` under `conventional=True` (their ado files' lines 534-537), so the flag selects between two real quantities rather than relabelling one.
 
 **Signature**
 
 ```python
-ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
 ```
 
 **Example**

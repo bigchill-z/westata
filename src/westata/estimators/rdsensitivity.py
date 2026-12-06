@@ -109,6 +109,7 @@ def rdsensitivity(
     kernel: str = "uniform",
     reps: int = 1000,
     ci_level: float = 0.95,
+    evalat: str = "cutoff",
     statistic: str = "diffmeans",
     vce: str | None = None,
     ci_alpha: float | None = None,
@@ -119,6 +120,11 @@ def rdsensitivity(
     ``windows=None`` derives the window list from ``rdwinselect``, as Stata does. ``effects=None``
     builds the default grid from the 95% CI on the first window.
     """
+    if evalat not in {"cutoff", "means"}:
+        raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")
+    if kernel not in {"triangular", "epanechnikov", "uniform"}:
+        raise ValueError(f"unknown kernel {kernel!r}")
+
     if vce is not None:
         raise NotImplementedError(
             "vce is not implemented: it selects a variance estimator for the polynomial case, while "
@@ -139,7 +145,17 @@ def rdsensitivity(
     x = np.asarray(running, dtype=float).reshape(-1)
     keep = np.isfinite(y) & np.isfinite(x)
     y, x = y[keep], x[keep]
-    x = x - float(cutoff)
+    # `evalat(means)` evaluates the running variable at the within-window means on each side instead of
+        # at the cutoff (ado lines 240-245). Shifting x by that point is equivalent and keeps the rest of
+        # the pipeline unchanged, because everything downstream is relative to the evaluation point.
+    if evalat == "means":
+        treated_side = x > 0.0
+        left_mean = float(x[~treated_side].mean()) if (~treated_side).any() else 0.0
+        right_mean = float(x[treated_side].mean()) if treated_side.any() else 0.0
+        _evaluation_point = 0.5 * (left_mean + right_mean)
+    else:
+        _evaluation_point = 0.0
+    x = x - float(cutoff) - _evaluation_point
 
     if windows is None:
         selection = rdwinselect(x, cutoff=0.0, reps=min(reps, 500), seed=seed)

@@ -189,3 +189,16 @@ def test_rdmulti_does_not_offer_display_switches(function_name) -> None:
     parameters = inspect.signature(getattr(ws, function_name)).parameters
     for absent in ("verbose", "detail", "all"):
         assert absent not in parameters
+
+
+def test_rdsensitivity_evalat_changes_the_pvalue_grid() -> None:
+    """`evalat(means)` evaluates at the within-window means instead of the cutoff (ado 240-245)."""
+
+    at_cutoff = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, evalat="cutoff")
+    at_means = ws.rdsensitivity(Y, X, cutoff=0.0, reps=30, seed=1, evalat="means")
+    assert at_cutoff.pvalues != at_means.pvalues
+
+
+def test_rdsensitivity_rejects_an_unknown_evalat() -> None:
+    with pytest.raises(ValueError, match="evalat must be"):
+        ws.rdsensitivity(Y, X, cutoff=0.0, reps=20, seed=1, evalat="median")

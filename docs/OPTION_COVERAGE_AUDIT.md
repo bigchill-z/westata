@@ -1139,7 +1139,10 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `ci_alpha(#)` | `ci_alpha=` 或 `ci_level=` | ✅ | 本轮 | **Stata 命名的是 alpha（0.05），本包命名的是 level（0.95）**；`ci_alpha=0.10` → `ci_level=0.9`，已验证 |
 | `noDOTS`/`noDRAW`/`verbose` | 无 | ➖ | | 显示 |
 | `saving()` | 无 | ➖ | | 存盘 |
-| `evalat()`/`kernel()`/`fuzzy()`/`p()` | 无 | ❌ | | **缺口** |
+| `evalat(cutoff\|means)` | `evalat=` | ✅ | 本轮 | ado 240–245：`means` 用窗口内两侧均值作评估点；实测 p 值矩阵改变 |
+| `kernel()` | `kernel=` | ✅ | 已有 | triangular/epanechnikov/uniform |
+| `p(#)` | `order=` | ✅ | 已有 | |
+| `fuzzy()` | 无 | ⛔ | | 拒绝：未实现模糊设计 |
 
 ### 8.22 `rdrbounds` → `rdrbounds()`
 

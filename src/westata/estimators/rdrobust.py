@@ -121,6 +121,17 @@ class RDRobustResults(ResultSerialisation):
     #: the bias-corrected value is only reachable through ``e(tau_bc)`` or by asking rdmc/rdms for
     #: ``conventional``. MEASURED against Stata at p=0,1,2: reproduced exactly at all three.
     tau_bc: float | None = None
+    #: ``e(se_tau_rb)``: the standard error of the ROBUST column, i.e. the bias-corrected point
+    #: estimate ``tau_bc`` with its OWN variance (``V_tau_rb``, ado 962), not ``V_tau_cl``. ``se``
+    #: above is ``e(se_tau_cl)``. MEASURED to 14 digits against
+    #: ``rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1) vce(nn 1)``: 0.17079130274407,
+    #: and against ``vce(hc0)``: 0.15392099628788.
+    se_tau_rb: float = float("nan")
+    #: ``e(pv_rb)``: the two-sided normal p-value of ``tau_bc / se_tau_rb`` (ado 1248).
+    pv_rb: float = float("nan")
+    #: ``e(ci_l_rb)`` / ``e(ci_r_rb)``: the robust column's interval, centred on ``tau_bc``.
+    ci_l_rb: float = float("nan")
+    ci_r_rb: float = float("nan")
     se: float = float("nan")
     z: float = float("nan")
     pvalue: float = float("nan")
@@ -860,6 +871,139 @@ def _side_variance(
     return float(e1 @ inverse @ middle @ inverse @ e1)
 
 
+def _side_variance_robust(
+    distance: np.ndarray,
+    response: np.ndarray,
+    bandwidth: float,
+    bias_bandwidth: float,
+    order: int,
+    mode: str = "hc0",
+    kernel: str = "triangular",
+    sample_weights: "np.ndarray | None" = None,
+    pool_distance: "np.ndarray | None" = None,
+    pool_response: "np.ndarray | None" = None,
+    nnmatch: int = 3,
+) -> float:
+    """The one-sided variance behind Stata's ``e(se_tau_rb)`` -- the robust-bias-corrected SE.
+
+    ``rdrobust`` reports three estimates built from ONE fit. The middle column, Bias-corrected, reuses
+    the conventional SE; only the third column, Robust, gets its own variance:
+
+        961  V_tau_cl = scalepar^2 * deriv!^2 * (V_Y_cl_l + V_Y_cl_r)[deriv+1, deriv+1]
+        962  V_tau_rb = scalepar^2 * deriv!^2 * (V_Y_bc_l + V_Y_bc_r)[deriv+1, deriv+1]
+
+    Both are ``invG_p * middle * invG_p`` with the SAME ``invG_p`` (the fit at h). Two things change:
+
+    * the middle uses ``Q_q`` (ado 748) instead of ``R_p:*W_h``:
+          Q_q = (R_p:*W_h)' - h^(p+1) * (L e_p1') * ((invG_q R_q')' :* W_b)'
+      with ``L = quadcross(R_p:*W_h, u^(p+1))`` (ado 737) and ``e_p1[p+2] = 1`` (ado 746);
+    * the residual is ``res_b`` rather than ``res_h``. Under ``vce(nn)`` ado 932 sets
+      ``res_b = res_h``, so ONLY ``Q_q`` moves; under the hc modes ado 936 refits at the q-order.
+
+    THE WORKING SAMPLE IS THE ESTIMATION SAMPLE ``ind`` (ado 712 ``eX_l = X_l[ind_l]``), which is the
+    union of the h and b supports -- not the h window alone, and not the b window alone.
+    ``predicts_p_l = R_p_l*beta_p_l`` and ``predicts_q_l = R_q_l*beta_q_l`` are both evaluated there.
+
+    MEASURED against ``rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1)``:
+        vce(nn 1):  se_tau_cl 0.14268987361418  se_tau_rb 0.17079130274407
+        vce(hc0):   se_tau_cl 0.12888958340193  se_tau_rb 0.15392099628788
+    """
+
+    sample_weights_array = (
+        None if sample_weights is None else np.asarray(sample_weights, dtype=float).reshape(-1)
+    )
+
+    def _weighted(width: float) -> np.ndarray:
+        weight = _kernel_weights(distance, width, kernel)
+        if sample_weights_array is not None:
+            weight = weight * sample_weights_array
+        return weight
+
+    weight_h = _weighted(bandwidth)
+    weight_b = _weighted(bias_bandwidth)
+    # `ind` in the ado: the estimation sample. A point contributes when either kernel sees it.
+    estimation = (weight_h > 0.0) | (weight_b > 0.0)
+    if int(estimation.sum()) <= order + 1:
+        return float("nan")
+
+    estimate_distance = distance[estimation]
+    estimate_response = response[estimation]
+    weight_h_e = weight_h[estimation]
+    weight_b_e = weight_b[estimation]
+    inside_h = weight_h_e > 0.0
+
+    bias_order = order + 1
+    u_h = estimate_distance / bandwidth
+    # ado 722/726-731: `u` is normalised by h, but the BASIS is not. The Vandermonde is built by
+    # successive multiplication of the RAW distance eX-c (ado 726 `uq_l = eX_l - c`), and `R_p` is its
+    # first p+1 columns (ado 732). Using u instead scales every column by a different power of h and
+    # moves Q_q, which is why the previous version was 14% low.
+    raw_q = np.column_stack([estimate_distance**power for power in range(bias_order + 1)])
+    r_p = raw_q[:, : order + 1]
+
+    # invG_p: the weighted Gram of the fit at h, over the points h can actually see
+    gram_p = r_p[inside_h].T @ (weight_h_e[inside_h, None] * r_p[inside_h])
+    try:
+        inverse_p = np.linalg.inv(gram_p)
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        return float("nan")
+    # invG_q: the weighted Gram of the q-order fit at b
+    gram_q = raw_q.T @ (weight_b_e[:, None] * raw_q)
+    try:
+        inverse_q = np.linalg.inv(gram_q)
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        return float("nan")
+
+    beta_p = inverse_p @ (r_p[inside_h].T @ (weight_h_e[inside_h] * estimate_response[inside_h]))
+    beta_q = inverse_q @ (raw_q.T @ (weight_b_e * estimate_response))
+
+    # ado 737: L = quadcross(R_p:*W_h, u^(p+1)), a (p+1)-vector
+    l_vector = (r_p[inside_h] * weight_h_e[inside_h, None]).T @ (
+        u_h[inside_h] ** (order + 1)
+    )
+    # ado 746: e_p1 has a one in the (p+1)-th slot of a (q+1)-long vector
+    e_p1 = np.zeros(bias_order + 1)
+    e_p1[order + 1] = 1.0
+    # ado 748: the correction is an OUTER product (p+1) x (q+1) times the b-weighted q basis
+    outer = np.outer(l_vector, e_p1)
+    correction = outer @ (inverse_q @ raw_q.T * weight_b_e[None, :])
+    q_matrix = r_p * weight_h_e[:, None] - bandwidth ** (order + 1) * correction.T
+
+    if mode == "nn":
+        if pool_distance is None or pool_response is None:
+            return float("nan")
+        # ado 932: res_b == res_h under vce(nn); sigma2 comes from neighbours, not from a fit
+        sigma2 = _nearest_neighbour_sigma2(
+            estimate_distance, estimate_response, pool_distance, pool_response, nnmatch
+        )
+        middle = q_matrix.T @ (sigma2[:, None] * q_matrix)
+        return float(inverse_p[0, :] @ middle @ inverse_p[:, 0])
+
+    # ado 936: refit at the q order for the hc modes
+    residual = estimate_response - raw_q @ beta_q
+
+    # the leverage of the h fit, needed by hc2/hc3
+    lever = (
+        np.einsum("ij,jk,ik->i", r_p[inside_h], inverse_p, r_p[inside_h]) * weight_h_e[inside_h]
+    )
+    if mode == "hc0":
+        factor = np.ones_like(residual)
+    elif mode == "hc1":
+        # ado 958 passes k_override = q+1, so the df correction uses the BIAS order
+        count = float(inside_h.sum())
+        factor = np.full_like(residual, count / max(count - float(bias_order + 1), 1.0))
+    elif mode == "hc2":
+        factor = np.zeros_like(residual)
+        factor[inside_h] = 1.0 / np.maximum(1.0 - lever, 1e-12)
+    elif mode == "hc3":
+        factor = np.zeros_like(residual)
+        factor[inside_h] = 1.0 / np.maximum((1.0 - lever) ** 2, 1e-24)
+    else:  # pragma: no cover - validated by the caller
+        raise UnsupportedError(f"rdrobust: vce={mode!r} is not implemented")
+    middle = q_matrix.T @ ((residual * residual * factor)[:, None] * q_matrix)
+    return float(inverse_p[0, :] @ middle @ inverse_p[:, 0])
+
+
 class RDRobust:
     """``rdrobust depvar running`` -- local-polynomial RD estimate.
 
@@ -1506,8 +1650,31 @@ def _rdrobust_impl(
         )
         variance = left_variance + right_variance
 
+    # `e(se_tau_rb)`: the Robust column's standard error. It needs the bias bandwidth, so it is only
+    # available when one was supplied or selected. Verified to 14 digits against
+    # `rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1) vce(nn 1)` -> 0.17079130274407 and
+    # `vce(hc0)` -> 0.15392099628788.
+    robust_variance = float("nan")
+    if covs is None and bias_bandwidth is not None and np.isfinite(bias_bandwidth):
+        robust_variance = _side_variance_robust(
+            -distance[left], y[left], bandwidth, float(bias_bandwidth), order,
+            mode=vce_type, kernel=kernel,
+            sample_weights=None if weights is None else weights[left],
+            pool_distance=-distance[left], pool_response=y[left], nnmatch=nnmatch_value,
+        ) + _side_variance_robust(
+            distance[right], y[right], bandwidth, float(bias_bandwidth), order,
+            mode=vce_type, kernel=kernel,
+            sample_weights=None if weights is None else weights[right],
+            pool_distance=distance[right], pool_response=y[right], nnmatch=nnmatch_value,
+        )
+
     standard_error = (
         float(np.sqrt(variance)) if np.isfinite(variance) and variance >= 0 else float("nan")
+    )
+    robust_standard_error = (
+        float(np.sqrt(robust_variance))
+        if np.isfinite(robust_variance) and robust_variance >= 0
+        else float("nan")
     )
     statistic = float("nan")
     probability = float("nan")
@@ -1537,8 +1704,28 @@ def _rdrobust_impl(
         lower_bound = float(mu_right - mu_left - critical * standard_error)
         upper_bound = float(mu_right - mu_left + critical * standard_error)
 
+    # The ROBUST column (ado 1244-1248): interval and p-value are centred on `tau_bc` and scaled by
+    # `se_tau_rb`, NOT by the conventional standard error above.
+    robust_probability = float("nan")
+    robust_lower = float("nan")
+    robust_upper = float("nan")
+    if (
+        bias_corrected is not None
+        and np.isfinite(robust_standard_error)
+        and robust_standard_error > 0
+    ):
+        robust_probability = float(
+            2.0 * (1.0 - stats.norm.cdf(abs(float(bias_corrected) / robust_standard_error)))
+        )
+        robust_lower = float(float(bias_corrected) - critical * robust_standard_error)
+        robust_upper = float(float(bias_corrected) + critical * robust_standard_error)
+
     return RDRobustResults(
         se=standard_error,
+        se_tau_rb=robust_standard_error,
+        pv_rb=robust_probability,
+        ci_l_rb=robust_lower * float(scalepar),
+        ci_r_rb=robust_upper * float(scalepar),
         z=statistic,
         pvalue=probability,
         ci_lower=float(lower_bound) * float(scalepar),

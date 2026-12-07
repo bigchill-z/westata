@@ -8875,15 +8875,50 @@ None
 
 The object `rd_robust` returns: the point estimate, its standard error, z statistic, p-value and confidence bounds, plus the bandwidths that produced them.
 
-Two estimates are exposed. `tau` is Stata's `e(tau_cl)` -- the uncorrected local-polynomial estimate, which is what `rdrobust`'s main table prints as "Point Estimate". `tau_bc` is `e(tau_bc)`, the CCT (2014) bias-corrected estimate; it is `None` only when no bias bandwidth could be formed.
+Two ESTIMATES are exposed, and each of them now carries the variance Stata pairs it with. `tau` is
+Stata's `e(tau_cl)` -- the uncorrected local-polynomial estimate, which is what `rdrobust`'s main
+table prints as "Point Estimate"; its standard error is `se` (== `e(se_tau_cl)`). `tau_bc` is
+`e(tau_bc)`, the CCT (2014) bias-corrected estimate; it is `None` only when no bias bandwidth could
+be formed, and its standard error is `se_tau_rb` (== `e(se_tau_rb)`) -- the **Robust** column.
 
-Both reproduce Stata to 14 digits when fed Stata's own h and b, at three polynomial orders:
+Both points reproduce Stata to 14 digits when fed Stata's own h and b, at three polynomial orders:
 
 | order | tau_cl | tau_bc |
 |---|---|---|
 | 0 | 0.84311554954519 | 0.78850522757083 |
 | 1 | 0.79256793983785 | 0.79618627185987 |
 | 2 | 0.78992231152867 | 0.79988856219598 |
+
+**The three columns `rdrobust` reports are NOT three variants of one number.** Stata's table reads
+Conventional (`tau_cl` with `se_tau_cl`), Bias-corrected (`tau_bc`, reusing the SAME conventional
+standard error) and Robust (`tau_bc` with its own `se_tau_rb`). The robust variance is built from a
+different matrix -- `Q_q`, not `R_p:*W_h`:
+
+    Q_q = (R_p:*W_h) - h^(p+1) * (L e_p1') * ((invG_q R_q')' :* W_b)'      # ado 748
+    L   = quadcross(R_p:*W_h, u^(p+1))                                    # ado 737
+
+Two details are load-bearing and each cost several wrong attempts:
+
+- `R_q`/`R_p` are powers of the **raw** distance `x - c`, not of `(x - c)/h` (ado 726-732). Using
+  the normalised basis made `se_tau_rb` 14% too low.
+- the working sample is `ind` = the **union** of the h and b supports (ado 707-712), not the h
+  window on its own.
+
+Measured against `rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1) vce(nn 1)`:
+
+| field | Stata | this package |
+|---|---|---|
+| `e(se_tau_cl)` | 0.14268987361418 | 0.14268987361418 |
+| `e(se_tau_rb)` | 0.17079130274407 | 0.17079130274407 |
+| `e(pv_rb)` | 0.00000009939961 | 0.00000009939961 |
+| `e(ci_l_rb)` | 0.57520018830735 | 0.57520018830736 |
+| `e(ci_r_rb)` | 1.24468979280945 | 1.24468979280945 |
+
+and under `vce(hc0)` the pair is 0.12888958340193 / 0.15392099628788, both exact.
+
+`fit()` therefore returns `se`, `se_tau_rb`, `pv_rb`, `ci_l_rb` and `ci_r_rb`. The robust interval is
+centred on `tau_bc` and is WIDER than the conventional one -- building it from `tau` and `se` would
+silently return the conventional bounds.
 
 **Variance estimator (`vce`)**
 
@@ -11901,9 +11936,40 @@ len(result.pvalues_lower) # 6 == 3 gammas x 2 windows
 
 ### `rdwinselect`
 
-**Stata:** `rdwinselect x, obsmin(10) obsstep(5)`
+**Stata:** `rdwinselect y x, c(0) reps(200) seed(4)`
 
-Window selection for local randomization. All ten windows, their bounds, observation counts and binomial p-values reproduce Stata. Stata's printed binomial column is shifted one row from its Obs<c/Obs>=c columns, so the test checks bitest against Stata's printed counts instead.
+**Argument order matters and is easy to get backwards.** `rdwinselect.ado` line 12 declares
+`syntax varlist (min=1 numeric)`, so in `rdwinselect y x` the **first variable is the running
+variable and every variable after it is a covariate**. Our `rdwinselect(running, covariates=...)`
+mirrors that: pass the running variable first, then the covariates.
+
+The window walk is an exact port of the Mata routine `rdlocrand_findwobs_sym`, including the two
+details that a naive reconstruction misses: positions advance by whole **mass-point blocks**
+(`dups`), not one observation at a time, and the loop stops as soon as `wobs` observations can no
+longer be placed on **both** sides. That early stop is why Stata sometimes prints fewer than
+`nwindows` windows -- on `bw_n1000` it emits **three** and warns "not enough observations to
+calculate 10 windows", because the left side holds only 24 controls.
+
+Verified on `bw_n1000` at `reps(200) seed(4)`: `r(nwindows)` 3, the window bounds
+`-.11481452 / -.18398541 / -.25982255`, `Obs<c`/`Obs>=c` `10/10, 15/20, 20/35` and `r(w_left)`
+`-0.25982254743576` all match Stata to the last digit.
+
+**`Bin test` is `bitest treated = 1/2`** (ado line 588), so its null probability is one half, *not*
+the sample-wide treated share. Using the sample share collapses every p-value to zero on a lopsided
+sample. Measured: `1.000000 / 0.499560 / 0.058064` against Stata's `1.000 / .49955983 / .05806415`.
+
+**`Bal test` cannot match digit-for-digit, and that is not a defect.** It is a permutation estimate
+of the signed difference of means. Stata's own output moves with the seed: at `reps(200)` its five
+seeds give window 1 values of 1.00, 0.87, 0.91, 0.91, 0.90. The seed-to-seed spread (sd 0.049 /
+0.071 / 0.064 across the three windows) is wider than our gap to any single run; against the
+five-seed mean our `0.9303 / 0.7264 / 0.4527` sits at +0.25 / -0.42 / +0.07 standard deviations.
+Reproducing one Stata draw exactly would require Stata's internal `permute` stream, which is not
+public.
+
+**`wmasspoints` produces asymmetric windows.** On 300 observations tied at 0.1 intervals, Stata's
+`r(wlist_right)` is `0 .1 .2 .3 .4 .5 .6 .7 .8 .9` and the first window is `[-0.1, 0]`, not the
+symmetric `[-0.1, 0.1]`: the mass point sitting exactly on the cutoff belongs to the treated side
+(`x >= 0`), so one block of reach to the left only buys the cutoff itself on the right.
 
 **Signature**
 

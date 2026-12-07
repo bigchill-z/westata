@@ -11826,7 +11826,18 @@ Stata ships RD as four packages -- `rdrobust`, `rddensity`, `rdlocrand`, `rdmult
 
 **Stata:** `rdbwselect y x, c(0)`
 
-MSE-optimal bandwidth selection with all six selectors (mserd/msetwo/msesum/msecomb1/msecomb2/cer). Bandwidths agree with Stata to 0.09%-0.85%; the residual is numerical rather than a formula difference, because the variance term scales as pilot^7 and amplifies float noise.
+MSE-optimal bandwidth selection with **all ten selectors** Stata accepts --
+`mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`.
+(The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return **rc=7 in Stata**; they are not
+`bwselect` values, so there was nothing to implement.)
+
+**`bwrestrict` (default on)** clamps every side-specific bandwidth against that side's data range
+(`rdbwselect.ado` 545/546, 559/560, 571/572) and every pooled bandwidth against
+`bw_max = max(range_l, range_r)` (ado 511/512, 580/587/593/599). Passing `bwrestrict=False` disables the
+clamp and can only make a bandwidth larger or equal. This was missing entirely until 0.7.2, which is why
+`mserd` used to be 1.9% too large on `bw_n1000` and `msetwo`'s right side 7.3%.
+
+Bandwidths agree with Stata to 0.09%-0.85%; the residual is numerical rather than a formula difference, because the variance term scales as pilot^7 and amplifies float noise.
 
 **Signature**
 
@@ -11874,6 +11885,20 @@ Randomization inference under local random assignment. The OBSERVED STATISTIC ma
 ws.rdrandinf(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, evall: 'float | None' = None, evalr: 'float | None' = None, covariates=None, interfci: 'float' = 0.0, wasymmetric: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, approximate: 'bool' = False, firststage=None, fuzzy=None, seed: 'int | None' = None) -> 'RDRandInfResults'
 ```
 
+### `rdrbounds`
+
+**Stata:** `rdrbounds y x, wlist(0.1 0.2) gammalist(0.5 1 1.5)`
+
+`window=` accepts a **list**, matching Stata's `wlist(numlist)`. Results are laid out **gamma-major**,
+because Stata's `r(lbound)` / `r(ubound)` are `gammas x windows`: for `wlist(0.1 0.2) gammalist(0.5 1 1.5)`
+the matrix is 3 x 2. A scalar still works and means one window.
+
+```python
+result = ws.rdrbounds(y, x, window=[0.1, 0.2], gammas=[0.5, 1.0, 1.5], reps=200, seed=4)
+result.windows            # [0.1, 0.2]
+len(result.pvalues_lower) # 6 == 3 gammas x 2 windows
+```
+
 ### `rdwinselect`
 
 **Stata:** `rdwinselect x, obsmin(10) obsstep(5)`
@@ -11885,6 +11910,18 @@ Window selection for local randomization. All ten windows, their bounds, observa
 ```python
 ws.rdwinselect(running, *, covariates=None, cutoff: 'float' = 0.0, obsmin: 'int' = 10, obsstep: 'int' = 5, windows: 'int' = 10, level: 'float' = 0.15, reps: 'int' = 1000, statistic: 'str' = 'diffmeans', seed: 'int | None' = None) -> 'RDWinSelectResults'
 ```
+
+### `rdsensitivity`
+
+**Stata:** `rdsensitivity y x, wlist(0.05 0.1 0.15) reps(200)`
+
+`pvalues[window][effect]` is the transpose of Stata's `r(results)`, which is `effects x windows`.
+
+**Reading a comparison against Stata.** The p-value is a permutation estimate, so a single Stata run is a
+random draw, not a target: at `reps(200)` its standard error is `sqrt(p(1-p)/200)`, up to 0.035 near p=0.5.
+Two correct implementations therefore disagree by more than 0.1 in the tails. Measured against the mean of
+eight Stata runs of 500 draws each (4000 draws per cell), our `reps=5000` run differs by a mean of 0.0078
+and a maximum of 0.0371 across the 11 x 3 grid.
 
 ### RD 选项契约：实现 / 拒绝 / 不提供
 

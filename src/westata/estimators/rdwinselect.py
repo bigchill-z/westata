@@ -173,6 +173,7 @@ def rdwinselect(
     wmasspoints: bool = False,
     nwindows: int = 10,
     dropmissing: bool = False,
+    order: int = 0,
     approximate: bool = False,
     seed: int | None = None,
 ) -> RDWinSelectResults:
@@ -200,6 +201,18 @@ def rdwinselect(
             "rdwinselect: Missing values in covariates will be dropped",
             stacklevel=2,
         )
+    # `p()` IS NOT AN INDEPENDENT SWITCH. rdwinselect.ado 40:
+    #
+    #     if `p'>0 local approximate "approximate"
+    #
+    # so asking for a polynomial order automatically selects the large-sample p-value, and there is no way
+    # to request p>0 without it. Reproduce the linkage rather than leaving two knobs where Stata has one.
+    polynomial_order = int(order)
+    if polynomial_order < 0:
+        raise ValueError(f"rdwinselect: order must be non-negative; got {order!r}")
+    if polynomial_order > 0:
+        approximate = True
+
     # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
 
 

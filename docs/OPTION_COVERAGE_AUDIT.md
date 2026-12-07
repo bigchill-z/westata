@@ -1151,7 +1151,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `prob(#)` | `prob=` | ✅ | 本轮 | 替代窗口内估计的处理比例（ado 158 vs 273–275）；超出 [0,1] 报错（ado 85–86） |
 | `FMpval` | `fmpval=` | ✅ | 本轮 | **已实现**：它让每个窗口多报**一个不带 `bernoulli` 的 p 值**（ado 208-216：第 1 行带 `bernoulli()`、第 2 行不带），实测确认 `r1` 在有无该选项时**完全相同**——它是**新增**而非**替换**。实测（wlist(0.5) gammalist(0 0.1) reps(300) seed(1)）：无选项 `symmetric r(pvals)[1,1]` = .10333333；有选项 `r(pvals)[2,1]` = .10333333 / .09333333。本包暴露为 `pvalues_lower/upper`（第 1 行）与 `fmpvalues_lower/upper`（第 2 行） |
 | `reps()`/`seed()` | `reps=`/`seed=` | ✅ | 同上 | |
-| `STATistic()`/`p()`/`NULLtau()` | `statistic=`/`order`未提供 | ⚠️ | 同上 | 结构正确，无 Stata 数值对拍 |
+| `STATistic()`/`p()`/`NULLtau()` | `statistic=`/`order=` | ✅ | `rdwinselect.py` | **本轮补上 `order=`，并实现 Stata 的自动联动**：ado 40 `if p>0 local approximate "approximate"` —— **`p()>0` 会自动开启 `approximate`**，不是两个独立开关。**实测**（StataNow 19.5，bw_n1000.dta，reps(200) seed(4)）：baseline / `p(1)` / `p(2)` 的推荐窗口**完全相同**（-0.25982254743576 / 0.25982254743576）——因为 `p()` 只影响**打印的**窗口内统计量，不参与窗口搜索；`statistic()` 同理（ado 320-344）。所以此行是**结构正确、无需数值对拍**，但已补齐参数与联动 |
 
 ### 8.23 `rdmc` → `rdmc()`/`RDMC`
 

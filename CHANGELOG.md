@@ -41,6 +41,29 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
   Fed the measured bandwidths it reproduces Stata's `e(b)` row to every printed digit.
   `rdms` gains the scalar form (`Hvar`/`Bvar` on `rdms.ado` line 12).
 
+- **`vce(nn k)`: Stata's DEFAULT variance estimator, exact at k=1..6.** The package used to refuse it, on
+  the note that its implementation lives in the compiled `lrdrobust.mlib`. That is true and was treated as
+  a dead end when it is not one: the library's symbol names are plain text, Mata functions can be invoked
+  directly, and `rdrobust_res` returns an n x 2 matrix whose first column carries antisymmetric pairs --
+  the fingerprint of a pairwise quantity rather than a residual. The construction is
+
+      sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2
+
+  with neighbours drawn from EVERY observation on the same side of the cutoff, not just those inside the
+  bandwidth. Measured against StataNow 19.5 at h=0.25826680128621, b=0.39105731477097, p=1, all six k to 14
+  digits: `0.09417494245789 / 0.09879215903689 / 0.09961424382821 / 0.10053255043148 / 0.09974291585063 /
+  0.10058850439196`.
+
+  The default `vce` therefore becomes `nn 3`, which is Stata's own. The 6.2% "default standard error does
+  not match Stata" gap this project had recorded disappears: it was never a formula error, only a different
+  estimator. `hc0`-`hc3` remain available and remain exact.
+
+- **`dropmissing` on `rdrandinf` and `rdwinselect`.** The audit said the `rdrandinf` ado "never reads it".
+  It does -- line 225/229 forwards it to `rdwinselect`, where (ado 50-61) it selects which of two sentences
+  to print. Measured with 40 of 500 covariate values missing: the recommended window, the p-value and every
+  `r()` value are identical with and without the option. Both commands now accept it and emit Stata's
+  message.
+
 ### Fixed
 
 - **A documentation bug that outlived a code bug: `error.md` carried a `tau_bc` value that was never

@@ -8885,6 +8885,31 @@ Both reproduce Stata to 14 digits when fed Stata's own h and b, at three polynom
 | 1 | 0.79256793983785 | 0.79618627185987 |
 | 2 | 0.78992231152867 | 0.79988856219598 |
 
+**Variance estimator (`vce`)**
+
+`vce="nn"` is Stata's DEFAULT estimator -- `rdrobust y x` with no `vce()` option uses `nn 3` -- and it is
+reproduced exactly:
+
+    sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2
+
+with the neighbours drawn from EVERY observation on the same side of the cutoff, not just those inside the
+bandwidth. Both details are load-bearing: the textbook Rice divisor `(1/(2k)) * sum (y_i - y_j)^2`
+reproduces k=1 exactly under either pool, so a single-k check cannot tell them apart. Measured against
+StataNow 19.5 at h=0.25826680128621, b=0.39105731477097, p=1:
+
+| k | Stata | this package |
+|---|---|---|
+| 1 | 0.09417494245789 | 0.09417494245789 |
+| 2 | 0.09879215903689 | 0.09879215903689 |
+| 3 | 0.09961424382821 | 0.09961424382821 |
+| 4 | 0.10053255043148 | 0.10053255043148 |
+| 5 | 0.09974291585063 | 0.09974291585063 |
+| 6 | 0.10058850439196 | 0.10058850439196 |
+
+`vce="hc0"`, `"hc1"`, `"hc2"` and `"hc3"` are also available and exact; they are different estimators, not
+corrections of `nn`. Before this release the default was `hc0`, which is where the recorded 6.2% "default
+standard error does not match Stata" gap came from.
+
 `rdmc` and `rdms` report `tau_bc` by default and `tau` under `conventional=True` (their ado files' lines 534-537), so the flag selects between two real quantities rather than relabelling one.
 
 **Signature**

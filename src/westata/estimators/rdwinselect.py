@@ -27,20 +27,29 @@ import pandas as pd
 def _binomial_pvalue(count_treated: int, count_total: int) -> float:
     """Stata's ``bitest treated = 1/2``: two-sided p-value against a probability of ONE HALF.
 
+    Two things have to be right.
+
     The null is NOT the sample-wide treated share. Stata tests whether the window holds equal numbers
     above and below the cutoff, so the hypothesised probability is 0.5 however lopsided the whole
-    sample is. Using the sample share collapsed every p-value to 0 on a sample that is 97.6% treated.
-    MEASURED against Stata on bw_n1000 for the windows 10/10, 15/20, 20/35: this returns 1.000000,
-    0.499560, 0.058064, which are Stata's 1.000, .49955983, .05806415.
+    sample is. Using the sample share collapsed every p-value to zero on a sample that is 97.6%
+    treated.
+
+    The two-sided p-value doubles the SMALLER tail, ``2 * min(P(X<=k), P(X>=k))``, and is not
+    ``2 * P(X>=k)``. Those agree only while ``k <= n/2``. On the rd_fixture the window with 36 below
+    and 34 above (n = 70) has ``2 * P(X>=34) = 0.95 x 2``, which saturates at 1.0, while Stata reports
+    ``r(p) = 0.90497452645946`` -- that is the smaller (upper) tail doubled. MEASURED: Stata's own
+    ``bitest t = 1/2`` on 34 of 70 returns 0.90497452645946, matching this function.
     """
 
     if count_total == 0:
         return float("nan")
-    tail = (
-        sum(math.comb(count_total, i) for i in range(count_treated, count_total + 1))
-        / 2.0**count_total
-    )
-    return min(1.0, 2.0 * tail)
+    lower = sum(
+        math.comb(count_total, i) for i in range(0, count_treated + 1)
+    ) / 2.0**count_total
+    upper = sum(
+        math.comb(count_total, i) for i in range(count_treated, count_total + 1)
+    ) / 2.0**count_total
+    return min(1.0, 2.0 * min(lower, upper))
 
 
 def _balance_pvalue(

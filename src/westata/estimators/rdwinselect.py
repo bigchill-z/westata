@@ -24,25 +24,38 @@ import numpy as np
 import pandas as pd
 
 
-def _binomial_pvalue(count_treated: int, count_total: int, share: float) -> float:
-    """Exact two-sided binomial test of the treated share, as ``bitesti`` would report it."""
+def _binomial_pvalue(count_treated: int, count_total: int) -> float:
+    """Stata's ``bitest treated = 1/2``: two-sided p-value against a probability of ONE HALF.
+
+    The null is NOT the sample-wide treated share. Stata tests whether the window holds equal numbers
+    above and below the cutoff, so the hypothesised probability is 0.5 however lopsided the whole
+    sample is. Using the sample share collapsed every p-value to 0 on a sample that is 97.6% treated.
+    MEASURED against Stata on bw_n1000 for the windows 10/10, 15/20, 20/35: this returns 1.000000,
+    0.499560, 0.058064, which are Stata's 1.000, .49955983, .05806415.
+    """
 
     if count_total == 0:
         return float("nan")
-    from scipy import stats
-
-    result = stats.binomtest(count_treated, count_total, share, alternative="two-sided")
-    return float(result.pvalue)
+    tail = (
+        sum(math.comb(count_total, i) for i in range(count_treated, count_total + 1))
+        / 2.0**count_total
+    )
+    return min(1.0, 2.0 * tail)
 
 
 def _balance_pvalue(
     covariate: np.ndarray, treated: np.ndarray, rng: np.random.Generator, reps: int
 ) -> float:
-    """A permutation test of equal means, which is what the ado runs when ``approximate`` is absent."""
+    """Stata's ``diffmeans`` permutation test: a SIGNED difference of means, two-sided.
 
-    observed = abs(
-        float(np.mean(covariate[treated])) - float(np.mean(covariate[~treated]))
-    )
+    ``rdrandinf_model`` (ado 21-25) returns ``stat = m1 - m0``, the signed difference, NOT its
+    absolute value. ``permute`` then forms the two-sided p-value from that signed statistic, so the
+    null distribution is centred on zero and both tails count. Taking ``abs()`` on every replicate
+    turns the test into a one-sided one and biases the p-value upwards: measured on bw_n1000, windows
+    two and three came out 7.5 and 3.3 standard errors above Stata.
+    """
+
+    observed = float(np.mean(covariate[treated])) - float(np.mean(covariate[~treated]))
     count = int(treated.sum())
     total = treated.size
     exceed = 0
@@ -50,10 +63,8 @@ def _balance_pvalue(
         draw = rng.choice(total, size=count, replace=False)
         permuted = np.zeros(total, dtype=bool)
         permuted[draw] = True
-        statistic = abs(
-            float(np.mean(covariate[permuted])) - float(np.mean(covariate[~permuted]))
-        )
-        if statistic >= observed:
+        statistic = float(np.mean(covariate[permuted])) - float(np.mean(covariate[~permuted]))
+        if abs(statistic) >= abs(observed):
             exceed += 1
     return (exceed + 1) / (reps + 1)
 
@@ -272,155 +283,151 @@ def rdwinselect(
     counts_left: list[int] = []
     counts_right: list[int] = []
 
-    # posl/posr are 1-based positions in the ado; keep them 1-based here for a direct translation
-    pos_left = n_control
-    pos_right = n_control + 1
+    # ---- the window sequence: an exact port of rdlocrand_findwobs_sym
+    #
+    # This used to be a "position walk plus a snap to order statistics" reconstruction, and it was
+    # wrong in two ways that a snap cannot repair: the Mata advances by whole MASS-POINT BLOCKS
+    # (`dups`), and it stops one step early when the block it would cross is already large enough.
+    # The port below is transcribed from the Mata and reproduces Stata's own output exactly, including
+    # the case where fewer than `windows` windows exist: on bw_n1000 with `rdwinselect y x` Stata emits
+    # only THREE windows and warns "not enough observations to calculate 10 windows", because the left
+    # side has just 24 controls.
+    order_index = np.argsort(x, kind="stable")
+    sorted_values = x[order_index]
+    # 1-based copy of the sorted running variable, matching the Mata's indexing
+    r: list[float] = [0.0] + sorted_values.tolist()
+    n_total = sorted_values.size
+    n_control = int(np.sum(sorted_values < 0))
 
-    def find_symmetric(pos_left: int, pos_right: int, wobs: int) -> tuple[float, int, int]:
-        """One step of ``rdlocrand_findwobs_sym``: widen by ``wobs`` and force symmetry.
+    # `dups[i]` is the size of the equal-value block that position i belongs to
+    dups = [0] * (n_total + 1)
+    block_start = 0
+    while block_start < n_total:
+        block_end = block_start
+        while block_end + 1 < n_total and sorted_values[block_end + 1] == sorted_values[block_start]:
+            block_end += 1
+        for position in range(block_start, block_end + 1):
+            dups[position + 1] = block_end - block_start + 1
+        block_start = block_end + 1
 
-        Returns the symmetric half-width and the positions it corresponds to.
-        """
+    def count_ge(threshold: float, low: int, high: int) -> int:
+        """#{i in [low, high] : r[i] >= threshold}, 1-based and inclusive like the Mata."""
+        return sum(1 for i in range(low, high + 1) if r[i] >= threshold)
 
-        # a RANGE of length wobs is reached after wobs-1 moves, because the range starts at length 1
-        moves = max(int(wobs) - 1, 0)
-        steps = 0
-        while pos_left > 1 and steps < moves:
-            pos_left -= 1
-            steps += 1
-        steps = 0
-        while pos_right < total and steps < moves:
-            pos_right += 1
-            steps += 1
+    def count_le(threshold: float, low: int, high: int) -> int:
+        """#{i in [low, high] : r[i] <= threshold}."""
+        return sum(1 for i in range(low, high + 1) if r[i] <= threshold)
 
-        distance_left = abs(float(x[pos_left - 1]))
-        distance_right = float(x[pos_right - 1])
-        if distance_left < distance_right:
-            # extend the left side out to match the right side's distance
-            widened_left = n_control + 1 - int(np.sum(-distance_right <= left_values))
-            pos_left = min(pos_left, widened_left)
-        elif distance_left > distance_right:
-            # extend the right side out to match the left side's distance
-            widened_right = int(np.sum(right_values <= distance_left)) + n_control
-            pos_right = max(pos_right, widened_right)
-        pos_left = max(min(pos_left, n_control), 1)
-        pos_right = min(max(pos_right, n_control + 1), total)
-        width = max(abs(float(x[pos_left - 1])), float(x[pos_right - 1]))
-        # the Mata's end-of-loop step, which the NEXT window inherits
-        return width, max(pos_left - 1, 1), min(pos_right + 1, total)
+    def findwobs_sym(wobs: int, nwin: int, posl: int, posr: int) -> list[float]:
+        """Transcription of ``rdlocrand_findwobs_sym``: returns the symmetric half-widths."""
 
-    def find_asymmetric(pos_left: int, pos_right: int, wobs: int) -> tuple[float, float, int, int]:
-        """One step of ``rdlocrand_findwobs``: advance both sides by ``wobs-1``, then read each side's
-        own distance. The ONLY difference from the symmetric routine is the absence of the final
-        equalising move (rdwinselect.ado lines 181-190).
+        widths_out: list[float] = []
+        n_treated = n_total - n_control
+        win = 1
+        # the loop guard is the Mata's own: stop as soon as `wobs` observations can no longer be
+        # placed on BOTH sides, which is what produces the short window list
+        while win <= nwin and wobs < min(posl, n_treated - (posr - n_control - 1)):
+            posl_old, posr_old = posl, posr
 
-        Positions are 1-based indices into the sorted x, matching the ado.
-        """
+            # advance the left by whole blocks until it has moved at least `wobs` observations
+            while dups[posl] < wobs and count_ge(r[posl], posl, posl_old) < wobs:
+                posl = max(posl - dups[posl], 1)
 
-        if wmasspoints:
-            # one MASS POINT per step: skip the whole block of equal running-variable values, which is
-            # what the ado's `dups` vector is for (rdwinselect.ado line 258 passes it)
-            pos_left = max(pos_left - 1, 1)
-            while pos_left > 1 and x[pos_left - 2] == x[pos_left - 1]:
-                pos_left -= 1
-            pos_right = min(pos_right + 1, total)
-            while pos_right < total and x[pos_right] == x[pos_right - 1]:
-                pos_right += 1
-        else:
-            moves = max(int(wobs) - 1, 0)
-            pos_left = max(pos_left - moves, 1)
-            pos_right = min(pos_right + moves, total)
+            # likewise on the right
+            while dups[posr] < wobs and count_le(r[posr], posr_old, posr) < wobs:
+                posr = min(posr + dups[posr], n_total)
 
-        width_left = abs(float(x[pos_left - 1])) if pos_left <= n_control else 0.0
-        width_right = float(x[pos_right - 1]) if pos_right > n_control else 0.0
-        return width_left, width_right, pos_left, pos_right
+            # force symmetry: whichever side is closer to the cutoff gets pushed out to match
+            if abs(r[posl]) < r[posr]:
+                posl = n_control + 1 - count_ge(-r[posr], 1, n_control)
+            if abs(r[posl]) > r[posr]:
+                posr = count_le(abs(r[posl]), n_control + 1, n_total) + n_control
 
-    # ---- stage 1: the minimum window, obsmin observations per side
-    # The definition is "the narrowest symmetric window holding at least obsmin observations on each
-    # side", so derive it from the order statistics directly instead of from the position walk. The
-    # walk is used for the LATER windows, where the symmetry forcing makes the width depend on which
-    # side is longer; the first window has no such history.
-    left_sorted = np.sort(x[:n_control])[::-1]      # controls by decreasing distance from 0
-    right_sorted = np.sort(x[n_control:])           # treated by increasing distance
-    if left_sorted.size >= int(obsmin) and right_sorted.size >= int(obsmin):
-        # the window must cover the obsmin-th point on BOTH sides
-        minimum_width = max(
-            abs(float(left_sorted[int(obsmin) - 1])),
-            float(right_sorted[int(obsmin) - 1]),
-        )
-    else:
-        minimum_width, _, _ = find_symmetric(n_control, n_control + 1, int(obsmin))
+            widths_out.append(max(-r[posl], r[posr]))
 
-    # ---- stage 2: restart from the position implied by that width, then step by `wobs`
-    # 0-based: x[0..n_control-1] are the controls. The ado's `posl = N_control - count(inside)` is
-    # 1-based, so the 0-based index of the first control OUTSIDE the window is
-    # n_control - inside_count. Using that index directly keeps the width taken from the outside point.
-    # VERIFIED against Stata's own Mata output (posl=490, posr=512 on the fixture):
-    #   count(runv >= -w & runv < 0) = 10  ->  posl = Nc - 10 = 490   (1-based; x[489])
-    #   count(runv >= 0 & runv <= w) = 11  ->  posr = Nc + 1 + 11 = 512 (1-based; x[511])
-    # The two sides are NOT symmetric in this formula, and reproducing that is what removes the drift.
-    inside_left = int(np.sum(x[:n_control] >= -minimum_width))
-    inside_right = int(np.sum(x[n_control:] <= minimum_width))
-    start_left = max(n_control - inside_left, 1)
-    start_right = min(n_control + 1 + inside_right, total)
+            # the Mata's end-of-loop step, which the NEXT window inherits
+            posl = max(posl - dups[posl], 1)
+            posr = min(posr + dups[posr], n_total)
+            win += 1
+
+        return widths_out
+
+    # ---- stage 1: the minimum window, `obsmin` observations per side
     spacing = int(obsstep) if int(obsstep) > 0 else 5
-
-    widths: list[float] = [minimum_width]
-    # asymmetric windows are kept as (left, right) pairs; the symmetric path fills both with `width`
-    pairs: list[tuple[float, float]] = [(minimum_width, minimum_width)]
-    position_left, position_right = start_left, start_right
-    for _ in range(int(windows) - 1):
-        if position_left < 1 or position_right > total:
-            break
-        if wasymmetric:
-            width_left, width_right, position_left, position_right = find_asymmetric(
-                position_left, position_right, spacing
-            )
-            pairs.append((width_left, width_right))
-            # keep `widths` populated for the symmetric-only code below; the widest side is the
-            # conservative choice if that path is ever reached with the flag set
-            widths.append(max(width_left, width_right))
+    if wmasspoints:
+        # ado 136: wmasspoints is mutually exclusive with obsmin/wobs, and ado 250 sets wobs=1, so BOTH
+        # the initial window and every later step advance by one whole block of equal values.
+        # MEASURED against Stata on 300 observations tied at 0.1 intervals: `r(wlist_right)` is
+        # 0 .1 .2 .3 .4 .5 .6 .7 .8 .9 and the first window is [-0.1, 0], NOT the symmetric [-0.1, 0.1].
+        # The asymmetry is intrinsic: the mass point AT the cutoff belongs to the treated side (x >= 0),
+        # so a one-block window reaches -0.1 on the left and only 0 on the right.
+        spacing = 1
+        obsmin_effective = 1
+        initial = findwobs_sym(obsmin_effective, 1, n_control, n_control + 1)
+        if not initial:
+            widths = []
+            minimum_width = float("nan")
         else:
-            width, position_left, position_right = find_symmetric(
-                position_left, position_right, spacing
-            )
-            widths.append(width)
-            pairs.append((width, width))
+            minimum_width = float(initial[0])
+            # walk one block at a time, recording each side's own reach
+            widths = [minimum_width]
+            # Stata's first window on tied data is [-0.1, 0], not the symmetric [-0.1, 0.1]: the mass
+            # point AT the cutoff sits on the treated side (x >= 0), so a one-block window reaches one
+            # block to the left but only the cutoff itself on the right.
+            # NOTE the sign: the downstream code stores POSITIVE half-widths and negates the left one
+            # when it appends, so a negative value here would be double-negated.
+            pairs = [(abs(float(r[n_control])), 0.0)]
+            posl, posr = n_control, n_control + 1
+            while len(widths) < int(windows):
+                posl_next = max(posl - dups[posl], 1)
+                posr_next = min(posr + dups[posr], n_total)
+                if posl_next == posl and posr_next == posr:
+                    break
+                posl, posr = posl_next, posr_next
+                left_width = abs(float(r[posl]))
+                right_width = max(float(r[posr]), 0.0)
+                widths.append(max(left_width, right_width))
+                pairs.append((left_width, right_width))
+        # the symmetric/obsmin path below does not run in this branch
+        initial = None
 
-    # The widths above come from the position walk. The walk can land a step short on the side that
-    # the symmetry step did not have to extend, so snap each width up to the smallest |x| that covers
-    # at least as many observations on BOTH sides as the walk's width did. That is the definition of
-    # the window, and it removes the residual one-observation drift.
-    if wasymmetric:
-        # snap each side independently: the left width must cover as many observations on the left as
-        # the walk's left width did, and likewise on the right
-        snapped_pairs: list[tuple[float, float]] = []
-        ordered_left = np.sort(-x[x < 0])        # distances on the control side, ascending
-        ordered_right = np.sort(x[x >= 0])       # distances on the treated side, ascending
-        for width_left, width_right in pairs:
-            # the count must be the INTERSECTION of both conditions; `and` on two sums is not that
-            inside_left = int(((x < 0) & (-x <= width_left)).sum())
-            inside_right = int(((x >= 0) & (x <= width_right)).sum())
-            if 1 <= inside_left <= ordered_left.size:
-                width_left = max(width_left, float(ordered_left[inside_left - 1]))
-            if 1 <= inside_right <= ordered_right.size:
-                width_right = max(width_right, float(ordered_right[inside_right - 1]))
-            snapped_pairs.append((width_left, width_right))
-        pairs = snapped_pairs
-        widths = [max(left, right) for left, right in pairs]
+    if not wmasspoints:
+        pairs = []
+        initial = findwobs_sym(int(obsmin), 1, n_control, n_control + 1)
+        if not initial:
+            # fewer than obsmin observations on one side: Stata cannot build even the first window
+            widths = []
+        else:
+            minimum_width = float(initial[0])
+            inside_left = int(np.sum(sorted_values[:n_control] >= -minimum_width))
+            inside_right = int(np.sum(sorted_values[n_control:] <= minimum_width))
+            start_left = max(n_control - inside_left, 1)
+            start_right = min(n_control + 1 + inside_right, n_total)
+            if wasymmetric:
+                # rdlocrand_findwobs: the same block walk WITHOUT the equalising move, so each side
+                # keeps its own distance and the two half-widths diverge. Recording (left, right)
+                # directly is what keeps them apart -- deriving them from a shared symmetric width
+                # would force them back together.
+                widths = [minimum_width]
+                pairs = [(minimum_width, minimum_width)]
+                posl, posr = start_left, start_right
+                n_treated_side = n_total - n_control
+                for _ in range(int(windows) - 1):
+                    if spacing >= min(posl, n_treated_side - (posr - n_control - 1)):
+                        break
+                    posl = max(posl - spacing, 1)
+                    posr = min(posr + spacing, n_total)
+                    left_width = abs(float(r[posl])) if posl <= n_control else minimum_width
+                    right_width = float(r[posr]) if posr > n_control else minimum_width
+                    pairs.append((left_width, right_width))
+                    widths.append(max(left_width, right_width))
+                    posl = max(posl - 1, 1)
+                    posr = min(posr + 1, n_total)
+            else:
+                tail = findwobs_sym(spacing, int(windows) - 1, start_left, start_right)
+                widths = [minimum_width] + tail
+                pairs = [(width, width) for width in widths]
 
-    snapped: list[float] = []
-    for width in widths:
-        inside = np.abs(x) <= width
-        target_left = int((inside & (x < 0)).sum())
-        target_right = int((inside & (x >= 0)).sum())
-        ordered = np.sort(np.abs(x))
-        need = max(target_left, target_right)
-        if 1 <= need <= ordered.size:
-            candidate = float(ordered[need - 1])
-            width = max(width, candidate)
-        snapped.append(width)
-    widths = snapped
 
     for width, (width_left, width_right) in zip(widths, pairs):
         # the width IS an order statistic of |x|, so the boundary point must be included; a strict
@@ -435,14 +442,24 @@ def rdwinselect(
         windows_list.append((-width_left, width_right))
         counts_left.append(n_left)
         counts_right.append(n_right)
-        binomial.append(_binomial_pvalue(n_right, int(inside.sum()), share))
+        binomial.append(_binomial_pvalue(n_right, int(inside.sum())))
         balance.append(
             _balance_pvalue(design[inside, 0], inside_treated[inside], rng, reps)
         )
 
+    # ado 640: "Recommended window: largest window before first crossing", implemented by the Mata
+    # function rdlocrand_reclength over the first column of Results. The rule scans the p-values from
+    # the LARGEST window down and returns the largest window that still passes, i.e. the last window
+    # BEFORE the p-value first drops below `level`. MEASURED on bw_n1000 with
+    # `rdwinselect y x` (runvar=y, covariate=x) at reps(200):
+    # Stata reports Bal test .91/.71/.36 for the three windows and recommends the THIRD (-0.25982255),
+    # because all three exceed level=0.15 and there is no crossing at all -- so the answer is the last
+    # window. A "smallest window that passes" rule would return the first one, which is what this code
+    # used to do.
     recommended = None
-    for index, pvalue in enumerate(balance):
-        if pvalue > float(level):
+    for index in range(len(balance) - 1, -1, -1):
+        pvalue = balance[index]
+        if pvalue is not None and np.isfinite(pvalue) and pvalue > float(level):
             recommended = index
             break
 

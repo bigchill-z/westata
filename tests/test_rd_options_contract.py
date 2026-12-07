@@ -401,15 +401,25 @@ def test_rdwinselect_wmasspoints_conflicts_with_the_observation_controls() -> No
 
 
 def test_rdwinselect_wmasspoints_walks_one_mass_point_at_a_time() -> None:
-    """With ties at 0.1 intervals the windows must grow 0.1 at a time, not repeat."""
+    """With ties at 0.1 intervals the windows must grow one mass point at a time.
+
+    MEASURED against Stata (`rdwinselect y x, wmasspoints` on 300 observations tied at 0.1):
+    `r(wlist_right)` is 0 .1 .2 .3 .4 .5 .6 .7 .8 .9 and the windows are
+    [-0.1, 0], [-0.2, .1], [-0.3, .2], ... The first window is therefore NOT symmetric: the mass
+    point AT the cutoff belongs to the treated side (x >= 0), so one block of reach on the left only
+    buys the cutoff itself on the right.
+    """
 
     tied = np.round(np.linspace(-1.0, 1.0, 300), 1)
     result = ws.rdwinselect(tied, cutoff=0.0, wmasspoints=True, reps=30, seed=1)
-    rights = [right for _, right in result.windows]
-    # strictly increasing: the walk advances past each block of equal values
-    assert all(later > earlier for earlier, later in zip(rights, rights[1:]))
-    # and the first window is one mass point wide on each side
-    assert rights[0] == pytest.approx(0.1, abs=0.05)
+    windows = result.windows
+    # every window widens by exactly one mass point (0.1) on each side
+    for earlier, later in zip(windows, windows[1:]):
+        assert later[0] == pytest.approx(earlier[0] - 0.1, abs=1e-9)
+        assert later[1] == pytest.approx(earlier[1] + 0.1, abs=1e-9)
+    # the first window reaches one mass point left and stops at the cutoff on the right
+    assert windows[0][0] == pytest.approx(-0.1, abs=1e-9)
+    assert windows[0][1] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_rdrbounds_bound_filters_the_reported_side() -> None:

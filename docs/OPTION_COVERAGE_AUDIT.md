@@ -1013,7 +1013,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `p(#)`/`q(#)` | `order=`/`bias_order=` | ✅ | 同上 | `q=0` 是哨兵（→`p+1`），本包默认即 0 |
 | `deriv(#)` | `deriv=` | ✅ | 同上 | |
 | `kernel()` | `kernel=` | ✅ | 同上 | triangular/epanechnikov/uniform |
-| `bwselect()` | `bwselect=` | ⚠️ | 同上 | 十个选择器均返回；与 Stata 差 0.09%–0.85%，**未逐位** |
+| `bwselect()` | `bwselect=` | ✅ | `_rdbwselect_core.py` | **本轮修复两个真实缺陷**。（1）**`bwrestrict` 完全未实现**：Stata 对每个单侧带宽做 `min(bw, range_side)`（ado 545/546、559/560、571/572）、对池化带宽做 `min(bw, bw_max)`（ado 511/512、580/587/593/599），且 **`bwrestrict` 默认为 on**（ado 244）。我们只用 range 定了 pilot 窗口，所有超出数据范围的带宽都偏大。**病灶是不对称**：bw_n1000 左侧只差 0.11%、右侧差 **7.33%**。**修复后**：`mserd` h 从 **+1.911% → +0.0010%**、b 从 **+2.07% → +0.0014%**；`msetwo` 右侧 h 从 **+7.33% → +0.0035%**。（2）**`msecomb1` 的 b 用错了**：ado 669 是 `min(b_mserd, b_msesum)`，我们直接拄了 `b_mserd`。实测 Stata 返回 `b_msecomb1=0.60720989899935` = **`b_msesum`**，而 `b_mserd=0.60805901905054`，差 0.14%。已改为两侧取 min。**十个选择器已全部实现并对拍**（`cctt`/`esrd`/`esum`/`esettwo` 实为 **Stata 不存在**的选择器，rc=7，不需实现）。**残留**：最差情形从 8.65% 降到 **1.11%**（bw_smooth p=2），非零，已记入 error.md。已固化为 `tests/test_rdbwselect_bwrestrict.py`（9 项） |
 | `covs()` | `covs=` | ✅ | 同上 | |
 | `covs_drop(off\|invsym\|pinv)` | `covs_drop=` | ✅ | 本轮新增 | 默认 `pinv`，与 ado 第 208 行一致 |
 | `precision(double\|single)` | `precision=` | ✅ | 本轮新增 | ado 第 36–41 行 |
@@ -1128,7 +1128,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdsensitivity.py` | 结构正确，无 Stata 数值对拍 |
+| `cutoff`/`window` | `cutoff=`/`window=` | ✅ | `rdsensitivity.py` | **本轮首次数值对拍**。Stata `wlist(0.05 0.10 0.15) reps(200) seed(4)` 返回 `r(results)` 11×3。单次对比最大差 **0.12**，但那是**参考值自己的抽样噪声**：`reps(200)` 的置换 p 值标准误差 `sqrt(p(1-p)/200)` 高达 0.035。改用 **8 个 seed × 500 次（每格 4000 抽样）的均值**作为参考后，我们 reps=5000 的结果**平均差 0.0078、最大 0.0371**，33 格中 29 格在合并 3σ 内。**公式正确，差异全部来自随机流**。已固化为 `tests/test_rdsensitivity_stata_parity.py`（6 项） |
 | `STATistic()` | `statistic=` | ✅ | 本轮 | diffmeans/ksmirnov/ranksum |
 | `VCE()` | `vce=` | ✅/⛔ | 本轮 | 实测后修正为**按 `p` 条件**：`p=0` 时**接受且忽略**（Stata 同样忽略，ado 31/369）；`p>0` 时**真实影响结果**（实测 p(1) 下 hc1/hc2/hc3 = 6.967e-10 / 7.505e-10 / 1.367e-09，相差 2 倍），因此拒绝。另：接受集合**仅** `{hc1,hc2,hc3}`，`vce(jackknife)` 会报 Stata 自己的错误“vce must be hc1, hc2, or hc3”（实测）——旧行说“默认 jackknife”是错的 |
 | `ci_alpha(#)` | `ci_alpha=` 或 `ci_level=` | ✅ | 本轮 | **Stata 命名的是 alpha（0.05），本包命名的是 level（0.95）**；`ci_alpha=0.10` → `ci_level=0.9`，已验证 |
@@ -1143,7 +1143,7 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 
 | Stata 选项 | westata 对应 | 状态 | 证据 | 备注 |
 |---|---|---|---|---|
-| `cutoff`/`window` | `cutoff=`/`window=` | ⚠️ | `rdrbounds.py` | 结构正确，无 Stata 数值对拍 |
+| `cutoff`/`wlist()` | `cutoff=`/`window=` | ✅ | `rdrbounds.py` | **本轮修复了一个真实的契约缺陷**：Stata 声明的是 `wlist(numlist)`（ado 14），返回 `r(lbound)`/`r(ubound)` 为 **gammas × windows**；而我们的 `window=` **只接受标量**，`wlist(0.1 0.2)` 根本无法翻译，且不报错——第二个窗口永远不可达。**已修**：`window=` 现在接受列表，结果按 **gamma-major** 排列，与 Stata 矩阵一致；标量仍兼容。**实测**（bw_n1000，`wlist(0.1 0.2) gammalist(0.5 1 1.5) reps(200) seed(4)`）：Stata `r(lbound)` 全 0，`r(ubound)` 仅 `(3,1)=0.045`；我们两个矩阵都是 3×2、且除该格外全 0（该格 0.045 = 9/200，在置换噪声内）。已固化为 `tests/test_rdrbounds_wlist_contract.py`（7 项） |
 | `GAMMAlist()` | `gammas=` | ✅ | `rdrbounds.py` | 名字不同，同一概念 |
 | `expgamma(numlist)` | `expgamma=` | ✅ | 本轮 | **与 `gammas` 同一个网格的另一种拼写**（ado 110–124）；两者同时给则报错 |
 | `bound(both\|upper\|lower)` | `bound=` | ✅ | 本轮 | 只是**过滤哪一侧报告**（ado 278/332/370），计算不变 |

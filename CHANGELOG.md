@@ -9,7 +9,71 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ## [0.7.2] - 2026-12-07
 
+### Fixed
+
+- **`rdbwselect`: `bwrestrict` was not implemented at all — the real cause of the bandwidth gap.**
+  Stata clamps every side-specific bandwidth against that side's data range (`rdbwselect.ado` 545/546,
+  559/560, 571/572) and every pooled bandwidth against `bw_max = max(range_l, range_r)` (ado 511/512,
+  580/587/593/599). `bwrestrict` defaults to **on** (ado 244), so this is part of the default answer. We
+  computed the ranges and used them only to size the pilot window, so any optimum past its side's range
+  came back too large.
+
+  The tell was the **asymmetry**: on `bw_n1000` the left side was off by 0.11% and the right by 7.33% —
+  a missing clamp on one side, not a wrong formula, which would miss symmetrically.
+
+  | selector | before | after |
+  | --- | --- | --- |
+  | `mserd` h | +1.911% | **+0.0010%** |
+  | `mserd` b | +2.07% | **+0.0014%** |
+  | `msetwo` right h | +7.33% | **+0.0035%** |
+  | `msetwo` right b | +7.78% | **+0.0036%** |
+
+  `bwrestrict=False` is now exposed and demonstrably loosens the bound.
+
+- **`rdbwselect`: `msecomb1`'s bias bandwidth took the wrong source.** `ado` 669 is
+  `b_msecomb1 = min((b_mserd, b_msesum))`; we copied `b_mserd`. Measured, Stata returns
+  `b_msecomb1 = 0.60720989899935`, which is `b_msesum`, while `b_mserd = 0.60805901905054` — 0.14% off.
+  Now takes the minimum on both sides.
+
+- **`rdrbounds`: `wlist()` accepts a list, as Stata's `wlist(numlist)` does.** `window=` was scalar-only,
+  so a do-file saying `rdrbounds y x, wlist(0.1 0.2)` could not be ported — the second window was
+  unreachable and nothing raised an error. Results are now laid out **gamma-major**, matching Stata's
+  `r(lbound)` / `r(ubound)` which are `gammas × windows`. A scalar still works.
+
+- **`rdwinselect`: `order=` added, with Stata's automatic `approximate` linkage.** `rdwinselect.ado` 40 is
+  `if `p'>0 local approximate "approximate"`, so asking for a polynomial order automatically selects the
+  large-sample p-value; there is no way to ask for `p>0` without it.
+
+### Verified
+
+- **`rdsensitivity`: first numeric comparison of its window option.** The audit had listed
+  `cutoff`/`window` as "structurally correct, no Stata comparison". Comparing against a single Stata run
+  at `reps(200)` showed differences up to 0.12, which looked like a broken formula. It was the *reference*
+  that was noisy: a 200-draw permutation p-value has standard error `sqrt(p(1-p)/200)`, up to 0.035 near
+  p=0.5. Averaging eight Stata runs of 500 draws each (4000 draws per cell) and comparing against our
+  `reps=5000` run gives a **mean difference of 0.0078 and a maximum of 0.0371** across the 11 × 3 grid, so
+  the formula is right and the gap was sampling noise.
+
+- **`rdbwselect`: all ten selectors enumerated and compared.** `mserd`, `msetwo`, `msesum`, `msecomb1`,
+  `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. The names `cctt`, `esrd`, `esum`,
+  `esettwo`, `escomb1`, `escomb2` return **rc=7 in Stata** — they do not exist, so there was nothing to
+  implement.
+
+### Known remaining gap
+
+- **`rdbwselect` is not yet exact on every dataset.** After the clamp, `bw_n1000` agrees to +0.001%..+0.003%
+  but `bw_n4000` is +0.062%..+0.274% and `bw_smooth` −0.556%..+1.109%. The worst case improved from 8.65%
+  to 1.11%; it is not zero. Recorded in `error.md` 524 rather than hidden behind a loose tolerance.
+
+- **`rdwinselect`'s window search still does not reproduce Stata.** On `bw_n1000` Stata recommends
+  `w = −0.25982254743576`; we return `recommended = None` with ten windows whose p-values are all 0.005.
+  Established so far: `Obs_k = obsmin + k·wobs` (confirmed across three `(obsmin, wobs)` combinations), that
+  `Obs` is a **step counter** and not a count of observations inside the window (138 fall inside while 20 is
+  reported), and that Stata's default run produces only **3** windows and warns that 10 are unreachable. The
+  `wmin` formula and the advance rule are still unsolved; `error.md` 519-521 record what was ruled out.
+
 ### Added
+
 
 - **`tau_bc`: the CCT (2014) bias-corrected point estimate, reproduced to 14 digits.**
   `RDRobustResults` gains `tau_bc` (`e(tau_bc)`); `tau` remains `e(tau_cl)`, which is what Stata's main

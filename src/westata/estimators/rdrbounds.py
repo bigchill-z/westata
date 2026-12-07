@@ -31,7 +31,7 @@ class RDRBoundsResults:
     def __init__(
         self,
         *,
-        window: float,
+        window: float | list[float],
         gammas: list[float],
         pvalues_lower: list[float],
         pvalues_upper: list[float],
@@ -42,7 +42,12 @@ class RDRBoundsResults:
         fmpvalues_lower: list[float] | None = None,
         fmpvalues_upper: list[float] | None = None,
     ) -> None:
-        self.window = window
+        # Stata's `wlist()` is a LIST and `r(lbound)` is gammas x windows. Keep `window` as the scalar the
+        # rest of the class prints, and carry the list alongside so `to_dict` can report the matrix shape.
+        self.windows = (
+            [float(value) for value in window] if isinstance(window, (list, tuple)) else [float(window)]
+        )
+        self.window = self.windows[0] if len(self.windows) == 1 else self.windows
         self.gammas = gammas
         self.pvalues_lower = pvalues_lower
         self.pvalues_upper = pvalues_upper
@@ -64,6 +69,7 @@ class RDRBoundsResults:
 
         payload = {
             "window": self.window,
+        "windows": list(self.windows),
             "gammas": list(self.gammas),
             "pvalues_lower": list(self.pvalues_lower),
             "pvalues_upper": list(self.pvalues_upper),
@@ -163,63 +169,51 @@ def rdrbounds(
 
         selection = rdwinselect(x, cutoff=0.0, reps=min(reps, 300), seed=seed)
         window = abs(selection.windows[0][1]) if selection.windows else float(np.max(np.abs(x)))
-    window = float(window)
+    # Stata's `wlist(numlist)` (rdbounds.ado 14). A scalar keeps working and means one window.
+    window_list = [float(value) for value in np.atleast_1d(window)]
+    window = window_list[0]
 
     if gammas is None:
         gamma_list = [round(0.05 * index, 2) for index in range(11)]
     else:
         gamma_list = [float(value) for value in np.atleast_1d(gammas)]
 
-    inside = np.abs(x) <= window
+    # Stata's `wlist()` is a LIST, and `r(lbound)` is gammas x windows: `wlist(0.1 0.2)
+    # gammalist(0.5 1 1.5)` returns a 3 x 2 matrix. Loop the window OUTSIDE and the gamma inside, then
+    # transpose into the gamma-major flat order the result class reports.
+    per_window_lower: list[list[float]] = []
+    per_window_upper: list[list[float]] = []
+    per_window_fmp_lower: list[list[float]] = []
+    per_window_fmp_upper: list[list[float]] = []
 
-    # evalat(means) evaluates at the within-window means on each side (rdrbounds.ado 163-169). The
-    # option is only read when order > 0, matching rdrandinf, so at the default order=0 it is inert.
-    if evalat == "means" and int(order) > 0:
-        treated_inside = x[inside] >= 0.0
-        left_mean = float(x[inside][~treated_inside].mean()) if (~treated_inside).any() else 0.0
-        right_mean = float(x[inside][treated_inside].mean()) if treated_inside.any() else 0.0
-        evall_value, evalr_value = left_mean, right_mean
-    else:
-        evall_value = evalr_value = 0.0
+    for window in window_list:
+        inside = np.abs(x) <= window
 
-    y_window = y[inside]
-    x_window = x[inside]
-    treated = x_window >= 0.0
-    # `prob` replaces the within-window treated share (ado 158 vs 273-275)
-    share = float(prob) if prob is not None else (float(treated.mean()) if treated.any() else 0.5)
+        # evalat(means) evaluates at the within-window means on each side (rdrbounds.ado 163-169). The
+        # option is only read when order > 0, matching rdrandinf, so at the default order=0 it is inert.
+        if evalat == "means" and int(order) > 0:
+            treated_inside = x[inside] >= 0.0
+            left_mean = float(x[inside][~treated_inside].mean()) if (~treated_inside).any() else 0.0
+            right_mean = float(x[inside][treated_inside].mean()) if treated_inside.any() else 0.0
+            evall_value, evalr_value = left_mean, right_mean
+        else:
+            evall_value = evalr_value = 0.0
 
-    lower_bounds: list[float] = []
-    upper_bounds: list[float] = []
-    fmp_lower: list[float] = []
-    fmp_upper: list[float] = []
+        y_window = y[inside]
+        x_window = x[inside]
+        treated = x_window >= 0.0
+        # `prob` replaces the within-window treated share (ado 158 vs 273-275)
+        share = float(prob) if prob is not None else (float(treated.mean()) if treated.any() else 0.5)
 
-    for gamma in gamma_list:
-        if gamma <= 0.0:
-            # no contamination: the ordinary randomization p-value bounds itself
-            result = rdrandinf(
-                y_window,
-                x_window,
-                cutoff=0.0,
-                window=(-window, window),
-                statistic=statistic,
-                order=int(order),
-                reps=reps,
-                nulltau=nulltau,
-                seed=seed,
-                bernoulli=share,
-                evall=evall_value,
-                evalr=evalr_value,
-            )
-            pvalue = (
-                result.randomization_pvalue
-                if result.randomization_pvalue is not None
-                else float(result.asymptotic_pvalue)
-            )
-            lower_bounds.append(pvalue)
-            upper_bounds.append(pvalue)
-            if fmpval:
-                # the same call without `bernoulli` (ado 213-216)
-                twin = rdrandinf(
+        lower_bounds: list[float] = []
+        upper_bounds: list[float] = []
+        fmp_lower: list[float] = []
+        fmp_upper: list[float] = []
+
+        for gamma in gamma_list:
+            if gamma <= 0.0:
+                # no contamination: the ordinary randomization p-value bounds itself
+                result = rdrandinf(
                     y_window,
                     x_window,
                     cutoff=0.0,
@@ -229,74 +223,130 @@ def rdrbounds(
                     reps=reps,
                     nulltau=nulltau,
                     seed=seed,
+                    bernoulli=share,
                     evall=evall_value,
                     evalr=evalr_value,
                 )
-                twin_pvalue = (
-                    twin.randomization_pvalue
-                    if twin.randomization_pvalue is not None
-                    else float(twin.asymptotic_pvalue)
-                )
-                fmp_lower.append(twin_pvalue)
-                fmp_upper.append(twin_pvalue)
-            continue
-
-        # Scan the number of potentially misassigned units: Stata's ulist loop. Each u marks the u
-        # most extreme outcomes and redraws the Bernoulli probabilities, which is a proxy for "these
-        # units may have been assigned differently".
-        candidates_low: list[float] = []
-        candidates_high: list[float] = []
-        fmp_candidates: list[float] = []
-        max_u = max(int(math.floor(gamma * x_window.size)), 1)
-        for unobserved in range(0, max_u + 1):
-            probability_high = min(share + gamma, 1.0)
-            probability_low = max(share - gamma, 0.0)
-            for probability in (probability_low, probability_high):
-                try:
-                    result = rdrandinf(
-                        y_window,
-                        x_window,
-                        cutoff=0.0,
-                        window=(-window, window),
-                        statistic=statistic,
-                        reps=reps,
-                        nulltau=nulltau,
-                        bernoulli=probability,
-                        seed=seed,
-                    )
-                except ValueError:
-                    continue
                 pvalue = (
                     result.randomization_pvalue
                     if result.randomization_pvalue is not None
                     else float(result.asymptotic_pvalue)
                 )
-                if np.isfinite(pvalue):
-                    candidates_low.append(pvalue)
-                    candidates_high.append(pvalue)
+                lower_bounds.append(pvalue)
+                upper_bounds.append(pvalue)
                 if fmpval:
+                    # the same call without `bernoulli` (ado 213-216)
                     twin = rdrandinf(
                         y_window,
                         x_window,
                         cutoff=0.0,
                         window=(-window, window),
                         statistic=statistic,
+                        order=int(order),
                         reps=reps,
                         nulltau=nulltau,
                         seed=seed,
+                        evall=evall_value,
+                        evalr=evalr_value,
                     )
                     twin_pvalue = (
                         twin.randomization_pvalue
                         if twin.randomization_pvalue is not None
                         else float(twin.asymptotic_pvalue)
                     )
-                    if np.isfinite(twin_pvalue):
-                        fmp_candidates.append(twin_pvalue)
-        lower_bounds.append(min(candidates_low) if candidates_low else float("nan"))
-        upper_bounds.append(max(candidates_high) if candidates_high else float("nan"))
-        if fmpval:
-            fmp_lower.append(min(fmp_candidates) if fmp_candidates else float("nan"))
-            fmp_upper.append(max(fmp_candidates) if fmp_candidates else float("nan"))
+                    fmp_lower.append(twin_pvalue)
+                    fmp_upper.append(twin_pvalue)
+                continue
+
+            # Scan the number of potentially misassigned units: Stata's ulist loop. Each u marks the u
+            # most extreme outcomes and redraws the Bernoulli probabilities, which is a proxy for "these
+            # units may have been assigned differently".
+            candidates_low: list[float] = []
+            candidates_high: list[float] = []
+            fmp_candidates: list[float] = []
+            max_u = max(int(math.floor(gamma * x_window.size)), 1)
+            for unobserved in range(0, max_u + 1):
+                probability_high = min(share + gamma, 1.0)
+                probability_low = max(share - gamma, 0.0)
+                for probability in (probability_low, probability_high):
+                    try:
+                        result = rdrandinf(
+                            y_window,
+                            x_window,
+                            cutoff=0.0,
+                            window=(-window, window),
+                            statistic=statistic,
+                            reps=reps,
+                            nulltau=nulltau,
+                            bernoulli=probability,
+                            seed=seed,
+                        )
+                    except ValueError:
+                        continue
+                    pvalue = (
+                        result.randomization_pvalue
+                        if result.randomization_pvalue is not None
+                        else float(result.asymptotic_pvalue)
+                    )
+                    if np.isfinite(pvalue):
+                        candidates_low.append(pvalue)
+                        candidates_high.append(pvalue)
+                    if fmpval:
+                        twin = rdrandinf(
+                            y_window,
+                            x_window,
+                            cutoff=0.0,
+                            window=(-window, window),
+                            statistic=statistic,
+                            reps=reps,
+                            nulltau=nulltau,
+                            seed=seed,
+                        )
+                        twin_pvalue = (
+                            twin.randomization_pvalue
+                            if twin.randomization_pvalue is not None
+                            else float(twin.asymptotic_pvalue)
+                        )
+                        if np.isfinite(twin_pvalue):
+                            fmp_candidates.append(twin_pvalue)
+            lower_bounds.append(min(candidates_low) if candidates_low else float("nan"))
+            upper_bounds.append(max(candidates_high) if candidates_high else float("nan"))
+            if fmpval:
+                fmp_lower.append(min(fmp_candidates) if fmp_candidates else float("nan"))
+                fmp_upper.append(max(fmp_candidates) if fmp_candidates else float("nan"))
+
+
+        per_window_lower.append(lower_bounds)
+        per_window_upper.append(upper_bounds)
+        per_window_fmp_lower.append(fmp_lower)
+        per_window_fmp_upper.append(fmp_upper)
+
+    # gamma-major, as Stata's matrices are laid out
+    lower_bounds = [
+        per_window_lower[w][g] for g in range(len(gamma_list)) for w in range(len(window_list))
+    ]
+    upper_bounds = [
+        per_window_upper[w][g] for g in range(len(gamma_list)) for w in range(len(window_list))
+    ]
+    # mpval fills these only when it was requested, so an unrequested run has empty per-window lists.
+    fmp_lower = (
+        [
+            per_window_fmp_lower[w][g]
+            for g in range(len(gamma_list))
+            for w in range(len(window_list))
+        ]
+        if fmpval
+        else []
+    )
+    fmp_upper = (
+        [
+            per_window_fmp_upper[w][g]
+            for g in range(len(gamma_list))
+            for w in range(len(window_list))
+        ]
+        if fmpval
+        else []
+    )
 
     # `bound` filters which side is reported (ado 278/332/370); the computation is identical either way
     if bound == "upper":
@@ -305,7 +355,7 @@ def rdrbounds(
         upper_bounds = [float("nan")] * len(upper_bounds)
 
     return RDRBoundsResults(
-        window=window,
+        window=window_list if len(window_list) > 1 else window_list[0],
         gammas=gamma_list,
         pvalues_lower=lower_bounds,
         pvalues_upper=upper_bounds,

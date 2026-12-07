@@ -57,6 +57,7 @@ def rdbwselect(
     fuzzy=None,
     weights=None,
     all_selectors: bool = False,
+    bwrestrict: bool = True,
 ) -> RDBWSelectResults:
     """Stata's ``rdbwselect``: CCT bandwidth selectors for RD local-polynomial estimation.
 
@@ -108,6 +109,26 @@ def rdbwselect(
     n = x_scaled.size
     range_left = float(np.max(np.abs(x_left - c))) if x_left.size else 0.0
     range_right = float(np.max(np.abs(x_right - c))) if x_right.size else 0.0
+
+    # ado 511: the pooled selectors are clamped against the WIDER side, not against each side.
+    bw_max = max(range_left, range_right)
+
+    def clamp_side(value: float, side: int) -> float:
+        """ado 545/559/571: `min(bw_side, range_side)` when `bwrestrict` is on (the default)."""
+        if not bwrestrict:
+            return value
+        limit = range_left if side == 0 else range_right
+        if not np.isfinite(value):
+            return value
+        return min(value, limit)
+
+    def clamp_pooled(value: float) -> float:
+        """ado 512/580/587/593/599: pooled selectors clamp against `bw_max`."""
+        if not bwrestrict:
+            return value
+        if not np.isfinite(value):
+            return value
+        return min(value, bw_max)
     eps = math.sqrt(np.finfo(float).eps)
 
     pilot = KERNEL_SCALE[kernel_name] * spread * n ** (-0.2)
@@ -138,13 +159,16 @@ def rdbwselect(
 
     # ---- the three pilots
     d_bw_two = [
-        (result[0] / result[1] ** 2) ** result[3]
-        if np.isfinite(result[0]) and np.isfinite(result[1]) and result[1] != 0.0
-        else float("nan")
-        for result in c_d
+        clamp_side(
+            (result[0] / result[1] ** 2) ** result[3]
+            if np.isfinite(result[0]) and np.isfinite(result[1]) and result[1] != 0.0
+            else float("nan"),
+            side_index,
+        )
+        for side_index, result in enumerate(c_d)
     ]
-    d_bw_sum = ((c_d[0][0] + c_d[1][0]) / (c_d[1][1] + c_d[0][1]) ** 2) ** rate_d
-    d_bw_rd = ((c_d[0][0] + c_d[1][0]) / (c_d[1][1] - c_d[0][1]) ** 2) ** rate_d
+    d_bw_sum = clamp_pooled(((c_d[0][0] + c_d[1][0]) / (c_d[1][1] + c_d[0][1]) ** 2) ** rate_d)
+    d_bw_rd = clamp_pooled(((c_d[0][0] + c_d[1][0]) / (c_d[1][1] - c_d[0][1]) ** 2) ** rate_d)
 
     # ---- the three bias bandwidths
     def bias_stage(h_bias: float | list[float]) -> list[tuple[float, float, float, float]]:
@@ -161,18 +185,25 @@ def rdbwselect(
     c_b_sum = bias_stage(d_bw_sum)
     c_b_rd = bias_stage(d_bw_rd)
 
-    b_two = [to_bandwidth(*result) for result in c_b_two]
-    b_sum = to_bandwidth(
-        c_b_sum[0][0] + c_b_sum[1][0],
-        c_b_sum[1][1] + c_b_sum[0][1],
-        c_b_sum[1][2] + c_b_sum[0][2],
-        c_b_sum[0][3],
+    b_two = [
+        clamp_side(to_bandwidth(*result), side_index)
+        for side_index, result in enumerate(c_b_two)
+    ]
+    b_sum = clamp_pooled(
+        to_bandwidth(
+            c_b_sum[0][0] + c_b_sum[1][0],
+            c_b_sum[1][1] + c_b_sum[0][1],
+            c_b_sum[1][2] + c_b_sum[0][2],
+            c_b_sum[0][3],
+        )
     )
-    b_rd = to_bandwidth(
-        c_b_rd[0][0] + c_b_rd[1][0],
-        c_b_rd[1][1] - c_b_rd[0][1],
-        c_b_rd[1][2] + c_b_rd[0][2],
-        c_b_rd[0][3],
+    b_rd = clamp_pooled(
+        to_bandwidth(
+            c_b_rd[0][0] + c_b_rd[1][0],
+            c_b_rd[1][1] - c_b_rd[0][1],
+            c_b_rd[1][2] + c_b_rd[0][2],
+            c_b_rd[0][3],
+        )
     )
 
     # ---- the final bandwidths
@@ -190,18 +221,25 @@ def rdbwselect(
     c_h_sum = final_stage(b_sum)
     c_h_rd = final_stage(b_rd)
 
-    h_two = [to_bandwidth(*result) for result in c_h_two]
-    h_sum = to_bandwidth(
-        c_h_sum[0][0] + c_h_sum[1][0],
-        c_h_sum[1][1] + c_h_sum[0][1],
-        c_h_sum[1][2] + c_h_sum[0][2],
-        c_h_sum[0][3],
+    h_two = [
+        clamp_side(to_bandwidth(*result), side_index)
+        for side_index, result in enumerate(c_h_two)
+    ]
+    h_sum = clamp_pooled(
+        to_bandwidth(
+            c_h_sum[0][0] + c_h_sum[1][0],
+            c_h_sum[1][1] + c_h_sum[0][1],
+            c_h_sum[1][2] + c_h_sum[0][2],
+            c_h_sum[0][3],
+        )
     )
-    h_rd = to_bandwidth(
-        c_h_rd[0][0] + c_h_rd[1][0],
-        c_h_rd[1][1] - c_h_rd[0][1],
-        c_h_rd[1][2] + c_h_rd[0][2],
-        c_h_rd[0][3],
+    h_rd = clamp_pooled(
+        to_bandwidth(
+            c_h_rd[0][0] + c_h_rd[1][0],
+            c_h_rd[1][1] - c_h_rd[0][1],
+            c_h_rd[1][2] + c_h_rd[0][2],
+            c_h_rd[0][3],
+        )
     )
 
     h_values: dict[str, tuple[float, float]] = {}
@@ -223,7 +261,13 @@ def rdbwselect(
             min(h_values["mserd"][0], h_values["msesum"][0]),
             min(h_values["mserd"][1], h_values["msesum"][1]),
         )
-        b_values["msecomb1"] = b_values["mserd"]
+        # ado 669: _msecomb1 = min((b_mserd, b_msesum)) -- the bias bandwidth takes the MINIMUM too,
+        # not mserd's. MEASURED: Stata returns b_msecomb1 = 0.60720989899935 = b_msesum, while
+        # b_mserd = 0.60805901905054; taking mserd's value here is off by 0.14%.
+        b_values["msecomb1"] = (
+            min(b_values["mserd"][0], b_values["msesum"][0]),
+            min(b_values["mserd"][1], b_values["msesum"][1]),
+        )
     if {"mserd", "msesum", "msetwo"} <= set(h_values):
         h_values["msecomb2"] = (
             float(np.median([h_values["mserd"][0], h_values["msesum"][0], h_values["msetwo"][0]])),

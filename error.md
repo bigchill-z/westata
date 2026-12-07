@@ -12231,3 +12231,62 @@ Stata 推荐窗口  w = -0.25982254743576 / 0.25982254743576
 3. 最后才写代码。
 
 **不要再探测 mlib** —— 本轮花了 4 次尝试，产出为零。
+
+## 524. `bwrestrict` 完全未实现 —— 这是 `rdbwselect` 精度问题的**真正根因**
+
+`rdbwselect.ado` 对每个带宽都做钳制：
+
+```
+431: range_l = c - x_l_min
+432: range_r = x_r_max - c
+511: bw_max  = max((range_l, range_r))
+512: c_bw    = min((c_bw, bw_max))
+
+545/546: d_bw_l = min(d_bw_l, range_l)      d_bw_r = min(d_bw_r, range_r)
+559/560: b_bw_l = min(b_bw_l, range_l)      b_bw_r = min(b_bw_r, range_r)
+571/572: h_bw_l = min(h_bw_l, range_l)      h_bw_r = min(h_bw_r, range_r)
+580/587/593/599: 池化选择器 = min(..., bw_max)
+```
+
+**`bwrestrict` 默认是 on**（ado 244），所以这不是可选优化，是**默认答案的一部分**。
+我们的 `_rdbwselect_core.py` 算出了 `range_left`/`range_right`，但**只用来定 pilot 窗口**，
+所有超出数据范围的带宽都原样返回。
+
+**病灶是不对称**，这是识别的关键：
+
+| | 修复前 | 修复后 |
+|---|---|---|
+| `mserd` h | **+1.911%** | **+0.0010%** |
+| `mserd` b | +2.07% | +0.0014% |
+| `msetwo` 左侧 h | +0.11% | +0.11% |
+| `msetwo` 右侧 h | **+7.33%** | **+0.0035%** |
+
+左侧只差 0.11%、右侧差 7.33% —— **这种不对称就是「缺一个钳制」的指纹**：
+右侧的无约束最优值越过了数据范围，Stata 截断了，我们没截。
+
+**规则**：当一个优化量在**某一侧**系统性偏大、另一侧几乎精确时，先怀疑**边界约束没实现**，
+而不是公式错。公式错通常两侧同向同量。
+
+## 525. `msecomb1` 的 b 抄错了来源
+
+ado 669：`b_msecomb1 = min((b_mserd, b_msesum))`
+
+我们写的是 `b_values["msecomb1"] = b_values["mserd"]`。
+
+实测 Stata `b_msecomb1 = 0.60720989899935`，而 `b_mserd = 0.60805901905054`、
+`b_msesum = 0.60720989899935` —— **答案是 msesum 那个**，差 0.14%。
+
+`msecomb2` 用三者**中位数**（ado 677-679），这个我们原本是对的。
+
+**规则**：`comb` 系列选择器的定义都是「对基础选择器做 min / 中位数」，
+**每个分量都要单独按定义算，不能整组照抄其中一个**。
+
+## 526. 又一次「以为缺的功能其实 Stata 根本没有」
+
+我一度准备实现 `cctt`/`esrd`/`esum`/`esettwo`/`escomb1`/`escomb2` 六个选择器。
+实测 Stata 全部 **rc=7**（不存在）。真正支持的只有 **10 个**：
+`mserd msetwo msesum msecomb1 msecomb2 cerrd certwo cersum cercomb1 cercomb2`。
+
+**规则**：动手实现「缺失的选择器」前，先在 Stata 里逐个跑一遍确认它存在。
+`rc=7` 一次扫描就能排除六个不存在的东西，比读文档快得多。
+（同 516 条：`cctt` 的传闻来自 `cct` 带宽，不是 `bwselect` 的取值。）

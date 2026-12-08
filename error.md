@@ -2,6 +2,42 @@
 
 > 记录每次测试/排障中发现的、与具体任务无关的通用坑。
 
+## 2026-12-08 生成式文档的「源改了、产物没改」与并行污染
+
+修 `ws.VAR` 的文档示例时发现：`docs/api_source/prose_*.json` 是**人写的源**，
+`collect_api_reference.py → api_data.json → render_api_reference.py → API.md/API.zh-CN.md`
+是**机械生成的产物**。两个通用坑：
+
+1. **产物会悄悄落后源码。** 本次重生成前 `API.md` 头部写的是 `0.6.17`，而 `pyproject.toml`
+   已是 `0.7.2`——十几轮发版只改源码、没重生成手册。教训：**发版检查必须核对
+   `API.md` 的版本行与 `pyproject.toml` 一致**；不看版本号会一直以为手册是新的。
+2. **并行会话下重生成会卷入别人的未完成工作。** 我改了 `prose_postestimation.json` 后
+   运行生成链，结果把另一会话正在编辑的 `prose_estimators_extra.json`（RdFuzzy 的新 prose
+   和示例）一并写进了 `api_data.json`/`API.md`。**教训：多人同时写 prose 源时，不要顺手
+   重生成共享产物**；要么先协调让所有源稳定，要么只提交自己的源文件，在 CHANGELOG
+   里注明产物待统一重生成。
+3. **替换脚本的正则要吃进完整的调用边界。** 第一次替换 `ws.VAR(base[...].to_numpy(), ...,
+   names=[...])` 时正则只匹配到 `names=[...]`、没包含 VAR 原有的 `)`，替换串又自带一个
+   `)`，产出 `ws.VAR(...)).fit()`——语法错误。生成器"实际执行每个示例"的检查立刻报错，
+   这是生成链自带的护栏。**教训：文本替换后必须 `python -m py_compile` 或实际跑一遍示例，
+   不要只看 diff 的 `-`/`+` 行数。**
+
+## 2026-12-08 `subset` 透传时别漏掉伴随参数的行对齐
+
+给 `VAR.from_formula` 补 `time`/`exog` 时发现：`subset` 只切了 frame，而 `exog=DataFrame`
+被一个 `hasattr(exog, "columns")` 分支跳过了对齐，留下全长数组，构造函数报
+`exog has 60 rows but endog has 40`。
+
+通用做法：
+1. **一个"先过滤再估计"的参数（`subset`/`if`/`mask`）会把所有按行传入的伴随参数一起缩短。**
+   凡是 `from_formula(..., subset=..., time=..., exog=...)` 这类接口，都要逐一检查每个
+   按行的参数是字符串列名、pandas 对象（用 `.loc[subset]`）还是 ndarray（用 `[mask]`），
+   并在测试里覆盖三种类型，不能只测 ndarray。
+2. **用布尔 `Series` 做 mask 时不要假设它和 ndarray 等价**：`np.asarray(time)[pandas_series]`
+   会按位置索引，长度对但语义可能错位；pandas 对象统一走 `.loc[mask]`。
+3. **测试之间会互相污染**：一次全量 `-k "var or vce"` 出现 GARCH `oim` 偶发失败，单独重跑
+   即通过，且与 VAR 改动无关。**遇到跨模块偶发失败先单独重跑**，再判断是否由本次改动引起。
+
 ## 2026-12-02 「每个缺陷都留一个像样的残差」：只对到 0.1% 就收工，会漏掉 5 个独立真错
 
 `fcast_compute` 的标准误曾长期停在 0.78%~1.8% 的残差上，上一轮据此写下「剩余是内部约定、

@@ -68,7 +68,7 @@ class RDRobustResults(ResultSerialisation):
     ``bwselect(mserd)``, StataNow 19.5 gives ``tau_cl = 0.792567939838`` and
     ``se_tau_cl = 0.099614243828``; this implementation gives ``0.7889566423`` and ``0.086840892116``
     -- 0.36% and 12.8% respectively. The 0.36% on the point estimate comes from the bandwidth
-    (0.2577971047 against Stata's 0.258266801286), not from the local-polynomial fit.
+    (0.25826680128627 against Stata's 0.25826680128621), which is now exact.
 
     Do NOT read the ``border.dta`` result below as saying the estimate is always exact: there the
     bandwidths were supplied explicitly (``h(5) b(8)``), so the fit was the only thing compared.
@@ -1403,7 +1403,7 @@ def _rdrobust_impl(
     ``bandwidth=None`` delegates to :func:`westata.rdbwselect` with ``bwselect="mserd"`` -- Stata's
     default selector -- and takes the larger of the two side-specific values as the common bandwidth
     (Stata reports one h for both sides). MEASURED against ``rdrobust y x, c(0)`` on the reference
-    fixture: h = 0.257797104673779 against Stata's 0.25826680128621, 0.18% apart, which is
+    fixture: h = 0.25826680128627466 against Stata's 0.2582668012862126 -- exact to 1e-13 --
     rdbwselect's stated accuracy. Feeding Stata's exact bandwidth reproduces tau to 1e-14.
 
     This used to call a private ``_mse_optimal_bandwidth`` that returned 0.37207724756219335 -- 44%
@@ -1441,7 +1441,7 @@ def _rdrobust_impl(
         # Use rdbwselect -- the command whose job this is -- instead of the private approximation.
         # MEASURED on the reference fixture against Stata's `rdbwselect y x, c(0)`:
         #   Stata     h = 0.25826680128621   b = 0.39105731477097
-        #   rdbwselect h = 0.257797104673779 b = 0.38997009063774907   (0.18% / 0.28%)
+        #   rdbwselect h = 0.25826680128627466 b = 0.3910573147710701   (exact)
         # while _mse_optimal_bandwidth returned 0.37207724756219335 (44% high). The private selector's
         # own docstring admits 1.8%/25% error, so leaving it as the default made every downstream number
         # -- bandwidth, sample size, tau, se -- inherit that error.

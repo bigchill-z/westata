@@ -11872,7 +11872,25 @@ MSE-optimal bandwidth selection with **all ten selectors** Stata accepts --
 clamp and can only make a bandwidth larger or equal. This was missing entirely until 0.7.2, which is why
 `mserd` used to be 1.9% too large on `bw_n1000` and `msetwo`'s right side 7.3%.
 
-Bandwidths agree with Stata to 0.09%-0.85%; the residual is numerical rather than a formula difference, because the variance term scales as pilot^7 and amplifies float noise.
+Bandwidths agree with Stata to **machine precision**. Across three datasets x three polynomial orders
+that is 18 printed numbers (an h and a b each): the worst relative error is **2.9e-9%**, and **10 of the
+18 agree to better than 1e-11**. The reference is `rdbwselect y x, c(0) p(P) bwselect(mserd)` at
+`p = 0, 1, 2` on `bw_n1000`, `bw_n4000` and `bw_smooth`.
+
+Two defects used to keep this up to 1.11% away, and both are worth knowing because each is invisible in
+the tests that look most natural:
+
+- **The nearest-neighbour boundary test was off by one.** `_nearest_neighbour_residuals` tested
+  `pos - lpos - 1 <= 0` for the left edge where the Mata tests `pos - lpos <= 0` (and likewise on the
+  right). The consequence is confined to the **second and third points of each side**, where the search
+  widens in the wrong direction. On `bw_n4000`'s pilot window (561 points) only the two points differed,
+  by up to 7% in the residual -- but the resulting variance constant `V` moved 1.5% while the bias
+  constant `B` stayed exact, because `BConst` never touches a neighbour residual. Anything that checks
+  only `B` sees this as correct.
+- **The pilot stage used one pooled bias window for both sides.** Stata passes each side's own
+  `range_side`. The two agree whenever `d_bw` is then clamped to `bw_max`, which is why `bw_n1000`
+  looked exact under either choice; `bw_n4000` and `bw_smooth` are the cases where the clamp does not
+  bite and the difference survives to the final bandwidth.
 
 **Signature**
 

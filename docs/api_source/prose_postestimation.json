@@ -296,7 +296,7 @@
     "stata": "vargranger",
     "en": "Granger causality Wald tests for a fitted VAR, as the boxed table Stata prints: one row per excluded variable under each equation's heading, then an ALL row that re-tests them jointly. Every row is 70 characters. The statistics come from the same Wald test `granger_causality` performs; note that `granger_causality(a, b)` reports the test in equation `a` excluding `b` -- the parameter is NAMED `causing` but holds the equation, and swapping them silently exchanges the two chi2 values.",
     "zh": "对已拟合 VAR 的格兰杰因果 Wald 检验，输出 Stata 的方框表：每个方程标题下逐个列出被排除变量，再加一行 ALL 做联合检验，每行 70 字符。统计量来自 `granger_causality` 所做的同一个 Wald 检验；注意 `granger_causality(a, b)` 表示**方程 a 排除 b**——参数名叫 `causing` 但装的是方程名，写反会静默对调两个 chi2 值。",
-    "example": "ws.var_granger(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit())",
+    "example": "ws.var_granger(ws.VAR(base[['y1','y2']], lags=1).fit())",
     "notes_en": "Each equation block ends with an ALL row even when only one variable is excluded; Stata prints it there and it repeats the single row exactly.",
     "notes_zh": "即使只排除一个变量，每个方程块仍以 ALL 行结尾；Stata 就是这样打印的，该行与单行完全相同。"
   },
@@ -336,7 +336,7 @@
     "notes_en": "The automatic model search is NOT aligned with Stata. Stata's own choice fits the pre-period far worse than the exhaustive optimum, because its regression setup differs from any reconstruction attempted here; a test asserts the mismatch so the two paths are not mistaken for equivalent.",
     "notes_zh": "自动模型搜索**未**与 Stata 对齐。Stata 自身的选择在前期拟合上远差于穷举最优，因为它的回归设定与这里任何重建都不同；有一条测试显式断言这一不匹配，避免两条路径被误认为等价。"
   },
-  "rd_robust": {
+  "rdrobust": {
     "stata": "rdrobust depvar runvar, c(#)",
     "en": "Sharp regression-discontinuity estimate: two local polynomial fits, one each side of the cutoff, differenced at the cutoff. The POINT ESTIMATE is exact (verified on real data to nine significant digits). `bandwidth` must be supplied -- Stata's MSE-optimal selector is not implemented, so `None` raises rather than silently choosing one.",
     "zh": "尖锐断点回归估计：切点两侧各做一个局部多项式拟合，在切点处相减。**点估计精确**（在真实数据上验证到九位有效数字）。必须显式给出 `bandwidth`——Stata 的 MSE 最优带宽选择器未实现，所以 `None` 会报错而不是静默选一个。",
@@ -434,19 +434,19 @@
     "stata": "varlmar",
     "en": "Lagrange-multiplier test for residual autocorrelation in a fitted VAR: for lags 1 to `mlag`, whether the residuals are autocorrelated at that order. The null is no autocorrelation at the given lag.",
     "zh": "已拟合 VAR 的残差自相关拉格朗日乘数检验：对 1 到 `mlag` 的每一阶，检验残差在该阶是否存在自相关。原假设为该阶无自相关。",
-    "example": "print(ws.var_lmar(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit(), mlag=1))"
+    "example": "print(ws.var_lmar(ws.VAR(base[['y1','y2']], lags=1).fit(), mlag=1))"
   },
   "var_stable": {
     "stata": "varstable",
     "en": "Eigenvalue stability condition for a fitted VAR: the companion matrix's moduli beside their eigenvalues. The process is stable when every modulus lies strictly inside the unit circle, and Stata flags any that do not.",
     "zh": "`ws.var_stable` 检查已拟合 VAR 的特征值稳定性条件：伴随矩阵各特征值的模与其特征值并列。当所有模都严格落在单位圆内时过程稳定，Stata 会把不满足的标出来。",
-    "example": "print(ws.var_stable(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))"
+    "example": "print(ws.var_stable(ws.VAR(base[['y1','y2']], lags=1).fit()))"
   },
   "var_wle": {
     "stata": "varwle",
     "en": "Wald lag-exclusion tests for a VAR: for each equation, whether each lag's coefficients are jointly zero, plus an ALL row. The statistic is a Wald chi2 built from the coefficient covariance, so it needs the full lag block rather than one coefficient at a time.",
     "zh": "`ws.var_wle` 给出 VAR 的 Wald 滞后排除检验：对每个方程，检验每一阶的系数是否联合为零，另加一行 ALL。统计量由系数协方差构造的 Wald chi2，因此需要整个滞后块，而不是逐个系数。",
-    "example": "print(ws.var_wle(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))"
+    "example": "print(ws.var_wle(ws.VAR(base[['y1','y2']], lags=1).fit()))"
   },
   "vec_lmar": {
     "stata": "veclmar",
@@ -704,19 +704,19 @@
     "stata": "irf graph oirf",
     "en": "Plot what Stata's `irf graph` plots: one subgraph per impulse-response combination, with the asymptotic confidence band. `statistic=` selects the series and takes the five a `var` can supply -- `irf`, `oirf`, `cirf`, `coirf` and `fevd`. The five statistics Stata's syntax also accepts but does NOT define after a plain `var` (`dm`, `cdm`, `sirf`, `csirf`, `sfevd`) raise and name the model they belong to, because Stata prints `.` in every cell for them and plotting zeros would fabricate a result. Narrow the panels with `impulse=` and `response=` (Stata's `impulse()` / `response()`), drop the band with `show_ci=False` (Stata's `noci`), set the level with `level=` (`level(95)` is `0.95`), and use `individual=True` for one figure per combination. `matplotlib` is optional and imported inside the call. Reachable as `ws.irf_graph(fit)`.",
     "zh": "画出 Stata `irf graph` 的那张图：每个 (冲击, 响应) 组合一个子图，并带渐近置信带。`statistic=` 选择序列，取 `var` 能提供的五个：`irf`、`oirf`、`cirf`、`coirf`、`fevd`。Stata 语法也接受但在普通 `var` 之后**并未定义**的五个（`dm`、`cdm`、`sirf`、`csirf`、`sfevd`）会报错并说明它们属于哪种模型——因为那些单元格 Stata 打印的是 `.`，画成 0 等于凭空造数。用 `impulse=` 与 `response=`（对应 Stata 的 `impulse()` / `response()`）收窄面板，`show_ci=False` 去掉置信带（Stata 的 `noci`），`level=` 设置信水平（`level(95)` 即 `0.95`），`individual=True` 则每个组合单独一张图。`matplotlib` 为可选依赖，在调用内部导入。可调用为 `ws.irf_graph(fit)`。",
-    "example": "fit = ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()\nws.irf_graph(fit, statistic='oirf', periods=6)"
+    "example": "fit = ws.VAR(base[['y1','y2']], lags=1).fit()\nws.irf_graph(fit, statistic='oirf', periods=6)"
   },
   "IrfSeries": {
     "stata": "irf table oirf",
     "en": "The series `irf_graph` draws, without the drawing. `values` is shaped `(step, response, impulse)` for ALL five statistics, so one index convention works throughout; `lower`/`upper` hold the band where Stata provides one (`fevd` carries none). `statistic` records which series it is, `names` the equation names, `steps` the step axis. `at(response, impulse)` returns one path, `to_frame()` a long table with step/impulse/response/value (and the band when present). `fevd` is the Cholesky variance decomposition: the series starts with Stata's all-zero step 0.",
     "zh": "`irf_graph` 所画的序列，只是不含绘图。`values` 对**全部五个**统计量都形如 `(step, response, impulse)`，因此整个模块共用一种索引约定；`lower`/`upper` 存放 Stata 提供的置信带（`fevd` 没有）。`statistic` 记录是哪个序列，`names` 是方程名，`steps` 是步长轴。`at(response, impulse)` 返回单条路径，`to_frame()` 返回 step/impulse/response/value 的长表（有置信带时一并给出）。`fevd` 是 Cholesky 方差分解，序列以 Stata 的全零第 0 步开头。",
-    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\ns = ws.irf_series(fit, statistic='coirf', periods=10)\nprint(s.values.shape)\nprint(s.at('y', 'x1'))"
+    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\ns = ws.irf_series(fit, statistic='coirf', periods=10)\nprint(s.values.shape)\nprint(s.at('y', 'x1'))"
   },
   "irf_series": {
     "stata": "irf table oirf",
     "en": "The numbers behind `irf_graph`, without the figure: the series Stata's `irf graph <stat>` plots. Accepts a fitted VAR or its `irf()` analysis, and `statistic=` takes the five a `var` supplies (`irf`, `oirf`, `cirf`, `coirf`, `fevd`); the ones Stata accepts but leaves undefined after `var` raise instead of returning zeros. Returns an `IrfSeries` shaped `(step, response, impulse)`.",
     "zh": "`irf_graph` 背后的数值，只是不绘图，也就是 Stata `irf graph <stat>` 所画的序列。接受已拟合的 VAR 或其 `irf()` 分析对象；`statistic=` 取 `var` 能提供的五个（`irf`、`oirf`、`cirf`、`coirf`、`fevd`）；Stata 接受但在 `var` 之后未定义的那些会报错而非返回 0。返回形状为 `(step, response, impulse)` 的 `IrfSeries`。",
-    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\ns = ws.irf_series(fit, statistic='oirf', periods=8)\nprint(s.values.shape)"
+    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\ns = ws.irf_series(fit, statistic='oirf', periods=8)\nprint(s.values.shape)"
   },
   "IRF_STATISTICS": {
     "stata": "irf graph",
@@ -734,13 +734,13 @@
     "stata": "irf ograph",
     "en": "Overlaid impulse responses -- Stata's `irf ograph`, the sibling of `irf graph`. Where `irf graph` draws one SUBGRAPH per (impulse, response) combination, `irf ograph` lays several on ONE axis so their shapes can be compared directly. Stata spells a spec as `(irfname impulse response stat)`; pass those triples as `ographs=`, or use the convenience form `impulse=`/`response=` plus a list of `statistic=`. The confidence band is drawn only for a single spec, because several overlapping regions on one axis are unreadable. Reuses the same five-statistic gate as `irf_graph`: the ones undefined after `var` raise rather than plotting zeros.",
     "zh": "叠在一张图上的脉冲响应——Stata 的 `irf ograph`，即 `irf graph` 的姊妹命令。`irf graph` 为每个 (冲击, 响应) 组合画一个**子图**，而 `irf ograph` 把多条叠到**同一坐标轴**上，便于直接比较形状。Stata 的 spec 写作 `(irfname impulse response stat)`，用 `ographs=` 传这些三元组即可；也可用便捷形式：给 `impulse=`/`response=` 再给一串 `statistic=`。置信带只在单个 spec 时绘制，因为同一轴上多个重叠区间无法阅读。沿用 `irf_graph` 的同一道统计量闸门：`var` 之后未定义的那些会报错，而不是画成 0。",
-    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\nws.irf_ograph(fit, impulse='y', response='x1', statistic=['oirf', 'coirf'], periods=6)"
+    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\nws.irf_ograph(fit, impulse='y', response='x1', statistic=['oirf', 'coirf'], periods=6)"
   },
   "irf_cgraph": {
     "stata": "irf cgraph",
     "en": "Combined panels -- Stata's `irf cgraph`, the third member of the `irf` graph family. The three differ only in LAYOUT, which is what makes them easy to confuse: `irf graph` gives one subgraph per (impulse, response) combination; `irf ograph` overlays several statistics on ONE axis; `irf cgraph` combines several SPECS as subgraphs of one figure, and a spec may itself carry several statistics, which then share that panel. Stata writes a spec as `(irfname impulse response stat)`; pass those triples as `specs=`, or use the convenience form. Reuses the same five-statistic gate: the statistics undefined after `var` raise rather than plotting zeros.",
     "zh": "组合成多面板——Stata 的 `irf cgraph`，`irf` 绘图家族中的第三个成员。三者只在**布局**上不同，这也正是它们容易被混淆的原因：`irf graph` 为每个 (冲击, 响应) 组合画一个子图；`irf ograph` 把多条统计量叠到**同一**坐标轴；`irf cgraph` 把多个 **spec** 组合成一张图的多个子图，而单个 spec 本身可以带多条统计量，它们共享该面板。Stata 的 spec 写作 `(irfname impulse response stat)`，用 `specs=` 传这些三元组，也可用便捷形式。沿用同一道统计量闸门：`var` 之后未定义的那些会报错，而不是画成 0。",
-    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\nws.irf_cgraph(fit, specs=[('y', 'x1', 'oirf'), ('y', 'x1', 'fevd')], periods=6)"
+    "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\nws.irf_cgraph(fit, specs=[('y', 'x1', 'oirf'), ('y', 'x1', 'fevd')], periods=6)"
   },
   "estat_granger": {
     "stata": "estat granger",

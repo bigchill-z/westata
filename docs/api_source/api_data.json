@@ -1,6 +1,6 @@
 {
   "generated_by": "docs/collect_api_reference.py",
-  "westata_version": "0.6.17",
+  "westata_version": "0.7.2",
   "exports": [
     {
       "name": "AIPW",
@@ -604,7 +604,7 @@
       "kind": "class",
       "module": "westata.estimators.xtunitroot_hadri",
       "docstring": "Class form of :func:`hadri` (R2.7).\n\nThe other ``xtunitroot`` sub-tests all expose ``<Class>.from_variables(...).fit()`` alongside the plain function;\n``hadri`` was added as a function only, which the API-conventions checker flags as an inconsistency rather than a\nstyle preference.",
-      "signature": "(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None) -> 'None'",
+      "signature": "(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None, kernel: 'str | None' = None) -> 'None'",
       "from_formula": "(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str', trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None) -> \"'Hadri'\"",
       "fit": "(self, *, level: 'float | None' = None) -> 'HadriResults'",
       "methods": [
@@ -1435,7 +1435,7 @@
       "kind": "class",
       "module": "westata.estimators.nnmatch",
       "docstring": "``teffects nnmatch``: ATET from Mahalanobis nearest-neighbour matching.",
-      "signature": "(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = nan, atet: 'float' = nan, estimand: 'str' = 'ate', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None",
+      "signature": "(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = inf, atet: 'float' = nan, estimand: 'str' = 'ate', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None",
       "from_formula": null,
       "fit": null,
       "methods": [
@@ -1496,6 +1496,25 @@
         {
           "name": "to_dict",
           "signature": "(self) -> 'dict[str, float]'"
+        }
+      ]
+    },
+    {
+      "name": "OverlapTable",
+      "kind": "class",
+      "module": "westata.postestimation.teoverlap",
+      "docstring": "The data behind ``teoverlap``: the propensity score split by treatment arm.",
+      "signature": "(control_level: 'float', treated_level: 'float', control: 'dict[str, float]', treated: 'dict[str, float]', values: 'np.ndarray', treatment: 'np.ndarray') -> None",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict[str, dict[str, float]]'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> 'pd.DataFrame'"
         }
       ]
     },
@@ -1984,10 +2003,18 @@
       "kind": "class",
       "module": "westata.estimators.psmatch",
       "docstring": "``teffects psmatch``: ATET from propensity-score nearest-neighbour matching.",
-      "signature": "(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, atc: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, overlap_violations: 'Any' = None, matched_ids: 'Any' = None, robust_variance: 'float' = nan) -> None",
+      "signature": "(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, atc: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, osample: 'Any' = None, caliper_notice: 'str' = '', overlap_violations: 'Any' = None, matched_ids: 'Any' = None, treatment: 'Any' = None, covariates: 'Any' = None, covariate_names: 'Any' = None, propensity_score: 'Any' = None, robust_variance: 'float' = nan) -> None",
       "from_formula": null,
       "fit": null,
       "methods": [
+        {
+          "name": "plot",
+          "signature": "(self, what: 'str' = 'balance', *, kind: 'str' = 'box', variable: 'Any' = None, title: 'str | None' = None, **kwargs: 'Any')"
+        },
+        {
+          "name": "predict",
+          "signature": "(self, what: 'str' = 'ps', *, tlevel: 'Any' = None) -> 'np.ndarray'"
+        },
         {
           "name": "to_dict",
           "signature": "(self) -> 'dict[str, float]'"
@@ -2028,17 +2055,358 @@
       "methods": []
     },
     {
+      "name": "RDBWSelect",
+      "kind": "class",
+      "module": "westata.estimators._rdbwselect_core",
+      "docstring": "Class form of :func:`rdbwselect`, for the e()-returning estimation commands (R2.7).\n\n``from_variables`` takes COLUMN NAMES plus a frame, matching the rest of the package (R3.2); the\nmodule-level :func:`rdbwselect` stays as a thin wrapper over ``fit()``.",
+      "signature": "(response=None, running=None, *, data=None, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, fuzzy=None, weights=None, all_selectors: 'bool' = False) -> 'None'",
+      "from_formula": "(formula: 'str', data, **options) -> \"'RDBWSelect'\"",
+      "fit": "(self, *, level: 'float | None' = None) -> 'RDBWSelectResults'",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(outcome: 'str', running: 'str', data, **options) -> \"'RDBWSelect'\""
+        }
+      ]
+    },
+    {
+      "name": "RDBWSelectResults",
+      "kind": "class",
+      "module": "westata.estimators.rdbwselect",
+      "docstring": "Outcome of ``rdbwselect``: the ten selectors, each with an ``h`` and a ``b``.",
+      "signature": "(*, selector: 'str', h: 'dict[str, tuple[float, float]]', b: 'dict[str, tuple[float, float]]', cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', fuzzy: 'bool', covariate_adjusted: 'bool') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDDensity",
+      "kind": "class",
+      "module": "westata.estimators.rddensity",
+      "docstring": "Class form of :func:`rddensity`, for the e()-returning estimation commands (R2.7).\n\nStata's syntax is ``rddensity x`` -- ONE variable. The outcome is not supplied because the\nestimator works on the running variable's own empirical CDF, so a \"response\" argument would be\nmeaningless. ``from_formula`` accepts ``\"x\"`` or ``\"~ x\"`` and ignores any left-hand side.",
+      "signature": "(running=None, *, data=None, **options) -> 'None'",
+      "from_formula": "(formula: 'str', data, **options) -> \"'RDDensity'\"",
+      "fit": "(self, *, level: 'float | None' = None)",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(running: 'str', data, **options) -> \"'RDDensity'\""
+        }
+      ]
+    },
+    {
+      "name": "RDDensityResults",
+      "kind": "class",
+      "module": "westata.estimators.rddensity",
+      "docstring": "Outcome of ``rddensity``: the two density estimates and the manipulation test.",
+      "signature": "(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None) -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDFuzzy",
+      "kind": "class",
+      "module": "westata.estimators.rdrobust",
+      "docstring": "Class form of :func:`rd_fuzzy` (R2.7).\n\nThe plain function returns :class:`RDFuzzyResults`; the other RD entry points expose a class with\n``from_variables(...).fit()``, so this mirrors them rather than leaving fuzzy as the only function-only command.",
+      "signature": "(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float' = 0.95) -> 'None'",
+      "from_formula": null,
+      "fit": "(self, *, level: 'float | None' = None) -> 'RDFuzzyResults'",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(response: 'str', running: 'str', treatment: 'str', data: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', level: 'float' = 0.95) -> \"'RDFuzzy'\""
+        }
+      ]
+    },
+    {
+      "name": "RDFuzzyResults",
+      "kind": "class",
+      "module": "westata.estimators.rdrobust",
+      "docstring": "A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from.",
+      "signature": "(tau: 'float', se: 'float', ci_lower: 'float', ci_upper: 'float', pvalue: 'float', first_stage: 'float', first_stage_se: 'float', reduced_form: 'float', reduced_form_se: 'float', bandwidth: 'float', nobs: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', cutoff: 'float', level: 'float', kernel: 'str', covariance_treated_as_zero: 'bool' = True) -> None",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict[str, Any]'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDMC",
+      "kind": "class",
+      "module": "westata.estimators.rdmc",
+      "docstring": "Class form of :func:`rdmc` (R2.7).\n\nA multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes\n``cutoff_variable`` alongside the outcome and running variable.",
+      "signature": "(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, kernel: 'str' = 'triangular', level: 'float' = 0.95, conventional: 'bool' = False, bandwidth: 'float | list[float] | None' = None, bias_bandwidth: 'float | list[float] | None' = None) -> 'None'",
+      "from_formula": "(formula: 'str', data, cutoff: 'str', **options)",
+      "fit": "(self, *, level: 'float | None' = None)",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(outcome: 'str', running: 'str', cutoff: 'str', data, **options)"
+        }
+      ]
+    },
+    {
+      "name": "RDMCPlot",
+      "kind": "class",
+      "module": "westata.estimators.rdmcplot",
+      "docstring": "Class form of :func:`rdmcplot` (R2.7).\n\nA multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes\n``cutoff_variable`` alongside the outcome and running variable.",
+      "signature": "(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, binselect: 'str' = 'esmv', bins=None) -> 'None'",
+      "from_formula": "(formula: 'str', data, cutoff: 'str', **options)",
+      "fit": "(self, *, level: 'float | None' = None)",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(outcome: 'str', running: 'str', cutoff: 'str', data, **options)"
+        }
+      ]
+    },
+    {
+      "name": "RDMCPlotResults",
+      "kind": "class",
+      "module": "westata.estimators.rdmcplot",
+      "docstring": "Outcome of ``rdmcplot``: one binned-plot payload per cutoff.",
+      "signature": "(*, cutoffs: 'list[float]', plots: 'list', order: 'int', binselect: 'str', ci: 'float | None' = None, shade: 'bool' = False, nobins: 'bool' = False, nopoly: 'bool' = False, noxline: 'bool' = False) -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "plot",
+          "signature": "(self, *, hide: 'bool' = False, nodraw: 'bool' = False, title: 'str | None' = None, graph_options: 'dict | None' = None)"
+        },
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDMCResults",
+      "kind": "class",
+      "module": "westata.estimators.rdmc",
+      "docstring": "Outcome of ``rdmc``: one estimate per cutoff, plus the pooled summary.",
+      "signature": "(*, cutoffs: 'list[float]', estimates: 'list[float]', standard_errors: 'list[float]', bandwidths_left: 'list[float]', bandwidths_right: 'list[float]', nobs: 'list[int]', pooled_estimate: 'float', pooled_standard_error: 'float', weighted_estimate: 'float', weighted_standard_error: 'float', weights: 'list[float]', level: 'float', order: 'int', kernel: 'str') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDMS",
+      "kind": "class",
+      "module": "westata.estimators.rdms",
+      "docstring": "Class form of :func:`rdms` (R2.7).\n\nA multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes\n``cutoff_variable`` alongside the outcome and running variable.",
+      "signature": "(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, kernel: 'str' = 'triangular', conventional: 'bool' = False, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None) -> 'None'",
+      "from_formula": "(formula: 'str', data, cutoff: 'str', **options)",
+      "fit": "(self, *, level: 'float | None' = None)",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(outcome: 'str', running: 'str', cutoff: 'str', data, **options)"
+        }
+      ]
+    },
+    {
+      "name": "RDMSResults",
+      "kind": "class",
+      "module": "westata.estimators.rdms",
+      "docstring": "Outcome of ``rdms``: the folded estimate, its error, and the band that defined it.",
+      "signature": "(*, estimate: 'float', standard_error: 'float', left_cutoff: 'float', right_cutoff: 'float', bandwidth: 'float', nobs: 'int', nobs_effective: 'int', order: 'int', kernel: 'str') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDPlot",
+      "kind": "class",
+      "module": "westata.estimators.rdplot",
+      "docstring": "Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7).",
+      "signature": "(response=None, running=None, *, data=None, **options) -> 'None'",
+      "from_formula": "(formula: 'str', data, **options)",
+      "fit": "(self, *, level: 'float | None' = None)",
+      "methods": [
+        {
+          "name": "from_variables",
+          "signature": "(outcome: 'str', running: 'str', data, **options)"
+        }
+      ]
+    },
+    {
+      "name": "RDPlotResults",
+      "kind": "class",
+      "module": "westata.estimators.rdplot",
+      "docstring": "Outcome of ``rdplot``: the chosen bin counts and the binned means that get drawn.",
+      "signature": "(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0) -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "plot",
+          "signature": "(self, *, hide: 'bool' = False, shade: 'bool' = False, title: 'str | None' = None, graph_options: 'dict | None' = None)"
+        },
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDRBoundsResults",
+      "kind": "class",
+      "module": "westata.estimators.rdrbounds",
+      "docstring": "Outcome of ``rdrbounds``: the p-value bounds at each level of imperfect assignment.",
+      "signature": "(*, window: 'float | list[float]', gammas: 'list[float]', pvalues_lower: 'list[float]', pvalues_upper: 'list[float]', cutoff: 'float', reps: 'int', statistic: 'str', nulltau: 'float', fmpvalues_lower: 'list[float] | None' = None, fmpvalues_upper: 'list[float] | None' = None) -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDRandInfResults",
+      "kind": "class",
+      "module": "westata.estimators.rdrandinf",
+      "docstring": "Outcome of ``rdrandinf``: the observed statistic, the permutation p-value, and the window.",
+      "signature": "(*, cutoff: 'float', window_left: 'float', window_right: 'float', statistic_name: 'str', observed_statistic: 'float', randomization_pvalue: 'float | None', permutation_interval: 'tuple[float, float] | None' = None, asymptotic_pvalue: 'float | None', asymptotic_se: 'float | None', nobs: 'int', nobs_left: 'int', nobs_right: 'int', reps: 'int', kernel: 'str', order: 'int', nulltau: 'float', assignment: 'str') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
       "name": "RDRobust",
       "kind": "class",
       "module": "westata.estimators.rdrobust",
       "docstring": "``rdrobust depvar running`` -- local-polynomial RD estimate.\n\nClass form of :func:`westata.rdrobust` (R2.7).  Stata's command takes two variable\nnames plus options, so construction goes through :meth:`from_variables` (R3.2).\n\n``fit()`` takes no ``cov_type``: ``rdrobust`` has a fixed robust bias-corrected\nvariance, not a ``vce()`` switch (R1.5).",
-      "signature": "(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'hc0', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'",
+      "signature": "(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'nn', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'",
       "from_formula": null,
-      "fit": "(self, *, level: 'float | None' = None) -> 'RdRobustResults'",
+      "fit": "(self, *, level: 'float | None' = None) -> 'RDRobustResults'",
       "methods": [
         {
           "name": "from_variables",
-          "signature": "(outcome: 'str', running: 'str', data: 'pd.DataFrame', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covariates: 'Sequence[str] | None' = None, weights: 'Any' = None, vce: 'str' = 'hc0', nnmatch: 'int' = 3) -> \"'RDRobust'\""
+          "signature": "(outcome: 'str', running: 'str', data: 'pd.DataFrame', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covariates: 'Sequence[str] | None' = None, weights: 'Any' = None, vce: 'str' = 'nn', nnmatch: 'int' = 3) -> \"'RDRobust'\""
+        }
+      ]
+    },
+    {
+      "name": "RDRobustResults",
+      "kind": "class",
+      "module": "westata.estimators.rdrobust",
+      "docstring": "``rdrobust``: sharp RD estimate at a cutoff.\n\n``se``/``z``/``pvalue``/``ci`` are FINITE but carry a measured residual:\n``variance_matches_stata`` is ``False`` and records that. Measured on the reference fixture with\n``bwselect(mserd)``, StataNow 19.5 gives ``tau_cl = 0.792567939838`` and\n``se_tau_cl = 0.099614243828``; this implementation gives ``0.7889566423`` and ``0.086840892116``\n-- 0.36% and 12.8% respectively. The 0.36% on the point estimate comes from the bandwidth\n(0.25826680128627 against Stata's 0.25826680128621), which is now exact.\n\nDo NOT read the ``border.dta`` result below as saying the estimate is always exact: there the\nbandwidths were supplied explicitly (``h(5) b(8)``), so the fit was the only thing compared.\nWith ``bwselect`` the bandwidth gap propagates into the estimate.\n\nWHY THE VARIANCE IS NOT REPRODUCED -- and this one IS a hard boundary, unlike several\nearlier gaps in this codebase that turned out to be recoverable. The point estimate\nmatches Stata exactly (``rdrobust diff border, c(30) h(5) b(8)`` gives tau_cl\n121.297562295 here and 121.297562295 in Stata). The variance is computed inside\n``rdrobust_vce``, which lives ONLY in the compiled Mata library\n``~/ado/plus/l/lrdrobust.mlib`` -- there is no ``.ado``/``.mata`` source for it, unlike\n``rdrobust.ado`` itself, which IS readable at ``~/ado/plus/r/rdrobust.ado`` (1331 lines).\n\nWhat the readable part pins down, verified against Stata's own ``e(V_cl_l)`` /\n``e(V_cl_r)`` (h(5) b(8) on border.dta, cutoff 30)::\n\n    V_cl_l = [[496.94559, 225.18263], [225.18263, 167.66193]]\n    V_cl_r = [[4303.6294, -1188.4335], [-1188.4335, 336.15059]]\n    sqrt((V_cl_l + V_cl_r)[1,1]) = 69.2861818   == Stata se_tau_cl 69.2861819408\n\ni.e. ``se = sqrt((V_l + V_r)[deriv, deriv])`` in zero-based terms -- the Mata code's\n``[deriv+1, deriv+1]``. What is NOT recovered is how V_l/V_r are built from the\nresiduals. The standard CR1 sandwich candidates were tried and all miss on the very\nsection used for the check above (n_left = 5, only a 2-column design):\n\n    w^2 * res^2   ->  38.16     (target 496.95)\n    w   * res^2   -> 240.47\n    w   * res^2 * n -> 1202.33\n\nReporting any of those would be the plausible-but-wrong number this project refuses, so\nthe inferential fields stay NaN and the test suite asserts that they do.",
+      "signature": "(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict[str, Any]'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDSensitivityResults",
+      "kind": "class",
+      "module": "westata.estimators.rdsensitivity",
+      "docstring": "Outcome of ``rdsensitivity``: the window-by-effect p-value grid and the confidence set.",
+      "signature": "(*, windows: 'list[float]', effects: 'list[float]', pvalues: 'list[list[float]]', ci: 'tuple[float, float] | None', ci_level: 'float', reps: 'int', order: 'int') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        }
+      ]
+    },
+    {
+      "name": "RDWinSelectResults",
+      "kind": "class",
+      "module": "westata.estimators.rdwinselect",
+      "docstring": "Outcome of ``rdwinselect``: the per-window table and the recommended window.",
+      "signature": "(*, cutoff: 'float', windows: 'list[tuple[float, float]]', balance_pvalues: 'list[float]', binomial_pvalues: 'list[float]', counts_left: 'list[int]', counts_right: 'list[int]', recommended: 'int | None', level: 'float', reps: 'int', statistic: 'str') -> 'None'",
+      "from_formula": null,
+      "fit": null,
+      "methods": [
+        {
+          "name": "to_dict",
+          "signature": "(self) -> 'dict'"
+        },
+        {
+          "name": "to_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
         }
       ]
     },
@@ -2062,41 +2430,11 @@
       ]
     },
     {
-      "name": "RdFuzzy",
-      "kind": "class",
-      "module": "westata.estimators.rdrobust",
-      "docstring": "Class form of :func:`rd_fuzzy` (R2.7).\n\nThe plain function returns :class:`RdFuzzyResults`; the other RD entry points expose a class with\n``from_variables(...).fit()``, so this mirrors them rather than leaving fuzzy as the only function-only command.",
-      "signature": "(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float' = 0.95) -> 'None'",
-      "from_formula": null,
-      "fit": "(self, *, level: 'float | None' = None) -> 'RdFuzzyResults'",
-      "methods": [
-        {
-          "name": "from_variables",
-          "signature": "(response: 'str', running: 'str', treatment: 'str', data: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', level: 'float' = 0.95) -> \"'RdFuzzy'\""
-        }
-      ]
-    },
-    {
-      "name": "RdFuzzyResults",
-      "kind": "class",
-      "module": "westata.estimators.rdrobust",
-      "docstring": "A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from.",
-      "signature": "(tau: 'float', se: 'float', ci_lower: 'float', ci_upper: 'float', pvalue: 'float', first_stage: 'float', first_stage_se: 'float', reduced_form: 'float', reduced_form_se: 'float', bandwidth: 'float', nobs: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', cutoff: 'float', level: 'float', kernel: 'str', covariance_treated_as_zero: 'bool' = True) -> None",
-      "from_formula": null,
-      "fit": null,
-      "methods": [
-        {
-          "name": "to_dict",
-          "signature": "(self) -> 'dict[str, Any]'"
-        }
-      ]
-    },
-    {
       "name": "RdRobustResults",
       "kind": "class",
       "module": "westata.estimators.rdrobust",
-      "docstring": "``rdrobust``: sharp RD estimate at a cutoff.\n\n``se``/``z``/``pvalue``/``ci`` are ``nan`` when the variance estimator could not be\nreproduced; ``variance_matches_stata`` records which case applies.\n\nWHY THE VARIANCE IS NOT REPRODUCED -- and this one IS a hard boundary, unlike several\nearlier gaps in this codebase that turned out to be recoverable. The point estimate\nmatches Stata exactly (``rdrobust diff border, c(30) h(5) b(8)`` gives tau_cl\n121.297562295 here and 121.297562295 in Stata). The variance is computed inside\n``rdrobust_vce``, which lives ONLY in the compiled Mata library\n``~/ado/plus/l/lrdrobust.mlib`` -- there is no ``.ado``/``.mata`` source for it, unlike\n``rdrobust.ado`` itself, which IS readable at ``~/ado/plus/r/rdrobust.ado`` (1331 lines).\n\nWhat the readable part pins down, verified against Stata's own ``e(V_cl_l)`` /\n``e(V_cl_r)`` (h(5) b(8) on border.dta, cutoff 30)::\n\n    V_cl_l = [[496.94559, 225.18263], [225.18263, 167.66193]]\n    V_cl_r = [[4303.6294, -1188.4335], [-1188.4335, 336.15059]]\n    sqrt((V_cl_l + V_cl_r)[1,1]) = 69.2861818   == Stata se_tau_cl 69.2861819408\n\ni.e. ``se = sqrt((V_l + V_r)[deriv, deriv])`` in zero-based terms -- the Mata code's\n``[deriv+1, deriv+1]``. What is NOT recovered is how V_l/V_r are built from the\nresiduals. The standard CR1 sandwich candidates were tried and all miss on the very\nsection used for the check above (n_left = 5, only a 2-column design):\n\n    w^2 * res^2   ->  38.16     (target 496.95)\n    w   * res^2   -> 240.47\n    w   * res^2 * n -> 1202.33\n\nReporting any of those would be the plausible-but-wrong number this project refuses, so\nthe inferential fields stay NaN and the test suite asserts that they do.",
-      "signature": "(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None",
+      "docstring": "``rdrobust``: sharp RD estimate at a cutoff.\n\n``se``/``z``/``pvalue``/``ci`` are FINITE but carry a measured residual:\n``variance_matches_stata`` is ``False`` and records that. Measured on the reference fixture with\n``bwselect(mserd)``, StataNow 19.5 gives ``tau_cl = 0.792567939838`` and\n``se_tau_cl = 0.099614243828``; this implementation gives ``0.7889566423`` and ``0.086840892116``\n-- 0.36% and 12.8% respectively. The 0.36% on the point estimate comes from the bandwidth\n(0.25826680128627 against Stata's 0.25826680128621), which is now exact.\n\nDo NOT read the ``border.dta`` result below as saying the estimate is always exact: there the\nbandwidths were supplied explicitly (``h(5) b(8)``), so the fit was the only thing compared.\nWith ``bwselect`` the bandwidth gap propagates into the estimate.\n\nWHY THE VARIANCE IS NOT REPRODUCED -- and this one IS a hard boundary, unlike several\nearlier gaps in this codebase that turned out to be recoverable. The point estimate\nmatches Stata exactly (``rdrobust diff border, c(30) h(5) b(8)`` gives tau_cl\n121.297562295 here and 121.297562295 in Stata). The variance is computed inside\n``rdrobust_vce``, which lives ONLY in the compiled Mata library\n``~/ado/plus/l/lrdrobust.mlib`` -- there is no ``.ado``/``.mata`` source for it, unlike\n``rdrobust.ado`` itself, which IS readable at ``~/ado/plus/r/rdrobust.ado`` (1331 lines).\n\nWhat the readable part pins down, verified against Stata's own ``e(V_cl_l)`` /\n``e(V_cl_r)`` (h(5) b(8) on border.dta, cutoff 30)::\n\n    V_cl_l = [[496.94559, 225.18263], [225.18263, 167.66193]]\n    V_cl_r = [[4303.6294, -1188.4335], [-1188.4335, 336.15059]]\n    sqrt((V_cl_l + V_cl_r)[1,1]) = 69.2861818   == Stata se_tau_cl 69.2861819408\n\ni.e. ``se = sqrt((V_l + V_r)[deriv, deriv])`` in zero-based terms -- the Mata code's\n``[deriv+1, deriv+1]``. What is NOT recovered is how V_l/V_r are built from the\nresiduals. The standard CR1 sandwich candidates were tried and all miss on the very\nsection used for the check above (n_left = 5, only a 2-column design):\n\n    w^2 * res^2   ->  38.16     (target 496.95)\n    w   * res^2   -> 240.47\n    w   * res^2 * n -> 1202.33\n\nReporting any of those would be the plausible-but-wrong number this project refuses, so\nthe inferential fields stay NaN and the test suite asserts that they do.",
+      "signature": "(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None",
       "from_formula": null,
       "fit": null,
       "methods": [
@@ -2106,7 +2444,7 @@
         },
         {
           "name": "to_frame",
-          "signature": "(self) -> 'Any'"
+          "signature": "(self) -> \"'pd.DataFrame'\""
         }
       ]
     },
@@ -2829,13 +3167,13 @@
       "kind": "class",
       "module": "westata.estimators.nnmatch",
       "docstring": "``teffects nnmatch (depvar) (treatment) (covariates)`` -- nearest neighbour.\n\nClass form of :func:`westata.teffects_nnmatch` (R2.7).  Construction takes column\nnames through :meth:`from_variables`, matching Stata's variable-list syntax (R3.2).\n\n``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option.",
-      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'",
+      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None, estimand: 'str' = 'ate') -> 'None'",
       "from_formula": null,
       "fit": "(self, *, level: 'float | None' = None) -> 'NnmatchResults'",
       "methods": [
         {
           "name": "from_variables",
-          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10) -> \"'TreatmentEffectsNnmatch'\""
+          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, estimand: 'str' = 'ate') -> \"'TreatmentEffectsNnmatch'\""
         }
       ]
     },
@@ -2844,13 +3182,13 @@
       "kind": "class",
       "module": "westata.estimators.psmatch",
       "docstring": "``teffects psmatch (depvar) (treatment) (covariates)`` -- propensity matching.\n\nClass form of :func:`westata.teffects_psmatch` (R2.7).  Stata writes this subcommand\nwith a VARIABLE LIST, so construction goes through :meth:`from_variables` rather than\n``from_formula`` (R3.2).\n\n``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option.",
-      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True) -> 'None'",
+      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, covariate_names: 'Any' = None, vce: 'str' = 'robust', level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, control: 'Any' = None, tlevel: 'Any' = None, variance: 'bool' = True, hetprobit_covariates: 'Any' = None) -> 'None'",
       "from_formula": null,
       "fit": "(self, *, level: 'float | None' = None) -> 'PsmatchResults'",
       "methods": [
         {
           "name": "from_variables",
-          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True) -> \"'TreatmentEffectsPsmatch'\""
+          "signature": "(outcome: 'str', treatment: 'str', data: 'pd.DataFrame', *, covariates: 'Sequence[str] | None' = None, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, covariate_names: 'Any' = None, vce: 'str' = 'robust', level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, control: 'Any' = None, tlevel: 'Any' = None, variance: 'bool' = True, hetprobit_covariates: 'Any' = None) -> \"'TreatmentEffectsPsmatch'\""
         }
       ]
     },
@@ -2971,7 +3309,7 @@
       "module": "westata.estimators.tseries",
       "docstring": "Vector autoregression (Stata ``var``).\n\nParameters\n----------\nendog:\n    Multiple series, shaped ``(n_obs, n_variables)``.\nlags:\n    Fixed lag order, or ``None`` to select by information criterion in\n    :meth:`select_order`.\ntrend:\n    ``\"c\"`` (constant), ``\"n\"`` (none), ``\"ct\"``, ``\"ctt\"``.  Stata's\n    default is a constant.",
       "signature": "(endog: 'Any', lags: 'int | None' = 1, *, trend: 'str' = 'c', names: 'Sequence[str] | None' = None, time: 'Any' = None, exog: 'Any' = None, exog_names: 'Sequence[str] | None' = None) -> 'None'",
-      "from_formula": "(formula: 'str', data: 'Any', *, lags: 'int | None' = 1, trend: 'str' = 'c', subset: 'Any' = None) -> \"'VAR'\"",
+      "from_formula": "(formula: 'str', data: 'Any', *, lags: 'int | None' = 1, trend: 'str' = 'c', subset: 'Any' = None, time: 'Any' = None, exog: 'Any' = None, exog_names: 'Sequence[str] | None' = None) -> \"'VAR'\"",
       "fit": "(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, ml: 'bool' = True, constraints: 'Any' = None, level: 'float | None' = None) -> \"'VARResults'\"",
       "methods": [
         {
@@ -3943,14 +4281,91 @@
       "kind": "function",
       "module": "westata.estimators.rdrobust",
       "docstring": "Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth.\n\nMEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0):\n\n    rdrobust y x, fuzzy(tr)   Point .82621  (first stage, BW .206)\n                              Point .78915  (fuzzy estimand)\n\nand ours reproduces .78915 as ``tau_y / tau_treatment`` with BOTH fits taken at bandwidth .206.\n\nTHE COMMON BANDWIDTH IS THE WHOLE POINT. Stata's fuzzy fit selects a DIFFERENT bandwidth from the sharp one\n(.206 against .261), because the first-stage outcome is a different variable. Dividing the sharp estimates gives\n.69667 -- wrong by 12% -- while dividing at the fuzzy bandwidth gives .78917.\n\nTHE STANDARD ERROR TREATS THE COVARIANCE AS ZERO, because the two fits are computed independently here. That\nmakes it an approximation; stating it is better than reporting a number whose smallness a reader cannot see.",
-      "signature": "(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None) -> \"'RdFuzzyResults'\""
+      "signature": "(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None) -> \"'RDFuzzyResults'\""
     },
     {
-      "name": "rd_robust",
+      "name": "rdbwdensity",
+      "kind": "function",
+      "module": "westata.estimators.rdbwdensity",
+      "docstring": "Bandwidth selection for ``rddensity``. Returns one dict per target.",
+      "signature": "(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', vce: 'str' = 'jackknife', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1, bwselect: 'str' = 'comb') -> 'dict'"
+    },
+    {
+      "name": "rdbwselect",
+      "kind": "function",
+      "module": "westata.estimators._rdbwselect_core",
+      "docstring": "Stata's ``rdbwselect``: CCT bandwidth selectors for RD local-polynomial estimation.\n\nThree chains run independently (see the module docstring), then the ten selectors are read off.",
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True) -> 'RDBWSelectResults'"
+    },
+    {
+      "name": "rddensity",
+      "kind": "function",
+      "module": "westata.estimators.rddensity",
+      "docstring": "Stata's ``rddensity``: test whether the running variable's density is continuous at ``cutoff``.\n\n``bandwidth=None`` asks for the data-driven selector, which lives in ``rdbwdensity`` and is not\nreproduced here; a bandwidth must be supplied or one is derived from the sample span with the\nrule-of-thumb ``n^(-1/5)`` scaling. When Stata's own selector is available, pass its value to\ncompare like with like.",
+      "signature": "(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1) -> 'RDDensityResults'"
+    },
+    {
+      "name": "rdmc",
+      "kind": "function",
+      "module": "westata.estimators.rdmc",
+      "docstring": "Stata's ``rdmc``: RD estimates with multiple cutoffs.\n\n``level`` is a FRACTION (0.95), not a percentage, per this project's convention.\n\n``cutoff_variable`` is the per-OBSERVATION cutoff, mirroring Stata's ``cvar()``. Passing a list of\ndistinct cutoffs is also accepted, in which case each observation is assigned to the nearest one --\nbut a real multi-cutoff design should supply the column, because the assignment is part of the data\nand not something to infer from distance.\n\n``bandwidth`` is Stata's ``hvar()``: a scalar applies to every cutoff, or a list of length\n``len(cutoffs)`` gives ONE BANDWIDTH PER CUTOFF. Stata's ``*var`` options are per-cutoff columns, not\nper-observation ones -- ``rdmcplot.ado`` 68-97 requires the variable's non-missing length to equal the\ncutoff count -- so a list is the natural shape here.",
+      "signature": "(response, running, cutoff_variable, *, order: 'int' = 1, kernel: 'str' = 'triangular', level: 'float' = 0.95, conventional: 'bool' = False, bandwidth: 'float | list[float] | None' = None, bias_bandwidth: 'float | list[float] | None' = None) -> 'RDMCResults'"
+    },
+    {
+      "name": "rdmcplot",
+      "kind": "function",
+      "module": "westata.estimators.rdmcplot",
+      "docstring": "Stata's ``rdmcplot``: the binned-plot data for each cutoff in a multi-cutoff design.\n\nThe graphing options are the ado's own set (``rdmcplot.ado`` line 17). ``ci``/``shade`` are\npassed straight through to every per-cutoff ``rdplot`` call (ado 506), ``noxline`` drops the\nvertical cutoff lines (ado 489), and ``nodraw`` draws nothing at all (ado 577).\n\n``nobins`` and ``noscatter`` both mean \"drop the scatter layer\", and ``nopoly`` drops the\npolynomial lines; the layer choice is ado 578-586:\n\n=====================  ==========================================\noptions                layers drawn\n=====================  ==========================================\n(none)                 scatter + fit lines + intervals\n``nobins``/``noscatter``  fit lines + intervals\n``nopoly``             scatter + intervals\n``nodraw``             nothing at all\n=====================  ==========================================\n\n``nobins`` and ``nopoly`` together are rejected (ado 332-333).",
+      "signature": "(response, running, cutoff_variable, *, order: 'int' = 1, binselect: 'str' = 'esmv', bins: 'int | None' = None, ci: 'float | None' = None, shade: 'bool' = False, nobins: 'bool' = False, nopoly: 'bool' = False, noscatter: 'bool' = False, noxline: 'bool' = False, nodraw: 'bool' = False, hide: 'bool' = False, plot: 'bool' = True) -> 'RDMCPlotResults'"
+    },
+    {
+      "name": "rdms",
+      "kind": "function",
+      "module": "westata.estimators.rdms",
+      "docstring": "Stata's ``rdms``: RD where treatment applies between two cutoffs.\n\n``cutoff_variable`` is either the per-observation LEFT cutoff or a ``(left, right)`` pair of\nscalars. The running variable is folded onto the distance from the nearer boundary, which is what\nlets one coefficient describe a band.",
+      "signature": "(response, running, cutoff_variable, *, order: 'int' = 1, kernel: 'str' = 'triangular', conventional: 'bool' = False, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None) -> 'RDMSResults'"
+    },
+    {
+      "name": "rdplot",
+      "kind": "function",
+      "module": "westata.estimators.rdplot",
+      "docstring": "Stata's ``rdplot``: bin the data on each side of the cutoff and report the binned means.\n\n``bins`` overrides ``binselect`` when given, exactly as ``nbins()`` does in Stata. ``scale``\nmultiplies the chosen count, which is how Stata's ``scale()`` works -- it is applied AFTER the\nrule, so the two are not interchangeable.\n\n``ci`` is Stata's ``ci(#)``: a Student-t interval per bin, using the BIN's degrees of freedom\n(``rdplot.ado`` 703/714-716). ``hide``/``shade``/``plot`` mirror Stata's graphing options: with\n``plot=True`` (the default) the function draws the graph and attaches it as ``result.figure``;\n``hide=True`` suppresses it, as ``rdplot, hide`` does. ``shade=True`` draws the intervals as a\nband instead of capped bars, which is Stata's ``shade``.",
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 4, bins: 'int | tuple[int, int] | None' = None, binselect: 'str' = 'esmv', scale: 'float | tuple[float, float] | None' = None, support: 'tuple[float, float] | None' = None, kernel: 'str' = 'uniform', ci: 'float | None' = None, covs=None, covs_eval: 'str' = 'mean', covs_drop: 'str' = 'pinv', weights=None, hide: 'bool' = False, shade: 'bool' = False, plot: 'bool' = True) -> 'RDPlotResults'"
+    },
+    {
+      "name": "rdrandinf",
+      "kind": "function",
+      "module": "westata.estimators.rdrandinf",
+      "docstring": "Stata's ``rdrandinf``: a finite-sample randomization test of ``H0: tau = nulltau``.\n\n``window=None`` uses the full range of the running variable, which is what Stata does when neither\n``wl()``/``wr()`` nor ``rdwinselect`` supplies one. ``bernoulli`` switches from fixed margins to\nindependent draws; leaving it None keeps Stata's default.\n\n``fuzzy`` runs a fuzzy design: pass the COMPLIANCE vector, optionally paired with a statistic,\n``fuzzy=compliance`` or ``fuzzy=(compliance, \"tsls\")``. ``\"ar\"`` (the default, also spelled\n``\"itt\"``) uses the difference in means of the outcome -- the same statistic as the sharp design\n(``rdrandinf_model.ado`` 76-88) -- and ``\"tsls\"`` uses the 2SLS coefficient, i.e. the Wald ratio of\nthe reduced form over the first stage (ado 90-98). What actually distinguishes the designs is the\nnull: it is imposed on the compliance variable rather than the treatment indicator\n(ado 417-422), so with ``nulltau`` the statistic shifts by ``nulltau`` times the compliance-rate gap\ninstead of by ``nulltau``. ``statistic`` cannot be combined with ``fuzzy`` (ado 350-353).",
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, evall: 'float | None' = None, evalr: 'float | None' = None, covariates=None, interfci: 'float' = 0.0, wasymmetric: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, approximate: 'bool' = False, firststage=None, fuzzy=None, seed: 'int | None' = None) -> 'RDRandInfResults'"
+    },
+    {
+      "name": "rdrbounds",
+      "kind": "function",
+      "module": "westata.estimators.rdrbounds",
+      "docstring": "Stata's ``rdrbounds``: bound the randomization p-value over imperfect assignment.\n\n``window=None`` uses the smallest window that ``rdwinselect`` would recommend, which is what Stata\ndoes when no window is given.\n\n``fmpval`` adds a SECOND p-value per window, computed without ``bernoulli`` -- that is what\n``rdrbounds.ado`` lines 208-216 do: row 1 conditions on the estimated treatment probability, row 2\ndoes not, and without the option only row 1 is returned (ado 495-501). The two are exposed as\n``pvalues`` (row 1) and ``fmpvalues`` (row 2).\n\n``bound``, ``expgamma``, ``evalat`` and ``prob`` are honoured; see their individual notes.",
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, window: 'float | None' = None, gammas=None, statistic: 'str' = 'ranksum', reps: 'int' = 500, order: 'int' = 0, nulltau: 'float' = 0.0, seed: 'int | None' = None, fmpval: 'bool' = False, bound: 'str | None' = None, expgamma=None, evalat: 'str | None' = None, prob=None) -> 'RDRBoundsResults'"
+    },
+    {
+      "name": "rdrobust",
       "kind": "function",
       "module": "westata.estimators.rdrobust",
       "docstring": "Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.Rdrobust`.",
-      "signature": "(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None, scalepar: 'float' = 1.0) -> 'RdRobustResults'"
+      "signature": "(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None, scalepar: 'float' = 1.0) -> 'RDRobustResults'"
+    },
+    {
+      "name": "rdsensitivity",
+      "kind": "function",
+      "module": "westata.estimators.rdsensitivity",
+      "docstring": "Stata's ``rdsensitivity``: a grid of randomization p-values over windows and null effects.\n\n``windows=None`` derives the window list from ``rdwinselect``, as Stata does. ``effects=None``\nbuilds the default grid from the 95% CI on the first window.",
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, windows=None, effects=None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, ci_level: 'float' = 0.95, evalat: 'str' = 'cutoff', statistic: 'str' = 'diffmeans', vce: 'str | None' = None, ci_alpha: 'float | None' = None, seed: 'int | None' = None) -> 'RDSensitivityResults'"
+    },
+    {
+      "name": "rdwinselect",
+      "kind": "function",
+      "module": "westata.estimators.rdwinselect",
+      "docstring": "Stata's ``rdwinselect``: find the smallest window in which the covariates look balanced.\n\n``obsmin`` and ``obsstep`` control the sequence of windows by observation count, mirroring\nStata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` tests the running variable itself,\nwhich is what Stata does when no covariates are named.",
+      "signature": "(running, *, covariates=None, cutoff: 'float' = 0.0, obsmin: 'int' = 10, obsstep: 'int' = 5, windows: 'int' = 10, level: 'float' = 0.15, reps: 'int' = 1000, statistic: 'str' = 'diffmeans', wasymmetric: 'bool' = False, wmasspoints: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, order: 'int' = 0, approximate: 'bool' = False, seed: 'int | None' = None) -> 'RDWinSelectResults'"
     },
     {
       "name": "render_estimates_table",
@@ -4016,6 +4431,27 @@
       "signature": "(data: 'Any', *, unit: 'str', time: 'str', depvar: 'str', predictors: 'Sequence[str]', trunit: 'Any', trperiod: 'float', counit: 'Sequence[Any] | None' = None, ctrlunit: 'Sequence[Any] | None' = None, preperiod: 'Sequence[float] | None' = None, postperiod: 'Sequence[float] | None' = None, xperiod: 'Sequence[float] | None' = None, mspeperiod: 'Sequence[float] | None' = None, customV: 'Sequence[float] | None' = None, nested: 'bool' = False, allopt: 'bool' = False, margin: 'float' = 0.005, maxiter: 'int' = 1000, sigf: 'int' = 12, bound: 'float' = 10, placebo: 'str | None' = None, loo: 'bool' = False, figure: 'bool' = False, nofigure: 'bool' = False, savegraph: 'str | None' = None, symbol: 'int' = 1, frame: 'str | None' = None, show: 'int | None' = None, **unsupported: 'Any') -> 'Synth2Results'"
     },
     {
+      "name": "tebalance_box",
+      "kind": "function",
+      "module": "westata.postestimation.teoverlap",
+      "docstring": "Stata's ``tebalance box [varlist]``: \"Balance plot\" with Raw and Matched panels.\n\nWithout ``variable`` the plotted series is the propensity score, which is what Stata does when no\nvarlist is named. Each panel holds a control box and a treated box.",
+      "signature": "(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'Sequence[str] | None' = None, variable: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)"
+    },
+    {
+      "name": "tebalance_density",
+      "kind": "function",
+      "module": "westata.postestimation.teoverlap",
+      "docstring": "Stata's ``tebalance density [varlist]``: \"Balance plot\" with Raw and Matched panels.\n\nBoth panels share the y axis (Density) and the x axis (the plotted series' name), as the\nreference figure does.",
+      "signature": "(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'Sequence[str] | None' = None, variable: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)"
+    },
+    {
+      "name": "teoverlap",
+      "kind": "function",
+      "module": "westata.postestimation.teoverlap",
+      "docstring": "Stata's ``teoverlap``: the propensity-score distribution by treatment arm.\n\n``ptlevel()`` names the TREATMENT LEVEL to draw, not a percentile -- measured: ``ptlevel(1)``\nruns and ``ptlevel(0.5)`` exits r(198).\n\nParameters\n----------\npropensity_score:\n    The fitted score, e.g. ``result.propensity_score``.\ntreatment:\n    The 0/1 treatment indicator.\nptlevel:\n    Which arm to highlight (Stata's ``ptlevel()``).\nplot:\n    When True (default) return ``(figure, axes)``; when False return the :class:`OverlapTable`\n    so the numbers can be read without a graphics backend.\n\nReturns\n-------\nOverlapTable or (figure, axes)",
+      "signature": "(propensity_score: 'Any', treatment: 'Any', *, ptlevel: 'Any' = 1, control: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)"
+    },
+    {
       "name": "test_as_stata",
       "kind": "function",
       "module": "westata.postestimation.api",
@@ -4033,8 +4469,8 @@
       "name": "treatment_balance_summarize",
       "kind": "function",
       "module": "westata.postestimation.tebalance",
-      "docstring": "Balance table comparing raw and matched means/variances.\n\n``covariates`` is an ``(n, k)`` array; ``match_weights`` holds the control-side matching\nweights (one per observation, zero for untreated controls that were never used, and zero\nfor all treated rows). ``names`` labels the columns.",
-      "signature": "(treatment: 'Any', covariates: 'Any', *, match_weights: 'Any' = None, names: 'list[str] | None' = None, exact: 'tuple[str, ...]' = (), normalize_counts: 'bool' = False) -> 'BalanceSummary'"
+      "docstring": "Balance table comparing raw and matched means/variances.\n\nTwo calling forms:\n\n``treatment_balance_summarize(result, covariates=X, names=cov)``\n    ``result`` is a :class:`westata.PsmatchResults` that was fitted with ``generate=``. The\n    match weights come from ``result.match_weights``, so the reuse arithmetic does not have to\n    be repeated by hand::\n\n        res = ws.teffects_psmatch(y, d, X, estimand=\"atet\", nneighbor=4, generate=\"match\")\n        ws.tebalance_summarize(res, covariates=X, names=cov)\n\n``treatment_balance_summarize(treatment, covariates, match_weights=w)``\n    The explicit form. ``match_weights`` holds the control-side matching weights (one per\n    observation: zero for controls never used and for all treated rows).\n\n``names`` labels the columns.",
+      "signature": "(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'list[str] | None' = None, exact: 'tuple[str, ...]' = (), normalize_counts: 'bool' = False) -> 'BalanceSummary'"
     },
     {
       "name": "treatment_effects_nnmatch",
@@ -4048,7 +4484,7 @@
       "kind": "function",
       "module": "westata.estimators.psmatch",
       "docstring": "Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.\n\nParameters\n----------\nestimand:\n    ``\"ate\"`` (default), ``\"atet\"`` or ``\"atc\"``. All three reproduce Stata on nsw_dw in both\n    variance branches (see ``variance_matches_stata``).\ncontrol, tlevel:\n    Stata's ``control()`` / ``tlevel()``. The treatment array may carry ANY two distinct numeric\n    levels; by default the lower level is the control. ``tlevel`` may not be combined with\n    ``estimand=\"ate\"`` (Stata raises r(184)).\nlevel:\n    Confidence level for the reported interval, as a FRACTION (default 0.95). Uses the\n    normal quantile ``qnorm((1 + level)/2)``, as Stata's ``level()`` does.\nnoci, nopvalues:\n    Stata's display switches. ``noci`` clears ``ci_lower``/``ci_upper``, ``nopvalues`` clears\n    ``pvalue``; each leaves the other intact.\npstolerance:\n    Stata's overlap boundary (default ``1e-5``). Observations beyond it are flagged in\n    ``overlap_violations``. Which tail is checked depends on the estimand, measured on nsw_dw:\n    ``ate`` flags ``p < tol`` or ``p > 1-tol``; ``atc`` flags only ``p < tol``; ``atet`` flags\n    only ``p > 1-tol``.\ngenerate:\n    Stata's ``generate(stub)``. When given, ``matched_ids`` holds a ``(nobs, max_matches)``\n    integer array of 1-based matched observation numbers, 0 in unused slots. On nsw_dw every\n    treated row's first entry is a control at the minimum score distance (185/185, matching\n    Stata's ``_m1``).\ntmodel:\n    The treatment model: ``\"logit\"`` (default), ``\"probit\"`` or ``\"hetprobit\"``.\n\n    VERIFIED RANGE:\n\n    * ``logit``  -- exact in both variance branches;\n    * ``probit`` -- the POINT estimate is exact (2616.757819 against Stata's 2616.757819 on\n      nsw_dw). The VARIANCE is +0.0086% high (497327.97 against 497285.21) and is NOT claimed.\n      That is 4.8x closer than the previous +0.041%, obtained by giving the probit its correct\n      pair -- the score derivative F' = phi and the information weight F'^2/(F(1-F)) =\n      phi^2/(p(1-p)) -- instead of reusing the logit's p(1-p) for both. A separate defect was\n      also fixed: eta was being recovered as log(p/(1-p)), which is the LOGIT link and differs\n      from Phi^-1(p) by up to 0.578 on nsw_dw (distorting phi by 49%). The residual 0.0086% is\n      structural, not numerical -- fit tolerance from 1e-8 to 1e-14 does not move it;\n    * ``hetprobit`` -- the POINT estimate is exact for all three estimands (measured\n      1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not\n      implemented and raises. Pass ``variance=False`` to obtain the point estimate.\nvce:\n    ``\"robust\"`` (default) or ``\"iid\"``. Both reproduce Stata on nsw_dw for all three estimands:\n\n    * ``robust`` -- exact in both branches (``nocorrection`` and the default);\n    * ``iid``    -- exact to 1e-15. The estimator is\n      ``sigma2 = (1/(2*N_focal)) sum_i mean_{j in J_i}(pair_ij - coef)^2``, with the match-set\n      mean taken INSIDE each observation before averaging, and no first-stage correction.\nhetprobit_covariates:\n    Stata's ``hetprobit(varlist)``: the regressors of the VARIANCE equation, which are not\n    necessarily the mean equation's. With ``hetprobit(age education)`` on nsw_dw the atet is\n    1096.977494, matching Stata; putting all eight covariates in the variance equation gives\n    1587.02 instead.\nnn_variance:\n    Stata's ``nn(#)`` inside ``vce(robust, nn(#))`` -- the match count used for the variance,\n    independent of ``nneighbor``. Default 2, as Stata. It does not apply to ``vce(iid)``, which\n    rejects ``nn()``.\npsm_adjustment:\n    Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.\n    ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``.\n\n    ``False`` (default) returns Stata's ``vce(robust, nn(#)) nocorrection`` branch; ``True``\n    returns the default ``AI robust`` numbers that ``teffects psmatch`` prints.\n\n    Both are exact against StataNow 19.5 on nsw_dw and on the seed-200 fixture; see\n    ``variance_matches_stata``.\n    ",
-      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, control: 'Any' = None, tlevel: 'Any' = None, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, fweights: 'Any' = None, tmodel: 'str' = 'logit', nn_variance: 'int' = 2, variance: 'bool' = True, hetprobit_covariates: 'Any' = None, vce: 'str' = 'robust') -> 'PsmatchResults'"
+      "signature": "(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, control: 'Any' = None, tlevel: 'Any' = None, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, fweights: 'Any' = None, tmodel: 'str' = 'logit', nn_variance: 'int' = 2, variance: 'bool' = True, hetprobit_covariates: 'Any' = None, vce: 'str' = 'robust', covariate_names: 'Any' = None) -> 'PsmatchResults'"
     },
     {
       "name": "treatment_effects_ra",
@@ -5036,15 +5472,15 @@
       "stata": "rdrobust ..., fuzzy()",
       "en": "Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth. MEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0): the first stage gives a point estimate of .82621 at bandwidth .206, and the fuzzy estimand is .78915. The ratio of the two is the reported `tau`.",
       "zh": "模糊断点回归：在**单一**带宽下两次锐断点拟合的 Wald 比值。实测（StataNow 19.5，500 个观测，不完全依从，cutoff 0）：第一阶段在带宽 `.206` 下给 `.82621`，模糊估计量为 `.78915`，两者之比就是报告的 `tau`。",
-      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(4401)\nn = 400\nrunning = rng.uniform(-1, 1, size=n)\nabove = (running > 0).astype(float)\ncompliance = 1 / (1 + np.exp(-(6.0 * above) + rng.normal(scale=0.5, size=n)))\ntreatment = (rng.uniform(size=n) < compliance).astype(float)\ny = 0.8 * above + 0.4 * treatment + rng.normal(scale=0.2, size=n)\nprint(round(float(ws.rd_fuzzy(y, running, treatment, cutoff=0.0, bandwidth=0.5).tau), 4))"
+      "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4402)\nn = 300\nrunning = rng.uniform(-1, 1, size=n)\ntreatment = (running > 0) * 0.85 + rng.uniform(0, 0.3, size=n)\ny = 0.6 * (treatment > 0.5) + rng.normal(scale=0.3, size=n)\nframe = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})\nprint(round(float(ws.RDFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))"
     },
-    "RdFuzzy": {
+    "RDFuzzy": {
       "stata": "rdrobust ..., fuzzy() (the class form)",
       "en": "Class form of `rd_fuzzy`, so fuzzy RD exposes `from_variables(...).fit()` like the other RD entry points rather than being the only function-only command in the family.",
       "zh": "`rd_fuzzy` 的类形式，使模糊断点回归与其他 RD 入口一样提供 `from_variables(...).fit()`，而不是本族里唯一只能以函数调用的命令。",
-      "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4402)\nn = 300\nrunning = rng.uniform(-1, 1, size=n)\ntreatment = (running > 0).astype(float)\ny = 0.6 * treatment + rng.normal(scale=0.3, size=n)\nframe = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})\nprint(round(float(ws.RdFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))"
+      "example": "import numpy as np, pandas as pd, westata as ws\nrng = np.random.default_rng(4402)\nn = 300\nrunning = rng.uniform(-1, 1, size=n)\ntreatment = (running > 0) * 0.85 + rng.uniform(0, 0.3, size=n)\ny = 0.6 * (treatment > 0.5) + rng.normal(scale=0.3, size=n)\nframe = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})\nprint(round(float(ws.RDFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))"
     },
-    "RdFuzzyResults": {
+    "RDFuzzyResults": {
       "stata": "rdrobust ..., fuzzy() (what it reports)",
       "en": "A fuzzy RD fit: the Wald ratio `tau` plus the two sharp fits it was built from, so a reader can see whether the ratio moved because the numerator moved or the denominator did.",
       "zh": "一次模糊断点回归的结果：Wald 比值 `tau`，以及构造它的两次锐断点拟合 `first_stage` 与 `reduced_form`——这样读者能看出比值的变化来自分子还是分母。",
@@ -5061,6 +5497,198 @@
       "en": "`estat bootstrap, all`: the four interval types Stata prints for a bootstrap result. Stata reports a Normal-based interval in the estimation table and offers Percentile, Bias-corrected and BCa through this subcommand. MEASURED on StataNow 19.5 (200 rows, 50 reps, seed 1, `bootstrap: regress y x`): plain and `bca` both report se .06314203 and interval [.4271537, .6746659] -- the NORMAL one -- while `estat bootstrap, all` adds the BCa interval [.4332325, .6533967]. So `bca` is an INTERVAL TYPE, not a variance switch.",
       "zh": "`estat bootstrap, all`：Stata 为自助法结果打印的四种区间。Stata 在估计表中给出正态区间，并通过这个子命令提供百分位、偏差校正与 BCa 区间。实测（StataNow 19.5，200 行，50 次重抽，`seed 1`，`bootstrap: regress y x`）：plain 与 `bca` 都报 `se .06314203` 与区间 `[.4271537, .6746659]`——那是**正态**区间——而 `estat bootstrap, all` 额外给出 BCa 区间 `[.4332325, .6533967]`。故 `bca` 是一种**区间类型**，不是方差开关。",
       "example": "import inspect, westata as ws\nprint('include_bca' in inspect.signature(ws.estat_bootstrap).parameters)"
+    },
+    "RDBWSelect": {
+      "stata": "rdbwselect y x, c(0)",
+      "en": "MSE-optimal bandwidth selection with all ten selectors Stata accepts: `mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. (The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return rc=7 in Stata; they are not `bwselect` values.)\n\n`bwrestrict` (default on) clamps every side-specific bandwidth against that side's data range (`rdbwselect.ado` 545/546, 559/560, 571/572) and every pooled bandwidth against `bw_max = max(range_l, range_r)` (ado 511/512, 580/587/593/599).\n\nBandwidths now agree with Stata to machine precision: across three datasets and three polynomial orders the worst relative error is 2.9e-9%, with 10 of the 18 printed numbers better than 1e-11.",
+      "zh": "MSE 最优带宽选择，覆盖 Stata 接受的全部十个选择器：`mserd`、`msetwo`、`msesum`、`msecomb1`、`msecomb2`、`cerrd`、`certwo`、`cersum`、`cercomb1`、`cercomb2`。（`cctt`、`esrd`、`esum`、`esettwo`、`escomb1`、`escomb2` 在 Stata 里返回 rc=7，不是 `bwselect` 取值。）\n\n`bwrestrict`（默认开启）把每个单侧带宽钳制到该侧的数据 range（ado 545/546、559/560、571/572），把每个池化带宽钳制到 `bw_max = max(range_l, range_r)`（ado 511/512、580/587/593/599）。\n\n带宽现已精确到机器精度：三份数据 × 三个多项式阶数，最差相对误差 2.9e-9%，18 个打印数字中 10 个优于 1e-11。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')\nprint(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))"
+    },
+    "RDBWSelectResults": {
+      "stata": "rdbwselect y x, c(0) (what it returns)",
+      "en": "`h` and `b` are dicts keyed by selector, each holding a `(left, right)` pair, so one call exposes all ten selectors at once. `bandwidth` and `bias_bandwidth` read the pair for the selector that was asked for.",
+      "zh": "`h` 与 `b` 都是以选择器为键的字典，每个值是 `(左, 右)` 对，因此一次调用即可拿到全部十个选择器。`bandwidth` 与 `bias_bandwidth` 给出所请求选择器的那一对。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.rdbwselect(y, x, all_selectors=True)\nprint(sorted(result.h))"
+    },
+    "RDDensity": {
+      "stata": "rddensity x, c(0)",
+      "en": "Manipulation test on the running variable. `pvalue` is the test of the null that the density is continuous at the cutoff; `theta_left`/`theta_right` are the estimated density levels on each side.",
+      "zh": "对运行变量做操纵检验。`pvalue` 检验密度在断点处连续的原假设；`theta_left`/`theta_right` 是两侧的密度水平估计。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(5)\nx = rng.uniform(-1, 1, size=1000)\nresult = ws.rddensity(x, cutoff=0.0)\nprint(round(result.pvalue, 4))"
+    },
+    "RDDensityResults": {
+      "stata": "rddensity x, c(0) (what it returns)",
+      "en": "The density levels on each side, the manipulation test statistic, and the bandwidths it used.",
+      "zh": "两侧的密度水平 `theta_left` 与 `theta_right`、操纵检验统计量与 `pvalue`，以及所用的带宽。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(5)\nx = rng.uniform(-1, 1, size=1000)\nresult = ws.rddensity(x, cutoff=0.0)\nprint(round(result.pvalue, 4))"
+    },
+    "RDMC": {
+      "stata": "rdmc y x, cvar(cvar)",
+      "en": "The three estimators of Cattaneo, Titiunik and Vazquez-Bare for multi-cutoff designs, under the assumption that the effects are pooled, cutoff-specific, or averaged. `tau_bc` is the default point estimate; `conventional=True` reads `tau` instead.",
+      "zh": "Cattaneo、Titiunik、Vazquez-Bare 的多断点估计量，分合并效应、逐断点效应与平均效应三种假设。默认报告 `tau_bc`；`conventional=True` 时改看 `tau`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(9)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdmc(y, x, cv)\nprint(round(float(result.tau_bc), 4) if hasattr(result, 'tau_bc') else 'ok')"
+    },
+    "RDMCResults": {
+      "stata": "rdmc y x, cvar(cvar) (what it returns)",
+      "en": "The pooled, cutoff-specific and averaged multi-cutoff estimates with their standard errors.",
+      "zh": "合并、逐断点与平均三种多断点估计 `tau` 及其标准误 `se`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(9)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdmc(y, x, cv)\nprint(type(result).__name__)"
+    },
+    "RDMS": {
+      "stata": "rdms y x, cvar(cvar)",
+      "en": "Multi-cutoff analysis under the assumption that the running variable is the SAME across cutoffs (the 'stacked' design), as opposed to `rdmc` where each cutoff has its own.",
+      "zh": "把运行变量在所有断点上视为同一种设计（堆叠设计）时的多断点分析，与 `rdmc` 中每个断点各有运行变量的情形相对。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(13)\nx = rng.uniform(-1, 1, size=600)\ncv = rng.choice([-0.3, 0.3], size=600)\ny = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdms(y, x, cv)\nprint(type(result).__name__)"
+    },
+    "RDMSResults": {
+      "stata": "rdms y x, cvar(cvar) (what it returns)",
+      "en": "The stacked-design multi-cutoff estimates with their standard errors.",
+      "zh": "堆叠设计下的多断点估计 `tau` 及其标准误 `se`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(13)\nx = rng.uniform(-1, 1, size=600)\ncv = rng.choice([-0.3, 0.3], size=600)\ny = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdms(y, x, cv)\nprint(type(result).__name__)"
+    },
+    "RDRBoundsResults": {
+      "stata": "rdrbounds x, wlist(0.1 0.2) gammalist(0.5 1 1.5)",
+      "en": "Rosenbaum bounds for a local-randomization RD. `window=` accepts a LIST, matching Stata's `wlist(numlist)`, and the results are laid out gamma-major because Stata's `r(lbound)` / `r(ubound)` are `gammas x windows`.",
+      "zh": "局部随机化断点回归的 Rosenbaum 界。`window=` 接受列表，对应 Stata 的 `wlist(numlist)`；结果按 gamma 主序排列，因为 Stata 的 `r(lbound)`/`r(ubound)` 是 `gammas x windows`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(4)\ny = np.concatenate([rng.normal(0, 1, 200), rng.normal(0.5, 1, 200)])\nx = np.concatenate([rng.uniform(-1, 0, 200), rng.uniform(0, 1, 200)])\nresult = ws.rdrbounds(y, x, window=[0.5, 0.8], gammas=[1.0, 1.5], reps=50)\nprint(result.windows)"
+    },
+    "RDRandInfResults": {
+      "stata": "rdrandinf y x, wl(-0.5) wr(0.5)",
+      "en": "Randomization-inference p-values and the window they were computed on.",
+      "zh": "随机化推断的 `pvalue`，以及计算所用的窗口 `window`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(6)\nx = rng.uniform(-1, 1, size=300)\ny = 0.8 * (x > 0) + rng.normal(scale=0.4, size=300)\nresult = ws.rdrandinf(y, x, window=(-0.5, 0.5), reps=100, seed=1)\nprint(type(result).__name__)"
+    },
+    "RDRobustResults": {
+      "stata": "rdrobust y x, c(0) (what it returns)",
+      "en": "Stata reports three estimates from one fit, and all three are here. `tau` is `e(tau_cl)` with standard error `se`; `tau_bc` is `e(tau_bc)`; and the Robust column is `tau_bc` with its own `se_tau_rb`, plus `pv_rb`, `ci_l_rb` and `ci_r_rb`.",
+      "zh": "Stata 从一次拟合报告三个估计，这三个都在这里。`tau` 是 `e(tau_cl)`，标准误为 `se`；`tau_bc` 是 `e(tau_bc)`；Robust 列则是 `tau_bc` 配它自己的 `se_tau_rb`，外加 `pv_rb`、`ci_l_rb`、`ci_r_rb`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.RDRobust(y, x, cutoff=0.0, order=1).fit()\nprint(round(result.tau, 4), round(result.se_tau_rb, 4))"
+    },
+    "RDSensitivityResults": {
+      "stata": "rdsensitivity y x, wlist(0.05 0.1 0.15) reps(200)",
+      "en": "The p-value grid over windows and effect sizes. `pvalues[window][effect]` is the TRANSPOSE of Stata's `r(results)`, which is `effects x windows`. The p-values are permutation estimates, so one Stata run is a random draw: at `reps(200)` its standard error reaches 0.035 near p=0.5.",
+      "zh": "窗口与效应量上的 p 值网格。`pvalues[window][effect]` 是 Stata `r(results)`（`effects x windows`）的转置。这些 p 值是置换估计，因此单次 Stata 运行只是一个随机抽样：`reps(200)` 时在 p≈0.5 附近标准误可达 0.035。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(8)\nx = rng.uniform(-1, 1, size=300)\ny = 0.5 * (x > 0) + rng.normal(scale=0.5, size=300)\nresult = ws.rdsensitivity(y, x, windows=[0.3, 0.5], reps=100, seed=1)\nprint(type(result).__name__)"
+    },
+    "RDWinSelectResults": {
+      "stata": "rdwinselect y x, c(0) reps(200) seed(4)",
+      "en": "The window table plus the recommended window. `recommended` is the index of the recommended row, following ado 640's rule: the LARGEST window before the p-value first crosses below `level`.",
+      "zh": "窗口表与推荐窗口。`recommended` 是推荐行的下标，按 ado 640 的规则：p 值首次跌破 `level` 之前的**最大**窗口。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(2)\nrunning = rng.uniform(-1, 1, size=400)\ncovariate = running ** 2 + rng.normal(scale=0.1, size=400)\nresult = ws.rdwinselect(running, covariates=covariate.reshape(-1, 1), reps=100, seed=4)\nprint(len(result.windows), result.recommended)"
+    },
+    "OverlapTable": {
+      "stata": "teffects overlap",
+      "en": "The overlap table behind `teoverlap`: the propensity-score distribution on each side, which is what `teffects overlap` plots.",
+      "zh": "`teoverlap` 背后的重叠表：两侧的倾向得分分布，即 `teffects overlap` 所画的内容。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(1)\nn = 300\nz = rng.normal(size=n)\ntreatment = (rng.uniform(size=n) < 1 / (1 + np.exp(-z))).astype(float)\nscore = 1 / (1 + np.exp(-z))\nprint(type(ws.teoverlap(score, treatment, plot=False)).__name__)"
+    },
+    "tebalance_box": {
+      "stata": "tebalance box",
+      "en": "Balance box plot: the standardised difference for each covariate, before and after matching. `plot=False` returns the table without drawing.",
+      "zh": "平衡性箱线图：匹配前后每个协变量的标准化差异。`plot=False` 时只返回表，不画图。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(1)\nn = 300\nz = rng.normal(size=(n, 2))\nt = (rng.uniform(size=n) < 1 / (1 + np.exp(-z[:, 0]))).astype(float)\ny = 1.0 + t + z[:, 0] + rng.normal(size=n)\nresult = ws.teffects_psmatch(y, t, z, estimand='atet', generate='match')\nprint(type(ws.tebalance_box(result, covariates=z, plot=False)).__name__)"
+    },
+    "tebalance_density": {
+      "stata": "tebalance density",
+      "en": "Balance density plot: the propensity-score distribution on each side before and after matching. `plot=False` returns the binned data instead of drawing.",
+      "zh": "平衡性密度图：匹配前后两侧的倾向得分分布。`plot=False` 时返回分箱数据而不画图。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(1)\nn = 300\nz = rng.normal(size=(n, 2))\nt = (rng.uniform(size=n) < 1 / (1 + np.exp(-z[:, 0]))).astype(float)\ny = 1.0 + t + z[:, 0] + rng.normal(size=n)\nresult = ws.teffects_psmatch(y, t, z, estimand='atet', generate='match')\nprint(type(ws.tebalance_density(result, covariates=z, plot=False)).__name__)"
+    },
+    "teoverlap": {
+      "stata": "teffects overlap",
+      "en": "The propensity-score overlap plot: the density of the score for treated and control units, so a reader can see whether the two groups share support.",
+      "zh": "倾向得分重叠图 `OverlapTable`：处理组与对照组的得分密度，用于判断两组是否有共同支撑。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(1)\nn = 300\nz = rng.normal(size=n)\ntreatment = (rng.uniform(size=n) < 1 / (1 + np.exp(-z))).astype(float)\nscore = 1 / (1 + np.exp(-z))\nprint(type(ws.teoverlap(score, treatment, plot=False)).__name__)"
+    },
+    "rdbwselect": {
+      "stata": "rdbwselect y x, c(0)",
+      "en": "Function form of :class:`RDBWSelect`; returns the same result object. MSE-optimal bandwidth selection with all ten selectors Stata accepts: `mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. (The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return rc=7 in Stata; they are not `bwselect` values.)",
+      "zh": ":class:`RDBWSelect` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')\nprint(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))"
+    },
+    "rddensity": {
+      "stata": "rddensity x, c(0)",
+      "en": "Function form of :class:`RDDensity`; returns the same result object. Manipulation test on the running variable. `pvalue` is the test of the null that the density is continuous at the cutoff; `theta_left`/`theta_right` are the estimated density levels on each side.",
+      "zh": ":class:`RDDensity` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(5)\nx = rng.uniform(-1, 1, size=1000)\nresult = ws.rddensity(x, cutoff=0.0)\nprint(round(result.pvalue, 4))"
+    },
+    "rdbwdensity": {
+      "stata": "rdbwselect y x, c(0)",
+      "en": "Function form of :class:`RDBWSelect`; returns the same result object. MSE-optimal bandwidth selection with all ten selectors Stata accepts: `mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. (The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return rc=7 in Stata; they are not `bwselect` values.)",
+      "zh": ":class:`RDBWSelect` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')\nprint(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))"
+    },
+    "rdrandinf": {
+      "stata": "rdrandinf y x, wl(-0.5) wr(0.5)",
+      "en": "Function form of :class:`RDRandInfResults`; returns the same result object. Randomization-inference p-values and the window they were computed on.",
+      "zh": ":class:`RDRandInfResults` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(6)\nx = rng.uniform(-1, 1, size=300)\ny = 0.8 * (x > 0) + rng.normal(scale=0.4, size=300)\nresult = ws.rdrandinf(y, x, window=(-0.5, 0.5), reps=100, seed=1)\nprint(type(result).__name__)"
+    },
+    "rdrbounds": {
+      "stata": "rdrbounds x, wlist(0.1 0.2) gammalist(0.5 1 1.5)",
+      "en": "Function form of :class:`RDRBoundsResults`; returns the same result object. Rosenbaum bounds for a local-randomization RD. `window=` accepts a LIST, matching Stata's `wlist(numlist)`, and the results are laid out gamma-major because Stata's `r(lbound)` / `r(ubound)` are `gammas x windows`.",
+      "zh": ":class:`RDRBoundsResults` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(4)\ny = np.concatenate([rng.normal(0, 1, 200), rng.normal(0.5, 1, 200)])\nx = np.concatenate([rng.uniform(-1, 0, 200), rng.uniform(0, 1, 200)])\nresult = ws.rdrbounds(y, x, window=[0.5, 0.8], gammas=[1.0, 1.5], reps=50)\nprint(result.windows)"
+    },
+    "rdmc": {
+      "stata": "rdmc y x, cvar(cvar)",
+      "en": "Function form of :class:`RDMC`; returns the same result object. The three estimators of Cattaneo, Titiunik and Vazquez-Bare for multi-cutoff designs, under the assumption that the effects are pooled, cutoff-specific, or averaged. `tau_bc` is the default point estimate; `conventional=True` reads `tau` instead.",
+      "zh": ":class:`RDMC` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(9)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdmc(y, x, cv)\nprint(round(float(result.tau_bc), 4) if hasattr(result, 'tau_bc') else 'ok')"
+    },
+    "rdms": {
+      "stata": "rdms y x, cvar(cvar)",
+      "en": "Function form of :class:`RDMS`; returns the same result object. Multi-cutoff analysis under the assumption that the running variable is the SAME across cutoffs (the 'stacked' design), as opposed to `rdmc` where each cutoff has its own.",
+      "zh": ":class:`RDMS` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(13)\nx = rng.uniform(-1, 1, size=600)\ncv = rng.choice([-0.3, 0.3], size=600)\ny = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)\nresult = ws.rdms(y, x, cv)\nprint(type(result).__name__)"
+    },
+    "RDPlot": {
+      "stata": "rdplot y x, c(0)",
+      "en": "Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.\n\n**The graph is drawn, not just described.** `rdplot(...)` returns the binned data AND draws the graph, attached as `result.figure` / `result.axis`. The drawing options are Stata's own (`rdplot.ado` 865-891): `hide=True` draws nothing, `shade=True` turns the intervals into a filled band instead of capped bars, and `plot=False` is the Pythonic spelling of `hide`.\n\n**`ci(#)` used to be accepted and ignored.** It was in the signature and read by nothing, so every call behaved like `ci(0)`. It is now implemented to Stata's definition (`rdplot.ado` 703 / 714-716): `se = sd(y within bin) / sqrt(N within bin)`, and the multiplier is `-invt(N_bin - 1, (1 - ci/100)/2)` -- a Student-t quantile at the BIN's own degrees of freedom, not a normal one.",
+      "zh": "分箱后的 RD 绘图数据。八种 `binselect` 规则都能逐位复现 Stata 的分箱数。\n\n**图是真的画出来的。** `rdplot(...)` 既返回分箱数据，也把图画出来并挂在 `result.figure` / `result.axis` 上。绘图选项与 Stata 一致（`rdplot.ado` 865-891）：`hide=True` 完全不画，`shade=True` 把区间画成填充带而不是误差棒，`plot=False` 是 `hide` 的 Python 写法。\n\n**`ci(#)` 曾经是「接受但忽略」**：它只在签名里，函数体里一次都没读过。现按 Stata 定义实现（`rdplot.ado` 703 / 714-716）：`se = sd(箱内 y)/sqrt(箱内 N)`，乘数是 `-invt(N_bin-1, (1-ci/100)/2)` —— t 分位数、用该箱自己的自由度，不是正态分位数。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(11)\nx = rng.uniform(-1, 1, size=400)\ny = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)\nresult = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)\nprint(result.bins_left, result.bins_right)"
+    },
+    "RDPlotResults": {
+      "stata": "rdplot y x, c(0) (what it returns)",
+      "en": "The bin layout plus the layers the graph is built from: bin centres, within-bin means and counts per side, the polynomial fits, and -- when `ci(#)` was given -- a `(lower, upper)` pair per bin. `figure` and `axis` hold the drawn chart, or `None` when `hide=True`.",
+      "zh": "分箱布局以及绘图所用的各层数据：每侧的分箱中心、箱内均值与观测数、多项式拟合；给了 `ci(#)` 时还有每箱一个 `(下界, 上界)`。`figure` 与 `axis` 保存画出的图，`hide=True` 时为 `None`。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(11)\nx = rng.uniform(-1, 1, size=400)\ny = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)\nresult = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)\nprint(len(result.means_left), len(result.means_right), result.ci_level)"
+    },
+    "RDMCPlot": {
+      "stata": "rdmcplot y x, cvar(cvar)",
+      "en": "Binned-plot data for each cutoff in a multi-cutoff design, built on `RDPlot`. The graph is drawn too: one combined chart with a colour per cutoff. Each cutoff contributes a scatter of its bin means, a polynomial line on each side, and a dashed vertical line (`rdmcplot.ado` 481-495).\n\nThe layer switches are the ado's own set (line 17), per its grid at 578-586: `nobins`/`noscatter` drops the scatter, `nopoly` drops the fit lines, `noxline` drops the cutoff lines, `nodraw`/`hide`/`plot=False` draw nothing. `ci=` and `shade=` are forwarded to every per-cutoff `rdplot` (ado 506). `noscatter` with `nopoly` raises ValueError: ado 332-333.",
+      "zh": "多断点设计下每个 cutoff 的分箱绘图数据，建立在 `RDPlot` 之上。图同样会画出来：一张合并图，每个 cutoff 一种颜色。每个 cutoff 贡献箱均值散点、两侧拟合线、断点虚线（`rdmcplot.ado` 481-495）。\n\n层次开关就是 ado 第 17 行那一组，按 578-586 生效：`nobins`/`noscatter` 去掉散点，`nopoly` 去掉拟合线，`noxline` 去掉竖线，`nodraw`/`hide`/`plot=False` 完全不画。`ci=` 与 `shade=` 转给每个 per-cutoff 的 `rdplot`（ado 506）。`noscatter` 与 `nopoly` 同时给会抛 ValueError（ado 332-333）。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(7)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)\nresult = ws.rdmcplot(y, x, cv, order=2, plot=False)\nprint([round(c, 2) for c in result.cutoffs])"
+    },
+    "RDMCPlotResults": {
+      "stata": "rdmcplot y x, cvar(cvar) (what it returns)",
+      "en": "One `RDPlotResults` per cutoff, plus the layer switches that decided what was drawn. `figure` and `axis` hold the combined chart.",
+      "zh": "每个 cutoff 一个 `RDPlotResults`，再加上决定画哪些层的开关。`figure` 与 `axis` 保存合并后的图。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(7)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)\nresult = ws.rdmcplot(y, x, cv, order=2, plot=False)\nprint(len(result.plots), [round(c, 2) for c in result.cutoffs])"
+    },
+    "rdplot": {
+      "stata": "rdplot y x, c(0)",
+      "en": "Function form of :class:`RDPlot`; returns the same result object. Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.",
+      "zh": ":class:`RDPlot` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(11)\nx = rng.uniform(-1, 1, size=400)\ny = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)\nresult = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)\nprint(result.bins_left, result.bins_right)"
+    },
+    "rdmcplot": {
+      "stata": "rdmcplot y x, cvar(cvar)",
+      "en": "Function form of :class:`RDMCPlot`; returns the same result object. Binned-plot data for each cutoff in a multi-cutoff design, built on `RDPlot`. The graph is drawn too: one combined chart with a colour per cutoff. Each cutoff contributes a scatter of its bin means, a polynomial line on each side, and a dashed vertical line (`rdmcplot.ado` 481-495).",
+      "zh": ":class:`RDMCPlot` 的函数形式，返回同样的结果对象。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(7)\ncv = rng.choice([-0.5, 0.0, 0.5], size=600)\nx = cv + rng.uniform(-0.4, 0.4, size=600)\ny = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)\nresult = ws.rdmcplot(y, x, cv, order=2, plot=False)\nprint([round(c, 2) for c in result.cutoffs])"
+    },
+    "rdsensitivity": {
+      "stata": "rdsensitivity y x, wlist(0.05 0.1 0.15) reps(200)",
+      "en": "Function form of :class:`RDSensitivityResults`; returns the same result object. The p-value grid over windows and effect sizes. `pvalues[window][effect]` is the TRANSPOSE of Stata's `r(results)`, which is `effects x windows`. The p-values are permutation estimates, so one Stata run is a random draw: at `reps(200)` its standard error reaches 0.035 near p=0.5.",
+      "zh": ":class:`RDSensitivityResults` 的函数形式，返回同样的结果对象。窗口与效应量上的 p 值网格；`pvalues[window][effect]` 是 Stata `r(results)`（`effects x windows`）的转置。这些 p 值是置换估计，单次 Stata 运行只是随机抽样：`reps(200)` 时在 p≈0.5 附近标准误可达 0.035。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(8)\nx = rng.uniform(-1, 1, size=300)\ny = 0.5 * (x > 0) + rng.normal(scale=0.5, size=300)\nresult = ws.rdsensitivity(y, x, windows=[0.3, 0.5], reps=100, seed=1)\nprint(type(result).__name__)"
+    },
+    "rdwinselect": {
+      "stata": "rdwinselect y x, c(0) reps(200) seed(4)",
+      "en": "Function form of :class:`RDWinSelectResults`; returns the same result object. **Argument order matters**: `rdwinselect.ado` line 12 declares `syntax varlist (min=1)`, so in `rdwinselect y x` the FIRST variable is the running variable and everything after it is a covariate. The window walk is an exact port of `rdlocrand_findwobs_sym`, including the two details a naive reconstruction misses: positions advance by whole mass-point blocks, and the loop stops as soon as `wobs` observations can no longer be placed on both sides -- which is why Stata sometimes prints fewer than `nwindows` windows.",
+      "zh": ":class:`RDWinSelectResults` 的函数形式，返回同样的结果对象。**参数顺序很关键**：`rdwinselect.ado` 第 12 行声明的是 `syntax varlist (min=1)`，所以 `rdwinselect y x` 里第一个变量是运行变量，其后全部是协变量。窗口遍历是对 `rdlocrand_findwobs_sym` 的精确移植，包括朴素重构容易漏掉的两点：位置按整个质量点块前进，以及一旦两侧都不再能各放下 `wobs` 个观测就停止 —— 这就是 Stata 有时打印的窗口数少于 `nwindows` 的原因。",
+      "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(2)\nrunning = rng.uniform(-1, 1, size=400)\ncovariate = running ** 2 + rng.normal(scale=0.1, size=400)\nresult = ws.rdwinselect(running, covariates=covariate.reshape(-1, 1), reps=100, seed=4)\nprint(len(result.windows), result.recommended)"
     },
     "Regress": {
       "stata": "regress y x1 x2",
@@ -6304,7 +6932,7 @@
       "stata": "vargranger",
       "en": "Granger causality Wald tests for a fitted VAR, as the boxed table Stata prints: one row per excluded variable under each equation's heading, then an ALL row that re-tests them jointly. Every row is 70 characters. The statistics come from the same Wald test `granger_causality` performs; note that `granger_causality(a, b)` reports the test in equation `a` excluding `b` -- the parameter is NAMED `causing` but holds the equation, and swapping them silently exchanges the two chi2 values.",
       "zh": "对已拟合 VAR 的格兰杰因果 Wald 检验，输出 Stata 的方框表：每个方程标题下逐个列出被排除变量，再加一行 ALL 做联合检验，每行 70 字符。统计量来自 `granger_causality` 所做的同一个 Wald 检验；注意 `granger_causality(a, b)` 表示**方程 a 排除 b**——参数名叫 `causing` 但装的是方程名，写反会静默对调两个 chi2 值。",
-      "example": "ws.var_granger(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit())",
+      "example": "ws.var_granger(ws.VAR(base[['y1','y2']], lags=1).fit())",
       "notes_en": "Each equation block ends with an ALL row even when only one variable is excluded; Stata prints it there and it repeats the single row exactly.",
       "notes_zh": "即使只排除一个变量，每个方程块仍以 ALL 行结尾；Stata 就是这样打印的，该行与单行完全相同。"
     },
@@ -6344,7 +6972,7 @@
       "notes_en": "The automatic model search is NOT aligned with Stata. Stata's own choice fits the pre-period far worse than the exhaustive optimum, because its regression setup differs from any reconstruction attempted here; a test asserts the mismatch so the two paths are not mistaken for equivalent.",
       "notes_zh": "自动模型搜索**未**与 Stata 对齐。Stata 自身的选择在前期拟合上远差于穷举最优，因为它的回归设定与这里任何重建都不同；有一条测试显式断言这一不匹配，避免两条路径被误认为等价。"
     },
-    "rd_robust": {
+    "rdrobust": {
       "stata": "rdrobust depvar runvar, c(#)",
       "en": "Sharp regression-discontinuity estimate: two local polynomial fits, one each side of the cutoff, differenced at the cutoff. The POINT ESTIMATE is exact (verified on real data to nine significant digits). `bandwidth` must be supplied -- Stata's MSE-optimal selector is not implemented, so `None` raises rather than silently choosing one.",
       "zh": "尖锐断点回归估计：切点两侧各做一个局部多项式拟合，在切点处相减。**点估计精确**（在真实数据上验证到九位有效数字）。必须显式给出 `bandwidth`——Stata 的 MSE 最优带宽选择器未实现，所以 `None` 会报错而不是静默选一个。",
@@ -6442,19 +7070,19 @@
       "stata": "varlmar",
       "en": "Lagrange-multiplier test for residual autocorrelation in a fitted VAR: for lags 1 to `mlag`, whether the residuals are autocorrelated at that order. The null is no autocorrelation at the given lag.",
       "zh": "已拟合 VAR 的残差自相关拉格朗日乘数检验：对 1 到 `mlag` 的每一阶，检验残差在该阶是否存在自相关。原假设为该阶无自相关。",
-      "example": "print(ws.var_lmar(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit(), mlag=1))"
+      "example": "print(ws.var_lmar(ws.VAR(base[['y1','y2']], lags=1).fit(), mlag=1))"
     },
     "var_stable": {
       "stata": "varstable",
       "en": "Eigenvalue stability condition for a fitted VAR: the companion matrix's moduli beside their eigenvalues. The process is stable when every modulus lies strictly inside the unit circle, and Stata flags any that do not.",
       "zh": "`ws.var_stable` 检查已拟合 VAR 的特征值稳定性条件：伴随矩阵各特征值的模与其特征值并列。当所有模都严格落在单位圆内时过程稳定，Stata 会把不满足的标出来。",
-      "example": "print(ws.var_stable(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))"
+      "example": "print(ws.var_stable(ws.VAR(base[['y1','y2']], lags=1).fit()))"
     },
     "var_wle": {
       "stata": "varwle",
       "en": "Wald lag-exclusion tests for a VAR: for each equation, whether each lag's coefficients are jointly zero, plus an ALL row. The statistic is a Wald chi2 built from the coefficient covariance, so it needs the full lag block rather than one coefficient at a time.",
       "zh": "`ws.var_wle` 给出 VAR 的 Wald 滞后排除检验：对每个方程，检验每一阶的系数是否联合为零，另加一行 ALL。统计量由系数协方差构造的 Wald chi2，因此需要整个滞后块，而不是逐个系数。",
-      "example": "print(ws.var_wle(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))"
+      "example": "print(ws.var_wle(ws.VAR(base[['y1','y2']], lags=1).fit()))"
     },
     "vec_lmar": {
       "stata": "veclmar",
@@ -6712,19 +7340,19 @@
       "stata": "irf graph oirf",
       "en": "Plot what Stata's `irf graph` plots: one subgraph per impulse-response combination, with the asymptotic confidence band. `statistic=` selects the series and takes the five a `var` can supply -- `irf`, `oirf`, `cirf`, `coirf` and `fevd`. The five statistics Stata's syntax also accepts but does NOT define after a plain `var` (`dm`, `cdm`, `sirf`, `csirf`, `sfevd`) raise and name the model they belong to, because Stata prints `.` in every cell for them and plotting zeros would fabricate a result. Narrow the panels with `impulse=` and `response=` (Stata's `impulse()` / `response()`), drop the band with `show_ci=False` (Stata's `noci`), set the level with `level=` (`level(95)` is `0.95`), and use `individual=True` for one figure per combination. `matplotlib` is optional and imported inside the call. Reachable as `ws.irf_graph(fit)`.",
       "zh": "画出 Stata `irf graph` 的那张图：每个 (冲击, 响应) 组合一个子图，并带渐近置信带。`statistic=` 选择序列，取 `var` 能提供的五个：`irf`、`oirf`、`cirf`、`coirf`、`fevd`。Stata 语法也接受但在普通 `var` 之后**并未定义**的五个（`dm`、`cdm`、`sirf`、`csirf`、`sfevd`）会报错并说明它们属于哪种模型——因为那些单元格 Stata 打印的是 `.`，画成 0 等于凭空造数。用 `impulse=` 与 `response=`（对应 Stata 的 `impulse()` / `response()`）收窄面板，`show_ci=False` 去掉置信带（Stata 的 `noci`），`level=` 设置信水平（`level(95)` 即 `0.95`），`individual=True` 则每个组合单独一张图。`matplotlib` 为可选依赖，在调用内部导入。可调用为 `ws.irf_graph(fit)`。",
-      "example": "fit = ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()\nws.irf_graph(fit, statistic='oirf', periods=6)"
+      "example": "fit = ws.VAR(base[['y1','y2']], lags=1).fit()\nws.irf_graph(fit, statistic='oirf', periods=6)"
     },
     "IrfSeries": {
       "stata": "irf table oirf",
       "en": "The series `irf_graph` draws, without the drawing. `values` is shaped `(step, response, impulse)` for ALL five statistics, so one index convention works throughout; `lower`/`upper` hold the band where Stata provides one (`fevd` carries none). `statistic` records which series it is, `names` the equation names, `steps` the step axis. `at(response, impulse)` returns one path, `to_frame()` a long table with step/impulse/response/value (and the band when present). `fevd` is the Cholesky variance decomposition: the series starts with Stata's all-zero step 0.",
       "zh": "`irf_graph` 所画的序列，只是不含绘图。`values` 对**全部五个**统计量都形如 `(step, response, impulse)`，因此整个模块共用一种索引约定；`lower`/`upper` 存放 Stata 提供的置信带（`fevd` 没有）。`statistic` 记录是哪个序列，`names` 是方程名，`steps` 是步长轴。`at(response, impulse)` 返回单条路径，`to_frame()` 返回 step/impulse/response/value 的长表（有置信带时一并给出）。`fevd` 是 Cholesky 方差分解，序列以 Stata 的全零第 0 步开头。",
-      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\ns = ws.irf_series(fit, statistic='coirf', periods=10)\nprint(s.values.shape)\nprint(s.at('y', 'x1'))"
+      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\ns = ws.irf_series(fit, statistic='coirf', periods=10)\nprint(s.values.shape)\nprint(s.at('y', 'x1'))"
     },
     "irf_series": {
       "stata": "irf table oirf",
       "en": "The numbers behind `irf_graph`, without the figure: the series Stata's `irf graph <stat>` plots. Accepts a fitted VAR or its `irf()` analysis, and `statistic=` takes the five a `var` supplies (`irf`, `oirf`, `cirf`, `coirf`, `fevd`); the ones Stata accepts but leaves undefined after `var` raise instead of returning zeros. Returns an `IrfSeries` shaped `(step, response, impulse)`.",
       "zh": "`irf_graph` 背后的数值，只是不绘图，也就是 Stata `irf graph <stat>` 所画的序列。接受已拟合的 VAR 或其 `irf()` 分析对象；`statistic=` 取 `var` 能提供的五个（`irf`、`oirf`、`cirf`、`coirf`、`fevd`）；Stata 接受但在 `var` 之后未定义的那些会报错而非返回 0。返回形状为 `(step, response, impulse)` 的 `IrfSeries`。",
-      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\ns = ws.irf_series(fit, statistic='oirf', periods=8)\nprint(s.values.shape)"
+      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\ns = ws.irf_series(fit, statistic='oirf', periods=8)\nprint(s.values.shape)"
     },
     "IRF_STATISTICS": {
       "stata": "irf graph",
@@ -6742,13 +7370,13 @@
       "stata": "irf ograph",
       "en": "Overlaid impulse responses -- Stata's `irf ograph`, the sibling of `irf graph`. Where `irf graph` draws one SUBGRAPH per (impulse, response) combination, `irf ograph` lays several on ONE axis so their shapes can be compared directly. Stata spells a spec as `(irfname impulse response stat)`; pass those triples as `ographs=`, or use the convenience form `impulse=`/`response=` plus a list of `statistic=`. The confidence band is drawn only for a single spec, because several overlapping regions on one axis are unreadable. Reuses the same five-statistic gate as `irf_graph`: the ones undefined after `var` raise rather than plotting zeros.",
       "zh": "叠在一张图上的脉冲响应——Stata 的 `irf ograph`，即 `irf graph` 的姊妹命令。`irf graph` 为每个 (冲击, 响应) 组合画一个**子图**，而 `irf ograph` 把多条叠到**同一坐标轴**上，便于直接比较形状。Stata 的 spec 写作 `(irfname impulse response stat)`，用 `ographs=` 传这些三元组即可；也可用便捷形式：给 `impulse=`/`response=` 再给一串 `statistic=`。置信带只在单个 spec 时绘制，因为同一轴上多个重叠区间无法阅读。沿用 `irf_graph` 的同一道统计量闸门：`var` 之后未定义的那些会报错，而不是画成 0。",
-      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\nws.irf_ograph(fit, impulse='y', response='x1', statistic=['oirf', 'coirf'], periods=6)"
+      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\nws.irf_ograph(fit, impulse='y', response='x1', statistic=['oirf', 'coirf'], periods=6)"
     },
     "irf_cgraph": {
       "stata": "irf cgraph",
       "en": "Combined panels -- Stata's `irf cgraph`, the third member of the `irf` graph family. The three differ only in LAYOUT, which is what makes them easy to confuse: `irf graph` gives one subgraph per (impulse, response) combination; `irf ograph` overlays several statistics on ONE axis; `irf cgraph` combines several SPECS as subgraphs of one figure, and a spec may itself carry several statistics, which then share that panel. Stata writes a spec as `(irfname impulse response stat)`; pass those triples as `specs=`, or use the convenience form. Reuses the same five-statistic gate: the statistics undefined after `var` raise rather than plotting zeros.",
       "zh": "组合成多面板——Stata 的 `irf cgraph`，`irf` 绘图家族中的第三个成员。三者只在**布局**上不同，这也正是它们容易被混淆的原因：`irf graph` 为每个 (冲击, 响应) 组合画一个子图；`irf ograph` 把多条统计量叠到**同一**坐标轴；`irf cgraph` 把多个 **spec** 组合成一张图的多个子图，而单个 spec 本身可以带多条统计量，它们共享该面板。Stata 的 spec 写作 `(irfname impulse response stat)`，用 `specs=` 传这些三元组，也可用便捷形式。沿用同一道统计量闸门：`var` 之后未定义的那些会报错，而不是画成 0。",
-      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]].to_numpy(), lags=1, names=[\"y\", \"x1\"]).fit()\nws.irf_cgraph(fit, specs=[('y', 'x1', 'oirf'), ('y', 'x1', 'fevd')], periods=6)"
+      "example": "fit = ws.VAR(base[[\"y\", \"x1\"]], lags=1).fit()\nws.irf_cgraph(fit, specs=[('y', 'x1', 'oirf'), ('y', 'x1', 'fevd')], periods=6)"
     },
     "estat_granger": {
       "stata": "estat granger",

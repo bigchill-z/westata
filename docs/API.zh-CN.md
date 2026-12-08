@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.6.17 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.2 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -19,7 +19,7 @@ _westata 版本: 0.6.17 · 生成脚本 `docs/render_api_reference.py`_
 - **后估计函数** — [`testnl`](#testnl), [`lrtest`](#lrtest), [`hausman`](#hausman), [`contrast`](#contrast), [`pairwise_compare`](#pairwise_compare), [`nlcom`](#nlcom), [`margins`](#margins), [`estat_classification`](#estat_classification), [`estat_endogenous`](#estat_endogenous), [`estat_firststage`](#estat_firststage), [`estat_gof`](#estat_gof), [`estat_hettest`](#estat_hettest), [`estat_ic`](#estat_ic), [`estat_imtest`](#estat_imtest), [`estat_overid`](#estat_overid), [`estat_ovtest`](#estat_ovtest), [`estat_summarize`](#estat_summarize), [`estat_vce`](#estat_vce), [`estat_vif`](#estat_vif), [`estat_auc`](#estat_auc), [`estat_esize`](#estat_esize), [`estat_moran`](#estat_moran), [`estat_mundlak`](#estat_mundlak), [`estat_szroeter`](#estat_szroeter), [`estat_weakrobust`](#estat_weakrobust), [`linktest`](#linktest), [`suest`](#suest), [`newey_west`](#newey_west), [`unitroot`](#unitroot), [`levin_lin_chu`](#levin_lin_chu), [`im_pesaran_shin`](#im_pesaran_shin), [`check_time_spacing`](#check_time_spacing), [`parse_exp_list`](#parse_exp_list), [`normalize_weights`](#normalize_weights), [`ereturn_list`](#ereturn_list), [`estat_bgodfrey`](#estat_bgodfrey), [`estat_corrgram`](#estat_corrgram), [`estat_dwatson`](#estat_dwatson), [`f_test`](#f_test), [`first_stage`](#first_stage), [`get_influence`](#get_influence), [`t_test`](#t_test), [`wntestq`](#wntestq)
 - **已拟合结果对象** — [`StataResults`](#stataresults), [`params`](#params), [`bse`](#bse), [`pvalues`](#pvalues), [`tvalues`](#tvalues), [`zvalues`](#zvalues), [`fvalue`](#fvalue), [`llf`](#llf), [`aic`](#aic), [`bic`](#bic), [`nobs`](#nobs), [`df_model`](#df_model), [`df_resid`](#df_resid), [`dist`](#dist), [`model_name`](#model_name), [`cov_type`](#cov_type), [`cov`](#cov), [`e`](#e), [`fittedvalues`](#fittedvalues), [`resid`](#resid), [`rsquared`](#rsquared), [`rsquared_adj`](#rsquared_adj), [`model_data`](#model_data), [`converged`](#converged), [`iterations`](#iterations), [`grad_norm`](#grad_norm), [`param_names`](#param_names), [`test`](#test), [`lincom`](#lincom), [`predict`](#predict), [`summary`](#summary), [`wald_test`](#wald_test), [`cov_params`](#cov_params), [`conf_int`](#conf_int), [`fitted_series`](#fitted_series), [`level`](#level), [`model`](#model), [`odds_ratios`](#odds_ratios), [`resid_series`](#resid_series), [`response_name`](#response_name), [`stata_cov_params`](#stata_cov_params), [`stata_factor_terms`](#stata_factor_terms), [`stata_param_names`](#stata_param_names), [`stata_params`](#stata_params)
 - **错误与支撑类型** — [`WestataError`](#westataerror), [`ConsistencyError`](#consistencyerror), [`ConvergenceError`](#convergenceerror), [`FormulaError`](#formulaerror), [`UnsupportedError`](#unsupportederror), [`WeightError`](#weighterror), [`ExpListError`](#explisterror), [`PackageNotFoundError`](#packagenotfounderror), [`StoredResults`](#storedresults), [`WeightSpec`](#weightspec), [`WEIGHT_TYPES`](#weight_types), [`SSC`](#ssc), [`VceMatrix`](#vcematrix), [`ParsedExpressionList`](#parsedexpressionlist), [`WaldTest`](#waldtest), [`LincomResults`](#lincomresults), [`IcResults`](#icresults), [`VifResults`](#vifresults), [`MarginsResults`](#marginsresults), [`GofResults`](#gofresults), [`ClassificationResults`](#classificationresults), [`HetTestResults`](#hettestresults), [`ImTestResults`](#imtestresults), [`OvTestResults`](#ovtestresults), [`EndogenousResults`](#endogenousresults), [`FirstStageResults`](#firststageresults), [`OverIdResults`](#overidresults), [`LRTestResults`](#lrtestresults), [`HausmanResults`](#hausmanresults)
-- **其他名称** — [`AcTable`](#actable), [`AcprTable`](#acprtable), [`Areg`](#areg), [`AucResults`](#aucresults), [`AvPlotTable`](#avplottable), [`AvPlotsTable`](#avplotstable), [`BgTestResults`](#bgtestresults), [`Breitung`](#breitung), [`BreitungResults`](#breitungresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`CprTable`](#cprtable), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`FcastResults`](#fcastresults), [`Fisher`](#fisher), [`FisherResults`](#fisherresults), [`GeneralizedNegBinRegress`](#generalizednegbinregress), [`Hadri`](#hadri), [`HadriResults`](#hadriresults), [`HarrisTzavalis`](#harristzavalis), [`HarrisTzavalisResults`](#harristzavalisresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`IVSVAR`](#ivsvar), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfStore`](#irfstore), [`IrfTable`](#irftable), [`IvSvarResults`](#ivsvarresults), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`Lvr2Table`](#lvr2table), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`PacTable`](#pactable), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelRegressPA`](#panelregresspa), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PlaceboResults`](#placeboresults), [`PlaceboRow`](#placeborow), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDRobust`](#rdrobust), [`RcmResults`](#rcmresults), [`RdFuzzy`](#rdfuzzy), [`RdFuzzyResults`](#rdfuzzyresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`RvfTable`](#rvftable), [`RvpTable`](#rvptable), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`ac_table`](#ac_table), [`acpr_table`](#acpr_table), [`adjust_pvalues`](#adjust_pvalues), [`av_table`](#av_table), [`avplots_table`](#avplots_table), [`breitung`](#breitung), [`correlogram`](#correlogram), [`cpr_table`](#cpr_table), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`diagnostic_plots`](#diagnostic_plots), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_bdecomp`](#estat_bdecomp), [`estat_bootstrap`](#estat_bootstrap), [`estat_granger`](#estat_granger), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`fcast_compute`](#fcast_compute), [`fcast_graph`](#fcast_graph), [`fisher`](#fisher), [`format_ereturn_list`](#format_ereturn_list), [`hadri`](#hadri), [`harris_tzavalis`](#harris_tzavalis), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_store`](#irf_store), [`irf_table`](#irf_table), [`ivsvar`](#ivsvar), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`lvr2_table`](#lvr2_table), [`pac_table`](#pac_table), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`plotting`](#plotting), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_fuzzy`](#rd_fuzzy), [`rd_robust`](#rd_robust), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`rvf_table`](#rvf_table), [`rvp_table`](#rvp_table), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`varstable_table`](#varstable_table), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
+- **其他名称** — [`AcTable`](#actable), [`AcprTable`](#acprtable), [`Areg`](#areg), [`AucResults`](#aucresults), [`AvPlotTable`](#avplottable), [`AvPlotsTable`](#avplotstable), [`BgTestResults`](#bgtestresults), [`Breitung`](#breitung), [`BreitungResults`](#breitungresults), [`ContrastResult`](#contrastresult), [`ContrastResults`](#contrastresults), [`Correlogram`](#correlogram), [`CprTable`](#cprtable), [`DFGLSResults`](#dfglsresults), [`DurbinWatsonResults`](#durbinwatsonresults), [`EReturn`](#ereturn), [`EffectSizeResults`](#effectsizeresults), [`EndogScoreResults`](#endogscoreresults), [`FcastResults`](#fcastresults), [`Fisher`](#fisher), [`FisherResults`](#fisherresults), [`GeneralizedNegBinRegress`](#generalizednegbinregress), [`Hadri`](#hadri), [`HadriResults`](#hadriresults), [`HarrisTzavalis`](#harristzavalis), [`HarrisTzavalisResults`](#harristzavalisresults), [`IRF_GRAPH_STATISTICS`](#irf_graph_statistics), [`IRF_STATISTICS`](#irf_statistics), [`IVSVAR`](#ivsvar), [`ImpulseResponse`](#impulseresponse), [`IrfResults`](#irfresults), [`IrfSeries`](#irfseries), [`IrfStore`](#irfstore), [`IrfTable`](#irftable), [`IvSvarResults`](#ivsvarresults), [`JohansenResults`](#johansenresults), [`KpssResults`](#kpssresults), [`LfitResults`](#lfitresults), [`LinkTestResults`](#linktestresults), [`LmarResults`](#lmarresults), [`Lvr2Table`](#lvr2table), [`MTEST_METHODS`](#mtest_methods), [`MTestResults`](#mtestresults), [`MarginsTable`](#marginstable), [`MoranResults`](#moranresults), [`MultinomialLogit`](#multinomiallogit), [`MundlakResults`](#mundlakresults), [`Newey`](#newey), [`NnmatchResults`](#nnmatchresults), [`OverlapTable`](#overlaptable), [`PacTable`](#pactable), [`PanelDesResults`](#paneldesresults), [`PanelOveridResults`](#paneloveridresults), [`PanelRegressMLE`](#panelregressmle), [`PanelRegressPA`](#panelregresspa), [`PanelSerialResults`](#panelserialresults), [`PanelSetResults`](#panelsetresults), [`PanelSumResults`](#panelsumresults), [`PanelTest0Results`](#paneltest0results), [`PanelUnitRootResults`](#panelunitrootresults), [`PlaceboResults`](#placeboresults), [`PlaceboRow`](#placeborow), [`PortmanteauResults`](#portmanteauresults), [`Prais`](#prais), [`PraisResults`](#praisresults), [`PsmatchResults`](#psmatchresults), [`PwCompareTable`](#pwcomparetable), [`RDBWSelect`](#rdbwselect), [`RDBWSelectResults`](#rdbwselectresults), [`RDDensity`](#rddensity), [`RDDensityResults`](#rddensityresults), [`RDFuzzy`](#rdfuzzy), [`RDFuzzyResults`](#rdfuzzyresults), [`RDMC`](#rdmc), [`RDMCPlot`](#rdmcplot), [`RDMCPlotResults`](#rdmcplotresults), [`RDMCResults`](#rdmcresults), [`RDMS`](#rdms), [`RDMSResults`](#rdmsresults), [`RDPlot`](#rdplot), [`RDPlotResults`](#rdplotresults), [`RDRBoundsResults`](#rdrboundsresults), [`RDRandInfResults`](#rdrandinfresults), [`RDRobust`](#rdrobust), [`RDRobustResults`](#rdrobustresults), [`RDSensitivityResults`](#rdsensitivityresults), [`RDWinSelectResults`](#rdwinselectresults), [`RcmResults`](#rcmresults), [`RdRobustResults`](#rdrobustresults), [`RegFResults`](#regfresults), [`RegressionControlMethod`](#regressioncontrolmethod), [`RvfTable`](#rvftable), [`RvpTable`](#rvptable), [`SUPPORTED_TYPES`](#supported_types), [`SuestResults`](#suestresults), [`SummarizeResults`](#summarizeresults), [`SummarizeTable`](#summarizetable), [`Synth`](#synth), [`Synth2`](#synth2), [`Synth2Results`](#synth2results), [`SynthResults`](#synthresults), [`SzroeterResults`](#szroeterresults), [`SzroeterTable`](#szroetertable), [`TreatmentEffectsNnmatch`](#treatmenteffectsnnmatch), [`TreatmentEffectsPsmatch`](#treatmenteffectspsmatch), [`TreatmentEffectsRa`](#treatmenteffectsra), [`TreatmentEffectsRaResults`](#treatmenteffectsraresults), [`VARResults`](#varresults), [`VECMResults`](#vecmresults), [`VarBasic`](#varbasic), [`VarGrangerResults`](#vargrangerresults), [`VarSocResults`](#varsocresults), [`VarStableResults`](#varstableresults), [`VarWleResults`](#varwleresults), [`VecRankResults`](#vecrankresults), [`VecStableResults`](#vecstableresults), [`WeakRobustResults`](#weakrobustresults), [`ac_table`](#ac_table), [`acpr_table`](#acpr_table), [`adjust_pvalues`](#adjust_pvalues), [`av_table`](#av_table), [`avplots_table`](#avplots_table), [`breitung`](#breitung), [`correlogram`](#correlogram), [`cpr_table`](#cpr_table), [`df_gls`](#df_gls), [`dfuller`](#dfuller), [`diagnostic_plots`](#diagnostic_plots), [`endog_regf_test`](#endog_regf_test), [`endog_score_test`](#endog_score_test), [`estat_bdecomp`](#estat_bdecomp), [`estat_bootstrap`](#estat_bootstrap), [`estat_granger`](#estat_granger), [`estat_ptrends`](#estat_ptrends), [`etable_as_stata`](#etable_as_stata), [`fcast_compute`](#fcast_compute), [`fcast_graph`](#fcast_graph), [`fisher`](#fisher), [`format_ereturn_list`](#format_ereturn_list), [`hadri`](#hadri), [`harris_tzavalis`](#harris_tzavalis), [`irf_cgraph`](#irf_cgraph), [`irf_graph`](#irf_graph), [`irf_ograph`](#irf_ograph), [`irf_series`](#irf_series), [`irf_store`](#irf_store), [`irf_table`](#irf_table), [`ivsvar`](#ivsvar), [`kpss`](#kpss), [`lincom_as_stata`](#lincom_as_stata), [`lvr2_table`](#lvr2_table), [`pac_table`](#pac_table), [`panel_describe`](#panel_describe), [`panel_description`](#panel_description), [`panel_overid`](#panel_overid), [`panel_serial`](#panel_serial), [`panel_set`](#panel_set), [`panel_summarize`](#panel_summarize), [`panel_test0`](#panel_test0), [`plotting`](#plotting), [`pperron`](#pperron), [`prais`](#prais), [`prais_winsten`](#prais_winsten), [`rcm`](#rcm), [`rd_fuzzy`](#rd_fuzzy), [`rdbwdensity`](#rdbwdensity), [`rdbwselect`](#rdbwselect), [`rddensity`](#rddensity), [`rdmc`](#rdmc), [`rdmcplot`](#rdmcplot), [`rdms`](#rdms), [`rdplot`](#rdplot), [`rdrandinf`](#rdrandinf), [`rdrbounds`](#rdrbounds), [`rdrobust`](#rdrobust), [`rdsensitivity`](#rdsensitivity), [`rdwinselect`](#rdwinselect), [`relabel_cov_type`](#relabel_cov_type), [`render_estimates_table`](#render_estimates_table), [`render_esttab`](#render_esttab), [`rvf_table`](#rvf_table), [`rvp_table`](#rvp_table), [`summarize`](#summarize), [`supported_types`](#supported_types), [`synth`](#synth), [`synth2`](#synth2), [`tebalance_box`](#tebalance_box), [`tebalance_density`](#tebalance_density), [`teoverlap`](#teoverlap), [`test_as_stata`](#test_as_stata), [`treatment_balance_summarize`](#treatment_balance_summarize), [`treatment_effects_nnmatch`](#treatment_effects_nnmatch), [`treatment_effects_psmatch`](#treatment_effects_psmatch), [`treatment_effects_ra`](#treatment_effects_ra), [`var_granger`](#var_granger), [`var_lmar`](#var_lmar), [`var_select_order`](#var_select_order), [`var_stable`](#var_stable), [`var_wle`](#var_wle), [`varbasic`](#varbasic), [`varstable_table`](#varstable_table), [`vec_lmar`](#vec_lmar), [`vec_rank`](#vec_rank), [`vec_stable`](#vec_stable)
 
 ## 稳健标准误：Stata 的 `robust` 与 `HC0`/`HC1` 的对应关系
 
@@ -2614,7 +2614,7 @@ ws.VAR(endog: 'Any', lags: 'int | None' = 1, *, trend: 'str' = 'c', names: 'Sequ
 **`VAR.from_formula`**
 
 ```python
-VAR.from_formula(formula: 'str', data: 'Any', *, lags: 'int | None' = 1, trend: 'str' = 'c', subset: 'Any' = None) -> "'VAR'"
+VAR.from_formula(formula: 'str', data: 'Any', *, lags: 'int | None' = 1, trend: 'str' = 'c', subset: 'Any' = None, time: 'Any' = None, exog: 'Any' = None, exog_names: 'Sequence[str] | None' = None) -> "'VAR'"
 ```
 
 **`VAR.fit`**
@@ -7475,7 +7475,7 @@ None
 **签名**
 
 ```python
-ws.Hadri(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None) -> 'None'
+ws.Hadri(data: 'pd.DataFrame', variable: 'str', entity: 'str', time: 'str', *, trend: 'bool' = False, robust: 'bool' = False, hac_lags: 'int | None' = None, kernel: 'str | None' = None) -> 'None'
 ```
 
 **`Hadri.from_formula`**
@@ -7762,7 +7762,7 @@ ws.IrfSeries(statistic: 'str', names: 'Sequence[str]', steps: 'tuple[int, ...]',
 **示例**
 
 ```python
-fit = ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"]).fit()
+fit = ws.VAR(base[["y", "x1"]], lags=1).fit()
 s = ws.irf_series(fit, statistic='coirf', periods=10)
 print(s.values.shape)
 print(s.at('y', 'x1'))
@@ -8219,7 +8219,7 @@ None
 **签名**
 
 ```python
-ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = nan, atet: 'float' = nan, estimand: 'str' = 'ate', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None
+ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', metric: 'str' = 'mahalanobis', caliper: 'float' = inf, atet: 'float' = nan, estimand: 'str' = 'ate', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan) -> None
 ```
 
 **示例**
@@ -8227,6 +8227,36 @@ ws.NnmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nn
 ```python
 r = ws.treatment_effects_nnmatch(base.y.to_numpy(), base.yb.to_numpy(), base[['x1', 'x2']].to_numpy())
 print(round(r.ate, 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `OverlapTable`
+
+**Stata 指令:** `teffects overlap`
+
+`teoverlap` 背后的重叠表：两侧的倾向得分分布，即 `teffects overlap` 所画的内容。
+
+**签名**
+
+```python
+ws.OverlapTable(control_level: 'float', treated_level: 'float', control: 'dict[str, float]', treated: 'dict[str, float]', values: 'np.ndarray', treatment: 'np.ndarray') -> None
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(1)
+n = 300
+z = rng.normal(size=n)
+treatment = (rng.uniform(size=n) < 1 / (1 + np.exp(-z))).astype(float)
+score = 1 / (1 + np.exp(-z))
+print(type(ws.teoverlap(score, treatment, plot=False)).__name__)
 ```
 
 **输出**
@@ -8707,7 +8737,7 @@ None
 **签名**
 
 ```python
-ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, atc: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, overlap_violations: 'Any' = None, matched_ids: 'Any' = None, robust_variance: 'float' = nan) -> None
+ws.PsmatchResults(ate: 'float', nobs: 'int', treated: 'int', controls: 'int', nneighbor: 'int', matches_min: 'int', matches_max: 'int', outcome: 'str', caliper: 'float' = nan, atet: 'float' = nan, atc: 'float' = nan, estimand: 'str' = 'ate', treatment_model: 'str' = 'logit', se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, osample: 'Any' = None, caliper_notice: 'str' = '', overlap_violations: 'Any' = None, matched_ids: 'Any' = None, treatment: 'Any' = None, covariates: 'Any' = None, covariate_names: 'Any' = None, propensity_score: 'Any' = None, robust_variance: 'float' = nan) -> None
 ```
 
 **示例**
@@ -8749,6 +8779,562 @@ print(len(r))
 None
 ```
 
+### `RDBWSelect`
+
+**Stata 指令:** `rdbwselect y x, c(0)`
+
+MSE 最优带宽选择，覆盖 Stata 接受的全部十个选择器：`mserd`、`msetwo`、`msesum`、`msecomb1`、`msecomb2`、`cerrd`、`certwo`、`cersum`、`cercomb1`、`cercomb2`。（`cctt`、`esrd`、`esum`、`esettwo`、`escomb1`、`escomb2` 在 Stata 里返回 rc=7，不是 `bwselect` 取值。）
+
+`bwrestrict`（默认开启）把每个单侧带宽钳制到该侧的数据 range（ado 545/546、559/560、571/572），把每个池化带宽钳制到 `bw_max = max(range_l, range_r)`（ado 511/512、580/587/593/599）。
+
+带宽现已精确到机器精度：三份数据 × 三个多项式阶数，最差相对误差 2.9e-9%，18 个打印数字中 10 个优于 1e-11。
+
+**签名**
+
+```python
+ws.RDBWSelect(response=None, running=None, *, data=None, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, fuzzy=None, weights=None, all_selectors: 'bool' = False) -> 'None'
+```
+
+**`RDBWSelect.from_formula`**
+
+```python
+RDBWSelect.from_formula(formula: 'str', data, **options) -> "'RDBWSelect'"
+```
+
+**`RDBWSelect.fit`**
+
+```python
+RDBWSelect.fit(self, *, level: 'float | None' = None) -> 'RDBWSelectResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(3)
+x = rng.uniform(-1, 1, size=800)
+y = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)
+result = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')
+print(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDBWSelectResults`
+
+**Stata 指令:** `rdbwselect y x, c(0) (what it returns)`
+
+`h` 与 `b` 都是以选择器为键的字典，每个值是 `(左, 右)` 对，因此一次调用即可拿到全部十个选择器。`bandwidth` 与 `bias_bandwidth` 给出所请求选择器的那一对。
+
+**签名**
+
+```python
+ws.RDBWSelectResults(*, selector: 'str', h: 'dict[str, tuple[float, float]]', b: 'dict[str, tuple[float, float]]', cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', fuzzy: 'bool', covariate_adjusted: 'bool') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(3)
+x = rng.uniform(-1, 1, size=800)
+y = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)
+result = ws.rdbwselect(y, x, all_selectors=True)
+print(sorted(result.h))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDDensity`
+
+**Stata 指令:** `rddensity x, c(0)`
+
+对运行变量做操纵检验。`pvalue` 检验密度在断点处连续的原假设；`theta_left`/`theta_right` 是两侧的密度水平估计。
+
+**签名**
+
+```python
+ws.RDDensity(running=None, *, data=None, **options) -> 'None'
+```
+
+**`RDDensity.from_formula`**
+
+```python
+RDDensity.from_formula(formula: 'str', data, **options) -> "'RDDensity'"
+```
+
+**`RDDensity.fit`**
+
+```python
+RDDensity.fit(self, *, level: 'float | None' = None)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(5)
+x = rng.uniform(-1, 1, size=1000)
+result = ws.rddensity(x, cutoff=0.0)
+print(round(result.pvalue, 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDDensityResults`
+
+**Stata 指令:** `rddensity x, c(0) (what it returns)`
+
+两侧的密度水平 `theta_left` 与 `theta_right`、操纵检验统计量与 `pvalue`，以及所用的带宽。
+
+**签名**
+
+```python
+ws.RDDensityResults(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None) -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(5)
+x = rng.uniform(-1, 1, size=1000)
+result = ws.rddensity(x, cutoff=0.0)
+print(round(result.pvalue, 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDFuzzy`
+
+**Stata 指令:** `rdrobust ..., fuzzy() (the class form)`
+
+`rd_fuzzy` 的类形式，使模糊断点回归与其他 RD 入口一样提供 `from_variables(...).fit()`，而不是本族里唯一只能以函数调用的命令。
+
+**签名**
+
+```python
+ws.RDFuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float' = 0.95) -> 'None'
+```
+
+**`RDFuzzy.fit`**
+
+```python
+RDFuzzy.fit(self, *, level: 'float | None' = None) -> 'RDFuzzyResults'
+```
+
+**示例**
+
+```python
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4402)
+n = 300
+running = rng.uniform(-1, 1, size=n)
+treatment = (running > 0) * 0.85 + rng.uniform(0, 0.3, size=n)
+y = 0.6 * (treatment > 0.5) + rng.normal(scale=0.3, size=n)
+frame = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})
+print(round(float(ws.RDFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDFuzzyResults`
+
+**Stata 指令:** `rdrobust ..., fuzzy() (what it reports)`
+
+一次模糊断点回归的结果：Wald 比值 `tau`，以及构造它的两次锐断点拟合 `first_stage` 与 `reduced_form`——这样读者能看出比值的变化来自分子还是分母。
+
+**签名**
+
+```python
+ws.RDFuzzyResults(tau: 'float', se: 'float', ci_lower: 'float', ci_upper: 'float', pvalue: 'float', first_stage: 'float', first_stage_se: 'float', reduced_form: 'float', reduced_form_se: 'float', bandwidth: 'float', nobs: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', cutoff: 'float', level: 'float', kernel: 'str', covariance_treated_as_zero: 'bool' = True) -> None
+```
+
+**示例**
+
+```python
+import inspect
+from westata import RdFuzzyResults
+sig = inspect.signature(RdFuzzyResults.__init__)
+print(len(sig.parameters) - 1)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMC`
+
+**Stata 指令:** `rdmc y x, cvar(cvar)`
+
+Cattaneo、Titiunik、Vazquez-Bare 的多断点估计量，分合并效应、逐断点效应与平均效应三种假设。默认报告 `tau_bc`；`conventional=True` 时改看 `tau`。
+
+**签名**
+
+```python
+ws.RDMC(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, kernel: 'str' = 'triangular', level: 'float' = 0.95, conventional: 'bool' = False, bandwidth: 'float | list[float] | None' = None, bias_bandwidth: 'float | list[float] | None' = None) -> 'None'
+```
+
+**`RDMC.from_formula`**
+
+```python
+RDMC.from_formula(formula: 'str', data, cutoff: 'str', **options)
+```
+
+**`RDMC.fit`**
+
+```python
+RDMC.fit(self, *, level: 'float | None' = None)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(9)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdmc(y, x, cv)
+print(round(float(result.tau_bc), 4) if hasattr(result, 'tau_bc') else 'ok')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMCPlot`
+
+**Stata 指令:** `rdmcplot y x, cvar(cvar)`
+
+多断点设计下每个 cutoff 的分箱绘图数据，建立在 `RDPlot` 之上。图同样会画出来：一张合并图，每个 cutoff 一种颜色。每个 cutoff 贡献箱均值散点、两侧拟合线、断点虚线（`rdmcplot.ado` 481-495）。
+
+层次开关就是 ado 第 17 行那一组，按 578-586 生效：`nobins`/`noscatter` 去掉散点，`nopoly` 去掉拟合线，`noxline` 去掉竖线，`nodraw`/`hide`/`plot=False` 完全不画。`ci=` 与 `shade=` 转给每个 per-cutoff 的 `rdplot`（ado 506）。`noscatter` 与 `nopoly` 同时给会抛 ValueError（ado 332-333）。
+
+**签名**
+
+```python
+ws.RDMCPlot(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, binselect: 'str' = 'esmv', bins=None) -> 'None'
+```
+
+**`RDMCPlot.from_formula`**
+
+```python
+RDMCPlot.from_formula(formula: 'str', data, cutoff: 'str', **options)
+```
+
+**`RDMCPlot.fit`**
+
+```python
+RDMCPlot.fit(self, *, level: 'float | None' = None)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(7)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)
+result = ws.rdmcplot(y, x, cv, order=2, plot=False)
+print([round(c, 2) for c in result.cutoffs])
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMCPlotResults`
+
+**Stata 指令:** `rdmcplot y x, cvar(cvar) (what it returns)`
+
+每个 cutoff 一个 `RDPlotResults`，再加上决定画哪些层的开关。`figure` 与 `axis` 保存合并后的图。
+
+**签名**
+
+```python
+ws.RDMCPlotResults(*, cutoffs: 'list[float]', plots: 'list', order: 'int', binselect: 'str', ci: 'float | None' = None, shade: 'bool' = False, nobins: 'bool' = False, nopoly: 'bool' = False, noxline: 'bool' = False) -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(7)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)
+result = ws.rdmcplot(y, x, cv, order=2, plot=False)
+print(len(result.plots), [round(c, 2) for c in result.cutoffs])
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMCResults`
+
+**Stata 指令:** `rdmc y x, cvar(cvar) (what it returns)`
+
+合并、逐断点与平均三种多断点估计 `tau` 及其标准误 `se`。
+
+**签名**
+
+```python
+ws.RDMCResults(*, cutoffs: 'list[float]', estimates: 'list[float]', standard_errors: 'list[float]', bandwidths_left: 'list[float]', bandwidths_right: 'list[float]', nobs: 'list[int]', pooled_estimate: 'float', pooled_standard_error: 'float', weighted_estimate: 'float', weighted_standard_error: 'float', weights: 'list[float]', level: 'float', order: 'int', kernel: 'str') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(9)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdmc(y, x, cv)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMS`
+
+**Stata 指令:** `rdms y x, cvar(cvar)`
+
+把运行变量在所有断点上视为同一种设计（堆叠设计）时的多断点分析，与 `rdmc` 中每个断点各有运行变量的情形相对。
+
+**签名**
+
+```python
+ws.RDMS(response=None, running=None, cutoff_variable=None, *, data=None, order: 'int' = 1, kernel: 'str' = 'triangular', conventional: 'bool' = False, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None) -> 'None'
+```
+
+**`RDMS.from_formula`**
+
+```python
+RDMS.from_formula(formula: 'str', data, cutoff: 'str', **options)
+```
+
+**`RDMS.fit`**
+
+```python
+RDMS.fit(self, *, level: 'float | None' = None)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(13)
+x = rng.uniform(-1, 1, size=600)
+cv = rng.choice([-0.3, 0.3], size=600)
+y = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdms(y, x, cv)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDMSResults`
+
+**Stata 指令:** `rdms y x, cvar(cvar) (what it returns)`
+
+堆叠设计下的多断点估计 `tau` 及其标准误 `se`。
+
+**签名**
+
+```python
+ws.RDMSResults(*, estimate: 'float', standard_error: 'float', left_cutoff: 'float', right_cutoff: 'float', bandwidth: 'float', nobs: 'int', nobs_effective: 'int', order: 'int', kernel: 'str') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(13)
+x = rng.uniform(-1, 1, size=600)
+cv = rng.choice([-0.3, 0.3], size=600)
+y = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdms(y, x, cv)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDPlot`
+
+**Stata 指令:** `rdplot y x, c(0)`
+
+分箱后的 RD 绘图数据。八种 `binselect` 规则都能逐位复现 Stata 的分箱数。
+
+**图是真的画出来的。** `rdplot(...)` 既返回分箱数据，也把图画出来并挂在 `result.figure` / `result.axis` 上。绘图选项与 Stata 一致（`rdplot.ado` 865-891）：`hide=True` 完全不画，`shade=True` 把区间画成填充带而不是误差棒，`plot=False` 是 `hide` 的 Python 写法。
+
+**`ci(#)` 曾经是「接受但忽略」**：它只在签名里，函数体里一次都没读过。现按 Stata 定义实现（`rdplot.ado` 703 / 714-716）：`se = sd(箱内 y)/sqrt(箱内 N)`，乘数是 `-invt(N_bin-1, (1-ci/100)/2)` —— t 分位数、用该箱自己的自由度，不是正态分位数。
+
+**签名**
+
+```python
+ws.RDPlot(response=None, running=None, *, data=None, **options) -> 'None'
+```
+
+**`RDPlot.from_formula`**
+
+```python
+RDPlot.from_formula(formula: 'str', data, **options)
+```
+
+**`RDPlot.fit`**
+
+```python
+RDPlot.fit(self, *, level: 'float | None' = None)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(11)
+x = rng.uniform(-1, 1, size=400)
+y = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)
+result = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)
+print(result.bins_left, result.bins_right)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDPlotResults`
+
+**Stata 指令:** `rdplot y x, c(0) (what it returns)`
+
+分箱布局以及绘图所用的各层数据：每侧的分箱中心、箱内均值与观测数、多项式拟合；给了 `ci(#)` 时还有每箱一个 `(下界, 上界)`。`figure` 与 `axis` 保存画出的图，`hide=True` 时为 `None`。
+
+**签名**
+
+```python
+ws.RDPlotResults(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0) -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(11)
+x = rng.uniform(-1, 1, size=400)
+y = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)
+result = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)
+print(len(result.means_left), len(result.means_right), result.ci_level)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDRBoundsResults`
+
+**Stata 指令:** `rdrbounds x, wlist(0.1 0.2) gammalist(0.5 1 1.5)`
+
+局部随机化断点回归的 Rosenbaum 界。`window=` 接受列表，对应 Stata 的 `wlist(numlist)`；结果按 gamma 主序排列，因为 Stata 的 `r(lbound)`/`r(ubound)` 是 `gammas x windows`。
+
+**签名**
+
+```python
+ws.RDRBoundsResults(*, window: 'float | list[float]', gammas: 'list[float]', pvalues_lower: 'list[float]', pvalues_upper: 'list[float]', cutoff: 'float', reps: 'int', statistic: 'str', nulltau: 'float', fmpvalues_lower: 'list[float] | None' = None, fmpvalues_upper: 'list[float] | None' = None) -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(4)
+y = np.concatenate([rng.normal(0, 1, 200), rng.normal(0.5, 1, 200)])
+x = np.concatenate([rng.uniform(-1, 0, 200), rng.uniform(0, 1, 200)])
+result = ws.rdrbounds(y, x, window=[0.5, 0.8], gammas=[1.0, 1.5], reps=50)
+print(result.windows)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDRandInfResults`
+
+**Stata 指令:** `rdrandinf y x, wl(-0.5) wr(0.5)`
+
+随机化推断的 `pvalue`，以及计算所用的窗口 `window`。
+
+**签名**
+
+```python
+ws.RDRandInfResults(*, cutoff: 'float', window_left: 'float', window_right: 'float', statistic_name: 'str', observed_statistic: 'float', randomization_pvalue: 'float | None', permutation_interval: 'tuple[float, float] | None' = None, asymptotic_pvalue: 'float | None', asymptotic_se: 'float | None', nobs: 'int', nobs_left: 'int', nobs_right: 'int', reps: 'int', kernel: 'str', order: 'int', nulltau: 'float', assignment: 'str') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(6)
+x = rng.uniform(-1, 1, size=300)
+y = 0.8 * (x > 0) + rng.normal(scale=0.4, size=300)
+result = ws.rdrandinf(y, x, window=(-0.5, 0.5), reps=100, seed=1)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `RDRobust`
 
 **Stata 指令:** `rdrobust depvar running`
@@ -8758,13 +9344,13 @@ None
 **签名**
 
 ```python
-ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'hc0', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'
+ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'nn', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'
 ```
 
 **`RDRobust.fit`**
 
 ```python
-RDRobust.fit(self, *, level: 'float | None' = None) -> 'RdRobustResults'
+RDRobust.fit(self, *, level: 'float | None' = None) -> 'RDRobustResults'
 ```
 
 **示例**
@@ -8772,6 +9358,93 @@ RDRobust.fit(self, *, level: 'float | None' = None) -> 'RdRobustResults'
 ```python
 r = ws.RDRobust.from_variables('y', 'x1', base, bandwidth=0.5).fit()
 print(round(float(r.tau), 6))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDRobustResults`
+
+**Stata 指令:** `rdrobust y x, c(0) (what it returns)`
+
+Stata 从一次拟合报告三个估计，这三个都在这里。`tau` 是 `e(tau_cl)`，标准误为 `se`；`tau_bc` 是 `e(tau_bc)`；Robust 列则是 `tau_bc` 配它自己的 `se_tau_rb`，外加 `pv_rb`、`ci_l_rb`、`ci_r_rb`。
+
+**签名**
+
+```python
+ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(3)
+x = rng.uniform(-1, 1, size=800)
+y = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)
+result = ws.RDRobust(y, x, cutoff=0.0, order=1).fit()
+print(round(result.tau, 4), round(result.se_tau_rb, 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDSensitivityResults`
+
+**Stata 指令:** `rdsensitivity y x, wlist(0.05 0.1 0.15) reps(200)`
+
+窗口与效应量上的 p 值网格。`pvalues[window][effect]` 是 Stata `r(results)`（`effects x windows`）的转置。这些 p 值是置换估计，因此单次 Stata 运行只是一个随机抽样：`reps(200)` 时在 p≈0.5 附近标准误可达 0.035。
+
+**签名**
+
+```python
+ws.RDSensitivityResults(*, windows: 'list[float]', effects: 'list[float]', pvalues: 'list[list[float]]', ci: 'tuple[float, float] | None', ci_level: 'float', reps: 'int', order: 'int') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(8)
+x = rng.uniform(-1, 1, size=300)
+y = 0.5 * (x > 0) + rng.normal(scale=0.5, size=300)
+result = ws.rdsensitivity(y, x, windows=[0.3, 0.5], reps=100, seed=1)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `RDWinSelectResults`
+
+**Stata 指令:** `rdwinselect y x, c(0) reps(200) seed(4)`
+
+窗口表与推荐窗口。`recommended` 是推荐行的下标，按 ado 640 的规则：p 值首次跌破 `level` 之前的**最大**窗口。
+
+**签名**
+
+```python
+ws.RDWinSelectResults(*, cutoff: 'float', windows: 'list[tuple[float, float]]', balance_pvalues: 'list[float]', binomial_pvalues: 'list[float]', counts_left: 'list[int]', counts_right: 'list[int]', recommended: 'int | None', level: 'float', reps: 'int', statistic: 'str') -> 'None'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(2)
+running = rng.uniform(-1, 1, size=400)
+covariate = running ** 2 + rng.normal(scale=0.1, size=400)
+result = ws.rdwinselect(running, covariates=covariate.reshape(-1, 1), reps=100, seed=4)
+print(len(result.windows), result.recommended)
 ```
 
 **输出**
@@ -8804,70 +9477,6 @@ print('RcmResult is returned by ws.rcm; it needs a unit/time panel')
 None
 ```
 
-### `RdFuzzy`
-
-**Stata 指令:** `rdrobust ..., fuzzy() (the class form)`
-
-`rd_fuzzy` 的类形式，使模糊断点回归与其他 RD 入口一样提供 `from_variables(...).fit()`，而不是本族里唯一只能以函数调用的命令。
-
-**签名**
-
-```python
-ws.RdFuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float' = 0.95) -> 'None'
-```
-
-**`RdFuzzy.fit`**
-
-```python
-RdFuzzy.fit(self, *, level: 'float | None' = None) -> 'RdFuzzyResults'
-```
-
-**示例**
-
-```python
-import numpy as np, pandas as pd, westata as ws
-rng = np.random.default_rng(4402)
-n = 300
-running = rng.uniform(-1, 1, size=n)
-treatment = (running > 0).astype(float)
-y = 0.6 * treatment + rng.normal(scale=0.3, size=n)
-frame = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})
-print(round(float(ws.RdFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))
-```
-
-**输出**
-
-```text
-None
-```
-
-### `RdFuzzyResults`
-
-**Stata 指令:** `rdrobust ..., fuzzy() (what it reports)`
-
-一次模糊断点回归的结果：Wald 比值 `tau`，以及构造它的两次锐断点拟合 `first_stage` 与 `reduced_form`——这样读者能看出比值的变化来自分子还是分母。
-
-**签名**
-
-```python
-ws.RdFuzzyResults(tau: 'float', se: 'float', ci_lower: 'float', ci_upper: 'float', pvalue: 'float', first_stage: 'float', first_stage_se: 'float', reduced_form: 'float', reduced_form_se: 'float', bandwidth: 'float', nobs: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', cutoff: 'float', level: 'float', kernel: 'str', covariance_treated_as_zero: 'bool' = True) -> None
-```
-
-**示例**
-
-```python
-import inspect
-from westata import RdFuzzyResults
-sig = inspect.signature(RdFuzzyResults.__init__)
-print(len(sig.parameters) - 1)
-```
-
-**输出**
-
-```text
-None
-```
-
 ### `RdRobustResults`
 
 **Stata 指令:** `rdrobust`
@@ -8877,7 +9486,7 @@ None
 **签名**
 
 ```python
-ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
 ```
 
 **示例**
@@ -9287,7 +9896,7 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsNnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
+ws.TreatmentEffectsNnmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None, estimand: 'str' = 'ate') -> 'None'
 ```
 
 **`TreatmentEffectsNnmatch.fit`**
@@ -9318,7 +9927,7 @@ None
 **签名**
 
 ```python
-ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True) -> 'None'
+ws.TreatmentEffectsPsmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, treatment_model: 'str' = 'logit', fweight: 'Any' = None, nn_variance: 'int' = 2, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, covariate_names: 'Any' = None, vce: 'str' = 'robust', level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, control: 'Any' = None, tlevel: 'Any' = None, variance: 'bool' = True, hetprobit_covariates: 'Any' = None) -> 'None'
 ```
 
 **`TreatmentEffectsPsmatch.fit`**
@@ -10386,7 +10995,7 @@ ws.irf_cgraph(result: 'Any', *, specs: 'Sequence[tuple[str | int, str | int, str
 **示例**
 
 ```python
-fit = ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"]).fit()
+fit = ws.VAR(base[["y", "x1"]], lags=1).fit()
 ws.irf_cgraph(fit, specs=[('y', 'x1', 'oirf'), ('y', 'x1', 'fevd')], periods=6)
 ```
 
@@ -10411,7 +11020,7 @@ ws.irf_graph(result: 'Any', *, statistic: 'str' = 'irf', impulse: 'str | int | S
 **示例**
 
 ```python
-fit = ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()
+fit = ws.VAR(base[['y1','y2']], lags=1).fit()
 ws.irf_graph(fit, statistic='oirf', periods=6)
 ```
 
@@ -10436,7 +11045,7 @@ ws.irf_ograph(result: 'Any', *, ographs: 'Sequence[tuple[Any, ...]] | None' = No
 **示例**
 
 ```python
-fit = ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"]).fit()
+fit = ws.VAR(base[["y", "x1"]], lags=1).fit()
 ws.irf_ograph(fit, impulse='y', response='x1', statistic=['oirf', 'coirf'], periods=6)
 ```
 
@@ -10461,7 +11070,7 @@ ws.irf_series(result: 'Any', *, statistic: 'str' = 'irf', periods: 'int' = 10, l
 **示例**
 
 ```python
-fit = ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"]).fit()
+fit = ws.VAR(base[["y", "x1"]], lags=1).fit()
 s = ws.irf_series(fit, statistic='oirf', periods=8)
 print(s.values.shape)
 ```
@@ -11023,21 +11632,20 @@ round(r.att, 6)
 **签名**
 
 ```python
-ws.rd_fuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None) -> "'RdFuzzyResults'"
+ws.rd_fuzzy(response: 'Any', running: 'Any', treatment: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None) -> "'RDFuzzyResults'"
 ```
 
 **示例**
 
 ```python
-import numpy as np, westata as ws
-rng = np.random.default_rng(4401)
-n = 400
+import numpy as np, pandas as pd, westata as ws
+rng = np.random.default_rng(4402)
+n = 300
 running = rng.uniform(-1, 1, size=n)
-above = (running > 0).astype(float)
-compliance = 1 / (1 + np.exp(-(6.0 * above) + rng.normal(scale=0.5, size=n)))
-treatment = (rng.uniform(size=n) < compliance).astype(float)
-y = 0.8 * above + 0.4 * treatment + rng.normal(scale=0.2, size=n)
-print(round(float(ws.rd_fuzzy(y, running, treatment, cutoff=0.0, bandwidth=0.5).tau), 4))
+treatment = (running > 0) * 0.85 + rng.uniform(0, 0.3, size=n)
+y = 0.6 * (treatment > 0.5) + rng.normal(scale=0.3, size=n)
+frame = pd.DataFrame({'y': y, 'run': running, 'treat': treatment})
+print(round(float(ws.RDFuzzy.from_variables('y', 'run', 'treat', frame, cutoff=0.0).fit().tau), 4))
 ```
 
 **输出**
@@ -11046,7 +11654,270 @@ print(round(float(ws.rd_fuzzy(y, running, treatment, cutoff=0.0, bandwidth=0.5).
 None
 ```
 
-### `rd_robust`
+### `rdbwdensity`
+
+**Stata 指令:** `rdbwselect y x, c(0)`
+
+:class:`RDBWSelect` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdbwdensity(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', vce: 'str' = 'jackknife', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1, bwselect: 'str' = 'comb') -> 'dict'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(3)
+x = rng.uniform(-1, 1, size=800)
+y = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)
+result = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')
+print(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdbwselect`
+
+**Stata 指令:** `rdbwselect y x, c(0)`
+
+:class:`RDBWSelect` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdbwselect(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True) -> 'RDBWSelectResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(3)
+x = rng.uniform(-1, 1, size=800)
+y = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)
+result = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')
+print(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rddensity`
+
+**Stata 指令:** `rddensity x, c(0)`
+
+:class:`RDDensity` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rddensity(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1) -> 'RDDensityResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(5)
+x = rng.uniform(-1, 1, size=1000)
+result = ws.rddensity(x, cutoff=0.0)
+print(round(result.pvalue, 4))
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdmc`
+
+**Stata 指令:** `rdmc y x, cvar(cvar)`
+
+:class:`RDMC` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdmc(response, running, cutoff_variable, *, order: 'int' = 1, kernel: 'str' = 'triangular', level: 'float' = 0.95, conventional: 'bool' = False, bandwidth: 'float | list[float] | None' = None, bias_bandwidth: 'float | list[float] | None' = None) -> 'RDMCResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(9)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 0.7 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdmc(y, x, cv)
+print(round(float(result.tau_bc), 4) if hasattr(result, 'tau_bc') else 'ok')
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdmcplot`
+
+**Stata 指令:** `rdmcplot y x, cvar(cvar)`
+
+:class:`RDMCPlot` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdmcplot(response, running, cutoff_variable, *, order: 'int' = 1, binselect: 'str' = 'esmv', bins: 'int | None' = None, ci: 'float | None' = None, shade: 'bool' = False, nobins: 'bool' = False, nopoly: 'bool' = False, noscatter: 'bool' = False, noxline: 'bool' = False, nodraw: 'bool' = False, hide: 'bool' = False, plot: 'bool' = True) -> 'RDMCPlotResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(7)
+cv = rng.choice([-0.5, 0.0, 0.5], size=600)
+x = cv + rng.uniform(-0.4, 0.4, size=600)
+y = 1.0 + 2.0 * (x - cv) + rng.normal(0, 0.3, size=600)
+result = ws.rdmcplot(y, x, cv, order=2, plot=False)
+print([round(c, 2) for c in result.cutoffs])
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdms`
+
+**Stata 指令:** `rdms y x, cvar(cvar)`
+
+:class:`RDMS` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdms(response, running, cutoff_variable, *, order: 'int' = 1, kernel: 'str' = 'triangular', conventional: 'bool' = False, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None) -> 'RDMSResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(13)
+x = rng.uniform(-1, 1, size=600)
+cv = rng.choice([-0.3, 0.3], size=600)
+y = 0.6 * (x > cv) + rng.normal(scale=0.3, size=600)
+result = ws.rdms(y, x, cv)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdplot`
+
+**Stata 指令:** `rdplot y x, c(0)`
+
+:class:`RDPlot` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdplot(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 4, bins: 'int | tuple[int, int] | None' = None, binselect: 'str' = 'esmv', scale: 'float | tuple[float, float] | None' = None, support: 'tuple[float, float] | None' = None, kernel: 'str' = 'uniform', ci: 'float | None' = None, covs=None, covs_eval: 'str' = 'mean', covs_drop: 'str' = 'pinv', weights=None, hide: 'bool' = False, shade: 'bool' = False, plot: 'bool' = True) -> 'RDPlotResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(11)
+x = rng.uniform(-1, 1, size=400)
+y = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)
+result = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)
+print(result.bins_left, result.bins_right)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdrandinf`
+
+**Stata 指令:** `rdrandinf y x, wl(-0.5) wr(0.5)`
+
+:class:`RDRandInfResults` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdrandinf(response, running, *, cutoff: 'float' = 0.0, window: 'tuple[float, float] | None' = None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, statistic: 'str' = 'diffmeans', nulltau: 'float' = 0.0, bernoulli: 'float | None' = None, evall: 'float | None' = None, evalr: 'float | None' = None, covariates=None, interfci: 'float' = 0.0, wasymmetric: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, approximate: 'bool' = False, firststage=None, fuzzy=None, seed: 'int | None' = None) -> 'RDRandInfResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(6)
+x = rng.uniform(-1, 1, size=300)
+y = 0.8 * (x > 0) + rng.normal(scale=0.4, size=300)
+result = ws.rdrandinf(y, x, window=(-0.5, 0.5), reps=100, seed=1)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdrbounds`
+
+**Stata 指令:** `rdrbounds x, wlist(0.1 0.2) gammalist(0.5 1 1.5)`
+
+:class:`RDRBoundsResults` 的函数形式，返回同样的结果对象。
+
+**签名**
+
+```python
+ws.rdrbounds(response, running, *, cutoff: 'float' = 0.0, window: 'float | None' = None, gammas=None, statistic: 'str' = 'ranksum', reps: 'int' = 500, order: 'int' = 0, nulltau: 'float' = 0.0, seed: 'int | None' = None, fmpval: 'bool' = False, bound: 'str | None' = None, expgamma=None, evalat: 'str | None' = None, prob=None) -> 'RDRBoundsResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(4)
+y = np.concatenate([rng.normal(0, 1, 200), rng.normal(0.5, 1, 200)])
+x = np.concatenate([rng.uniform(-1, 0, 200), rng.uniform(0, 1, 200)])
+result = ws.rdrbounds(y, x, window=[0.5, 0.8], gammas=[1.0, 1.5], reps=50)
+print(result.windows)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdrobust`
 
 **Stata 指令:** `rdrobust depvar runvar, c(#)`
 
@@ -11055,7 +11926,7 @@ None
 **签名**
 
 ```python
-ws.rd_robust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 2, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None, scalepar: 'float' = 1.0) -> 'RdRobustResults'
+ws.rdrobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, level: 'float | None' = None, scalepar: 'float' = 1.0) -> 'RDRobustResults'
 ```
 
 **示例**
@@ -11073,6 +11944,64 @@ round(ws.rd_robust(y, x, cutoff=0.0, bandwidth=0.8).tau, 4)
 ```
 
 **注意:** 未复现稳健（CCT）标准误：`rdrobust_vce` 只存在于编译后的 lrdrobust.mlib 中，因此 se/z/ci 为 NaN。其外围的组装步骤已用 Stata 自身的 e(V_cl_l)/e(V_cl_r) 验证过。
+
+### `rdsensitivity`
+
+**Stata 指令:** `rdsensitivity y x, wlist(0.05 0.1 0.15) reps(200)`
+
+:class:`RDSensitivityResults` 的函数形式，返回同样的结果对象。窗口与效应量上的 p 值网格；`pvalues[window][effect]` 是 Stata `r(results)`（`effects x windows`）的转置。这些 p 值是置换估计，单次 Stata 运行只是随机抽样：`reps(200)` 时在 p≈0.5 附近标准误可达 0.035。
+
+**签名**
+
+```python
+ws.rdsensitivity(response, running, *, cutoff: 'float' = 0.0, windows=None, effects=None, order: 'int' = 0, kernel: 'str' = 'uniform', reps: 'int' = 1000, ci_level: 'float' = 0.95, evalat: 'str' = 'cutoff', statistic: 'str' = 'diffmeans', vce: 'str | None' = None, ci_alpha: 'float | None' = None, seed: 'int | None' = None) -> 'RDSensitivityResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(8)
+x = rng.uniform(-1, 1, size=300)
+y = 0.5 * (x > 0) + rng.normal(scale=0.5, size=300)
+result = ws.rdsensitivity(y, x, windows=[0.3, 0.5], reps=100, seed=1)
+print(type(result).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `rdwinselect`
+
+**Stata 指令:** `rdwinselect y x, c(0) reps(200) seed(4)`
+
+:class:`RDWinSelectResults` 的函数形式，返回同样的结果对象。**参数顺序很关键**：`rdwinselect.ado` 第 12 行声明的是 `syntax varlist (min=1)`，所以 `rdwinselect y x` 里第一个变量是运行变量，其后全部是协变量。窗口遍历是对 `rdlocrand_findwobs_sym` 的精确移植，包括朴素重构容易漏掉的两点：位置按整个质量点块前进，以及一旦两侧都不再能各放下 `wobs` 个观测就停止 —— 这就是 Stata 有时打印的窗口数少于 `nwindows` 的原因。
+
+**签名**
+
+```python
+ws.rdwinselect(running, *, covariates=None, cutoff: 'float' = 0.0, obsmin: 'int' = 10, obsstep: 'int' = 5, windows: 'int' = 10, level: 'float' = 0.15, reps: 'int' = 1000, statistic: 'str' = 'diffmeans', wasymmetric: 'bool' = False, wmasspoints: 'bool' = False, nwindows: 'int' = 10, dropmissing: 'bool' = False, order: 'int' = 0, approximate: 'bool' = False, seed: 'int | None' = None) -> 'RDWinSelectResults'
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(2)
+running = rng.uniform(-1, 1, size=400)
+covariate = running ** 2 + rng.normal(scale=0.1, size=400)
+result = ws.rdwinselect(running, covariates=covariate.reshape(-1, 1), reps=100, seed=4)
+print(len(result.windows), result.recommended)
+```
+
+**输出**
+
+```text
+None
+```
 
 ### `relabel_cov_type`
 
@@ -11359,6 +12288,98 @@ ws.Synth2.from_variables(panel, unit='unit', time='year', depvar='y', predictors
 
 **注意:** `synth2.ado:330` 用 `ereturn clear` 清空 `synth` 的 e()，Python 结果面是 synth2 自己的，另附 `synth_result` 保留原始拟合。`R2` 分母是合成值的处理前离差（ado:647，非标准）。聚合概率与逐期 p 值把处理组自身计入分母且用 >= 比较（ado:441/940/947-949）。时间安慰剂不产生 mspe/pval。`frame()`/`symbol()` 是 Stata 特有的结果数据集机制，由 Synth2Result 属性替代。
 
+### `tebalance_box`
+
+**Stata 指令:** `tebalance box`
+
+平衡性箱线图：匹配前后每个协变量的标准化差异。`plot=False` 时只返回表，不画图。
+
+**签名**
+
+```python
+ws.tebalance_box(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'Sequence[str] | None' = None, variable: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(1)
+n = 300
+z = rng.normal(size=(n, 2))
+t = (rng.uniform(size=n) < 1 / (1 + np.exp(-z[:, 0]))).astype(float)
+y = 1.0 + t + z[:, 0] + rng.normal(size=n)
+result = ws.teffects_psmatch(y, t, z, estimand='atet', generate='match')
+print(type(ws.tebalance_box(result, covariates=z, plot=False)).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `tebalance_density`
+
+**Stata 指令:** `tebalance density`
+
+平衡性密度图：匹配前后两侧的倾向得分分布。`plot=False` 时返回分箱数据而不画图。
+
+**签名**
+
+```python
+ws.tebalance_density(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'Sequence[str] | None' = None, variable: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(1)
+n = 300
+z = rng.normal(size=(n, 2))
+t = (rng.uniform(size=n) < 1 / (1 + np.exp(-z[:, 0]))).astype(float)
+y = 1.0 + t + z[:, 0] + rng.normal(size=n)
+result = ws.teffects_psmatch(y, t, z, estimand='atet', generate='match')
+print(type(ws.tebalance_density(result, covariates=z, plot=False)).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
+### `teoverlap`
+
+**Stata 指令:** `teffects overlap`
+
+倾向得分重叠图 `OverlapTable`：处理组与对照组的得分密度，用于判断两组是否有共同支撑。
+
+**签名**
+
+```python
+ws.teoverlap(propensity_score: 'Any', treatment: 'Any', *, ptlevel: 'Any' = 1, control: 'Any' = None, title: 'str | None' = None, plot: 'bool' = True)
+```
+
+**示例**
+
+```python
+import numpy as np, westata as ws
+rng = np.random.default_rng(1)
+n = 300
+z = rng.normal(size=n)
+treatment = (rng.uniform(size=n) < 1 / (1 + np.exp(-z))).astype(float)
+score = 1 / (1 + np.exp(-z))
+print(type(ws.teoverlap(score, treatment, plot=False)).__name__)
+```
+
+**输出**
+
+```text
+None
+```
+
 ### `test_as_stata`
 
 **Stata 指令:** `test`
@@ -11394,7 +12415,7 @@ None
 **签名**
 
 ```python
-ws.treatment_balance_summarize(treatment: 'Any', covariates: 'Any', *, match_weights: 'Any' = None, names: 'list[str] | None' = None, exact: 'tuple[str, ...]' = (), normalize_counts: 'bool' = False) -> 'BalanceSummary'
+ws.treatment_balance_summarize(treatment: 'Any', covariates: 'Any' = None, *, match_weights: 'Any' = None, names: 'list[str] | None' = None, exact: 'tuple[str, ...]' = (), normalize_counts: 'bool' = False) -> 'BalanceSummary'
 ```
 
 **示例**
@@ -11451,7 +12472,7 @@ ws.treatment_effects_nnmatch(base['ytreat'], base['treat'], base[['x1','x2','x3'
 **输出**
 
 ```text
-NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneighbor=4, matches_min=4, matches_max=4, metric='mahalanobis', caliper=nan, atet=1.4150728330730742, estimand='ate', se=nan, z=nan, pvalue=nan, ci_lower=nan, ci_upper=nan)
+NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneighbor=4, matches_min=4, matches_max=4, metric='mahalanobis', caliper=inf, atet=1.4150728330730742, estimand='ate', se=0.17597381800671766, z=8.138004631623453, pvalue=4.0184547570596557e-16, ci_lower=1.0871734004679583, ci_upper=1.7769780914983033)
 ```
 
 ### `treatment_effects_psmatch`
@@ -11463,7 +12484,7 @@ NnmatchResults(ate=1.4320757459831308, nobs=200, treated=128, controls=72, nneig
 **签名**
 
 ```python
-ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, control: 'Any' = None, tlevel: 'Any' = None, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, fweights: 'Any' = None, tmodel: 'str' = 'logit', nn_variance: 'int' = 2, variance: 'bool' = True, hetprobit_covariates: 'Any' = None, vce: 'str' = 'robust') -> 'PsmatchResults'
+ws.treatment_effects_psmatch(response: 'Any', treatment: 'Any', covariates: 'Any', *, nneighbor: 'int' = 1, tie_tolerance: 'float' = 1e-09, outcome: 'str' = '', caliper: 'float | None' = None, estimand: 'str' = 'ate', psm_adjustment: 'bool' = True, level: 'float' = 0.95, noci: 'bool' = False, nopvalues: 'bool' = False, control: 'Any' = None, tlevel: 'Any' = None, pstolerance: 'float' = 1e-05, generate: 'str | None' = None, fweights: 'Any' = None, tmodel: 'str' = 'logit', nn_variance: 'int' = 2, variance: 'bool' = True, hetprobit_covariates: 'Any' = None, vce: 'str' = 'robust', covariate_names: 'Any' = None) -> 'PsmatchResults'
 ```
 
 **示例**
@@ -11531,7 +12552,7 @@ ws.var_granger(fitted: 'Any', *, separator: 'int | None' = None) -> 'VarGrangerR
 **示例**
 
 ```python
-ws.var_granger(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit())
+ws.var_granger(ws.VAR(base[['y1','y2']], lags=1).fit())
 ```
 
 **输出**
@@ -11566,7 +12587,7 @@ ws.var_lmar(result: 'Any', *, mlag: 'int' = 2) -> 'LmarResults'
 **示例**
 
 ```python
-print(ws.var_lmar(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit(), mlag=1))
+print(ws.var_lmar(ws.VAR(base[['y1','y2']], lags=1).fit(), mlag=1))
 ```
 
 **输出**
@@ -11614,7 +12635,7 @@ ws.var_stable(result: 'Any') -> 'VarStableResults'
 **示例**
 
 ```python
-print(ws.var_stable(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))
+print(ws.var_stable(ws.VAR(base[['y1','y2']], lags=1).fit()))
 ```
 
 **输出**
@@ -11638,7 +12659,7 @@ ws.var_wle(result: 'Any') -> 'VarWleResults'
 **示例**
 
 ```python
-print(ws.var_wle(ws.VAR(base[['y1','y2']].to_numpy(), lags=1, names=['y1','y2']).fit()))
+print(ws.var_wle(ws.VAR(base[['y1','y2']], lags=1).fit()))
 ```
 
 **输出**

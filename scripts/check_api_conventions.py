@@ -398,6 +398,13 @@ STATA_NEGATIVE_OPTIONS = {
     "noesample",    # margins, noesample                     (margins.py:1067)
     "nochainrule",  # margins, nochainrule                   (margins.py:1067)
     "noestimcheck", # margins, noestimcheck                  (margins.py:1067)
+    # rdmcplot.ado line 17 declares this block verbatim; each switch selects which layer the
+    # combined multi-cutoff graph draws (ado 578-586).
+    "nobins",      # rdmcplot, nobins -- drop the bin scatter   (rdmcplot.ado:17,578-586)
+    "nopoly",      # rdmcplot, nopoly -- drop the polynomial lines
+    "noscatter",   # rdmcplot, noscatter -- same meaning as nobins
+    "noxline",     # rdmcplot, noxline -- drop the vertical cutoff lines
+    "nodraw",      # rdmcplot, nodraw -- draw nothing at all
     "noplot",       # estimates/estat plotting option        (serial.py:575)
     "no_gteffects",  # internal keyword distinguishing "no group-time effects"; not a user option
 }

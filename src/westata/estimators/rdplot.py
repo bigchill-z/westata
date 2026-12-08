@@ -26,6 +26,7 @@ import math
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 BINSELECT_METHODS = (
     "es", "esmv", "espr", "esmvpr",
@@ -154,6 +155,9 @@ class RDPlotResults:
         nobs: int,
         fit_left: tuple[np.ndarray, np.ndarray] | None = None,
         fit_right: tuple[np.ndarray, np.ndarray] | None = None,
+        ci_left: np.ndarray | None = None,
+        ci_right: np.ndarray | None = None,
+        ci_level: float = 0.0,
     ) -> None:
         self.bins_left = bins_left
         self.bins_right = bins_right
@@ -169,6 +173,18 @@ class RDPlotResults:
         self.nobs = nobs
         self.fit_left = fit_left
         self.fit_right = fit_right
+        #: ``(lower, upper)`` per bin at ``ci_level`` percent, or ``None`` when ``ci(0)``.
+        #: ``rdplot.ado`` 703/714-716: ``se = sd/sqrt(N)`` within the bin and the multiplier is
+        #: ``invt(N-1, (1 - ci/100)/2)`` -- a STUDENT-t quantile with the BIN's degrees of freedom,
+        #: not a normal one, so a bin holding three observations gets a much wider interval than a
+        #: bin holding three hundred.
+        self.ci_left = ci_left
+        self.ci_right = ci_right
+        self.ci_level = ci_level
+        #: ``rdplot()`` fills these in when it draws the graph (``plot=True``, the default).
+        #: ``None`` means no graph was made -- either ``hide=True`` or ``plot=False``.
+        self.figure = None
+        self.axis = None
 
     def to_dict(self) -> dict:
         """The bin counts plus the binned means, as plain lists."""
@@ -201,6 +217,98 @@ class RDPlotResults:
                     {"side": side, "center": center, "mean": mean, "count": count}
                 )
         return pd.DataFrame(rows)
+
+    # ---------------------------------------------------------------- drawing
+    def plot(
+        self,
+        *,
+        hide: bool = False,
+        shade: bool = False,
+        title: str | None = None,
+        graph_options: dict | None = None,
+    ):
+        """Draw Stata's ``rdplot`` twoway graph and return the matplotlib ``(figure, axis)``.
+
+        The layer order is Stata's (``rdplot.ado`` 865-891):
+
+        * ``ci == 0`` -- binned-mean scatter plus one polynomial line per side;
+        * ``ci > 0``, ``shade == False`` -- the same plus a capped error bar per bin (``rcap``);
+        * ``ci > 0``, ``shade == True`` -- the same plus a shaded band per side (``rarea``).
+
+        A vertical line marks the cutoff. ``hide=True`` returns ``(None, None)`` without touching
+        matplotlib, which is what Stata's ``hide`` option does.
+
+        ``graph_options`` is a small dict of matplotlib keyword arguments forwarded to the drawing
+        calls -- the counterpart of Stata's ``graph_options()``, which is a passthrough for ordinary
+        twoway options rather than a fixed set.
+        """
+
+        if hide:
+            return None, None
+
+        from westata.plotting import apply_style, make_figure
+
+        figure, axis = make_figure()
+        options = dict(graph_options or {})
+
+        # ---- the binned means, then the polynomial fits, then (if asked) the intervals. The
+        # intervals go UNDER the points so the markers stay visible, matching `rcap`/`rarea` being
+        # the first layer in Stata's twoway call.
+        if self.ci_left is not None and self.ci_right is not None and self.ci_level > 0:
+            if shade:
+                for centers, (low, high) in (
+                    (self.centers_left, self.ci_left),
+                    (self.centers_right, self.ci_right),
+                ):
+                    axis.fill_between(
+                        centers,
+                        low,
+                        high,
+                        color="0.85",
+                        linewidth=0.0,
+                        **options,
+                    )
+            else:
+                lower = np.concatenate([self.ci_left[0], self.ci_right[0]])
+                upper = np.concatenate([self.ci_left[1], self.ci_right[1]])
+                centers = np.concatenate([self.centers_left, self.centers_right])
+                means = np.concatenate([self.means_left, self.means_right])
+                axis.errorbar(
+                    centers,
+                    means,
+                    yerr=[means - lower, upper - means],
+                    fmt="none",
+                    ecolor="0.7",
+                    capsize=3,
+                    **options,
+                )
+
+        axis.scatter(
+            np.concatenate([self.centers_left, self.centers_right]),
+            np.concatenate([self.means_left, self.means_right]),
+            s=18,
+            color="0.4",
+            zorder=3,
+            label="Sample average within bin",
+        )
+        fit_label = f"Polynomial fit of order {self.order}"
+        if self.fit_left is not None:
+            grid, values = self.fit_left
+            # only the FIRST fit line carries the legend label: Stata's twoway legend lists
+            # "Polynomial fit of order 4" once while drawing two lines, so labelling both would
+            # repeat the entry.
+            axis.plot(grid, values, color="black", linewidth=1.4, label=fit_label)
+        if self.fit_right is not None:
+            grid, values = self.fit_right
+            axis.plot(grid, values, color="black", linewidth=1.4)
+
+        axis.axvline(self.cutoff, color="black", linewidth=1.0, linestyle="--")
+        axis.set_xlabel("Running variable")
+        axis.set_ylabel("Outcome")
+        axis.set_title(title if title is not None else "Regression function fit")
+        axis.legend(loc="lower center", ncol=2, fontsize=8, frameon=False)
+        apply_style(axis)
+        return figure, axis
 
     def __str__(self) -> str:
         lines = [
@@ -240,12 +348,21 @@ def rdplot(
     covs_eval: str = "mean",
     covs_drop: str = "pinv",
     weights=None,
+    hide: bool = False,
+    shade: bool = False,
+    plot: bool = True,
 ) -> RDPlotResults:
     """Stata's ``rdplot``: bin the data on each side of the cutoff and report the binned means.
 
     ``bins`` overrides ``binselect`` when given, exactly as ``nbins()`` does in Stata. ``scale``
     multiplies the chosen count, which is how Stata's ``scale()`` works -- it is applied AFTER the
     rule, so the two are not interchangeable.
+
+    ``ci`` is Stata's ``ci(#)``: a Student-t interval per bin, using the BIN's degrees of freedom
+    (``rdplot.ado`` 703/714-716). ``hide``/``shade``/``plot`` mirror Stata's graphing options: with
+    ``plot=True`` (the default) the function draws the graph and attaches it as ``result.figure``;
+    ``hide=True`` suppresses it, as ``rdplot, hide`` does. ``shade=True`` draws the intervals as a
+    band instead of capped bars, which is Stata's ``shade``.
     """
 
     if covs_eval not in {"mean", "at"}:
@@ -320,7 +437,44 @@ def rdplot(
     fit_left = fit_side(x_left, y_left)
     fit_right = fit_side(x_right, y_right)
 
-    return RDPlotResults(
+    # ---- ci(#): a Student-t interval per bin (rdplot.ado 703 / 714-716).
+    #
+    #   se    = sd_y_bin / sqrt(N_bin)
+    #   quant = -invt(N_bin - 1, (1 - ci/100)/2)
+    #   bounds = mean_y_bin -/+ quant * se
+    #
+    # The degrees of freedom are the BIN's, so a bin with three observations is far wider than one
+    # with three hundred. Using a normal quantile instead would understate every sparse bin.
+    ci_lower_left = ci_upper_left = ci_lower_right = ci_upper_right = None
+    level = float(ci) if ci else 0.0
+    if level > 0.0:
+        if not 0.0 < level < 100.0:
+            raise ValueError(f"rdplot: ci must be a percentage in (0, 100); got {ci!r}")
+
+        def interval(xv: np.ndarray, yv: np.ndarray, count: int):
+            edges = np.linspace(float(xv.min()), float(xv.max()), count + 1)
+            lower = np.empty(count, dtype=float)
+            upper = np.empty(count, dtype=float)
+            for index in range(count):
+                if index == count - 1:
+                    mask = (xv >= edges[index]) & (xv <= edges[index + 1])
+                else:
+                    mask = (xv >= edges[index]) & (xv < edges[index + 1])
+                size = int(mask.sum())
+                if size < 2:
+                    lower[index] = upper[index] = float("nan")
+                    continue
+                block = yv[mask]
+                standard_error = float(np.std(block, ddof=1)) / np.sqrt(size)
+                quantile = float(stats.t.ppf(0.5 + (level / 100.0) / 2.0, size - 1))
+                lower[index] = float(np.mean(block)) - quantile * standard_error
+                upper[index] = float(np.mean(block)) + quantile * standard_error
+            return lower, upper
+
+        ci_lower_left, ci_upper_left = interval(x_left, y_left, bins_left)
+        ci_lower_right, ci_upper_right = interval(x_right, y_right, bins_right)
+
+    result = RDPlotResults(
         bins_left=bins_left,
         bins_right=bins_right,
         centers_left=centers_left,
@@ -335,7 +489,14 @@ def rdplot(
         nobs=int(x.size),
         fit_left=fit_left,
         fit_right=fit_right,
+        ci_left=None if ci_lower_left is None else (ci_lower_left, ci_upper_left),
+        ci_right=None if ci_lower_right is None else (ci_lower_right, ci_upper_right),
+        ci_level=level,
     )
+    # `rdplot, hide` draws nothing; without `hide` Stata opens the graph. Here the graph is attached
+    # to the result so a caller keeps the data AND the picture from one call.
+    result.figure, result.axis = result.plot(hide=hide, shade=shade) if plot else (None, None)
+    return result
 
 class RDPlot:
     """Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7)."""

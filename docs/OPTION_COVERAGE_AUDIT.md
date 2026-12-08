@@ -1035,13 +1035,13 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `scale()` | `scale=` | ✅ | 同上 | 作用于规则**之后**，与 Stata 相同 |
 | `support()` | `support=` | ✅ | 同上 | |
 | `kernel()` | `kernel=` | ✅ | 同上 | 默认 `uniform` |
-| `ci(#)` | `ci=` | ✅ | 同上 | |
+| `ci(#)` | `ci=` | ✅ | `rdplot.py`；ado 703/714-716 | **本轮修复：它此前只在签名里，从未被读取**（传任何值都等于 `ci(0)`）。现按 ado 实现：`se = sd_bin/sqrt(N_bin)`，乘数用 **`invt(N_bin-1, (1-ci/100)/2)`**——**bin 自己的自由度**，不是正态分位数。测试 `test_rdplot_graphing_options.py`。 |
 | `covs()` | `covs=` | ✅ | 本轮新增 | |
 | `covs_eval(mean\|at)` | `covs_eval=` | ✅ | 本轮新增 | 默认 `mean`，ado 第 170 行 |
 | `covs_drop(off\|invsym\|pinv)` | `covs_drop=` | ✅ | 本轮新增 | 默认 `pinv` |
 | `weights()` | `weights=` | ✅ | 本轮新增 | |
-| `graph_options`/`twoway_options` | 无 | ➖ | | 图形，本包不出图 |
-| `precision()` | 无 | ➖ | | 仅影响存储精度，`rdplot` 不报告浮点比较 |
+| `hide` / `shade` | `hide=` / `shade=` | ✅ | `rdplot.py` `plot()`；ado 865-891 | **本轮实现。** `hide` 抑制绘图（返回 `(None, None)`）；`shade` 把区间画成填充带而不是误差棒（ado 883-888 的 `rarea` vs 876-880 的 `rcap`）。默认 `plot=True` 时图会附加到 `result.figure`/`result.axis`。 |
+| `graph_options`/`twoway_options` | `graph_options=` | ✅ | `plot(graph_options=...)` | **本轮实现（部分）**：接受一个 dict 转发给 matplotlib 的绘制调用，对应 Stata 的透传语义。不是逐条翻译 twoway 语法（`xlabel()`/`legend()` 等），本包不声称做到了语法级兼容。 |
 
 ### 8.17 `rddensity` → `rddensity()`/`RDDensity`
 
@@ -1183,7 +1183,8 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 |---|---|---|---|---|
 | `cutoffs()` | `cutoffs=` | ✅ | `rdmcplot.py` | |
 | `order()`/`binselect()`/`bins()` | `order=`/`binselect=`/`bins=` | ✅ | 同上 | 本轮改为显式参数 |
-| `nobins`/`nopoly`/`noscatter`/`noxline`/`nodraw` | 无 | ➖ | | 绘图开关 |
+| `ci()`/`shade` | `ci=`/`shade=` | ✅ | `rdmcplot.py`；ado 421/506 | **本轮实现。** ado 506 把 `ci()` 和 `shade` 转发给每个 per-cutoff `rdplot` 调用（自身用 `hide` 因为要合并成一张图）。 |
+| `nobins`/`noscatter`/`nopoly`/`noxline`/`nodraw` | 同名参数 | ✅ | `rdmcplot.py` `plot()`；ado 332/489/577-586 | **本轮实现，按 ado 的层次表**：默认画「散点+拟合线+竖线」；`nobins`（=`noscatter`）去掉散点；`nopoly` 去掉拟合线；`noxline` 去掉竖线；`nodraw` 完全不画。`noscatter` 与 `nopoly` 同时给会报错（ado 332-333：那样什么都不剩）。测试 `test_rdplot_graphing_options.py`。 |
 
 ### 8.26 `rdmulti` → **不是命令**
 

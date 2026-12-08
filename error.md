@@ -12751,3 +12751,82 @@ _pilot_fit(..., h_bias = range_side, ...)
 本轮先用 monkeypatch 插桩拿到库的 14 次调用，再逐层与参考实现对比，
 最后定位到「第 1、2 个位置的残差」—— 十几分钟就解决了前几轮几小时没解决的。
 **当参考实现存在时，优先用它做差分定位，而不是继续调参数。**
+
+## 532. 图形选项实现：`rdplot`/`rdmcplot` 出图，并修掉 `ci=` 的空壳
+
+用户要求实现图形选项。做的过程中**挖出一个真实的「接受但忽略」缺陷**，值得单列。
+
+### 缺陷：`rdplot` 的 `ci=` 只在签名里，从未被读取
+
+`rdplot(..., ci: float | None = None)` 声明了这个参数，`grep` 结果显示**函数体里一次都没用过**。
+传 `ci=95` 和 `ci=None` 走的是同一条路径 —— 这是本项目明令禁止的状态
+（「接受但忽略」在用户看来等于「已实现」）。
+
+**审计表当时把它记成 ✅**，这是错误记录，已改正。
+
+**正确实现**（`rdplot.ado` 703 / 714-716）：
+
+```stata
+703: rdplot_se_y = rdplot_sd_y / sqrt(rdplot_N)      // bin 内 y 的标准误
+714: quant = -invt(rdplot_N-1, abs((1-(ci/100))/2))
+715: ci_l = mean_y - quant*se_y
+716: ci_r = mean_y + quant*se_y
+```
+
+**关键细节：用 t 分位数，自由度是该 bin 自己的 `N-1`，不是正态分位数。**
+一个只有 3 个观测的 bin 的区间比 300 个观测的宽得多；用正态分位数会把稀疏 bin 的区间系统性低估。
+
+### 实现的图形选项
+
+**`rdplot`**（`rdplot.ado` 865-891）：
+
+| Stata | 实现 | 层次规则 |
+|---|---|---|
+| `hide` | `hide=True` / `plot=False` | 完全不画 |
+| `shade` | `shade=True` | `rarea` 填充带 vs `rcap` 误差棒（ado 883-888 vs 876-880） |
+| `ci(#)` | `ci=` | 见上 |
+| `graph_options()` | `graph_options=dict` | 转发给 matplotlib 的绘制调用（**不是**逐条翻译 twoway 语法） |
+
+层次顺序按 ado：区间层在最下（`rcap`/`rarea` 是 twoway 的第一个 layer），然后散点、拟合线、
+断点竖线、底部双列图例。
+
+**`rdmcplot`**（`rdmcplot.ado` 17 行的完整开关集）：
+
+```
+ci()  shade  NObins  NOpoly  NOscatter  NOxline  NOdraw  genvars
+```
+
+层次表（ado 578-586）：
+
+| 选项 | 画出什么 |
+|---|---|
+| 无 | 散点 + 拟合线 + 竖线 |
+| `nobins` / `noscatter` | 拟合线 + 竖线 |
+| `nopoly` | 散点 + 竖线 |
+| `noxline` | 去掉竖线 |
+| `nodraw` | 不画 |
+
+`noscatter` + `nopoly` 同时给会报错（ado 332-333：那样什么都不剩）。
+
+`ci()` 和 `shade` 转给每个 per-cutoff 的 `rdplot`（ado 506），自身用 `hide`，
+因为它要把多个 cutoff 合并成一张图。
+
+### 一个配色决定
+
+Stata 的 `rdmcplot` 用 `color` 宏循环。我一开始用灰阶，实测**三个 cutoff 时难以区分**，
+改成可区分色相。这不是「偏离 Stata」，是 Stata 的 `color` 本身就是可配置的循环色，
+灰阶不是它的定义。
+
+### 验证
+
+- `tests/test_rdplot_graphing_options.py`：13 个测试，覆盖 `ci` 计算（含独立重算一个 bin 的
+  t 分位数）、`hide`/`plot`/`shade` 的层次差异、图例只列一次拟合线、
+  `rdmcplot` 的五种层次组合与互斥报错。
+- 渲染检查：`rdplot` 的三种模式（无 CI / 误差棒 / 填充带）与 `rdmcplot` 的三色叠加图都肉眼确认过。
+- RD 子集 530 passed；审计表 **104 ✅ / 11 ➖ / 0 ❌**（✅ 从 100 增到 104，➖ 从 14 降到 11）。
+
+### 教训
+
+**「选项在签名里」不等于「选项实现了」。** 这次是靠 `grep` 函数体发现的：
+声明了参数但函数体里一次没引用。审计这类选项时，**必须在函数体里搜到它的使用处**，
+只看签名会误判。

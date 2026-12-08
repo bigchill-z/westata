@@ -23,11 +23,25 @@ class RDMCPlotResults:
         plots: list,
         order: int,
         binselect: str,
+        ci: float | None = None,
+        shade: bool = False,
+        nobins: bool = False,
+        nopoly: bool = False,
+        noxline: bool = False,
     ) -> None:
         self.cutoffs = cutoffs
         self.plots = plots
         self.order = order
         self.binselect = binselect
+        #: layer switches from the ado's graphing option block
+        self.ci_level = float(ci) if ci else 0.0
+        self.shade = bool(shade)
+        self.nobins = bool(nobins)
+        self.nopoly = bool(nopoly)
+        self.noxline = bool(noxline)
+        #: filled in by ``rdmcplot()`` when it draws the graph (``plot=True``, the default)
+        self.figure = None
+        self.axis = None
 
     def to_dict(self) -> dict:
         """The per-cutoff bin counts and binned means."""
@@ -49,6 +63,78 @@ class RDMCPlotResults:
             frames.append(frame)
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
+    # ---------------------------------------------------------------- drawing
+    def plot(
+        self,
+        *,
+        hide: bool = False,
+        nodraw: bool = False,
+        title: str | None = None,
+        graph_options: dict | None = None,
+    ):
+        """Draw one RD plot per cutoff, each in its own colour.
+
+        ``rdmcplot.ado`` 481-495 builds three layers per cutoff, all sharing that cutoff's colour: a
+        scatter of the bin means, a polynomial line on each side, and a dashed vertical line at the
+        cutoff. ado 578-586 then selects which of those actually appear:
+
+        * ``nobins``/``noscatter`` -- fit lines (+ intervals) only;
+        * ``nopoly`` -- scatter (+ intervals) only;
+        * ``noxline`` -- drop the dashed cutoff lines;
+        * ``nodraw``/``hide`` -- nothing at all.
+
+        ``ci`` adds an interval layer, forwarded from ``rdplot`` per cutoff.
+        """
+
+        if hide or nodraw:
+            return None, None
+
+        from westata.plotting import apply_style, make_figure
+
+        figure, axis = make_figure()
+        options = dict(graph_options or {})
+        # Stata cycles `color' per cutoff. Distinct hues rather than a grey ramp: with more than two
+        # cutoffs the whole point is telling the groups apart.
+        colours = ["#1f4e79", "#b3452b", "#2f7d4f", "#7a4ba6", "#a17a12", "#3f8fa8"]
+
+        for index, (cutoff, plot) in enumerate(zip(self.cutoffs, self.plots)):
+            colour = colours[index % len(colours)]
+            if not self.nobins:
+                if plot.ci_level > 0 and plot.ci_left is not None:
+                    for centers, (low, high) in (
+                        (plot.centers_left, plot.ci_left),
+                        (plot.centers_right, plot.ci_right),
+                    ):
+                        axis.fill_between(
+                            centers, low, high, color=colour, alpha=0.18, linewidth=0.0
+                        )
+                axis.scatter(
+                    np.concatenate([plot.centers_left, plot.centers_right]),
+                    np.concatenate([plot.means_left, plot.means_right]),
+                    s=16,
+                    color=colour,
+                    zorder=3,
+                    label=f"Bin mean, c = {cutoff:g}",
+                    **options,
+                )
+            if not self.nopoly:
+                if plot.fit_left is not None:
+                    grid, values = plot.fit_left
+                    axis.plot(grid, values, color=colour, linewidth=1.3)
+                if plot.fit_right is not None:
+                    grid, values = plot.fit_right
+                    axis.plot(grid, values, color=colour, linewidth=1.3)
+            if not self.noxline:
+                axis.axvline(cutoff, color=colour, linewidth=1.0, linestyle="--")
+
+        axis.set_xlabel("Running variable")
+        axis.set_ylabel("Outcome")
+        axis.set_title(title if title is not None else "RD plots with multiple cutoffs")
+        if not self.nobins:
+            axis.legend(fontsize=8, frameon=False)
+        apply_style(axis)
+        return figure, axis
+
     def __str__(self) -> str:
         lines = ["", "RD plots with multiple cutoffs", ""]
         for cutoff, plot in zip(self.cutoffs, self.plots):
@@ -66,8 +152,43 @@ def rdmcplot(
     order: int = 1,
     binselect: str = "esmv",
     bins: int | None = None,
+    ci: float | None = None,
+    shade: bool = False,
+    nobins: bool = False,
+    nopoly: bool = False,
+    noscatter: bool = False,
+    noxline: bool = False,
+    nodraw: bool = False,
+    hide: bool = False,
+    plot: bool = True,
 ) -> RDMCPlotResults:
-    """Stata's ``rdmcplot``: the binned-plot data for each cutoff in a multi-cutoff design."""
+    """Stata's ``rdmcplot``: the binned-plot data for each cutoff in a multi-cutoff design.
+
+    The graphing options are the ado's own set (``rdmcplot.ado`` line 17). ``ci``/``shade`` are
+    passed straight through to every per-cutoff ``rdplot`` call (ado 506), ``noxline`` drops the
+    vertical cutoff lines (ado 489), and ``nodraw`` draws nothing at all (ado 577).
+
+    ``nobins`` and ``noscatter`` both mean "drop the scatter layer", and ``nopoly`` drops the
+    polynomial lines; the layer choice is ado 578-586:
+
+    =====================  ==========================================
+    options                layers drawn
+    =====================  ==========================================
+    (none)                 scatter + fit lines + intervals
+    ``nobins``/``noscatter``  fit lines + intervals
+    ``nopoly``             scatter + intervals
+    ``nodraw``             nothing at all
+    =====================  ==========================================
+
+    ``nobins`` and ``nopoly`` together are rejected (ado 332-333).
+    """
+
+    if (nobins or noscatter) and nopoly:
+        raise ValueError(
+            "rdmcplot: noscatter/nobins cannot be combined with nopoly -- that would leave nothing "
+            "to draw (rdmcplot.ado 332-333)"
+        )
+
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)
@@ -96,15 +217,29 @@ def rdmcplot(
                 order=max(int(order) + 1, 1),
                 binselect=binselect,
                 bins=bins,
+                # ado 506 forwards ci() and shade to every per-cutoff rdplot call, then draws
+                # with `hide` because rdmcplot builds one combined graph of its own.
+                ci=ci,
+                shade=shade,
+                hide=True,
             )
         )
 
-    return RDMCPlotResults(
+    result = RDMCPlotResults(
         cutoffs=cutoff_list,
         plots=plots,
         order=int(order),
         binselect=binselect,
+        ci=ci,
+        shade=shade,
+        nobins=bool(nobins or noscatter),
+        nopoly=nopoly,
+        noxline=noxline,
     )
+    result.figure, result.axis = (
+        result.plot(hide=hide, nodraw=nodraw) if plot else (None, None)
+    )
+    return result
 
 class RDMCPlot:
     """Class form of :func:`rdmcplot` (R2.7).

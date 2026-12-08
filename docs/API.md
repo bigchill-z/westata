@@ -11904,6 +11904,35 @@ ws.RDBWSelect(self, response=None, running=None, *, data=None, cutoff: 'float' =
 
 Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.
 
+**The graph is drawn, not just described.** `rdplot(...)` returns the binned data AND draws the graph,
+attached as `result.figure` / `result.axis`. The drawing options are Stata's own (`rdplot.ado` 865-891):
+
+| option | effect |
+|---|---|
+| `hide=True` | draw nothing, as `rdplot, hide` |
+| `plot=False` | draw nothing (Pythonic spelling of the same thing) |
+| `shade=True` | intervals become a filled band (`rarea`) instead of capped bars (`rcap`) |
+| `ci=95` | adds the interval layer -- see below |
+
+```python
+result = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95)
+result.figure                              # the matplotlib chart
+result.ci_left                             # (lower, upper) arrays per bin
+ws.rdplot(y, x, ci=95, shade=True)         # band instead of bars
+```
+
+**`ci(#)` used to be accepted and ignored.** It was in the signature and read by nothing, so every
+call behaved like `ci(0)` -- exactly the "accepted but ignored" state this project forbids. It is now
+implemented to Stata's definition (`rdplot.ado` 703 / 714-716):
+
+    se    = sd(y within bin) / sqrt(N within bin)
+    quant = -invt(N_bin - 1, (1 - ci/100)/2)
+    bounds = mean(y within bin) -/+ quant * se
+
+The multiplier is a **Student-t** quantile with the **bin's own degrees of freedom**, not a normal
+one. A bin holding 3 observations gets a much wider interval than one holding 300, and using a normal
+quantile would understate every sparse bin.
+
 **Signature**
 
 ```python
@@ -12014,7 +12043,8 @@ RD 命令的选项只有三种状态。第四种「接受但忽略」被明确�
 
 **已实现**（有测试断言它改变了什么）：`rddensity` 的 `vce`/`bwselect`/`masspoints`/`regularize`/
 `nlocalmin`/`nuniquemin`；`rdbwselect` 的 `covs_drop`/`precision`；`rdrobust` 的 `covs_drop`；
-`rdplot` 的 `covs`/`covs_eval`/`covs_drop`/`weights`；`rdrandinf` 的 `approximate`/`covariates`；
+`rdplot` 的 `covs`/`covs_eval`/`covs_drop`/`weights`/`ci`/`hide`/`shade`；
+`rdmcplot` 的 `ci`/`shade`/`nobins`/`nopoly`/`noscatter`/`noxline`/`nodraw`；`rdrandinf` 的 `approximate`/`covariates`；
 `rdsensitivity` 的 `statistic`/`ci_alpha`。
 
 **明确拒绝**（`NotImplementedError`，消息说明缺什么）：`rdrandinf` 的 `wasymmetric`/`interfci`/
@@ -12082,6 +12112,26 @@ ws.RDMC(self, response=None, running=None, cutoff_variable=None, *, data=None, *
 **Stata:** `rdmcplot y x, cvar(cvar)`
 
 Binned-plot data for each cutoff in a multi-cutoff design, built on `RDPlot`.
+
+**The graph is drawn.** `rdmcplot(...)` returns the per-cutoff data and draws one combined chart with
+a colour per cutoff, attached as `result.figure` / `result.axis`. Each cutoff contributes a scatter of
+its bin means, a polynomial line on each side, and a dashed vertical line -- all in that cutoff's
+colour (`rdmcplot.ado` 481-495).
+
+The layer switches are the ado's own set (line 17), applied per its grid at 578-586:
+
+| option | layers drawn |
+|---|---|
+| (none) | scatter + fit lines + cutoff lines |
+| `nobins=True` or `noscatter=True` | fit lines + cutoff lines |
+| `nopoly=True` | scatter + cutoff lines |
+| `noxline=True` | drops the dashed cutoff lines |
+| `nodraw=True` or `hide=True` | nothing |
+| `plot=False` | nothing (Pythonic spelling) |
+| `ci=95`, `shade=True` | forwarded to every per-cutoff `rdplot` (ado 506), adding interval bands |
+
+`noscatter=True` together with `nopoly=True` raises `ValueError`: ado 332-333 rejects it because
+nothing would be left to draw.
 
 **Signature**
 

@@ -135,15 +135,22 @@ def rdbwselect(
     sides = [(x_left, y_left), (x_right, y_right)]
 
     def pilot_stage() -> list[tuple[float, float, float, float]]:
-        """Step 1: the d_bw inputs, fitted at the pilot with the widest window."""
+        """Step 1: the d_bw inputs, fitted at the pilot with EACH SIDE'S OWN full range.
+
+        The bias window here is `range_side`, not the pooled `max(range_l, range_r)`. Using the pooled
+        width gives the same `d_bw` whenever the result is clamped to `bw_max` (which is why
+        bw_n1000 looked exact with either), but it changes the UNCLAMPED value, and every stage after
+        that inherits the difference. MEASURED on bw_n4000 p1: range_side gives d_bw 1.554232763316,
+        which is Stata's value, while the pooled width gives 1.555473742792.
+        """
 
         return [
             _pilot_fit(
                 yv, xv, c, q + 1, q + 1, q + 2,
-                pilot, max(range_left, range_right) * (1.0 + eps),
+                pilot, range_left if index == 0 else range_right,
                 kernel_name, matches, 0.0,
             )
-            for xv, yv in sides
+            for index, (xv, yv) in enumerate(sides)
         ]
 
     c_d = pilot_stage()

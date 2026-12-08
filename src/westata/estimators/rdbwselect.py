@@ -114,12 +114,19 @@ def _nearest_neighbour_residuals(
         rpos = dups[pos] - dupsid[pos]
         lpos = dupsid[pos] - 1
         while lpos + rpos < limit:
-            if pos - lpos - 1 <= 0:
+            # THE BOUNDARY TESTS ARE `pos - lpos <= 0` and `pos + rpos >= n - 1`, i.e. the index of
+            # the NEXT candidate on that side has reached the edge. The earlier version compared
+            # `pos - lpos - 1 <= 0`, which is one stricter: at the second and third positions of a
+            # side it widened the WRONG way, giving a residual off by 7% while every other position
+            # matched. MEASURED on bw_n4000's pilot window (561 points): positions 1 and 2 differed,
+            # 0, 3, 4 and 5 were identical, and the resulting V was 1.6e-7 low -- enough to move the
+            # final bandwidth by 0.1%.
+            if pos - lpos <= 0:
                 nxt = pos + rpos + 1
                 if nxt >= n:
                     break
                 rpos += dups[nxt]
-            elif pos + rpos + 1 > n - 1:
+            elif pos + rpos >= n - 1:
                 prev = pos - lpos - 1
                 if prev < 0:
                     break

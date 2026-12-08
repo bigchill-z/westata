@@ -1,6 +1,6 @@
 {
   "generated_by": "docs/collect_api_reference.py",
-  "westata_version": "0.7.2",
+  "westata_version": "0.7.3",
   "exports": [
     {
       "name": "AIPW",
@@ -2267,7 +2267,7 @@
       "kind": "class",
       "module": "westata.estimators.rdplot",
       "docstring": "Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7).",
-      "signature": "(response=None, running=None, *, data=None, **options) -> 'None'",
+      "signature": "(response=None, running=None, *, data=None, outcome_name='', running_name='', **options) -> 'None'",
       "from_formula": "(formula: 'str', data, **options)",
       "fit": "(self, *, level: 'float | None' = None)",
       "methods": [
@@ -2282,7 +2282,7 @@
       "kind": "class",
       "module": "westata.estimators.rdplot",
       "docstring": "Outcome of ``rdplot``: the chosen bin counts and the binned means that get drawn.",
-      "signature": "(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0) -> 'None'",
+      "signature": "(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0, diagnostics_left: 'dict | None' = None, diagnostics_right: 'dict | None' = None, support_left: 'tuple[float, float] | None' = None, support_right: 'tuple[float, float] | None' = None, nobs_left: 'int' = 0, nobs_right: 'int' = 0, outcome_name: 'str' = '', running_name: 'str' = '', scale_left: 'float' = 1.0, scale_right: 'float' = 1.0) -> 'None'",
       "from_formula": null,
       "fit": null,
       "methods": [
@@ -4295,7 +4295,7 @@
       "kind": "function",
       "module": "westata.estimators._rdbwselect_core",
       "docstring": "Stata's ``rdbwselect``: CCT bandwidth selectors for RD local-polynomial estimation.\n\nThree chains run independently (see the module docstring), then the ten selectors are read off.",
-      "signature": "(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True) -> 'RDBWSelectResults'"
+      "signature": "(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True, masspoints: 'str' = 'adjust') -> 'RDBWSelectResults'"
     },
     {
       "name": "rddensity",
@@ -5500,8 +5500,8 @@
     },
     "RDBWSelect": {
       "stata": "rdbwselect y x, c(0)",
-      "en": "MSE-optimal bandwidth selection with all ten selectors Stata accepts: `mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. (The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return rc=7 in Stata; they are not `bwselect` values.)\n\n`bwrestrict` (default on) clamps every side-specific bandwidth against that side's data range (`rdbwselect.ado` 545/546, 559/560, 571/572) and every pooled bandwidth against `bw_max = max(range_l, range_r)` (ado 511/512, 580/587/593/599).\n\nBandwidths now agree with Stata to machine precision: across three datasets and three polynomial orders the worst relative error is 2.9e-9%, with 10 of the 18 printed numbers better than 1e-11.",
-      "zh": "MSE 最优带宽选择，覆盖 Stata 接受的全部十个选择器：`mserd`、`msetwo`、`msesum`、`msecomb1`、`msecomb2`、`cerrd`、`certwo`、`cersum`、`cercomb1`、`cercomb2`。（`cctt`、`esrd`、`esum`、`esettwo`、`escomb1`、`escomb2` 在 Stata 里返回 rc=7，不是 `bwselect` 取值。）\n\n`bwrestrict`（默认开启）把每个单侧带宽钳制到该侧的数据 range（ado 545/546、559/560、571/572），把每个池化带宽钳制到 `bw_max = max(range_l, range_r)`（ado 511/512、580/587/593/599）。\n\n带宽现已精确到机器精度：三份数据 × 三个多项式阶数，最差相对误差 2.9e-9%，18 个打印数字中 10 个优于 1e-11。",
+      "en": "MSE-optimal bandwidth selection with all ten selectors Stata accepts: `mserd`, `msetwo`, `msesum`, `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2`. (The names `cctt`, `esrd`, `esum`, `esettwo`, `escomb1`, `escomb2` return rc=7 in Stata; they are not `bwselect` values.)\n\n`bwrestrict` (default on) clamps every side-specific bandwidth against that side's data range (`rdbwselect.ado` 545/546, 559/560, 571/572) and every pooled bandwidth against `bw_max = max(range_l, range_r)` (ado 511/512, 580/587/593/599).\n\nBandwidths now agree with Stata to machine precision: across three datasets and three polynomial orders the worst relative error is 2.9e-9%, with 10 of the 18 printed numbers better than 1e-11.\n\n`masspoints(adjust)` is the Stata default and now the Python default. The pilot bandwidth uses `M` = the number of DISTINCT values of the running variable, not `N`. With no ties these are equal, which is why three continuous verification datasets could not expose it. On `rdrobust_senate.dta`, N = 1390 but M = 1352: `N^(-1/5)` gives h = 17.708 (0.26% off) while `M^(-1/5)` gives 17.754397296052, matching Stata to 14 digits.",
+      "zh": "MSE 最优带宽选择，覆盖 Stata 接受的全部十个选择器：`mserd`、`msetwo`、`msesum`、`msecomb1`、`msecomb2`、`cerrd`、`certwo`、`cersum`、`cercomb1`、`cercomb2`。（`cctt`、`esrd`、`esum`、`esettwo`、`escomb1`、`escomb2` 在 Stata 里返回 rc=7，不是 `bwselect` 取值。）\n\n`bwrestrict`（默认开启）把每个单侧带宽钳制到该侧的数据 range（ado 545/546、559/560、571/572），把每个池化带宽钳制到 `bw_max = max(range_l, range_r)`（ado 511/512、580/587/593/599）。\n\n带宽现已精确到机器精度：三份数据 × 三个多项式阶数，最差相对误差 2.9e-9%，18 个打印数字中 10 个优于 1e-11。\n\n`masspoints(adjust)` 是 Stata 默认，现在也是 Python 默认。pilot 带宽用 `M`（运行变量的不同取值个数），不是 `N`。没有重复值时二者相等，所以三份连续验证数据都看不出差别。在 `rdrobust_senate.dta` 上 N=1390 而 M=1352：`N^(-1/5)` 给出 h=17.708（差 0.26%），`M^(-1/5)` 给出 17.754397296052，与 Stata 精确一致。",
       "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(3)\nx = rng.uniform(-1, 1, size=800)\ny = 0.8 * (x > 0) + 0.3 * x + rng.normal(scale=0.3, size=800)\nresult = ws.rdbwselect(y, x, cutoff=0.0, order=1, bwselect='mserd')\nprint(round(result.h['mserd'][0], 4), round(result.b['mserd'][0], 4))"
     },
     "RDBWSelectResults": {
@@ -5644,8 +5644,8 @@
     },
     "RDPlot": {
       "stata": "rdplot y x, c(0)",
-      "en": "Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.\n\n**The graph is drawn, not just described.** `rdplot(...)` returns the binned data AND draws the graph, attached as `result.figure` / `result.axis`. The drawing options are Stata's own (`rdplot.ado` 865-891): `hide=True` draws nothing, `shade=True` turns the intervals into a filled band instead of capped bars, and `plot=False` is the Pythonic spelling of `hide`.\n\n**`ci(#)` used to be accepted and ignored.** It was in the signature and read by nothing, so every call behaved like `ci(0)`. It is now implemented to Stata's definition (`rdplot.ado` 703 / 714-716): `se = sd(y within bin) / sqrt(N within bin)`, and the multiplier is `-invt(N_bin - 1, (1 - ci/100)/2)` -- a Student-t quantile at the BIN's own degrees of freedom, not a normal one.",
-      "zh": "分箱后的 RD 绘图数据。八种 `binselect` 规则都能逐位复现 Stata 的分箱数。\n\n**图是真的画出来的。** `rdplot(...)` 既返回分箱数据，也把图画出来并挂在 `result.figure` / `result.axis` 上。绘图选项与 Stata 一致（`rdplot.ado` 865-891）：`hide=True` 完全不画，`shade=True` 把区间画成填充带而不是误差棒，`plot=False` 是 `hide` 的 Python 写法。\n\n**`ci(#)` 曾经是「接受但忽略」**：它只在签名里，函数体里一次都没读过。现按 Stata 定义实现（`rdplot.ado` 703 / 714-716）：`se = sd(箱内 y)/sqrt(箱内 N)`，乘数是 `-invt(N_bin-1, (1-ci/100)/2)` —— t 分位数、用该箱自己的自由度，不是正态分位数。",
+      "en": "Binned RD plot data. All eight `binselect` rules (es/esmv/espr/esmvpr/qs/qsmv/qspr/qsmvpr) reproduce Stata's bin counts exactly.\n\n**The graph is drawn, not just described.** `rdplot(...)` returns the binned data AND draws the graph, attached as `result.figure` / `result.axis`. The drawing options are Stata's own (`rdplot.ado` 865-891): `hide=True` draws nothing, `shade=True` turns the intervals into a filled band instead of capped bars, and `plot=False` is the Pythonic spelling of `hide`.\n\n**`ci(#)` used to be accepted and ignored.** It was in the signature and read by nothing, so every call behaved like `ci(0)`. It is now implemented to Stata's definition (`rdplot.ado` 703 / 714-716): `se = sd(y within bin) / sqrt(N within bin)`, and the multiplier is `-invt(N_bin - 1, (1 - ci/100)/2)` -- a Student-t quantile at the BIN's own degrees of freedom, not a normal one.\n\n`str(result)` prints Stata's summary block, including the bin-selection diagnostics from `rdplot.ado` 727-784 / 848-858: IMSE-optimal bins, mimicking-variance bins, implied scale and the two WIMSE weights. On `rdrobust_senate.dta` these are 8/15 and 9/35 with scales 1.875/3.889, identical to Stata. 'Bins selected' counts the bins Stata BUILT, including an empty one; `genvars()` exports only the nonempty ones.",
+      "zh": "分箱后的 RD 绘图数据。八种 `binselect` 规则都能逐位复现 Stata 的分箱数。\n\n**图是真的画出来的。** `rdplot(...)` 既返回分箱数据，也把图画出来并挂在 `result.figure` / `result.axis` 上。绘图选项与 Stata 一致（`rdplot.ado` 865-891）：`hide=True` 完全不画，`shade=True` 把区间画成填充带而不是误差棒，`plot=False` 是 `hide` 的 Python 写法。\n\n**`ci(#)` 曾经是「接受但忽略」**：它只在签名里，函数体里一次都没读过。现按 Stata 定义实现（`rdplot.ado` 703 / 714-716）：`se = sd(箱内 y)/sqrt(箱内 N)`，乘数是 `-invt(N_bin-1, (1-ci/100)/2)` —— t 分位数、用该箱自己的自由度，不是正态分位数。\n\n`str(result)` 打印 Stata 的汇总块，包括 `rdplot.ado` 727-784 / 848-858 的分箱诊断：IMSE 最优箱数、mimicking-variance 箱数、隐含 scale 与两个 WIMSE 权重。在 `rdrobust_senate.dta` 上是 8/15 与 9/35、scale 1.875/3.889，与 Stata 一致。「Bins selected」统计的是 Stata **建立**的箱数（包括可能的空箱），`genvars()` 只导出非空箱。",
       "example": "import numpy as np, westata as ws\nrng = np.random.default_rng(11)\nx = rng.uniform(-1, 1, size=400)\ny = 0.9 * (x > 0) + 0.4 * x + rng.normal(scale=0.25, size=400)\nresult = ws.rdplot(y, x, cutoff=0.0, order=4, ci=95, plot=False)\nprint(result.bins_left, result.bins_right)"
     },
     "RDPlotResults": {

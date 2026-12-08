@@ -153,20 +153,28 @@ class RDRobustResults(ResultSerialisation):
             f"{'BW bias (b)':<22}{self.bias_bandwidth:>10.3f}{self.bias_bandwidth:>10.3f}",
             "",
             "-" * 72,
-            f"{'':<20}|{'Point':>14}|{'Robust Inference':>28}",
-            f"{'':<20}|{'Estimate':>14}|{'z-stat':>10}{'P>|z|':>9}{'[95% CI]':>18}",
-            "-" * 72,
         ]
+        # Stata's table (rdrobust.ado 1147-1150) has three columns: Method, Coef., Std. Err.,
+        # z, P>|z| and a confidence interval, with a "Conventional" and a "Robust" row. The
+        # Bias-corrected row is only shown with `all`/`detail`, so the default display is two rows.
+        lines.append(f"{'Method':<20}|{'Coef.':>8}{'Std. Err.':>12}{'z':>10}{'P>|z|':>9}{'[95% Conf. Interval]':>24}")
+        lines.append("-" * 72)
         if np.isfinite(self.se):
-            interval = f"[{self.ci_lower:.4f}, {self.ci_upper:.4f}]"
+            conventional_ci = f"[{self.ci_lower:.4f}, {self.ci_upper:.4f}]"
             lines.append(
-                f"{'RD Effect':<20}|{self.tau:>14.4f}|{self.z:>10.4f}"
-                f"{self.pvalue:>9.3f}{interval:>24}"
+                f"{'Conventional':<20}|{self.tau:>8.4f}{self.se:>12.4f}"
+                f"{self.z:>10.4f}{self.pvalue:>9.3f}{conventional_ci:>24}"
             )
         else:
             lines.append(
-                f"{'RD Effect':<20}|{self.tau:>14.4f}|"
-                f"{'(variance not reproduced)':>38}"
+                f"{'Conventional':<20}|{self.tau:>8.4f}{'(variance not reproduced)':>38}"
+            )
+        if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
+            robust_ci = f"[{self.ci_l_rb:.4f}, {self.ci_r_rb:.4f}]"
+            robust_z = float(self.tau_bc) / float(self.se_tau_rb)
+            lines.append(
+                f"{'Robust':<20}|{'-':>8}{'-':>12}{robust_z:>10.4f}"
+                f"{self.pv_rb:>9.3f}{robust_ci:>24}"
             )
         lines.append("-" * 72)
         return "\n".join(lines)

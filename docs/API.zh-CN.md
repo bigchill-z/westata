@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.2 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.3 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -8789,6 +8789,8 @@ MSE 最优带宽选择，覆盖 Stata 接受的全部十个选择器：`mserd`�
 
 带宽现已精确到机器精度：三份数据 × 三个多项式阶数，最差相对误差 2.9e-9%，18 个打印数字中 10 个优于 1e-11。
 
+`masspoints(adjust)` 是 Stata 默认，现在也是 Python 默认。pilot 带宽用 `M`（运行变量的不同取值个数），不是 `N`。没有重复值时二者相等，所以三份连续验证数据都看不出差别。在 `rdrobust_senate.dta` 上 N=1390 而 M=1352：`N^(-1/5)` 给出 h=17.708（差 0.26%），`M^(-1/5)` 给出 17.754397296052，与 Stata 精确一致。
+
 **签名**
 
 ```python
@@ -9213,10 +9215,12 @@ None
 
 **`ci(#)` 曾经是「接受但忽略」**：它只在签名里，函数体里一次都没读过。现按 Stata 定义实现（`rdplot.ado` 703 / 714-716）：`se = sd(箱内 y)/sqrt(箱内 N)`，乘数是 `-invt(N_bin-1, (1-ci/100)/2)` —— t 分位数、用该箱自己的自由度，不是正态分位数。
 
+`str(result)` 打印 Stata 的汇总块，包括 `rdplot.ado` 727-784 / 848-858 的分箱诊断：IMSE 最优箱数、mimicking-variance 箱数、隐含 scale 与两个 WIMSE 权重。在 `rdrobust_senate.dta` 上是 8/15 与 9/35、scale 1.875/3.889，与 Stata 一致。「Bins selected」统计的是 Stata **建立**的箱数（包括可能的空箱），`genvars()` 只导出非空箱。
+
 **签名**
 
 ```python
-ws.RDPlot(response=None, running=None, *, data=None, **options) -> 'None'
+ws.RDPlot(response=None, running=None, *, data=None, outcome_name='', running_name='', **options) -> 'None'
 ```
 
 **`RDPlot.from_formula`**
@@ -9257,7 +9261,7 @@ None
 **签名**
 
 ```python
-ws.RDPlotResults(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0) -> 'None'
+ws.RDPlotResults(*, bins_left: 'int', bins_right: 'int', centers_left: 'np.ndarray', means_left: 'np.ndarray', counts_left: 'np.ndarray', centers_right: 'np.ndarray', means_right: 'np.ndarray', counts_right: 'np.ndarray', cutoff: 'float', binselect: 'str', order: 'int', nobs: 'int', fit_left: 'tuple[np.ndarray, np.ndarray] | None' = None, fit_right: 'tuple[np.ndarray, np.ndarray] | None' = None, ci_left: 'np.ndarray | None' = None, ci_right: 'np.ndarray | None' = None, ci_level: 'float' = 0.0, diagnostics_left: 'dict | None' = None, diagnostics_right: 'dict | None' = None, support_left: 'tuple[float, float] | None' = None, support_right: 'tuple[float, float] | None' = None, nobs_left: 'int' = 0, nobs_right: 'int' = 0, outcome_name: 'str' = '', running_name: 'str' = '', scale_left: 'float' = 1.0, scale_right: 'float' = 1.0) -> 'None'
 ```
 
 **示例**
@@ -11692,7 +11696,7 @@ None
 **签名**
 
 ```python
-ws.rdbwselect(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True) -> 'RDBWSelectResults'
+ws.rdbwselect(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 1, bias_order: 'int' = 0, deriv: 'int' = 0, kernel: 'str' = 'triangular', bwselect: 'str' = 'mserd', scaleregul: 'float' = 1.0, matches: 'int' = 3, stdvars: 'bool' = True, covs=None, covs_drop: 'str' = 'pinv', precision: 'str' = 'double', fuzzy=None, weights=None, all_selectors: 'bool' = False, bwrestrict: 'bool' = True, masspoints: 'str' = 'adjust') -> 'RDBWSelectResults'
 ```
 
 **示例**

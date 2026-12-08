@@ -58,6 +58,7 @@ def rdbwselect(
     weights=None,
     all_selectors: bool = False,
     bwrestrict: bool = True,
+    masspoints: str = "adjust",
 ) -> RDBWSelectResults:
     """Stata's ``rdbwselect``: CCT bandwidth selectors for RD local-polynomial estimation.
 
@@ -131,7 +132,13 @@ def rdbwselect(
         return min(value, bw_max)
     eps = math.sqrt(np.finfo(float).eps)
 
-    pilot = KERNEL_SCALE[kernel_name] * spread * n ** (-0.2)
+    # ado 507-508: the pilot uses mN = N, EXCEPT under `masspoints(adjust)` (the default, ado 10)
+    # where it uses M = M_l + M_r, the number of DISTINCT values of the running variable. On data
+    # with no ties M == N, which is why the three continuous verification datasets could not expose
+    # this: on rdrobust_senate.dta N = 1390 but M = 1352, moving c_bw from 0.45765 to 0.460323.
+    n_unique = int(np.unique(x_scaled).size)
+    effective_n = n_unique if masspoints == "adjust" else n
+    pilot = KERNEL_SCALE[kernel_name] * spread * effective_n ** (-0.2)
     sides = [(x_left, y_left), (x_right, y_right)]
 
     def pilot_stage() -> list[tuple[float, float, float, float]]:

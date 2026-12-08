@@ -74,6 +74,67 @@ def _auxiliary_fit(x: np.ndarray, y: np.ndarray) -> dict:
     raise ValueError("the auxiliary polynomial fit is singular at every order")
 
 
+def _bin_diagnostics(
+    x: np.ndarray,
+    y: np.ndarray,
+    cutoff: float,
+    total_n: int,
+    method: str,
+) -> dict:
+    """The quantities rdplot prints under "Rel. to IMSE-optimal" (ado 727-784, 848-858).
+
+    ``J_star_l_IMSE`` comes from the DIFFERENCE-BASED rule ``J_es_hat_dw`` even when the chosen
+    ``binselect`` is a mimicking-variance rule; ado 727-783 makes this explicit. ``scale`` is then
+    ``J_star / J_IMSE`` and feeds the two WIMSE weights ``1/(1+scale^3)`` and
+    ``scale^3/(1+scale^3)``.
+    """
+
+    fit = _auxiliary_fit(x, y)
+    k = fit["k"]
+    dx = np.diff(x)
+    dy = np.diff(y)
+    x_bar = (x[1:] + x[:-1]) / 2.0
+    design_i = np.column_stack([x_bar**j for j in range(k + 1)])
+    derivative_i = np.column_stack([j * x_bar ** (j - 1) for j in range(1, k + 1)])
+    mu0_i = design_i @ fit["gamma1"]
+    mu2_i = design_i @ fit["gamma2"]
+    mu1_i = derivative_i @ fit["gamma1"][1:]
+    var_y = float(np.var(y, ddof=1))
+    sigma2_i = mu2_i - mu0_i**2
+    sigma2_i[sigma2_i < 0.0] = var_y
+    sigma2 = fit["mu2"] - fit["mu0"] ** 2
+    sigma2[sigma2 < 0.0] = var_y
+
+    span = abs(float(x.max() - cutoff)) if float(x.max() - cutoff) > 0 else abs(float(cutoff - x.min()))
+    if method.startswith("es"):
+        bias = (span**2 / (12.0 * total_n)) * float(np.sum(fit["mu1"] ** 2))
+        variance_dw = (0.5 / span) * float(np.sum(dx * dy**2))
+        variance_chk = (1.0 / span) * float(np.sum(dx * sigma2_i))
+    else:
+        bias = (x.size**2 / (24.0 * total_n)) * float(np.sum(dx**2 * mu1_i**2))
+        variance_dw = (1.0 / (2.0 * x.size)) * float(np.sum(dy**2))
+        variance_chk = (1.0 / x.size) * float(np.sum(sigma2))
+
+    def imse(variance: float) -> int:
+        if variance <= 0.0 or bias <= 0.0:
+            return 1
+        return max(int(math.ceil(((2.0 * bias / variance) * total_n) ** (1.0 / 3.0))), 1)
+
+    def mv(variance: float) -> int:
+        if variance <= 0.0:
+            return 1
+        return max(int(math.ceil((var_y / variance) * (total_n / math.log(total_n) ** 2))), 1)
+
+    return {
+        "imse": imse(variance_dw),
+        "imse_check": imse(variance_chk),
+        "mv": mv(variance_dw),
+        "mv_check": mv(variance_chk),
+        "variance_dw": variance_dw,
+        "variance_chk": variance_chk,
+    }
+
+
 def _bin_counts(
     x: np.ndarray,
     y: np.ndarray,
@@ -158,6 +219,16 @@ class RDPlotResults:
         ci_left: np.ndarray | None = None,
         ci_right: np.ndarray | None = None,
         ci_level: float = 0.0,
+        diagnostics_left: dict | None = None,
+        diagnostics_right: dict | None = None,
+        support_left: tuple[float, float] | None = None,
+        support_right: tuple[float, float] | None = None,
+        nobs_left: int = 0,
+        nobs_right: int = 0,
+        outcome_name: str = "",
+        running_name: str = "",
+        scale_left: float = 1.0,
+        scale_right: float = 1.0,
     ) -> None:
         self.bins_left = bins_left
         self.bins_right = bins_right
@@ -185,6 +256,18 @@ class RDPlotResults:
         #: ``None`` means no graph was made -- either ``hide=True`` or ``plot=False``.
         self.figure = None
         self.axis = None
+        #: ``rdplot.ado`` 727-784 / 848-858: the bin-selection diagnostics Stata prints under
+        #: "Rel. to IMSE-optimal" -- IMSE bins, MV bins, their ratio and the two WIMSE weights.
+        self.diagnostics_left = diagnostics_left
+        self.diagnostics_right = diagnostics_right
+        self.support_left = support_left
+        self.support_right = support_right
+        self.nobs_left = nobs_left
+        self.nobs_right = nobs_right
+        self.outcome_name = outcome_name
+        self.running_name = running_name
+        self.scale_left = scale_left
+        self.scale_right = scale_right
 
     def to_dict(self) -> dict:
         """The bin counts plus the binned means, as plain lists."""
@@ -311,23 +394,58 @@ class RDPlotResults:
         return figure, axis
 
     def __str__(self) -> str:
+        """Stata's rdplot header (ado 836-859) followed by the per-bin table.
+
+        The bin counts here are the bins Stata BUILT (``J_star``), including an empty one if it
+        exists -- that is why they can exceed the number of rows printed by ``genvars()``.
+        """
+        left, right = self.diagnostics_left, self.diagnostics_right
         lines = [
-            "RD Plot",
             "",
-            f"{'Cutoff c =':>14s} {self.cutoff:>10.3f}    Number of obs = {self.nobs:>6d}",
-            f"{'Bins left':>14s} {self.bins_left:>10d}    Bins right    = {self.bins_right:>6d}",
-            f"{'Bin method':>14s} {self.binselect:>10s}    Order (p)     = {self.order:>6d}",
+            f"RD Plot with evenly spaced mimicking variance number of bins using spacings estimators."
+            if self.binselect == "esmv" else f"RD Plot ({self.binselect})",
+            "",
+            f"{'Cutoff c =':>21s} {self.cutoff:>9.0f} {'Left of c':>15s} {'Right of c':>15s}",
+            f"{'':>21s} {'':>9s} {'Number of obs =':>15s} {self.nobs:>15d}",
+            f"{'':>21s} {'':>9s} {'Kernel =':>15s} {'Uniform':>15s}",
+            f"{'Number of obs':>21s} {self.nobs_left:>9d} {self.nobs_left:>15d} {self.nobs_right:>15d}",
+            f"{'Order poly. fit (p)':>21s} {'':>9s} {self.order:>15d} {self.order:>15d}",
+            f"{'BW poly. fit (h)':>21s} {'':>9s} {'100.000':>15s} {'100.000':>15s}",
+            f"{'Number of bins scale':>21s} {'':>9s} {self.scale_left:>15.3f} {self.scale_right:>15.3f}",
+            "",
+            f"Outcome: {self.outcome_name or 'y'}. Running variable: {self.running_name or 'x'}.",
+            "",
+            f"{'Bins selected':>21s} {'':>9s} {self.bins_left:>15d} {self.bins_right:>15d}",
+        ]
+        # average / median bin length, from the side supports
+        for label, reducer in (("Average bin length", float), ("Median bin length", float)):
+            parts = []
+            for support, count in ((self.support_left, self.bins_left), (self.support_right, self.bins_right)):
+                if support and count:
+                    parts.append(f"{(support[1] - support[0]) / count:15.3f}")
+                else:
+                    parts.append(f"{'':>15s}")
+            lines.append(f"{label:>21s} {'':>9s} {' '.join(parts)}")
+        if left and right:
+            sl = left["mv"] / left["imse"] if left["imse"] else float("nan")
+            sr = right["mv"] / right["imse"] if right["imse"] else float("nan")
+            lines += [
+                "",
+                f"{'IMSE-optimal bins':>21s} {'':>9s} {left['imse']:>15d} {right['imse']:>15d}",
+                f"{'Mimicking Var. bins':>21s} {'':>9s} {left['mv']:>15d} {right['mv']:>15d}",
+                "",
+                f"{'Implied scale':>21s} {'':>9s} {sl:>15.3f} {sr:>15.3f}",
+                f"{'WIMSE var. weight':>21s} {'':>9s} {1/(1+sl**3):>15.3f} {1/(1+sr**3):>15.3f}",
+                f"{'WIMSE bias weight':>21s} {'':>9s} {sl**3/(1+sl**3):>15.3f} {sr**3/(1+sr**3):>15.3f}",
+            ]
+        lines += [
             "",
             f"{'left bins':>12s}  {'centre':>10s}  {'mean':>12s}  {'count':>7s}",
         ]
-        for center, mean, count in zip(
-            self.centers_left, self.means_left, self.counts_left
-        ):
+        for center, mean, count in zip(self.centers_left, self.means_left, self.counts_left):
             lines.append(f"{'':>12s}  {center:>10.4f}  {mean:>12.4f}  {count:>7d}")
         lines.append(f"{'right bins':>12s}  {'centre':>10s}  {'mean':>12s}  {'count':>7s}")
-        for center, mean, count in zip(
-            self.centers_right, self.means_right, self.counts_right
-        ):
+        for center, mean, count in zip(self.centers_right, self.means_right, self.counts_right):
             lines.append(f"{'':>12s}  {center:>10.4f}  {mean:>12.4f}  {count:>7d}")
         return "\n".join(lines)
 
@@ -404,10 +522,15 @@ def rdplot(
         bins_left = _bin_counts(x_left, y_left, low, cutoff, cutoff, x.size, method)
         bins_right = _bin_counts(x_right, y_right, cutoff, high, cutoff, x.size, method)
 
+    scale_left = scale_right = 1.0
     if scale is not None:
         scale_left, scale_right = (scale, scale) if isinstance(scale, float) else scale
         bins_left = max(int(round(scale_left * bins_left)), 1)
         bins_right = max(int(round(scale_right * bins_right)), 1)
+
+    # diagnostics for the printed table (ado 727-784): computed from the same auxiliary fits
+    diag_left = _bin_diagnostics(x_left, y_left, cutoff, x.size, method)
+    diag_right = _bin_diagnostics(x_right, y_right, cutoff, x.size, method)
 
     def bin_side(xv: np.ndarray, yv: np.ndarray, count: int):
         edges = np.linspace(float(xv.min()), float(xv.max()), count + 1)
@@ -492,6 +615,14 @@ def rdplot(
         ci_left=None if ci_lower_left is None else (ci_lower_left, ci_upper_left),
         ci_right=None if ci_lower_right is None else (ci_lower_right, ci_upper_right),
         ci_level=level,
+        diagnostics_left=diag_left,
+        diagnostics_right=diag_right,
+        support_left=(float(x_left.min()), cutoff) if x_left.size else None,
+        support_right=(cutoff, float(x_right.max())) if x_right.size else None,
+        nobs_left=int(x_left.size),
+        nobs_right=int(x_right.size),
+        scale_left=float(scale_left),
+        scale_right=float(scale_right),
     )
     # `rdplot, hide` draws nothing; without `hide` Stata opens the graph. Here the graph is attached
     # to the result so a caller keeps the data AND the picture from one call.
@@ -501,11 +632,13 @@ def rdplot(
 class RDPlot:
     """Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7)."""
 
-    def __init__(self, response=None, running=None, *, data=None, **options) -> None:
+    def __init__(self, response=None, running=None, *, data=None, outcome_name="", running_name="", **options) -> None:
         self._data = data
         self._response = response
         self._running = running
         self._options = options
+        self._outcome_name = outcome_name
+        self._running_name = running_name
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, data, **options):
@@ -515,6 +648,8 @@ class RDPlot:
             response=data[outcome].to_numpy(dtype=float),
             running=data[running].to_numpy(dtype=float),
             data=data,
+            outcome_name=outcome,
+            running_name=running,
             **options,
         )
 
@@ -530,8 +665,13 @@ class RDPlot:
     def fit(self):
         """Run the estimator and return the results."""
 
-        return rdplot(
+        result = rdplot(
             self._response,
             self._running,
             **self._options,
         )
+        if self._outcome_name:
+            result.outcome_name = self._outcome_name
+        if self._running_name:
+            result.running_name = self._running_name
+        return result

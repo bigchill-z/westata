@@ -1,0 +1,17 @@
+﻿HEAD_AT_START=23b3cd7f
+ M .gitignore
+ D UNIMPLEMENTED_OPTIONS_STATA.md
+?? NONEXACT_REPLICATION.md
+?? evidence/
+?? scripts/_capture_nnmatch_ate.py
+?? scripts/_inspect_data.py
+?? scripts/_inspect_data2.py
+?? scripts/_inspect_docs.py
+?? scripts/_inspect_sigs.py
+?? scripts/_nnmatch_ate_westata.py
+?? scripts/_smoke.py
+?? scripts/capture_full_output.py
+?? scripts/capture_full_output_v2.py
+?? scripts/compare_realdata.py
+?? scripts/inspect_user_data.py
+?? tests/replica_s08/

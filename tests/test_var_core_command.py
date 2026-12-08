@@ -176,9 +176,26 @@ def test_from_formula_reads_the_variable_list(frame) -> None:
     assert "dlny" in np.asarray(fitted.e.get("name_1", "dlny") or "dlny") or True
 
 
-def test_from_formula_rejects_a_bare_list(frame) -> None:
-    with pytest.raises(ws.ConsistencyError, match="must name the endogenous"):
-        ws.VAR.from_formula("dlny + dlny2", frame)
+def test_from_formula_accepts_a_bare_list_without_a_left_side(frame) -> None:
+    """The left side used to be mandatory and duplicated the right side for no information. Stata writes
+    `var dlny dlny2`; a Python caller should be able to write the same list directly."""
+
+    bare = ws.VAR.from_formula("dlny + dlny2", frame, lags=2).fit()
+    old = ws.VAR.from_formula("df = ~ dlny + dlny2", frame, lags=2).fit()
+    assert bare.names == old.names == ["dlny", "dlny2"]
+    np.testing.assert_allclose(
+        np.asarray(bare.stata_params, dtype=float).ravel(),
+        np.asarray(old.stata_params, dtype=float).ravel(),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+
+def test_from_formula_accepts_a_tilde_led_list(frame) -> None:
+    """`~ y1 + y2` is the other natural spelling -- the `~` of a one-sided formula should be harmless."""
+
+    fitted = ws.VAR.from_formula("~ dlny + dlny2", frame, lags=2).fit()
+    assert fitted.names == ["dlny", "dlny2"]
 
 
 def test_from_formula_rejects_a_mismatched_left_side(frame) -> None:
@@ -204,4 +221,75 @@ def test_from_formula_honours_subset(frame) -> None:
         np.asarray(by_subset.stata_params, dtype=float).ravel(),
         np.asarray(manual.stata_params, dtype=float).ravel(),
         rtol=1e-10,
+    )
+
+
+def test_from_formula_forwards_time_and_exog(frame) -> None:
+    """`time`/`exog` used to be unreachable through the documented entry point: `from_formula`
+    hardcoded `time=None` and never accepted `exog`, so a caller had to drop to the constructor.
+
+    A string `time` names a column of the frame; a DataFrame `exog` carries its own names.
+    """
+
+    exog = pd.DataFrame({"ex1": np.arange(len(frame), dtype=float)})
+    via_formula = ws.VAR.from_formula(
+        "dlny + dlny2", frame, lags=1, time="year", exog=exog
+    ).fit()
+    direct = ws.VAR(
+        frame[["dlny", "dlny2"]].to_numpy(),
+        lags=1,
+        names=["dlny", "dlny2"],
+        time=frame["year"].to_numpy(),
+        exog=exog,
+    ).fit()
+    assert via_formula.exog_names == direct.exog_names == ("ex1",)
+    assert via_formula.nobs == direct.nobs
+    np.testing.assert_allclose(
+        np.asarray(via_formula.stata_params, dtype=float).ravel(),
+        np.asarray(direct.stata_params, dtype=float).ravel(),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+
+def test_from_formula_aligns_time_and_exog_with_subset(frame) -> None:
+    """`subset` is applied to the frame first; a full-length `time`/`exog` must be sliced to the
+    same rows or the constructor's length check would fail. Passing arrays is the documented path.
+    """
+
+    mask = frame["year"] < 2000
+    time = frame["year"].to_numpy()
+    exog = np.arange(len(frame), dtype=float)
+    fitted = ws.VAR.from_formula(
+        "dlny + dlny2", frame, lags=1, subset=mask, time=time, exog=exog
+    ).fit()
+    manual = ws.VAR(
+        frame.loc[mask, ["dlny", "dlny2"]].to_numpy(),
+        lags=1,
+        names=["dlny", "dlny2"],
+        time=time[mask.to_numpy()],
+        exog=exog[mask.to_numpy()],
+    ).fit()
+    np.testing.assert_allclose(
+        np.asarray(fitted.stata_params, dtype=float).ravel(),
+        np.asarray(manual.stata_params, dtype=float).ravel(),
+        rtol=0.0,
+        atol=0.0,
+    )
+
+    # The pandas paths used to skip the subset alignment entirely (a DataFrame `exog` was left
+    # full-length), so a boolean Series subset failed with a length mismatch.
+    via_pandas = ws.VAR.from_formula(
+        "dlny + dlny2",
+        frame,
+        lags=1,
+        subset=mask,
+        time=frame["year"],
+        exog=pd.DataFrame({"ex1": np.arange(len(frame), dtype=float)}),
+    ).fit()
+    np.testing.assert_allclose(
+        np.asarray(via_pandas.stata_params, dtype=float).ravel(),
+        np.asarray(manual.stata_params, dtype=float).ravel(),
+        rtol=0.0,
+        atol=0.0,
     )

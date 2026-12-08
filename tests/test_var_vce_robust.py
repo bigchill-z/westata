@@ -129,3 +129,35 @@ def test_the_default_is_still_unadjusted() -> None:
     assert np.allclose(
         np.asarray(_fit().bse, dtype=float), np.asarray(_fit(cov_type=None).bse, dtype=float), atol=0.0
     )
+
+
+def test_cov_kwds_is_refused_instead_of_silently_ignored() -> None:
+    """R2.6: the parameter used to be declared but never read, so a cluster request returned the
+    unadjusted covariance with no signal. Stata's `var` has no cluster/HAC vce, so the honest answer is
+    a refusal that points at the two vces it does support -- not a silent no-op."""
+
+    import westata as ws
+
+    with pytest.raises(ws.UnsupportedError, match="cov_kwds"):
+        _fit(cov_kwds={"groups": np.arange(len(_frame()))})
+
+
+def test_ssc_is_refused_instead_of_silently_ignored() -> None:
+    """`ml` already selects the small-sample convention (ML vs dfk); a second, conflicting knob that
+    does nothing is the same silent-no-op defect as the unread cov_kwds."""
+
+    import westata as ws
+
+    with pytest.raises(ws.UnsupportedError, match="ssc"):
+        _fit(ssc=ws.ssc(adj=False))
+
+
+def test_empty_cov_kwds_is_harmless() -> None:
+    """An empty mapping carries no request, so it must not trip the new guard -- R2.1 callers that pass
+    `fit(None, {})` for signature uniformity still work."""
+
+    assert np.allclose(
+        np.asarray(_fit(cov_kwds={}).bse, dtype=float),
+        np.asarray(_fit().bse, dtype=float),
+        atol=0.0,
+    )

@@ -1,0 +1,495 @@
+WESTATA vs STATA 19.5 MP -- REAL DATA DISCRETE + PANEL COMPARISON
+Data root: D:/DeskBox/[Chinese path]/python实现/data  (ONLY source used)
+westata version: 0.6.14
+Name alignment: Stata _cons/cut1/lnalpha <-> westata Intercept//cut1//lnalpha;
+                ZIP/ZINB count vs inflate equations matched separately.
+Tolerance for "OK": max(rel_b, rel_SE) <= 1e-6, where rel_x = |x_S - x_W| / max(|x_S|, 1e-12).
+
+DATA CAVEATS (measured from the allowed files):
+  loanapp.chist distinct values = {0, 1} (task said "values 1-4"; actual file has only 2 levels)
+  loanapp.loanamt min=2, #zeros=0 -> ZIP/ZINB zero-inflation is NOT identified (no zeros in outcome):
+      Stata's `zip ... inflate(white)` returns absurd inflated-equation coefficients (-1.5e6, SE 0),
+      and westata raises ConvergenceError (singular information matrix).
+  munnell.lny min=8.37885 -> yb=(lny>0) is ALL ONES (816/816): Stata `xtprobit yb ..., re`
+      refuses with "outcome does not vary"; westata degenerates to ll=0, SE=0.
+  munnell: 48 states x 17 years = 816 rows.
+  xtlogit,fe/xtpoisson,fe report NO constant (absorbed by group fixed effect) on both sides.
+
+====================================================================================================
+COMMAND: 1a. logit morekids samesex black hispan age  (fertility_small.dta)
+  Stata:   logit morekids samesex black hispan age
+  westata: ws.Logit.from_formula("morekids ~ samesex + black + hispan + age", fertility_small)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    samesex                  b= 0.2957668271  SE= 0.02415812864
+    black                    b= 0.4053576747  SE= 0.05242693497
+    hispan                   b= 0.6597368482  SE= 0.0448292002
+    age                      b= 0.07275671902  SE= 0.003671518929
+    _cons                    b=-2.940703873  SE= 0.114335098
+  STATA e(): ll=-19501.683811086164, N=30000, r2_p=0.01934122032479, chi2=769.25097926429
+  WESTATA full coefficient table:
+    Intercept                b=-2.940703891  SE= 0.1143350981
+    samesex                  b= 0.2957668282  SE= 0.02415812864
+    black                    b= 0.4053576757  SE= 0.05242693498
+    hispan                   b= 0.6597368496  SE= 0.04482920021
+    age                      b= 0.07275671954  SE= 0.003671518931
+  WESTATA e(): ll=-19501.683811086168, N=30000, r2_p=0.019341220325844, chi2=769.25097930698
+  COMPARISON (canonical alignment):
+    samesex                  rel_b=3.659e-09  rel_SE=2.661e-10  [OK]
+    black                    rel_b=2.304e-09  rel_SE=1.653e-10  [OK]
+    hispan                   rel_b=2.127e-09  rel_SE=1.624e-10  [OK]
+    age                      rel_b=7.267e-09  rel_SE=5.644e-10  [OK]
+    _cons / Intercept        rel_b=6.127e-09  rel_SE=6.471e-10  [OK]
+    MAX rel_b=7.267e-09, MAX rel_SE=6.471e-10. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 1b. probit morekids samesex black hispan age  (fertility_small.dta)
+  Stata:   probit morekids samesex black hispan age
+  westata: ws.Probit.from_formula("morekids ~ samesex + black + hispan + age", fertility_small)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    samesex                  b= 0.1818955319  SE= 0.01485700589
+    black                    b= 0.251340969   SE= 0.03254926711
+    hispan                   b= 0.4089459783  SE= 0.0279189726
+    age                      b= 0.04457819556  SE= 0.002234025378
+    _cons                    b=-1.806551595  SE= 0.06929968278
+  STATA e(): ll=-19501.98267030121, N=30000, r2_p=0.01932619193463, chi2=768.65326083420
+  WESTATA full coefficient table:
+    Intercept                b=-1.806551595  SE= 0.06929968278
+    samesex                  b= 0.1818955319  SE= 0.01485700589
+    black                    b= 0.251340969   SE= 0.03254926711
+    hispan                   b= 0.4089459783  SE= 0.0279189726
+    age                      b= 0.04457819556  SE= 0.002234025378
+  WESTATA e(): ll=-19501.982670301215, N=30000, r2_p=0.01932619196834, chi2=768.65326220118
+  COMPARISON:
+    samesex                  rel_b=2.547e-11  rel_SE=7.103e-13  [OK]
+    black                    rel_b=2.004e-11  rel_SE=3.164e-13  [OK]
+    hispan                   rel_b=1.689e-11  rel_SE=4.569e-13  [OK]
+    age                      rel_b=4.938e-11  rel_SE=1.690e-12  [OK]
+    _cons / Intercept        rel_b=4.147e-11  rel_SE=1.918e-12  [OK]
+    MAX rel_b=4.938e-11, MAX rel_SE=1.918e-12. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 2a. ologit chist white hrat obrat  (loanapp.dta; chist actually 0/1)
+  Stata:   ologit chist white hrat obrat
+  westata: ws.OrderedLogit.from_formula("chist ~ white + hrat + obrat", loanapp)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    white                    b= 0.8377483523  SE= 0.146035058
+    hrat                     b= 0.0303363467  SE= 0.01063035876
+    obrat                    b=-0.03898287943 SE= 0.009014737035
+    cut1                     b=-1.500706958  SE= 0.2970132999
+  STATA e(): ll=-855.3164161935381, N=1989, r2_p=0.03064293896002, chi2=54.07586076653
+  WESTATA full coefficient table:
+    white                    b= 0.8377483523  SE= 0.146035058
+    hrat                     b= 0.0303363467  SE= 0.01063035876
+    obrat                    b=-0.03898287943 SE= 0.009014737035
+    /cut1                    b=-1.500706958  SE= 0.2970132999
+  WESTATA e(): ll=-855.3164161935381, N=1989, r2_p=0.03064293896002, chi2=54.07586076653
+  COMPARISON:
+    white                    rel_b=2.020e-11  rel_SE=2.776e-12  [OK]
+    hrat                     rel_b=3.928e-12  rel_SE=4.871e-13  [OK]
+    obrat                    rel_b=4.807e-12  rel_SE=4.530e-13  [OK]
+    cut1 vs /cut1            rel_b=1.352e-11  rel_SE=1.551e-12  [OK]
+    MAX rel_b=2.020e-11, MAX rel_SE=2.776e-12. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 2b. oprobit chist white hrat obrat  (loanapp.dta)
+  Stata:   oprobit chist white hrat obrat
+  westata: ws.OrderedProbit.from_formula("chist ~ white + hrat + obrat", loanapp)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    white                    b= 0.477454332   SE= 0.0857363086
+    hrat                     b= 0.01729075175 SE= 0.006082343571
+    obrat                    b=-0.02200560153 SE= 0.005198012469
+    cut1                     b=-0.8911058641  SE= 0.1686798347
+  STATA e(): ll=-855.4458619459655, N=1989, r2_p=0.03049623400761, chi2=53.81696926168
+  WESTATA full coefficient table:
+    white                    b= 0.4774543305  SE= 0.08573630862
+    hrat                     b= 0.01729075177  SE= 0.006082343571
+    obrat                    b=-0.02200560159  SE= 0.00519801247
+    /cut1                    b=-0.8911058676  SE= 0.1686798348
+  WESTATA e(): ll=-855.4458619459654, N=1989, r2_p=0.03049623400761, chi2=53.81696926168
+  COMPARISON:
+    white                    rel_b=3.131e-09  rel_SE=2.261e-10  [OK]
+    hrat                     rel_b=1.030e-09  rel_SE=5.828e-11  [OK]
+    obrat                    rel_b=2.876e-09  rel_SE=9.197e-11  [OK]
+    cut1 vs /cut1            rel_b=3.897e-09  rel_SE=2.038e-10  [OK]
+    MAX rel_b=3.897e-09, MAX rel_SE=2.261e-10. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 3a. poisson airpassengers t  (airpassengers.dta, gen int t=_n)
+  Stata:   poisson airpassengers t   [after use airpassengers.dta; gen int t=_n]
+  westata: ws.Poisson.from_formula("airpassengers ~ t", air)  # air has t=1..144
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    t                        b= 0.009789460116  SE= 0.0001256648489
+    _cons                    b= 4.844652944     SE= 0.01222803289
+  STATA e(): ll=-955.6537098109357, N=144, r2_p=0.76915559322286, chi2=6368.32753582689
+  WESTATA full coefficient table:
+    Intercept                b= 4.844652934     SE= 0.01222803294
+    t                        b= 0.009789460191  SE= 0.0001256648492
+  WESTATA e(): ll=-955.6537098109355, N=144, r2_p=0.76915559322286, chi2=6368.32753582689
+  COMPARISON:
+    t                        rel_b=7.693e-09  rel_SE=2.448e-09  [OK]
+    _cons / Intercept        rel_b=2.094e-09  rel_SE=3.437e-09  [OK]
+    MAX rel_b=7.693e-09, MAX rel_SE=3.437e-09. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 3b. nbreg airpassengers t  (airpassengers.dta, gen int t=_n)
+  Stata:   nbreg airpassengers t
+  westata: ws.NegativeBinomial.from_formula("airpassengers ~ t", air)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    t                        b= 0.01003830481  SE= 0.0002893741434
+    _cons                    b= 4.824515442    SE= 0.02491730179
+    lnalpha                  b=-4.138920649   SE= 0.1437399521
+  STATA e(): ll=-719.817807153138, N=144, r2_p=0.18582815315413, chi2=328.58521018363, alpha=0.01594004713047
+  WESTATA full coefficient table:
+    Intercept                b= 4.824515455    SE= 0.02491730243
+    t                        b= 0.01003830467  SE= 0.000289374151
+    /lnalpha                 b=-4.138920581   SE= 0.1437399548
+  WESTATA e(): ll=-719.817807153138, N=144, r2_p=0.18582815315445, chi2=328.58521018433, alpha=0.01594004821938
+  WESTATA warnings: "Maximum Likelihood optimization failed to converge" (statsmodels) -- but
+                   coefficients/SE agree with Stata to ~2e-8; warning is benign at this tolerance.
+  COMPARISON:
+    t                        rel_b=1.350e-08  rel_SE=2.625e-08  [OK]
+    _cons / Intercept        rel_b=2.802e-09  rel_SE=2.565e-08  [OK]
+    lnalpha vs /lnalpha      rel_b=1.650e-08  rel_SE=1.850e-08  [OK]
+    MAX rel_b=1.650e-08, MAX rel_SE=2.625e-08. DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 4a. zip loanamt white hrat, inflate(white)  (loanapp.dta)
+  Stata:   zip loanamt white hrat, inflate(white)
+  westata: ws.ZeroInflatedPoisson.from_formula("loanamt ~ white + hrat", loan, inflate="white")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    white                    b= 0.08186334022  SE= 0.005321392495   [count eq.]
+    hrat                     b= 0.008474623503  SE= 0.0002603348168  [count eq.]
+    _cons                    b= 4.683076694     SE= 0.008319310895   [count eq.]
+    white                    b=-1529763.886    SE= 0                 [inflate eq.; degenerate]
+    _cons                    b=-1529829.65     SE= 0                 [inflate eq.; degenerate]
+  STATA e(): ll=-41381.3425629032, N=1989, chi2=1259.41475428785
+  WESTATA: FAILED
+    ERROR: ConvergenceError: zip: the observed information matrix is singular, so the
+           covariance matrix is not defined; this normally means the model is not identified
+           (perfect separation, a collinear regressor, or unidentified cut points)
+  COMPARISON: INVALID -- no westata coefficient table (model not identified; no zeros in loanamt).
+  Both engines agree the model is unidentified; Stata returns degenerate numbers, westata refuses.
+
+====================================================================================================
+COMMAND: 4b. zinb loanamt white hrat, inflate(_cons)  (loanapp.dta)
+  Stata:   zinb loanamt white hrat, inflate(_cons)
+  westata: ws.ZeroInflatedNegativeBinomial.from_formula("loanamt ~ white + hrat", loan, inflate="_cons")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    white                    b= 0.07970595407  SE= 0.02933849978   [count eq.]
+    hrat                     b= 0.008429877879  SE= 0.001487946867  [count eq.]
+    _cons                    b= 4.686026488     SE= 0.04613405847   [count eq.]
+    _cons                    b=-24.91547028    SE= 5767.774029     [inflate eq.; degenerate]
+    lnalpha                  b=-1.52984759     SE= 0.03174558279
+  STATA e(): ll=-11049.998367901608, N=1989, chi2=38.51886363032
+  WESTATA full coefficient table:
+    Intercept                b= 4.686026553     SE= 0.04613405904   [count eq.]
+    white                    b= 0.07970591316   SE= 0.02933850019   [count eq.]
+    hrat                     b= 0.008429877011   SE= 0.001487946888  [count eq.]
+    inflate:Intercept        b=-25.81044294    SE= 181.6186908     [inflate eq.]
+    /lnalpha                 b=-1.529847606    SE= 0.0317455665
+  WESTATA e(): ll=-11049.998367883833, N=1989, chi2=38.51890719665, alpha=0.21656866859
+  WESTATA warnings: ML optimization did not converge (both engines hit the degenerate inflate eq.)
+  COMPARISON (equation-aware canonical alignment):
+    count white            rel_b=5.132e-07  rel_SE=1.400e-08  [OK]
+    count hrat             rel_b=1.030e-07  rel_SE=1.383e-08  [OK]
+    count _cons/Intercept  rel_b=1.393e-08  rel_SE=1.236e-08  [OK]
+    inflate _cons          rel_b=3.592e-02  rel_SE=9.685e-01  [DIFF]  (Stata -24.915/SE 5768 vs westata -25.810/SE 182; both numerically meaningless)
+    lnalpha vs /lnalpha    rel_b=1.030e-08  rel_SE=5.131e-07  [OK]
+    DIFFERING PARAMS: ['inflate:_cons'] -- an unidentified parameter; all identified params match.
+
+====================================================================================================
+COMMAND: 5a. ztp airpassengers t  (airpassengers.dta, gen int t=_n)
+  Stata:   ztp airpassengers t
+  westata: ws.TruncatedPoisson.from_formula("airpassengers ~ t", air, lower=1)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    t                        b= 0.009789460116  SE= 0.0001256648489
+    _cons                    b= 4.844652944     SE= 0.01222803289
+  STATA e(): ll=-955.6537098109357, N=144, r2_p=0.76915559322286, chi2=6368.32753582689
+  WESTATA full coefficient table:
+    Intercept                b= 4.844652935     SE= 0.01222803425
+    t                        b= 0.009789460183  SE= 0.0001256648665
+  WESTATA e(): ll=-955.6537098109384, N=144, r2_p=0.76915559322285, chi2=6368.32753582685
+  COMPARISON:
+    t                        rel_b=6.804e-09  rel_SE=1.406e-07  [OK]
+    _cons / Intercept        rel_b=1.942e-09  rel_SE=1.106e-07  [OK]
+    DIFFERING PARAMS: NONE.
+  NOTE: all 144 airpassengers values are >=112, so zero-truncation changes nothing;
+        ztp reproduces poisson exactly on this dataset (as it should).
+
+====================================================================================================
+COMMAND: 5b. tnbreg airpassengers t, ll(0)  (airpassengers.dta, gen int t=_n)
+  Stata:   tnbreg airpassengers t, ll(0)
+  westata: ws.TruncatedNegativeBinomial.from_formula("airpassengers ~ t", air, lower=0)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    t                        b= 0.01003830481  SE= 0.0002893741434
+    _cons                    b= 4.824515442     SE= 0.02491730179
+    lnalpha                  b=-4.138920649    SE= 0.1437399521
+  STATA e(): ll=-719.8178071531463, N=144, r2_p=0.18582815311941, chi2=328.58521010824, alpha=0.01594004713014
+  WESTATA full coefficient table:
+    Intercept                b= 4.824515455     SE= 0.02491730114
+    t                        b= 0.01003830467   SE= 0.0002893741295
+    /lnalpha                 b=-4.13892057      SE= 0.1437399931
+  WESTATA e(): ll=-719.817807153142, N=144, r2_p=0.18582815315450, chi2=328.58521018444, alpha=0.01594004838343
+  COMPARISON:
+    t                        rel_b=1.297e-08  rel_SE=4.803e-08  [OK]
+    _cons / Intercept        rel_b=2.711e-09  rel_SE=2.605e-08  [OK]
+    lnalpha vs /lnalpha      rel_b=1.900e-08  rel_SE=2.849e-07  [OK]
+    DIFFERING PARAMS: NONE.  (ll(0) = no truncation, so tnbreg reproduces nbreg.)
+
+====================================================================================================
+COMMAND: 6-fe. xtreg lny lnk1 lnk2 lnlabor, fe  (munnell.dta; xtset state year)
+  Stata:   xtreg lny lnk1 lnk2 lnlabor, fe
+  westata: ws.PanelRegressFE.from_formula("lny ~ lnk1 + lnk2 + lnlabor", munnell, entity="state", time="year").fit()
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b=-0.08802880814  SE= 0.02708051033
+    lnk2                     b= 0.2324366908    SE= 0.02292978561
+    lnlabor                  b= 0.857767919     SE= 0.02546561926
+    _cons                    b= 2.920560668     SE= 0.1415483853
+  STATA e(): ll=1519.48093423679, N=816, r2=0.93913112383559, r2_w=0.93913112383559,
+            r2_o=0.98826455361654, r2_b=0.98939408497074, sigma_u=0.10711260397112,
+            sigma_e=0.03882160875626, rho=0.88389130028046, F=3934.33313819089, df_r=765, df_m=50
+  WESTATA full coefficient table:
+    Intercept                b= 2.920560668     SE= 0.1415483853
+    lnk1                     b=-0.08802880814  SE= 0.02708051033
+    lnk2                     b= 0.2324366908    SE= 0.02292978561
+    lnlabor                  b= 0.857767919     SE= 0.02546561926
+  WESTATA e(): ll=1519.48093423679, N=816, r2=0.93913112383559, r2_w=0.93913112383559,
+              sigma_u=0.10711260397113, sigma_e=0.03882160875626, rho=0.88389130028046,
+              F=3934.33313819273, df_r=765, df_m=3
+  COMPARISON:
+    lnk1                     rel_b=2.207e-15  rel_SE=7.978e-12  [OK]
+    lnk2                     rel_b=1.254e-14  rel_SE=2.099e-12  [OK]
+    lnlabor                  rel_b=2.847e-15  rel_SE=8.981e-12  [OK]
+    _cons / Intercept        rel_b=5.474e-15  rel_SE=4.552e-12  [OK]
+    DIFFERING PARAMS: NONE.
+    e() note: westata e(df_m)=3 vs Stata e(df_m)=50 (Stata counts 48 dummies + 2?); documented
+              deliberate deviation in PanelRegressFE docstring. All b/SE and r2 match to ~1e-14.
+
+====================================================================================================
+COMMAND: 6-re. xtreg lny lnk1 lnk2 lnlabor, re  (munnell.dta; xtset state year)
+  Stata:   xtreg lny lnk1 lnk2 lnlabor, re
+  westata: ws.PanelRegressRE.from_formula("lny ~ lnk1 + lnk2 + lnlabor", munnell, entity="state", time="year").fit()
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b=-0.04615122941  SE= 0.02264315171
+    lnk2                     b= 0.2529599718    SE= 0.01820824952
+    lnlabor                  b= 0.8129069043    SE= 0.02203873894
+    _cons                    b= 2.611566658     SE= 0.1148795686
+  STATA e(): N=816, r2_w=0.93871484299301, r2_o=0.98976793507260, r2_b=0.99093773876313,
+            sigma_u=0.08186286861356, sigma_e=0.03882160875626, rho=0.81639880647048, df_m=3
+  WESTATA full coefficient table:
+    Intercept                b= 2.611566658     SE= 0.1148795686
+    lnk1                     b=-0.04615122941  SE= 0.02264315171
+    lnk2                     b= 0.2529599718    SE= 0.01820824952
+    lnlabor                  b= 0.8129069043    SE= 0.02203873894
+  WESTATA e(): N=816, r2_w=0.93871484299301, r2_o=0.98976793507260, r2_b=0.99093773876313,
+              sigma_u=0.08186286861356, sigma_e=0.03882160875626, rho=0.81639880647048, df_m=3
+  COMPARISON:
+    lnk1                     rel_b=1.844e-12  rel_SE=3.815e-14  [OK]
+    lnk2                     rel_b=2.574e-13  rel_SE=1.905e-14  [OK]
+    lnlabor                  rel_b=1.857e-14  rel_SE=1.653e-14  [OK]
+    _cons / Intercept        rel_b=9.319e-14  rel_SE=9.024e-14  [OK]
+    DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 6-be. xtreg lny lnk1 lnk2 lnlabor, be  (munnell.dta; xtset state year)
+  Stata:   xtreg lny lnk1 lnk2 lnlabor, be
+  westata: ws.PanelRegressBE.from_formula("lny ~ lnk1 + lnk2 + lnlabor", munnell, entity="state", time="year").fit()
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 0.1789628646  SE= 0.0712695775
+    lnk2                     b= 0.3017862515  SE= 0.04141538191
+    lnlabor                  b= 0.5752878945  SE= 0.05578992469
+    _cons                    b= 1.575285518   SE= 0.2279486487
+  STATA e(): ll=53.7938799605064, N=816, r2=0.99388704279644, r2_w=0.92545993100324,
+            r2_o=0.99235945210546, r2_b=0.99388704279644, F=2384.60854143295, df_r=44, df_m=3
+  WESTATA full coefficient table:
+    Intercept                b= 1.575285518   SE= 0.2279486487
+    lnk1                     b= 0.1789628646  SE= 0.0712695775
+    lnk2                     b= 0.3017862515  SE= 0.04141538191
+    lnlabor                  b= 0.5752878945  SE= 0.05578992469
+  WESTATA e(): ll=53.7938799605064, N=816, r2=0.99388704279644, r2_b=0.99388704279644, F=2384.60854143293
+  COMPARISON:
+    lnk1                     rel_b=1.659e-14  rel_SE=3.978e-13  [OK]
+    lnk2                     rel_b=3.127e-15  rel_SE=1.905e-13  [OK]
+    lnlabor                  rel_b=5.983e-15  rel_SE=2.471e-13  [OK]
+    _cons / Intercept        rel_b=8.034e-15  rel_SE=1.429e-13  [OK]
+    DIFFERING PARAMS: NONE.
+
+====================================================================================================
+COMMAND: 7-fe. xtlogit hi lnk1 lnk2, fe  (munnell.dta; hi = lny > state mean)
+  Stata:   xtlogit hi lnk1 lnk2, fe
+  westata: ws.PanelLogit.from_formula("hi ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="fe")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 26.43034281  SE= 6.510854012
+    lnk2                     b= 25.31918479  SE= 3.27255193
+  STATA e(): ll=-89.43693690894082, N=816, chi2=779.23118741872, r2_p=0.81330453093838,
+            N_drop=0, N_group_drop=0
+  WESTATA full coefficient table:
+    lnk1                     b= 26.4303384   SE= 6.470426555
+    lnk2                     b= 25.31919111  SE= 3.26567549
+  WESTATA e(): ll=-89.43693690893133, N=816, chi2=779.23118741874, r2_p=0.81330453093840
+  COMPARISON:
+    lnk1                     rel_b=1.669e-07  rel_SE=6.209e-03  [DIFF on SE]
+    lnk2                     rel_b=2.497e-07  rel_SE=2.101e-03  [DIFF on SE]
+    MAX rel_b=2.497e-07, MAX rel_SE=6.209e-03. DIFFERING PARAMS: ['lnk1', 'lnk2'] (SE only;
+    point estimates agree to ~2.5e-7 relative).
+  NOTE: N_drop=0 means every state has both hi=0 and hi=1 rows, so the conditional FE sample = 816.
+
+====================================================================================================
+COMMAND: 7-re. xtlogit hi lnk1 lnk2, re
+  Stata:   xtlogit hi lnk1 lnk2, re
+  westata: ws.PanelLogit.from_formula("hi ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="re")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 6.0215748    SE= 6.078110079
+    lnk2                     b= 30.41831764  SE= 3.491837295
+    _cons                    b=-379.6993445  SE= 52.47663776
+    lnsig2u                  b= 7.002050535  SE= 0.3572700386
+  STATA e(): ll=-333.2536633027081, N=816, chi2=111.17578229731, sigma_u=33.14942156627, rho=0.99701511006517
+  WESTATA full coefficient table (default fit: maxiter=500, intpoints=12):
+    _cons                    b=-80.06461424  SE= 4.61402723e-05
+    lnk1                     b=-16.50188613  SE= 6.335981418e-06
+    lnk2                     b= 22.7841526    SE= 9.40827903e-06
+    lnsig2u                  b= 4.110115861   SE= 1.284506581e-06
+  WESTATA e(): ll=-391.48136647666, N=816, chi2=14616451169711.82, sigma_u=7.80729013794, rho=0.94879076352
+  COMPARISON:
+    lnk1                     rel_b=3.740e+00  [DIFF]  sign flipped
+    lnk2                     rel_b=2.510e-01  [DIFF]
+    _cons                    rel_b=7.891e-01  [DIFF]
+    lnsig2u                  rel_b=4.130e-01  [DIFF]
+    rel_SE ~= 1.0 for all (westata SE ~0 vs Stata's moderate SEs). DIFFERING PARAMS: ALL.
+  PROBE: raising fit(maxiter=2000, intpoints=30) gives ll=-348.74,
+         fit(maxiter=5000, intpoints=50) gives ll=-359.71 and b=(-27.74, 45.41, -210.24, 5.78)
+         -- still far from Stata's optimum (ll=-333.25). This is a genuine numerical/scale
+         problem on this near-separable outcome (hi from state-mean threshold), not a default-
+         setting artifact. Reported as a real discrepancy.
+
+====================================================================================================
+COMMAND: 7-pa. xtlogit hi lnk1 lnk2, pa
+  Stata:   xtlogit hi lnk1 lnk2, pa
+  westata: ws.PanelLogit.from_formula("hi ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="pa")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b=-1.474535445  SE= 0.2467998179
+    lnk2                     b= 1.710267769   SE= 0.2567776941
+    _cons                    b=-3.722322404   SE= 0.8732859739
+  STATA e(): N=816, chi2=50.63077820146, r2_p=0.04478577685668 (Stata also posts ll=-539.94;
+            westata deliberately omits ll for GEE -- documented in PanelLogit docstring)
+  WESTATA full coefficient table:
+    _cons                    b=-7.757961735  SE= 2.138004263
+    lnk1                     b=-1.507253761  SE= 0.5067026599
+    lnk2                     b= 2.077357453   SE= 0.5084874164
+  WESTATA e(): N=816, chi2=20.66266012609
+  WESTATA warnings: "xtlogit, pa: the GEE alternation did not converge (max coefficient change 9.10)"
+  COMPARISON:
+    lnk1                     rel_b=2.219e-02  rel_SE=1.053e+00  [DIFF]
+    lnk2                     rel_b=2.146e-01  rel_SE=9.803e-01  [DIFF]
+    _cons                    rel_b=1.084e+00  rel_SE=1.448e+00  [DIFF]
+    DIFFERING PARAMS: ALL. Non-converged GEE; documented known gap in panel_nonlinear.py
+    ("xtlogit, pa coefficients do not match Stata").
+
+====================================================================================================
+COMMAND: 8-fe. xtpoisson yc lnk1 lnk2, fe  (munnell.dta; yc=round(emp))
+  Stata:   xtpoisson yc lnk1 lnk2, fe
+  westata: ws.PanelPoisson.from_formula("yc ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="fe")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 0.2431842556  SE= 0.01560691041
+    lnk2                     b= 0.5950832933  SE= 0.0092555008
+  STATA e(): ll=-4920.73232350610, N=816, chi2=18844.21048413223
+  WESTATA full coefficient table:
+    lnk1                     b= 0.2434095715  SE= 0.01550566836
+    lnk2                     b= 0.5950278084  SE= 0.009204790463
+  WESTATA e(): ll=-4920.73224290088, N=816, chi2=18867.90867601940
+  COMPARISON:
+    lnk1                     rel_b=9.265e-04  rel_SE=6.487e-03  [DIFF]
+    lnk2                     rel_b=9.324e-05  rel_SE=5.479e-03  [DIFF]
+    DIFFERING PARAMS: ['lnk1', 'lnk2'] (b differs ~1e-3, SE ~0.5-0.6%).
+  NOTE: yc=round(emp) on float32 emp can differ at .5 boundaries between Stata's round()
+        and numpy.rint() (banker's rounding) -- a possible source of the small sample/b gap.
+        Sample sizes are both 816; ll agrees to 8e-5.
+
+====================================================================================================
+COMMAND: 8-re. xtpoisson yc lnk1 lnk2, re
+  Stata:   xtpoisson yc lnk1 lnk2, re
+  westata: ws.PanelPoisson.from_formula("yc ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="re")
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 0.256479871   SE= 0.01561476314
+    lnk2                     b= 0.5902399323  SE= 0.009264776602
+    _cons                    b=-1.676103108  SE= 0.1037162211
+    lnalpha                  b=-2.168839097  SE= 0.2038167579
+  STATA e(): ll=-5409.55968589397, N=816, chi2=19072.57339732714, alpha=0.11431024304823
+  WESTATA full coefficient table:
+    _cons                    b=-1.677787355  SE= 0.0985800797
+    lnk1                     b= 0.2567031083  SE= 0.01516071456
+    lnk2                     b= 0.5901848664  SE= 0.009190421523
+    lnalpha                  b=-2.169004401  SE= 0.1764904026
+  WESTATA e(): ll=-5409.55084695953, N=816, chi2=19818.18910564874, alpha=0.11429134867409
+  COMPARISON:
+    lnk1                     rel_b=8.704e-04  rel_SE=2.908e-02  [DIFF]
+    lnk2                     rel_b=9.329e-05  rel_SE=8.026e-03  [DIFF]
+    _cons                    rel_b=1.005e-03  rel_SE=4.952e-02  [DIFF]
+    lnalpha                  rel_b=7.622e-05  rel_SE=1.341e-01  [DIFF]
+    DIFFERING PARAMS: ALL. Same yc rounding caveat; also SEs systematically smaller in westata
+    (closed-form gamma mixture vs Stata's numerical Hessian).
+
+====================================================================================================
+COMMAND: 8. xtprobit yb lnk1 lnk2, re  (munnell.dta; yb=(lny>0), ALL ONES)
+  Stata:   xtprobit yb lnk1 lnk2, re
+  westata: ws.PanelProbit.from_formula("yb ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", method="re")
+----------------------------------------------------------------------------------------------------
+  STATA: FAILED (command ran but produced no estimation):
+    "outcome does not vary; remember: 0 = negative outcome, all other nonmissing values = positive outcome"
+    e(b) not found; no coefficients, no e() scalars.
+  WESTATA full coefficient table (degenerate):
+    _cons                    b= 180.1391948  SE= 0
+    lnk1                     b=-7.738345519e-08  SE= 0
+    lnk2                     b=-5.412149173e-08  SE= 0
+    lnsig2u                  b= 0  SE= 0
+  WESTATA e(): ll=0.0, N=816, chi2=0.0, sigma_u=1.0, rho=0.5
+  COMPARISON: INVALID -- Stata refuses the all-ones outcome; westata returns a degenerate fit.
+  This is a data-validity failure (yb has no variation), not a numerical defect.
+
+====================================================================================================
+COMMAND: 8. xttobit ytob lnk1 lnk2, ll(0)  (munnell.dta; ytob=lny, lower 0)
+  Stata:   xttobit ytob lnk1 lnk2, ll(0)
+  westata: ws.PanelTobit.from_formula("ytob ~ lnk1 + lnk2", munnell_derived, entity="state", time="year", lower=0).fit(maxiter=5000, intpoints=50)
+----------------------------------------------------------------------------------------------------
+  STATA full coefficient table:
+    lnk1                     b= 0.2849711952  SE= 0.04168857111
+    lnk2                     b= 0.696873357   SE= 0.02726904613
+    _cons                    b= 0.391947217   SE= 0.1998610738
+    sigma_u                  b= 0.2237792037  SE= 0.0271074225
+    sigma_e                  b= 0.06144110691 SE= 0.001586985174
+  STATA e(): ll=988.3747291406809, N=816, chi2=4865.60624896990, sigma_u=0.22377920367685,
+            sigma_e=0.06144110690627, rho=0.92990047369373
+  WESTATA with DEFAULT fit (maxiter=500, intpoints=12) -- DID NOT CONVERGE:
+    lnk1=0.7562687331, lnk2=0.3322710113, _cons=-0.3199228206, sigma_u=0.4999977313,
+    sigma_e=0.1472109041, ll=596.89867886290. rel_b vs Stata: 1.65/0.52/1.82/1.23/1.40.
+  WESTATA with fit(maxiter=5000, intpoints=50) -- CONVERGED, EXACT MATCH:
+    lnk1                     b= 0.2849711952  (rel_b ~1e-9)
+    lnk2                     b= 0.696873357   (rel_b ~1e-9)
+    _cons                    b= 0.391947217   (rel_b ~1e-9)
+    sigma_u                  b= 0.2237792037  (rel_b ~1e-9)
+    sigma_e                  b= 0.06144110691 (rel_b ~1e-9)
+    ll=988.3747291406812 (matches Stata to 1e-12).
+  DIFFERING PARAMS with converged settings: NONE. CAVEAT: the DEFAULT fit settings are
+  insufficient on this dataset; intpoints=50/maxiter=5000 are required.
+
+====================================================================================================
+END OF REPORT
+====================================================================================================

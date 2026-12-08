@@ -1,0 +1,1632 @@
+
+====================================================================================================
+### regress auto (reference, exact)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+regress mpg weight foreign
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+      Source |       SS           df       MS      Number of obs   =        74
+-------------+----------------------------------   F(2, 71)        =     69.75
+       Model |   1619.2877         2  809.643849   Prob > F        =    0.0000
+    Residual |  824.171761        71   11.608053   R-squared       =    0.6627
+-------------+----------------------------------   Adj R-squared   =    0.6532
+       Total |  2443.45946        73  33.4720474   Root MSE        =    3.4071
+
+------------------------------------------------------------------------------
+         mpg | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.0065879   .0006371   -10.34   0.000    -.0078583   -.0053175
+     foreign |  -1.650029   1.075994    -1.53   0.130      -3.7955    .4954422
+       _cons |    41.6797   2.165547    19.25   0.000     37.36172    45.99768
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### regress, vce(robust)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+regress mpg weight foreign, vce(robust)
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+Linear regression                               Number of obs     =         74
+                                                F(2, 71)          =      73.81
+                                                Prob > F          =     0.0000
+                                                R-squared         =     0.6627
+                                                Root MSE          =     3.4071
+
+------------------------------------------------------------------------------
+             |               Robust
+         mpg | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.0065879   .0005462   -12.06   0.000     -.007677   -.0054988
+     foreign |  -1.650029   1.132566    -1.46   0.150    -3.908301    .6082424
+       _cons |    41.6797   1.797553    23.19   0.000     38.09548    45.26392
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### ivregress 2sls / gmm (exact reference)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 1
+set obs 500
+gen double z1 = rnormal()
+gen double z2 = rnormal()
+gen double u = rnormal()
+gen double x = z1 + z2 + u
+gen double y = 2*x + rnormal()
+ivregress 2sls y (x = z1 z2)
+ivregress gmm y (x = z1 z2)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 500.
+
+Instrumental-variables 2SLS regression            Number of obs   =        500
+                                                  Wald chi2(1)    =    4190.99
+                                                  Prob > chi2     =     0.0000
+                                                  R-squared       =     0.9257
+                                                  Root MSE        =     .98971
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           x |   2.043606   .0315674    64.74   0.000     1.981735    2.105477
+       _cons |   .0137438   .0442716     0.31   0.756     -.073027    .1005145
+------------------------------------------------------------------------------
+Endogenous: x
+Exogenous:  z1 z2
+
+Instrumental-variables GMM regression             Number of obs   =        500
+                                                  Wald chi2(1)    =    4105.88
+                                                  Prob > chi2     =     0.0000
+                                                  R-squared       =     0.9257
+GMM weight matrix: Robust                         Root MSE        =     .98945
+
+------------------------------------------------------------------------------
+             |               Robust
+           y | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           x |   2.040998   .0318522    64.08   0.000     1.978569    2.103428
+       _cons |   .0150897   .0441639     0.34   0.733    -.0714699    .1016492
+------------------------------------------------------------------------------
+Endogenous: x
+Exogenous:  z1 z2
+
+
+====================================================================================================
+### probit y x1 x2 (optimiser-stop gap)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261024
+set obs 600
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen double ys = 1.2*x1 - 0.8*x2 + rnormal()
+gen byte yb = (ys > 0)
+probit yb x1 x2
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 600.
+
+Iteration 0:  Log likelihood = -414.80766  
+Iteration 1:  Log likelihood =  -247.0592  
+Iteration 2:  Log likelihood = -245.29211  
+Iteration 3:  Log likelihood = -245.27384  
+Iteration 4:  Log likelihood = -245.27384  
+
+Probit regression                                       Number of obs =    600
+                                                        LR chi2(2)    = 339.07
+                                                        Prob > chi2   = 0.0000
+Log likelihood = -245.27384                             Pseudo R2     = 0.4087
+
+------------------------------------------------------------------------------
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.126583   .0857252    13.14   0.000     .9585652    1.294602
+          x2 |   -.736982   .0739229    -9.97   0.000    -.8818682   -.5920958
+       _cons |   .0382232   .0646039     0.59   0.554    -.0883981    .1648445
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### poisson / nbreg (count; optimiser stop)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261025
+set obs 600
+gen double x1 = rnormal()
+gen double mu = exp(0.3 + 0.5*x1)
+gen int yc = rpoisson(mu)
+poisson yc x1
+nbreg yc x1
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 600.
+
+Iteration 0:  Log likelihood = -909.55192  
+Iteration 1:  Log likelihood = -909.55192  
+
+Poisson regression                                      Number of obs =    600
+                                                        LR chi2(1)    = 204.59
+                                                        Prob > chi2   = 0.0000
+Log likelihood = -909.55192                             Pseudo R2     = 0.1011
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .4562717   .0320714    14.23   0.000     .3934129    .5191304
+       _cons |   .3394999   .0361916     9.38   0.000     .2685657    .4104341
+------------------------------------------------------------------------------
+
+Fitting Poisson model:
+
+Iteration 0:  Log likelihood = -909.55192  
+Iteration 1:  Log likelihood = -909.55192  
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood = -1035.0085  
+Iteration 1:  Log likelihood = -992.44153  
+Iteration 2:  Log likelihood = -992.01954  
+Iteration 3:  Log likelihood = -991.98926  
+Iteration 4:  Log likelihood = -991.98921  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -922.82362  
+Iteration 1:  Log likelihood = -910.47756  
+Iteration 2:  Log likelihood = -908.60415  
+Iteration 3:  Log likelihood = -908.41796  
+Iteration 4:  Log likelihood = -908.41199  
+Iteration 5:  Log likelihood = -908.41196  
+
+Negative binomial regression                            Number of obs =    600
+                                                        LR chi2(1)    = 167.15
+Dispersion: mean                                        Prob > chi2   = 0.0000
+Log likelihood = -908.41196                             Pseudo R2     = 0.0843
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .4574791   .0336647    13.59   0.000     .3914976    .5234607
+       _cons |    .339193   .0372703     9.10   0.000     .2661445    .4122415
+-------------+----------------------------------------------------------------
+    /lnalpha |  -3.081248   .7270313                     -4.506203   -1.656293
+-------------+----------------------------------------------------------------
+       alpha |   .0459019   .0333721                      .0110403    .1908452
+------------------------------------------------------------------------------
+LR test of alpha=0: chibar2(01) = 2.28                 Prob >= chibar2 = 0.066
+
+
+====================================================================================================
+### ologit / oprobit (e(V) last-digit gap)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261026
+set obs 700
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen double latent = 1.3*x1 - 0.65*x2 + rnormal()
+gen byte ycat = 1 + (latent > -1) + (latent > 0.7)
+ologit ycat x1 x2
+oprobit ycat x1 x2
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 700.
+
+Iteration 0:  Log likelihood = -766.72863  
+Iteration 1:  Log likelihood =  -493.3881  
+Iteration 2:  Log likelihood = -484.81496  
+Iteration 3:  Log likelihood =     -484.7  
+Iteration 4:  Log likelihood = -484.69993  
+Iteration 5:  Log likelihood = -484.69993  
+
+Ordered logistic regression                             Number of obs =    700
+                                                        LR chi2(2)    = 564.06
+                                                        Prob > chi2   = 0.0000
+Log likelihood = -484.69993                             Pseudo R2     = 0.3678
+
+------------------------------------------------------------------------------
+        ycat | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   2.238558   .1356019    16.51   0.000     1.972783    2.504333
+          x2 |  -1.137736   .1015207   -11.21   0.000    -1.336713   -.9387588
+-------------+----------------------------------------------------------------
+       /cut1 |  -1.558803   .1228582                       -1.7996   -1.318005
+       /cut2 |   1.247876   .1169558                      1.018646    1.477105
+------------------------------------------------------------------------------
+
+Iteration 0:  Log likelihood = -766.72863  
+Iteration 1:  Log likelihood = -486.53345  
+Iteration 2:  Log likelihood = -483.95366  
+Iteration 3:  Log likelihood = -483.95141  
+Iteration 4:  Log likelihood = -483.95141  
+
+Ordered probit regression                               Number of obs =    700
+                                                        LR chi2(2)    = 565.55
+                                                        Prob > chi2   = 0.0000
+Log likelihood = -483.95141                             Pseudo R2     = 0.3688
+
+------------------------------------------------------------------------------
+        ycat | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.301214   .0720346    18.06   0.000     1.160029    1.442399
+          x2 |  -.6480978   .0557538   -11.62   0.000    -.7573732   -.5388224
+-------------+----------------------------------------------------------------
+       /cut1 |  -.8958294   .0677222                     -1.028563   -.7630963
+       /cut2 |    .710746   .0654582                      .5824502    .8390417
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### zip / zinb / ztp / tnbreg (count extensions)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261027
+set obs 800
+gen double x1 = rnormal()
+gen double mu = exp(0.4 + 0.5*x1)
+gen int yc = rpoisson(mu)
+zip yc x1, inflate(x1)
+zinb yc x1, inflate(_cons)
+ztp yc x1
+tnbreg yc x1, ll(0)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 800.
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood =  -1618.578  
+Iteration 1:  Log likelihood = -1389.7842  
+Iteration 2:  Log likelihood = -1371.4927  
+Iteration 3:  Log likelihood = -1370.2653  
+Iteration 4:  Log likelihood = -1370.2473  
+Iteration 5:  Log likelihood = -1370.2472  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -1370.2472  
+Iteration 1:  Log likelihood = -1250.4288  
+Iteration 2:  Log likelihood = -1241.9747  
+Iteration 3:  Log likelihood = -1240.3351  
+Iteration 4:  Log likelihood = -1239.9964  
+Iteration 5:  Log likelihood = -1239.9501  
+Iteration 6:  Log likelihood = -1239.9441  
+Iteration 7:  Log likelihood = -1239.9431  
+Iteration 8:  Log likelihood =  -1239.943  
+Iteration 9:  Log likelihood = -1239.9429  
+Iteration 10: Log likelihood = -1239.9429  
+
+Zero-inflated Poisson regression                        Number of obs =    800
+Inflation model: logit                                  Nonzero obs   =    620
+                                                        Zero obs      =    180
+                                                        LR chi2(1)    = 260.61
+Log likelihood = -1239.943                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+yc           |
+          x1 |   .4887841   .0268473    18.21   0.000     .4361643    .5414038
+       _cons |   .4413823    .029561    14.93   0.000     .3834438    .4993208
+-------------+----------------------------------------------------------------
+inflate      |
+          x1 |  -.3289794   347.8196    -0.00   0.999    -682.0429     681.385
+       _cons |  -16.68445   730.1857    -0.02   0.982    -1447.822    1414.453
+------------------------------------------------------------------------------
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood = -1750.3766  
+Iteration 1:  Log likelihood = -1415.3397  
+Iteration 2:  Log likelihood = -1380.7601  
+Iteration 3:  Log likelihood = -1374.4101  
+Iteration 4:  Log likelihood = -1372.7516  
+Iteration 5:  Log likelihood = -1372.2631  
+Iteration 6:  Log likelihood =  -1372.117  
+Iteration 7:  Log likelihood = -1372.0777  
+Iteration 8:  Log likelihood = -1372.0694  
+Iteration 9:  Log likelihood = -1372.0676  
+Iteration 10: Log likelihood = -1372.0672  
+Iteration 11: Log likelihood = -1372.0671  
+Iteration 12: Log likelihood =  -1372.067  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood =  -1372.067  
+Iteration 1:  Log likelihood = -1244.1713  
+Iteration 2:  Log likelihood = -1239.9128  
+Iteration 3:  Log likelihood =  -1239.886  
+Iteration 4:  Log likelihood = -1239.8848  
+Iteration 5:  Log likelihood = -1239.8848  
+
+Zero-inflated negative binomial regression              Number of obs =    800
+Inflation model: logit                                  Nonzero obs   =    620
+                                                        Zero obs      =    180
+                                                        LR chi2(1)    = 264.36
+Log likelihood = -1239.885                              Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+yc           |
+          x1 |   .4883349   .0271679    17.97   0.000     .4350868    .5415829
+       _cons |   .4414837   .0297365    14.85   0.000     .3832013    .4997661
+-------------+----------------------------------------------------------------
+inflate      |
+       _cons |  -40.00373   7.08e+07    -0.00   1.000    -1.39e+08    1.39e+08
+-------------+----------------------------------------------------------------
+    /lnalpha |  -4.812778   2.994619    -1.61   0.108    -10.68212    1.056567
+-------------+----------------------------------------------------------------
+       alpha |   .0081253   .0243321                       .000023     2.87648
+------------------------------------------------------------------------------
+yc must be greater than zero
+some observations on yc are zero, truncated negative binomial model is
+    inappropriate
+
+
+====================================================================================================
+### xtreg fe/re/be (e() surface, df conventions)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261028
+set obs 180
+gen int firm = ceil(_n/6)
+gen int year = 2000 + mod(_n-1, 6)
+gen double u = rnormal(firm)
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen double y = 1 + 1.5*x1 - 0.5*x2 + u + rnormal()
+xtset firm year
+xtreg y x1 x2, fe
+xtreg y x1 x2, re
+xtreg y x1 x2, be
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 180.
+
+Panel variable: firm (strongly balanced)
+ Time variable: year, 2000 to 2005
+         Delta: 1 unit
+
+Fixed-effects (within) regression               Number of obs     =        180
+Group variable: firm                            Number of groups  =         30
+
+R-squared:                                      Obs per group:
+     Within  = 0.5229                                         min =          6
+     Between = 0.1129                                         avg =        6.0
+     Overall = 0.0827                                         max =          6
+
+                                                F(2, 148)         =      81.10
+corr(u_i, Xb) = 0.1262                          Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.571007   .1238818    12.68   0.000     1.326201    1.815812
+          x2 |  -.4746524   .1193037    -3.98   0.000    -.7104112   -.2388936
+       _cons |   16.52295   .1067708   154.75   0.000     16.31195    16.73394
+-------------+----------------------------------------------------------------
+     sigma_u |  8.9586093
+     sigma_e |  1.4167434
+         rho |  .97560092   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+F test that all u_i=0: F(29, 148) = 233.20                   Prob > F = 0.0000
+
+Random-effects GLS regression                   Number of obs     =        180
+Group variable: firm                            Number of groups  =         30
+
+R-squared:                                      Obs per group:
+     Within  = 0.5229                                         min =          6
+     Between = 0.1132                                         avg =        6.0
+     Overall = 0.0829                                         max =          6
+
+                                                Wald chi2(2)      =     162.96
+corr(u_i, X) = 0 (assumed)                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.576816    .124104    12.71   0.000     1.333577    1.820056
+          x2 |   -.482121    .119504    -4.03   0.000    -.7163444   -.2478975
+       _cons |   16.52292   1.615891    10.23   0.000     13.35583    19.69001
+-------------+----------------------------------------------------------------
+     sigma_u |  8.8099552
+     sigma_e |  1.4167434
+         rho |  .97479152   (fraction of variance due to u_i)
+------------------------------------------------------------------------------
+
+Between regression (regression on group means)  Number of obs     =        180
+Group variable: firm                            Number of groups  =         30
+
+R-squared:                                      Obs per group:
+     Within  = 0.3096                                         min =          6
+     Between = 0.1399                                         avg =        6.0
+     Overall = 0.0860                                         max =          6
+
+                                                F(2,27)           =       2.20
+sd(u_i + avg(e_i.)) = 8.828921                  Prob > F          =     0.1307
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   4.333237   4.033173     1.07   0.292     -3.94215    12.60863
+          x2 |  -4.999231   3.491809    -1.43   0.164    -12.16383    2.165369
+       _cons |   16.59703   1.729324     9.60   0.000     13.04875    20.14531
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### xtlogit fe/re, pa (GEE/quadrature gaps)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261029
+set obs 960
+gen int firm = ceil(_n/8)
+gen int year = 2000 + mod(_n-1, 8)
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen double u = rnormal(firm)
+gen byte yb = (0.8*x1 - 0.4*x2 + u + rnormal() > 0)
+xtset firm year
+xtlogit yb x1 x2, fe
+xtlogit yb x1 x2, re
+xtlogit yb x1 x2, pa
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 960.
+
+Panel variable: firm (strongly balanced)
+ Time variable: year, 2000 to 2007
+         Delta: 1 unit
+note: multiple positive outcomes within groups encountered.
+note: 118 groups (944 obs) omitted because of all positive or
+      all negative outcomes.
+
+Iteration 0:  Log likelihood = -4.8317963  
+Iteration 1:  Log likelihood = -4.8293882  
+Iteration 2:  Log likelihood = -4.8293839  
+Iteration 3:  Log likelihood = -4.8293839  
+
+Conditional fixed-effects logistic regression        Number of obs    =     16
+Group variable: firm                                 Number of groups =      2
+
+                                                     Obs per group:
+                                                                  min =      8
+                                                                  avg =    8.0
+                                                                  max =      8
+
+                                                     LR chi2(2)       =   6.89
+Log likelihood = -4.8293839                          Prob > chi2      = 0.0319
+
+------------------------------------------------------------------------------
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   2.000411   1.274855     1.57   0.117    -.4982586    4.499081
+          x2 |   .5400456   .6428917     0.84   0.401     -.719999     1.80009
+------------------------------------------------------------------------------
+
+Fitting comparison model:
+
+Iteration 0:  Log likelihood = -41.421579  
+Iteration 1:  Log likelihood = -38.680498  
+Iteration 2:  Log likelihood = -37.300326  
+Iteration 3:  Log likelihood = -37.295651  
+Iteration 4:  Log likelihood = -37.295649  
+
+Fitting full model:
+
+tau =  0.0    Log likelihood = -37.295649
+tau =  0.1    Log likelihood = -36.406113
+tau =  0.2    Log likelihood = -35.390543
+tau =  0.3    Log likelihood = -34.260593
+tau =  0.4    Log likelihood = -33.075469
+tau =  0.5    Log likelihood = -31.995189
+tau =  0.6    Log likelihood =  -31.35668
+tau =  0.7    Log likelihood = -31.801821
+
+Iteration 0:  Log likelihood = -31.357627  
+Iteration 1:  Log likelihood = -25.970396  
+Iteration 2:  Log likelihood = -21.453296  
+Iteration 3:  Log likelihood = -20.758431  (not concave)
+Iteration 4:  Log likelihood = -20.167773  (not concave)
+Iteration 5:  Log likelihood = -19.799237  
+Iteration 6:  Log likelihood = -19.799237  (backed up)
+Iteration 7:  Log likelihood = -19.331858  
+Iteration 8:  Log likelihood = -19.236777  
+Iteration 9:  Log likelihood = -19.236546  
+Iteration 10: Log likelihood = -19.236546  
+
+Random-effects logistic regression                   Number of obs    =    960
+Group variable: firm                                 Number of groups =    120
+
+Random effects u_i ~ Gaussian                        Obs per group:
+                                                                  min =      8
+                                                                  avg =    8.0
+                                                                  max =      8
+
+Integration method: mvaghermite                      Integration pts. =     12
+
+                                                     Wald chi2(2)     =   3.78
+Log likelihood = -19.236546                          Prob > chi2      = 0.1511
+
+------------------------------------------------------------------------------
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |    1.78707     .92037     1.94   0.052    -.0168222    3.590962
+          x2 |   .3835559   .5955609     0.64   0.520    -.7837221    1.550834
+       _cons |   20.91615   1.998345    10.47   0.000     16.99947    24.83284
+-------------+----------------------------------------------------------------
+    /lnsig2u |   4.221811   .2958068                      3.642041    4.801582
+-------------+----------------------------------------------------------------
+     sigma_u |   8.255715   1.221048                      6.178159     11.0319
+         rho |   .9539535   .0129937                      .9206487    .9736795
+------------------------------------------------------------------------------
+LR test of rho=0: chibar2(01) = 36.12                  Prob >= chibar2 = 0.000
+
+Iteration 1:  Tolerance = .37454124
+Iteration 2:  Tolerance = .30473341
+Iteration 3:  Tolerance = .02447924
+Iteration 4:  Tolerance = .01296506
+Iteration 5:  Tolerance = .00913211
+Iteration 6:  Tolerance = .00665833
+Iteration 7:  Tolerance = .00474879
+Iteration 8:  Tolerance = .0034407
+Iteration 9:  Tolerance = .00246531
+Iteration 10: Tolerance = .00178083
+Iteration 11: Tolerance = .00127896
+Iteration 12: Tolerance = .00092239
+Iteration 13: Tolerance = .00066323
+Iteration 14: Tolerance = .00047792
+Iteration 15: Tolerance = .00034386
+Iteration 16: Tolerance = .00024767
+Iteration 17: Tolerance = .00017825
+Iteration 18: Tolerance = .00012836
+Iteration 19: Tolerance = .0000924
+Iteration 20: Tolerance = .00006653
+Iteration 21: Tolerance = .00004789
+Iteration 22: Tolerance = .00003448
+Iteration 23: Tolerance = .00002483
+Iteration 24: Tolerance = .00001787
+Iteration 25: Tolerance = .00001287
+Iteration 26: Tolerance = 9.264e-06
+Iteration 27: Tolerance = 6.670e-06
+Iteration 28: Tolerance = 4.802e-06
+Iteration 29: Tolerance = 3.457e-06
+Iteration 30: Tolerance = 2.489e-06
+Iteration 31: Tolerance = 1.792e-06
+Iteration 32: Tolerance = 1.290e-06
+Iteration 33: Tolerance = 9.288e-07
+
+GEE population-averaged model                        Number of obs    =    960
+Group variable: firm                                 Number of groups =    120
+Family: Binomial                                     Obs per group:  
+Link:   Logit                                                     min =      8
+Correlation: exchangeable                                         avg =    8.0
+                                                                  max =      8
+                                                     Wald chi2(2)     =   3.13
+Scale parameter = 1                                  Prob > chi2      = 0.2092
+
+------------------------------------------------------------------------------
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .6961942    .394271     1.77   0.077    -.0765627    1.468951
+          x2 |   .0525745   .3284353     0.16   0.873    -.5911468    .6962959
+       _cons |   5.179747     .81397     6.36   0.000     3.584395    6.775099
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### xtpoisson fe/re, xtprobit re, xttobit (quadrature gaps)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261030
+set obs 700
+gen int firm = ceil(_n/7)
+gen int year = 2000 + mod(_n-1, 7)
+gen double x1 = rnormal()
+gen double u = rnormal(firm)
+gen int yc = rpoisson(exp(0.5 + 0.4*x1 + 0.3*u))
+gen double lat = 0.5 + 0.8*x1 + u + rnormal()
+gen byte yb = (lat > 0)
+xtset firm year
+xtpoisson yc x1, fe
+xtpoisson yc x1, re
+xtprobit yb x1, re
+gen double ytob = lat
+replace ytob = 0 if ytob < 0
+xttobit ytob x1, ll(0)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 700.
+(126 missing values generated)
+
+Panel variable: firm (strongly balanced)
+ Time variable: year, 2000 to 2006
+         Delta: 1 unit
+
+Iteration 0:  Log likelihood = -64090.958  
+Iteration 1:  Log likelihood = -25124.308  
+Iteration 2:  Log likelihood = -25060.025  
+Iteration 3:  Log likelihood = -25060.025  
+
+Conditional fixed-effects Poisson regression       Number of obs    =      227
+Group variable: firm                               Number of groups =       34
+
+                                                   Obs per group:
+                                                                min =        2
+                                                                avg =      6.7
+                                                                max =        7
+
+                                                   Wald chi2(1)     = 78930.05
+Log likelihood = -25060.025                        Prob > chi2      =   0.0000
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .3263857   .0011617   280.94   0.000     .3241087    .3286626
+------------------------------------------------------------------------------
+
+Fitting Poisson model:
+
+Iteration 0:  Log likelihood = -939984.05  
+Iteration 1:  Log likelihood = -939984.05  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -26746.412  
+Iteration 1:  Log likelihood = -25411.984  
+Iteration 2:  Log likelihood =  -25406.33  
+Iteration 3:  Log likelihood =  -25406.28  
+Iteration 4:  Log likelihood =  -25406.28  
+
+Random-effects Poisson regression                  Number of obs    =      227
+Group variable: firm                               Number of groups =       34
+
+Random effects u_i ~ Gamma                         Obs per group:
+                                                                min =        2
+                                                                avg =      6.7
+                                                                max =        7
+
+                                                   Wald chi2(1)     = 78928.58
+Log likelihood = -25406.28                         Prob > chi2      =   0.0000
+
+------------------------------------------------------------------------------
+          yc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .3263817   .0011617   280.94   0.000     .3241048    .3286587
+       _cons |   8.390152   .3328407    25.21   0.000     7.737796    9.042508
+-------------+----------------------------------------------------------------
+    /lnalpha |   1.326158   .1897376                      .9542796    1.698037
+-------------+----------------------------------------------------------------
+       alpha |   3.766546   .7146555                      2.596799    5.463215
+------------------------------------------------------------------------------
+LR test of alpha=0: chibar2(01) = 1.8e+06              Prob >= chibar2 = 0.000
+
+Fitting comparison model:
+
+Iteration 0:  Log likelihood = -24.647693  
+Iteration 1:  Log likelihood = -23.671864  
+Iteration 2:  Log likelihood =  -23.61598  
+Iteration 3:  Log likelihood = -23.615803  
+Iteration 4:  Log likelihood = -23.615803  
+
+Fitting full model:
+
+rho =  0.0    Log likelihood = -23.615803
+rho =  0.1    Log likelihood = -23.273582
+rho =  0.2    Log likelihood = -23.744268
+
+Iteration 0:  Log likelihood = -23.273582  
+Iteration 1:  Log likelihood =  -22.75061  
+Iteration 2:  Log likelihood = -21.715315  
+Iteration 3:  Log likelihood = -21.609013  
+Iteration 4:  Log likelihood = -21.603823  
+Iteration 5:  Log likelihood = -21.603823  (backed up)
+Iteration 6:  Log likelihood = -21.602283  
+Iteration 7:  Log likelihood = -21.601751  
+Iteration 8:  Log likelihood =  -21.60175  
+
+Random-effects probit regression                     Number of obs    =    700
+Group variable: firm                                 Number of groups =    100
+
+Random effects u_i ~ Gaussian                        Obs per group:
+                                                                  min =      7
+                                                                  avg =    7.0
+                                                                  max =      7
+
+Integration method: mvaghermite                      Integration pts. =     12
+
+                                                     Wald chi2(1)     =   1.90
+Log likelihood = -21.60175                           Prob > chi2      = 0.1678
+
+------------------------------------------------------------------------------
+          yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .4236475   .3071197     1.38   0.168     -.178296    1.025591
+       _cons |   4.313986   1.664138     2.59   0.010     1.052335    7.575636
+-------------+----------------------------------------------------------------
+    /lnsig2u |    .580644   1.315117                     -1.996938    3.158226
+-------------+----------------------------------------------------------------
+     sigma_u |   1.336858   .8790623                      .3684431    4.850652
+         rho |   .6412156   .3025534                      .1195248    .9592316
+------------------------------------------------------------------------------
+LR test of rho=0: chibar2(01) = 4.03                   Prob >= chibar2 = 0.022
+(4 real changes made)
+
+Fitting comparison model:
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood = -3338.6864  
+Iteration 1:  Log likelihood = -3338.6724  
+Iteration 2:  Log likelihood = -3338.6724  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -3338.3953  
+Iteration 1:  Log likelihood = -3338.3841  
+Iteration 2:  Log likelihood = -3338.3841  
+
+Obtaining starting values for full model:
+
+Iteration 0:  Log likelihood = -1727.8847
+Iteration 1:  Log likelihood = -1648.2733
+Iteration 2:  Log likelihood = -1642.6165
+Iteration 3:  Log likelihood = -1641.6328
+Iteration 4:  Log likelihood = -1641.6247
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -1641.5449  
+Iteration 1:  Log likelihood = -1641.5266  
+Iteration 2:  Log likelihood = -1641.5266  
+
+Random-effects tobit regression                     Number of obs     =    700
+                                                           Uncensored =    696
+Limits: Lower =    0                                    Left-censored =      4
+        Upper = +inf                                   Right-censored =      0
+
+Group variable: firm                                Number of groups  =    100
+Random effects u_i ~ Gaussian                       Obs per group:
+                                                                  min =      7
+                                                                  avg =    7.0
+                                                                  max =      7
+
+Integration method: mvaghermite                     Integration pts.  =     12
+
+                                                    Wald chi2(1)      = 229.70
+Log likelihood = -1641.5266                         Prob > chi2       = 0.0000
+
+------------------------------------------------------------------------------
+        ytob | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |    .851943   .0562127    15.16   0.000     .7417681    .9621178
+       _cons |   50.97187   2.891385    17.63   0.000     45.30486    56.63889
+-------------+----------------------------------------------------------------
+    /sigma_u |   28.90874   2.044881    14.14   0.000     24.90085    32.91663
+    /sigma_e |    1.43705   .0416706    34.49   0.000     1.355377    1.518723
+-------------+----------------------------------------------------------------
+         rho |    .997535    .000376                      .9966903    .9981797
+------------------------------------------------------------------------------
+LR test of sigma_u=0: chibar2(01) = 3393.72            Prob >= chibar2 = 0.000
+
+
+
+====================================================================================================
+### arima ARIMA(1,0,0) (stopping-point gap)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261031
+set obs 400
+gen int t = _n
+tsset t
+gen double y_ar = 0
+replace y_ar = 0.57*L.y_ar + rnormal() if _n > 1
+arima y_ar, arima(1,0,0)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 400.
+
+Time variable: t, 1 to 400
+        Delta: 1 unit
+(399 real changes made)
+
+(setting optimization to BHHH)
+Iteration 0:  Log likelihood = -550.42992  
+Iteration 1:  Log likelihood = -550.42858  
+Iteration 2:  Log likelihood = -550.42856  
+
+ARIMA regression
+
+Sample: 1 thru 400                              Number of obs     =        400
+                                                Wald chi2(1)      =     251.18
+Log likelihood = -550.4286                      Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+             |                 OPG
+        y_ar | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+y_ar         |
+       _cons |   .0130985   .1205193     0.11   0.913     -.223115    .2493119
+-------------+----------------------------------------------------------------
+ARMA         |
+          ar |
+         L1. |    .600946   .0379176    15.85   0.000     .5266289    .6752632
+-------------+----------------------------------------------------------------
+      /sigma |   .9575251   .0310599    30.83   0.000     .8966488    1.018401
+------------------------------------------------------------------------------
+Note: The test of the variance against zero is one sided, and the two-sided
+      confidence interval is truncated at zero.
+
+
+====================================================================================================
+### arch(1)/garch(1,1) (z/p not citable)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261032
+set obs 600
+gen int t = _n
+tsset t
+gen double e = rnormal()
+gen double yg = 0.5*e + 0.5*e[_n-1]
+arch yg, arch(1) garch(1)
+arch yg, arch(1)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 600.
+
+Time variable: t, 1 to 600
+        Delta: 1 unit
+(1 missing value generated)
+
+(setting optimization to BHHH)
+Iteration 0:  Log likelihood = -614.81171  
+Iteration 1:  Log likelihood = -609.59003  
+Iteration 2:  Log likelihood = -608.97703  
+Iteration 3:  Log likelihood = -608.87034  
+Iteration 4:  Log likelihood = -608.84509  
+(switching optimization to BFGS)
+Iteration 5:  Log likelihood = -608.84208  
+Iteration 6:  Log likelihood = -608.84038  
+Iteration 7:  Log likelihood = -608.84038  
+
+ARCH family regression
+
+Sample: 2 thru 600                              Number of obs     =        599
+                                                Wald chi2(.)      =          .
+Log likelihood = -608.8404                      Prob > chi2       =          .
+
+------------------------------------------------------------------------------
+             |                 OPG
+          yg | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+yg           |
+       _cons |  -.0395682   .0288564    -1.37   0.170    -.0961257    .0169892
+-------------+----------------------------------------------------------------
+ARCH         |
+        arch |
+         L1. |   .2359321    .070481     3.35   0.001     .0977919    .3740722
+             |
+       garch |
+         L1. |  -.0724513   .1706164    -0.42   0.671    -.4068534    .2619507
+             |
+       _cons |   .3879232   .0873841     4.44   0.000     .2166535     .559193
+------------------------------------------------------------------------------
+
+(setting optimization to BHHH)
+Iteration 0:  Log likelihood = -609.55685  
+Iteration 1:  Log likelihood = -609.13149  
+Iteration 2:  Log likelihood = -608.94687  
+Iteration 3:  Log likelihood = -608.93647  
+Iteration 4:  Log likelihood = -608.93218  
+(switching optimization to BFGS)
+Iteration 5:  Log likelihood = -608.93129  
+Iteration 6:  Log likelihood = -608.93093  
+Iteration 7:  Log likelihood = -608.93093  
+
+ARCH family regression
+
+Sample: 2 thru 600                              Number of obs     =        599
+                                                Wald chi2(.)      =          .
+Log likelihood = -608.9309                      Prob > chi2       =          .
+
+------------------------------------------------------------------------------
+             |                 OPG
+          yg | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+yg           |
+       _cons |  -.0397067   .0285253    -1.39   0.164    -.0956153    .0162018
+-------------+----------------------------------------------------------------
+ARCH         |
+        arch |
+         L1. |   .2381544   .0710514     3.35   0.001     .0988963    .3774126
+             |
+       _cons |    .354103     .02755    12.85   0.000     .3001061       .4081
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### pperron / kpss (bandwidth rule)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261033
+set obs 400
+gen int t = _n
+tsset t
+gen double y1 = 0
+replace y1 = L.y1 + rnormal() if _n>1
+pperron y1
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 400.
+
+Time variable: t, 1 to 400
+        Delta: 1 unit
+(399 real changes made)
+
+Phillips–Perron test for unit root       Number of obs   = 399
+Variable: y1                             Newey–West lags =   5
+
+H0: Random walk without drift, d = 0
+
+                                       Dickey–Fuller
+                   Test      -------- critical value ---------
+              statistic           1%           5%          10%
+--------------------------------------------------------------
+ Z(rho)          -5.967      -20.419      -14.000      -11.200
+ Z(t)            -1.586       -3.448       -2.874       -2.570
+--------------------------------------------------------------
+MacKinnon approximate p-value for Z(t) = 0.4907.
+
+
+====================================================================================================
+### var / vecrank (information criteria)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261034
+set obs 400
+gen int t = _n
+tsset t
+gen double y1 = rnormal()
+gen double y2 = rnormal()
+var y1 y2, lags(1)
+varsoc y1 y2, maxlags(4)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 400.
+
+Time variable: t, 1 to 400
+        Delta: 1 unit
+
+Vector autoregression
+
+Sample: 2 thru 400                              Number of obs     =        399
+Log likelihood =  -1110.668                     AIC               =   5.597335
+FPE            =   .9245777                     HQIC              =   5.621092
+Det(Sigma_ml)  =   .8971843                     SBIC              =    5.65732
+
+Equation           Parms      RMSE     R-sq      chi2     P>chi2
+----------------------------------------------------------------
+y1                    3     1.00622   0.0017   .6946232   0.7066
+y2                    3     .948481   0.0074   2.991188   0.2241
+----------------------------------------------------------------
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+y1           |
+          y1 |
+         L1. |  -.0143131   .0499719    -0.29   0.775    -.1122563      .08363
+             |
+          y2 |
+         L1. |   .0413181   .0527606     0.78   0.434    -.0620908    .1447271
+             |
+       _cons |   .0735051   .0503593     1.46   0.144    -.0251974    .1722075
+-------------+----------------------------------------------------------------
+y2           |
+          y1 |
+         L1. |  -.0810833   .0471045    -1.72   0.085    -.1734065    .0112398
+             |
+          y2 |
+         L1. |    .008477   .0497332     0.17   0.865    -.0889983    .1059523
+             |
+       _cons |  -.0305393   .0474697    -0.64   0.520    -.1235782    .0624995
+------------------------------------------------------------------------------
+option maxlags() not allowed
+
+
+====================================================================================================
+### tobit (sigma SE, df)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+tobit mpg weight, ll(0)
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+Refining starting values:
+
+Grid node 0:  Log likelihood = -195.38869
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -195.38869  
+Iteration 1:  Log likelihood = -195.38869  
+
+Tobit regression                                    Number of obs     =     74
+                                                           Uncensored =     74
+Limits: Lower =    0                                    Left-censored =      0
+        Upper = +inf                                   Right-censored =      0
+
+                                                    LR chi2(1)        =  78.01
+                                                    Prob > chi2       = 0.0000
+Log likelihood = -195.38869                         Pseudo R2         = 0.1664
+
+------------------------------------------------------------------------------
+         mpg | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.0060087   .0005108   -11.76   0.000    -.0070268   -.0049906
+       _cons |   39.44028   1.592043    24.77   0.000     36.26735    42.61322
+-------------+----------------------------------------------------------------
+   var(e.mpg)|   11.50634   1.891631                      8.291672    15.96733
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### truncreg / intreg (truncation & interval)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261035
+set obs 500
+gen double x1 = rnormal()
+gen double y = 1 + 1.5*x1 + rnormal()
+truncreg y x1, ll(0)
+gen double lo = y - 0.2
+gen double hi = y + 0.2
+intreg lo hi x1
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 500.
+(157 obs truncated)
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -417.49575  
+Iteration 1:  Log likelihood = -405.41563  
+Iteration 2:  Log likelihood = -404.87312  
+Iteration 3:  Log likelihood = -404.87273  
+Iteration 4:  Log likelihood = -404.87273  
+
+Truncated regression
+Limit: Lower =    0                             Number of obs     =        343
+       Upper = +inf                             Wald chi2(1)      =     316.15
+Log likelihood = -404.87273                     Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.469797    .082663    17.78   0.000      1.30778    1.631813
+       _cons |   .9666631   .0988747     9.78   0.000     .7728722    1.160454
+-------------+----------------------------------------------------------------
+      /sigma |   1.007371    .050592    19.91   0.000     .9082123    1.106529
+------------------------------------------------------------------------------
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood = -1491.1973  
+Iteration 1:  Log likelihood = -1491.1933  
+Iteration 2:  Log likelihood = -1491.1933  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -1172.4491  
+Iteration 1:  Log likelihood = -1172.4135  
+Iteration 2:  Log likelihood = -1172.4135  
+
+Interval regression                                 Number of obs     =    500
+                                                           Uncensored =      0
+                                                        Left-censored =      0
+                                                       Right-censored =      0
+                                                       Interval-cens. =    500
+
+                                                    LR chi2(1)        = 637.56
+Log likelihood = -1172.4135                         Prob > chi2       = 0.0000
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   1.522722   .0424036    35.91   0.000     1.439612    1.605831
+       _cons |   .9131996   .0451641    20.22   0.000     .8246795     1.00172
+-------------+----------------------------------------------------------------
+    /lnsigma |   .0030198   .0320396     0.09   0.925    -.0597766    .0658163
+-------------+----------------------------------------------------------------
+       sigma |   1.003024   .0321365                      .9419749    1.068031
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### rreg (biweight SE)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+rreg price weight length, nolog
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+Robust regression                               Number of obs     =         74
+                                                F(  2,        71) =       3.66
+                                                Prob > F          =     0.0306
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.6670513   .5687771    -1.17   0.245    -1.801161     .467058
+      length |   37.72365   19.85283     1.90   0.061    -1.861776    77.30907
+       _cons |  -93.82767   2183.281    -0.04   0.966    -4447.166    4259.511
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### frontier halfnormal / exponential
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261036
+set obs 400
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen double y = 1 + 0.8*x1 + 0.5*x2 + rnormal() - abs(rnormal())
+frontier y x1 x2
+frontier y x1 x2, distribution(exponential)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 400.
+
+Iteration 0:  Log likelihood = -616.60094  
+Iteration 1:  Log likelihood =  -616.5973  
+Iteration 2:  Log likelihood = -616.59514  
+Iteration 3:  Log likelihood = -616.59382  
+Iteration 4:  Log likelihood = -616.59374  
+Iteration 5:  Log likelihood = -616.59374  
+
+Stoc. frontier normal/half-normal model                 Number of obs =    400
+                                                        Wald chi2(2)  = 246.76
+Log likelihood = -616.59374                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .7799653   .0553209    14.10   0.000     .6715383    .8883923
+          x2 |    .378398   .0561816     6.74   0.000      .268284     .488512
+       _cons |   .5780808   1.354648     0.43   0.670     -2.07698    3.233142
+-------------+----------------------------------------------------------------
+    /lnsig2v |   .2032806   .3876294     0.52   0.600     -.556459    .9630203
+    /lnsig2u |   -1.93749   8.937032    -0.22   0.828    -19.45375    15.57877
+-------------+----------------------------------------------------------------
+     sigma_v |   1.106985     .21455                       .757123    1.618517
+     sigma_u |   .3795591   1.696066                      .0000597    2414.832
+      sigma2 |   1.369481   .8261411                     -.2497254    2.988688
+      lambda |   .3428764   1.907134                     -3.395038     4.08079
+------------------------------------------------------------------------------
+LR test of sigma_u=0: chibar2(01) = 0.01               Prob >= chibar2 = 0.466
+
+Iteration 0:  Log likelihood = -616.65573  
+Iteration 1:  Log likelihood = -616.62442  
+Iteration 2:  Log likelihood =  -616.6061  (not concave)
+Iteration 3:  Log likelihood = -616.60092  
+Iteration 4:  Log likelihood = -616.59847  
+Iteration 5:  Log likelihood = -616.59783  
+Iteration 6:  Log likelihood = -616.59736  
+Iteration 7:  Log likelihood = -616.59724  
+Iteration 8:  Log likelihood = -616.59716  
+Iteration 9:  Log likelihood = -616.59714  
+
+Stoc. frontier normal/exponential model                 Number of obs =    400
+                                                        Wald chi2(2)  = 247.84
+Log likelihood = -616.59714                             Prob > chi2   = 0.0000
+
+------------------------------------------------------------------------------
+           y | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+          x1 |   .7802999   .0550908    14.16   0.000     .6723239    .8882758
+          x2 |   .3782747   .0561463     6.74   0.000     .2682301    .4883194
+       _cons |   .3550751   1.016704     0.35   0.727    -1.637628    2.347778
+-------------+----------------------------------------------------------------
+    /lnsig2v |   .2401177   .1458387     1.65   0.100    -.0457209    .5259564
+    /lnsig2u |  -5.053272   25.40085    -0.20   0.842    -54.83803    44.73149
+-------------+----------------------------------------------------------------
+     sigma_v |   1.127563   .0822212                      .9773989    1.300798
+     sigma_u |   .0799274   1.015113                      1.24e-12    5.17e+09
+      sigma2 |   1.277787   .0903572                       1.10069    1.454884
+      lambda |   .0708851   1.087649                     -2.060867    2.202638
+------------------------------------------------------------------------------
+LR test of sigma_u=0: chibar2(01) = 4.6e-04            Prob >= chibar2 = 0.491
+
+
+====================================================================================================
+### qreg / sqreg / bsqreg (bootstrap VCE)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+qreg price weight length, quantile(.5)
+sqreg price weight length, quantile(.25 .5) reps(50)
+bsqreg price weight length, quantile(.5) reps(50)
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+Iteration 1:  WLS sum of weighted deviations =  68718.335
+
+Iteration 1:  Sum of abs. weighted deviations =  68667.813
+Iteration 2:  Sum of abs. weighted deviations =  65020.851
+Iteration 3:  Sum of abs. weighted deviations =  64821.798
+Iteration 4:  Sum of abs. weighted deviations =  64709.313
+Iteration 5:  Sum of abs. weighted deviations =  64652.295
+Iteration 6:  Sum of abs. weighted deviations =  64648.098
+
+Median regression                                   Number of obs =         74
+  Raw sum of deviations  71102.5 (about 4934)
+  Min sum of deviations  64648.1                    Pseudo R2     =     0.0908
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |   1.231139   1.535296     0.80   0.425    -1.830154    4.292432
+      length |  -8.129978    53.5886    -0.15   0.880    -114.9826    98.72266
+       _cons |     2982.6   5893.314     0.51   0.614    -8768.335    14733.53
+------------------------------------------------------------------------------
+(fitting base model)
+
+Bootstrap replications (50): .........10.........20.........30.........40......
+> ...50 done
+
+Simultaneous quantile regression                    Number of obs =         74
+  bootstrap(50) SEs                                 .25 Pseudo R2 =     0.0692
+                                                    .50 Pseudo R2 =     0.0908
+
+------------------------------------------------------------------------------
+             |              Bootstrap
+       price | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+q25          |
+      weight |   .8000961    .766094     1.04   0.300    -.7274519    2.327644
+      length |  -2.105027   23.00453    -0.09   0.927    -47.97477    43.76471
+       _cons |   2396.541   2230.618     1.07   0.286    -2051.184    6844.267
+-------------+----------------------------------------------------------------
+q50          |
+      weight |   1.231139   3.297213     0.37   0.710    -5.343317    7.805596
+      length |  -8.129978   97.69888    -0.08   0.934     -202.936    186.6761
+       _cons |     2982.6   8945.518     0.33   0.740    -14854.26    20819.46
+------------------------------------------------------------------------------
+(fitting base model)
+
+Bootstrap replications (50): .........10.........20.........30.........40......
+> ...50 done
+
+Median regression, bootstrap(50) SEs                Number of obs =         74
+  Raw sum of deviations  71102.5 (about 4934)
+  Min sum of deviations  64648.1                    Pseudo R2     =     0.0908
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |   1.231139   3.411923     0.36   0.719    -5.572043    8.034321
+      length |  -8.129978   100.0922    -0.08   0.935    -207.7081    191.4482
+       _cons |     2982.6   9022.944     0.33   0.742    -15008.64    20973.84
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### heckman twostep / etregress twostep
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261037
+set obs 500
+gen double z1 = rnormal()
+gen double z2 = rnormal()
+gen double s = 0.5*z1 + 0.5*z2 + rnormal()
+gen byte sel = (s > 0)
+gen double y = 1 + 0.8*z1 + rnormal() if sel
+heckman y z1, select(sel = z1 z2) twostep
+etregress y z1, treat(sel = z1 z2) twostep
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 500.
+(242 missing values generated)
+
+Heckman selection model -- two-step estimates   Number of obs     =        500
+(regression model with sample selection)              Selected    =        258
+                                                      Nonselected =        242
+
+                                                Wald chi2(1)      =      68.74
+                                                Prob > chi2       =     0.0000
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+y            |
+          z1 |   .7059436   .0851437     8.29   0.000     .5390651    .8728222
+       _cons |   1.393402   .1971778     7.07   0.000     1.006941    1.779863
+-------------+----------------------------------------------------------------
+sel          |
+          z1 |   .3566203   .0617786     5.77   0.000     .2355364    .4777041
+          z2 |   .5379834    .067637     7.95   0.000     .4054174    .6705495
+       _cons |  -.0121444   .0602667    -0.20   0.840     -.130265    .1059762
+-------------+----------------------------------------------------------------
+/mills       |
+      lambda |   -.565823   .2593783    -2.18   0.029    -1.074195    -.057451
+-------------+----------------------------------------------------------------
+         rho |   -0.47315
+       sigma |  1.1958748
+------------------------------------------------------------------------------
+treatments do not vary
+
+
+====================================================================================================
+### teffects nnmatch (AI-robust SE)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261038
+set obs 400
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen byte t = (x1 + x2 + rnormal() > 0)
+gen double y = 2 + 2*x1 + x2 + t + rnormal()
+teffects nnmatch (y x1 x2) (t), nneighbor(1)
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 400.
+
+Treatment-effects estimation                   Number of obs      =        400
+Estimator      : nearest-neighbor matching     Matches: requested =          1
+Outcome model  : matching                                     min =          1
+Distance metric: Mahalanobis                                  max =          1
+------------------------------------------------------------------------------
+             |              AI robust
+           y | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ATE          |
+           t |
+   (1 vs 0)  |   1.547448   .1833598     8.44   0.000     1.188069    1.906826
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### teffects psmatch atet (variance)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261040
+set obs 445
+gen double x1 = rnormal()
+gen double x2 = rnormal()
+gen byte treat = (x1 + x2 + rnormal() > 0)
+gen double y = 1 + 2*x1 + x2 + 2*treat + rnormal()
+teffects psmatch (y) (treat x1 x2), atet
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 445.
+
+Treatment-effects estimation                   Number of obs      =        445
+Estimator      : propensity-score matching     Matches: requested =          1
+Outcome model  : matching                                     min =          1
+Treatment model: logit                                        max =          1
+------------------------------------------------------------------------------
+             |              AI robust
+           y | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ATET         |
+       treat |
+   (1 vs 0)  |   2.282251   .2530473     9.02   0.000     1.786288    2.778215
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### permute (monte-carlo p)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261039
+set obs 200
+gen double x = rnormal()
+gen double y = 0.2*x + rnormal()
+permute y _b[x], reps(100) nodots: regress y x
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 200.
+
+Monte Carlo permutation results                    Number of observations = 200
+Permutation variable: y                            Number of permutations = 100
+
+      Command: regress y x
+        _pm_1: _b[x]
+
+-------------------------------------------------------------------------------
+             |                                               Monte Carlo error
+             |                                              -------------------
+           T |    T(obs)       Test       c       n      p  SE(p)   [95% CI(p)]
+-------------+-----------------------------------------------------------------
+       _pm_1 |  .2173626      lower     100     100 1.0000  .0000  .9638 1.0000
+             |                upper       0     100  .0000  .0000  .0000  .0362
+             |            two-sided                  .0000  .0000      .      .
+-------------------------------------------------------------------------------
+Notes: For lower one-sided test, c = #{T <= T(obs)} and p = p_lower = c/n.
+       For upper one-sided test, c = #{T >= T(obs)} and p = p_upper = c/n.
+       For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.
+
+
+====================================================================================================
+### margins / nlcom (interval convention)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+regress price weight foreign
+nlcom _b[weight]/_b[foreign]
+logit foreign weight
+margins, dydx(weight)
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+      Source |       SS           df       MS      Number of obs   =        74
+-------------+----------------------------------   F(2, 71)        =     35.35
+       Model |   316859273         2   158429637   Prob > F        =    0.0000
+    Residual |   318206123        71  4481776.38   R-squared       =    0.4989
+-------------+----------------------------------   Adj R-squared   =    0.4848
+       Total |   635065396        73  8699525.97   Root MSE        =      2117
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |   3.320737   .3958784     8.39   0.000     2.531378    4.110096
+     foreign |   3637.001    668.583     5.44   0.000     2303.885    4970.118
+       _cons |  -4942.844   1345.591    -3.67   0.000    -7625.876   -2259.812
+------------------------------------------------------------------------------
+
+       _nl_1: _b[weight]/_b[foreign]
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       _nl_1 |    .000913   .0001355     6.74   0.000     .0006475    .0011786
+------------------------------------------------------------------------------
+
+Iteration 0:  Log likelihood =  -45.03321  
+Iteration 1:  Log likelihood = -30.669507  
+Iteration 2:  Log likelihood = -29.068209  
+Iteration 3:  Log likelihood = -29.054005  
+Iteration 4:  Log likelihood = -29.054002  
+Iteration 5:  Log likelihood = -29.054002  
+
+Logistic regression                                     Number of obs =     74
+                                                        LR chi2(1)    =  31.96
+                                                        Prob > chi2   = 0.0000
+Log likelihood = -29.054002                             Pseudo R2     = 0.3548
+
+------------------------------------------------------------------------------
+     foreign | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.0025874   .0006094    -4.25   0.000    -.0037817    -.001393
+       _cons |   6.282599   1.603967     3.92   0.000     3.138882    9.426316
+------------------------------------------------------------------------------
+
+Average marginal effects                                    Number of obs = 74
+Model VCE: OIM
+
+Expression: Pr(foreign), predict()
+dy/dx wrt:  weight
+
+------------------------------------------------------------------------------
+             |            Delta-method
+             |      dy/dx   std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |  -.0003248   .0000258   -12.58   0.000    -.0003755   -.0002742
+------------------------------------------------------------------------------
+
+
+====================================================================================================
+### test / lincom / lrtest / hausman (behavior)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+sysuse auto, clear
+regress price weight mpg
+test weight mpg
+lincom weight - mpg
+quietly regress price weight foreign
+estimates store ols
+hausman ols .
+--- STATA OUTPUT ---
+(1978 automobile data)
+
+      Source |       SS           df       MS      Number of obs   =        74
+-------------+----------------------------------   F(2, 71)        =     14.74
+       Model |   186321280         2  93160639.9   Prob > F        =    0.0000
+    Residual |   448744116        71  6320339.67   R-squared       =    0.2934
+-------------+----------------------------------   Adj R-squared   =    0.2735
+       Total |   635065396        73  8699525.97   Root MSE        =      2514
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+      weight |   1.746559   .6413538     2.72   0.008      .467736    3.025382
+         mpg |  -49.51222   86.15604    -0.57   0.567    -221.3025     122.278
+       _cons |   1946.069    3597.05     0.54   0.590    -5226.245    9118.382
+------------------------------------------------------------------------------
+
+ ( 1)  weight = 0
+ ( 2)  mpg = 0
+
+       F(  2,    71) =   14.74
+            Prob > F =    0.0000
+
+ ( 1)  weight - mpg = 0
+
+------------------------------------------------------------------------------
+       price | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         (1) |   51.25878   85.63919     0.60   0.551    -119.5009    222.0185
+------------------------------------------------------------------------------
+the two models need to be different
+
+
+====================================================================================================
+### estat granger after didregress (statistic gap)
+====================================================================================================
+--- STATA SCRIPT ---
+clear
+set seed 20261041
+set obs 1600
+gen int unit = ceil(_n/8)
+gen int period = 1 + mod(_n-1, 8)
+gen byte treated = (unit > 100) & (period >= 4)
+gen double x1 = rnormal()
+gen double y = 1 + x1 + treated + rnormal()
+didregress (y x1) (treated), group(unit) time(period)
+estat granger
+--- STATA OUTPUT ---
+Number of observations (_N) was 0, now 1,600.
+
+Treatment and time information
+
+Time variable: period
+Control:       treated = 0
+Treatment:     treated = 1
+-----------------------------------
+             |   Control  Treatment
+-------------+---------------------
+Group        |
+        unit |       100        100
+-------------+---------------------
+Time         |
+     Minimum |         1          4
+     Maximum |         1          4
+-----------------------------------
+
+Difference-in-differences regression                     Number of obs = 1,600
+Data type: Repeated cross-sectional
+
+                                 (Std. err. adjusted for 200 clusters in unit)
+------------------------------------------------------------------------------
+             |               Robust
+           y | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+ATET         |
+     treated |
+   (1 vs 0)  |   1.062484   .1068669     9.94   0.000      .851747    1.273221
+------------------------------------------------------------------------------
+Note: ATET estimate adjusted for covariates, group effects, and time effects.
+
+Granger causality test
+H0: No effect in anticipation of treatment
+
+F(2, 199) =   0.39
+ Prob > F = 0.6764

@@ -1414,26 +1414,36 @@ class VAR:
         lags: int | None = 1,
         trend: str = "c",
         subset: Any = None,
+        time: Any = None,
+        exog: Any = None,
+        exog_names: Sequence[str] | None = None,
     ) -> "VAR":
         """Build a VAR from a formula, like every other model in this package.
 
-        Stata writes ``var y1 y2``, naming the endogenous variables positionally. A formula needs
-        something on the left-hand side, so the LEFT side is required and must list the same
-        variables as the right side -- ``var df = ~ lny + dlny`` is the natural spelling and the one
-        Stata users reach for first::
+        Stata writes ``var y1 y2``, naming the endogenous variables positionally. Since a Python
+        formula has no left-hand side for a system, the left side is OPTIONAL: both
 
+            ws.VAR.from_formula("~ lny + dlny", frame, lags=2).fit()
             ws.VAR.from_formula("df = ~ lny + dlny", frame, lags=2).fit()
 
-        ``subset`` takes a boolean mask over the same frame, per R3.4.
+        are accepted. When a left side is present it must be a placeholder (``df``/``y``/``.``)
+        or list the same variables as the right side -- the old, stricter spelling still works.
+
+        ``subset`` takes a boolean mask over the same frame, per R3.4. ``time`` and ``exog`` are
+        the constructor's optional time axis and exogenous regressors; both are aligned to the
+        SAME subset before estimation, so passing an already-filtered frame and a full-length
+        ``time``/``exog`` is a caller error rather than a silent mismatch.
         """
 
-        if "=" not in formula:
-            raise ConsistencyError(
-                "var: the formula must name the endogenous variables, e.g. 'df = ~ lny + dlny'"
-            )
-        left, _, right = formula.partition("=")
-        left = left.strip()
-        right = right.strip().lstrip("~").strip()
+        # The left side is optional. `"~ y1 + y2"` and `"y1 + y2"` both name the endogenous list
+        # directly; the old `"df = ~ y1 + y2"` spelling is still accepted and checked below.
+        if "=" in formula:
+            left, _, right = formula.partition("=")
+            left = left.strip()
+            right = right.strip().lstrip("~").strip()
+        else:
+            left = ""
+            right = formula.strip().lstrip("~").strip()
         variables = [part.strip() for part in right.split("+") if part.strip()]
         if not variables:
             raise ConsistencyError("var: the formula lists no endogenous variables")
@@ -1451,23 +1461,41 @@ class VAR:
                     f"var: variable {name!r} not found; available columns: {list(data.columns)}"
                 )
 
-        # R3.4: `subset` is applied to the FRAME before anything is estimated.
+        # R3.4: `subset` is applied to the FRAME before anything is estimated. `time` and `exog`
+        # must follow the same rows, so a string names a column of the (subset) frame and an
+        # array/Series is sliced by the same mask.
         if subset is not None:
             data = data.loc[subset]
             if data.empty:
                 raise ConsistencyError("var: `subset` selects no rows")
+            if time is not None and not isinstance(time, str):
+                time = np.asarray(time)[subset] if not hasattr(time, "loc") else time.loc[subset]
+            if exog is not None:
+                # A DataFrame exog carries its names, but it still has to follow the subset rows.
+                exog = exog.loc[subset] if hasattr(exog, "loc") else np.asarray(exog)[subset]
+
+        if isinstance(time, str):
+            if time not in data.columns:
+                raise ConsistencyError(
+                    f"var: time variable {time!r} not found; available columns: {list(data.columns)}"
+                )
+            time = data[time].to_numpy()
+        if hasattr(exog, "columns") and exog_names is None:
+            # A DataFrame carries its own names; the constructor will read them.
+            pass
 
         frame = data[list(variables)].dropna()
         # The time axis is OPTIONAL and never guessed from a column name: a caller who wants
-        # Sample: 1982 thru 2013 passes 	ime= to the constructor. Picking "year" by convention
-        # would silently attach the wrong axis on another dataset.
-        time = None
+        # Sample: 1982 thru 2013 passes time= explicitly. Picking "year" by convention would
+        # silently attach the wrong axis on another dataset.
         return cls(
             frame.to_numpy(dtype=float),
             lags=lags,
             trend=trend,
             names=list(variables),
             time=time,
+            exog=exog,
+            exog_names=exog_names,
         )
 
     def _make_model(self, lags: int) -> Any:
@@ -1640,6 +1668,19 @@ class VAR:
 
         Parameters
         ----------
+        cov_type:
+            Stata's ``vce()``: ``"unadjusted"`` (default) or ``"robust"``
+            (White's heteroskedasticity-consistent covariance). Anything else
+            raises. ``cov_kwds`` and ``ssc`` are accepted for signature
+            uniformity (R2.1) but VAR does not support them; passing a
+            non-default value raises instead of being silently ignored.
+        cov_kwds:
+            Not supported by Stata's ``var`` -- it has no cluster or HAC vce.
+            Passing a non-empty mapping raises ``UnsupportedError``.
+        ssc:
+            Not supported: ``ml`` already selects the small-sample convention
+            (``ml=True`` = Stata's ML, ``ml=False`` = ``dfk``). Passing a
+            non-default value raises ``UnsupportedError``.
         ml:
             Report the **maximum-likelihood** residual covariance, which is
             what Stata's ``var`` stores in ``e(Sigma)``/``e(V)``: each equation
@@ -1654,6 +1695,21 @@ class VAR:
             raise ConsistencyError(
                 "var: no lag order given; call select_order() and pass lags= "
                 "explicitly (Stata requires you to choose, too)"
+            )
+        # R2.6 "signatures must be honest": these two were declared in the signature but never read, so
+        # `fit(cov_kwds={"groups": g})` returned the unadjusted covariance silently -- the exact defect
+        # class that hid the unread `cov_type` until 0.6.19. They stay in the signature for R2.1 (the first
+        # four positional arguments must be cov_type/cov_kwds/ssc/level on every estimator), but a non-default
+        # value now raises rather than pretending to do something.
+        if cov_kwds:
+            raise UnsupportedError(
+                "var: cov_kwds is not supported -- Stata's `var` has no cluster or HAC vce; "
+                "use fit(cov_type='robust') for White's vce"
+            )
+        if ssc is not None:
+            raise UnsupportedError(
+                "var: ssc is not supported -- use ml=True (Stata's ML default) or "
+                "ml=False (Stata's `dfk`) to select the small-sample convention"
             )
         # `cov_type` WAS ACCEPTED AND THEN IGNORED -- declared in the signature but never read, so
         # `fit(cov_type="robust")` returned the unadjusted covariance with no signal. MEASURED on

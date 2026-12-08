@@ -30,6 +30,13 @@ probe*.py
 scratch_*
 tmp_*
 
+# One-off real-data capture/comparison scripts from the 2026-12-05 audit. The
+# `scripts/` directory has its own protected DACL, so these low-integrity
+# throwaways cannot be deleted in-session; ignore them explicitly instead.
+scripts/_probe*.py
+scripts/_realdata_*.py
+scripts/_*.py
+
 # Transient writability probe left by a P0 capture run. The platform denies
 # deleting anything under tests/ (protected DACL, low-integrity token), so this
 # file stays as a self-identifying, non-evidence JSON stub. Never commit it: it

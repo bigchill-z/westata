@@ -7,6 +7,48 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.3] - 2026-12-08
+
+### Added
+
+- **`VAR.from_formula` accepts a one-sided formula and forwards `time`/`exog`.** The left side used to be
+  mandatory and had to repeat the right side (or be a `df`/`y`/`.` placeholder) for zero information:
+
+      ws.VAR.from_formula("~ lny + dlny", frame, lags=2).fit()   # new
+      ws.VAR.from_formula("df = ~ lny + dlny", frame, lags=2).fit()  # still works
+
+  `time` (a column name or an aligned array) and `exog`/`exog_names` -- all supported by the constructor
+  but unreachable through the documented entry point -- are now forwarded. `subset` applies to the frame
+  FIRST, and a full-length `time`/`exog` is sliced to the same rows; a DataFrame `exog` follows the subset
+  too (it used to be left full-length and failed with a length mismatch).
+
+### Changed
+
+- **`VAR.fit()` no longer silently ignores `cov_kwds` and `ssc`.** Both stay in the signature -- R2.1 requires
+  `fit(cov_type, cov_kwds, ssc, level, ...)` on every estimator so `.fit("HC1")` means the same thing on all
+  65 classes -- but a non-default value now raises `UnsupportedError` instead of being accepted and dropped.
+  Stata's `var` has no cluster/HAC vce, and `ml` already selects the small-sample convention (`ml=True` ML,
+  `ml=False` `dfk`), so there is nothing honest for a second covariance knob to do. The error names the
+  supported alternatives (`fit(cov_type="robust")`, `ml=True`/`ml=False`).
+
+  This is the same defect class as the unread `cov_type` fixed in 0.6.19: a declared parameter that the body
+  never reads is invisible when you compare against Stata's default output.
+
+### Documentation
+
+- **Nine `ws.VAR(...)` examples in the API prose sources stop throwing the DataFrame's column names away
+  and then passing them back via `names=`.** `ws.VAR(base[["y", "x1"]].to_numpy(), lags=1, names=["y", "x1"])`
+  is the same model as `ws.VAR(base[["y", "x1"]], lags=1)` -- verified to 0.0 on coefficients and identical
+  standard errors. The one example built from a bare `np.column_stack(...)` ndarray keeps `names=`, since an
+  ndarray has no columns to inherit from.
+
+  The generated `API.md`/`api_data.json` are NOT regenerated as part of this change: they are already stale
+  (they describe 0.6.17 while the source is 0.7.2), and another in-flight change is editing the same prose
+  sources. Regenerating now would fold unfinished work into the manual. A single regeneration should follow
+  once those edits settle.
+
+---
+
 ## [0.7.2] - 2026-12-07
 
 ### Fixed

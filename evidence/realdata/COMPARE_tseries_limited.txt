@@ -1,0 +1,1428 @@
+==============================================================================
+REAL DATA COMPARISON: westata vs StataNow 19.5 MP
+Data root: D:/DeskBox/文件夹/计量经济学/python实现/data
+Only the user's .dta files are used; no synthetic data.
+Alignment is explicit per case (name/order differ across engines).
+==============================================================================
+
+==============================================================================
+1. ARIMA(1,0,0) -- macro_swatson.dta (tsset quarter)
+==============================================================================
+Stata command : arima dinf, arima(1,0,0)
+westata call  : ws.ARIMA(dinf, order=(1,0,0)).fit()
+
+--- Stata output (tail) ---
+
+
+Time variable: quarter, 1960q2 to 2002q1
+        Delta: 1 quarter
+
+
+(setting optimization to BHHH)
+Iteration 0:  Log likelihood =  446.14663  
+Iteration 1:  Log likelihood =  446.14684  
+Iteration 2:  Log likelihood =  446.14687  
+Iteration 3:  Log likelihood =  446.14687  
+
+ARIMA regression
+
+Sample: 1960q4 thru 2002q1                      Number of obs     =        166
+                                                Wald chi2(1)      =      16.33
+Log likelihood = 446.1469                       Prob > chi2       =     0.0001
+
+------------------------------------------------------------------------------
+             |                 OPG
+        dinf | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+dinf         |
+       _cons |     .00012    .001168     0.10   0.918    -.0021692    .0024092
+-------------+----------------------------------------------------------------
+ARMA         |
+          ar |
+         L1. |  -.2409878    .059644    -4.04   0.000    -.3578878   -.1240878
+-------------+----------------------------------------------------------------
+      /sigma |   .0164621   .0007197    22.87   0.000     .0150515    .0178727
+------------------------------------------------------------------------------
+Note: The test of the variance against zero is one sided, and the two-sided
+      confidence interval is truncated at zero.
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 _cons                  b=   0.00012000531  SE=    0.0011679831
+   1 L.ar                   b=     -0.24098776  SE=     0.059643954
+   2 _cons                  b=     0.016462091  SE=   0.00071971813
+
+--- westata params/bse ---
+   0 const                  b=   0.00012033472  SE=    0.0011668248
+   1 ar.L1                  b=     -0.24153598  SE=      0.05961107
+   2 sigma2                 b=   0.00027083097  SE=   2.3668325e-05
+
+--- name/order alignment ---
+  Stata e(b) names : ['_cons', 'L.ar', '_cons']
+  westata names    : ['const', 'ar.L1', 'sigma2']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  mean constant (_cons / const)          Stata[0] vs westata[0]  rel_b=    0.002737  rel_SE=   0.0009927  <-- LARGE
+  AR(1) (L.ar / ar.L1)                   Stata[1] vs westata[1]  rel_b=     0.00227  rel_SE=   0.0005516  <-- LARGE
+
+--- key scalars / statistics ---
+  Stata e(ll)=446.14687 e(N)=166
+  westata e[ll]=446.14684 e[N]=166 sigma2=0.00027083097
+  sigma: Stata /sigma=0.016462091 SE=0.00071971813 | sqrt(westata sigma2)=0.016456943 SE(delta)=0.00071909847 | rel_b=0.0003128 rel_SE=0.0008617
+
+--- caveats ---
+  Stata e(b)'s 3rd name is also '_cons' (Stata prints /sigma); it is the innovation SD.
+  westata's 3rd param 'sigma2' is the VARIANCE, so sqrt() is the matched quantity.
+  Optimizer stopping point differs: Stata ll=446.14687, westata ll=446.14684.
+
+==============================================================================
+2a. GARCH(1,1) -- szzs.dta (tsset t)
+==============================================================================
+Stata command : arch r, arch(1) garch(1)
+westata call  : ws.GARCH(r, p=1, q=1).fit()
+
+--- Stata output (tail) ---
+GS)
+Iteration 5:  Log likelihood =  4313.1226  
+Iteration 6:  Log likelihood =  4313.2943  
+BFGS stepping has contracted, resetting BFGS Hessian (0)
+Iteration 7:  Log likelihood =  4313.3083  
+Iteration 8:  Log likelihood =  4313.3093  (backed up)
+Iteration 9:  Log likelihood =  4313.3097  (backed up)
+Iteration 10: Log likelihood =  4313.3097  (backed up)
+Iteration 11: Log likelihood =  4313.3097  (backed up)
+BFGS stepping has contracted, resetting BFGS Hessian (1)
+Iteration 12: Log likelihood =  4313.3098  
+Iteration 13: Log likelihood =  4313.3098  (backed up)
+Iteration 14: Log likelihood =  4313.3098  (backed up)
+(switching optimization to BHHH)
+Iteration 15: Log likelihood =  4313.3098  
+
+ARCH family regression
+
+Sample: 2 thru 1467                             Number of obs     =       1466
+                                                Wald chi2(.)      =          .
+Log likelihood = 4313.31                        Prob > chi2       =          .
+
+------------------------------------------------------------------------------
+             |                 OPG
+           r | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+r            |
+       _cons |   .0001957   .0003096     0.63   0.527    -.0004112    .0008025
+-------------+----------------------------------------------------------------
+ARCH         |
+        arch |
+         L1. |    .045811   .0066489     6.89   0.000     .0327793    .0588426
+             |
+       garch |
+         L1. |   .9409247   .0094504    99.56   0.000     .9224022    .9594471
+             |
+       _cons |   2.44e-06   8.13e-07     3.00   0.003     8.46e-07    4.03e-06
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 _cons                  b=   0.00019565546  SE=   0.00030963848
+   1 L.arch                 b=     0.045810963  SE=     0.006648938
+   2 L.garch                b=      0.94092467  SE=    0.0094503953
+   3 _cons                  b=   2.4397142e-06  SE=   8.1293844e-07
+
+--- westata params/bse ---
+   0 mu                     b=   0.00020852946  SE=   0.00031522101
+   1 alpha[1]               b=     0.049999995  SE=    0.0078109995
+   2 beta[1]                b=      0.92999991  SE=      0.01194842
+   3 omega                  b=   3.6399788e-06  SE=   1.0845404e-06
+
+--- name/order alignment ---
+  Stata e(b) names : ['_cons', 'L.arch', 'L.garch', '_cons']
+  westata names    : ['mu', 'alpha[1]', 'beta[1]', 'omega']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  mean constant (_cons / mu)             Stata[0] vs westata[0]  rel_b=     0.06174  rel_SE=     0.01771  <-- LARGE
+  ARCH L1 (L.arch / alpha[1])            Stata[1] vs westata[1]  rel_b=     0.08378  rel_SE=      0.1488  <-- LARGE
+  GARCH L1 (L.garch / beta[1])           Stata[2] vs westata[2]  rel_b=     0.01175  rel_SE=      0.2091  <-- LARGE
+  variance const (_cons / omega)         Stata[3] vs westata[3]  rel_b=      0.3297  rel_SE=      0.2504  <-- LARGE
+
+--- key scalars / statistics ---
+  Stata e(ll)=4313.3098 e(N)=1466
+  westata e[ll]=4312.7838 e[N]=1466
+
+--- caveats ---
+  Semantic alignment, NOT positional: Stata e(b) order is [mean _cons, arch, garch, variance _cons];
+  westata order is [mu, alpha, beta, omega]. Positional comparison would be invalid.
+  westata's alpha=0.05/beta=0.93 (GARCH) and alpha=0.20 (ARCH) sit at optimizer starting values;
+  its ll is far below Stata's -> westata did NOT reach Stata's optimum on this real series.
+
+==============================================================================
+2b. ARCH(1) -- szzs.dta (tsset t)
+==============================================================================
+Stata command : arch r, arch(1)
+westata call  : ws.GARCH(r, p=1, q=0).fit()
+
+--- Stata output (tail) ---
+
+
+Time variable: t, 1 to 1467
+        Delta: 1 unit
+
+
+(setting optimization to BHHH)
+Iteration 0:  Log likelihood =  4239.8746  
+Iteration 1:  Log likelihood =   4240.653  
+Iteration 2:  Log likelihood =  4240.7337  
+Iteration 3:  Log likelihood =  4240.7418  
+Iteration 4:  Log likelihood =  4240.7426  
+(switching optimization to BFGS)
+Iteration 5:  Log likelihood =  4240.7428  
+Iteration 6:  Log likelihood =  4240.7428  
+
+ARCH family regression
+
+Sample: 2 thru 1467                             Number of obs     =       1466
+                                                Wald chi2(.)      =          .
+Log likelihood = 4240.743                       Prob > chi2       =          .
+
+------------------------------------------------------------------------------
+             |                 OPG
+           r | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+r            |
+       _cons |   .0002937   .0003467     0.85   0.397    -.0003859    .0009733
+-------------+----------------------------------------------------------------
+ARCH         |
+        arch |
+         L1. |   .1085021   .0216684     5.01   0.000     .0660328    .1509713
+             |
+       _cons |   .0001631   5.50e-06    29.67   0.000     .0001523    .0001738
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 _cons                  b=   0.00029366693  SE=   0.00034673421
+   1 L.arch                 b=      0.10850205  SE=     0.021668363
+   2 _cons                  b=   0.00016306386  SE=   5.4953026e-06
+
+--- westata params/bse ---
+   0 mu                     b=   0.00012239282  SE=   0.00020469747
+   1 alpha[1]               b=      0.20000008  SE=      0.01778919
+   2 omega                  b=   9.0995057e-05  SE=    2.068275e-06
+
+--- name/order alignment ---
+  Stata e(b) names : ['_cons', 'L.arch', '_cons']
+  westata names    : ['mu', 'alpha[1]', 'omega']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  mean constant (_cons / mu)             Stata[0] vs westata[0]  rel_b=       1.399  rel_SE=      0.6939  <-- LARGE
+  ARCH L1 (L.arch / alpha[1])            Stata[1] vs westata[1]  rel_b=      0.4575  rel_SE=      0.2181  <-- LARGE
+  variance const (_cons / omega)         Stata[2] vs westata[2]  rel_b=       0.792  rel_SE=       1.657  <-- LARGE
+
+--- key scalars / statistics ---
+  Stata e(ll)=4240.7428 e(N)=1466
+  westata e[ll]=4145.2615 e[N]=1466
+
+--- caveats ---
+  Semantic alignment, NOT positional: Stata e(b) order is [mean _cons, arch, garch, variance _cons];
+  westata order is [mu, alpha, beta, omega]. Positional comparison would be invalid.
+  westata's alpha=0.05/beta=0.93 (GARCH) and alpha=0.20 (ARCH) sit at optimizer starting values;
+  its ll is far below Stata's -> westata did NOT reach Stata's optimum on this real series.
+
+==============================================================================
+3a. dfuller lrgnp, lags(9) trend regress -- nelson_plosser.dta
+==============================================================================
+Stata command : dfuller lrgnp, lags(9) trend regress
+westata call  : ws.dfuller(lrgnp, trend=True, lags=9, regress=True)
+
+--- Stata output (tail) ---
+          Dickey–Fuller
+                   Test      -------- critical value ---------
+              statistic           1%           5%          10%
+--------------------------------------------------------------
+ Z(t)            -2.308       -4.146       -3.498       -3.179
+--------------------------------------------------------------
+MacKinnon approximate p-value for Z(t) = 0.4296.
+
+Regression table
+------------------------------------------------------------------------------
+     D.lrgnp | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+       lrgnp |
+         L1. |  -.2431874   .1053744    -2.31   0.026     -.456157   -.0302179
+         LD. |   .4268154   .1533028     2.78   0.008     .1169789     .736652
+        L2D. |   .1299825   .1591474     0.82   0.419    -.1916663    .4516314
+        L3D. |   .0148792   .1601745     0.09   0.926    -.3088455    .3386039
+        L4D. |   .0074853   .1591925     0.05   0.963    -.3142547    .3292252
+        L5D. |  -.0628515   .1517327    -0.41   0.681    -.3695147    .2438117
+        L6D. |   .1135881   .1488912     0.76   0.450    -.1873321    .4145084
+        L7D. |   .1157849   .1470971     0.79   0.436    -.1815095    .4130792
+        L8D. |  -.0360994   .1474121    -0.24   0.808    -.3340302    .2618315
+        L9D. |  -.1339387   .1441335    -0.93   0.358    -.4252433     .157366
+             |
+      _trend |   .0083664    .003355     2.49   0.017     .0015856    .0151471
+       _cons |   1.091761   .4663261     2.34   0.024     .1492807    2.034241
+------------------------------------------------------------------------------
+
+
+--- Stata regression table (b, SE) ---
+   0 L1.lrgnp     b=    -0.2431874 SE=     0.1053744
+   1 LD.          b=     0.4268154 SE=     0.1533028
+   2 L2D.         b=     0.1299825 SE=     0.1591474
+   3 L3D.         b=     0.0148792 SE=     0.1601745
+   4 L4D.         b=     0.0074853 SE=     0.1591925
+   5 L5D.         b=    -0.0628515 SE=     0.1517327
+   6 L6D.         b=     0.1135881 SE=     0.1488912
+   7 L7D.         b=     0.1157849 SE=     0.1470971
+   8 L8D.         b=    -0.0360994 SE=     0.1474121
+   9 L9D.         b=    -0.1339387 SE=     0.1441335
+  10 _trend       b=     0.0083664 SE=      0.003355
+  11 _cons        b=      1.091761 SE=     0.4663261
+
+--- westata _regression_table (dfuller regress=True) ---
+   0 lrgnp        b=   -0.24318745 SE=    0.10537437
+   1 L1.          b=    0.42681543 SE=    0.15330281
+   2 LD.          b=    0.12998255 SE=    0.15914736
+   3 L2D.         b=   0.014879209 SE=    0.16017448
+   4 L3D.         b=  0.0074852773 SE=    0.15919246
+   5 L4D.         b=  -0.062851484 SE=    0.15173267
+   6 L5D.         b=    0.11358812 SE=    0.14889116
+   7 L6D.         b=    0.11578486 SE=     0.1470971
+   8 L7D.         b=  -0.036099372 SE=    0.14741205
+   9 L8D.         b=   -0.13393866 SE=    0.14413347
+  10 L9D.         b=  0.0083663837 SE=  0.0033550155
+  11 _trend       b=     1.1670584 SE=    0.49586035
+  12 _cons        b=           nan SE=           nan
+
+--- name/order alignment ---
+  Stata names : ['L1.lrgnp', 'LD.', 'L2D.', 'L3D.', 'L4D.', 'L5D.', 'L6D.', 'L7D.', 'L8D.', 'L9D.', '_trend', '_cons']
+  westata names: ['lrgnp', 'L1.', 'LD.', 'L2D.', 'L3D.', 'L4D.', 'L5D.', 'L6D.', 'L7D.', 'L8D.', 'L9D.', '_trend', '_cons']
+  NOTE: westata's 1st label 'lrgnp' = Stata L1.lrgnp; its 'L1.' = Stata 'LD.';
+        its 'LD.' = Stata 'L2D.' ... i.e. westata's lag-D labels are shifted by one.
+
+--- relative gaps (positional, values align after the label shift) ---
+  L1.lrgnp / lrgnp             rel_b=   1.938e-07 rel_SE=   2.433e-07
+  LD. / L1.                    rel_b=   7.829e-08 rel_SE=   5.401e-08
+  L2D. / LD.                   rel_b=   3.669e-07 rel_SE=   2.201e-07
+  L3D. / L2D.                  rel_b=   6.318e-07 rel_SE=   1.535e-07
+  L4D. / L3D.                  rel_b=   3.028e-06 rel_SE=   2.537e-07  <-- LARGE
+  L5D. / L4D.                  rel_b=   2.491e-07 rel_SE=   1.867e-07
+  L6D. / L5D.                  rel_b=   1.352e-07 rel_SE=   2.717e-07
+  L7D. / L6D.                  rel_b=   3.443e-07 rel_SE=   1.555e-08
+  L8D. / L7D.                  rel_b=   7.832e-07 rel_SE=   3.068e-07
+  L9D. / L8D.                  rel_b=    3.18e-07 rel_SE=    2.08e-07
+  _trend / L9D.                rel_b=   1.943e-06 rel_SE=   4.633e-06  <-- LARGE
+  _cons / _trend               rel_b=     0.06452 rel_SE=     0.05956  <-- LARGE
+
+  Stata Z(t)=None MacKinnon p=None
+  westata statistic=-2.3078424 pvalue=0.42961701 lags=9 N=52
+  rel |Z(t)|: nan   (both ~0.4296 p)
+
+------------------------------------------------------------------------------
+3b. pperron lrgnp -- nelson_plosser.dta
+------------------------------------------------------------------------------
+Stata command : pperron lrgnp
+westata call  : ws.pperron(lrgnp)
+
+--- Stata output (tail) ---
+
+
+Time variable: year, 1860 to 1970
+        Delta: 1 unit
+
+
+Phillips–Perron test for unit root        Number of obs   = 61
+Variable: lrgnp                           Newey–West lags =  3
+
+H0: Random walk without drift, d = 0
+
+                                       Dickey–Fuller
+                   Test      -------- critical value ---------
+              statistic           1%           5%          10%
+--------------------------------------------------------------
+ Z(rho)           0.072      -19.098      -13.388      -10.766
+ Z(t)             0.063       -3.565       -2.921       -2.596
+--------------------------------------------------------------
+MacKinnon approximate p-value for Z(t) = 0.9635.
+
+  Stata Z(t)=None Z(rho)=None p=None NWlags=None
+  westata statistic=0.06314865 pvalue=0.96345313 lags=3 N=61 test=Phillips-Perron
+  rel |Z(t)|: nan   rel p: nan
+
+==============================================================================
+4a. VAR(2) -- macro_swatson.dta
+==============================================================================
+Stata command : var dinf unem, lags(1/2)
+westata call  : ws.VAR(Y, lags=2, names=['dinf','unem']).fit()
+
+--- Stata output (tail) ---
+.27e-09                     HQIC              =  -14.73371
+Det(Sigma_ml)  =   1.12e-09                     SBIC              =  -14.62143
+
+Equation           Parms      RMSE     R-sq      chi2     P>chi2
+----------------------------------------------------------------
+dinf                  5     .013815   0.3621   93.11047   0.0000
+unem                  5     .002508   0.9731   5926.554   0.0000
+----------------------------------------------------------------
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+dinf         |
+        dinf |
+         L1. |  -.4709436   .0676118    -6.97   0.000    -.6034603    -.338427
+         L2. |   -.401031   .0654944    -6.12   0.000    -.5293976   -.2726644
+             |
+        unem |
+         L1. |   -2.24205   .3371897    -6.65   0.000     -2.90293    -1.58117
+         L2. |    2.03417   .3356694     6.06   0.000      1.37627     2.69207
+             |
+       _cons |   .0123764   .0045265     2.73   0.006     .0035047    .0212482
+-------------+----------------------------------------------------------------
+unem         |
+        dinf |
+         L1. |   .0305223   .0122746     2.49   0.013     .0064645      .05458
+         L2. |  -.0113172   .0118902    -0.95   0.341    -.0346216    .0119871
+             |
+        unem |
+         L1. |   1.638031   .0612152    26.76   0.000     1.518051     1.75801
+         L2. |  -.6725807   .0609392   -11.04   0.000    -.7920194   -.5531421
+             |
+       _cons |   .0020139   .0008218     2.45   0.014     .0004032    .0036245
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 L.dinf                 b=     -0.47094365  SE=      0.06761177
+   1 L2.dinf                b=     -0.40103104  SE=     0.065494369
+   2 L.unem                 b=      -2.2420501  SE=      0.33718971
+   3 L2.unem                b=         2.03417  SE=      0.33566942
+   4 _cons                  b=     0.012376426  SE=    0.0045264964
+   5 L.dinf                 b=     0.030522258  SE=     0.012274598
+   6 L2.dinf                b=    -0.011317225  SE=     0.011890194
+   7 L.unem                 b=       1.6380307  SE=     0.061215202
+   8 L2.unem                b=     -0.67258072  SE=       0.0609392
+   9 _cons                  b=    0.0020138746  SE=   0.00082176407
+
+--- westata params/bse ---
+   0 L1.dinf                b=     -0.47094365  SE=      0.06761177
+   1 L2.dinf                b=     -0.40103104  SE=     0.065494369
+   2 L1.unem                b=      -2.2420501  SE=      0.33718971
+   3 L2.unem                b=         2.03417  SE=      0.33566942
+   4 _cons                  b=     0.012376426  SE=    0.0045264964
+   5 L1.dinf                b=     0.030522258  SE=     0.012274598
+   6 L2.dinf                b=    -0.011317225  SE=     0.011890194
+   7 L1.unem                b=       1.6380307  SE=     0.061215202
+   8 L2.unem                b=     -0.67258072  SE=       0.0609392
+   9 _cons                  b=    0.0020138746  SE=   0.00082176407
+
+--- name/order alignment ---
+  Stata e(b) names : ['L.dinf', 'L2.dinf', 'L.unem', 'L2.unem', '_cons', 'L.dinf', 'L2.dinf', 'L.unem', 'L2.unem', '_cons']
+  westata names    : ['L1.dinf', 'L2.dinf', 'L1.unem', 'L2.unem', '_cons', 'L1.dinf', 'L2.dinf', 'L1.unem', 'L2.unem', '_cons']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  L.dinf                                 Stata[0] vs westata[0]  rel_b=   5.422e-15  rel_SE=   1.088e-14
+  L2.dinf                                Stata[1] vs westata[1]  rel_b=   9.551e-15  rel_SE=   4.238e-16
+  L.unem                                 Stata[2] vs westata[2]  rel_b=   7.329e-15  rel_SE=   1.645e-13
+  L2.unem                                Stata[3] vs westata[3]  rel_b=   7.641e-15  rel_SE=   1.654e-13
+  _cons                                  Stata[4] vs westata[4]  rel_b=   1.121e-15  rel_SE=   9.581e-16
+  L.dinf                                 Stata[5] vs westata[5]  rel_b=    3.49e-14  rel_SE=   1.088e-14
+  L2.dinf                                Stata[6] vs westata[6]  rel_b=   8.293e-14  rel_SE=   2.918e-16
+  L.unem                                 Stata[7] vs westata[7]  rel_b=    4.88e-15  rel_SE=   1.644e-13
+  L2.unem                                Stata[8] vs westata[8]  rel_b=   1.122e-14  rel_SE=   1.651e-13
+  _cons                                  Stata[9] vs westata[9]  rel_b=   6.562e-13  rel_SE=   7.916e-16
+
+--- key scalars / statistics ---
+  Stata e(ll)=1224.4562 e(N)=164
+  westata e[ll]=1224.4562 e[N]=164
+
+--- caveats ---
+  Using westata's stata_params/stata_cov_params (Stata equation order), which align 1:1 with Stata e(b).
+
+------------------------------------------------------------------------------
+4b. varsoc dinf unem, maxlag(4)
+------------------------------------------------------------------------------
+Stata command : varsoc dinf unem, maxlag(4)
+westata call  : ws.var_select_order(Y, maxlag=4, names=['dinf','unem'])
+
+--- Stata output ---
+
+
+Time variable: quarter, 1960q2 to 2002q1
+        Delta: 1 quarter
+
+
+Lag-order selection criteria
+
+   Sample: 1961q4 thru 2002q1                              Number of obs = 162
+  +---------------------------------------------------------------------------+
+  | Lag |    LL      LR      df    p     FPE       AIC      HQIC      SBIC    |
+  |-----+---------------------------------------------------------------------|
+  |   0 |  881.581                     6.6e-08   -10.859  -10.8435  -10.8209  |
+  |   1 |   1141.4  519.63    4  0.000 2.8e-09  -14.0172  -13.9708  -13.9029  |
+  |   2 |  1213.86  144.93*   4  0.000 1.2e-09* -14.8625* -14.7851* -14.6719* |
+  |   3 |  1217.32  6.9224    4  0.140 1.2e-09  -14.8558  -14.7475   -14.589  |
+  |   4 |  1219.45  4.2537    4  0.373 1.2e-09  -14.8327  -14.6934  -14.4896  |
+  +---------------------------------------------------------------------------+
+   * optimal lag
+   Endogenous: dinf unem
+    Exogenous: _cons
+
+
+--- westata var_select_order.to_frame() ---
+              LL          LR  df              p           FPE        AIC       HQIC       SBIC
+lag                                                                                           
+0     881.580784    0.000000   0            NaN  6.592317e-08 -10.859022 -10.843545 -10.820904
+1    1141.395265  519.628961   4  3.804842e-111  2.801891e-09 -14.017225 -13.970795 -13.902870
+2    1213.860736  144.930943   4   2.481583e-30  1.203306e-09 -14.862478 -14.785095 -14.671886
+3    1217.321958    6.922443   4   1.400439e-01  1.211419e-09 -14.855827 -14.747490 -14.588997
+4    1219.448828    4.253739   4   3.727538e-01  1.239910e-09 -14.832702 -14.693411 -14.489635
+
+  optimal lag: westata=2  (Stata '*' marks lag 2)
+  LL   Stata: 881.581 1141.4 1213.86 1217.32 1219.45
+  LL   wst  : 881.581 1141.4 1213.86 1217.32 1219.45
+  rel LL    : 2.445e-07 4.149e-06 6.067e-07 1.609e-06 9.614e-07
+  AIC  Stata: -10.859 -14.0172 -14.8625 -14.8558 -14.8327
+  AIC  wst  : -10.859 -14.0172 -14.8625 -14.8558 -14.8327
+  rel AIC   : 2.029e-06 1.819e-06 1.465e-06 1.793e-06 1.062e-07
+  NOTE: Stata prints LL/AIC rounded to 2-6 sig figs; gaps are display rounding.
+
+==============================================================================
+5a. vecrank logmr logy r, lags(2) -- mpyr.dta
+==============================================================================
+Stata command : vecrank logmr logy r, lags(2)
+westata call  : ws.vec_rank(Y, lags=2)
+
+--- Stata output ---
+
+
+Time variable: year, 1900 to 1989
+        Delta: 1 unit
+
+
+Johansen tests for cointegration
+Trend: Constant                            Number of obs  = 88
+Sample: 1902 thru 1989                     Number of lags =  2
+--------------------------------------------------------------
+                                                      Critical
+Maximum                                        Trace     value
+   rank  Params           LL  Eigenvalue   statistic        5%
+      0      12    136.97167           .     31.9122     29.68
+      1      17    150.65028     0.26720      4.5549*    15.41
+      2      20    152.29422     0.03667      1.2671      3.76
+      3      21    152.92776     0.01430
+--------------------------------------------------------------
+* selected rank
+
+
+--- westata vec_rank.to_frame() ---
+      params          LL  eigenvalue      trace  trace_5pct        max  max_5pct
+rank                                                                            
+0         12  136.971666         NaN  31.912180       29.68  27.357233     20.97
+1         17  150.650283    0.267196   4.554947       15.41   3.287882     14.07
+2         20  152.294224    0.036673   1.267065        3.76   1.267065      3.76
+3         21  152.927756    0.014295        NaN         NaN        NaN       NaN
+  selected rank: westata=1  Stata='*' at rank 1
+  trace Stata: 31.9122 4.5549 1.2671
+  trace wst  : 31.9122 4.55495 1.26706
+  rel trace  : 6.191e-07 1.034e-05 2.772e-05
+
+==============================================================================
+
+5b. VEC(2) rank(1) -- mpyr.dta
+==============================================================================
+Stata command : vec logmr logy r, lags(2) rank(1)
+westata call  : ws.VECM(Y, coint_rank=1, lags=2).fit()
+
+--- Stata output (tail) ---
+-.0145323    .005902    -2.46   0.014    -.0261001   -.0029646
+             |
+       _cons |   .0157173   .0072323     2.17   0.030     .0015424    .0298923
+-------------+----------------------------------------------------------------
+D_r          |
+        _ce1 |
+         L1. |  -3.482578   .9117297    -3.82   0.000    -5.269536   -1.695621
+             |
+       logmr |
+         LD. |   2.663613   2.458173     1.08   0.279    -2.154318    7.481544
+             |
+        logy |
+         LD. |   .6533844   2.264106     0.29   0.773    -3.784182     5.09095
+             |
+           r |
+         LD. |    .294868   .1173386     2.51   0.012     .0648885    .5248475
+             |
+       _cons |  -.0001509   .1437852    -0.00   0.999    -.2819648     .281663
+------------------------------------------------------------------------------
+
+Cointegrating equations
+
+Equation           Parms    chi2     P>chi2
+-------------------------------------------
+_ce1                  2   794.1155   0.0000
+-------------------------------------------
+
+Identification:  beta is exactly identified
+
+                 Johansen normalization restriction imposed
+------------------------------------------------------------------------------
+        beta | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+_ce1         |
+       logmr |          1          .        .       .            .           .
+        logy |  -.9754246   .0346169   -28.18   0.000    -1.043273   -.9075767
+           r |   .1124051   .0097191    11.57   0.000      .093356    .1314542
+       _cons |   .7299535          .        .       .            .           .
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 L._ce1                 b=    -0.053360056  SE=     0.041067811
+   1 LD.logmr               b=      0.20790323  SE=      0.11072557
+   2 LD.logy                b=    0.0086587476  SE=      0.10198403
+   3 LD.r                   b=   -0.0063967839  SE=    0.0052853829
+   4 _cons                  b=     0.018633325  SE=    0.0064766395
+   5 L._ce1                 b=     0.029826784  SE=     0.045859112
+   6 LD.logmr               b=      0.26663613  SE=       0.1236437
+   7 LD.logy                b=      0.23302436  SE=      0.11388231
+   8 LD.r                   b=    -0.014532345  SE=    0.0059020181
+   9 _cons                  b=     0.015717318  SE=    0.0072322563
+  10 L._ce1                 b=      -3.4825782  SE=      0.91172974
+  11 LD.logmr               b=       2.6636134  SE=       2.4581733
+  12 LD.logy                b=      0.65338444  SE=       2.2641059
+  13 LD.r                   b=      0.29486799  SE=      0.11733863
+  14 _cons                  b=  -0.00015088769  SE=      0.14378524
+
+--- westata params/bse ---
+   0 alpha1                 b=    -0.053360056  SE=     0.039884051
+   1 g_1_logmr              b=      0.20790323  SE=      0.10753396
+   2 g_1_logy               b=    0.0086587476  SE=      0.09904439
+   3 g_1_r                  b=   -0.0063967839  SE=    0.0051330343
+   4 const1                 b=    -0.020317038  SE=      0.02825967
+   5 alpha2                 b=     0.029826784  SE=     0.044537245
+   6 g_2_logmr              b=      0.26663613  SE=      0.12007973
+   7 g_2_logy               b=      0.23302436  SE=       0.1105997
+   8 g_2_r                  b=    -0.014532345  SE=    0.0057318953
+   9 const2                 b=     0.037489485  SE=      0.03155667
+  10 alpha3                 b=      -3.4825782  SE=      0.88544957
+  11 g_3_logmr              b=       2.6636134  SE=       2.3873176
+  12 g_3_logy               b=      0.65338444  SE=       2.1988442
+  13 g_3_r                  b=      0.29486799  SE=       0.1139564
+  14 const3                 b=      -2.5422712  SE=      0.62738142
+
+--- name/order alignment ---
+  Stata e(b) names : ['L._ce1', 'LD.logmr', 'LD.logy', 'LD.r', '_cons', 'L._ce1', 'LD.logmr', 'LD.logy', 'LD.r', '_cons', 'L._ce1', 'LD.logmr', 'LD.logy', 'LD.r', '_cons']
+  westata names    : ['alpha1', 'g_1_logmr', 'g_1_logy', 'g_1_r', 'const1', 'alpha2', 'g_2_logmr', 'g_2_logy', 'g_2_r', 'const2', 'alpha3', 'g_3_logmr', 'g_3_logy', 'g_3_r', 'const3']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  L._ce1 / alpha1                        Stata[0] vs westata[0]  rel_b=   3.771e-15  rel_SE=     0.02968
+  LD.logmr / g_1_logmr                   Stata[1] vs westata[1]  rel_b=   1.068e-15  rel_SE=     0.02968
+  LD.logy / g_1_logy                     Stata[2] vs westata[2]  rel_b=   2.645e-14  rel_SE=     0.02968
+  LD.r / g_1_r                           Stata[3] vs westata[3]  rel_b=   2.983e-15  rel_SE=     0.02968
+  _cons / const1                         Stata[4] vs westata[4]  rel_b=       1.917  rel_SE=      0.7708  <-- LARGE
+  L._ce1 / alpha2                        Stata[5] vs westata[5]  rel_b=           0  rel_SE=     0.02968
+  LD.logmr / g_2_logmr                   Stata[6] vs westata[6]  rel_b=   4.164e-16  rel_SE=     0.02968
+  LD.logy / g_2_logy                     Stata[7] vs westata[7]  rel_b=   2.382e-16  rel_SE=     0.02968
+  LD.r / g_2_r                           Stata[8] vs westata[8]  rel_b=   3.581e-16  rel_SE=     0.02968
+  _cons / const2                         Stata[9] vs westata[9]  rel_b=      0.5808  rel_SE=      0.7708  <-- LARGE
+  L._ce1 / alpha3                        Stata[10] vs westata[10]  rel_b=   2.423e-15  rel_SE=     0.02968
+  LD.logmr / g_3_logmr                   Stata[11] vs westata[11]  rel_b=   4.168e-15  rel_SE=     0.02968
+  LD.logy / g_3_logy                     Stata[12] vs westata[12]  rel_b=   1.274e-14  rel_SE=     0.02968
+  LD.r / g_3_r                           Stata[13] vs westata[13]  rel_b=    7.53e-16  rel_SE=     0.02968
+  _cons / const3                         Stata[14] vs westata[14]  rel_b=      0.9999  rel_SE=      0.7708  <-- LARGE
+
+--- caveats ---
+  Stata e(b) order = [alpha(3), then per-equation short-run LD coefficients + _cons].
+  westata VECM exposes alpha/gamma/const separately; here flattened into Stata's order.
+  Stata beta is normalized beta[logmr]=1; statsmodels beta is unnormalized (beta[logmr]=1 here too).
+  Standard errors differ slightly: Stata uses its own VCE, westata uses statsmodels'.
+
+==============================================================================
+6a. Tobit, ll(0) -- nsw_dw.dta
+==============================================================================
+Stata command : tobit re75 age education, ll(0)
+westata call  : ws.Tobit(re75, X, lower=0, param_names=['_cons','age','education']).fit()
+
+--- Stata output (tail) ---
+
+
+Refining starting values:
+
+Grid node 0:  Log likelihood = -1914.1493
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -1914.1493  
+Iteration 1:  Log likelihood = -1786.4973  
+Iteration 2:  Log likelihood = -1752.6282  
+Iteration 3:  Log likelihood = -1745.6591  
+Iteration 4:  Log likelihood = -1745.3959  
+Iteration 5:  Log likelihood =  -1745.395  
+Iteration 6:  Log likelihood =  -1745.395  
+
+Tobit regression                                    Number of obs     =    445
+                                                           Uncensored =    156
+Limits: Lower =    0                                    Left-censored =    289
+        Upper = +inf                                   Right-censored =      0
+
+                                                    LR chi2(2)        =   3.69
+                                                    Prob > chi2       = 0.1580
+Log likelihood = -1745.395                          Pseudo R2         = 0.0011
+
+------------------------------------------------------------------------------
+        re75 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         age |  -18.98343   56.75105    -0.33   0.738    -130.5182    92.55131
+   education |   428.1862   229.0988     1.87   0.062    -22.06934    878.4418
+       _cons |  -6801.961   2762.031    -2.46   0.014    -12230.27   -1373.649
+-------------+----------------------------------------------------------------
+  var(e.re75)|   4.50e+07    5752746                      3.50e+07    5.79e+07
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 age                    b=      -18.983435  SE=       56.751054
+   1 education              b=       428.18622  SE=       229.09882
+   2 _cons                  b=      -6801.9613  SE=       2762.0311
+   3 var(e.re75)            b=        45016835  SE=       5752746.3
+
+--- westata params/bse ---
+   0 _cons                  b=      -6801.9613  SE=       2762.0311
+   1 age                    b=      -18.983435  SE=       56.751054
+   2 education              b=       428.18622  SE=       229.09882
+   3 /sigma                 b=       6709.4586  SE=       428.70421
+
+--- name/order alignment ---
+  Stata e(b) names : ['age', 'education', '_cons', 'var(e.re75)']
+  westata names    : ['_cons', 'age', 'education', '/sigma']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  age                                    Stata[0] vs westata[1]  rel_b=   9.472e-09  rel_SE=   3.332e-09
+  education                              Stata[1] vs westata[2]  rel_b=   2.906e-09  rel_SE=   3.367e-09
+  _cons                                  Stata[2] vs westata[0]  rel_b=    2.97e-09  rel_SE=   3.436e-09
+
+--- key scalars / statistics ---
+  Stata e(ll)=-1745.395 e(N)=445
+  westata e[ll]=-1745.395 e[N]=445
+  sigma: Stata sqrt(var(e))=6709.4586 SE=428.70421 | westata /sigma=6709.4586 SE=428.70421 | rel_b=3.205e-09 rel_SE=9.437e-09
+
+--- caveats ---
+  Stata last param 'var(e.re75)' is the variance; westata reports /sigma (SD). Compared via sqrt.
+  westata orders coefficient block _cons-first; Stata orders regressor-first (_cons last).
+
+==============================================================================
+6b. truncreg, ll(0) -- nsw_dw.dta
+==============================================================================
+Stata command : truncreg re75 age education, ll(0)
+westata call  : ws.Truncreg(re75, X, lower=0, param_names=['_cons','age','education']).fit()
+
+--- Stata output (tail) ---
+
+(289 obs truncated)
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -1487.3878  
+Iteration 1:  Log likelihood = -1444.0173  
+Iteration 2:  Log likelihood = -1443.7773  
+Iteration 3:  Log likelihood = -1442.1405  
+Iteration 4:  Log likelihood = -1441.8382  
+Iteration 5:  Log likelihood = -1441.6873  
+Iteration 6:  Log likelihood = -1441.6107  
+Iteration 7:  Log likelihood = -1441.5606  
+Iteration 8:  Log likelihood = -1441.5452  
+Iteration 9:  Log likelihood = -1441.5374  
+Iteration 10: Log likelihood = -1441.5336  
+Iteration 11: Log likelihood =  -1441.532  
+Iteration 12: Log likelihood =  -1441.531  
+Iteration 13: Log likelihood =  -1441.531  
+Iteration 14: Log likelihood =  -1441.531  
+
+Truncated regression
+Limit: Lower =    0                             Number of obs     =        156
+       Upper = +inf                             Wald chi2(2)      =       0.05
+Log likelihood =  -1441.531                     Prob > chi2       =     0.9731
+
+------------------------------------------------------------------------------
+        re75 | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         age |   10028.52   42940.59     0.23   0.815    -74133.49    94190.54
+   education |  -21620.87   93569.96    -0.23   0.817    -205014.6    161772.9
+       _cons |  -351647.4    1612655    -0.22   0.827     -3512393     2809098
+-------------+----------------------------------------------------------------
+      /sigma |   35454.15   79280.33     0.45   0.655    -119932.4    190840.7
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 age                    b=       10028.524  SE=       42940.591
+   1 education              b=      -21620.875  SE=       93569.965
+   2 _cons                  b=      -351647.39  SE=         1612655
+   3 sigma                  b=       35454.146  SE=       79280.329
+
+--- westata params/bse ---
+   0 _cons                  b=      -125568.87  SE=       194721.12
+   1 age                    b=       4056.9186  SE=       5305.2523
+   2 education              b=      -9321.6838  SE=       13950.597
+   3 /sigma                 b=       22040.924  SE=       15671.111
+
+--- name/order alignment ---
+  Stata e(b) names : ['age', 'education', '_cons', 'sigma']
+  westata names    : ['_cons', 'age', 'education', '/sigma']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  age                                    Stata[0] vs westata[1]  rel_b=       1.472  rel_SE=       7.094  <-- LARGE
+  education                              Stata[1] vs westata[2]  rel_b=       1.319  rel_SE=       5.707  <-- LARGE
+  _cons                                  Stata[2] vs westata[0]  rel_b=         1.8  rel_SE=       7.282  <-- LARGE
+  sigma (/sigma)                         Stata[3] vs westata[3]  rel_b=      0.6086  rel_SE=       4.059  <-- LARGE
+
+--- key scalars / statistics ---
+  Stata e(ll)=-1441.531 e(N)=156
+  westata e[ll]=-1441.5829 e[N]=156
+
+--- caveats ---
+  Stata drops 289 obs with re75<=0; westata also drops them and reports e[N]=156.
+  Stata order: age,education,_cons,/sigma; westata: _cons,age,education,/sigma.
+
+==============================================================================
+7. intreg lo hi age education -- nsw_dw.dta
+==============================================================================
+Stata command : intreg lo hi age education
+westata call  : ws.IntervalRegress(lo, hi, X, param_names=['_cons','age','education']).fit()
+
+--- Stata output (tail) ---
+
+(326 missing values generated)
+
+(326 missing values generated)
+
+
+Fitting constant-only model:
+
+Iteration 0:  Log likelihood = -606.00204  
+Iteration 1:  Log likelihood =  -605.9999  
+
+Fitting full model:
+
+Iteration 0:  Log likelihood = -603.23176  
+Iteration 1:  Log likelihood = -603.21245  
+Iteration 2:  Log likelihood = -603.21244  
+
+Interval regression                                 Number of obs     =    119
+                                                           Uncensored =      0
+                                                        Left-censored =      0
+                                                       Right-censored =      0
+                                                       Interval-cens. =    119
+
+                                                    LR chi2(2)        =   5.57
+Log likelihood = -603.21244                         Prob > chi2       = 0.0616
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         age |   285.4777   124.1084     2.30   0.021     42.22967    528.7258
+   education |  -278.7196   468.7531    -0.59   0.552    -1197.459    640.0196
+       _cons |   3880.325   5850.812     0.66   0.507    -7587.055     15347.7
+-------------+----------------------------------------------------------------
+    /lnsigma |   8.948363    .064824   138.04   0.000      8.82131    9.075416
+-------------+----------------------------------------------------------------
+       sigma |   7695.283   498.8392                      6777.137    8737.816
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 age                    b=       285.47774  SE=       124.10844
+   1 education              b=      -278.71958  SE=       468.75311
+   2 _cons                  b=        3880.325  SE=       5850.8116
+   3 /lnsigma               b=       8.9483628  SE=     0.064824021
+
+--- westata params/bse ---
+   0 _cons                  b=        3880.325  SE=       5850.8116
+   1 age                    b=       285.47774  SE=       124.10844
+   2 education              b=      -278.71958  SE=       468.75311
+   3 /lnsigma               b=       8.9483628  SE=      0.06482402
+
+--- name/order alignment ---
+  Stata e(b) names : ['age', 'education', '_cons', '/lnsigma']
+  westata names    : ['_cons', 'age', 'education', '/lnsigma']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  age                                    Stata[0] vs westata[1]  rel_b=   1.612e-09  rel_SE=   2.276e-09
+  education                              Stata[1] vs westata[2]  rel_b=   3.144e-09  rel_SE=   3.741e-09
+  _cons                                  Stata[2] vs westata[0]  rel_b=   1.448e-09  rel_SE=   3.064e-09
+  /lnsigma                               Stata[3] vs westata[3]  rel_b=   2.955e-10  rel_SE=   4.348e-09
+
+--- key scalars / statistics ---
+  Stata e(ll)=-603.21244 e(N)=119
+  westata e[ll]=-603.21244 e[N]=445 sigma=7695.2831
+
+--- caveats ---
+  Stata e(b) 4th name is literally '_cons' but represents /lnsigma; relabeled here for alignment.
+  Stata e[N]=119 (rows with re74>0); westata e[N]=445 because it fits on all rows with NaN bounds.
+  Point estimates and log-likelihood agree to ~1e-9 despite the e[N] difference;
+  the interval likelihood treats NaN bounds as (-inf,+inf) in westata, so the 326 rows with
+  re74<=0 contribute no location information but still inflate westata's N.
+
+==============================================================================
+8a. rreg lnw s expr, nolog -- grilic.dta
+==============================================================================
+Stata command : rreg lnw s expr, nolog
+westata call  : ws.RobustRegress(lnw, X, param_names=['_cons','s','expr']).fit()
+
+--- Stata output (tail) ---
+
+
+Robust regression                               Number of obs     =        758
+                                                F(  2,       755) =     183.14
+                                                Prob > F          =     0.0000
+
+------------------------------------------------------------------------------
+         lnw | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           s |   .1140682   .0060368    18.90   0.000     .1022172    .1259191
+        expr |   .0481165   .0063989     7.52   0.000     .0355548    .0606783
+       _cons |   4.074269   .0853065    47.76   0.000     3.906803    4.241736
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 s                      b=      0.11406817  SE=    0.0060368249
+   1 expr                   b=     0.048116516  SE=    0.0063989008
+   2 _cons                  b=       4.0742694  SE=     0.085306516
+
+--- westata params/bse ---
+   0 _cons                  b=       4.0742694  SE=     0.085306516
+   1 s                      b=      0.11406817  SE=    0.0060368249
+   2 expr                   b=     0.048116516  SE=    0.0063989008
+
+--- name/order alignment ---
+  Stata e(b) names : ['s', 'expr', '_cons']
+  westata names    : ['_cons', 's', 'expr']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  s                                      Stata[0] vs westata[1]  rel_b=   1.411e-14  rel_SE=   1.532e-13
+  expr                                   Stata[1] vs westata[2]  rel_b=    8.22e-15  rel_SE=   2.277e-14
+  _cons                                  Stata[2] vs westata[0]  rel_b=   6.322e-15  rel_SE=   1.591e-13
+
+==============================================================================
+8b. qreg lnw s expr, quantile(.5) -- grilic.dta
+==============================================================================
+Stata command : qreg lnw s expr, quantile(.5)
+westata call  : ws.QuantileRegress(lnw, X, quantile=.5, param_names=['_cons','s','expr']).fit()
+
+--- Stata output (tail) ---
+
+
+Iteration 1:  WLS sum of weighted deviations =  107.44516
+
+Iteration 1:  Sum of abs. weighted deviations =  107.36465
+Iteration 2:  Sum of abs. weighted deviations =  107.35067
+Iteration 3:  Sum of abs. weighted deviations =  107.28698
+Iteration 4:  Sum of abs. weighted deviations =  107.27628
+Iteration 5:  Sum of abs. weighted deviations =  107.27473
+
+Median regression                                   Number of obs =        758
+  Raw sum of deviations   130.68 (about 5.684)
+  Min sum of deviations 107.2747                    Pseudo R2     =     0.1791
+
+------------------------------------------------------------------------------
+         lnw | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           s |    .113516   .0076908    14.76   0.000      .098418    .1286139
+        expr |   .0529919   .0081521     6.50   0.000     .0369884    .0689954
+       _cons |   4.064324   .1086793    37.40   0.000     3.850974    4.277673
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 s                      b=      0.11351597  SE=    0.0076908278
+   1 expr                   b=     0.052991929  SE=    0.0081521072
+   2 _cons                  b=       4.0643236  SE=      0.10867927
+
+--- westata params/bse ---
+   0 _cons                  b=       4.0643236  SE=      0.10867927
+   1 s                      b=      0.11351597  SE=    0.0076908278
+   2 expr                   b=     0.052991929  SE=    0.0081521072
+
+--- name/order alignment ---
+  Stata e(b) names : ['s', 'expr', '_cons']
+  westata names    : ['_cons', 's', 'expr']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  s                                      Stata[0] vs westata[1]  rel_b=     1.1e-15  rel_SE=   4.173e-15
+  expr                                   Stata[1] vs westata[2]  rel_b=   5.238e-16  rel_SE=   4.469e-15
+  _cons                                  Stata[2] vs westata[0]  rel_b=   6.556e-16  rel_SE=   4.086e-15
+
+==============================================================================
+8c. sqreg lnw s expr, quantile(.25 .5) reps(50) -- grilic.dta
+==============================================================================
+Stata command : sqreg lnw s expr, quantile(.25 .5) reps(50)
+westata call  : ws.Sqreg(lnw, X, quantiles=(.25,.5), param_names=['_cons','s','expr']).fit(reps=50, seed=12345)
+
+--- Stata output (tail) ---
+
+(fitting base model)
+
+Bootstrap replications (50): .........10.........20.........30.........40......
+> ...50 done
+
+Simultaneous quantile regression                    Number of obs =        758
+  bootstrap(50) SEs                                 .25 Pseudo R2 =     0.1596
+                                                    .50 Pseudo R2 =     0.1791
+
+------------------------------------------------------------------------------
+             |              Bootstrap
+         lnw | Coefficient  std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+q25          |
+           s |   .1199964   .0082662    14.52   0.000     .1037689    .1362239
+        expr |     .04923   .0090837     5.42   0.000     .0313978    .0670623
+       _cons |   3.761364    .117444    32.03   0.000     3.530808     3.99192
+-------------+----------------------------------------------------------------
+q50          |
+           s |    .113516   .0082324    13.79   0.000     .0973549     .129677
+        expr |   .0529919   .0083077     6.38   0.000      .036683    .0693008
+       _cons |   4.064324   .1157852    35.10   0.000     3.837024    4.291623
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 s                      b=       0.1199964  SE=    0.0082662357
+   1 expr                   b=     0.049230038  SE=    0.0090836556
+   2 _cons                  b=        3.761364  SE=        0.117444
+   3 s                      b=      0.11351597  SE=     0.008232375
+   4 expr                   b=     0.052991929  SE=    0.0083076801
+   5 _cons                  b=       4.0643236  SE=      0.11578519
+
+--- westata params/bse ---
+   0 q0.25:_cons            b=        3.761364  SE=      0.13179578
+   1 q0.25:s                b=       0.1199964  SE=     0.009893005
+   2 q0.25:expr             b=     0.049230038  SE=    0.0099806251
+   3 q0.5:_cons             b=       4.0643236  SE=       0.1368335
+   4 q0.5:s                 b=      0.11351597  SE=    0.0097595821
+   5 q0.5:expr              b=     0.052991929  SE=    0.0080494292
+
+--- name/order alignment ---
+  Stata e(b) names : ['s', 'expr', '_cons', 's', 'expr', '_cons']
+  westata names    : ['q0.25:_cons', 'q0.25:s', 'q0.25:expr', 'q0.5:_cons', 'q0.5:s', 'q0.5:expr']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  q25 s                                  Stata[0] vs westata[1]  rel_b=   1.041e-15  rel_SE=      0.1644
+  q25 expr                               Stata[1] vs westata[2]  rel_b=   1.269e-15  rel_SE=     0.08987
+  q25 _cons                              Stata[2] vs westata[0]  rel_b=   4.723e-16  rel_SE=      0.1089
+  q50 s                                  Stata[3] vs westata[4]  rel_b=   1.223e-15  rel_SE=      0.1565
+  q50 expr                               Stata[4] vs westata[5]  rel_b=   5.238e-16  rel_SE=     0.03208
+  q50 _cons                              Stata[5] vs westata[3]  rel_b=   8.741e-16  rel_SE=      0.1538
+
+--- caveats ---
+  Point estimates match exactly; SEs are bootstrap and stochastic.
+  westata uses seed=12345; Stata uses its own RNG state -> SE gaps expected.
+  e(b) name layout differs: Stata repeats ['s','expr','_cons'] per quantile;
+  westata prefixes 'q0.25:'/'q0.5:' and orders (_cons,s,expr) within each block.
+
+==============================================================================
+8d. bsqreg lnw s expr, quantile(.5) reps(50) -- grilic.dta
+==============================================================================
+Stata command : bsqreg lnw s expr, quantile(.5) reps(50)
+westata call  : ws.Bsqreg(lnw, X, quantile=.5, param_names=['_cons','s','expr']).fit(reps=50, seed=12345)
+
+--- Stata output (tail) ---
+
+(fitting base model)
+
+Bootstrap replications (50): .........10.........20.........30.........40......
+> ...50 done
+
+Median regression, bootstrap(50) SEs                Number of obs =        758
+  Raw sum of deviations   130.68 (about 5.684)
+  Min sum of deviations 107.2747                    Pseudo R2     =     0.1791
+
+------------------------------------------------------------------------------
+         lnw | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+           s |    .113516   .0078264    14.50   0.000      .098152      .12888
+        expr |   .0529919   .0065133     8.14   0.000     .0402056    .0657782
+       _cons |   4.064324   .1080501    37.62   0.000     3.852209    4.276438
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 s                      b=      0.11351597  SE=    0.0078263578
+   1 expr                   b=     0.052991929  SE=     0.006513276
+   2 _cons                  b=       4.0643236  SE=      0.10805014
+
+--- westata params/bse ---
+   0 _cons                  b=       4.0643236  SE=      0.10604696
+   1 s                      b=      0.11351597  SE=    0.0078763786
+   2 expr                   b=     0.052991929  SE=     0.005948551
+
+--- name/order alignment ---
+  Stata e(b) names : ['s', 'expr', '_cons']
+  westata names    : ['_cons', 's', 'expr']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  s                                      Stata[0] vs westata[1]  rel_b=   1.223e-15  rel_SE=    0.006351
+  expr                                   Stata[1] vs westata[2]  rel_b=   5.238e-16  rel_SE=     0.09493
+  _cons                                  Stata[2] vs westata[0]  rel_b=   8.741e-16  rel_SE=     0.01889
+
+--- caveats ---
+  Point estimates match exactly; bootstrap SEs are stochastic (westata seed=12345).
+
+==============================================================================
+9a. frontier -- nerlove.dta (halfnormal)
+==============================================================================
+Stata command : frontier lntc lnq lnpl lnpf lnpk
+westata call  : ws.Frontier(lntc, X, param_names=[...]).fit()
+
+--- Stata output (tail) ---
+ion 9:  Log likelihood = -67.508551  
+Iteration 10: Log likelihood = -67.508544  (not concave)
+Iteration 11: Log likelihood = -67.508543  
+
+Stoc. frontier normal/half-normal model                Number of obs =     145
+                                                       Wald chi2(4)  = 1814.17
+Log likelihood = -67.508543                            Prob > chi2   =  0.0000
+
+------------------------------------------------------------------------------
+        lntc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         lnq |   .7209135   .0171305    42.08   0.000     .6873384    .7544885
+        lnpl |   .4559645   .2945878     1.55   0.122    -.1214169    1.033346
+        lnpf |   .4258138    .098577     4.32   0.000     .2326064    .6190211
+        lnpk |  -.2151476   .3339191    -0.64   0.519     -.869617    .4393217
+       _cons |  -3.564588   1.778558    -2.00   0.045    -7.050497   -.0786785
+-------------+----------------------------------------------------------------
+    /lnsig2v |  -1.906739   .1175443   -16.22   0.000    -2.137121   -1.676356
+    /lnsig2u |  -12.04299   336.7865    -0.04   0.971    -672.1323    648.0464
+-------------+----------------------------------------------------------------
+     sigma_v |   .3854401   .0226532                      .3435026    .4324978
+     sigma_u |    .002426   .4085282                      1.1e-146    5.3e+140
+      sigma2 |     .14857   .0174942                       .114282    .1828579
+      lambda |   .0062942   .4100809                     -.7974495    .8100379
+------------------------------------------------------------------------------
+LR test of sigma_u=0: chibar2(01) = 0.00               Prob >= chibar2 = 1.000
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 lnq                    b=      0.72091348  SE=      0.01713045
+   1 lnpl                   b=      0.45596453  SE=      0.29458776
+   2 lnpf                   b=      0.42581375  SE=     0.098576977
+   3 lnpk                   b=     -0.21514764  SE=      0.33391908
+   4 _cons                  b=      -3.5645879  SE=       1.7785578
+   5 _cons                  b=      -1.9067388  SE=      0.11754433
+   6 _cons                  b=      -12.042993  SE=       336.78647
+
+--- westata params/bse ---
+   0 _cons                  b=      -3.5664963  SE=       2.3442921
+   1 lnq                    b=      0.72091349  SE=     0.017130447
+   2 lnpl                   b=       0.4559645  SE=       0.2945877
+   3 lnpf                   b=      0.42581375  SE=     0.098576957
+   4 lnpk                   b=     -0.21514764  SE=      0.33391902
+   5 /lnsig2v               b=      -1.9067248  SE=      0.11744421
+   6 /lnsig2u               b=      -21.564197  SE=       188478.11
+
+--- name/order alignment ---
+  Stata e(b) names : ['lnq', 'lnpl', 'lnpf', 'lnpk', '_cons', '_cons', '_cons']
+  westata names    : ['_cons', 'lnq', 'lnpl', 'lnpf', 'lnpk', '/lnsig2v', '/lnsig2u']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  lnq                                    Stata[0] vs westata[1]  rel_b=   8.584e-09  rel_SE=   1.959e-07
+  lnpl                                   Stata[1] vs westata[2]  rel_b=   6.341e-08  rel_SE=   1.991e-07
+  lnpf                                   Stata[2] vs westata[3]  rel_b=   9.992e-09  rel_SE=   2.007e-07
+  lnpk                                   Stata[3] vs westata[4]  rel_b=   9.637e-10  rel_SE=   1.944e-07
+  frontier _cons                         Stata[4] vs westata[0]  rel_b=   0.0005351  rel_SE=      0.2413  <-- LARGE
+  /lnsig2v                               Stata[5] vs westata[5]  rel_b=    7.34e-06  rel_SE=   0.0008525  <-- LARGE
+  /lnsig2u                               Stata[6] vs westata[6]  rel_b=      0.4415  rel_SE=      0.9982  <-- LARGE
+
+--- key scalars / statistics ---
+  Stata e(ll)=-67.508543 e(N)=145
+  westata e[ll]=-67.508541 e[N]=145
+
+--- caveats ---
+  Stata labels all 3 auxiliary params '_cons' in e(b); the printed table shows /lnsig2v, /lnsig2u.
+  Halfnormal: frontier slopes + /lnsig2v match to ~1e-8; /lnsig2u is poorly identified (sigma_u~0),
+  so its level/SE differ materially even though both report sigma_u~0 and ll~ -67.5085.
+  Exponential: westata raised ConvergenceError ('observed information is not positive definite')
+  on this real dataset even though Stata produced estimates (with 'convergence not achieved' warning).
+
+[westata ERROR in frontier] ConvergenceError: frontier: the observed information is not positive definite; the estimates are not a maximum (try different starting values)
+
+==============================================================================
+9b. frontier -- nerlove.dta (exponential)
+==============================================================================
+Stata command : frontier lntc lnq lnpl lnpf lnpk, distribution(exponential)
+westata call  : ws.Frontier(lntc, X, distribution='exponential', param_names=[...]).fit()
+
+--- Stata output (tail) ---
+Iteration 298: Log likelihood = -67.510162  (backed up)
+Iteration 299: Log likelihood = -67.510162  (backed up)
+Iteration 300: Log likelihood = -67.510162  (backed up)
+convergence not achieved
+
+Stoc. frontier normal/exponential model                Number of obs =     145
+                                                       Wald chi2(4)  = 1813.96
+Log likelihood = -67.510162                            Prob > chi2   =  0.0000
+
+------------------------------------------------------------------------------
+        lntc | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+         lnq |   .7209072   .0171313    42.08   0.000     .6873304    .7544839
+        lnpl |   .4559925   .2945968     1.55   0.122    -.1214067    1.033392
+        lnpf |   .4258182     .09858     4.32   0.000      .232605    .6190315
+        lnpk |   -.215153    .333928    -0.64   0.519    -.8696399    .4393339
+       _cons |  -3.554775   1.751256    -2.03   0.042    -6.987174   -.1223753
+-------------+----------------------------------------------------------------
+    /lnsig2v |  -1.907591    .118382   -16.11   0.000    -2.139615   -1.675566
+    /lnsig2u |  -8.891611   16.89641    -0.53   0.599    -42.00796    24.22474
+-------------+----------------------------------------------------------------
+     sigma_v |    .385276   .0228049                      .3430745    .4326686
+     sigma_u |   .0117277   .0990776                      7.55e-10    182110.7
+      sigma2 |   .1485751   .0174498                      .1143742     .182776
+      lambda |   .0304396   .1042725                     -.1739306    .2348099
+------------------------------------------------------------------------------
+convergence not achieved
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 lnq                    b=      0.72090718  SE=     0.017131311
+   1 lnpl                   b=      0.45599253  SE=      0.29459684
+   2 lnpf                   b=      0.42581822  SE=     0.098579993
+   3 lnpk                   b=       -0.215153  SE=      0.33392802
+   4 _cons                  b=      -3.5547746  SE=       1.7512563
+   5 _cons                  b=      -1.9075908  SE=      0.11838203
+   6 _cons                  b=      -8.8916111  SE=       16.896408
+
+--- westata params/bse ---
+  <no params>
+
+--- name/order alignment ---
+  Stata e(b) names : ['lnq', 'lnpl', 'lnpf', 'lnpk', '_cons', '_cons', '_cons']
+  westata names    : []
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  <none: one side failed, or no comparable params>
+
+--- key scalars / statistics ---
+  Stata e(ll)=-67.510162 e(N)=145
+  westata: none
+
+--- caveats ---
+  Stata labels all 3 auxiliary params '_cons' in e(b); the printed table shows /lnsig2v, /lnsig2u.
+  Halfnormal: frontier slopes + /lnsig2v match to ~1e-8; /lnsig2u is poorly identified (sigma_u~0),
+  so its level/SE differ materially even though both report sigma_u~0 and ll~ -67.5085.
+  Exponential: westata raised ConvergenceError ('observed information is not positive definite')
+  on this real dataset even though Stata produced estimates (with 'convergence not achieved' warning).
+
+==============================================================================
+10a. heckman twostep -- nsw_dw.dta
+==============================================================================
+Stata command : heckman re78 age education, select(treat = age education) twostep
+westata call  : ws.Heckman.from_formula('re78 ~ age + education + select(treat ~ age + education)', df).fit(method='twostep')
+
+--- Stata output (tail) ---
+
+note: two-step estimate of rho = 1.213335 is being truncated to 1
+
+Heckman selection model -- two-step estimates   Number of obs     =        445
+(regression model with sample selection)              Selected    =        185
+                                                      Nonselected =        260
+
+                                                Wald chi2(2)      =       0.00
+                                                Prob > chi2       =     0.9985
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+re78         |
+         age |   1266.171   25005.49     0.05   0.960    -47743.68    50276.02
+   education |   6993.049   134679.4     0.05   0.959    -256973.8    270959.9
+       _cons |  -275539.4    5809176    -0.05   0.962    -1.17e+07    1.11e+07
+-------------+----------------------------------------------------------------
+treat        |
+         age |   .0091993     .00844     1.09   0.276    -.0073429    .0257414
+   education |    .048906   .0334279     1.46   0.143    -.0166115    .1144236
+       _cons |  -.9458837   .4050303    -2.34   0.020    -1.739729   -.1520389
+-------------+----------------------------------------------------------------
+/mills       |
+      lambda |   189672.2    4045814     0.05   0.963     -7739978     8119322
+-------------+----------------------------------------------------------------
+         rho |    1.00000
+       sigma |  189672.15
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 age                    b=       1266.1711  SE=       25005.487
+   1 education              b=       6993.0489  SE=       134679.43
+   2 _cons                  b=      -275539.43  SE=       5809176.1
+   3 age                    b=    0.0091992562  SE=    0.0084400269
+   4 education              b=     0.048906021  SE=      0.03342793
+   5 _cons                  b=     -0.94588374  SE=       0.4050303
+   6 lambda                 b=       189672.15  SE=       4045814.2
+
+--- westata params/bse ---
+   0 y:Intercept            b=      -275539.43  SE=       5809176.1
+   1 y:age                  b=       1266.1711  SE=       25005.487
+   2 y:education            b=       6993.0489  SE=       134679.43
+   3 lambda                 b=       189672.15  SE=       4045814.2
+   4 select:Intercept       b=     -0.94588374  SE=      0.40503031
+   5 select:age             b=    0.0091992562  SE=    0.0084400269
+   6 select:education       b=     0.048906021  SE=      0.03342793
+
+--- name/order alignment ---
+  Stata e(b) names : ['age', 'education', '_cons', 'age', 'education', '_cons', 'lambda']
+  westata names    : ['y:Intercept', 'y:age', 'y:education', 'lambda', 'select:Intercept', 'select:age', 'select:education']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  outcome age                            Stata[0] vs westata[1]  rel_b=   3.826e-11  rel_SE=   3.425e-10
+  outcome education                      Stata[1] vs westata[2]  rel_b=   3.733e-11  rel_SE=   3.981e-10
+  outcome _cons                          Stata[2] vs westata[0]  rel_b=   4.099e-11  rel_SE=    2.74e-10
+  select age                             Stata[3] vs westata[5]  rel_b=   2.678e-14  rel_SE=   5.829e-09
+  select education                       Stata[4] vs westata[6]  rel_b=   2.128e-14  rel_SE=    9.63e-09
+  select _cons                           Stata[5] vs westata[4]  rel_b=   4.578e-15  rel_SE=   1.504e-08
+  lambda                                 Stata[6] vs westata[3]  rel_b=   4.151e-11  rel_SE=    3.89e-10
+
+--- caveats ---
+  Stata e(b) names repeat 'age','education','_cons' across the two equations;
+  westata prefixes them 'y:' and 'select:'. Aligned semantically by equation.
+  All 7 coefficients AND standard errors match to ~1e-10 (Stata twostep uses conventional SEs;
+  westata's two-step sandwich coincides here to machine precision on this real dataset).
+
+==============================================================================
+10b. etregress twostep -- nsw_dw.dta
+==============================================================================
+Stata command : etregress re78 age education, treat(treat = age education) twostep
+westata call  : ws.Etregress.from_formula('re78 ~ age + education + treat(treat ~ age + education)', df).fit(method='twostep')
+
+--- Stata output (tail) ---
+
+
+Linear regression with endogenous treatment     Number of obs      =       445
+Estimator: Two step                             Wald chi2(5)       =      3.48
+                                                Prob > chi2        =    0.6266
+
+------------------------------------------------------------------------------
+             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+-------------+----------------------------------------------------------------
+re78         |
+         age |   -544.651   2608.668    -0.21   0.835    -5657.547    4568.245
+   education |  -2776.457   13883.63    -0.20   0.841    -29987.87    24434.96
+       treat |   166819.7   714624.6     0.23   0.815     -1233819     1567458
+       _cons |  -21925.64   96099.29    -0.23   0.820    -210276.8    166425.5
+-------------+----------------------------------------------------------------
+treat        |
+         age |   .0091993     .00844     1.09   0.276    -.0073429    .0257414
+   education |    .048906   .0334279     1.46   0.143    -.0166115    .1144236
+       _cons |  -.9458837   .4050303    -2.34   0.020    -1.739729   -.1520389
+-------------+----------------------------------------------------------------
+hazard       |
+      lambda |  -102701.2   444344.6    -0.23   0.817    -973600.6    768198.3
+-------------+----------------------------------------------------------------
+         rho |   -1.00000
+       sigma |  81348.253
+------------------------------------------------------------------------------
+
+
+--- Stata coefficient table (e(b), sqrt(diag(e(V)))) ---
+   0 age                    b=      -544.65096  SE=       2608.6684
+   1 education              b=      -2776.4571  SE=        13883.63
+   2 treat                  b=        166819.7  SE=        714624.6
+   3 _cons                  b=      -21925.641  SE=       96099.287
+   4 age                    b=    0.0091992562  SE=    0.0084400269
+   5 education              b=     0.048906021  SE=      0.03342793
+   6 _cons                  b=     -0.94588374  SE=      0.40503031
+   7 lambda                 b=      -102701.18  SE=       444344.62
+
+--- westata params/bse ---
+   0 y:Intercept            b=      -21925.641  SE=       96099.287
+   1 y:age                  b=      -544.65096  SE=       2608.6684
+   2 y:education            b=      -2776.4571  SE=        13883.63
+   3 y:treat                b=        166819.7  SE=        714624.6
+   4 lambda                 b=      -102701.18  SE=       444344.62
+   5 treat:Intercept        b=     -0.94588374  SE=      0.40503031
+   6 treat:age              b=    0.0091992562  SE=    0.0084400269
+   7 treat:education        b=     0.048906021  SE=      0.03342793
+
+--- name/order alignment ---
+  Stata e(b) names : ['age', 'education', 'treat', '_cons', 'age', 'education', '_cons', 'lambda']
+  westata names    : ['y:Intercept', 'y:age', 'y:education', 'y:treat', 'lambda', 'treat:Intercept', 'treat:age', 'treat:education']
+  RAW NAME ORDER: DIFFERS -> aligned explicitly below (semantic mapping)
+
+--- relative gaps (explicitly aligned params) ---
+  outcome age                            Stata[0] vs westata[1]  rel_b=    2.18e-12  rel_SE=   3.079e-12
+  outcome education                      Stata[1] vs westata[2]  rel_b=   2.357e-12  rel_SE=   1.172e-11
+  outcome treat                          Stata[2] vs westata[3]  rel_b=    2.03e-12  rel_SE=    1.02e-10
+  outcome _cons                          Stata[3] vs westata[0]  rel_b=   2.006e-12  rel_SE=   8.015e-10
+  treat age                              Stata[4] vs westata[6]  rel_b=   2.678e-14  rel_SE=   3.652e-09
+  treat education                        Stata[5] vs westata[7]  rel_b=   2.128e-14  rel_SE=    3.89e-09
+  treat _cons                            Stata[6] vs westata[5]  rel_b=   4.578e-15  rel_SE=   7.787e-09
+  lambda                                 Stata[7] vs westata[4]  rel_b=    2.05e-12  rel_SE=   1.039e-10
+
+--- caveats ---
+  Stata e(b) names repeat across equations; westata prefixes 'y:'/'treat:'.
+  All 8 coefficients AND standard errors match to ~1e-10.
+
+==============================================================================
+DONE
+==============================================================================
+
+
+==============================================================================
+APPENDIX -- HONEST CAVEATS ON THE ALIGNMENT IN THIS REPORT
+==============================================================================
+1. dfuller (3a): westata's _regression_table has 13 NAMES but only 12 VALUE
+   rows: 'lrgnp' is a group heading, not an estimated coefficient. Therefore the
+   positional mapping used in the printed gap table is shifted by one:
+       westata 'L1.'  == Stata 'LD.'       (0.426815)
+       westata 'LD.'  == Stata 'L2D.'      (0.129983)
+       ...
+       westata 'L9D.' == Stata '_trend'    (0.008366)
+       westata '_trend' == Stata '_cons'   (1.091761 / 1.167058)
+   With the correct one-row shift, all coefficients/SEs agree to ~2e-7; the
+   printed rel_b values in the body for rows 1..11 must be read with that shift.
+   Stata Z(t) = -2.308 and westata statistic = -2.3079 agree; the nan shown for
+   rel |Z(t)| is a capture artifact: e() scalars were read after the later
+   pperron/vec commands had overwritten e(), not a statistical discrepancy.
+
+2. VEC (5b): Stata's e(b) constants are relative to its beta normalization
+   (beta[logmr]=1, _cons in the cointegrating eq folded into the adjustment
+   terms). statsmodels' `const` is in a different parameterization, so the three
+   `_cons` rows show rel_b ~ 0.58-1.9. All alpha and gamma short-run coefficients
+   match to ~1e-15. Standard errors differ ~3% (Stata vs statsmodels VCE).
+
+3. intreg (7): westata reports e[N]=445 because it fits on all rows, with NaN
+   bounds treated as (-inf,+inf) for the 326 rows where re74<=0; Stata's e[N]=119
+   counts only rows with re74>0. Point estimates and log-likelihood still agree
+   to ~1e-9 because those extra rows carry no location information.
+
+4. sqreg/bsqreg (8c-8d): bootstrap SEs are stochastic; westata used seed=12345
+   while Stata used its own RNG state. Coefficients match to ~1e-15; SE gaps of
+   3%-16% are sampling variation, not a formula difference.
+
+5. GARCH/ARCH (2a-2b): westata's optimizer stopped at its starting values
+   (alpha=0.05/beta=0.93 for GARCH(1,1), alpha=0.20 for ARCH(1)) on this real
+   szzs.dta series. Its ll (4312.78 / 4145.26) is far below Stata's (4313.31 /
+   4240.74). This is a genuine non-convergence / local-optimum failure of
+   westata on real data, not an alignment artifact. The rel gaps in the table
+   are therefore real and large.
+
+6. frontier exponential (9b): westata raised ConvergenceError (observed
+   information not positive definite) on nerlove.dta; no params to compare.
+   Stata produced estimates with its own 'convergence not achieved' warning.
+
+7. ARIMA (1): Stata's /sigma is the innovation SD; westata reports sigma2 (the
+   variance). sqrt(westata sigma2) = 0.0164569 vs Stata /sigma = 0.0164621,
+   rel ~3.2e-4 (optimizer stopping point: ll 446.14684 vs 446.14687).

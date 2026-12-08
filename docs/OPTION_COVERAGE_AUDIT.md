@@ -1185,11 +1185,24 @@ vargranger `estimates()` / **`separator()`** | ✅ `separator=` | ❌ `estimates
 | `order()`/`binselect()`/`bins()` | `order=`/`binselect=`/`bins=` | ✅ | 同上 | 本轮改为显式参数 |
 | `nobins`/`nopoly`/`noscatter`/`noxline`/`nodraw` | 无 | ➖ | | 绘图开关 |
 
-### 8.26 `rdmulti` → `rdmulti()`
+### 8.26 `rdmulti` → **不是命令**
 
-`rdmulti` 是**打包命令**（调用 `rdmc`/`rdms`/`rdmcplot`），本身没有独立选项；
-其行为由被调用命令的选项决定，故见 8.23–8.25。
+**实测 `rdmulti` 在 Stata 里不存在**：
 
+```
+which rdmulti   ->  rc = 111    (文件未找到)
+rdmulti         ->  command rdmulti is unrecognized   (rc = 199)
+```
+
+`rdmulti` 是**包名**（`ssc install rdmulti` 装进来的三个 `.ado` 文件），包内只有
+`rdmc`、`rdms`、`rdmcplot` 三个命令，本包三个都已实现，见 8.23–8.25。
+
+**所以本包不提供 `rdmulti()` 是对的** —— 提供它反而会造出一个 Stata 里不存在的入口。
+早先这里写成「`rdmulti` 是打包命令（调用 `rdmc`/`rdms`/`rdmcplot`）」是**错的**，
+与 `rdlocrand` 同类的混淆：那也是一个包名，包内命令是 `rdrandinf`/`rdwinselect`/
+`rdsensitivity`/`rdrbounds`（见 `docs/API.md` 的 RD 章节开头）。
+
+**教训**：包名与命令名必须用 `which` 实测区分，不能从目录结构推断。
 ### 8.27 本轮的教训：审计表必须覆盖**全部**命令
 
 `rdrobust` 有 8.13，其余十一个命令**一张表都没有**。

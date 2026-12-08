@@ -7,6 +7,22 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.4] - 2026-12-09
+
+### Fixed
+
+- **RD's pilot bandwidth used `N^(-1/5)` instead of `M^(-1/5)`.** Stata's default is
+  `masspoints(adjust)`, which uses `M` = the number of DISTINCT values of the running variable. Three
+  continuous verification datasets had `M == N`, so this was invisible; `rdrobust_senate.dta` has
+  `N=1390` vs `M=1352` and exposed it: `h 17.708 -> 17.754397296052`, matching Stata to 14 digits, which
+  propagates to `tau` and `se` exactly.
+
+- **`rdplot` now stores and prints the bin-selection diagnostics** (IMSE bins, MV bins, implied scale,
+  WIMSE weights: `8/15`, `9/35`, `1.875/3.889` on the senate data), and `rdrobust.__str__` prints Stata's
+  two-row Conventional/Robust table. Both tables now reproduce the user's Stata screenshots exactly.
+
+---
+
 ## [0.7.3] - 2026-12-08
 
 ### Added

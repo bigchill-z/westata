@@ -154,6 +154,8 @@ class RDRobustResults(ResultSerialisation):
     running_name: str = ""
     vce: str = "nn"
     bwselect: str = "mserd"
+    #: print the three-row table Stata's `all` option shows
+    show_all: bool = False
 
     @property
     def vce_method(self) -> str:
@@ -198,7 +200,12 @@ class RDRobustResults(ResultSerialisation):
 
         ruler = "-" * 19 + "+" + "-" * 22
         wide = "-" * 72
-        lines = ["Sharp RD estimate", ""]
+        title = (
+            "Sharp RD estimates using local polynomial regression."
+            if self.show_all
+            else "Sharp RD estimate"
+        )
+        lines = [title, ""]
 
         head = f" Cutoff c = {self.cutoff:.0f}".rjust(18)
         head = put(head, 19, "|")
@@ -259,7 +266,8 @@ class RDRobustResults(ResultSerialisation):
         header = put(header, 52, "P>|z|")
         header = put(header, 61, "[95% Conf. Interval]")
         lines.append(header.rstrip())
-        lines.append(wide)
+        # `all` uses `{c +}` for this rule; the default uses a plain dash run
+        lines.append("-" * 19 + "+" + "-" * 60 if self.show_all else wide)
 
         def data_row(label: str, coef: str, se: str, z: str, p: str, interval: str) -> str:
             out = label.rjust(18)
@@ -271,31 +279,94 @@ class RDRobustResults(ResultSerialisation):
             out = put(out, 57, interval)
             return out.rstrip()
 
+        def emit_all(label: str, coef: str, se: str, z: float, p: float,
+                     low: float, high: float) -> None:
+            """One `all`-mode row.
+
+            Columns measured from Stata's own 80-character rows: ``|`` at 19, coefficient at 22,
+            standard error at 33, z at 42, P>|z| at 51, the lower bound right-aligned so it ends at
+            66, the upper bound at 73. The bounds use ``%.6g`` because that is what reproduces
+            Stata's widths -- ``4.5551`` keeps four decimals while ``4.64747`` keeps five.
+            """
+            out = label.rjust(18)
+            out = put(out, 19, "|")
+            out = put(out, 22, coef)
+            out = put(out, 33, se)
+            out = put(out, 43, f"{z:.4f}")
+            out = put(out, 52, f"{p:.3f}")
+            low_text = f"{low:.6g}"
+            out = out.ljust(max(66 - len(low_text), len(out)))
+            out = put(out, 67 - len(low_text), low_text)
+            out = put(out, 74, f"{high:.6g}")
+            lines.append(out.rstrip())
+
         if np.isfinite(self.se):
-            lines.append(
-                data_row(
+            if self.show_all:
+                emit_all(
                     "Conventional",
                     f"{self.tau:7.4f}",
                     f"{self.se:7.4f}",
-                    f"{self.z:9.4f}",
-                    f"{self.pvalue:5.3f}",
-                    f"[{self.ci_lower:8.4f}, {self.ci_upper:9.4f}]",
+                    float(self.z),
+                    float(self.pvalue),
+                    float(self.ci_lower),
+                    float(self.ci_upper),
                 )
-            )
+            else:
+                lines.append(
+                    data_row(
+                        "Conventional",
+                        f"{self.tau:7.4f}",
+                        f"{self.se:7.4f}",
+                        f"{self.z:9.4f}",
+                        f"{self.pvalue:5.3f}",
+                        f"[{self.ci_lower:8.4f}, {self.ci_upper:9.4f}]",
+                    )
+                )
         else:
             lines.append(f"{'Conventional'.rjust(18)} | {self.tau:7.4f}")
+
+        if self.show_all and self.tau_bc is not None and np.isfinite(self.se):
+            # ado 1229: the Bias-corrected row reuses the CONVENTIONAL standard error. It is not a
+            # recommended inferential object -- it is printed for parity -- so its interval is
+            # centred on tau_bc but scaled by se, not by se_tau_rb.
+            from scipy import stats as _stats
+
+            critical = float(_stats.norm.ppf(0.975))
+            bias_z = float(self.tau_bc) / float(self.se)
+            bias_p = float(2.0 * (1.0 - _stats.norm.cdf(abs(bias_z))))
+            emit_all(
+                "Bias-corrected",
+                f"{self.tau_bc:7.4f}",
+                f"{self.se:7.4f}",
+                bias_z,
+                bias_p,
+                float(self.tau_bc) - critical * float(self.se),
+                float(self.tau_bc) + critical * float(self.se),
+            )
+
         if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
             robust_z = float(self.tau_bc) / float(self.se_tau_rb)
-            lines.append(
-                data_row(
+            if self.show_all:
+                emit_all(
                     "Robust",
-                    "   -   ",
-                    "    -    ",
-                    f"{robust_z:9.4f}",
-                    f"{self.pv_rb:5.3f}",
-                    f"[{self.ci_l_rb:8.4f}, {self.ci_r_rb:9.4f}]",
+                    f"{self.tau_bc:7.4f}",
+                    f"{self.se_tau_rb:7.4f}",
+                    robust_z,
+                    float(self.pv_rb),
+                    float(self.ci_l_rb),
+                    float(self.ci_r_rb),
                 )
-            )
+            else:
+                lines.append(
+                    data_row(
+                        "Robust",
+                        "   -   ",
+                        "    -    ",
+                        f"{robust_z:9.4f}",
+                        f"{self.pv_rb:5.3f}",
+                        f"[{self.ci_l_rb:8.4f}, {self.ci_r_rb:9.4f}]",
+                    )
+                )
         lines.append(wide)
         return "\n".join(lines)
 
@@ -1164,6 +1235,7 @@ class RDRobust:
         bwselect: str | None = None,
         outcome_name: str = '',
         running_name: str = '',
+        all_output: bool = False,
     ) -> None:
         self.response = response
         self.running = running
@@ -1191,6 +1263,7 @@ class RDRobust:
         # a pandas Series knows its column; an ndarray does not
         self._outcome_name = outcome_name or _series_name(response)
         self._running_name = running_name or _series_name(running)
+        self.all_output = bool(all_output)
         self.covs = covs
         self.weights = weights
 
@@ -1323,6 +1396,7 @@ class RDRobust:
             running_name=str(getattr(self, "_running_name", "") or ""),
             vce=str(getattr(self, "vce", "nn")),
             bwselect=str(getattr(self, "bwselect", "mserd") or "mserd"),
+            show_all=bool(getattr(self, "all_output", False)),
         )
         return result
 

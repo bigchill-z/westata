@@ -7,6 +7,25 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.5] - 2026-12-09
+
+### Fixed
+
+- **RD printed tables now reproduce Stata character for character.** Both tables were structurally
+  similar but the columns did not line up, and the `Outcome:` line always said `y/x` because the function
+  form could not see column names.
+
+  Layout now follows each ado's `_col()` calls directly:
+  - `rdplot` (832-859): label `ralign 21`, `|` at 22, Left of c at 24, Right of c at 35, figures at
+    24/37, right block at 54, rule = 22 dashes + `+` + 22 dashes.
+  - `rdrobust` (1201-1230): label `ralign 18`, `|` at 19, figures at 21/34, right block at 55 with BW
+    type, rule = 19 dashes + `+` + 22 dashes.
+
+  `RDPlot`/`RDRobust.from_variables()` now carry the names through to the result, and the function forms
+  accept `outcome_name=`/`running_name=`. Five tests compare whole rows literally.
+
+---
+
 ## [0.7.4] - 2026-12-09
 
 ### Fixed

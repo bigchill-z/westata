@@ -2,6 +2,23 @@
 
 > 记录每次测试/排障中发现的、与具体任务无关的通用坑。
 
+## 2026-12-09 每日巡检：发版改 pyproject 未刷新 .venv 元数据，会稳定触发版本一致性失败
+
+12-09 全量（HEAD `8ab6695e`，静止仓库）唯一失败是
+`test_version_consistency::test_runtime_version_matches_pyproject`：`westata.__version__ = '0.7.2'`
+而 pyproject 是 `0.7.4`。单独重跑 3/3 失败，确认非 flaky；`distributions()` 实测两份元数据并存：
+`.venv\site-packages\westata-0.7.2.dist-info`（命中）与 `src\westata.egg-info`（0.7.4）。
+
+通用做法：
+1. **发版提交把 pyproject 版本号提升后，必须同步刷新当前 `.venv` 的 editable 元数据**
+   （`pip install -e . --no-deps --no-build-isolation`），否则任何依赖 `importlib.metadata.version`
+   的测试都会在全量里稳定失败——这是 #66 同一机制的日常触发方式，12-06 与 12-09 两次每日
+   失败都源于此。
+2. **只读巡检任务遇到这类失败，按 #65 重跑确认非 flaky 后，要如实归类为「环境元数据陈旧、
+   非代码缺陷」，不要为了把结果洗绿而改源码、改测试或执行安装**（那会污染只读任务的磁盘状态）。
+3. 判断根因时先看 `from importlib.metadata import distributions()` 里同名发行版有几份、各自的
+   `_path`，比反复重装或猜 `__init__.py` 快得多（#66 的排查方法在此再次验证有效）。
+
 ## 2026-12-08 生成式文档的「源改了、产物没改」与并行污染
 
 修 `ws.VAR` 的文档示例时发现：`docs/api_source/prose_*.json` 是**人写的源**，

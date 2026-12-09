@@ -594,6 +594,20 @@ class RDPlotResults:
         return "\n".join(lines)
 
 
+def _infer_name(value: Any, fallback: str) -> str:
+    """The column name behind ``value``, or ``fallback``.
+
+    A pandas Series carries its column in ``.name``; a plain ndarray does not. Stata's table prints
+    "Outcome: vote. Running variable: margin.", and the ONLY way to know that from a function that
+    receives arrays is to accept the Series rather than ``.to_numpy()``. When an ndarray is passed the
+    name is genuinely unknown, so the generic ``y``/``x`` is printed instead of inventing one.
+    """
+    name = getattr(value, "name", None)
+    if isinstance(name, str) and name:
+        return name
+    return fallback
+
+
 def rdplot(
     response,
     running,
@@ -633,6 +647,12 @@ def rdplot(
         raise ValueError(f"unknown covs_eval {covs_eval!r}; expected 'mean' or 'at'")
     if covs_drop not in {"off", "invsym", "pinv"}:
         raise ValueError(f"unknown covs_drop {covs_drop!r}; expected off, invsym or pinv")
+
+    # names come from the Series when the caller passes one -- see _infer_name
+    if not outcome_name:
+        outcome_name = _infer_name(response, "")
+    if not running_name:
+        running_name = _infer_name(running, "")
 
     y = np.asarray(response, dtype=float).reshape(-1)
     x = np.asarray(running, dtype=float).reshape(-1)

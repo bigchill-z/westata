@@ -59,6 +59,17 @@ __all__ = [
 
 
 
+def _series_name(value: Any) -> str:
+    """The column name of a pandas Series, or an empty string for anything else.
+
+    Stata prints "Outcome: vote. Running variable: margin."; a function that receives arrays cannot
+    know those names, so it accepts the Series and reads ``.name``. An ndarray is genuinely anonymous
+    and keeps the generic ``y``/``x``.
+    """
+    name = getattr(value, "name", None)
+    return name if isinstance(name, str) and name else ""
+
+
 @dataclass(frozen=True)
 class RDRobustResults(ResultSerialisation):
     """``rdrobust``: sharp RD estimate at a cutoff.
@@ -1177,8 +1188,9 @@ class RDRobust:
         self.scalepar = float(scalepar)
         self.rho = rho
         self.bwselect = bwselect
-        self._outcome_name = outcome_name
-        self._running_name = running_name
+        # a pandas Series knows its column; an ndarray does not
+        self._outcome_name = outcome_name or _series_name(response)
+        self._running_name = running_name or _series_name(running)
         self.covs = covs
         self.weights = weights
 

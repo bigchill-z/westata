@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.3 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.5 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -9348,7 +9348,7 @@ None
 **签名**
 
 ```python
-ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'nn', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None) -> 'None'
+ws.RDRobust(response: 'Any', running: 'Any', *, cutoff: 'float' = 0.0, bandwidth: 'float | None' = None, bias_bandwidth: 'float | None' = None, order: 'int' = 1, bias_order: 'int' = 0, kernel: 'str' = 'triangular', covs: 'Any' = None, weights: 'Any' = None, vce: 'str' = 'nn', nnmatch: 'int' = 3, deriv: 'int' = 0, scalepar: 'float' = 1.0, rho: 'float | None' = None, bwselect: 'str | None' = None, outcome_name: 'str' = '', running_name: 'str' = '', all_output: 'bool' = False, detail_output: 'bool' = False) -> 'None'
 ```
 
 **`RDRobust.fit`**
@@ -9376,10 +9376,22 @@ None
 
 Stata 从一次拟合报告三个估计，这三个都在这里。`tau` 是 `e(tau_cl)`，标准误为 `se`；`tau_bc` 是 `e(tau_bc)`；Robust 列则是 `tau_bc` 配它自己的 `se_tau_rb`，外加 `pv_rb`、`ci_l_rb`、`ci_r_rb`。
 
+打印表有三种形态，对应 Stata 的选项：
+
+| 模式 | 标题 | 行 | 区间列 |
+|---|---|---|---|
+| 默认 | `Sharp RD estimate` | Conventional、Robust | 带括号的单列 |
+| `detail_output=True` | 复数句 | Conventional、Robust（Robust 的格子是横杠） | 拆两列 |
+| `all_output=True` | 复数句 | Conventional、Bias-corrected、Robust | 拆两列 |
+
+`Bias-corrected` 行只有 `all` 才有，且它复用**conventional 的标准误**（`rdrobust.ado` 1229）：点估计 `tau_bc`、标准误 `se_tau_cl`。若用 `se_tau_rb` 填这一行，打印出的 z 会是 Robust 行的数字。两种版式在 `rdrobust_senate.dta` 上都与 Stata 逐字符一致。
+
+传 pandas Series（而不是 `.to_numpy()`）才能让 `Outcome:` 行显示真实变量名：`ws.RDRobust(df['vote'], df['margin'])` 输出 `Outcome: vote. Running variable: margin.`；传纯数组时保留通用的 `y`/`x`，因为名字确实不可知。
+
 **签名**
 
 ```python
-ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', show_all: 'bool' = False, show_detail: 'bool' = False) -> None
 ```
 
 **示例**
@@ -9490,7 +9502,7 @@ None
 **签名**
 
 ```python
-ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False) -> None
+ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', show_all: 'bool' = False, show_detail: 'bool' = False) -> None
 ```
 
 **示例**
@@ -11843,7 +11855,7 @@ None
 **签名**
 
 ```python
-ws.rdplot(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 4, bins: 'int | tuple[int, int] | None' = None, binselect: 'str' = 'esmv', scale: 'float | tuple[float, float] | None' = None, support: 'tuple[float, float] | None' = None, kernel: 'str' = 'uniform', ci: 'float | None' = None, covs=None, covs_eval: 'str' = 'mean', covs_drop: 'str' = 'pinv', weights=None, hide: 'bool' = False, shade: 'bool' = False, plot: 'bool' = True) -> 'RDPlotResults'
+ws.rdplot(response, running, *, cutoff: 'float' = 0.0, order: 'int' = 4, bins: 'int | tuple[int, int] | None' = None, binselect: 'str' = 'esmv', scale: 'float | tuple[float, float] | None' = None, support: 'tuple[float, float] | None' = None, kernel: 'str' = 'uniform', ci: 'float | None' = None, covs=None, covs_eval: 'str' = 'mean', covs_drop: 'str' = 'pinv', weights=None, hide: 'bool' = False, shade: 'bool' = False, plot: 'bool' = True, outcome_name: 'str' = '', running_name: 'str' = '') -> 'RDPlotResults'
 ```
 
 **示例**

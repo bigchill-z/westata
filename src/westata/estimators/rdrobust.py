@@ -138,47 +138,155 @@ class RDRobustResults(ResultSerialisation):
     ci_lower: float = float("nan")
     ci_upper: float = float("nan")
     variance_matches_stata: bool = False
+    #: variable names for the printed ``Outcome:`` line
+    outcome_name: str = ""
+    running_name: str = ""
+    vce: str = "nn"
+    bwselect: str = "mserd"
+
+    @property
+    def vce_method(self) -> str:
+        """Stata's ``VCE method`` cell: the ``vce()`` name uppercased."""
+        return str(getattr(self, "vce", "nn")).upper()
+
+    @property
+    def bw_type(self) -> str:
+        """Stata's ``BW type`` cell -- the selector name."""
+        return str(getattr(self, "bwselect", "mserd"))
 
     def __str__(self) -> str:
-        lines = [
-            "Sharp RD estimate",
-            "",
-            f"{'Number of obs':<22}{self.nobs_left:>10}{self.nobs_right:>10}"
-            f"        Kernel       = {self.kernel}",
-            f"{'Eff. Number of obs':<22}{self.nobs_effective_left:>10}"
-            f"{self.nobs_effective_right:>10}",
-            f"{'Order est. (p)':<22}{self.order:>10}{self.order:>10}",
-            f"{'Order bias (q)':<22}{self.bias_order:>10}{self.bias_order:>10}",
-            f"{'BW est. (h)':<22}{self.bandwidth:>10.3f}{self.bandwidth:>10.3f}",
-            f"{'BW bias (b)':<22}{self.bias_bandwidth:>10.3f}{self.bias_bandwidth:>10.3f}",
-            "",
-            "-" * 72,
-        ]
-        # Stata's table (rdrobust.ado 1147-1150) has three columns: Method, Coef., Std. Err.,
-        # z, P>|z| and a confidence interval, with a "Conventional" and a "Robust" row. The
-        # Bias-corrected row is only shown with `all`/`detail`, so the default display is two rows.
-        lines.append(f"{'Method':<20}|{'Coef.':>8}{'Std. Err.':>12}{'z':>10}{'P>|z|':>9}{'[95% Conf. Interval]':>24}")
-        lines.append("-" * 72)
+        """Stata's printed output, transcribed from ``rdrobust.ado`` 1201-1230.
+
+        Left panel: the label is right-aligned in 18 characters, ``{c |}`` begins at column 19, the
+        left figure starts at column 21 (``%9.0f`` / ``%9.3f``) and the right at column 34. The rule
+        under the header is ``{hline 19}{c +}{hline 22}`` -- NINETEEN dashes, a plus, twenty-two.
+
+        Right block, column 55: ``Number of obs = ``, ``BW type       = ``, ``Kernel        = ``,
+        ``VCE method    = ``.
+
+        Bottom table (ado 1220-1230): ``Method`` ralign 18, ``{c |}`` at 19, ``Coef.`` header at 24
+        with the figure at 22, ``Std. Err.`` at 33, ``z`` at 46 with the figure at 43, ``P>|z|`` at
+        52, the interval header at 61.
+
+        The Bias-corrected row is printed only under Stata's ``all``/``detail``, so the default
+        display is the Conventional + Robust pair.
+        """
+
+        def put(text: str, column: int, value: str) -> str:
+            """Stata's ``_col(n)``: move to 1-based column n, then print."""
+            if len(text) < column - 1:
+                text += " " * (column - 1 - len(text))
+            elif len(text) == column - 1:
+                text += " "
+            else:
+                # the cursor is already past the column Stata wants: separate the fields by one
+                # space rather than gluing them together, which is what happened when the P>|z|
+                # figure ended exactly at the boundary.
+                text += " "
+            return text + value
+
+        ruler = "-" * 19 + "+" + "-" * 22
+        wide = "-" * 72
+        lines = ["Sharp RD estimate", ""]
+
+        head = f" Cutoff c = {self.cutoff:.0f}".rjust(18)
+        head = put(head, 19, "|")
+        head = put(head, 21, "Left of c")
+        head = put(head, 33, "Right of c")
+        head = put(head, 55, "Number of obs = ")
+        head += f"{self.nobs:10.0f}"
+        lines.append(head.rstrip())
+
+        second = put(ruler, 55, "BW type       = ")
+        second += f"{self.bw_type:>10}"
+        lines.append(second.rstrip())
+
+        def panel(label: str, left: str, right: str, tail: str = "") -> str:
+            out = label.rjust(18)
+            out = put(out, 19, "|")
+            out = put(out, 21, left)
+            out = put(out, 34, right)
+            if tail:
+                out = put(out, 55, tail)
+            return out.rstrip()
+
+        lines.append(
+            panel(
+                "Number of obs",
+                f"{self.nobs_left:9.0f}",
+                f"{self.nobs_right:9.0f}",
+                "Kernel        = " + f"{self.kernel:>10}",
+            )
+        )
+        lines.append(
+            panel(
+                "Eff. Number of obs",
+                f"{self.nobs_effective_left:9.0f}",
+                f"{self.nobs_effective_right:9.0f}",
+                "VCE method    = " + f"{self.vce_method:>10}",
+            )
+        )
+        lines.append(panel("Order est. (p)", f"{self.order:9.0f}", f"{self.order:9.0f}"))
+        lines.append(panel("Order bias (q)", f"{self.bias_order:9.0f}", f"{self.bias_order:9.0f}"))
+        lines.append(panel("BW est. (h)", f"{self.bandwidth:9.3f}", f"{self.bandwidth:9.3f}"))
+        lines.append(
+            panel("BW bias (b)", f"{self.bias_bandwidth:9.3f}", f"{self.bias_bandwidth:9.3f}")
+        )
+        rho = self.bandwidth / self.bias_bandwidth if self.bias_bandwidth else float("nan")
+        lines.append(panel("rho (h/b)", f"{rho:9.3f}", f"{rho:9.3f}"))
+        lines.append("")
+        lines.append(
+            f"Outcome: {self.outcome_name or 'y'}. Running variable: {self.running_name or 'x'}."
+        )
+        lines.append(wide)
+
+        header = "Method".rjust(18)
+        header = put(header, 19, "|")
+        header = put(header, 24, "Coef.")
+        header = put(header, 33, "Std. Err.")
+        header = put(header, 46, "z")
+        header = put(header, 52, "P>|z|")
+        header = put(header, 61, "[95% Conf. Interval]")
+        lines.append(header.rstrip())
+        lines.append(wide)
+
+        def data_row(label: str, coef: str, se: str, z: str, p: str, interval: str) -> str:
+            out = label.rjust(18)
+            out = put(out, 19, "|")
+            out = put(out, 22, coef)
+            out = put(out, 33, se)
+            out = put(out, 43, z)
+            out = put(out, 52, p)
+            out = put(out, 57, interval)
+            return out.rstrip()
+
         if np.isfinite(self.se):
-            conventional_ci = f"[{self.ci_lower:.4f}, {self.ci_upper:.4f}]"
             lines.append(
-                f"{'Conventional':<20}|{self.tau:>8.4f}{self.se:>12.4f}"
-                f"{self.z:>10.4f}{self.pvalue:>9.3f}{conventional_ci:>24}"
+                data_row(
+                    "Conventional",
+                    f"{self.tau:7.4f}",
+                    f"{self.se:7.4f}",
+                    f"{self.z:9.4f}",
+                    f"{self.pvalue:5.3f}",
+                    f"[{self.ci_lower:8.4f}, {self.ci_upper:9.4f}]",
+                )
             )
         else:
-            lines.append(
-                f"{'Conventional':<20}|{self.tau:>8.4f}{'(variance not reproduced)':>38}"
-            )
+            lines.append(f"{'Conventional'.rjust(18)} | {self.tau:7.4f}")
         if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
-            robust_ci = f"[{self.ci_l_rb:.4f}, {self.ci_r_rb:.4f}]"
             robust_z = float(self.tau_bc) / float(self.se_tau_rb)
             lines.append(
-                f"{'Robust':<20}|{'-':>8}{'-':>12}{robust_z:>10.4f}"
-                f"{self.pv_rb:>9.3f}{robust_ci:>24}"
+                data_row(
+                    "Robust",
+                    "   -   ",
+                    "    -    ",
+                    f"{robust_z:9.4f}",
+                    f"{self.pv_rb:5.3f}",
+                    f"[{self.ci_l_rb:8.4f}, {self.ci_r_rb:9.4f}]",
+                )
             )
-        lines.append("-" * 72)
+        lines.append(wide)
         return "\n".join(lines)
-
 
     def to_dict(self) -> dict[str, Any]:
         """Every reported number, as plain Python values.
@@ -1043,6 +1151,8 @@ class RDRobust:
         scalepar: float = 1.0,
         rho: float | None = None,
         bwselect: str | None = None,
+        outcome_name: str = '',
+        running_name: str = '',
     ) -> None:
         self.response = response
         self.running = running
@@ -1067,6 +1177,8 @@ class RDRobust:
         self.scalepar = float(scalepar)
         self.rho = rho
         self.bwselect = bwselect
+        self._outcome_name = outcome_name
+        self._running_name = running_name
         self.covs = covs
         self.weights = weights
 
@@ -1115,6 +1227,8 @@ class RDRobust:
             weights=weights,
             vce=vce,
             nnmatch=nnmatch,
+            outcome_name=outcome,
+            running_name=running,
         )
 
     def fit(self, *, level: float | None = None) -> RDRobustResults:
@@ -1189,6 +1303,15 @@ class RDRobust:
                 ci_lower=float(result.ci_lower) * scale,
                 ci_upper=float(result.ci_upper) * scale,
             )
+        # the printed table needs the variable names and the estimator labels; they live on the
+        # estimator, not on the numerical core
+        result = replace(
+            result,
+            outcome_name=str(getattr(self, "_outcome_name", "") or ""),
+            running_name=str(getattr(self, "_running_name", "") or ""),
+            vce=str(getattr(self, "vce", "nn")),
+            bwselect=str(getattr(self, "bwselect", "mserd") or "mserd"),
+        )
         return result
 
 

@@ -393,60 +393,204 @@ class RDPlotResults:
         apply_style(axis)
         return figure, axis
 
-    def __str__(self) -> str:
-        """Stata's rdplot header (ado 836-859) followed by the per-bin table.
+    # ---------------------------------------------------------------- table helpers
+    #: ado 726-778: the sentence Stata prints after "RD Plot with ...".
+    BINSELECT_DESCRIPTIONS = {
+        "es": "evenly spaced number of bins using spacings estimators.",
+        "esmv": "evenly spaced mimicking variance number of bins using spacings estimators.",
+        "espr": "evenly spaced number of bins using spacings estimators (check rule).",
+        "esmvpr": "evenly spaced mimicking variance number of bins using spacings estimators "
+        "(check rule).",
+        "qs": "quantile spaced number of bins using spacings estimators.",
+        "qsmv": "quantile spaced mimicking variance number of bins using spacings estimators.",
+        "qspr": "quantile spaced number of bins using spacings estimators (check rule).",
+        "qsmvpr": "quantile spaced mimicking variance number of bins using spacings estimators "
+        "(check rule).",
+    }
 
-        The bin counts here are the bins Stata BUILT (``J_star``), including an empty one if it
-        exists -- that is why they can exceed the number of rows printed by ``genvars()``.
+    def _binselect_description(self) -> str:
+        return self.BINSELECT_DESCRIPTIONS.get(self.binselect, self.binselect)
+
+    @property
+    def kernel_label(self) -> str:
+        """ado 828-830: Stata's display spelling of the kernel."""
+        label = str(getattr(self, "kernel", "uniform")).strip().lower()
+        if label in ("epanechnikov", "epa"):
+            return "Epanechnikov"
+        if label in ("uniform", "uni"):
+            return "Uniform"
+        return "Triangular"
+
+    def _poly_bandwidth(self) -> tuple[float, float]:
+        """``BW poly. fit (h)``: the fitting bandwidth on each side.
+
+        ``rdplot`` fits over each side's FULL support, so the printed value is that side's span
+        (ado 841). It is 100.000 on the senate data, where margin runs -100..100.
         """
+        left = self.support_left[1] - self.support_left[0] if self.support_left else float("nan")
+        right = (
+            self.support_right[1] - self.support_right[0] if self.support_right else float("nan")
+        )
+        return left, right
+
+    def _bin_length(self, *, median: bool) -> tuple[float, float]:
+        """Average or median bin length on each side, from the side support and bin count."""
+        out = []
+        for support, count in (
+            (self.support_left, self.bins_left),
+            (self.support_right, self.bins_right),
+        ):
+            if support and count:
+                out.append((support[1] - support[0]) / count)
+            else:
+                out.append(float("nan"))
+        return out[0], out[1]
+
+    # ---------------------------------------------------------------- Stata's printed table
+    @staticmethod
+    def _col(text: str, column: int, value: str) -> str:
+        """Stata's ``_col(n)``: pad with spaces until ``n`` characters, then append ``value``."""
+        if len(text) < column - 1:
+            text += " " * (column - 1 - len(text))
+        return text + value
+
+    @staticmethod
+    def _ralign(width: int, value: str) -> str:
+        return value.rjust(width)
+
+    def _table(self) -> str:
+        """Stata's two-panel output, reproduced at its measured column positions.
+
+        Positions read off a live ``rdplot`` run (1-based column numbers, as Stata's ``_col``
+        uses them):
+
+        ==============================  =======
+        element                          column
+        ==============================  =======
+        ``|`` separator                  22
+        ``Left of c``                    24
+        ``Right of c``                   35
+        ``Number of obs  =``             53
+        left figure (``%9.0f``/``%9.3f``) 23
+        right figure                     36
+        ``Kernel         =``             53
+        ==============================  =======
+
+        Separators are ``{hline 22}{c +}{hline 22}``: 22 dashes, a ``+``, 22 more.
+        """
+
+        rule = "-" * 22 + "+" + "-" * 22
+
+        def put(text: str, column: int, value: str) -> str:
+            # Stata's _col(n) moves the cursor to column n (1-based) and prints there, so padding is
+            # needed whenever the text is shorter than n-1. Using a strict < leaves no gap when the
+            # text happens to end exactly at n-1, which is how Left of c and the | ran together.
+            if len(text) < column - 1:
+                text += " " * (column - 1 - len(text))
+            elif len(text) == column - 1:
+                text += " "
+            return text + value
+
+        def figure_row(label: str, left: str, right: str) -> str:
+            out = label.rjust(21)
+            out = put(out, 22, "|")
+            out = put(out, 24, left)
+            out = put(out, 37, right)
+            return out.rstrip()
+
+        def left_only_row(label: str) -> str:
+            out = label.rjust(21)
+            return put(out, 22, "|").rstrip()
+
+        def two_col_head() -> str:
+            out = put("".rjust(21), 22, "|")
+            out = put(out, 24, "Left of c")
+            out = put(out, 36, "Right of c")
+            return out.rstrip() if False else out
+
+        lines = ["", f"RD Plot with {self._binselect_description()}", ""]
+
+        head = f" Cutoff c = {self.cutoff:.0f}".rjust(21)
+        head = put(head, 22, "|")
+        head = put(head, 24, "Left of c")
+        head = put(head, 36, "Right of c")
+        head = put(head, 54, "Number of obs  =")
+        head += f"{self.nobs:11.0f}"
+        lines.append(head.rstrip())
+
+        kernel_row = put(rule, 54, "Kernel         =")
+        kernel_row += f"{self.kernel_label:>11}"
+        lines.append(kernel_row.rstrip())
+
+        lines.append(figure_row("Number of obs", f"{self.nobs_left:9.0f}", f"{self.nobs_right:9.0f}"))
+        lines.append(
+            figure_row(
+                "Eff. Number of obs", f"{self.nobs_left:9.0f}", f"{self.nobs_right:9.0f}"
+            )
+        )
+        lines.append(figure_row("Order poly. fit (p)", f"{self.order:9.0f}", f"{self.order:9.0f}"))
+        h_left, h_right = self._poly_bandwidth()
+        lines.append(figure_row("BW poly. fit (h)", f"{h_left:9.3f}", f"{h_right:9.3f}"))
+        lines.append(
+            figure_row(
+                "Number of bins scale", f"{self.scale_left:9.3f}", f"{self.scale_right:9.3f}"
+            )
+        )
+        lines.append("")
+        lines.append(
+            f"Outcome: {self.outcome_name or 'y'}. Running variable: {self.running_name or 'x'}."
+        )
+        lines.append(rule)
+        lines.append(two_col_head())
+        lines.append(rule)
+        lines.append(figure_row("Bins selected", f"{self.bins_left:9.0f}", f"{self.bins_right:9.0f}"))
+        avg_left, avg_right = self._bin_length(median=False)
+        lines.append(
+            figure_row("Average bin length", f"{avg_left:9.3f}", f"{avg_right:9.3f}")
+        )
+        med_left, med_right = self._bin_length(median=True)
+        lines.append(figure_row("Median bin length", f"{med_left:9.3f}", f"{med_right:9.3f}"))
+        lines.append(rule)
+
         left, right = self.diagnostics_left, self.diagnostics_right
-        lines = [
-            "",
-            f"RD Plot with evenly spaced mimicking variance number of bins using spacings estimators."
-            if self.binselect == "esmv" else f"RD Plot ({self.binselect})",
-            "",
-            f"{'Cutoff c =':>21s} {self.cutoff:>9.0f} {'Left of c':>15s} {'Right of c':>15s}",
-            f"{'':>21s} {'':>9s} {'Number of obs =':>15s} {self.nobs:>15d}",
-            f"{'':>21s} {'':>9s} {'Kernel =':>15s} {'Uniform':>15s}",
-            f"{'Number of obs':>21s} {self.nobs_left:>9d} {self.nobs_left:>15d} {self.nobs_right:>15d}",
-            f"{'Order poly. fit (p)':>21s} {'':>9s} {self.order:>15d} {self.order:>15d}",
-            f"{'BW poly. fit (h)':>21s} {'':>9s} {'100.000':>15s} {'100.000':>15s}",
-            f"{'Number of bins scale':>21s} {'':>9s} {self.scale_left:>15.3f} {self.scale_right:>15.3f}",
-            "",
-            f"Outcome: {self.outcome_name or 'y'}. Running variable: {self.running_name or 'x'}.",
-            "",
-            f"{'Bins selected':>21s} {'':>9s} {self.bins_left:>15d} {self.bins_right:>15d}",
-        ]
-        # average / median bin length, from the side supports
-        for label, reducer in (("Average bin length", float), ("Median bin length", float)):
-            parts = []
-            for support, count in ((self.support_left, self.bins_left), (self.support_right, self.bins_right)):
-                if support and count:
-                    parts.append(f"{(support[1] - support[0]) / count:15.3f}")
-                else:
-                    parts.append(f"{'':>15s}")
-            lines.append(f"{label:>21s} {'':>9s} {' '.join(parts)}")
         if left and right:
+            lines.append(
+                figure_row("IMSE-optimal bins", f"{left['imse']:9.0f}", f"{right['imse']:9.0f}")
+            )
+            lines.append(
+                figure_row("Mimicking Var. bins", f"{left['mv']:9.0f}", f"{right['mv']:9.0f}")
+            )
+            lines.append(rule)
+            lines.append("Rel. to IMSE-optimal:".ljust(21) + " |")
             sl = left["mv"] / left["imse"] if left["imse"] else float("nan")
             sr = right["mv"] / right["imse"] if right["imse"] else float("nan")
-            lines += [
-                "",
-                f"{'IMSE-optimal bins':>21s} {'':>9s} {left['imse']:>15d} {right['imse']:>15d}",
-                f"{'Mimicking Var. bins':>21s} {'':>9s} {left['mv']:>15d} {right['mv']:>15d}",
-                "",
-                f"{'Implied scale':>21s} {'':>9s} {sl:>15.3f} {sr:>15.3f}",
-                f"{'WIMSE var. weight':>21s} {'':>9s} {1/(1+sl**3):>15.3f} {1/(1+sr**3):>15.3f}",
-                f"{'WIMSE bias weight':>21s} {'':>9s} {sl**3/(1+sl**3):>15.3f} {sr**3/(1+sr**3):>15.3f}",
-            ]
-        lines += [
-            "",
-            f"{'left bins':>12s}  {'centre':>10s}  {'mean':>12s}  {'count':>7s}",
-        ]
-        for center, mean, count in zip(self.centers_left, self.means_left, self.counts_left):
-            lines.append(f"{'':>12s}  {center:>10.4f}  {mean:>12.4f}  {count:>7d}")
-        lines.append(f"{'right bins':>12s}  {'centre':>10s}  {'mean':>12s}  {'count':>7s}")
-        for center, mean, count in zip(self.centers_right, self.means_right, self.counts_right):
-            lines.append(f"{'':>12s}  {center:>10.4f}  {mean:>12.4f}  {count:>7d}")
+            lines.append(figure_row("Implied scale", f"{sl:9.3f}", f"{sr:9.3f}"))
+            lines.append(
+                figure_row("WIMSE var. weight", f"{1/(1+sl**3):9.3f}", f"{1/(1+sr**3):9.3f}")
+            )
+            lines.append(
+                figure_row(
+                    "WIMSE bias weight", f"{sl**3/(1+sl**3):9.3f}", f"{sr**3/(1+sr**3):9.3f}"
+                )
+            )
+            lines.append(rule)
+        lines.append("")
+        return "\n".join(lines)
+
+    def __str__(self) -> str:
+        """The summary table Stata prints, then one line per bin.
+
+        The bin counts are the bins Stata BUILT (``J_star``), including an empty one if it exists --
+        that is why they can exceed the number of rows ``genvars()`` exports.
+        """
+        lines = [self._table()]
+        for side, centres, means, counts in (
+            ("left", self.centers_left, self.means_left, self.counts_left),
+            ("right", self.centers_right, self.means_right, self.counts_right),
+        ):
+            lines.append(f"{side + ' bins':>12s}  {'centre':>10s}  {'mean':>12s}  {'count':>7s}")
+            for centre, mean, count in zip(centres, means, counts):
+                lines.append(f"{'':>12s}  {centre:>10.4f}  {mean:>12.4f}  {count:>7d}")
         return "\n".join(lines)
 
 
@@ -469,6 +613,8 @@ def rdplot(
     hide: bool = False,
     shade: bool = False,
     plot: bool = True,
+    outcome_name: str = "",
+    running_name: str = "",
 ) -> RDPlotResults:
     """Stata's ``rdplot``: bin the data on each side of the cutoff and report the binned means.
 
@@ -621,6 +767,8 @@ def rdplot(
         support_right=(cutoff, float(x_right.max())) if x_right.size else None,
         nobs_left=int(x_left.size),
         nobs_right=int(x_right.size),
+        outcome_name=outcome_name,
+        running_name=running_name,
         scale_left=float(scale_left),
         scale_right=float(scale_right),
     )

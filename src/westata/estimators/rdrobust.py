@@ -156,6 +156,8 @@ class RDRobustResults(ResultSerialisation):
     bwselect: str = "mserd"
     #: print the three-row table Stata's `all` option shows
     show_all: bool = False
+    #: `detail`: the `all` LAYOUT (split interval columns) but only two rows
+    show_detail: bool = False
 
     @property
     def vce_method(self) -> str:
@@ -202,7 +204,7 @@ class RDRobustResults(ResultSerialisation):
         wide = "-" * 72
         title = (
             "Sharp RD estimates using local polynomial regression."
-            if self.show_all
+            if (self.show_all or self.show_detail)
             else "Sharp RD estimate"
         )
         lines = [title, ""]
@@ -267,7 +269,8 @@ class RDRobustResults(ResultSerialisation):
         header = put(header, 61, "[95% Conf. Interval]")
         lines.append(header.rstrip())
         # `all` uses `{c +}` for this rule; the default uses a plain dash run
-        lines.append("-" * 19 + "+" + "-" * 60 if self.show_all else wide)
+        split_layout = self.show_all or self.show_detail
+        lines.append("-" * 19 + "+" + "-" * 60 if split_layout else wide)
 
         def data_row(label: str, coef: str, se: str, z: str, p: str, interval: str) -> str:
             out = label.rjust(18)
@@ -290,8 +293,17 @@ class RDRobustResults(ResultSerialisation):
             """
             out = label.rjust(18)
             out = put(out, 19, "|")
-            out = put(out, 22, coef)
-            out = put(out, 33, se)
+            # a suppressed cell prints a single dash at its own column (25 for the coefficient,
+            # 36 for the standard error), not a blank
+            if coef is None:
+                out = put(out, 26, "-")
+            else:
+                out = put(out, 22, coef)
+            if se is None:
+                out = put(out, 37, "-")
+            else:
+                out = put(out, 33, se)
+            # the z figure starts at column 42; put pads to its column minus one
             out = put(out, 43, f"{z:.4f}")
             out = put(out, 52, f"{p:.3f}")
             low_text = f"{low:.6g}"
@@ -301,7 +313,7 @@ class RDRobustResults(ResultSerialisation):
             lines.append(out.rstrip())
 
         if np.isfinite(self.se):
-            if self.show_all:
+            if (self.show_all or self.show_detail):
                 emit_all(
                     "Conventional",
                     f"{self.tau:7.4f}",
@@ -346,11 +358,12 @@ class RDRobustResults(ResultSerialisation):
 
         if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
             robust_z = float(self.tau_bc) / float(self.se_tau_rb)
-            if self.show_all:
+            if (self.show_all or self.show_detail):
                 emit_all(
                     "Robust",
-                    f"{self.tau_bc:7.4f}",
-                    f"{self.se_tau_rb:7.4f}",
+                    # only `all` fills in the point and SE; `detail` leaves them as dashes
+                    f"{self.tau_bc:7.4f}" if self.show_all else None,
+                    f"{self.se_tau_rb:7.4f}" if self.show_all else None,
                     robust_z,
                     float(self.pv_rb),
                     float(self.ci_l_rb),
@@ -1236,6 +1249,7 @@ class RDRobust:
         outcome_name: str = '',
         running_name: str = '',
         all_output: bool = False,
+        detail_output: bool = False,
     ) -> None:
         self.response = response
         self.running = running
@@ -1264,6 +1278,7 @@ class RDRobust:
         self._outcome_name = outcome_name or _series_name(response)
         self._running_name = running_name or _series_name(running)
         self.all_output = bool(all_output)
+        self.detail_output = bool(detail_output)
         self.covs = covs
         self.weights = weights
 
@@ -1397,6 +1412,7 @@ class RDRobust:
             vce=str(getattr(self, "vce", "nn")),
             bwselect=str(getattr(self, "bwselect", "mserd") or "mserd"),
             show_all=bool(getattr(self, "all_output", False)),
+            show_detail=bool(getattr(self, "detail_output", False)),
         )
         return result
 

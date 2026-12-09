@@ -69,3 +69,48 @@ def test_default_mode_still_prints_two_rows() -> None:
     assert "Bias-corrected" not in text
     assert text.splitlines()[0] == "Sharp RD estimate"
     assert "Conventional" in text and "Robust" in text
+
+# Captured from `rdrobust vote margin, c(0) detail`: `detail` uses `all`'s LAYOUT (split interval
+# columns, plural title) but shows only the Conventional and Robust rows.
+DETAIL_ROWS = [
+    "            Method |   Coef.    Std. Err.    z     P>|z|    [95% Conf. Interval]",
+    "-------------------+------------------------------------------------------------",
+    "      Conventional |  7.4141     1.4587   5.0826   0.000     4.5551      10.2732",
+    "            Robust |     -          -     4.3110   0.000     4.0937      10.9193",
+]
+
+
+@needs_fixture
+def test_detail_uses_the_split_layout_without_the_bias_corrected_row() -> None:
+    frame = pd.read_stata(FIXTURE)
+    result = ws.RDRobust(
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, detail_output=True
+    ).fit()
+    text = str(result)
+    assert text.splitlines()[0] == "Sharp RD estimates using local polynomial regression."
+    assert "Bias-corrected" not in text
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if "Method |" in line)
+    assert lines[start : start + len(DETAIL_ROWS)] == DETAIL_ROWS
+
+
+@needs_fixture
+def test_the_three_modes_differ_in_row_count() -> None:
+    frame = pd.read_stata(FIXTURE)
+
+    def row_labels(**options) -> list[str]:
+        result = ws.RDRobust(
+            frame["vote"], frame["margin"], cutoff=0.0, order=1, **options
+        ).fit()
+        return [
+            line.split("|")[0].strip()
+            for line in str(result).splitlines()
+            if "|" in line
+            and any(
+                name in line for name in ("Conventional", "Bias-corrected", "Robust")
+            )
+        ]
+
+    assert row_labels() == ["Conventional", "Robust"]
+    assert row_labels(detail_output=True) == ["Conventional", "Robust"]
+    assert row_labels(all_output=True) == ["Conventional", "Bias-corrected", "Robust"]

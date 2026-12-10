@@ -7,6 +7,21 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.6] - 2026-12-10
+
+### Added
+
+- **`rdrobust`'s `all` option prints Stata's three-row table**, and `detail` is implemented. Both are
+  covered by `tests/test_rdrobust_all_option.py`.
+
+### Fixed
+
+- **RD reads variable names from a pandas Series.** A Series passed as `outcome`/`running` used to lose its
+  name in the printed table; the name now survives through to the result. Covered by
+  `tests/test_rd_printed_names.py`.
+
+---
+
 ## [0.7.5] - 2026-12-09
 
 ### Fixed

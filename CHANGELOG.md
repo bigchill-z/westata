@@ -7,6 +7,26 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.10] - 2026-12-11
+
+### Added
+
+- **`rdrobust` covariate adjustment (`covs`) works end to end.** On `rdrobust vote margin,
+  covs(class termshouse termssenate)` the result used to be wrong in three places; all six reported
+  quantities are now exact. Missing covariates join the keep mask (`N=1108`, matching Stata, instead of
+  the stale `1297` that made the shape check raise), and the variance is no longer skipped on the
+  covariate path -- the estimand is `tau_Y - gamma'tau_Z`, so the residuals of `[Y, Z]` are combined.
+
+### Fixed
+
+- **Three defects that only appear when the two sides differ (`bwselect msetwo`).** `rho (h/b)` used the
+  shared bandwidth/bias bandwidth, printing the right side's `.618` on both sides; it is now per side
+  (`.597` left = `16.170/27.104`, `.618` right = `18.126/29.344`). `BW type` and the interval's upper
+  bound were padded to fixed columns; both are now right-aligned to the line end (column 79), so the
+  6-character `msetwo` and a 5-character bound like `10.388` line up with Stata.
+
+---
+
 ## [0.7.9] - 2026-12-11
 
 ### Added

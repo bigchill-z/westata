@@ -59,6 +59,14 @@ __all__ = [
 
 
 
+#: The ten selectors Stata's `rdrobust ..., bwselect()` accepts. All ten are computed by
+#: `rdbwselect`; this list is what the estimator is willing to consume.
+ALL_BWSELECTORS = (
+    "mserd", "msetwo", "msesum", "msecomb1", "msecomb2",
+    "cerrd", "certwo", "cersum", "cercomb1", "cercomb2",
+)
+
+
 def _series_name(value: Any) -> str:
     """The column name of a pandas Series, or an empty string for anything else.
 
@@ -154,10 +162,41 @@ class RDRobustResults(ResultSerialisation):
     running_name: str = ""
     vce: str = "nn"
     bwselect: str = "mserd"
+    #: per-side bandwidths: they differ under ``bwselect=msetwo"``, otherwise both equal ``bandwidth``
+    bandwidth_left: float = float("nan")
+    bandwidth_right: float = float("nan")
+    bias_bandwidth_left: float = float("nan")
+    bias_bandwidth_right: float = float("nan")
+
     #: print the three-row table Stata's `all` option shows
     show_all: bool = False
     #: `detail`: the `all` LAYOUT (split interval columns) but only two rows
     show_detail: bool = False
+
+    @property
+    def _h_left(self) -> float:
+        """Left bandwidth, falling back to the shared value when no per-side figure exists."""
+        return float(self.bandwidth_left) if np.isfinite(self.bandwidth_left) else self.bandwidth
+
+    @property
+    def _h_right(self) -> float:
+        return float(self.bandwidth_right) if np.isfinite(self.bandwidth_right) else self.bandwidth
+
+    @property
+    def _b_left(self) -> float:
+        return (
+            float(self.bias_bandwidth_left)
+            if np.isfinite(self.bias_bandwidth_left)
+            else self.bias_bandwidth
+        )
+
+    @property
+    def _b_right(self) -> float:
+        return (
+            float(self.bias_bandwidth_right)
+            if np.isfinite(self.bias_bandwidth_right)
+            else self.bias_bandwidth
+        )
 
     @property
     def vce_method(self) -> str:
@@ -246,9 +285,9 @@ class RDRobustResults(ResultSerialisation):
         )
         lines.append(panel("Order est. (p)", f"{self.order:9.0f}", f"{self.order:9.0f}"))
         lines.append(panel("Order bias (q)", f"{self.bias_order:9.0f}", f"{self.bias_order:9.0f}"))
-        lines.append(panel("BW est. (h)", f"{self.bandwidth:9.3f}", f"{self.bandwidth:9.3f}"))
+        lines.append(panel("BW est. (h)", f"{self._h_left:9.3f}", f"{self._h_right:9.3f}"))
         lines.append(
-            panel("BW bias (b)", f"{self.bias_bandwidth:9.3f}", f"{self.bias_bandwidth:9.3f}")
+            panel("BW bias (b)", f"{self._b_left:9.3f}", f"{self._b_right:9.3f}")
         )
         rho = self.bandwidth / self.bias_bandwidth if self.bias_bandwidth else float("nan")
         lines.append(panel("rho (h/b)", f"{rho:9.3f}", f"{rho:9.3f}"))
@@ -1352,9 +1391,11 @@ class RDRobust:
                 "different bandwidths (MEASURED: tau 2.7888315 with h_l .30599962 against .7805277 with .34811989 "
                 "for deriv(0)); it is not a rescaling of the level fit and is not implemented"
             )
-        if self.bwselect is not None and str(self.bwselect).strip().lower() not in ("mserd", ""):
+        _bwselect = str(self.bwselect).strip().lower() if self.bwselect else "mserd"
+        if _bwselect not in ALL_BWSELECTORS:
             raise UnsupportedError(
-                f"rdrobust: bwselect={self.bwselect!r} is not implemented; only the default (mserd) is available"
+                f"rdrobust: bwselect={self.bwselect!r} is not implemented; expected one of "
+                + ", ".join(ALL_BWSELECTORS)
             )
 
         result = _rdrobust_impl(
@@ -1371,6 +1412,7 @@ class RDRobust:
             weights=self.weights,
             vce=self.vce,
             nnmatch=self.nnmatch,
+            bwselect=_bwselect,
             level=level,
         )
         # `scalepar` IS A PURE SCALE: tau, se and the interval all multiply by it, and Stata's output confirms the
@@ -1609,6 +1651,11 @@ def _rdrobust_impl(
     weights: Any = None,
     vce: str = "nn",
     nnmatch: int = 3,
+    bwselect: str = "mserd",
+    bandwidth_left: float | None = None,
+    bandwidth_right: float | None = None,
+    bias_bandwidth_left: float | None = None,
+    bias_bandwidth_right: float | None = None,
     level: float | None = None,
     scalepar: float = 1.0,
 ) -> RDRobustResults:
@@ -1668,16 +1715,32 @@ def _rdrobust_impl(
             order=int(order),
             bias_order=int(bias_order) if int(bias_order) > 0 else int(order) + 1,
             kernel=kernel,
-            bwselect="mserd",
+            bwselect=bwselect,
         )
-        _selected_h = selected.h["mserd"] if isinstance(selected.h, dict) else selected.h
+        _key = str(bwselect).strip().lower()
+        if _key not in ALL_BWSELECTORS:
+            _key = "mserd"
+        _selected_h = selected.h[_key] if isinstance(selected.h, dict) else selected.h
         # Stata's rdrobust uses ONE common bandwidth by default (h_l == h_r), which is the larger of the
         # two side-specific values so both sides are covered.
         bandwidth = float(max(_selected_h))
         # The bias bandwidth comes from the SAME selector (Stata reports b_l/b_r next to h_l/h_r). It is
         # needed for e(tau_bc); recording NaN here would leave the bias correction unavailable even
         # though the selector already produced the number.
-        _selected_b = selected.b["mserd"] if isinstance(selected.b, dict) else selected.b
+        _selected_b = selected.b[_key] if isinstance(selected.b, dict) else selected.b
+        # EVERY selector reports a (left, right) pair; for the pooled ones the two are equal, and for
+        # msetwo / certwo / msecomb2 / cercomb2 they genuinely differ. Recording both unconditionally
+        # is what lets the fits below use each side's own value.
+        try:
+            bandwidth_left, bandwidth_right = float(_selected_h[0]), float(_selected_h[1])
+        except (TypeError, ValueError, IndexError):
+            pass
+        if _selected_b is not None:
+            try:
+                bias_bandwidth_left = float(_selected_b[0])
+                bias_bandwidth_right = float(_selected_b[1])
+            except (TypeError, ValueError, IndexError):
+                pass
         try:
             _bias_default = float(max(_selected_b))
         except (TypeError, ValueError):
@@ -1697,6 +1760,17 @@ def _rdrobust_impl(
     bandwidth = float(bandwidth)
     if bandwidth <= 0.0:
         raise ValueError(f"rdrobust: bandwidth must be positive; got {bandwidth}")
+
+    # PER-SIDE BANDWIDTHS. `bwselect(msetwo)` selects independently on each side, so h_l != h_r and
+    # b_l != b_r. Stata's fits are per side too (rdrobust.ado builds Y_l/Y_r and calls rdrobust_fit
+    # twice), which is why a single value cannot express that selector.
+    h_left = float(bandwidth if bandwidth_left is None else bandwidth_left)
+    h_right = float(bandwidth if bandwidth_right is None else bandwidth_right)
+    # the bias bandwidth may still be unresolved here (the selector supplies it just below); the
+    # per-side values fall back to it once it exists, so they are resolved where they are USED
+    for _name, _value in (("h_left", h_left), ("h_right", h_right)):
+        if not np.isfinite(_value) or _value <= 0.0:
+            raise ValueError(f"rdrobust: {_name} must be positive; got {_value}")
     # `bias_bandwidth` IS AN ESTIMATOR INPUT, NOT A REPORTING-ONLY PARAMETER.
     #
     # This block used to say the opposite -- that `b` was only a number Stata prints, because
@@ -1735,17 +1809,26 @@ def _rdrobust_impl(
         # explicitly and no selector ran, because then no b was computed.
         bias_bandwidth = float(default_bias_bandwidth)
 
+    # PER-SIDE BIAS BANDWIDTHS, resolved once the shared value exists: `msetwo` selects each side
+    # independently, and the default is the shared value on both sides.
+    b_left = float(bias_bandwidth) if bias_bandwidth is not None else float("nan")
+    b_right = float(bias_bandwidth) if bias_bandwidth is not None else float("nan")
+    if bias_bandwidth_left is not None:
+        b_left = float(bias_bandwidth_left)
+    if bias_bandwidth_right is not None:
+        b_right = float(bias_bandwidth_right)
+
     distance = x - float(cutoff)
     right = distance >= 0.0
     left = ~right
 
     if covs is None:
         mu_right, used_right = _local_polynomial(
-            distance[right], y[right], bandwidth, order, kernel,
+            distance[right], y[right], h_right, order, kernel,
             None if weights is None else weights[right],
         )
         mu_left, used_left = _local_polynomial(
-            -distance[left], y[left], bandwidth, order, kernel,
+            -distance[left], y[left], h_left, order, kernel,
             None if weights is None else weights[left],
         )
         covariate_coefficients: Any = None
@@ -1755,12 +1838,12 @@ def _rdrobust_impl(
         if bias_bandwidth is not None and float(bias_bandwidth) > 0.0:
             try:
                 bc_right = _bias_corrected_intercept(
-                    distance[right], y[right], bandwidth, float(bias_bandwidth), order, kernel,
+                    distance[right], y[right], h_right, float(b_right), order, kernel,
                     deriv=0,
                     sample_weights=None if weights is None else weights[right],
                 )
                 bc_left = _bias_corrected_intercept(
-                    -distance[left], y[left], bandwidth, float(bias_bandwidth), order, kernel,
+                    -distance[left], y[left], h_left, float(b_left), order, kernel,
                     deriv=0,
                     sample_weights=None if weights is None else weights[left],
                 )
@@ -1853,12 +1936,12 @@ def _rdrobust_impl(
         # just those inside the bandwidth -- that is the detail that makes all six k exact. The other
         # modes ignore the pool, so it is passed unconditionally.
         left_variance = _side_variance(
-            -distance[left], y[left], bandwidth, order, mode=vce_type, kernel=kernel,
+            -distance[left], y[left], h_left, order, mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[left],
             pool_distance=-distance[left], pool_response=y[left], nnmatch=nnmatch_value,
         )
         right_variance = _side_variance(
-            distance[right], y[right], bandwidth, order, mode=vce_type, kernel=kernel,
+            distance[right], y[right], h_right, order, mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[right],
             pool_distance=distance[right], pool_response=y[right], nnmatch=nnmatch_value,
         )
@@ -1871,12 +1954,12 @@ def _rdrobust_impl(
     robust_variance = float("nan")
     if covs is None and bias_bandwidth is not None and np.isfinite(bias_bandwidth):
         robust_variance = _side_variance_robust(
-            -distance[left], y[left], bandwidth, float(bias_bandwidth), order,
+            -distance[left], y[left], h_left, float(b_left), order,
             mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[left],
             pool_distance=-distance[left], pool_response=y[left], nnmatch=nnmatch_value,
         ) + _side_variance_robust(
-            distance[right], y[right], bandwidth, float(bias_bandwidth), order,
+            distance[right], y[right], h_right, float(b_right), order,
             mode=vce_type, kernel=kernel,
             sample_weights=None if weights is None else weights[right],
             pool_distance=distance[right], pool_response=y[right], nnmatch=nnmatch_value,
@@ -1952,8 +2035,16 @@ def _rdrobust_impl(
         tau=float(mu_right - mu_left) * float(scalepar),
         tau_bc=bias_corrected,
         cutoff=float(cutoff),
-        bandwidth=bandwidth,
-        bias_bandwidth=bias_bandwidth,
+        bandwidth=float(max(h_left, h_right)),
+        bias_bandwidth=(
+            float(max(b_left, b_right))
+            if (b_left is not None and b_right is not None)
+            else (float(bias_bandwidth) if bias_bandwidth is not None else float("nan"))
+        ),
+        bandwidth_left=float(h_left),
+        bandwidth_right=float(h_right),
+        bias_bandwidth_left=float(b_left) if b_left is not None else float("nan"),
+        bias_bandwidth_right=float(b_right) if b_right is not None else float("nan"),
         nobs=int(y.size),
         nobs_left=int(left.sum()),
         nobs_right=int(right.sum()),

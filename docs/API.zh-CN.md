@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.7 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.8 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -9400,10 +9400,21 @@ Stata 从一次拟合报告三个估计，这三个都在这里。`tau` 是 `e(t
 
 在 `rdrobust_senate.dta` 上实测，每种配置六项量（h、b、tau、se、tau_bc、se_tau_rb），最差相对误差：triangular 1.1e-13、uniform 2.9e-14、epanechnikov 5.0e-13（p=1）；p=0 与 p=2 也都在 1e-12 以内。
 
+**Stata 接受的十个 `bwselect` 取值全部支持。** `mserd`、`msetwo`、`msesum`、`msecomb1`、`msecomb2`、`cerrd`、`certwo`、`cersum`、`cercomb1`、`cercomb2`——Stata 对这十个都返回 rc=0。
+
+其中四个是**每侧各自选带宽**（`msetwo`、`certwo`、`msecomb2`、`cercomb2`），因此 `h_l != h_r`、`b_l != b_r`。拟合、偏倚校正与两种方差都使用各自侧的值，结果对象通过 `bandwidth_left`/`bandwidth_right` 与 `bias_bandwidth_left`/`bias_bandwidth_right` 暴露它们；`bandwidth`/`bias_bandwidth` 仍报告两者中较大的那个，与 Stata 表头一致。
+
+```python
+fit = ws.RDRobust(df['vote'], df['margin'], cutoff=0.0, bwselect='msetwo').fit()
+fit.bandwidth_left, fit.bandwidth_right     # 16.1698202, 18.1264625
+```
+
+在 `rdrobust_senate.dta` 上，十个选择器的 `tau`、`se`、`tau_bc`、`se_tau_rb` 都与 Stata 一致——六个池化选择器到 1e-13，`msetwo` 到其参考值的记录精度。
+
 **签名**
 
 ```python
-ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', show_all: 'bool' = False, show_detail: 'bool' = False) -> None
+ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False) -> None
 ```
 
 **示例**
@@ -9514,7 +9525,7 @@ None
 **签名**
 
 ```python
-ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', show_all: 'bool' = False, show_detail: 'bool' = False) -> None
+ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False) -> None
 ```
 
 **示例**

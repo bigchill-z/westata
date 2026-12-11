@@ -7,6 +7,24 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.8] - 2026-12-11
+
+### Fixed
+
+- **`rdrobust` accepts Stata's kernel abbreviations `tri`/`uni`/`epa`.** Stata answers `rc=0` for all
+  three, but westata rejected `tri` while accepting `uni` and `epa` because the weight dispatcher only
+  checked the full name. Verified against a live run: `tri` gives the triangular fit, `uni` uniform, `epa`
+  epanechnikov. `rdbwselect` was also measured across three kernels x three polynomial orders (pilot
+  constants `2.576`/`1.843`/`2.34`): worst relative error `2.4e-12`, so no change was needed there.
+
+- **The printed title is now plural in every mode, and both rules are 80 characters wide.** Measured from a
+  live `rdrobust vote margin` with no options: the title is
+  `Sharp RD estimates using local polynomial regression.` in EVERY mode -- the plural was wrongly gated on
+  `all`/`detail` -- and both rules are 80 characters wide, not 72. The default table now matches Stata's
+  output line for line (19 lines), pinned by `tests/test_rdrobust_default_table_lines.py`.
+
+---
+
 ## [0.7.7] - 2026-12-11
 
 ### Added

@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.8 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.9 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -9411,10 +9411,12 @@ fit.bandwidth_left, fit.bandwidth_right     # 16.1698202, 18.1264625
 
 在 `rdrobust_senate.dta` 上，十个选择器的 `tau`、`se`、`tau_bc`、`se_tau_rb` 都与 Stata 一致——六个池化选择器到 1e-13，`msetwo` 到其参考值的记录精度。
 
+**协变量调整（`covs`）。** `RDRobust(..., covs=Z)` 复现 `rdrobust y x, covs(...)`：N 会降为所有协变量都非缺失的行（ senate 数据上是 1108 而不是 1297），带宽选择器能看到协变量，所以 h/b 与无协变量时不同（18.033/28.988 对 17.754/28.028），而协变量调整后的标准误来自把 `[Y, Z]` 的残差先按 `r_Y - gamma'r_Z` 组合再平方。打印表会增加 Stata 的 `Covariate-adjusted` 标题与 `Additional covariates included: k` 注明行。
+
 **签名**
 
 ```python
-ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False) -> None
+ws.RDRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False, nobs_covariates: 'float' = nan) -> None
 ```
 
 **示例**
@@ -9525,7 +9527,7 @@ None
 **签名**
 
 ```python
-ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False) -> None
+ws.RdRobustResults(tau: 'float', cutoff: 'float', bandwidth: 'float', bias_bandwidth: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', nobs_effective_left: 'int', nobs_effective_right: 'int', order: 'int', bias_order: 'int', kernel: 'str', coef_covs: 'Any' = None, tau_bc: 'float | None' = None, se_tau_rb: 'float' = nan, pv_rb: 'float' = nan, ci_l_rb: 'float' = nan, ci_r_rb: 'float' = nan, se: 'float' = nan, z: 'float' = nan, pvalue: 'float' = nan, ci_lower: 'float' = nan, ci_upper: 'float' = nan, variance_matches_stata: 'bool' = False, outcome_name: 'str' = '', running_name: 'str' = '', vce: 'str' = 'nn', bwselect: 'str' = 'mserd', bandwidth_left: 'float' = nan, bandwidth_right: 'float' = nan, bias_bandwidth_left: 'float' = nan, bias_bandwidth_right: 'float' = nan, show_all: 'bool' = False, show_detail: 'bool' = False, nobs_covariates: 'float' = nan) -> None
 ```
 
 **示例**

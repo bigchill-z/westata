@@ -77,7 +77,8 @@ def test_default_mode_prints_the_single_rd_effect_row() -> None:
     frame = pd.read_stata(FIXTURE)
     result = ws.RDRobust(frame["vote"], frame["margin"], cutoff=0.0, order=1).fit()
     text = str(result)
-    assert text.splitlines()[0] == "Sharp RD estimate"
+    # the title is the PLURAL sentence in every mode
+    assert text.splitlines()[0] == "Sharp RD estimates using local polynomial regression."
     assert "Bias-corrected" not in text
     lines = text.splitlines()
     start = next(i for i, line in enumerate(lines) if "Point" in line and "|" in line)

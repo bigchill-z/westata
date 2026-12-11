@@ -201,12 +201,10 @@ class RDRobustResults(ResultSerialisation):
             return text + value
 
         ruler = "-" * 19 + "+" + "-" * 22
-        wide = "-" * 72
-        title = (
-            "Sharp RD estimates using local polynomial regression."
-            if (self.show_all or self.show_detail)
-            else "Sharp RD estimate"
-        )
+        wide = "-" * 80
+        # Stata prints the plural sentence in EVERY mode -- `rdrobust vote margin` with no options
+        # already says "Sharp RD estimates using local polynomial regression."
+        title = "Sharp RD estimates using local polynomial regression."
         lines = [title, ""]
 
         head = f" Cutoff c = {self.cutoff:.0f}".rjust(18)

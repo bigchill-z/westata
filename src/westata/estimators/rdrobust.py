@@ -67,6 +67,39 @@ ALL_BWSELECTORS = (
 )
 
 
+def _stata_fixed(value: float, decimals: int = 4, width: int = 8) -> str:
+    """Stata's ``%8.4f``, falling back to a 2-significant-digit exponent when it does not fit.
+
+    ``-318527.7516`` becomes ``-3.2e+05`` rather than a 11-character figure that would push every
+    following column out of place. The threshold is the WIDTH, which is why ``962492.1836`` stays
+    fixed at 4 decimals only in the narrower CI slot -- see :func:`_stata_general`.
+    """
+    fixed = f"{value:.{decimals}f}"
+    if len(fixed) <= width:
+        return fixed
+    return _stata_exponent(value)
+
+
+def _stata_exponent(value: float, width: int = 8) -> str:
+    """Two significant digits in exponent form, as Stata prints an oversized figure."""
+    text = f"{value:.1e}"              # -3.2e+05
+    mantissa, exponent = text.split("e")
+    sign = "+" if int(exponent) >= 0 else "-"
+    return f"{mantissa}e{sign}{abs(int(exponent)):02d}"
+
+
+def _stata_general(value: float, width: int = 9) -> str:
+    """Stata's ``%9.0g``: 6 significant digits, trailing zeros dropped, exponent when too wide.
+
+    ``962492.1836`` -> ``962492`` (fits) but ``-1599547.6869`` -> ``-1.6e+06`` (>9 characters at
+    6 significant digits).
+    """
+    general = f"{value:.6g}"
+    if "e" in general:
+        return _stata_exponent(value, width)
+    return general
+
+
 def _series_name(value: Any) -> str:
     """The column name of a pandas Series, or an empty string for anything else.
 
@@ -348,39 +381,43 @@ class RDRobustResults(ResultSerialisation):
                      low: float, high: float) -> None:
             """One split-layout row (used by both `all` and `detail`).
 
-            Columns measured from Stata's own 80-character rows: ``|`` at 19, coefficient at 22,
-            standard error at 33, z at 42, P>|z| at 51, the lower bound right-aligned so it ends at
-            66, the upper bound at 73. A suppressed cell prints a dash at its own column.
+            Each numeric field is right-aligned into a window whose END column is fixed (measured
+            from Stata): Coef 27, SE 38, z 47, P>|z| 55, lower 66, upper 79. Stata's %8.4f makes a
+            too-wide value overflow that window by one on the LEFT (its end moves to 28/39/48), which
+            is why the end column below depends on the text length.
             """
-            out = label.rjust(18)
-            out = put(out, 19, "|")
+            def place(current: str, value: str, end_column: int, floor_column: int) -> str:
+                start_at = max(floor_column, end_column - len(value) + 1)
+                if len(current) < start_at:
+                    current = current + " " * (start_at - len(current))
+                return current + value
+
+            def window(current: str, value: str, ordinary_end: int, floor_column: int) -> str:
+                # %8.4f is 8 characters wide; anything longer pushes the field's end one to the right
+                end_column = ordinary_end if len(value) <= 7 else ordinary_end + 1
+                return place(current, value, end_column, floor_column)
+
+            out = label.rjust(18) + " |"
             if coef is None:
-                out = put(out, 26, "-")
+                out = place(out, "-", 25, 25)
             else:
-                out = put(out, 22, coef)
+                out = window(out, coef, 27, 21)
             if se is None:
-                out = put(out, 37, "-")
+                out = place(out, "-", 36, 36)
             else:
-                out = put(out, 33, se)
-            out = put(out, 43, f"{z:.4f}")
-            out = put(out, 52, f"{p:.3f}")
-            low_text = f"{low:.6g}"
-            out = out.ljust(max(66 - len(low_text), len(out)))
-            out = put(out, 67 - len(low_text), low_text)
-            # the upper bound is right-aligned to column 80 as well: 10.4679 starts at 73 and
-            # 10.388 at 74, both ending at 79. Written by direct placement because put would add
-            # its own separator space once the cursor is already at the target column.
-            high_text = f"{high:.6g}"
-            out = out.ljust(80)
-            out = out[: 80 - len(high_text)] + high_text
+                out = window(out, se, 38, 33)
+            out = window(out, f"{z:.4f}", 47, 42)
+            out = place(out, f"{p:.3f}", 55, 51)
+            out = place(out, _stata_general(float(low), 8), 66, 57)
+            out = place(out, _stata_general(float(high), 8), 79, 73)
             lines.append(out.rstrip())
 
         if self.show_all or self.show_detail:
             if np.isfinite(self.se):
                 emit_all(
                     "Conventional",
-                    f"{self.tau:7.4f}",
-                    f"{self.se:7.4f}",
+                    _stata_fixed(float(self.tau), 4, 8),
+                    _stata_fixed(float(self.se), 4, 8),
                     float(self.z),
                     float(self.pvalue),
                     float(self.ci_lower),
@@ -398,8 +435,8 @@ class RDRobustResults(ResultSerialisation):
                 bias_p = float(2.0 * (1.0 - _stats.norm.cdf(abs(bias_z))))
                 emit_all(
                     "Bias-corrected",
-                    f"{self.tau_bc:7.4f}",
-                    f"{self.se:7.4f}",
+                    _stata_fixed(float(self.tau_bc), 4, 8),
+                    _stata_fixed(float(self.se), 4, 8),
                     bias_z,
                     bias_p,
                     float(self.tau_bc) - critical * float(self.se),
@@ -410,8 +447,8 @@ class RDRobustResults(ResultSerialisation):
                 robust_z = float(self.tau_bc) / float(self.se_tau_rb)
                 emit_all(
                     "Robust",
-                    f"{self.tau_bc:7.4f}" if self.show_all else None,
-                    f"{self.se_tau_rb:7.4f}" if self.show_all else None,
+                    _stata_fixed(float(self.tau_bc), 4, 8) if self.show_all else None,
+                    _stata_fixed(float(self.se_tau_rb), 4, 8) if self.show_all else None,
                     robust_z,
                     float(self.pv_rb),
                     float(self.ci_l_rb),

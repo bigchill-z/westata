@@ -169,6 +169,7 @@ def _pilot_fit(
     kernel: str,
     matches: int,
     scale_regul: float,
+    covariates: "np.ndarray | None" = None,
 ) -> tuple[float, float, float, float]:
     """One ``rdrobust_bw`` call: returns ``(V, B, R, rate)``.
 
@@ -196,8 +197,29 @@ def _pilot_fit(
     except np.linalg.LinAlgError:
         gram_inverse = np.linalg.pinv(gram)
 
-    beta = gram_inverse @ (design.T @ (e_w[:, None] * e_y[:, None]))[:, 0]
-    residuals = _nearest_neighbour_residuals(e_x, e_y, matches)
+    if covariates is None:
+        beta = gram_inverse @ (design.T @ (e_w[:, None] * e_y[:, None]))[:, 0]
+        residuals = _nearest_neighbour_residuals(e_x, e_y, matches)
+        combination = None
+    else:
+        # COVARIATE PATH (CCT 2019): fit [Y, Z] jointly and let s = [1, -gamma] act on the residual
+        # and on the bias coefficient.
+        e_z = covariates[inside]
+        augmented = np.column_stack((e_y, e_z))
+        beta = gram_inverse @ (design.T @ (e_w[:, None] * augmented))
+        # gamma from the partialled moment, inside this pilot window
+        moment = design.T @ (e_w[:, None] * augmented)          # (o+1, 1+dZ)
+        z_moment = e_z.T @ (e_w[:, None] * augmented)           # (dZ, 1+dZ)
+        partial = moment[:, 1:].T @ gram_inverse @ moment       # (dZ, 1+dZ)
+        z_w_z = z_moment[:, 1:] - partial[:, 1:]
+        z_w_y = z_moment[:, 0] - partial[:, 0]
+        gamma = np.linalg.pinv(z_w_z) @ z_w_y
+        combination = np.concatenate(([1.0], -np.ravel(gamma)))
+        residual_matrix = np.column_stack(
+            [_nearest_neighbour_residuals(e_x, augmented[:, column], matches)
+             for column in range(augmented.shape[1])]
+        )
+        residuals = residual_matrix @ combination
 
     # V = (G^-1 * meat * G^-1)[nu, nu]. The meat uses the WEIGHTED design RX = R*w, so it is
     # sum_i (w_i R_i)(w_i R_i)' res_i^2 -- w SQUARED, not w. MEASURED: using w^1 instead makes every
@@ -235,11 +257,26 @@ def _pilot_fit(
         gram_b_inverse = np.linalg.inv(gram_b)
     except np.linalg.LinAlgError:
         gram_b_inverse = np.linalg.pinv(gram_b)
-    beta_b = gram_b_inverse @ (design_b.T @ (f_w[:, None] * f_y[:, None]))[:, 0]
+    if covariates is None:
+        beta_b = gram_b_inverse @ (design_b.T @ (f_w[:, None] * f_y[:, None]))[:, 0]
+        residuals_b = _nearest_neighbour_residuals(f_x, f_y, matches)
+        b_curvature = float(beta_b[min(order + 1, bias_order)])
+    else:
+        # the same s = [1, -gamma] combination used in the V stage
+        f_z = covariates[inside_b]
+        augmented_b = np.column_stack((f_y, f_z))
+        beta_b_matrix = gram_b_inverse @ (design_b.T @ (f_w[:, None] * augmented_b))
+        b_curvature = float(
+            np.asarray(beta_b_matrix[min(order + 1, bias_order), :]) @ combination
+        )
+        residual_matrix_b = np.column_stack(
+            [_nearest_neighbour_residuals(f_x, augmented_b[:, column], matches)
+             for column in range(augmented_b.shape[1])]
+        )
+        residuals_b = residual_matrix_b @ combination
 
     regularization = 0.0
     if scale_regul > 0.0:
-        residuals_b = _nearest_neighbour_residuals(f_x, f_y, matches)
         weighted_design_b = design_b * f_w[:, None]
         meat_b = weighted_design_b.T @ ((residuals_b**2)[:, None] * weighted_design_b)
         # `[o+2, o+2]` in the Mata, matching the B coefficient's position above.
@@ -252,7 +289,7 @@ def _pilot_fit(
     b_value = (
         math.sqrt(2.0 * (order + 1 - derivative))
         * b_const
-        * float(beta_b[order + 1])
+        * b_curvature
     )
     v_scaled = (2.0 * derivative + 1.0) * h_variance ** (2.0 * derivative + 1.0) * v_value
     r_value = scale_regul * (2.0 * (order + 1 - derivative)) * regularization

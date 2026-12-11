@@ -101,6 +101,10 @@ def rdbwselect(
 
     order_index = np.argsort(x_scaled, kind="stable")
     x_scaled, y_scaled = x_scaled[order_index], y_scaled[order_index]
+    # THE COVARIATES MUST FOLLOW THE SAME PERMUTATION. Leaving them unsorted aligns each row's
+    # covariate with another row's running variable, which scrambles the nearest-neighbour
+    # residuals and moves h by several percent.
+    covs = None if covs is None else np.asarray(covs, dtype=float)[order_index]
 
     right = x_scaled >= c
     left = ~right
@@ -139,7 +143,15 @@ def rdbwselect(
     n_unique = int(np.unique(x_scaled).size)
     effective_n = n_unique if masspoints == "adjust" else n
     pilot = KERNEL_SCALE[kernel_name] * spread * effective_n ** (-0.2)
-    sides = [(x_left, y_left), (x_right, y_right)]
+    # covariates follow the same left/right split; when absent every pilot call gets None
+    if covs is not None:
+        covariate_matrix = np.asarray(covs, dtype=float)
+        if covariate_matrix.ndim == 1:
+            covariate_matrix = covariate_matrix.reshape(-1, 1)
+        z_left, z_right = covariate_matrix[left], covariate_matrix[right]
+    else:
+        z_left = z_right = None
+    sides = [(x_left, y_left, z_left), (x_right, y_right, z_right)]
 
     def pilot_stage() -> list[tuple[float, float, float, float]]:
         """Step 1: the d_bw inputs, fitted at the pilot with EACH SIDE'S OWN full range.
@@ -155,9 +167,9 @@ def rdbwselect(
             _pilot_fit(
                 yv, xv, c, q + 1, q + 1, q + 2,
                 pilot, range_left if index == 0 else range_right,
-                kernel_name, matches, 0.0,
+                kernel_name, matches, 0.0, covariates=zv,
             )
-            for index, (xv, yv) in enumerate(sides)
+            for index, (xv, yv, zv) in enumerate(sides)
         ]
 
     c_d = pilot_stage()
@@ -191,8 +203,9 @@ def rdbwselect(
             _pilot_fit(
                 yv, xv, c, q, p + 1, q + 1,
                 pilot, windows[index], kernel_name, matches, scaleregul,
+                covariates=zv,
             )
-            for index, (xv, yv) in enumerate(sides)
+            for index, (xv, yv, zv) in enumerate(sides)
         ]
 
     c_b_two = bias_stage(d_bw_two)
@@ -227,8 +240,9 @@ def rdbwselect(
             _pilot_fit(
                 yv, xv, c, p, deriv, q,
                 pilot, windows[index], kernel_name, matches, scaleregul,
+                covariates=zv,
             )
-            for index, (xv, yv) in enumerate(sides)
+            for index, (xv, yv, zv) in enumerate(sides)
         ]
 
     c_h_two = final_stage(b_two)

@@ -172,6 +172,8 @@ class RDRobustResults(ResultSerialisation):
     show_all: bool = False
     #: `detail`: the `all` LAYOUT (split interval columns) but only two rows
     show_detail: bool = False
+    #: number of covariates in the adjustment, 0 when covs() was not used
+    nobs_covariates: float = float("nan")
 
     @property
     def _h_left(self) -> float:
@@ -242,8 +244,11 @@ class RDRobustResults(ResultSerialisation):
         ruler = "-" * 19 + "+" + "-" * 22
         wide = "-" * 80
         # Stata prints the plural sentence in EVERY mode -- `rdrobust vote margin` with no options
-        # already says "Sharp RD estimates using local polynomial regression."
+        # already says "Sharp RD estimates using local polynomial regression." -- and prefixes it
+        # with "Covariate-adjusted" when covs() is in play.
         title = "Sharp RD estimates using local polynomial regression."
+        if np.isfinite(self.nobs_covariates) and self.nobs_covariates > 0:
+            title = "Covariate-adjusted " + title
         lines = [title, ""]
 
         head = f" Cutoff c = {self.cutoff:.0f}".rjust(18)
@@ -433,6 +438,12 @@ class RDRobustResults(ResultSerialisation):
             lines.append(line(*fields))
 
         lines.append(wide)
+        if np.isfinite(self.nobs_covariates) and self.nobs_covariates > 0:
+            count = int(self.nobs_covariates)
+            noun = "covariate" if count == 1 else "covariates"
+            lines.append(
+                f"Covariate-adjusted estimates. Additional {noun} included: {count}"
+            )
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
@@ -467,6 +478,83 @@ def _triangular(distance: np.ndarray, bandwidth: float) -> np.ndarray:
     """Triangular kernel on ``|distance / bandwidth|``, scaled to vanish at the edge."""
 
     return np.maximum(0.0, 1.0 - np.abs(distance / bandwidth))
+
+
+def _nearest_neighbour_residuals_signed(
+    x: np.ndarray, values: np.ndarray, matches: int
+) -> np.ndarray:
+    """``sqrt(Ji/(Ji+1)) * (value_i - neighbour mean)``, WITH its sign.
+
+    Transcribed from ``rdrobust_res()`` (Mata) via the reference implementation. ``x`` must be sorted.
+    Duplicate points are walked group by group, as the Mata does, so ties expand the neighbourhood by
+    a whole group rather than one observation at a time.
+    """
+
+    n = values.size
+    residual = np.empty(n)
+    target = min(int(matches), n - 1)
+
+    # dups / dupsid: the size of the equal-x group each point belongs to, and its position in it
+    dups = np.empty(n, dtype=int)
+    dupsid = np.empty(n, dtype=int)
+    start = 0
+    for index in range(1, n + 1):
+        if index == n or x[index] != x[start]:
+            size = index - start
+            dups[start:index] = size
+            dupsid[start:index] = np.arange(1, size + 1)
+            start = index
+
+    for i in range(n):
+        rpos = int(dups[i] - dupsid[i])     # equal values to the right
+        lpos = int(dupsid[i] - 1)           # equal values to the left
+        while lpos + rpos < target:
+            if i - lpos <= 0:
+                rpos += int(dups[i + rpos + 1])
+            elif i + rpos >= n - 1:
+                lpos += int(dups[i - lpos - 1])
+            else:
+                d_left = x[i] - x[i - lpos - 1]
+                d_right = x[i + rpos + 1] - x[i]
+                tol = max(d_left, d_right) * 2.220446049250313e-16
+                if d_left - d_right > tol:
+                    rpos += int(dups[i + rpos + 1])
+                elif d_right - d_left > tol:
+                    lpos += int(dups[i - lpos - 1])
+                else:
+                    rpos += int(dups[i + rpos + 1])
+                    lpos += int(dups[i - lpos - 1])
+        window = values[i - lpos : i + rpos + 1]
+        total = window.sum() - values[i]
+        count = rpos + lpos
+        if count <= 0:
+            residual[i] = 0.0
+            continue
+        # Ji in the Mata is `count` (the neighbours without the point itself)
+        residual[i] = math.sqrt(count / (count + 1.0)) * (values[i] - total / count)
+
+    return residual
+
+
+def _nearest_neighbour_residuals_multi(
+    x: np.ndarray, matrix: np.ndarray, matches: int
+) -> np.ndarray:
+    """SIGNED NN residuals, column by column over the augmented response ``[Y, Z]``.
+
+    ``matrix`` is ``n x (1 + dZ)``: first column the outcome, the rest covariates. ``x`` must be
+    sorted (the same order as ``matrix``).
+
+    THE SIGN MATTERS. A variance squares the residual, so |r| would do; the covariate path instead
+    forms ``r_comb = r_Y - gamma @ r_Z`` BEFORE squaring, and a per-column sign flip scrambles it.
+    MEASURED on the senate covariates: with |r| the SE came out 1.6105 against Stata's 1.4067.
+    """
+
+    return np.column_stack(
+        [_nearest_neighbour_residuals_signed(x, matrix[:, column], matches)
+         for column in range(matrix.shape[1])]
+    )
+
+
 
 
 def _kernel_weights(
@@ -1147,6 +1235,105 @@ def _side_variance(
     return float(e1 @ inverse @ middle @ inverse @ e1)
 
 
+def _side_variance_covs(
+    distance: np.ndarray,
+    response: np.ndarray,
+    covariates: np.ndarray,
+    gamma: np.ndarray,
+    bandwidth: float,
+    bias_bandwidth: float,
+    order: int,
+    mode: str = "nn",
+    kernel: str = "triangular",
+    nnmatch: int = 3,
+    robust: bool = False,
+    deriv: int = 0,
+) -> float:
+    """One-sided variance for the covariate-adjusted estimand.
+
+    ``covs()`` estimates ``tau = tau_Y - gamma' tau_Z``, so the residuals of the augmented response
+    ``[Y, Z]`` are combined the same way, ``r_comb = r_Y - gamma @ r_Z``, and then the SAME sandwich
+    as the no-covariate case applies to ``r_comb``:
+
+        conventional:  sum((Gam * r_comb)**2)
+        robust:        sum(((Gam - BConst * Omg) * r_comb)**2)
+
+    ``distance`` must already be the positive distance on one side.
+    """
+
+    z = np.asarray(covariates, dtype=float)
+    if z.ndim == 1:
+        z = z.reshape(-1, 1)
+    g = np.ravel(gamma)
+
+    keep = np.abs(distance) <= max(bandwidth, bias_bandwidth)
+    if int(keep.sum()) <= order + 2:
+        return float("nan")
+    xc = distance[keep]
+    yv = response[keep]
+    zv = z[keep]
+    # the NN residual walks a SORTED axis, so the side is ordered once here and every array below
+    # follows that order
+    sort_index = np.argsort(xc, kind="stable")
+    xc, yv, zv = xc[sort_index], yv[sort_index], zv[sort_index]
+    augmented = np.column_stack((yv, zv))
+
+    weight_h = _kernel_weights(xc, bandwidth, kernel)
+    weight_b = _kernel_weights(xc, bias_bandwidth, kernel)
+
+    basis_p = np.column_stack([xc**power for power in range(order + 1)])
+    basis_q = np.column_stack([xc**power for power in range(order + 2)])
+
+    gram_p = basis_p.T @ (weight_h[:, None] * basis_p)
+    try:
+        inverse_p = np.linalg.inv(gram_p)
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        return float("nan")
+
+    # equivalent weights, exactly as in _side_variance_robust
+    gam = ((inverse_p @ basis_p.T) * weight_h)[deriv]
+
+    # residuals of EVERY augmented column, then the [1, -gamma] combination
+    residual_matrix = _nearest_neighbour_residuals_multi(xc, augmented, nnmatch)
+    combined = residual_matrix[:, 0]
+    if g.size:
+        combined = combined - residual_matrix[:, 1:] @ g
+
+    if not robust:
+        if mode != "nn":
+            # the hc* corrections need the leverage of the p-order fit; for the covariate path the
+            # same leverage applies to the combined residual
+            lever = np.einsum("ij,jk,ik->i", basis_p, inverse_p, basis_p) * weight_h
+            if mode == "hc0":
+                factor = np.ones_like(combined)
+            elif mode == "hc1":
+                count = float(xc.size)
+                factor = np.full_like(combined, count / max(count - float(order + 2), 1.0))
+            elif mode == "hc2":
+                factor = 1.0 / np.maximum(1.0 - lever, 1e-12)
+            elif mode == "hc3":
+                factor = 1.0 / np.maximum((1.0 - lever) ** 2, 1e-24)
+            else:  # pragma: no cover
+                raise UnsupportedError(f"rdrobust: vce={mode!r} is not implemented")
+            return float(np.sum(((gam * combined) ** 2) * factor))
+        return float(np.sum((gam * combined) ** 2))
+
+    # ---- robust: Gam - BConst * Omg, where BConst is per ROW of the p-order fit
+    gram_q = basis_q.T @ (weight_b[:, None] * basis_q)
+    try:
+        inverse_q = np.linalg.inv(gram_q)
+    except np.linalg.LinAlgError:  # pragma: no cover - defensive
+        return float("nan")
+
+    moment = basis_p.T @ (weight_h * xc ** (order + 1))
+    b_const_all = inverse_p @ moment           # (p+1,), one per row
+    b_const = float(b_const_all[deriv])
+    omega = ((inverse_q @ basis_q.T) * weight_b)[order + 1]
+
+    combined_weights = gam - b_const * omega
+    return float(np.sum((combined_weights * combined) ** 2))
+
+
 def _side_variance_robust(
     distance: np.ndarray,
     response: np.ndarray,
@@ -1698,7 +1885,22 @@ def _rdrobust_impl(
             f"rdrobust: {y.size} outcomes against {x.size} running-variable values"
         )
     keep = np.isfinite(y) & np.isfinite(x)
+    # `covs()` drops any row with a missing covariate, exactly as Stata does: the reported N is the
+    # count AFTER that filter (1108 for the senate covariates, not 1297).
+    covariates_matrix: np.ndarray | None = None
+    if covs is not None:
+        covariates_matrix = np.asarray(covs, dtype=float)
+        if covariates_matrix.ndim == 1:
+            covariates_matrix = covariates_matrix.reshape(-1, 1)
+        if covariates_matrix.shape[0] != y.size:
+            raise ConsistencyError(
+                f"rdrobust: {covariates_matrix.shape[0]} covariate rows against "
+                f"{y.size} observations"
+            )
+        keep = keep & np.isfinite(covariates_matrix).all(axis=1)
+        covariates_matrix = covariates_matrix[keep]
     y, x = y[keep], x[keep]
+    covs = covariates_matrix
     if y.size < 10:
         raise ValueError(f"rdrobust: at least 10 usable observations are required; got {y.size}")
     if str(kernel).lower() not in {"triangular", "tri", "uniform", "uni", "epanechnikov", "epa"}:
@@ -1728,6 +1930,10 @@ def _rdrobust_impl(
             bias_order=int(bias_order) if int(bias_order) > 0 else int(order) + 1,
             kernel=kernel,
             bwselect=bwselect,
+            # covs() CHANGES THE BANDWIDTH: Stata reports h=18.033 with the senate covariates
+            # against 17.754 without. The selector must see them, or every number below inherits
+            # the no-covariate bandwidth.
+            covs=covs,
         )
         _key = str(bwselect).strip().lower()
         if _key not in ALL_BWSELECTORS:
@@ -1958,12 +2164,39 @@ def _rdrobust_impl(
             pool_distance=distance[right], pool_response=y[right], nnmatch=nnmatch_value,
         )
         variance = left_variance + right_variance
+    else:
+        # COVARIATE PATH: the estimand is tau_Y - gamma' tau_Z, so the variance combines the residuals
+        # of [Y, Z] the same way. Before this the whole block was skipped and both standard errors came
+        # back NaN.
+        left_variance = _side_variance_covs(
+            -distance[left], y[left], covs[left], gamma, h_left, b_left, order,
+            mode=vce_type, kernel=kernel, nnmatch=nnmatch_value, robust=False,
+        )
+        right_variance = _side_variance_covs(
+            distance[right], y[right], covs[right], gamma, h_right, b_right, order,
+            mode=vce_type, kernel=kernel, nnmatch=nnmatch_value, robust=False,
+        )
+        variance = left_variance + right_variance
 
     # `e(se_tau_rb)`: the Robust column's standard error. It needs the bias bandwidth, so it is only
     # available when one was supplied or selected. Verified to 14 digits against
     # `rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1) vce(nn 1)` -> 0.17079130274407 and
     # `vce(hc0)` -> 0.15392099628788.
     robust_variance = float("nan")
+    if (
+        covs is not None
+        and b_left is not None
+        and b_right is not None
+        and np.isfinite(b_left)
+        and np.isfinite(b_right)
+    ):
+        robust_variance = _side_variance_covs(
+            -distance[left], y[left], covs[left], gamma, h_left, b_left, order,
+            mode=vce_type, kernel=kernel, nnmatch=nnmatch_value, robust=True,
+        ) + _side_variance_covs(
+            distance[right], y[right], covs[right], gamma, h_right, b_right, order,
+            mode=vce_type, kernel=kernel, nnmatch=nnmatch_value, robust=True,
+        )
     if covs is None and bias_bandwidth is not None and np.isfinite(bias_bandwidth):
         robust_variance = _side_variance_robust(
             -distance[left], y[left], h_left, float(b_left), order,
@@ -2058,6 +2291,7 @@ def _rdrobust_impl(
         bias_bandwidth_left=float(b_left) if b_left is not None else float("nan"),
         bias_bandwidth_right=float(b_right) if b_right is not None else float("nan"),
         nobs=int(y.size),
+        nobs_covariates=float(covs.shape[1]) if covs is not None else float("nan"),
         nobs_left=int(left.sum()),
         nobs_right=int(right.sum()),
         nobs_effective_left=int(used_left),

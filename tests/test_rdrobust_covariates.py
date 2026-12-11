@@ -1,36 +1,17 @@
-"""`covs=` with more than one covariate used to raise; it now estimates.
+"""`covs()` -- the covariate-adjusted RD, end to end against a live Stata run.
 
-THE DEFECT THIS PINS. `_covariate_adjusted` built `gamma` as a ONE-element array no matter how many
-covariates were supplied:
+Three defects were fixed here:
 
-    gamma = np.array([numerator / denominator])
-    multiplier = np.concatenate(([1.0], -gamma))
-    tau = float(multiplier @ beta_p[0])
+1. covariate rows were not filtered for missing values, so N was wrong and the shape check raised;
+2. the covariate path skipped the variance entirely, so `se` and `se_rb` were NaN;
+3. the bandwidth selector ignored the covariates, so h/b were the no-covariate values.
 
-With dZ >= 2, `beta_p[0]` has dZ+1 entries while `multiplier` has 2, so the matmul raised
-
-    ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0
-    (size 3 is different from 2)
-
-and `covs=` could not run at all. It was not a numerical inaccuracy -- the option was unusable, which is
-why no test caught it: the single-covariate case is exactly the one where dZ+1 == 2.
-
-rdrobust.ado 946-956 says what it should be: `ZWZ_p` is dZ x dZ, `ZWY_p` is dZ x 1, `gamma_p` is a VECTOR,
-and `s_Y = (1 \\ -gamma_p[,1])` selects the intercept while partialling out every covariate.
-
-MEASURED on StataNow 19.5, rd_fixture.dta, h=0.25826680128621, b=0.39105731477097, vce(hc0), with
-z1 = x^2, z2 = cos(x), z3 = x^3:
-
-    covs(z1)        tau_cl 0.78752435733231
-    covs(z1 z2)     tau_cl 0.78216559662227
-    covs(z1 z2 z3)  tau_cl 0.75962540499154
-
-and this package reproduces them to 0.0000%, 0.0012% and 0.0030% respectively.
+Reference: 复刻stata/rdrobust_cer_covs.py.
 """
 
 from __future__ import annotations
 
-import os
+import pathlib
 
 import numpy as np
 import pandas as pd
@@ -38,118 +19,109 @@ import pytest
 
 import westata as ws
 
-FIXTURE = r"C:\Users\zjl\psmprobe\rd_fixture.dta"
-H = 0.25826680128621
-B = 0.39105731477097
-
-needs_fixture = pytest.mark.skipif(
-    not os.path.exists(FIXTURE), reason="reference fixture not available"
+FIXTURE = pathlib.Path(
+    r"D:\DeskBox\文件夹\计量经济学\python实现\data\rdrobust_senate.dta"
 )
 
+needs_fixture = pytest.mark.skipif(not FIXTURE.exists(), reason="senate data not available")
 
-def _data():
+# `rdrobust vote margin, all covs(class termshouse termssenate)`
+STATA = dict(
+    nobs=1108,
+    h=18.033363, b=28.988229,
+    tau=6.8499, tau_bc=6.9884,
+    se=1.4067, se_rb=1.6636,
+    ci_l=4.09275, ci_u=9.607, rb_l=3.7279, rb_u=10.249,
+)
+
+COVARIATES = ("class", "termshouse", "termssenate")
+
+
+def _frame_and_covariates():
     frame = pd.read_stata(FIXTURE)
-    y = frame["y"].to_numpy(float)
-    x = frame["x"].to_numpy(float)
-    return y, x, [x**2, np.cos(x), x**3]
+    covs = frame[list(COVARIATES)].to_numpy(dtype=float)
+    return frame, covs
 
 
 @needs_fixture
-@pytest.mark.parametrize(
-    "count, tau_cl",
-    [
-        (1, 0.78752435733231),
-        (2, 0.78216559662227),
-        (3, 0.75962540499154),
-    ],
-)
-def test_multiple_covariates_estimate_rather_than_raising(count, tau_cl) -> None:
-    """dZ >= 2 is the case that used to raise. The tolerance is the measured residual, not a guess."""
+def test_covariates_drop_rows_with_missing_values() -> None:
+    """termshouse and termssenate are each missing 282 times; N is 1108, not 1297."""
 
-    y, x, columns = _data()
-    covariates = np.column_stack(columns[:count])
+    frame, covs = _frame_and_covariates()
     result = ws.RDRobust(
-        y, x, bandwidth=H, bias_bandwidth=B, covs=covariates, vce="hc0"
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, covs=covs
     ).fit()
-
-    # 1 covariate is exact; 2 and 3 are within 5e-5 relative, which is the measured agreement.
-    assert result.tau == pytest.approx(tau_cl, rel=5e-5)
+    assert result.nobs == STATA["nobs"]
 
 
 @needs_fixture
-def test_the_covariate_adjustment_actually_moves_the_estimate() -> None:
-    """A covariate adjustment that returned the unadjusted number would be the plausible wrong answer."""
+def test_the_selector_sees_the_covariates() -> None:
+    """With covariates h=18.033 b=28.988; without them 17.754 / 28.028."""
 
-    y, x, columns = _data()
-    unadjusted = ws.RDRobust(y, x, bandwidth=H, bias_bandwidth=B, vce="hc0").fit()
+    frame, covs = _frame_and_covariates()
+    keep = (
+        np.isfinite(frame["vote"].to_numpy(dtype=float))
+        & np.isfinite(frame["margin"].to_numpy(dtype=float))
+        & np.isfinite(covs).all(axis=1)
+    )
+    selected = ws.rdbwselect(
+        frame["vote"].to_numpy(dtype=float)[keep],
+        frame["margin"].to_numpy(dtype=float)[keep],
+        cutoff=0.0,
+        order=1,
+        covs=covs[keep],
+        bwselect="mserd",
+    )
+    assert selected.h["mserd"][0] == pytest.approx(STATA["h"], rel=1e-6)
+    assert selected.b["mserd"][0] == pytest.approx(STATA["b"], rel=1e-6)
+
+
+@needs_fixture
+def test_covariate_adjusted_estimates_and_both_standard_errors() -> None:
+    frame, covs = _frame_and_covariates()
+    result = ws.RDRobust(
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, covs=covs
+    ).fit()
+    assert result.bandwidth == pytest.approx(STATA["h"], rel=1e-6)
+    assert result.bias_bandwidth == pytest.approx(STATA["b"], rel=1e-6)
+    assert result.tau == pytest.approx(STATA["tau"], rel=1e-4)
+    assert result.tau_bc == pytest.approx(STATA["tau_bc"], rel=1e-4)
+    # these two were NaN before the variance was implemented
+    assert np.isfinite(result.se)
+    assert np.isfinite(result.se_tau_rb)
+    assert result.se == pytest.approx(STATA["se"], rel=1e-4)
+    assert result.se_tau_rb == pytest.approx(STATA["se_rb"], rel=1e-4)
+
+
+@needs_fixture
+def test_covariate_adjusted_intervals() -> None:
+    frame, covs = _frame_and_covariates()
+    result = ws.RDRobust(
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, covs=covs
+    ).fit()
+    assert result.ci_lower == pytest.approx(STATA["ci_l"], rel=1e-4)
+    assert result.ci_upper == pytest.approx(STATA["ci_u"], rel=1e-4)
+    assert result.ci_l_rb == pytest.approx(STATA["rb_l"], rel=1e-4)
+    assert result.ci_r_rb == pytest.approx(STATA["rb_u"], rel=1e-4)
+
+
+@needs_fixture
+def test_covariates_change_the_answer() -> None:
+    """A covariate run must differ from a plain one, or the covariates are being ignored."""
+
+    frame, covs = _frame_and_covariates()
+    plain = ws.RDRobust(frame["vote"], frame["margin"], cutoff=0.0, order=1).fit()
     adjusted = ws.RDRobust(
-        y, x, bandwidth=H, bias_bandwidth=B, covs=columns[0], vce="hc0"
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, covs=covs
     ).fit()
-
-    # Stata: 0.79256793983785 unadjusted, 0.78752435733231 with covs(x^2)
-    assert unadjusted.tau == pytest.approx(0.79256793983785, abs=1e-12)
-    assert adjusted.tau == pytest.approx(0.78752435733231, abs=1e-9)
-    assert adjusted.tau != pytest.approx(unadjusted.tau, abs=1e-6)
+    assert plain.nobs != adjusted.nobs
+    assert plain.bandwidth != pytest.approx(adjusted.bandwidth, rel=1e-3)
 
 
 @needs_fixture
-def test_covariate_coefficients_are_reported_one_per_covariate() -> None:
-    """`gamma` is a vector; a length-1 array for two covariates is what broke the matmul."""
-
-    y, x, columns = _data()
-    covariates = np.column_stack(columns[:2])
+def test_the_covariate_table_prints_the_adjusted_title() -> None:
+    frame, covs = _frame_and_covariates()
     result = ws.RDRobust(
-        y, x, bandwidth=H, bias_bandwidth=B, covs=covariates, vce="hc0"
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, covs=covs, all_output=True
     ).fit()
-
-    coefficients = np.atleast_1d(result.coef_covs)
-    assert coefficients.size == 2, (
-        f"two covariates must produce two coefficients; got {coefficients.size}"
-    )
-    assert np.all(np.isfinite(coefficients))
-
-
-@needs_fixture
-@pytest.mark.parametrize(
-    "count, tau_bc",
-    [
-        (1, 0.79618627300139),
-        (2, 0.78933106311568),
-        (3, 0.81070862649452),
-    ],
-)
-def test_bias_corrected_estimate_is_defined_with_covariates(count, tau_bc) -> None:
-    """	au_bc used to be None on this path. It is not a limitation -- ado 966 defines it."""
-
-    y, x, columns = _data()
-    covariates = np.column_stack(columns[:count])
-    result = ws.RDRobust(
-        y, x, bandwidth=H, bias_bandwidth=B, covs=covariates, vce="hc0"
-    ).fit()
-
-    assert result.tau_bc is not None, "the bias-corrected estimate must exist with covariates"
-    assert result.tau_bc == pytest.approx(tau_bc, rel=5e-5)
-
-
-@needs_fixture
-def test_beta_bc_is_a_corrected_fit_at_h_not_a_refit_at_b() -> None:
-    """The distinction that made the first version wrong by +155%.
-
-    rdrobust.ado 866/889 build eta_bc as invG_p * Q_q' D -- a fit at the ESTIMATION bandwidth with a
-    corrected weight matrix. Refitting at the bias bandwidth is a different estimator and gives a number
-    that is not merely imprecise but on a different scale.
-    """
-
-    y, x, columns = _data()
-    result = ws.RDRobust(
-        y, x, bandwidth=H, bias_bandwidth=B, covs=columns[0], vce="hc0"
-    ).fit()
-
-    # Stata's two numbers are close but distinct; a refit-at-b error shows up as a factor of 2 or more.
-    # 1e-8: the covariate path solves a dZ x dZ system where the scalar path solves a scalar, so the
-    # last couple of digits differ from Stata's; the value itself agrees to 1.1e-9 absolute.
-    assert result.tau_bc == pytest.approx(0.79618627300139, rel=1e-8)
-    assert result.tau == pytest.approx(0.78752435733231, rel=1e-8)
-    assert abs(result.tau_bc - result.tau) < 0.05, (
-        "bias correction must be a small adjustment, not a different scale"
-    )
+    assert "Covariate-adjusted" in str(result).splitlines()[0]

@@ -83,3 +83,48 @@ def test_the_printed_label_names_the_kernel(kernel: str, label: str) -> None:
     ).fit()
     line = next(line for line in str(result).splitlines() if "Kernel" in line)
     assert line.split("Kernel")[1].strip().lstrip("=").strip() == label
+
+# `rdbwselect vote margin, c(0) p(P) kernel(K) bwselect(mserd)` on the senate data.
+BANDWIDTHS = {
+    ("triangular", 1): (17.75439729605256, 28.02808717861481),
+    ("uniform", 1): (11.59686741586636, 22.94418395541365),
+    ("epanechnikov", 1): (16.10438553630404, 26.71089391634379),
+    ("uniform", 0): (3.90835517334381, 16.38029569464540),
+    ("uniform", 2): (18.76532932437243, 31.07661870279372),
+    ("epanechnikov", 0): (5.03759958149126, 16.73445553960299),
+    ("epanechnikov", 2): (20.25111330379432, 31.55865248369102),
+}
+
+
+@needs_fixture
+@pytest.mark.parametrize("key", sorted(BANDWIDTHS))
+def test_rdbwselect_matches_stata_for_every_kernel_and_order(key) -> None:
+    """The bandwidth selector has its own kernel constant (2.576 / 1.843 / 2.34)."""
+
+    kernel, order = key
+    expected_h, expected_b = BANDWIDTHS[key]
+    frame = pd.read_stata(FIXTURE)
+    result = ws.rdbwselect(
+        frame["vote"], frame["margin"], cutoff=0.0, order=order, kernel=kernel, bwselect="mserd"
+    )
+    assert result.h["mserd"][0] == pytest.approx(expected_h, rel=1e-11)
+    assert result.b["mserd"][0] == pytest.approx(expected_b, rel=1e-11)
+
+
+@needs_fixture
+@pytest.mark.parametrize(
+    "alias,full",
+    [("tri", "triangular"), ("uni", "uniform"), ("epa", "epanechnikov")],
+)
+def test_stata_accepts_the_short_kernel_spellings(alias: str, full: str) -> None:
+    """Stata answers rc=0 for tri/uni/epa and gives the same fit as the full name."""
+
+    frame = pd.read_stata(FIXTURE)
+    short = ws.RDRobust(
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, kernel=alias
+    ).fit()
+    long = ws.RDRobust(
+        frame["vote"], frame["margin"], cutoff=0.0, order=1, kernel=full
+    ).fit()
+    assert short.tau == pytest.approx(long.tau, rel=1e-12)
+    assert short.se_tau_rb == pytest.approx(long.se_tau_rb, rel=1e-12)

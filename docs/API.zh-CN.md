@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.5 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.7 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -9387,6 +9387,18 @@ Stata 从一次拟合报告三个估计，这三个都在这里。`tau` 是 `e(t
 `Bias-corrected` 行只有 `all` 才有，且它复用**conventional 的标准误**（`rdrobust.ado` 1229）：点估计 `tau_bc`、标准误 `se_tau_cl`。若用 `se_tau_rb` 填这一行，打印出的 z 会是 Robust 行的数字。两种版式在 `rdrobust_senate.dta` 上都与 Stata 逐字符一致。
 
 传 pandas Series（而不是 `.to_numpy()`）才能让 `Outcome:` 行显示真实变量名：`ws.RDRobust(df['vote'], df['margin'])` 输出 `Outcome: vote. Running variable: margin.`；传纯数组时保留通用的 `y`/`x`，因为名字确实不可知。
+
+**三种核，全部与 Stata 精确一致。** `triangular`、`uniform`、`epanechnikov`，也接受 Stata 的缩写 `tri`、`uni`、`epa`。权重按 `rdrobust_kweight()`：
+
+| 核 | `|u| <= 1` 上的权重 |
+|---|---|
+| triangular | `(1 - |u|)` |
+| uniform | `0.5` |
+| epanechnikov | `0.75 (1 - u²)` |
+
+并且都要**除以 h**。这个 `/h` 与常数都是必需的：在 `tau` 里权重是**除数**会被约掉，但稳健偏差方差里的 `Q_q` 是 `R_p * W_h` 与 `W_b` 相乘，权重以**乘数**身份进入。把 uniform 留成 0/1 会让 `e(se_tau_rb)` 得到 1.85224259638682 而 Stata 是 1.85210831338565——7.3e-05 的相对误差，正好体现在打印的最后一位（1.8522 对 1.8521）。
+
+在 `rdrobust_senate.dta` 上实测，每种配置六项量（h、b、tau、se、tau_bc、se_tau_rb），最差相对误差：triangular 1.1e-13、uniform 2.9e-14、epanechnikov 5.0e-13（p=1）；p=0 与 p=2 也都在 1e-12 以内。
 
 **签名**
 

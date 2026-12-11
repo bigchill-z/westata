@@ -442,7 +442,7 @@ def _kernel_weights(
     key = str(kernel).strip().lower()
     scaled = distance / bandwidth
     inside = np.abs(scaled) <= 1.0
-    if key == "triangular":
+    if key in ("triangular", "tri"):
         return np.maximum(0.0, 1.0 - np.abs(scaled)) / bandwidth
     if key in ("uniform", "uni"):
         return 0.5 * inside / bandwidth
@@ -1644,7 +1644,7 @@ def _rdrobust_impl(
     y, x = y[keep], x[keep]
     if y.size < 10:
         raise ValueError(f"rdrobust: at least 10 usable observations are required; got {y.size}")
-    if str(kernel).lower() not in {"triangular", "uniform", "epanechnikov", "epa", "uni"}:
+    if str(kernel).lower() not in {"triangular", "tri", "uniform", "uni", "epanechnikov", "epa"}:
         raise UnsupportedError(
             f"rdrobust: only the triangular kernel is implemented; got {kernel!r}"
         )

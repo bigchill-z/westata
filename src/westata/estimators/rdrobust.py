@@ -260,41 +260,51 @@ class RDRobustResults(ResultSerialisation):
         )
         lines.append(wide)
 
-        header = "Method".rjust(18)
-        header = put(header, 19, "|")
-        header = put(header, 24, "Coef.")
-        header = put(header, 33, "Std. Err.")
-        header = put(header, 46, "z")
-        header = put(header, 52, "P>|z|")
-        header = put(header, 61, "[95% Conf. Interval]")
-        lines.append(header.rstrip())
-        # `all` uses `{c +}` for this rule; the default uses a plain dash run
-        split_layout = self.show_all or self.show_detail
-        lines.append("-" * 19 + "+" + "-" * 60 if split_layout else wide)
+        if self.show_all or self.show_detail:
+            # ---- ado 1249-1256: the Method table with one row per estimator
+            header = "Method".rjust(18)
+            header = put(header, 19, "|")
+            header = put(header, 24, "Coef.")
+            header = put(header, 33, "Std. Err.")
+            header = put(header, 46, "z")
+            header = put(header, 52, "P>|z|")
+            header = put(header, 61, "[95% Conf. Interval]")
+            lines.append(header.rstrip())
+            lines.append("-" * 19 + "+" + "-" * 60)
+        else:
+            # ---- ado 1233-1236: the DEFAULT output is a SINGLE `RD Effect` row with two panels.
+            # Point Estimate carries tau_cl; Robust Inference carries the rb z, p and interval.
+            #
+            # Field start columns, measured from Stata's own 80-character rows:
+            #   ``|`` at 19 and 35, panel labels at 21 and 37, ``P>|z|`` at 51, interval header at 60
+            #   figures: tau at 22, z at 37, p at 51, lower bound at 62, upper bound at 73
+            def line(*fields: tuple[int, str]) -> str:
+                """Join (start_column, text) pairs into one line, 0-based columns."""
+                out = ""
+                for column, value in fields:
+                    if len(out) < column:
+                        out += " " * (column - len(out))
+                    elif len(out) > column:
+                        out += " "
+                    out += value
+                return out.rstrip()
 
-        def data_row(label: str, coef: str, se: str, z: str, p: str, interval: str) -> str:
-            out = label.rjust(18)
-            out = put(out, 19, "|")
-            out = put(out, 22, coef)
-            out = put(out, 33, se)
-            out = put(out, 43, z)
-            out = put(out, 52, p)
-            out = put(out, 57, interval)
-            return out.rstrip()
+            lines.append(line((18, ""), (19, "|"), (21, "Point"), (34, ""), (35, "|"),
+                             (37, "Robust Inference")))
+            lines.append(line((18, ""), (19, "|"), (21, "Estimate"), (34, ""), (35, "|"),
+                             (37, "z-stat"), (51, "P>|z|"), (60, "[95% Conf. Interval]")))
+            lines.append("-" * 19 + "+" + "-" * 60)
 
-        def emit_all(label: str, coef: str, se: str, z: float, p: float,
+        def emit_all(label: str, coef: str | None, se: str | None, z: float, p: float,
                      low: float, high: float) -> None:
-            """One `all`-mode row.
+            """One split-layout row (used by both `all` and `detail`).
 
             Columns measured from Stata's own 80-character rows: ``|`` at 19, coefficient at 22,
             standard error at 33, z at 42, P>|z| at 51, the lower bound right-aligned so it ends at
-            66, the upper bound at 73. The bounds use ``%.6g`` because that is what reproduces
-            Stata's widths -- ``4.5551`` keeps four decimals while ``4.64747`` keeps five.
+            66, the upper bound at 73. A suppressed cell prints a dash at its own column.
             """
             out = label.rjust(18)
             out = put(out, 19, "|")
-            # a suppressed cell prints a single dash at its own column (25 for the coefficient,
-            # 36 for the standard error), not a blank
             if coef is None:
                 out = put(out, 26, "-")
             else:
@@ -303,7 +313,6 @@ class RDRobustResults(ResultSerialisation):
                 out = put(out, 37, "-")
             else:
                 out = put(out, 33, se)
-            # the z figure starts at column 42; put pads to its column minus one
             out = put(out, 43, f"{z:.4f}")
             out = put(out, 52, f"{p:.3f}")
             low_text = f"{low:.6g}"
@@ -312,8 +321,8 @@ class RDRobustResults(ResultSerialisation):
             out = put(out, 74, f"{high:.6g}")
             lines.append(out.rstrip())
 
-        if np.isfinite(self.se):
-            if (self.show_all or self.show_detail):
+        if self.show_all or self.show_detail:
+            if np.isfinite(self.se):
                 emit_all(
                     "Conventional",
                     f"{self.tau:7.4f}",
@@ -324,44 +333,29 @@ class RDRobustResults(ResultSerialisation):
                     float(self.ci_upper),
                 )
             else:
-                lines.append(
-                    data_row(
-                        "Conventional",
-                        f"{self.tau:7.4f}",
-                        f"{self.se:7.4f}",
-                        f"{self.z:9.4f}",
-                        f"{self.pvalue:5.3f}",
-                        f"[{self.ci_lower:8.4f}, {self.ci_upper:9.4f}]",
-                    )
+                lines.append(f"{'Conventional'.rjust(18)} | {self.tau:7.4f}")
+
+            if self.show_all and self.tau_bc is not None and np.isfinite(self.se):
+                # ado 1253: the Bias-corrected row reuses the CONVENTIONAL standard error.
+                from scipy import stats as _stats
+
+                critical = float(_stats.norm.ppf(0.975))
+                bias_z = float(self.tau_bc) / float(self.se)
+                bias_p = float(2.0 * (1.0 - _stats.norm.cdf(abs(bias_z))))
+                emit_all(
+                    "Bias-corrected",
+                    f"{self.tau_bc:7.4f}",
+                    f"{self.se:7.4f}",
+                    bias_z,
+                    bias_p,
+                    float(self.tau_bc) - critical * float(self.se),
+                    float(self.tau_bc) + critical * float(self.se),
                 )
-        else:
-            lines.append(f"{'Conventional'.rjust(18)} | {self.tau:7.4f}")
 
-        if self.show_all and self.tau_bc is not None and np.isfinite(self.se):
-            # ado 1229: the Bias-corrected row reuses the CONVENTIONAL standard error. It is not a
-            # recommended inferential object -- it is printed for parity -- so its interval is
-            # centred on tau_bc but scaled by se, not by se_tau_rb.
-            from scipy import stats as _stats
-
-            critical = float(_stats.norm.ppf(0.975))
-            bias_z = float(self.tau_bc) / float(self.se)
-            bias_p = float(2.0 * (1.0 - _stats.norm.cdf(abs(bias_z))))
-            emit_all(
-                "Bias-corrected",
-                f"{self.tau_bc:7.4f}",
-                f"{self.se:7.4f}",
-                bias_z,
-                bias_p,
-                float(self.tau_bc) - critical * float(self.se),
-                float(self.tau_bc) + critical * float(self.se),
-            )
-
-        if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
-            robust_z = float(self.tau_bc) / float(self.se_tau_rb)
-            if (self.show_all or self.show_detail):
+            if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
+                robust_z = float(self.tau_bc) / float(self.se_tau_rb)
                 emit_all(
                     "Robust",
-                    # only `all` fills in the point and SE; `detail` leaves them as dashes
                     f"{self.tau_bc:7.4f}" if self.show_all else None,
                     f"{self.se_tau_rb:7.4f}" if self.show_all else None,
                     robust_z,
@@ -369,17 +363,26 @@ class RDRobustResults(ResultSerialisation):
                     float(self.ci_l_rb),
                     float(self.ci_r_rb),
                 )
-            else:
-                lines.append(
-                    data_row(
-                        "Robust",
-                        "   -   ",
-                        "    -    ",
-                        f"{robust_z:9.4f}",
-                        f"{self.pv_rb:5.3f}",
-                        f"[{self.ci_l_rb:8.4f}, {self.ci_r_rb:9.4f}]",
-                    )
-                )
+        else:
+            # the single RD Effect row
+            fields = [
+                (9, "RD Effect"),
+                (19, "|"),
+                (22, f"{self.tau:.4f}"),
+                (34, ""),
+                (35, "|"),
+            ]
+            if self.tau_bc is not None and np.isfinite(self.se_tau_rb):
+                robust_z = float(self.tau_bc) / float(self.se_tau_rb)
+                low_text = f"{self.ci_l_rb:.6g}"
+                fields += [
+                    (37, f"{robust_z:.4f}"),
+                    (51, f"{self.pv_rb:.3f}"),
+                    (62, low_text),
+                    (73, f"{self.ci_r_rb:.6g}"),
+                ]
+            lines.append(line(*fields))
+
         lines.append(wide)
         return "\n".join(lines)
 
@@ -420,31 +423,34 @@ def _triangular(distance: np.ndarray, bandwidth: float) -> np.ndarray:
 def _kernel_weights(
     distance: np.ndarray, bandwidth: float, kernel: str
 ) -> np.ndarray:
-    """Kernel weights for ``rdrobust ..., kernel()``.
+    """Kernel weights for ``rdrobust ..., kernel()``, matching Stata's ``rdrobust_kweight()``.
 
-    MEASURED on StataNow 19.5 (600 rows, ``h(0.6 0.6)``, sharp RD)::
+    ``u = distance / bandwidth``. Every kernel is divided by ``h`` exactly as the Mata does, and the
+    normalising constants differ:
 
-        kernel(triangular)  tau -0.0571924028
-        kernel(uniform)     tau -0.0933689571
+        triangular      (1 - |u|)                  on |u| <= 1
+        uniform          0.5                       on |u| <= 1
+        epanechnikov     0.75 * (1 - u^2)          on |u| <= 1
 
-    THE DEFECT THIS REPLACES: the validator accepted ``uniform`` and the estimator then used the
-    triangular weights anyway, so both spellings returned -0.0571924028 while ``e(kernel)`` reported
-    "Triangular" either way. An option that is accepted, changes nothing, and reports a different name than
-    the caller asked for is the worst combination -- it looks wired because no error is raised.
-
-    The difference is not cosmetic: uniform gives every observation inside the bandwidth EQUAL weight and
-    does NOT taper to zero at the edge, which is why it moves tau by 63%.
+    The ``/ h`` factor and the constants are NOT cosmetic. ``Q_q`` (the matrix behind the robust
+    bias-corrected variance) multiplies ``R_p * W_h`` against ``W_b``, so a weight enters as a
+    PRODUCT there and a missing constant does not cancel. MEASURED: with uniform weights left as
+    plain 0/1, ``e(se_tau_rb)`` on rdrobust_senate.dta came out 1.85224259638682 against Stata's
+    1.85210831338565 -- a 7.3e-05 relative error that showed as the last printed digit.
     """
 
     key = str(kernel).strip().lower()
+    scaled = distance / bandwidth
+    inside = np.abs(scaled) <= 1.0
     if key == "triangular":
-        return _triangular(distance, bandwidth)
-    if key == "uniform":
-        # Stata's uniform kernel is 1/2 on |d| <= h (a constant, so the 1/2 is immaterial for a
-        # weighted least squares that divides by the weights) and 0 outside.
-        return (np.abs(distance) <= bandwidth).astype(float)
+        return np.maximum(0.0, 1.0 - np.abs(scaled)) / bandwidth
+    if key in ("uniform", "uni"):
+        return 0.5 * inside / bandwidth
+    if key in ("epanechnikov", "epa"):
+        return 0.75 * (1.0 - scaled * scaled) * inside / bandwidth
     raise UnsupportedError(
-        f"rdrobust: kernel={kernel!r} is not implemented; supported are 'triangular' and 'uniform'"
+        f"rdrobust: kernel={kernel!r} is not implemented; supported are 'triangular', 'uniform' "
+        "and 'epanechnikov'"
     )
 
 
@@ -674,6 +680,16 @@ def _covariate_adjusted_bias(
         difference += sign * float(multiplier @ row)
 
     return difference * scalepar
+
+
+def _kernel_label(kernel: str) -> str:
+    """Stata's display spelling of the kernel, for the printed table."""
+    key = str(kernel).strip().lower()
+    if key in ("uniform", "uni"):
+        return "Uniform"
+    if key in ("epanechnikov", "epa"):
+        return "Epanechnikov"
+    return "Triangular"
 
 
 def _kernel_moment(j: int, kind: str = "triangular") -> float:
@@ -1095,29 +1111,22 @@ def _side_variance_robust(
     pool_response: "np.ndarray | None" = None,
     nnmatch: int = 3,
 ) -> float:
-    """The one-sided variance behind Stata's ``e(se_tau_rb)`` -- the robust-bias-corrected SE.
+    """The one-sided variance behind Stata's ``e(se_tau_rb)`` -- the RBC standard error.
 
-    ``rdrobust`` reports three estimates built from ONE fit. The middle column, Bias-corrected, reuses
-    the conventional SE; only the third column, Robust, gets its own variance:
+    Built from the two EQUIVALENT WEIGHT vectors, one value per observation in the estimation sample:
 
-        961  V_tau_cl = scalepar^2 * deriv!^2 * (V_Y_cl_l + V_Y_cl_r)[deriv+1, deriv+1]
-        962  V_tau_rb = scalepar^2 * deriv!^2 * (V_Y_bc_l + V_Y_bc_r)[deriv+1, deriv+1]
+        Gam = ((invG_p @ R_p.T) * W_h)[nu]           # conventional
+        Omg = ((invG_q @ R_q.T) * W_b)[p+1]          # bias correction
+        V   = sum(((Gam - BConst * Omg) * res) ** 2)
 
-    Both are ``invG_p * middle * invG_p`` with the SAME ``invG_p`` (the fit at h). Two things change:
+    The weights already carry the kernel (``/h`` and the kernel constant), and the two vectors are
+    combined BEFORE squaring, so each observation meets a single number. This is the form that
+    reproduces Stata. MEASURED on rdrobust_senate.dta ``kernel(uniform)``: an earlier explicit ``Q_q``
+    sandwich left a 7.25e-05 relative error in this quantity (printing 1.8522 where Stata prints
+    1.8521) while every other number matched to 1e-14.
 
-    * the middle uses ``Q_q`` (ado 748) instead of ``R_p:*W_h``:
-          Q_q = (R_p:*W_h)' - h^(p+1) * (L e_p1') * ((invG_q R_q')' :* W_b)'
-      with ``L = quadcross(R_p:*W_h, u^(p+1))`` (ado 737) and ``e_p1[p+2] = 1`` (ado 746);
-    * the residual is ``res_b`` rather than ``res_h``. Under ``vce(nn)`` ado 932 sets
-      ``res_b = res_h``, so ONLY ``Q_q`` moves; under the hc modes ado 936 refits at the q-order.
-
-    THE WORKING SAMPLE IS THE ESTIMATION SAMPLE ``ind`` (ado 712 ``eX_l = X_l[ind_l]``), which is the
-    union of the h and b supports -- not the h window alone, and not the b window alone.
-    ``predicts_p_l = R_p_l*beta_p_l`` and ``predicts_q_l = R_q_l*beta_q_l`` are both evaluated there.
-
-    MEASURED against ``rdrobust y x, h(0.25826680128621) b(0.39105731477097) p(1)``:
-        vce(nn 1):  se_tau_cl 0.14268987361418  se_tau_rb 0.17079130274407
-        vce(hc0):   se_tau_cl 0.12888958340193  se_tau_rb 0.15392099628788
+    ``distance`` must already be the POSITIVE distance from the cutoff on one side, so that the
+    polynomial basis is built on the same orientation Stata uses.
     """
 
     sample_weights_array = (
@@ -1130,89 +1139,63 @@ def _side_variance_robust(
             weight = weight * sample_weights_array
         return weight
 
-    weight_h = _weighted(bandwidth)
-    weight_b = _weighted(bias_bandwidth)
-    # `ind` in the ado: the estimation sample. A point contributes when either kernel sees it.
-    estimation = (weight_h > 0.0) | (weight_b > 0.0)
-    if int(estimation.sum()) <= order + 1:
+    # the estimation sample: everything the wider of the two kernels can see
+    keep = np.abs(distance) <= max(bandwidth, bias_bandwidth)
+    if int(keep.sum()) <= order + 2:
         return float("nan")
+    xc = distance[keep]
+    yv = response[keep]
+    weight_h = _weighted(bandwidth)[keep]
+    weight_b = _weighted(bias_bandwidth)[keep]
+    pool_x = xc if pool_distance is None else np.asarray(pool_distance, dtype=float)[keep]
+    pool_y = yv if pool_response is None else np.asarray(pool_response, dtype=float)[keep]
 
-    estimate_distance = distance[estimation]
-    estimate_response = response[estimation]
-    weight_h_e = weight_h[estimation]
-    weight_b_e = weight_b[estimation]
-    inside_h = weight_h_e > 0.0
+    basis_p = np.column_stack([xc**power for power in range(order + 1)])
+    basis_q = np.column_stack([xc**power for power in range(order + 2)])
 
-    bias_order = order + 1
-    u_h = estimate_distance / bandwidth
-    # ado 722/726-731: `u` is normalised by h, but the BASIS is not. The Vandermonde is built by
-    # successive multiplication of the RAW distance eX-c (ado 726 `uq_l = eX_l - c`), and `R_p` is its
-    # first p+1 columns (ado 732). Using u instead scales every column by a different power of h and
-    # moves Q_q, which is why the previous version was 14% low.
-    raw_q = np.column_stack([estimate_distance**power for power in range(bias_order + 1)])
-    r_p = raw_q[:, : order + 1]
-
-    # invG_p: the weighted Gram of the fit at h, over the points h can actually see
-    gram_p = r_p[inside_h].T @ (weight_h_e[inside_h, None] * r_p[inside_h])
+    gram_p = basis_p.T @ (weight_h[:, None] * basis_p)
     try:
         inverse_p = np.linalg.inv(gram_p)
     except np.linalg.LinAlgError:  # pragma: no cover - defensive
         return float("nan")
-    # invG_q: the weighted Gram of the q-order fit at b
-    gram_q = raw_q.T @ (weight_b_e[:, None] * raw_q)
+    gram_q = basis_q.T @ (weight_b[:, None] * basis_q)
     try:
         inverse_q = np.linalg.inv(gram_q)
     except np.linalg.LinAlgError:  # pragma: no cover - defensive
         return float("nan")
 
-    beta_p = inverse_p @ (r_p[inside_h].T @ (weight_h_e[inside_h] * estimate_response[inside_h]))
-    beta_q = inverse_q @ (raw_q.T @ (weight_b_e * estimate_response))
+    beta_q = inverse_q @ (basis_q.T @ (weight_b * yv))
 
-    # ado 737: L = quadcross(R_p:*W_h, u^(p+1)), a (p+1)-vector
-    l_vector = (r_p[inside_h] * weight_h_e[inside_h, None]).T @ (
-        u_h[inside_h] ** (order + 1)
-    )
-    # ado 746: e_p1 has a one in the (p+1)-th slot of a (q+1)-long vector
-    e_p1 = np.zeros(bias_order + 1)
-    e_p1[order + 1] = 1.0
-    # ado 748: the correction is an OUTER product (p+1) x (q+1) times the b-weighted q basis
-    outer = np.outer(l_vector, e_p1)
-    correction = outer @ (inverse_q @ raw_q.T * weight_b_e[None, :])
-    q_matrix = r_p * weight_h_e[:, None] - bandwidth ** (order + 1) * correction.T
+    # BConst at the estimation derivative (0 for the intercept)
+    moment = basis_p.T @ (weight_h * xc ** (order + 1))
+    b_const = float((inverse_p @ moment)[0])
+
+    gam = ((inverse_p @ basis_p.T) * weight_h)[0]
+    omg = ((inverse_q @ basis_q.T) * weight_b)[order + 1]
+
+    # `vce(nn)` builds the variance from the neighbour residuals. `_nearest_neighbour_sigma2`
+    # returns `k/(k+1) * (y_i - neighbour mean)^2`, which IS the squared residual the reference's
+    # `_nn_residuals` produces (it returns sqrt(Ji/(Ji+1)) * (y_i - mean), and V_rb squares it).
+    sigma2 = _nearest_neighbour_sigma2(xc, yv, pool_x, pool_y, nnmatch)
+    combined = gam - b_const * omg
 
     if mode == "nn":
-        if pool_distance is None or pool_response is None:
-            return float("nan")
-        # ado 932: res_b == res_h under vce(nn); sigma2 comes from neighbours, not from a fit
-        sigma2 = _nearest_neighbour_sigma2(
-            estimate_distance, estimate_response, pool_distance, pool_response, nnmatch
-        )
-        middle = q_matrix.T @ (sigma2[:, None] * q_matrix)
-        return float(inverse_p[0, :] @ middle @ inverse_p[:, 0])
+        return float(np.sum((combined**2) * sigma2))
 
-    # ado 936: refit at the q order for the hc modes
-    residual = estimate_response - raw_q @ beta_q
-
-    # the leverage of the h fit, needed by hc2/hc3
-    lever = (
-        np.einsum("ij,jk,ik->i", r_p[inside_h], inverse_p, r_p[inside_h]) * weight_h_e[inside_h]
-    )
+    residual = yv - basis_q @ beta_q
+    lever = np.einsum("ij,jk,ik->i", basis_p, inverse_p, basis_p) * weight_h
     if mode == "hc0":
         factor = np.ones_like(residual)
     elif mode == "hc1":
-        # ado 958 passes k_override = q+1, so the df correction uses the BIAS order
-        count = float(inside_h.sum())
-        factor = np.full_like(residual, count / max(count - float(bias_order + 1), 1.0))
+        count = float(xc.size)
+        factor = np.full_like(residual, count / max(count - float(order + 2), 1.0))
     elif mode == "hc2":
-        factor = np.zeros_like(residual)
-        factor[inside_h] = 1.0 / np.maximum(1.0 - lever, 1e-12)
+        factor = 1.0 / np.maximum(1.0 - lever, 1e-12)
     elif mode == "hc3":
-        factor = np.zeros_like(residual)
-        factor[inside_h] = 1.0 / np.maximum((1.0 - lever) ** 2, 1e-24)
+        factor = 1.0 / np.maximum((1.0 - lever) ** 2, 1e-24)
     else:  # pragma: no cover - validated by the caller
         raise UnsupportedError(f"rdrobust: vce={mode!r} is not implemented")
-    middle = q_matrix.T @ ((residual * residual * factor)[:, None] * q_matrix)
-    return float(inverse_p[0, :] @ middle @ inverse_p[:, 0])
+    return float(np.sum(((combined * residual) ** 2) * factor))
 
 
 class RDRobust:
@@ -1661,7 +1644,7 @@ def _rdrobust_impl(
     y, x = y[keep], x[keep]
     if y.size < 10:
         raise ValueError(f"rdrobust: at least 10 usable observations are required; got {y.size}")
-    if str(kernel).lower() not in {"triangular", "uniform"}:
+    if str(kernel).lower() not in {"triangular", "uniform", "epanechnikov", "epa", "uni"}:
         raise UnsupportedError(
             f"rdrobust: only the triangular kernel is implemented; got {kernel!r}"
         )
@@ -1980,7 +1963,7 @@ def _rdrobust_impl(
         nobs_effective_right=int(used_right),
         order=int(order),
         bias_order=int(bias_order),
-        kernel="Triangular" if str(kernel).strip().lower() == "triangular" else "Uniform",
+        kernel=_kernel_label(kernel),
         coef_covs=covariate_coefficients,
     )
 

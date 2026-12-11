@@ -75,39 +75,63 @@ def test_the_reported_kernel_is_the_one_requested(kernel: str, label: str) -> No
 
 
 def test_the_kernel_weights_themselves_differ() -> None:
-    """Testing the dispatcher directly, so a future refactor cannot re-point the call sites at the
-    triangular weights while leaving the wrapper's assertions intact."""
+    """The dispatcher directly, so a refactor cannot re-point the call sites.
+
+    Stata's ``rdrobust_kweight()`` divides every kernel by ``h`` and has its own constant:
+
+        triangular     (1 - |u|)
+        uniform         0.5
+        epanechnikov     0.75 * (1 - u^2)
+
+    With ``h = 0.6`` and ``u = distance / h``, the weights are those shapes over ``h``.
+    """
 
     from westata.estimators.rdrobust import _kernel_weights
 
     distance = np.array([-0.6, -0.3, 0.0, 0.3, 0.6])
     triangular = _kernel_weights(distance, 0.6, "triangular")
     uniform = _kernel_weights(distance, 0.6, "uniform")
-    np.testing.assert_allclose(triangular, [0.0, 0.5, 1.0, 0.5, 0.0], rtol=1e-12)
-    # Uniform is flat inside the band and does not taper at the edge.
-    np.testing.assert_allclose(uniform, [1.0, 1.0, 1.0, 1.0, 1.0], rtol=1e-12)
-    assert uniform[0] > triangular[0]
+    epanechnikov = _kernel_weights(distance, 0.6, "epanechnikov")
+
+    # the shapes, each divided by h
+    np.testing.assert_allclose(triangular, np.array([0.0, 0.5, 1.0, 0.5, 0.0]) / 0.6, rtol=1e-12)
+    np.testing.assert_allclose(uniform, np.full(5, 0.5 / 0.6), rtol=1e-12)
+    np.testing.assert_allclose(
+        epanechnikov, np.array([0.0, 0.5625, 0.75, 0.5625, 0.0]) / 0.6, rtol=1e-12
+    )
 
 
 def test_uniform_does_not_taper_at_the_edge() -> None:
-    """The specific structural difference: triangular vanishes at |d| = h, uniform does not."""
+    """The structural difference: triangular vanishes at |d| = h, uniform stays at its constant."""
 
     from westata.estimators.rdrobust import _kernel_weights
 
     edge = np.array([0.6])
     assert float(_kernel_weights(edge, 0.6, "triangular")[0]) == pytest.approx(0.0, abs=1e-12)
-    assert float(_kernel_weights(edge, 0.6, "uniform")[0]) == pytest.approx(1.0, rel=1e-12)
+    assert float(_kernel_weights(edge, 0.6, "uniform")[0]) == pytest.approx(0.5 / 0.6, rel=1e-12)
+    assert float(_kernel_weights(edge, 0.6, "epanechnikov")[0]) == pytest.approx(0.0, abs=1e-12)
+
+
+def test_every_kernel_is_divided_by_the_bandwidth() -> None:
+    """The /h factor is load-bearing: it enters Q_q as a PRODUCT and does not cancel.
+
+    Leaving it out left a 7.3e-05 error in e(se_tau_rb) under uniform, which showed in the last
+    printed digit.
+    """
+
+    from westata.estimators.rdrobust import _kernel_weights
+
+    near_zero = np.array([0.0])
+    for kernel in ("triangular", "uniform", "epanechnikov"):
+        wide = float(_kernel_weights(near_zero, 2.0, kernel)[0])
+        narrow = float(_kernel_weights(near_zero, 1.0, kernel)[0])
+        assert narrow == pytest.approx(2.0 * wide, rel=1e-12), kernel
 
 
 def test_an_unknown_kernel_is_refused() -> None:
-    """Only two kernels are implemented; `epanechnikov` must raise rather than fall back."""
+    """Supported are triangular, uniform and epanechnikov; anything else must raise."""
 
-    y, x = _data()
-    with pytest.raises(UnsupportedError, match="kernel"):
-        _kernel_weights_check(y, x)
-
-
-def _kernel_weights_check(y, x) -> None:
     from westata.estimators.rdrobust import _kernel_weights
 
-    _kernel_weights(np.zeros(3), 0.6, "epanechnikov")
+    with pytest.raises(UnsupportedError, match="kernel"):
+        _kernel_weights(np.zeros(3), 0.6, "gaussian")

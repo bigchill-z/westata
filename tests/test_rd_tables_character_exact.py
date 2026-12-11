@@ -74,19 +74,19 @@ def test_rdrobust_header_is_character_exact() -> None:
 
 
 @needs_fixture
-def test_rdrobust_bottom_table_rows() -> None:
+def test_rdrobust_default_row_carries_both_panels() -> None:
+    """The default row shows tau_cl on the left and the ROBUST inference on the right.
+
+    So the interval printed there belongs to tau_bc/se_tau_rb (4.0937 to 10.9193), NOT to the
+    conventional fit. There are no brackets around it.
+    """
+
     frame = pd.read_stata(FIXTURE)
     result = ws.RDRobust.from_variables("vote", "margin", frame, cutoff=0.0, order=1).fit()
-    lines = str(result).splitlines()
-    conventional = next(line for line in lines if "Conventional" in line)
-    robust = next(line for line in lines if "Robust" in line and "Method" not in line)
-    # the figures Stata prints, and the columns they sit in
-    assert "7.4141" in conventional and "1.4587" in conventional
-    assert "5.0826" in conventional and "0.000" in conventional
-    assert "[  4.5551,   10.2732]" in conventional
-    assert "4.3110" in robust and "[  4.0937,   10.9193]" in robust
-    # the numbers must not run into each other
-    assert "0.000[" not in conventional and "0.000[" not in robust
+    row = next(line for line in str(result).splitlines() if "RD Effect" in line)
+    assert "7.4141" in row and "4.3110" in row and "0.000" in row
+    assert "4.0937" in row and "10.9193" in row
+    assert "[" not in row.split("RD Effect")[1]
 
 
 @needs_fixture

@@ -80,12 +80,12 @@ def test_rdplot_prints_statas_bin_diagnostics() -> None:
 
 
 @needs_fixture
-def test_rdrobust_str_has_both_conventional_and_robust_rows() -> None:
-    """Stata's printed table has two rows; a single 'RD Effect' row was the old behaviour."""
+def test_rdrobust_default_output_is_the_single_rd_effect_row() -> None:
+    """Stata's default is ONE row: Point Estimate + Robust Inference, no Method column."""
 
     y, x = _data()
     result = ws.RDRobust(y, x, cutoff=0.0, order=1).fit()
     text = str(result)
-    assert "Conventional" in text and "Robust" in text
-    assert "Std. Err." in text and "P>|z|" in text
-    assert "RD Effect" not in text
+    assert "RD Effect" in text
+    assert "Conventional" not in text and "Bias-corrected" not in text
+    assert "Std. Err." not in text

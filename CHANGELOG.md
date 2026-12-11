@@ -7,6 +7,25 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.9] - 2026-12-11
+
+### Added
+
+- **`rdrobust` accepts all ten `bwselect` selectors.** It used to accept only `mserd`; Stata answers
+  `rc=0` for all ten, and `rdbwselect` already computed them -- the estimator was the only thing refusing.
+
+  Four selectors pick a bandwidth **per side** (`msetwo`, `certwo`, `msecomb2`, `cercomb2`), so `h_l != h_r`
+  and `b_l != b_r`. The fits, bias correction and both variances now take each side's own value; the result
+  exposes `bandwidth_left/right` and `bias_bandwidth_left/right`, while `bandwidth` keeps reporting the
+  wider one.
+
+  Measured on `rdrobust_senate.dta`, `tau`/`se`/`tau_bc`/`se_tau_rb` per selector: `mserd`, `msesum`,
+  `msecomb1`, `msecomb2`, `cerrd`, `certwo`, `cersum`, `cercomb1`, `cercomb2` all `1e-13`; `msetwo` `1.1e-08`
+  (its reference was captured at printed precision). `msetwo`'s `h 16.170/18.126` and `b 27.104/29.344`
+  match Stata exactly. 20 selector tests + 5 `msetwo` tests.
+
+---
+
 ## [0.7.8] - 2026-12-11
 
 ### Fixed

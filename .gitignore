@@ -75,3 +75,6 @@ pip-build-tracker-*/
 # every run; the directory name carries the local user.
 pytest-of-*/
 
+
+# One-off Stata capture workspace for rdrobust bwselect work; not a fixture or deliverable.
+_rdrobust_run/

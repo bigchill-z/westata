@@ -254,8 +254,10 @@ class RDRobustResults(ResultSerialisation):
         head += f"{self.nobs:10.0f}"
         lines.append(head.rstrip())
 
+        # The value is right-aligned to the END of the line (column 80), not padded to a fixed width:
+        # mserd starts at 75 and msetwo at 74, both ending at 79.
         second = put(ruler, 55, "BW type       = ")
-        second += f"{self.bw_type:>10}"
+        second += self.bw_type.rjust(max(80 - len(second), 1))
         lines.append(second.rstrip())
 
         def panel(label: str, left: str, right: str, tail: str = "") -> str:
@@ -289,8 +291,13 @@ class RDRobustResults(ResultSerialisation):
         lines.append(
             panel("BW bias (b)", f"{self._b_left:9.3f}", f"{self._b_right:9.3f}")
         )
-        rho = self.bandwidth / self.bias_bandwidth if self.bias_bandwidth else float("nan")
-        lines.append(panel("rho (h/b)", f"{rho:9.3f}", f"{rho:9.3f}"))
+        # rho is PER SIDE: under msetwo the two sides have different h AND different b, so a single
+        # shared ratio would print one side's value twice
+        h_left, h_right = self._h_left, self._h_right
+        b_left, b_right = self._b_left, self._b_right
+        rho_left = h_left / b_left if (np.isfinite(b_left) and b_left) else float("nan")
+        rho_right = h_right / b_right if (np.isfinite(b_right) and b_right) else float("nan")
+        lines.append(panel("rho (h/b)", f"{rho_left:9.3f}", f"{rho_right:9.3f}"))
         lines.append("")
         lines.append(
             f"Outcome: {self.outcome_name or 'y'}. Running variable: {self.running_name or 'x'}."
@@ -355,7 +362,12 @@ class RDRobustResults(ResultSerialisation):
             low_text = f"{low:.6g}"
             out = out.ljust(max(66 - len(low_text), len(out)))
             out = put(out, 67 - len(low_text), low_text)
-            out = put(out, 74, f"{high:.6g}")
+            # the upper bound is right-aligned to column 80 as well: 10.4679 starts at 73 and
+            # 10.388 at 74, both ending at 79. Written by direct placement because put would add
+            # its own separator space once the cursor is already at the target column.
+            high_text = f"{high:.6g}"
+            out = out.ljust(80)
+            out = out[: 80 - len(high_text)] + high_text
             lines.append(out.rstrip())
 
         if self.show_all or self.show_detail:

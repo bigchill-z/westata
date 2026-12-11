@@ -7,6 +7,31 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.7] - 2026-12-11
+
+### Added
+
+- **`rdrobust` implements `kernel(epanechnikov)`.** `kernel(uniform)` used to return plain 0/1 weights with
+  no `/h` factor and no `1/2` constant. Both were invisible in `tau` (which divides by the weights) and
+  showed only in `e(se_tau_rb)`, where `Q_q` enters as a product: uniform printed `1.8522` where Stata
+  prints `1.8521`.
+
+  Weights now follow `rdrobust_kweight()`: `(1-|u|)`, `0.5` and `0.75(1-u^2)`, each divided by `h`.
+
+### Fixed
+
+- **The robust variance moved from the explicit `Q_q` sandwich to the equivalent-weight form.** `Gam =
+  (invG_p R_p')W_h` and `Omg = (invG_q R_q')W_b` are combined per observation as `(Gam - BConst*Omg)`
+  before squaring against the NN residuals.
+
+  Measured on `rdrobust_senate.dta`, six quantities per kernel: triangular worst `1.1e-13`, uniform
+  worst `2.9e-14` (`se_rb` had been off by `7.25e-05`), epanechnikov worst `5.0e-13`.
+
+- **The default printed table is now Stata's single RD Effect row** (ado 1233-1236) with two panels,
+  instead of a two-row Method table.
+
+---
+
 ## [0.7.6] - 2026-12-10
 
 ### Added

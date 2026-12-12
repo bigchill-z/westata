@@ -9,6 +9,69 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.14] - 2026-12-12
+
+### Fixed
+
+- **`margins, dydx() expression()` silently ignored the `expression()`.** The chain was parsed
+  only inside the predictive-margin branch and forwarded to nothing else, so a marginal effect
+  came back as the PLAIN average marginal effect under an `Expression: Pr(foreign), predict()`
+  heading -- a wrong number that looked right, not a missing option. MEASURED on StataNow 19.5
+  (`logit foreign weight mpg`, auto.dta):
+
+  ```
+  margins, dydx(weight)                             -.0004569  .0000571
+  margins, dydx(weight) expression(exp(predict()))  -.0007385  .0001033
+  ```
+
+  Both columns now match: estimate to 2.7e-09 and standard error to 1.2e-06, the residual being
+  Stata's own numerical Jacobian (its SE moves by ~1e-6 as the internal step is swept). The
+  estimate and the delta-method gradient are computed in closed form -- `AME = mean_i T'(p_i) *
+  p_i(1-p_i) * b_j` with the chain's curvature `T''` in the gradient -- for every known
+  response-scale family; the numeric fallback now applies the chain per observation too, so it
+  can no longer report an untransformed SE beside a transformed estimate. `_EXPRESSION_SECOND_DERIVATIVES`
+  is checked against a finite difference of `T'` for every transform, which caught a SIGN error
+  in the `invlogit` entry.
+
+- **`margins, dydx(<factor>)` on a predictor with no analytic family raised `NameError`.** The
+  numeric discrete-change path called `_adaptive_steps(...)`, a function that was never defined
+  anywhere in the module, so e.g. `margins, dydx(foreign)` after `tobit ..., predict(e)` crashed
+  instead of computing. It now uses the same `_parameter_steps` the other numeric route uses.
+
+- **`nlcom`/`testnl` now differentiate the expression symbolically.** The delta-method gradient
+  was a central difference with step `1e-6 * max(1, |b_j|)`; that floor is a 150x larger
+  RELATIVE perturbation for a coefficient of size ~0.0066 than for one of size ~41, and the
+  truncation error grew with it. MEASURED against the analytic delta method (`regress mpg weight
+  foreign`, then `nlcom _b[weight]/_b[foreign]`): the numeric gradient left the standard error
+  2.0e-06 away (5-6 correct digits), the symbolic one reproduces it exactly (0.0e+00). Against
+  live StataNow 19.5 the same entry is now 4.6e-15 on the estimate -- and Stata's OWN SE sits
+  2.0e-06 from the analytic value, so the previously recorded 1.34e-05 "difference" was Stata's
+  rounding to the second-order term, not a westata error. The numeric fallback is removed rather
+  than kept as scaffolding: it was unreachable and carried the defective rule.
+
+  The exact rule table also settles two `**` traps: a constant exponent is decided BEFORE any
+  `log(u)` (so `(-2)**3` has derivative 12 instead of raising), and `2**_b[x]` no longer takes
+  the logarithm twice (`_apply_function` applies its function to the argument).
+
+### Added
+
+- `margins(...)`: `_design_positions` maps design COLUMNS to parameter SLOTS explicitly. The two
+  orders differ (westata puts `Intercept` first in `b` and last in the design), and writing a
+  column's partial into `gradient[column]` quietly moved the intercept's term onto `weight`.
+
+- Tests: `tests/test_nlcom_symbolic_gradient.py` (every derivative rule against its closed form,
+  including the `**` branches) and `tests/test_margins_expression_chain.py` (the chained AME
+  against a complex-step derivative of the statistic, plus the `NameError` path).
+
+- `retest/fix/postest/GRADIENT_AUDIT.md`: an audit of every numerical derivative in the package,
+  with each site's step rule, difference format, and whether the perturbed quantity can be orders
+  of magnitude below 1. The high-risk remainder is recorded there rather than fixed here:
+  `arch`/`parch`/`tarch` (`tseries.py`, absolute step 1e-4 against an `omega` of 1e-6..1e-4),
+  the weighted `xtreg, mle` and `xtnbreg, re` Hessians, weighted `heckman`/`etregress` e(V), and
+  `teffects ra` (the package's only remaining one-sided difference).
+
+---
+
 ## [0.7.13] - 2026-12-12
 
 ### Fixed

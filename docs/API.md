@@ -3632,7 +3632,7 @@ ws.testnl(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1]) = 2')
             Prob > chi2 =    0.2437
 ```
 
-**Notes:** The derivatives entering the variance are central differences with the step `1e-6 * max(1, |b_j|)`. A linear constraint therefore reproduces `lincom` exactly; only genuinely nonlinear functions are approximated.
+**Notes:** The derivatives entering the variance are **exact**: the validated expression tree is differentiated symbolically (forward mode over `+ - * / **` and the seven whitelisted functions), so a linear constraint reproduces `lincom` exactly and a rational expression is exact to machine precision. This replaced a central difference with step `1e-6 * max(1, |b_j|)`, whose floor perturbed a coefficient of size ~0.0066 a hundred and fifty times more than one of size ~41 relative to its own magnitude; measured on `nlcom _b[weight]/_b[foreign]` after `regress mpg weight foreign`, that step put the standard error `2.0e-06` away from the analytic delta method where the symbolic gradient reproduces it exactly (`0.0e+00`).
 
 ### `lrtest`
 
@@ -3774,7 +3774,7 @@ ws.pairwise_compare(ws.Regress.from_formula('y ~ x1 + C(g)', d).fit(), 'C(g)')[0
 
 **Stata:** `nlcom exp(_b[x1])`
 
-Point estimate, standard error and confidence interval for a nonlinear function of the coefficients (Stata `nlcom`), by the delta method: `Var(g(b)) = G V G'` with G the Jacobian at the estimate. The expression language is `_b[name]`, arithmetic, and the seven whitelisted functions; it returns the same `LincomResult` container `lincom` returns, so downstream code needs no special case, and `eform=True` reports `exp(g(b))` with an exponentiated interval. Reachable as `ws.nlcom(result, expr)` or `result.nlcom(expr)`.
+Point estimate, standard error and confidence interval for a nonlinear function of the coefficients (Stata `nlcom`), by the delta method: `Var(g(b)) = G V G'` with G the Jacobian at the estimate, obtained **symbolically** from the validated expression tree rather than by finite differences. The expression language is `_b[name]`, arithmetic, and the seven whitelisted functions; it returns the same `LincomResult` container `lincom` returns, so downstream code needs no special case, and `eform=True` reports `exp(g(b))` with an exponentiated interval. Reachable as `ws.nlcom(result, expr)` or `result.nlcom(expr)`.
 
 **Signature**
 
@@ -3808,6 +3808,8 @@ ws.nlcom(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1])')
 **Stata:** `margins, dydx(x1) at(x2=0)`
 
 Marginal effects and predictive margins. Supports the derivative forms Stata spells `dydx`, `eyex`, `dyex` and `eydx`, plus `at()` for fixing covariates and `over()` for group-wise margins. After a discrete-choice fit the derivative is taken on the response scale, which is what Stata's `margins` does -- the linear-index derivative would be a different quantity.
+
+`expression=` applies a chain of whitelisted transforms around `predict()` **per observation, before the average** (`mean_i T(g(eta_i))`, not `T(mean_i g(eta_i))`), and it re-parameterises **`dydx()` too**, which is what Stata does: after `logit foreign weight mpg`, `margins, dydx(weight)` reports `-.0004569` while `margins, dydx(weight) expression(exp(predict()))` reports `-.0007385` with standard error `.0001033`. Both the estimate and its delta-method gradient are computed in closed form for the known response-scale families (`logit`, `probit`, `exp`, identity), the gradient carrying `T''` as well as `T'`; the numeric fallback applies the same chain at every observation.
 
 **Signature**
 

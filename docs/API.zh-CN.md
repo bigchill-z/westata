@@ -3631,7 +3631,7 @@ ws.testnl(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1]) = 2')
             Prob > chi2 =    0.2437
 ```
 
-**注意:** 进入方差的导数用中心差分，步长为 `1e-6 * max(1, |b_j|)`。因此线性约束与 `lincom` 完全一致，只有真正非线性的函数才是近似值。
+**注意:** 进入方差的导数是**精确**的：对校验过的表达式树做符号求导（对 `+ - * / **` 与七个白名单函数做前向模式），因此线性约束与 `lincom` 完全一致，有理表达式精确到机器精度。这条路径过去用步长 `1e-6 * max(1, |b_j|)` 的中心差分，其下界会让 ~0.0066 量级的系数被扰动出比 ~41 量级系数大 150 倍的相对量；在 `regress mpg weight foreign` 之后实测 `nlcom _b[weight]/_b[foreign]`，该步长把标准误抛到距解析 delta 方法 `2.0e-06` 之处，而符号梯度精确复现（`0.0e+00`）。
 
 ### `lrtest`
 
@@ -3773,7 +3773,7 @@ ws.pairwise_compare(ws.Regress.from_formula('y ~ x1 + C(g)', d).fit(), 'C(g)')[0
 
 **Stata 指令:** `nlcom exp(_b[x1])`
 
-用 delta 方法给出系数非线性函数的点估计、标准误与置信区间（Stata `nlcom`）：`Var(g(b)) = G V G'`，G 为在估计值处取的雅可比矩阵。表达式语言为 `_b[名称]`、算术运算与白名单中的七个函数；返回值与 `lincom` 是同一个 `LincomResult` 容器，下游代码无需特判；`eform=True` 报告 `exp(g(b))` 并对区间取指数。可调用为 `ws.nlcom(result, 表达式)` 或 `result.nlcom(表达式)`。
+用 delta 方法给出系数非线性函数的点估计、标准误与置信区间（Stata `nlcom`）：`Var(g(b)) = G V G'`，G 为在估计值处取的雅可比矩阵，由校验过的表达式树**符号**求得（不做有限差分）。表达式语言为 `_b[名称]`、算术运算与白名单中的七个函数；返回值与 `lincom` 是同一个 `LincomResult` 容器，下游代码无需特判；`eform=True` 报告 `exp(g(b))` 并对区间取指数。可调用为 `ws.nlcom(result, 表达式)` 或 `result.nlcom(表达式)`。
 
 **签名**
 
@@ -3808,6 +3808,8 @@ ws.nlcom(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1])')
 
 边际效应与预测边际。支持 Stata 的 `dydx`、`eyex`、`dyex`、`eydx` 四种导数形式，以及 `at()` 固定协变量、`over()` 分组。拟合离散选择模型后在响应尺度上求导，这与 Stata `margins` 一致——线性指数上的导数会是另一个量。
 
+
+expression= 在**取平均之前**、对每个观测施加 `predict()` 外的变换链（`mean_i T(g(eta_i))`，而不是 `T(mean_i g(eta_i))`），并且同样作用于 **`dydx()`**——这是 Stata 的口径：`logit foreign weight mpg` 之后，`margins, dydx(weight)` 报 `-.0004569`，而 `margins, dydx(weight) expression(exp(predict()))` 报 `-.0007385`、标准误 `.0001033`。对已知响应尺度族（`logit`/`probit`/`exp`/恒等）点估计与 delta 梯度都用闭式求解，梯度同时含 `T''` 与 `T'`；数值兜底路径同样逐观测施加该链。
 **签名**
 
 ```python

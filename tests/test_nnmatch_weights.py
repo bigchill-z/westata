@@ -1,5 +1,9 @@
 """``teffects nnmatch ..., [fw=]``: only fweight is allowed, and it expands the sample.
 
+These tests drive the DEPRECATED ``TreatmentEffectsNnmatch`` alias, which now forwards
+to ``NearestNeighbourMatching``: the fweight path moved there during consolidation, so
+the numbers below are unchanged but ``.atet`` is read as ``.estimate``.
+
 Audit 8.2 recorded ``fweight`` as missing on ``nnmatch``.
 
 MEASURED on StataNow 19.5 (300 rows, two covariates, weights uniform on 1..3 summing to 606):
@@ -49,17 +53,19 @@ def _data(seed: int = 5501, n: int = 300):
 
 def _fit(**kwargs):
     y, t, x, _ = _data()
-    return ws.TreatmentEffectsNnmatch(y, t, x, **kwargs).fit()
+    return ws.TreatmentEffectsNnmatch(y, t, x, estimand="atet", **kwargs).fit()
 
 
 def _fit_weighted():
     y, t, x, w = _data()
-    return ws.TreatmentEffectsNnmatch(y, t, x, weights=w, weight_type="fweight").fit()
+    return ws.TreatmentEffectsNnmatch(
+        y, t, x, weights=w, weight_type="fweight", estimand="atet"
+    ).fit()
 
 
 def test_the_unweighted_estimate_matches_stata() -> None:
     fitted = _fit()
-    assert float(fitted.atet) == pytest.approx(STATA["plain"], abs=1e-8)
+    assert float(fitted.estimate) == pytest.approx(STATA["plain"], abs=1e-8)
     assert int(fitted.nobs) == STATA["n_plain"]
 
 
@@ -71,7 +77,7 @@ def test_fweight_is_accepted() -> None:
 
 def test_fweight_matches_stata() -> None:
     fitted = _fit_weighted()
-    assert float(fitted.atet) == pytest.approx(STATA["weighted"], abs=1e-8)
+    assert float(fitted.estimate) == pytest.approx(STATA["weighted"], abs=1e-8)
     assert int(fitted.nobs) == STATA["n_weighted"]
 
 
@@ -79,13 +85,13 @@ def test_the_weights_change_the_point_estimate() -> None:
     """THE ASSERTION THAT CATCHES A DISTANCE-WEIGHTED IMPLEMENTATION: .63771 -> .62413. For a matching estimator the
     change comes from different NEIGHBOUR SETS, which a weights-only approach would leave untouched."""
 
-    assert abs(float(_fit_weighted().atet) - STATA["plain"]) > 1e-4
+    assert abs(float(_fit_weighted().estimate) - STATA["plain"]) > 1e-4
 
 
 def test_the_reported_nobs_becomes_the_weight_sum() -> None:
     y, t, x, w = _data()
     fitted = ws.TreatmentEffectsNnmatch(
-        y, t, x, weights=w, weight_type="fweight"
+        y, t, x, weights=w, weight_type="fweight", estimand="atet"
     ).fit()
     assert int(fitted.nobs) == int(np.rint(w).astype(int).sum())
 
@@ -116,7 +122,7 @@ def test_a_mis_sized_weight_vector_is_refused() -> None:
 def test_unit_weights_reproduce_the_plain_fit() -> None:
     y, t, x, _ = _data()
     fitted = ws.TreatmentEffectsNnmatch(
-        y, t, x, weights=np.ones(y.size), weight_type="fweight"
+        y, t, x, weights=np.ones(y.size), weight_type="fweight", estimand="atet"
     ).fit()
-    assert float(fitted.atet) == pytest.approx(STATA["plain"], abs=1e-8)
+    assert float(fitted.estimate) == pytest.approx(STATA["plain"], abs=1e-8)
     assert int(fitted.nobs) == STATA["n_plain"]

@@ -16,8 +16,12 @@ THREE THINGS THE MEASUREMENT PINS, each of which a guess would have got wrong:
 
   1. n = 70 = C(8,4). It counts DISTINCT assignments of the multiset, not the 8! orderings (40320) and not the 4!*4!
      repeats of each arrangement -- so an ``itertools.permutations`` over row indices would over-count by 576x.
-  2. The p-values are ONE-SIDED by default and are c/n with NO +1 continuity correction. The sampling path uses
-     (c+1)/(reps+1); an exact enumeration has nothing to correct for.
+  2. The p-values are ONE-SIDED by default and are c/n. **BOTH** paths use c/n: re-measured on StataNow 19.5
+     (`auto.dta`, `permute weight bweight = _b[weight], reps(200) nodots: regress price mpg weight`, seed
+     20241024), the sampling path reports upper c=0 of n=200 -> p .0000, and a 4x4 binary column with
+     reps(200)/seed 12345 reports 158/200 = .7900 and 44/200 = .2200. So the earlier note here --
+     that the sampling path applies (c+1)/(reps+1) while enumeration does not -- was wrong about the
+     sampling path; see `test_the_sampling_path_uses_c_over_n_like_stata` below.
   3. The table has NO Monte Carlo error columns (SE(p) and its CI), because there is no sampling error to report.
 
 THE OTHER TWO OPTIONS ATTESTED AS NOT NEEDING WORK:
@@ -112,15 +116,26 @@ def test_exact_enumeration_has_no_sampling_stream_dependence() -> None:
     assert first._p_two == pytest.approx(second._p_two, abs=1e-12)
 
 
-def test_the_sampling_path_is_unchanged() -> None:
-    """`enumerate=False` must keep using Monte Carlo with the +1 correction."""
+def test_the_sampling_path_uses_c_over_n_like_stata() -> None:
+    """``enumerate=False`` must use Stata's Monte Carlo rule, c/n, on both tails.
+
+    MEASURED on StataNow 19.5 (`auto.dta`, seed 20241024, reps(200)):
+    `permute weight bweight = _b[weight], reps(200) nodots: regress price mpg weight` reports
+    lower 200/200 = 1.0000 and upper 0/200 = .0000. The old (c+1)/(reps+1) gave .004975 for the
+    upper tail -- one whole Monte Carlo step of bias.
+    """
 
     model, result = _fit(reps=50, seed=7)
     assert int(result.e["reps"]) == 50
-    # (c+1)/(reps+1) lands on a multiple of 1/51, which the exact c/70 does not.
+    # c/n lands on a multiple of 1/50; (c+1)/(reps+1) lands on a multiple of 1/51.
     assert float(result.e["pvalue_permuted"]) == pytest.approx(
-        round(float(result.e["pvalue_permuted"]) * 51) / 51, abs=1e-9
+        round(float(result.e["pvalue_permuted"]) * 50) / 50, abs=1e-12
     )
+    lower = model._p_lower
+    upper = model._p_upper
+    assert lower == pytest.approx(round(lower * 50) / 50, abs=1e-12)
+    assert upper == pytest.approx(round(upper * 50) / 50, abs=1e-12)
+    assert float(result.e["pvalue_permuted"]) == pytest.approx(2.0 * min(lower, upper))
 
 
 def test_a_constant_column_falls_back_rather_than_dividing_by_zero() -> None:

@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.9 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.13 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -2586,14 +2586,14 @@ Log likelihood = 654.1268                       Prob > chi2       =          .
            y | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
 y            |
-       _cons |  -.0007742   .0006318    -1.23   0.220    -.0020125    .0004641
+       _cons |  -.0007738   .0006318    -1.22   0.221    -.0020121    .0004645
 -------------+----------------------------------------------------------------
 ARCH         |
         arch |
-         L1. |   .1118666   .0934251     1.20   0.231    -.0712433    .2949765
+         L1. |   .1120431    .093753     1.20   0.232    -.0717094    .2957956
        garch |
-         L1. |   .5372114   .3791344     1.42   0.156    -.2058783    1.280301
-       _cons |   .0000304   .0000294     1.04   0.301    -.0000272    .0000879
+         L1. |   .5347718   .3812275     1.40   0.161    -.2124204    1.281964
+       _cons |   .0000306   .0000295     1.04   0.300    -.0000273    .0000885
 ------------------------------------------------------------------------------
 ```
 
@@ -3023,7 +3023,7 @@ Note: ATET estimate adjusted for panel effects and time effects.
 **签名**
 
 ```python
-ws.TreatmentEffectResults(estimand: 'str', estimate: 'float', std_err: 'float', z: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', potential_outcomes: 'dict[str, tuple[float, float]]' = <factory>, se_method: 'str' = 'influence function', nobs: 'int' = 0, estimator: 'str' = '', outcome_model: 'str' = '', treatment_model: 'str' = '', weights: 'Any' = None) -> None
+ws.TreatmentEffectResults(estimand: 'str', estimate: 'float', std_err: 'float', z: 'float', pvalue: 'float', ci_lower: 'float', ci_upper: 'float', potential_outcomes: 'dict[str, tuple[float, float]]' = <factory>, se_method: 'str' = 'influence function', nobs: 'int' = 0, estimator: 'str' = '', outcome_model: 'str' = '', treatment_model: 'str' = '', weights: 'Any' = None, matching: 'dict[str, Any]' = <factory>) -> None
 ```
 
 **示例**
@@ -3140,7 +3140,7 @@ Treatment-effects estimation
 **签名**
 
 ```python
-ws.NearestNeighbourMatching(y: 'Any', treated: 'Any', x: 'Any', *, nneighbor: 'int' = 1, estimand: 'str' = 'ate', metric: 'str' = 'mahalanobis') -> 'None'
+ws.NearestNeighbourMatching(y: 'Any', treated: 'Any', x: 'Any', *, nneighbor: 'int' = 1, estimand: 'str' = 'ate', metric: 'str' = 'mahalanobis', caliper: 'float | None' = None, tie_tolerance: 'float' = 1e-10, weights: 'Any' = None, weight_type: 'str | None' = None) -> 'None'
 ```
 
 **`NearestNeighbourMatching.from_formula`**
@@ -3169,9 +3169,9 @@ Treatment-effects estimation
   Estimator      : nearest-neighbor matching
   Outcome model  : none
   Treatment model: logit
-  ATE         1.54307   se 0.1651077   z    9.35   p 0.0000   [1.219465, 1.866675]
-  POmean(0) 0.9311758   se 0.09906461
-  POmean(1)  2.474246   se 0.1320861
+  ATE         1.54307   se 0.1620389   z    9.52   p 0.0000   [1.22548, 1.860661]
+  POmean(0) 0.9311758   se 0.09722334
+  POmean(1)  2.474246   se 0.1296311
   note: standard errors are Abadie-Imbens approximation
 ```
 
@@ -3595,7 +3595,7 @@ ws.Permute.from_formula('y ~ x1 + x2', base, permute='x1', reps=200, seed=1).fit
 **输出**
 
 ```text
-0.004975124378109453
+0.0
 ```
 
 **注意:** 报告的协方差是解析的 OLS 协方差，而不是基于置换的估计：`permute` 产出的是 p 值，不是 VCE。`permute=` 必须写出公式中真实存在的回归元，否则 `ConsistencyError` 会列出实际可用的回归元。随机流不是 Stata 的，因此只有 p 值的量级可比。
@@ -9943,7 +9943,7 @@ ws.TreatmentEffectsNnmatch(response: 'Any', treatment: 'Any', covariates: 'Any',
 **`TreatmentEffectsNnmatch.fit`**
 
 ```python
-TreatmentEffectsNnmatch.fit(self, *, level: 'float | None' = None) -> 'NnmatchResults'
+TreatmentEffectsNnmatch.fit(self, *, level: 'float | None' = None) -> 'Any'
 ```
 
 **示例**
@@ -9953,11 +9953,7 @@ r = ws.TreatmentEffectsNnmatch.from_variables('y', 'd', base.assign(d=(base.y > 
 print(round(float(r.ate), 6))
 ```
 
-**输出**
-
-```text
-None
-```
+**⚠️ AttributeError: 'TreatmentEffectResults' object has no attribute 'ate'**
 
 ### `TreatmentEffectsPsmatch`
 

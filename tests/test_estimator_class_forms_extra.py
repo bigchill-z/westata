@@ -90,15 +90,24 @@ def test_teffects_psmatch_class_matches_the_function(cross_section: pd.DataFrame
 
 
 def test_teffects_nnmatch_class_matches_the_function(cross_section: pd.DataFrame) -> None:
+    """The deprecated class forwards to the one implementation and still agrees.
+
+    The two used to be separate implementations returning different result types
+    (``NnmatchResults.ate`` vs ``TreatmentEffectResults.estimate``), so "the class matches
+    the function" was a real property to test.  The class now forwards, and this checks the
+    forwarding kept the numbers.
+    """
+
     frame = cross_section
     by_function = ws.treatment_effects_nnmatch(
         frame["y"].to_numpy(), frame["d"].to_numpy(), frame[["x1", "x2"]].to_numpy()
     )
-    by_class = ws.TreatmentEffectsNnmatch.from_variables(
-        "y", "d", frame, covariates=["x1", "x2"]
-    ).fit()
+    with pytest.warns(DeprecationWarning, match="NearestNeighbourMatching"):
+        by_class = ws.TreatmentEffectsNnmatch.from_variables(
+            "y", "d", frame, covariates=["x1", "x2"]
+        ).fit()
 
-    assert np.isclose(float(by_function.ate), float(by_class.ate))
+    assert np.isclose(float(by_function.ate), float(by_class.estimate))
 
 
 # ------------------------------------------------------------------ rdrobust

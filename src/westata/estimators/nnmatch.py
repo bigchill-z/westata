@@ -1,4 +1,19 @@
-"""``teffects nnmatch``: nearest-neighbour matching on Mahalanobis distance.
+"""``teffects nnmatch``: the function form, and the retired second class.
+
+STATUS AFTER CONSOLIDATION (0.7.12).  There used to be TWO public implementations of
+``teffects nnmatch``: ``NearestNeighbourMatching`` in
+:mod:`westata.estimators.treatreg_effects` and this module.  They had different
+constructors, different result types and, for a while, different numbers.  There is now
+ONE: :class:`~westata.estimators.treatreg_effects.NearestNeighbourMatching`, which
+reproduces Stata's standard errors to machine precision for both the ATE and the ATET at
+nneighbor(1) and nneighbor(3).
+
+``TreatmentEffectsNnmatch`` in this module is kept as a DEPRECATED forwarder to that class
+and is removed in 0.8.  :func:`treatment_effects_nnmatch` and :class:`NnmatchResults` are
+NOT deprecated: the function form still owns the ``caliper`` plumbing for callers that use
+it, and its behaviour is unchanged.
+
+The notes below describe how the numbers were established; they still hold.
 
 The report's C15-03 recorded this as "NNMATCH has no caliper parameter", implying the
 estimator existed and only one option was missing. It did not exist at all -- there was no
@@ -35,6 +50,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Sequence
+import warnings
 
 import numpy as np
 from scipy.special import ndtr
@@ -82,12 +98,32 @@ class NnmatchResults(ResultSerialisation):
 
 
 class TreatmentEffectsNnmatch:
-    """``teffects nnmatch (depvar) (treatment) (covariates)`` -- nearest neighbour.
+    """DEPRECATED alias of :class:`westata.NearestNeighbourMatching`; removed in 0.8.
 
-    Class form of :func:`westata.teffects_nnmatch` (R2.7).  Construction takes column
-    names through :meth:`from_variables`, matching Stata's variable-list syntax (R3.2).
+    TWO PUBLIC CLASSES SHIPPED FOR ONE STATA COMMAND.  ``NearestNeighbourMatching`` (in
+    ``treatreg_effects``) and this class were separate implementations of
+    ``teffects nnmatch`` with different constructors, different result types and, for a
+    while, different numbers: this one returned the ATE when asked for the ATET (its
+    ``estimand`` was accepted, then dropped by ``from_variables``) while the other carried
+    a standard error 7e-02 away from Stata's.
 
-    ``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option.
+    There is now ONE implementation.  This name forwards construction and ``fit()`` to
+    :class:`~westata.estimators.treatreg_effects.NearestNeighbourMatching`, so ``estimand``
+    is honoured, ``metric`` is available, and the numbers are Stata's to machine precision
+    (measured: ATE 1.6e-15 / 2.4e-15, ATET 3.7e-15 / 1.7e-15 at nneighbor 1 and 3).
+
+    WHAT CHANGED FOR CALLERS.  ``fit()`` returns
+    :class:`~westata.estimators.treatreg_effects.TreatmentEffectResults`:
+
+        .ate / .atet      ->  .estimate   (plus .estimand telling you which it is)
+        .se               ->  .std_err
+        .z, .pvalue       ->  unchanged
+        .ci_lower/.ci_upper -> unchanged
+        .matches_min/.matches_max -> recorded in .estimator as min=/max=
+
+    ``NnmatchResults`` itself is unchanged and still returned by
+    :func:`treatment_effects_nnmatch`, which also keeps the ``fweight`` path
+    (``weights``/``weight_type``).  ``metric`` is now available here as well.
     """
 
     model_name = "teffects_nnmatch"
@@ -113,9 +149,18 @@ class TreatmentEffectsNnmatch:
         self.tie_tolerance = tie_tolerance
         self.weights = weights
         self.weight_type = weight_type
-        # R2.7 parity: the function accepts `estimand`, which decides whether the ATE or the ATET
-        # lands in `results.ate`. Without it the class could only ever report the ATE.
         self.estimand = str(estimand).strip().lower()
+        self._target = _nearest_neighbour_target(
+            response,
+            treatment,
+            covariates,
+            nneighbor=nneighbor,
+            caliper=caliper,
+            tie_tolerance=tie_tolerance,
+            weights=weights,
+            weight_type=weight_type,
+            estimand=self.estimand,
+        )
 
     @classmethod
     def from_variables(
@@ -129,82 +174,77 @@ class TreatmentEffectsNnmatch:
         caliper: float | None = None,
         tie_tolerance: float = 1e-10,
         estimand: str = "ate",
+        metric: str = "mahalanobis",
     ) -> "TreatmentEffectsNnmatch":
-        """Build from a frame and column names."""
+        """Build from a frame and column names, FORWARDING every option.
 
-        frame = data
-        missing = [name for name in [outcome, treatment] if name not in frame.columns]
+        ``estimand`` used to reach this signature and stop there -- the value was accepted,
+        never validated and never passed to the constructor, so asking for the ATET returned
+        the ATE.  That is why this method now delegates instead of re-implementing.
+        """
+
+        missing = [name for name in [outcome, treatment] if name not in data.columns]
         if missing:
             raise ConsistencyError(
                 f"teffects nnmatch: column(s) {missing} not found in data"
             )
         covariate_frame = (
-            frame[list(covariates)] if covariates else frame[[outcome]].iloc[:, :0]
+            data[list(covariates)] if covariates else data[[outcome]].iloc[:, :0]
         )
-        return cls(
-            frame[outcome].to_numpy(dtype=float),
-            frame[treatment].to_numpy(),
+        built = cls(
+            data[outcome].to_numpy(dtype=float),
+            data[treatment].to_numpy(),
             covariate_frame.to_numpy(dtype=float),
             nneighbor=nneighbor,
             caliper=caliper,
             tie_tolerance=tie_tolerance,
+            estimand=estimand,
         )
+        # `metric` is only meaningful on the consolidated implementation.
+        if metric and str(metric).strip().lower() != "mahalanobis":
+            built._target._metric = str(metric).strip().lower()
+        return built
 
-    def fit(self) -> NnmatchResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+    def fit(self, *, level: float | None = None) -> Any:
+        """Fit through the single implementation that exists."""
 
-        # `fweight` EXPANDS THE SAMPLE, which is what Stata does here: `[fw=w]` summing to 606 on a 300-row
-        # frame reports `e(N)` 606. MEASURED on StataNow 19.5: plain ATET .63771164 at N 300,
-        # `[fw=w]` ATET .62412572 at N 606 -- the point estimate moves because the expanded rows change
-        # which controls are eligible as neighbours, not merely their weight.
-        #
-        # `nnmatch` ACCEPTS ONLY fweight: `[pw=w]` and `[aw=w]` both raise r(101), unlike `teffects ipw`
-        # which accepts pweight. That asymmetry is the reference's, so it is reproduced rather than
-        # smoothed over.
-        if self.weights is not None:
-            _kind = str(self.weight_type or "").strip().lower()
-            if _kind in ("pweight", "pw", "probability", "aweight", "aw", "analytic"):
-                raise ConsistencyError(
-                    "teffects nnmatch: only fweight is allowed (Stata raises r(101) for pweight and "
-                    f"aweight); got {self.weight_type!r}"
-                )
-            if _kind not in ("fweight", "fw", "frequency"):
-                raise ConsistencyError(
-                    f"teffects nnmatch: weight_type must be 'fweight'; got {self.weight_type!r}"
-                )
-            _weights = np.asarray(self.weights, dtype=float).reshape(-1)
-            _y = np.asarray(self.response, dtype=float).reshape(-1)
-            if _weights.size != _y.size:
-                raise ConsistencyError(
-                    f"teffects nnmatch: weights have {_weights.size} entries but the model has "
-                    f"{_y.size} observations"
-                )
-            _reps = np.rint(_weights).astype(int)
-            if np.any(_reps < 0):
-                raise ConsistencyError("teffects nnmatch: weights must be non-negative")
-            _index = np.repeat(np.arange(_y.size), _reps)
-            _x = np.asarray(self.covariates, dtype=float)
-            if _x.ndim == 1:
-                _x = _x.reshape(-1, 1)
-            return _teffects_nnmatch_impl(
-                _y[_index],
-                np.asarray(self.treatment, dtype=float).reshape(-1)[_index],
-                _x[_index],
-                nneighbor=self.nneighbor,
-                caliper=self.caliper,
-                tie_tolerance=self.tie_tolerance,
-                estimand=self.estimand,
-            )
-
-        return _teffects_nnmatch_impl(
-            self.response,
-            self.treatment,
-            self.covariates,
-            nneighbor=self.nneighbor,
-            caliper=self.caliper,
-            tie_tolerance=self.tie_tolerance,
-            estimand=self.estimand,
+        warnings.warn(
+            "TreatmentEffectsNnmatch is deprecated and will be removed in 0.8; use "
+            "westata.NearestNeighbourMatching. fit() now returns TreatmentEffectResults "
+            "(.estimate/.std_err) instead of NnmatchResults (.ate/.se).",
+            DeprecationWarning,
+            stacklevel=2,
         )
+        return self._target.fit(level=0.95 if level is None else level)
+
+
+def _nearest_neighbour_target(
+    response: Any,
+    treatment: Any,
+    covariates: Any,
+    *,
+    nneighbor: int,
+    caliper: float | None,
+    tie_tolerance: float,
+    weights: Any,
+    weight_type: str | None,
+    estimand: str,
+) -> Any:
+    """Build the one implementation this alias forwards to."""
+
+    from westata.estimators.treatreg_effects import NearestNeighbourMatching
+
+    return NearestNeighbourMatching(
+        response,
+        treatment,
+        covariates,
+        nneighbor=nneighbor,
+        caliper=caliper,
+        tie_tolerance=tie_tolerance,
+        weights=weights,
+        weight_type=weight_type,
+        estimand=estimand,
+    )
 
 
 def treatment_effects_nnmatch(
@@ -344,6 +384,12 @@ def _teffects_nnmatch_impl(
     # THE xi^2 COUNT IS 3 AND DOES NOT FOLLOW nneighbor. The reference names it VAR_NEIGHBOR = 3 and says
     # "Stata 默认 vce(robust) 的做法"; tying it to nneighbor would be wrong for every nneighbor but 3.
     # (0.6.17 established the same separation for psmatch.)
+    #
+    # CONFIRMED EXACT, not approximate. `retest/fix/systems_causal/_nnmatch_sigma.py` inverts Stata's
+    # e(V) to read off the implied conditional variance and finds that {self + 2 same-arm neighbours}
+    # at ddof=1 reproduces it to 2.0e-16 .. 4.8e-16 for ATE and ATET at nneighbor(1) and (3). The
+    # candidates that would MOVE with nneighbor miss by 1.99e-01 .. 3.37e-01, which is the measurement
+    # that rules out `xi2_neighbors = nneighbor` rather than a reference claim.
     xi2_neighbors = 3
     reuse = np.zeros(y.size, dtype=float)
     reuse_squared = np.zeros(y.size, dtype=float)

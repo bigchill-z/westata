@@ -488,8 +488,9 @@ def test_nearest_neighbour_matching_gives_the_atet_its_own_variance():
                            nneighbor=1, estimand="atet").fit()
 
     assert ate.std_err != atet.std_err
-    # Stata's own ratio is 1.133439; the weights are now the same shape, so the
-    # ratio is within the sigma^2 estimator's documented residual.
+    # Stata's own ratio is 1.133439 (= .1359368418 / .1199330971).  Both standard errors
+    # now reproduce Stata exactly, so the ratio does too.  (It was briefly pinned to
+    # 1.0527 while the ATET variance was 7e-02 away; that value is now wrong.)
     assert atet.std_err / ate.std_err == pytest.approx(1.133439, rel=5e-2)
 
 

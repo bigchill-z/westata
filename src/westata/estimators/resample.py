@@ -11,10 +11,22 @@ westata              Stata
 Determinism, and why it sets the acceptance standard
 ----------------------------------------------------
 The jackknife involves no random numbers at all, so it can be matched exactly and is
-held to that standard. The bootstrap and the permutation test draw random replicates,
-and Stata's generator is not numpy's, so replicate-for-replicate agreement is
-impossible by construction; those two are verified for magnitude and internal
-consistency only, and are labelled accordingly.
+held to that standard. The bootstrap and the permutation test draw random replicates.
+Whether they can be reproduced depends on TWO separate questions, and conflating them is
+a standing source of wrong conclusions:
+
+  1. the GENERATOR -- Stata >= 14 draws from MT19937-64, a published algorithm that
+     :mod:`westata.random.stata_rng` implements; and
+  2. the CONSUMPTION MODEL -- how many draws one replicate takes and in what order.
+
+The bootstrap answers both and is therefore reproducible REPLICATE FOR REPLICATE:
+``_bsampl_w`` mirrors bsampl_w.ado (including its second tie-break stream), and 100
+replicates x 2 coefficients were measured against Stata at 1.41e-15. The permutation test
+does NOT yet: measured on StataNow 19.5 (130 rows, nobspermute 30), one ``permute``
+replicate consumes about 35.4 uniforms and the count varies with the data, not the 29 a
+single Fisher-Yates pass would take. So it keeps a DISTRIBUTION-level standard, and the
+reason is the consumption model, not "Stata uses KISS" -- an earlier note that was simply
+false about the generator.
 
 Jackknife formula
 -----------------
@@ -29,19 +41,29 @@ and the ``mse`` option uses the simpler::
 
 Both are implemented. The default is what Stata reports unless ``mse`` is asked for.
 
-A note on the sixth digit
--------------------------
-Direct refitting reproduces Stata's jackknife coefficients to 1e-16 and the mean's
-variance to 4e-9, but the regression variance sits about 7e-6 away. That gap was
-diagnosed rather than tuned: a single scaling factor of 0.9974973603895577 fits the
-whole matrix to 7.7e-9 while (n-1)/n is 0.9975, so the factor is right and the
-difference is in the leave-one-out estimates past their sixth digit -- consistent with
-Stata using a Sherman-Morrison update instead of refitting. The two are
-mathematically identical and numerically distinct.
+Why the jackknife standard error differs in the sixth digit: STATA'S STORAGE, not our maths
+-------------------------------------------------------------------------------------------
+Stata stores each replicate at SINGLE precision before forming the VCE, so its published
+jackknife SE carries a ~1e-6 relative error that double-precision arithmetic does not have.
+Established with exact rational arithmetic: ``auto.dta`` is all integers, so all 74
+leave-one-out OLS fits were solved with ``fractions.Fraction`` to get a truth value
+independent of both implementations.
 
-Refitting is kept deliberately: it is explainable and independently checkable, whereas
-an update formula guessed at to win the sixth digit would not be. ``e(note)`` records
-the expected discrepancy so a future reader does not chase it again.
+    quantity              exact rational     westata       Stata
+    jackknife SE(weight)  5.94884416e-04   5.94884416e-04  5.94884535e-04
+    jackknife SE(_cons)   2.02203366e+00   2.02203366e+00  2.02203469e+00
+    jackknife SE(mean)    0.6725510870      0.6725510871   0.6725541686
+
+westata hits the truth to 1.15e-15; Stata is off by 5.11e-07 / 4.58e-06; and rounding the
+EXACT replicates through float32 reproduces Stata to 2.2e-16, which identifies the gap as
+storage rather than formula. The earlier explanation recorded here -- "Stata uses a
+Sherman-Morrison update instead of refitting" -- was measured and refuted: the analytic
+update and a direct refit differ by only 7.1e-14 in double precision, three orders of
+magnitude too little to explain 5e-07.
+
+CONSEQUENCE FOR ACCEPTANCE: do NOT copy the float32 rounding to "match" Stata. That would
+replace our exact answer with Stata's rounding error and call the error correct. The
+difference is recorded, attributed, and westata stays in double precision.
 """
 
 from __future__ import annotations
@@ -580,11 +602,17 @@ class Jackknife(_ResampleBase):
             dist="t",
             extra={
                 "note": note,
+                # SUPERSEDED ATTRIBUTION, kept honest rather than deleted: the old note blamed an
+                # analytic update. Measured with exact rational arithmetic, the whole residual is
+                # Stata's float32 storage of each replicate (~1e-6 relative), and the exact
+                # replicates round-tripped through float32 reproduce Stata to 2.2e-16. westata's
+                # double-precision value is the one that matches the exact answer.
                 "expected_gap": (
-                    "Stata's regression jackknife variance differs near the sixth "
-                    "significnt digit (~7e-6 relative); the factor is (n-1)/n in both "
-                    "and the difference is in the leave-one-out estimates, consistent "
-                    "with an analytic update."
+                    "Stata stores each replicate at single precision, so its jackknife "
+                    "variance differs near the seventh digit (~1e-6 relative). westata keeps "
+                    "double precision and agrees with the exact rational answer to 1.15e-15; "
+                    "the difference is Stata's rounding, not a formula difference. Not 'fixed' "
+                    "by copying float32, which would import the error."
                 ),
                 "refit": 1,
             },
@@ -908,7 +936,6 @@ class Permute(_ResampleBase):
         target = self._permuted_column
 
         generator = Mt19937_64(self._seed if self._seed is not None else 123456789)
-        count = 0
         replicates: list[float] = []
         column = self._X[:, target].copy()
         permuted = self._X.copy()
@@ -927,11 +954,26 @@ class Permute(_ResampleBase):
                     )
             statistics = _ols(permuted, self._y)
             replicates.append(float(statistics[target]))
-            # Two-sided: at least as extreme in absolute value.
-            if abs(statistics[target]) >= abs(observed[target]) - 1e-15:
-                count += 1
 
-        pvalue = (count + 1.0) / (self._reps + 1.0)
+        # STATA'S MONTE CARLO p IS `c/n`, NOT `(c+1)/(reps+1)`.
+        #
+        # permute.ado's `TableFooter` states the rule in its own words: "For lower one-sided test,
+        # c = #{T <= T(obs)} and p = p_lower = c/n"; the sampling table then prints that ratio with
+        # no correction of any kind. MEASURED on StataNow 19.5 (`auto.dta`, seed 20241024):
+        # `permute weight bweight = _b[weight], reps(200) nodots: regress price mpg weight` reports
+        # upper c=0 of n=200 -> p .0000, while `(c+1)/(reps+1)` gives .004975 -- an entire Monte
+        # Carlo step (1/201) of pure bias, and the treatment-variable test is conservative by
+        # 1/(reps+1) for every seed. A second measurement on a 4x4 binary column (reps(200), seed
+        # 12345) reports lower .7900 and upper .2200, i.e. exactly 158/200 and 44/200.
+        #
+        # The +1 correction is the Phipson-Smyth (2010) convention, which is defensible on its own
+        # merits but is NOT what Stata does; a package that advertises Stata syntax must report
+        # Stata's number. The exact `enumerate` path already used c/n for the same reason.
+        lower_count = sum(1 for value in replicates if value <= observed[target] + 1e-15)
+        upper_count = sum(1 for value in replicates if value >= observed[target] - 1e-15)
+        self._p_lower = lower_count / self._reps
+        self._p_upper = upper_count / self._reps
+        pvalue = 2.0 * min(self._p_lower, self._p_upper)
 
         # `standardize` REPORTS THE STATISTIC ON THE PERMUTATION DISTRIBUTION'S SCALE.
         #
@@ -958,7 +1000,8 @@ class Permute(_ResampleBase):
             # MEASURED on StataNow 19.5 (8 rows, four at x=1 and four at x=2): `permute x _b[x], enumerate:
             # regress y x` reports n = 70 = C(8,4), the number of DISTINCT assignments, and its table has NO
             # Monte Carlo columns (SE(p) and the CI are meaningless for an exact enumeration). Its p is c/n
-            # WITHOUT the +1 correction the sampling path applies, because nothing was sampled.
+            # -- the SAME rule the sampling path uses (see the block below), because Stata applies no
+            # correction on either path.
             column_values = self._X[:, target]
             distinct = np.unique(column_values)
             if distinct.size > 1:
@@ -980,7 +1023,6 @@ class Permute(_ResampleBase):
                 # the two-sided value is 2*min of them. MEASURED: c=44 and c=27 of n=70 give .6286 / .3857, whose
                 # two-sided figure is .7714 -- which is what this package reports, so the one-sided pair is kept
                 # in e() for comparison.
-                count = extreme_lower
                 self._p_lower = extreme_lower / _n_enumerated
                 self._p_upper = extreme_upper / _n_enumerated
                 self._p_two = 2.0 * min(self._p_lower, self._p_upper)

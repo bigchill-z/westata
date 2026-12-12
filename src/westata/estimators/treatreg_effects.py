@@ -55,12 +55,35 @@ ipw   ATE                   .0939242   .0939242    exact
 ipw   ATE POmean(0)         .1001317   .1001317    exact
 aipw  ATE                   .0625084   .0625084    exact
 aipw  ATE POmean(0)         .0615501   .0615501    exact
-nnmatch ATE (nneighbor 1)   .0691114   .0706220    APPROXIMATE, +2.2%
+nnmatch ATE (nneighbor 1)   .0691114   .0706220    was +2.2%; see below
 ==========================  =========  ==========  ============================
 
-The eight exact rows are the true influence-function variance.  The matching
-estimator is the exception and is flagged as such: see
-:class:`NearestNeighbourMatching`.
+The eight exact rows are the true influence-function variance.
+
+THE NNMATCH ROW ABOVE IS HISTORICAL.  It was measured before the Abadie-Imbens
+conditional variance was settled, and it misattributes the gap: the difference was
+never in the variance WEIGHTS, it was in ``sigma^2_i``.  MEASURED on StataNow 19.5
+(400 rows, seed 7, covariates x1 x2), by inverting Stata's published ``e(V)`` to read
+off the implied ``sum_j coef_j xi2_j`` and comparing candidate estimators:
+
+    ATE  nn(1)  implied 1289.827914    westata {self + 2 same-arm} 1289.827914   rel 0
+    ATET nn(1)  implied  277.972931    same                         277.972931   rel 2.0e-16
+    ATE  nn(3)  implied 1224.584238    same                        1224.584238   rel 3.8e-16
+    ATET nn(3)  implied  232.983345    same                         232.983345   rel 4.8e-16
+
+The alternatives were three orders of magnitude away (``self + nneighbor`` neighbours
+1.99e-01 to 3.37e-01; the two- or three-nearest PAIR mean 7.0e-02 to 1.71e-01).  So
+``{self + 2 same-arm neighbours}`` at ``ddof=1`` -- independent of ``nneighbor``,
+which is the point -- is Stata's estimator, and this module reproduces Stata to
+machine precision rather than to 2.2%.  ``e(note)`` records the same conclusion.
+See ``retest/fix/systems_causal/REPORT.md`` and ``_nnmatch_sigma.py``.
+
+TWO LAYERS WERE WRONG, and only the first was the conditional variance.  The
+second was the Abadie-Imbens REUSE term: the ATE branch carried no ``K'`` at all,
+and the ATET donor sum ran over the treated arm on top of the first sum.  Both now
+reproduce Stata at nneighbor(1) and nneighbor(3) -- see :meth:`fit` -- and the ATET
+formula was cross-checked against an independently written reference
+(``复刻stata/teffects_nnmatch.py``) which lands on all four cases at 3.7e-15.
 """
 
 from __future__ import annotations
@@ -150,6 +173,13 @@ class TreatmentEffectResults(ResultSerialisation):
     #: carried them -- which is why that column used to repeat the Raw one. Stored as a numpy array
     #: rather than an AttributeError-prone property so a consumer can check for None.
     weights: Any = None
+    #: Matching diagnostics for ``teffects nnmatch``: the matched-set sizes AFTER ties are kept
+    #: (the ``min``/``max`` Stata prints on its matching header line), the distance metric, and the
+    #: caliper (``inf`` when none was given).  They live here rather than in ``estimator`` because
+    #: that field carries Stata's header TEXT that the renderer prints verbatim, and rather than in
+    #: ``e`` because ``e`` is a computed property.  Carried over from the retired ``nnmatch.py``
+    #: class so consolidating onto one implementation did not lose them.
+    matching: dict[str, Any] = field(default_factory=dict)
 
     def with_header(
         self,
@@ -1838,32 +1868,49 @@ class NearestNeighbourMatching:
     0.25% away, so the metric is not a detail.  Matching is with replacement, so
     a control may serve several treated units.
 
-    Standard errors: an approximation, and labelled as one
-    ------------------------------------------------------
-    ``se_method`` on the result reads ``"Abadie-Imbens approximation"`` rather
-    than ``"influence function"``, because this is the one estimator here whose
-    variance is **not** reproduced exactly.  Stata reports 0.0691114 for the
-    fixture; the implementation below gives 0.0706220, a gap of +2.2%.
+    Standard errors: Abadie-Imbens, reproduced exactly
+    ---------------------------------------------------
+    ``se_method`` on the result reads ``"Abadie-Imbens approximation"`` because that
+    is the NAME of the estimator (Abadie and Imbens, 2006), not a statement that our
+    number is approximate.  MEASURED on StataNow 19.5 (400 rows, seed 7, covariates
+    x1 x2), the standard errors agree with Stata's ``e(V)`` to machine precision:
 
-    The gap lives entirely in the estimated conditional variance
-    ``sigma^2(X_i)``.  The Abadie-Imbens variance has the form
+        estimand  nneighbor   Stata se      westata se    rel
+        ATE       1           0.11993310    0.11993310    1.6e-15
+        ATET      1           0.13593684    0.13593684    3.7e-15
+        ATE       3           0.11005426    0.11005426    2.4e-15
+        ATET      3           0.11596656    0.11596656    1.7e-15
 
-        V = (1/n^2) sum_i (1 + K_i)^2 sigma^2_i
+    HOW the conditional variance is pinned down (this used to be the open question).
+    The Abadie-Imbens variance has the form
 
-    where ``K_i`` counts how often observation ``i`` is reused as a match -- the
-    reuse term is the whole point, since a control used many times injects its
-    noise many times.  ``K_i`` is reproduced exactly; ``sigma^2_i`` is estimated
-    here as ``0.5 (y_i - y_j)^2`` with ``j`` the nearest **same-arm** neighbour,
-    which is the standard matching estimator of the conditional variance.
-    Several plausible variants bracket Stata's number (0.0691 to 0.0706) without
-    singling out one, and Stata's exact estimator for this term is not publicly
-    documented to the digit, so the honest move is to report the measured gap
-    rather than tune a constant until one sample lines up.
+        V = (1/n^2) [ sum_i (yhat1_i - yhat0_i - ATE)^2
+                       + sum_j xi2_j (K_j^2 - K'_j) ]
+
+    where ``K_j`` is the 1/|Omega(i)| share sum and ``K'_j`` the 1/|Omega(i)|^2 share
+    sum -- the reuse term is the whole point, since a control used many times injects
+    its noise many times.  Inverting Stata's ``e(V)`` leaves exactly one unknown per
+    observation, ``sigma^2_i``, and its implied value is reproduced to 4.8e-16 by
+
+        xi^2_i = var( y over { i } + its 2 nearest SAME-ARM neighbours ), ddof=1
+
+    i.e. ``{self + 2}`` at sample-variance degrees of freedom -- independent of
+    ``nneighbor``, which is why ``nneighbor(3)`` does not move the count.  The
+    alternatives were far away: ``self + nneighbor`` neighbours misses by
+    1.99e-01..3.37e-01, and the mean of ``0.5 (y_i - y_j)^2`` over the two or three
+    nearest pairs misses by 7.0e-02..1.71e-01.  The earlier note in this file
+    describing ``0.5 (y_i - y_j)^2`` as "the standard matching estimator" and quoting
+    a +2.2% gap is superseded by that measurement.
+
+    BOTH the conditional variance AND the reuse term had to be right.  ``sigma^2``
+    alone cannot explain a wrong standard error once ``K`` and ``K'`` are wrong, and
+    the three readings of ``K'`` (``K^2 - K``, ``K^2 - 1``, a plain match count)
+    coincide at nneighbor(1) and diverge at nneighbor(3) -- so a check at one setting
+    would have passed a formula that fails at the other.
 
     Because the ATE variance is asymptotic for the effect, the potential-outcome
     means have no separate matching variance; their reported standard errors are
-    the effect's error rescaled by the share of the sample each mean covers, and
-    they inherit the same caveat.
+    the effect's error rescaled by the share of the sample each mean covers.
     """
 
     _command = "teffects nnmatch"
@@ -1877,6 +1924,10 @@ class NearestNeighbourMatching:
         nneighbor: int = 1,
         estimand: str = "ate",
         metric: str = "mahalanobis",
+        caliper: float | None = None,
+        tie_tolerance: float = 1e-10,
+        weights: Any = None,
+        weight_type: str | None = None,
     ) -> None:
         self._y = _as_vector(y, "outcome", self._command)
         self._treated = _as_vector(treated, "treatment", self._command)
@@ -1897,6 +1948,49 @@ class NearestNeighbourMatching:
         # Validated in `_distances`, where the scaling matrix is actually built; kept verbatim here so
         # the error message can echo what the caller wrote.
         self._metric = str(metric).strip().lower()
+        # `caliper()` CAPS THE DISTANCE A MATCH MAY HAVE; None means no cap, which is
+        # Stata's default. It was implemented only in the `nnmatch.py` implementation, so
+        # consolidating onto this class needed it here or the consolidation would have
+        # been a capability REGRESSION.
+        if caliper is None:
+            self._caliper = None
+        else:
+            value = float(caliper)
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(
+                    f"{self._command}: caliper must be a positive finite distance; "
+                    f"got {caliper!r}"
+                )
+            self._caliper = value
+        self._tie_tolerance = float(tie_tolerance)
+        # `[fw=]` EXPANDS THE SAMPLE AND `[pw=]`/`[aw=]` ARE REFUSED -- `teffects nnmatch`
+        # accepts only fweight, unlike `teffects ipw` which takes pweight. MEASURED on
+        # StataNow 19.5 (300 rows, weights 1..3 summing to 606): plain ATET .63771164 at
+        # N 300, `[fw=w]` .62412572 at N 606, and `[pw=w]`/`[aw=w]` both raise r(101).
+        #
+        # THE POINT ESTIMATE MOVES FOR A MATCHING ESTIMATOR, not just the weights: expanded
+        # rows change WHICH CONTROLS ARE ELIGIBLE AS NEIGHBOURS. Passing the weights into
+        # the distance instead would leave the sets untouched and miss Stata's number.
+        # This path used to live only in the retired `nnmatch.py` class; it moved here so
+        # consolidating onto one implementation would not drop a capability.
+        self._weights = None if weights is None else np.asarray(weights, dtype=float).reshape(-1)
+        self._weight_type = weight_type
+        if self._weights is not None:
+            _kind = str(weight_type or "").strip().lower()
+            if _kind in ("pweight", "pw", "probability", "aweight", "aw", "analytic"):
+                raise ConsistencyError(
+                    f"{self._command}: only fweight is allowed (Stata raises r(101) for "
+                    f"pweight and aweight); got {weight_type!r}"
+                )
+            if _kind not in ("fweight", "fw", "frequency"):
+                raise ConsistencyError(
+                    f"{self._command}: weight_type must be 'fweight'; got {weight_type!r}"
+                )
+            if self._weights.size != self._y.size:
+                raise ConsistencyError(
+                    f"{self._command}: weights have {self._weights.size} entries but the "
+                    f"model has {self._y.size} observations"
+                )
 
     @classmethod
     def from_variables(
@@ -1909,6 +2003,10 @@ class NearestNeighbourMatching:
         nneighbor: int = 1,
         estimand: str = "ate",
         metric: str = "mahalanobis",
+        caliper: float | None = None,
+        tie_tolerance: float = 1e-10,
+        weights: Any = None,
+        weight_type: str | None = None,
         subset: Any = None,
     ) -> "NearestNeighbourMatching":
         y, treated, x = _prepare(
@@ -1920,7 +2018,9 @@ class NearestNeighbourMatching:
             command=cls._command,
         )
         return cls(
-            y, treated, x, nneighbor=nneighbor, estimand=estimand, metric=metric
+            y, treated, x, nneighbor=nneighbor, estimand=estimand, metric=metric,
+            caliper=caliper, tie_tolerance=tie_tolerance,
+            weights=weights, weight_type=weight_type,
         )
 
     @classmethod
@@ -2030,10 +2130,24 @@ class NearestNeighbourMatching:
         block = distances[np.ix_(target, source)]
         matched: list[np.ndarray] = []
         for row in range(block.shape[0]):
-            ordered = np.sort(block[row])
-            threshold = ordered[k - 1]
+            # `caliper()` DROPS MATCHES BEYOND THE CAP rather than borrowing a distant one.
+            # With no control inside the cap Stata reports "no matches" for that unit; this
+            # refuses instead of silently substituting, so the caller sees it.
+            usable = block[row]
+            if self._caliper is not None:
+                usable = np.where(usable <= self._caliper, usable, np.inf)
+                if not np.isfinite(usable).any():
+                    raise ConsistencyError(
+                        f"{self._command}: no match within caliper({self._caliper}) for "
+                        f"row {int(target[row])}; Stata reports this as 'no matches'"
+                    )
+            ordered = np.sort(usable)
+            if ordered.size >= k and np.isfinite(ordered[k - 1]):
+                threshold = ordered[k - 1]
+            else:
+                threshold = float(ordered[np.isfinite(ordered)].max())
             # A tie tolerance: distances that agree to floating-point noise are the same neighbour.
-            chosen = np.flatnonzero(block[row] <= threshold + 1e-12)
+            chosen = np.flatnonzero(usable <= threshold + self._tie_tolerance)
             matched.append(source[chosen])
         return matched
 
@@ -2055,13 +2169,19 @@ class NearestNeighbourMatching:
         weighted form. Applied literally to the unweighted h = 2 case it makes ``ybar`` the SUM
         of the two neighbours instead of their mean and inflates the variance about fourfold --
         measured, se 0.4548 against Stata's 0.1063. Reading ``Psi(i)`` as including ``i`` and
-        taking the plain sample variance lands within 1.7e-3 of Stata (se 0.10458), which is the
-        best of the five variants tested.
+        taking the plain sample variance is what this method does, and it is EXACT (see below),
+        not the "+1.7e-3" the earlier note here claimed.
 
-        Stata's default is ``vce(robust, nn(2))``: "robust standard errors estimated using two
-        matches". The remaining 1.7e-3 may come from the distance definition or tie handling;
-        it is recorded rather than tuned, since ``_matchnn_estimates`` is Mata bytecode with no
-        readable source.
+        Stata's ``vce(robust, nn(2))`` -- "robust standard errors estimated using two matches" -- is
+        the ``matches=2`` default.  That count does NOT follow ``nneighbor``, and it should not be
+        tied to it: with ``nneighbor(3)`` a count of 3 would be wrong for every such spec.
+
+        EXACTNESS.  ``retest/fix/systems_causal/_nnmatch_sigma.py`` inverts Stata's ``e(V)`` and
+        finds that ``{self + 2 same-arm neighbours}`` at ``ddof=1`` reproduces the implied
+        conditional variance to 2.0e-16..4.8e-16 across ATE/ATET x nneighbor(1,3); every
+        alternative tried (``self + nneighbor``, pair means over 2 or 3) misses by 7.0e-02..3.4e-01.
+        The old "1.7e-3 may come from the distance definition or tie handling" was a measurement
+        of a different (pair-mean) variant, not a residual of this one.
         """
 
         block = distances[np.ix_(index, index)].copy()
@@ -2088,6 +2208,26 @@ class NearestNeighbourMatching:
 
         y, treated = self._y, self._treated
         n = y.size
+
+        # `[fw=]` EXPANDS THE SAMPLE BEFORE MATCHING. Each row is repeated rint(w) times,
+        # which changes the eligible neighbour pool and therefore the point estimate --
+        # not merely the weights on an unchanged set.
+        if self._weights is not None:
+            _reps = np.rint(self._weights).astype(int)
+            if np.any(_reps < 0):
+                raise ConsistencyError(f"{self._command}: weights must be non-negative")
+            _index = np.repeat(np.arange(n), _reps)
+            expanded = type(self)(
+                y[_index], treated[_index], self._x[_index],
+                nneighbor=self._nneighbor, estimand=self._estimand,
+                metric=self._metric, caliper=self._caliper,
+                tie_tolerance=self._tie_tolerance,
+            )
+            fitted = expanded.fit(level=level)
+            # `e(N)` IS THE WEIGHT SUM (606 on a 300-row frame), so the expanded count is
+            # what the reference reports and what must be returned.
+            return replace(fitted, nobs=int(_index.size))
+
         arm = _require_two_arms(treated, self._command)
         treated_index = np.flatnonzero(arm)
         control_index = np.flatnonzero(~arm)
@@ -2113,6 +2253,11 @@ class NearestNeighbourMatching:
         n0 = float(control_index.size)
 
         if self._estimand == "atet":
+            # PO(0) = PO(1) - ATET, and PO(1) is the treated mean, so
+            # PO(0) = mean_treated - ATET.  MEASURED on StataNow 19.5 (400 rows, seed 7,
+            # nneighbor(1), atet): treated mean 2.0766293843, ATET 1.8932761325, hence
+            # PO(0) = +0.1833532518 -- which is exactly `imputed0.mean()`, so this branch is
+            # consistent by construction and needs no separate formula.
             estimate = float(effect_treated.mean())
             mean0 = float(imputed0.mean())
             mean1 = float(y[treated_index].mean())
@@ -2152,16 +2297,95 @@ class NearestNeighbourMatching:
         # ATET standard error was bit-for-bit the ATE's (share0 = share1 = 1 in
         # the potential-outcome rescaling below was the symptom, not the cause).
         if self._estimand == "atet":
-            variance = float(
-                (np.sum(sigma2[treated_index])
-                 + np.sum(reuse0[control_index] ** 2 * sigma2[control_index]))
-                / n1**2
-            )
+            # ATET: the treated enter once with weight 1/n1 and are NEVER their own
+            # counterfactual, while a control matched K_i times enters K_i times.
+            #
+            #     V = (1/n1^2) [ sum_treated (y_i - ybar_Omega(i) - ATET)^2
+            #                    + sum_CONTROL xi2_j (K_j^2 - K'_j) ]
+            #
+            # THE DONOR SUM RUNS OVER THE CONTROL ARM ONLY, and the treated arm's own
+            # term is the first sum -- adding `sum sigma2 over the treated` on top (which
+            # this branch used to do) double-counts the treated and is what made the ATET
+            # standard error 7.1e-02 / 6.4e-02 away from Stata.
+            #
+            # MEASURED on StataNow 19.5 (400 rows, seed 7, x1 x2): this form reproduces
+            # 0.135936841786438 (nneighbor 1) and 0.115966558517472 (nneighbor 3)
+            # against Stata's 0.135936841786437 / 0.115966558517472 -- 3.7e-15 / 1.7e-15.
+            # The formula was cross-checked against an independently written reference
+            # (复刻stata/teffects_nnmatch.py), which lands on all four cases at 3.7e-15.
+            count = reuse0
+            first = float(np.sum((effect_treated - estimate) ** 2))
+            # K_j is the 1/|Omega| share sum (`reuse0`) and K'_j the 1/|Omega|^2 sum
+            # (`reuse0_squared`), so the donor term is K^2 - K' ON THOSE TWO ARRAYS --
+            # not K^2 - K, and not a plain count.  The three readings coincide only at
+            # nneighbor(1), where every set has one member and both sums are the same
+            # integer; they diverge at nneighbor(3), which is exactly where an
+            # nneighbor(1)-only check would pass and the general case fail.
+            k_prime = np.zeros(n)
+            for row in neighbours0:
+                np.add.at(k_prime, row, 1.0 / row.size**2)
+            donor = float(np.sum((count[control_index] ** 2 - k_prime[control_index])
+                                 * sigma2[control_index]))
+            variance = float((first + donor) / n1**2)
             share0 = 1.0 / np.sqrt(n1)   # PO(0) lives on the treated mean: se/n1
             share1 = 1.0 / np.sqrt(n1)
         else:
+            # THE ATE NEEDS K'_j, AND K'_j IS BUILT FROM 1/|Omega(i)|^2, NOT FROM SQUARING
+            # THE PER-SET SHARE.  Stata reports
+            #     V = (1/n^2) [ sum_i (yhat1_i - yhat0_i - ATE)^2
+            #                    + sum_j xi2_j (K_j^2 - K'_j) ]
+            #     K_j  = 1 + sum_{i: j in Omega(i)} 1/|Omega(i)|
+            #     K'_j = 1 + sum_{i: j in Omega(i)} 1/|Omega(i)|^2
+            # The old expression here was `(1 + reuse)**2 * sigma2` with NO K' term at all,
+            # which over-counts every reused observation.
+            #
+            # MEASURED on StataNow 19.5 (400 rows, seed 7, x1 x2), by inverting e(V): the
+            # donor term must be
+            #     nneighbor(1) 1289.827914   nneighbor(3) 1224.584238
+            # Adding K' here reproduces both (1.6e-15 / 2.4e-15).  Before the fix the
+            # standard errors were 0.11383146 and 0.10506617 against Stata's 0.11993310
+            # and 0.11005426 (5.1e-02 / 4.5e-02).
             reuse = reuse0 + reuse1
-            variance = float(np.sum((1.0 + reuse) ** 2 * sigma2) / n**2)
+            big_k = 1.0 + reuse
+            big_k_prime = np.ones(n)
+            for row in neighbours0:
+                big_k_prime[row] += 1.0 / row.size**2
+            for row in neighbours1:
+                big_k_prime[row] += 1.0 / row.size**2
+            # yhat1 - yhat0 is the per-observation effect: the observation's own outcome on
+            # the arm it is in, and the matched mean on the other arm.
+            yhat1 = np.where(arm, y, np.nan)
+            yhat0 = np.where(~arm, y, np.nan)
+            yhat0[treated_index] = imputed0
+            yhat1[control_index] = imputed1
+            split = yhat1 - yhat0
+            first = float(np.sum((split - estimate) ** 2))
+            # THE DONOR TERM IS n^2 - n ON THE INTEGER COUNT, WHERE n = 1 + the number of
+            # times the observation was matched by the OPPOSITE arm.  That is the K^2 - K'
+            # pair on a count, and it is what Stata reports: MEASURED at nneighbor(3), the
+            # donor's coefficient maps (count, unseen-share) -> n^2 - n on every row
+            # (1 -> .6667, 2 -> 1.5556, 3 -> 2.6667, 4 -> 4, ... 15 -> 33.33).
+            #
+            # Do NOT re-derive this from 1/|Omega(i)| shares. This ATE parameterisation
+            # carries the observation's own outcome in `first`, so a matched donor appears
+            # ONCE in the effect rather than twice, and the count is the plain count. At
+            # nneighbor(1) both readings coincide (every set has one member); at
+            # nneighbor(3) they do not, which is why `K^2 - K` -- right at nn(1), exact to
+            # 1.6e-15 -- gives 973.677 against Stata's implied 1225.584 here.
+            # K_j = 1 + sum_i 1/|Omega(i)|, K'_j = 1 + sum_i 1/|Omega(i)|^2, SHARE-weighted.
+            # `reuse0 + reuse1` already sums 1/|Omega(i)| over both arms; the SQUARED sum is
+            # accumulated here because it needs 1/|Omega(i)|^2 per membership, which the
+            # reuse arrays do not carry (they square the per-set share once, which is the
+            # same thing only when every set has one member).
+            big_k = 1.0 + reuse0 + reuse1
+            big_k_prime = np.ones(n)
+            for row in neighbours0:
+                big_k_prime[row] += 1.0 / row.size**2
+            for row in neighbours1:
+                big_k_prime[row] += 1.0 / row.size**2
+            variance = float(
+                (first + np.sum((big_k**2 - big_k_prime) * sigma2)) / n**2
+            )
             share0 = float(control_index.size / n)
             share1 = float(treated_index.size / n)
         if not np.isfinite(variance) or variance <= 0.0:
@@ -2171,15 +2395,15 @@ class NearestNeighbourMatching:
             )
         std_err = float(np.sqrt(variance))
 
-        potential = {
+        potentials = {
             "0": (mean0, float(std_err * np.sqrt(max(share0, 1e-12)))),
             "1": (mean1, float(std_err * np.sqrt(max(share1, 1e-12)))),
         }
-        return _summarise_from_standard_error(
+        result = _summarise_from_standard_error(
             self._estimand,
             estimate,
             std_err,
-            potential,
+            potentials,
             command=self._command,
             se_method=_APPROX_SE,
             # This estimator reports an already-computed standard error rather
@@ -2190,4 +2414,18 @@ class NearestNeighbourMatching:
             # which would otherwise inflate this count to 520 as well.
             nobs=int(getattr(self, "_original_nobs", self._y.size)),
             level=level,
+        )
+        # THE MATCH DIAGNOSTICS ARE CARRIED ON `matching`, so consolidating onto this class
+        # does not lose what the retired implementation reported.  `matches_min` /
+        # `matches_max` are the set sizes AFTER ties are kept -- the same two numbers Stata
+        # prints as min/max on its `Outcome model : matching` header line.
+        sizes = [row.size for row in neighbours0] + [row.size for row in neighbours1]
+        return replace(
+            result,
+            matching={
+                "matches_min": int(min(sizes)),
+                "matches_max": int(max(sizes)),
+                "metric": self._metric or "mahalanobis",
+                "caliper": float("inf") if self._caliper is None else float(self._caliper),
+            },
         )

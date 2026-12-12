@@ -22,6 +22,19 @@ forms the same way: search, do not index.
 
 > 本文件记录需用户决定的选项；若后续不再需要，及时更新。
 
+## 〇之十八、2026-12-12 **已决策并实施**：`teffects nnmatch` 合并为唯一实现（方案 B）
+
+用户已选**方案 B**：保留 `treatreg_effects.NearestNeighbourMatching` 为唯一实现，
+`TreatmentEffectsNnmatch` 转为弃用转发（0.8 移除），`treatment_effects_nnmatch` 与
+`NnmatchResults` 不变。实施结果见 `retest/fix/systems_causal/REPORT.md` §6.3。
+
+合并前先补齐了 `treatreg_effects` 缺少的三项能力（`caliper`、`[fw=]`、匹配诊断），
+否则合并会变成降级；并修掉了 `from_variables` 丢弃 `estimand` 的缺陷。
+四个情形现在对 Stata 全部 ≤3.7e-15。
+
+**此条不再需要用户决策**，仅保留记录。破坏性变更（`.ate`/`.se` → `.estimate`/`.std_err`）
+已写入 CHANGELOG，并会发 `DeprecationWarning`。
+
 ## 〇之十七、2026-12-04 **严重问题**：ATET 方差公式在小样本上结构错误（0.6.11/0.6.12 的实现不可靠）
 
 上一轮（〇之十六）报告「误差 ≤1%」，那只在两份大数据上测过。本轮对 4 份小样本重跑 Stata

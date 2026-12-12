@@ -1038,10 +1038,20 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
 def _scale_sigma(result: Any) -> float:
     """The scale parameter on the SIGMA scale, whichever way the model stores it.
 
-    ``tobit`` stores ``sigma`` directly; ``intreg`` stores ``lnsigma`` (its parameter is
-    named ``/lnsigma``).  Reading the last parameter as if it were sigma gives a value near
-    zero for ``intreg`` -- which silently produces probabilities of 0.5 and an expectation
-    equal to the linear index, i.e. plausible-looking nonsense.  The name decides.
+    THE NAME DECIDES, AND THE NAME IS NOW HONEST.  Three spellings reach this function:
+
+    * ``/lnsigma`` (intreg, truncreg with ``het()``): the parameter is already a log;
+    * ``var(e.<y>)`` (tobit): the slot holds the VARIANCE, because that is what its
+      label says and what Stata's ``e(b)[var(e.y)]`` is -- so it is square-rooted here;
+    * anything else (``/sigma``): the value IS sigma.
+
+    Reading the last parameter as sigma unconditionally used to be right only because
+    tobit stored sigma under a ``var(e.y)`` label; once the estimator was corrected to
+    put ``sigma**2`` in that slot (MEASURED on StataNow 19.5: e(b)[var(e.y)] = 1.1180825
+    = sigma^2), the old reading would have used 1.118 instead of 1.057 for every tobit
+    prediction -- a 5.7% error in ``e()``, ``ystar()``, ``pr()`` and every margin built
+    on them.  ``intreg`` stores ``lnsigma`` and reading it as sigma gives a value near
+    zero, which silently produces probabilities of 0.5: also wrong, also plausible.
     """
 
     params = np.asarray(result.params, dtype=float)
@@ -1049,6 +1059,9 @@ def _scale_sigma(result: Any) -> float:
     stored = float(params[-1])
     if names and names[-1] in ("lnsigma", "lnalpha", "ln_sigma"):
         return float(np.exp(stored))
+    if names and names[-1].startswith("var(e."):
+        # ``var(e.y)`` = sigma^2, matching Stata's own e(b) column of that name.
+        return float(np.sqrt(max(stored, 0.0)))
     return stored
 
 
@@ -1382,15 +1395,20 @@ def _residual_variance(result: Any) -> float:
         return recorded**2
 
     # A scale parameter reported as ``/sigma`` (truncreg after the delta transformation)
-    # or ``var(e.<depvar>)`` (tobit, which is Stata's spelling there) is the innovation
-    # scale itself, so sigma^2 is its square. Reading the *name* keeps this independent of
+    # IS the innovation scale, so sigma^2 is its square. ``var(e.<depvar>)`` (tobit) is
+    # the VARIANCE ITSELF -- Stata's own e(b) column of that name -- so it is returned as
+    # stored and must NOT be squared again. Reading the *name* keeps this independent of
     # any estimator family list. ``var(e.y)`` was added when tobit's parameter was renamed
     # to Stata's actual row name -- without it every tobit predict broke with KeyError.
     names = [str(name) for name in getattr(result, "param_names", []) or []]
     _last = names[-1] if names else ""
-    if _last in ("/sigma", "sigma") or _last.startswith("var(e."):
-        params = np.asarray(result.params, dtype=float).reshape(-1)
-        if params.size == len(names):
+    params = np.asarray(result.params, dtype=float).reshape(-1)
+    if params.size == len(names):
+        if _last.startswith("var(e."):
+            variance = float(params[-1])
+            if np.isfinite(variance) and variance > 0.0:
+                return variance
+        elif _last in ("/sigma", "sigma"):
             scale = float(params[-1])
             if np.isfinite(scale) and scale > 0.0:
                 return scale**2

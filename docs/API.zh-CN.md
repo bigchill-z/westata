@@ -1871,7 +1871,7 @@ LR test of alpha=0: chibar2(01) = 19.31               Prob >= chibar2 = 0.000
 
 **Stata 指令:** `tobit ycens x1 x2, ll(0)`
 
-带左和/或右删失的 Tobit 回归，即 Stata 的 `tobit`，默认 `lower=0`，与 Stata 的 `ll(0)` 一致。删失观测贡献其删失概率，未删失观测贡献正态密度；`/sigma` 被估计，`e(sigma) = var_e` 由之导出。`e(N_lc)`、`e(N_rc)` 与 `e(N_unc)` 分别统计左删失、右删失与未删失观测个数，`e(df_r)` 为残差自由度。
+左/右删失的 Tobit 回归，对齐 Stata 的 	obit（默认 lower=0，同 Stata 的 ll(0)）。删失观测贡献删失概率，未删失观测贡献正态密度。**尺度参数占一个名为 ar(e.<depvar>) 的槽位，存的是 sigma**2**——正是 Stata 该列 e(b) 的定义——其标准误也在方差尺度上，所以 se[-1] 就是 Stata 的 se(var(e.y))，而 e(sigma)/e(var_e) 分别是它的平方根与该值本身。（早期版本在那个人名写作 sigma**2 的槽位里存了 sigma，等于让数值与自己的名字差一个开方；现在每个 predict 类型都显式取平方根。）e(N_lc)、e(N_rc)、e(N_unc) 分别统计左删失、右删失与未删失观测数，e(df_r) 为残差自由度。
 
 **签名**
 

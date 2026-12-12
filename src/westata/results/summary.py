@@ -4889,34 +4889,23 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                 else f"{bare:>{name_width}} |"
             )
             if _scale_label:
-                # ``var(e.<y>)`` is the VARIANCE, but the fitted parameter is its square
-                # root, so the stored value has to be squared before it is printed.
-                # Measured on ``tobit cens x1 x2, ll(0)``: the stored 1.029584 is Stata's
-                # 1.060043 variance exactly (1.029584**2 = 1.060043), and the variance's
-                # standard error is the delta-method transform 2*sigma*se(sigma)
-                # = 2 * 1.029584 * .0395174 = .081372 against Stata's .0813728.
+                # ``var(e.<y>)`` IS the variance and the parameter slot now HOLDS that
+                # variance, so it is printed as stored -- squaring again produced
+                # 7612.629^2 = 5.8e7 where Stata prints 7612.629.
                 #
-                # The interval is transformed on the LOG-VARIANCE scale, which is why it
-                # comes out asymmetric about the estimate (1.060043 sits below its own
-                # interval's midpoint) -- on the raw scale Stata's interval is not
-                # symmetric, so a plus/minus construction cannot be right.
+                # The slot used to hold sigma (its square root) and this renderer
+                # squared it to reach Stata's number; `estimators/tobit.py` now stores
+                # sigma^2 under the sigma^2 label (MEASURED against StataNow 19.5:
+                # e(b)[var(e.y)] = 1.1180825 = sigma^2), so the renderer and the
+                # estimator must agree on which of the two the slot carries. Reading it
+                # as sigma here is what silently moved a correct estimate two orders of
+                # magnitude.
                 #
-                # The scale is logarithmic AND the critical value is a t with e(df_r)
-                # degrees of freedom, NOT the normal's 1.96. Measured on
-                # ``tobit food_exp income, ll(0)`` (n = 40, no censoring, df_r = 39):
-                #
-                #   Stata :  var(e.food~p)|  7612.629  1702.236   4842.936   11966.32
-                #   1.96  :                                             4911.303    11799.65
-                #   t(39) :                                             4842.935    11966.32
-                #
-                # Recovering the implied z from Stata's bounds gives 2.022691 on BOTH sides,
-                # and t.ppf(0.975, 39) = 2.022691 exactly -- which is what identified the
-                # distribution. Using df_r rather than n-1 matters whenever the model carries
-                # more than one regressor.
-                sigma = float(params[index])
-                sigma_se = float(bse[index])
-                variance = sigma**2
-                variance_se = 2.0 * sigma * sigma_se
+                # The variance's standard error is already on the variance scale
+                # (the delta method 2*sigma*se(sigma) is applied in the estimator), so it
+                # is printed as stored too.
+                variance = float(params[index])
+                variance_se = float(bse[index])
                 _df_r = _e_float(result, "df_r")
                 if np.isfinite(_df_r) and _df_r > 0.0:
                     critical = float(stats.t.ppf(0.975, _df_r))

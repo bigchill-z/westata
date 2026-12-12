@@ -104,18 +104,21 @@ def test_tobit_matches_stata(frame) -> None:
 
 
 def test_tobit_reports_the_variance_like_stata(frame) -> None:
-    """The stored parameter is sigma; the renderer squares it to show `var(e.price)`.
+    """The ``var(e.price)`` slot holds the VARIANCE itself, matching its own label.
 
-    Stata prints var(e.price) = 6092309 with se 1001568 for this constrained fit.
+    Stata prints var(e.price) = 6092309 with se 1001568 for this constrained fit.  The
+    slot used to hold sigma (the square root) and this test had to square it; the
+    estimator now stores sigma^2 under the sigma^2 label, so both the value and its
+    standard error are read as stored -- exactly the two numbers Stata prints.
     """
 
     fitted = ws.Tobit.from_formula("price ~ mpg + weight", frame, lower=0.0).fit(
         constraints=["mpg = 0"]
     )
     values = _by_name(fitted)
-    sigma, sigma_se = values["var(e.price)"]
-    assert sigma**2 == pytest.approx(6092309, rel=1e-4)
-    assert 2.0 * sigma * sigma_se == pytest.approx(1001568, rel=1e-4)
+    variance, variance_se = values["var(e.price)"]
+    assert variance == pytest.approx(6092309, rel=1e-4)
+    assert variance_se == pytest.approx(1001568, rel=1e-4)
 
 
 def test_tobit_constrained_block_is_zero(frame) -> None:

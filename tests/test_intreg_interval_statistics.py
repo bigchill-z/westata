@@ -160,7 +160,14 @@ def test_the_three_statistics_are_distinct(intreg_fit) -> None:
 
 # ----------------------------------------------------------- tobit still works
 def test_tobit_keeps_its_own_sigma_scale() -> None:
-    """``tobit`` stores sigma DIRECTLY; exponentiating it would be the mirror error."""
+    """``tobit``'s last slot is ``var(e.y)``, i.e. sigma^2: sqrt it, never exponentiate it.
+
+    The slot used to hold sigma under the ``var(e.y)`` label and this test asserted that
+    the stored value WAS the scale. MEASURED on StataNow 19.5 (``tobit y x1 x2, ll(0)``):
+    ``e(b)[var(e.y)] = 1.1180825`` and its square root is 1.0573942 = e(sigma). Reading
+    the slot as sigma -- or exponentiating it, the mirror error -- mis-scales every tobit
+    prediction, so both directions are pinned here.
+    """
 
     from westata.postestimation.predict import _scale_sigma
 
@@ -172,11 +179,13 @@ def test_tobit_keeps_its_own_sigma_scale() -> None:
     )
     fitted = ws.Tobit.from_formula("y ~ x", frame, lower=0).fit()
 
-    # tobit's scale is named "var(e.<depvar>)" in Stata's e(b), so the suffix test would
-    # fail on the name alone. The assertion that matters is that the stored value IS the
-    # scale, not its exponent -- checked numerically below and here by the spelling family.
-    _scale_name = str(fitted.param_names[-1])
-    assert _scale_name == "var(e.y)" or _scale_name.lstrip("/").lower() == "sigma"
-    assert _scale_sigma(fitted) == pytest.approx(
-        float(np.asarray(fitted.params, dtype=float)[-1]), rel=1e-12
-    )
+    assert str(fitted.param_names[-1]) == "var(e.y)"
+    stored = float(np.asarray(fitted.params, dtype=float)[-1])
+    # The stored value is the VARIANCE ...
+    assert stored == pytest.approx(float(fitted.e["var_e"]), rel=1e-12)
+    # ... and _scale_sigma returns its square root, which is e(sigma).
+    assert _scale_sigma(fitted) == pytest.approx(float(np.sqrt(stored)), rel=1e-12)
+    assert _scale_sigma(fitted) == pytest.approx(float(fitted.e["sigma"]), rel=1e-12)
+    # The mirror error (exponentiating the slot) is excluded: sigma is near 1 here, so
+    # exp() of the stored value would land far from the sqrt the assertions accept.
+    assert abs(_scale_sigma(fitted) - float(np.exp(stored))) > 0.1

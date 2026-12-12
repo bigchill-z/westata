@@ -255,23 +255,30 @@ STATA_TOBIT = {
     "ll": {
         "params": {"x1": 0.8495938564718171, "x2": -0.5264397336099021,
                    "Intercept": 0.9265823047044895},
+        # The LAST slot is named ``var(e.y)``, so it holds sigma^2 and its standard
+        # error is Stata's se(var(e.y)) -- 0.08586833 here, NOT the se of sigma
+        # (0.04060374). Measured on StataNow 19.5: e(b) = ..., 1.1180825 and
+        # e(V)[3,3] = 0.00737337, sqrt = 0.08586833.
         "se": {"x1": 0.0522191498799564, "x2": 0.04964909386660454,
-               "Intercept": 0.05122533893099292, "/sigma": 0.04060374414635429},
+               "Intercept": 0.05122533893099292, "/sigma": 0.08586832724503213},
         "df_m": 2.0, "df_r": 498.0, "sigma": 1.0573942015731823,
+        "var_e": 1.1180824975205876,
     },
     "ul": {
         "params": {"x1": 0.8138658226255706, "x2": -0.5045438544766526,
                    "Intercept": 0.9470464876280105},
         "se": {"x1": 0.04806497488068231, "x2": 0.0458215513579502,
-               "Intercept": 0.04683163300182566, "/sigma": 0.035419636598977754},
+               "Intercept": 0.04683163300182566, "/sigma": 0.07200911764253456},
         "df_m": 2.0, "df_r": 498.0, "sigma": 1.0165140661636944,
+        "var_e": 1.0333008467086477,
     },
     "both": {
         "params": {"x1": 0.8463986604607947, "x2": -0.5410777522746777,
                    "Intercept": 0.9288309077571877},
         "se": {"x1": 0.061966984308833975, "x2": 0.05655768946328548,
-               "Intercept": 0.05309843934038632, "/sigma": 0.05383672836926836},
+               "Intercept": 0.05309843934038632, "/sigma": 0.11534056742663105},
         "df_m": 2.0, "df_r": 498.0, "sigma": 1.071207063656481,
+        "var_e": 1.14748457322754,
     },
 }
 
@@ -302,6 +309,39 @@ def test_sigma_standard_error_uses_the_sigma_jacobian(variant):
     # rather than the spelling.
     assert float(res.bse.iloc[-1]) == pytest.approx(
         reference["se"]["/sigma"], rel=1e-6
+    )
+
+
+@pytest.mark.parametrize("variant", sorted(STATA_TOBIT))
+def test_the_var_e_slot_holds_the_variance_not_sigma(variant):
+    """The label says ``var(e.y)``, so the value must be sigma^2 -- and ``e(var_e)`` must
+    agree with it.
+
+    This slot once carried ``sigma`` (1.0573942) under the ``var(e.y)`` label, i.e. a value
+    one square root away from its own name. Every Stata port reads that label as a
+    variance; the retest of ``tobit y x1 x2, ll(0)`` consequently reported a 5.4%
+    coefficient difference and a 53% standard-error difference that were purely this
+    mis-scaling. MEASURED on StataNow 19.5: e(b)[var(e.y)] = 1.1180825,
+    e(V)[3,3] = 0.00737337 (sqrt = 0.08586833).
+    """
+
+    lhs, lower, upper = TOBIT_VARIANTS[variant]
+    reference = STATA_TOBIT[variant]
+    res = Tobit.from_formula(
+        f"{lhs} ~ x1 + x2", _tobit_conformance_frame(), lower=lower, upper=upper
+    ).fit()
+
+    # 1e-6, not 1e-8: the residual against Stata is ITS stopping tolerance (the module
+    # docstring measures |score| at Stata's own estimates as 1e-6..1.5e-2 against 1e-13
+    # at ours). MEASURED on the ll+ul variant: Stata 1.14748457322754, westata
+    # 1.1474846145261497, i.e. 3.6e-8 relative -- the same order as the parameters.
+    assert float(res.params.iloc[-1]) == pytest.approx(reference["var_e"], rel=1e-6)
+    assert res.param_names[-1].startswith("var(e.")
+    # The e() macro and the parameter slot are the same number.
+    assert float(res.e["var_e"]) == pytest.approx(float(res.params.iloc[-1]), rel=1e-12)
+    # And e(sigma) is its square root.
+    assert float(res.e["sigma"]) == pytest.approx(
+        float(np.sqrt(res.params.iloc[-1])), rel=1e-12
     )
 
 

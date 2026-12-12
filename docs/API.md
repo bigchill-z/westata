@@ -1872,7 +1872,7 @@ LR test of alpha=0: chibar2(01) = 19.31               Prob >= chibar2 = 0.000
 
 **Stata:** `tobit ycens x1 x2, ll(0)`
 
-Tobit regression with left and/or right censoring -- Stata's `tobit`, defaulting to `lower=0` as Stata's `ll(0)` does. Censored observations contribute their censoring probability and uncensored ones the normal density, with `/sigma` estimated and `e(sigma) = var_e` derived. `e(N_lc)`, `e(N_rc)` and `e(N_unc)` count left-censored, right-censored and uncensored observations, and `e(df_r)` is the residual degrees of freedom.
+Tobit regression with left and/or right censoring -- Stata's `tobit`, defaulting to `lower=0` as Stata's `ll(0)` does. Censored observations contribute their censoring probability and uncensored ones the normal density. **The scale parameter occupies a slot named `var(e.<depvar>)` and holds `sigma**2`** -- Stata's own `e(b)` column of that name -- with a standard error on the variance scale, so `bse[-1]` is Stata's `se(var(e.y))` and `e(sigma)`/`e(var_e)` are `sqrt` of it and the value itself. (An earlier release stored `sigma` in that `sigma**2`-labelled slot, which put the value one square root away from its own name; every `predict` type now takes the square root explicitly.) `e(N_lc)`, `e(N_rc)` and `e(N_unc)` count left-censored, right-censored and uncensored observations, and `e(df_r)` is the residual degrees of freedom.
 
 **Signature**
 

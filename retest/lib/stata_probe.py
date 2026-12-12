@@ -316,19 +316,45 @@ def align(
     smap: dict[str, int] = {}
     for i, nm in enumerate(stata_names):
         smap.setdefault(canon_stata(rename.get(nm, nm)), i)
-    # Stata stores a log-likelihood scale as ``var(e.y) = sigma^2``; westata
-    # reports ``/sigma``.  Match them on a transformed scale only when the
-    # caller asked for it through ``rename``; never silently here.
+    # Stata stores a log-likelihood scale as ``var(e.y) = sigma^2``; westata may
+    # report the SAME quantity under the same label or under ``/sigma``.  Match on
+    # westata's side ONLY for names the caller remapped; never silently.
+    #
+    # THE ``missing`` CHECK MUST COMPARE AGAINST WESTATA'S REAL NAMES.  It used the
+    # RENAMED Stata name as the key into a set of WESTATA names, so a caller who
+    # renamed a Stata row onto a label westata does not itself use got
+    # ``stata-only:<label>`` -- a FALSE mismatch on a row whose numbers already
+    # agreed.  MEASURED on ``tobit y x1 x2, ll(0)`` with
+    # ``rename={"var(e.y)": "/sigma"}`` while westata reports ``var(e.y)``:
+    # status=fail, param_rel=2.4e-12, mismatched=['var(e.y)', 'stata-only:var(e.y)'].
+    # A name westata DOES use is now accepted under either spelling.
     wkeys = {canon_westata(w) for w in westata_names}
+    wkeys_raw = set(westata_names)
     names: list[str] = []
     si: list[int] = []
     wi: list[int] = []
     unmatched: list[str] = []
     used: set[int] = set()
+    # Invert the remap once so a westata name can find the Stata row that was
+    # renamed ONTO it.  Without this, ``rename={"var(e.y)": "/sigma"}`` moved the
+    # Stata row out of reach of a westata result that spells the slot ``var(e.y)``,
+    # and the pairing loop reported it as unmatched even though ``missing`` above
+    # had already accepted it.
+    inverse_rename: dict[str, int] = {}
+    for stata_index, stata_name in enumerate(stata_names):
+        target = rename.get(stata_name)
+        if target is not None:
+            inverse_rename.setdefault(canon_stata(target), stata_index)
     for j, nm in enumerate(westata_names):
         key = canon_westata(nm)
         if key in smap and smap[key] not in used:
             i = smap[key]
+            used.add(i)
+            names.append(key)
+            si.append(i)
+            wi.append(j)
+        elif key in inverse_rename and inverse_rename[key] not in used:
+            i = inverse_rename[key]
             used.add(i)
             names.append(key)
             si.append(i)
@@ -340,6 +366,10 @@ def align(
         for n in stata_names
         if canon_stata(rename.get(n, n)) not in wkeys
         and canon_stata(rename.get(n, n)) != "__omitted__"
+        # A remapped label is not a mismatch when westata reports the SAME slot
+        # under its own name: drop the rename and try again before reporting.
+        and canon_stata(n) not in wkeys
+        and rename.get(n, n) not in wkeys_raw
     ]
     return names, si, wi, unmatched + [f"stata-only:{m}" for m in missing]
 

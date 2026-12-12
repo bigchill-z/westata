@@ -109,7 +109,10 @@ def test_the_lower_censoring_point_holds_mass(tobit_fit) -> None:
     from scipy import stats as scipy_stats
 
     params = np.asarray(tobit_fit.params, dtype=float)
-    sigma = float(params[-1])
+    # The last slot is ``var(e.y)`` = sigma^2 (Stata's own e(b) column of that name), so
+    # the normal deviate has to use its square root. Taking the slot itself made every
+    # ``latent_only`` comparison 5.7% off and failed this test for the wrong reason.
+    sigma = float(np.sqrt(params[-1]))
     design = np.asarray(tobit_fit.design_matrix[0], dtype=float)
     linear = design @ params[:-1]
 

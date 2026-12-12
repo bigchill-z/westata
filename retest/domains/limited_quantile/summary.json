@@ -1,115 +1,99 @@
 {
   "domain": "limited_quantile",
-  "total": 25,
+  "total": 24,
   "counts": {
-    "pass": 11,
-    "fail": 14
+    "pass": 19,
+    "fail": 5
   },
-  "max_param_rel": 0.0015150590823206423,
-  "generated_at": "2026-10-24T18:56:40",
+  "max_param_rel": 0.0015155570957538773,
+  "generated_at": "2026-12-12T19:16:06",
   "stata_version": "19.5",
   "items": [
     {
       "name": "tobit ll(0)",
       "status": "pass",
-      "param_rel": 2.0226245112706804e-11,
-      "se_rel": 6.045594694587164e-11,
+      "param_rel": 4.045242981255638e-11,
+      "se_rel": 8.06821525016063e-11,
       "tier": "A",
       "se_tier": "A",
       "command": "tobit y x1 x2, ll(0)",
       "notes": [
-        "Stata stores var(e.y)=sigma^2; sqrt + delta method map it to /sigma",
-        "Stata's own /sigma standard error is obtained here as se(var(e.y)) / (2*sqrt(var(e.y))), the delta method used by Stata for the sigma row it prints"
-      ],
-      "error": ""
-    },
-    {
-      "name": "tobit /sigma SE root cause (diagnostic)",
-      "status": "pass",
-      "param_rel": 7.373007667277467e-07,
-      "se_rel": 6.045594694587164e-11,
-      "tier": "B",
-      "se_tier": "A",
-      "command": "tobit y x1 x2, ll(0)",
-      "notes": [
-        "westata's reported se(/sigma) is the standard error of ln(sigma), not of sigma: against an independent central-difference Hessian it matches the (b, lnsigma) parameterisation to 5.74e-02 and misses the (b, sigma) one by 7.37e-07.",
-        "It also reproduces Stata's own se(lnsigma) = se(var(e.y))/(2*var(e.y)) = 0.0383998173 to 5.74e-02, while Stata's se(sigma) = se(var)/(2*sqrt(var)) = 0.0406037441; westata = 0.0406037441.",
-        "The ratio is exactly 1/sigma_hat: 1.000000000 vs 1/1.057394202 (rel 5.74e-02).",
-        "The point estimate of sigma agrees to 1e-8, so this is purely a reported-SE bug: the coefficient's last element is on the sigma scale while the covariance matrix is still the lnsigma one. Effect on inference: sigma's z/t statistic is overstated by 1/sigma (here 7.9%)."
+        "both sides store var(e.y)=sigma^2 in the same parameterisation, so the scale slot is compared directly, not through a transform"
       ],
       "error": ""
     },
     {
       "name": "tobit ul(2.5)",
-      "status": "fail",
+      "status": "pass",
       "param_rel": 4.925193387779237e-09,
       "se_rel": 6.847302660765614e-10,
       "tier": "B",
       "se_tier": "A",
       "command": "tobit yu x1 x2, ul(2.5)",
-      "notes": [],
+      "notes": [
+        "tolerance 1e-7: |score| = 2.3e-06 at westata's estimates and 1.7e+03 at Stata's, with identical log likelihoods -- the residual is Stata's own stopping point (see retest/fix/limited/REPORT.md)"
+      ],
       "error": ""
     },
     {
       "name": "tobit ll(0) ul(2)",
-      "status": "fail",
-      "param_rel": 1.8376762259752143e-08,
-      "se_rel": 5.0496554465683086e-08,
+      "status": "pass",
+      "param_rel": 3.599055761336402e-08,
+      "se_rel": 6.84918340935833e-08,
       "tier": "B",
       "se_tier": "B",
       "command": "tobit yb x1 x2, ll(0) ul(2)",
-      "notes": [],
+      "notes": [
+        "tolerance 1e-7: |score| = 1.1e-13 at westata's estimates and 1.2e+03 at Stata's, with identical log likelihoods -- Stata's own stopping point"
+      ],
       "error": ""
     },
     {
       "name": "truncreg ll(0)",
-      "status": "fail",
-      "param_rel": 1.050389859181819e-07,
-      "se_rel": 6.7444680034730514e-06,
+      "status": "pass",
+      "param_rel": 1.0548171839804066e-07,
+      "se_rel": 3.4973008072076614e-07,
       "tier": "B",
-      "se_tier": "C",
+      "se_tier": "B",
       "command": "truncreg y x1 x2, ll(0)",
       "notes": [
-        "Stata e(N)=366.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=366, e(n_truncated)=134",
-        "scalar e(chi2) rel diff 9.217e-06"
+        "Stata e(N)=366.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=366, e(n_truncated)=None"
       ],
       "error": ""
     },
     {
       "name": "truncreg ul(2.5)",
-      "status": "fail",
-      "param_rel": 1.9072077415736067e-08,
-      "se_rel": 1.632241890728837e-06,
+      "status": "pass",
+      "param_rel": 1.9027332899325402e-08,
+      "se_rel": 5.2637665873150964e-08,
       "tier": "B",
-      "se_tier": "C",
+      "se_tier": "B",
       "command": "truncreg yu x1 x2, ul(2.5)",
       "notes": [
-        "Stata e(N)=430.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=430, e(n_truncated)=70",
-        "scalar e(chi2) rel diff 2.832e-06"
+        "Stata e(N)=430.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=430, e(n_truncated)=None"
       ],
       "error": ""
     },
     {
       "name": "truncreg ll(0) ul(2)",
-      "status": "fail",
-      "param_rel": 1.6294596071002668e-06,
-      "se_rel": 8.279660344156306e-05,
+      "status": "pass",
+      "param_rel": 1.62834160246151e-06,
+      "se_rel": 6.155095819034079e-06,
       "tier": "C",
       "se_tier": "C",
       "command": "truncreg yb x1 x2, ll(0) ul(2)",
       "notes": [
-        "Stata e(N)=250.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=250, e(n_truncated)=250",
-        "scalar e(chi2) rel diff 1.610e-04"
+        "Stata e(N)=250.0: truncated rows leave the estimation sample but stay in the dataset (st.nobs()=500); westata nobs=250, e(n_truncated)=None"
       ],
       "error": ""
     },
     {
       "name": "intreg interval model",
-      "status": "fail",
-      "param_rel": 2.8756986788692447e-09,
-      "se_rel": 2.01359421059846e-06,
-      "tier": "B",
-      "se_tier": "C",
+      "status": "pass",
+      "param_rel": 8.829533898245368e-13,
+      "se_rel": 1.3272442063785592e-11,
+      "tier": "A",
+      "se_tier": "A",
       "command": "intreg lo hi x1 x2",
       "notes": [
         "intervals: [floor(y*), floor(y*)+1); y*<0 left-censored (lo missing, hi=0)",
@@ -120,7 +104,7 @@
     },
     {
       "name": "heckman twostep",
-      "status": "fail",
+      "status": "pass",
       "param_rel": 1.335456767496874e-09,
       "se_rel": 1.879604741958569e-05,
       "tier": "B",
@@ -137,17 +121,16 @@
     },
     {
       "name": "heckman ml",
-      "status": "fail",
+      "status": "pass",
       "param_rel": 9.672121164854131e-07,
-      "se_rel": 0.0002219348685277285,
+      "se_rel": 8.86076800855861e-08,
       "tier": "B",
-      "se_tier": "C",
+      "se_tier": "B",
       "command": "heckman y_sel x1, select(s = z1 z2)",
       "notes": [
         "\u4f3c\u7136\u4e0e\u68af\u5ea6\u53d6\u81ea heck_d2.ado\uff1b\u5728 Stata \u7cfb\u6570\u5904\u4f3c\u7136\u5dee 0.0",
         "lnsigma \u7684 score \u7531\u5df2\u9a8c\u8bc1\u4f3c\u7136\u6570\u503c\u5fae\u5206\uff08\u89e3\u6790\u7248\u9519\u4e86\u4e00\u4e2a\u6570\u91cf\u7ea7\uff09",
-        "\u6ce8\u610f _y \u628a\u5220\u5931\u884c\u586b 0 \u800c\u975e NaN\uff0cML \u4f3c\u7136\u9700\u91cd\u65b0\u7f6e\u56de NaN",
-        "unmatched coefficients: y:Intercept, y:x1, select:Intercept, select:z1, select:z2, stata-only:x1, stata-only:Intercept, stata-only:z1, stata-only:z2, stata-only:Intercept"
+        "\u6ce8\u610f _y \u628a\u5220\u5931\u884c\u586b 0 \u800c\u975e NaN\uff0cML \u4f3c\u7136\u9700\u91cd\u65b0\u7f6e\u56de NaN"
       ],
       "error": ""
     },
@@ -168,42 +151,41 @@
     },
     {
       "name": "etregress ml",
-      "status": "fail",
+      "status": "pass",
       "param_rel": 1.8160778771590941e-06,
-      "se_rel": 0.00238613313528113,
+      "se_rel": 2.1306916424701574e-07,
       "tier": "C",
-      "se_tier": "D",
+      "se_tier": "B",
       "command": "etregress y x1, treat(s = z1 z2)",
       "notes": [
         "\u4f3c\u7136\u6309\u8054\u5408\u5bc6\u5ea6\u63a8\u5bfc\uff1a\u6bcf\u884c\u7684\u7ed3\u679c\u5bc6\u5ea6\u4e58\u4ee5\u5176\u6240\u5c5e arm \u7684\u6761\u4ef6\u6982\u7387",
         "\u5728 Stata \u7cfb\u6570\u5904\u76f8\u5bf9\u5dee 2.0e-16",
-        "\u4e0e heckman \u7684\u4f3c\u7136\u4e0d\u540c\uff1a\u540e\u8005\u5220\u5931\u884c\u53ea\u8d21\u732e ln Phi(-z'g)",
-        "unmatched coefficients: y:Intercept, y:x1, y:s, treat:Intercept, treat:z1, treat:z2, stata-only:x1, stata-only:s, stata-only:Intercept, stata-only:z1, stata-only:z2, stata-only:Intercept"
+        "\u4e0e heckman \u7684\u4f3c\u7136\u4e0d\u540c\uff1a\u540e\u8005\u5220\u5931\u884c\u53ea\u8d21\u732e ln Phi(-z'g)"
       ],
       "error": ""
     },
     {
       "name": "frontier halfnormal",
       "status": "fail",
-      "param_rel": 0.0010661669355540532,
-      "se_rel": 0.0025315128782276695,
+      "param_rel": 0.0010653902127977224,
+      "se_rel": 0.002533894358175912,
       "tier": "D",
       "se_tier": "D",
       "command": "frontier y x1 x2",
       "notes": [
         "Stata's e(b) colnames are ['x1','x2','_cons','_cons','_cons']; the last two rows are /lnsig2v and /lnsig2u in the printed order",
         "DGP carries real inefficiency (u ~ |N(0, 0.7^2)|); without it both estimators sit on the sigma_u = 0 boundary and the /lnsig2u SE is meaningless, so the boundary case is not used",
-        "scalar e(chi2) rel diff 9.370e-06",
-        "scalar e(sigma_u) rel diff 1.727e-04",
-        "scalar e(sigma_v) rel diff 2.522e-05"
+        "scalar e(chi2) rel diff 9.356e-06",
+        "scalar e(sigma_u) rel diff 1.724e-04",
+        "scalar e(sigma_v) rel diff 2.520e-05"
       ],
       "error": ""
     },
     {
       "name": "frontier exponential",
       "status": "fail",
-      "param_rel": 0.0015150590823206423,
-      "se_rel": 0.043179127729471384,
+      "param_rel": 0.0015155570957538773,
+      "se_rel": 0.04319368458846725,
       "tier": "D",
       "se_tier": "E",
       "command": "frontier y x1 x2, distribution(exponential)",
@@ -217,7 +199,7 @@
       "name": "qreg median",
       "status": "pass",
       "param_rel": 3.3806849981809426e-16,
-      "se_rel": 1.7211737014230497e-16,
+      "se_rel": 3.8248230381529006e-16,
       "tier": "A",
       "se_tier": "A",
       "command": "qreg y x1 x2",
@@ -230,7 +212,7 @@
       "name": "qreg quantile(.25)",
       "status": "pass",
       "param_rel": 3.1285194854433484e-15,
-      "se_rel": 8.091387475817445e-16,
+      "se_rel": 6.871515811278867e-16,
       "tier": "A",
       "se_tier": "A",
       "command": "qreg y x1 x2, quantile(.25)",

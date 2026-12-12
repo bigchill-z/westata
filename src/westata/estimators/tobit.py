@@ -1111,7 +1111,30 @@ class Tobit:
         _response = str(getattr(self, "_response_name", "") or "")
         _sigma_name = f"var(e.{_response})" if _response else "/sigma"
         names = list(self._param_names) + [_sigma_name]
-        params = np.concatenate([beta, [sigma]])
+        # THE SLOT IS CALLED var(e.y), SO IT MUST HOLD sigma**2. NEASURED on StataNow 19.5
+        # (`tobit y x1 x2, ll(0)`, n=500): e(b) = [.84959386, -.52643973, .9265823,
+        # 1.1180825] with e(b)[3] named `var(e.y)` and sqrt(1.1180825) = 1.0573942.
+        #
+        # This used to report `sigma` (1.0573942) in a slot named `var(e.y)`, i.e. a value
+        # one square root away from its own label -- so any caller who took the label at
+        # face value (every Stata port does) read the wrong number, and `e(sigma)`'s true
+        # companion `e(var_e)` disagreed with `params`. MEASURED fallout: the retest
+        # `tobit ll(0)` row reported a 5.4% coefficient difference that was purely this
+        # mis-scaling, and a 53% standard-error difference (se(sigma) 0.0406 against
+        # Stata's se(var(e.y)) 0.0859).
+        if _response:
+            # Stata's own parameterisation: report sigma^2 in the `var(e.<depvar>)` slot.
+            params = np.concatenate([beta, [sigma**2]])
+            # d(sigma^2)/d(sigma) = 2*sigma, so the reported SE follows by the delta method.
+            scale_jacobian = 2.0 * sigma
+        else:
+            # The generic `/sigma` label: the value IS sigma.
+            params = np.concatenate([beta, [sigma]])
+            scale_jacobian = 1.0
+        if scale_jacobian != 1.0:
+            cov = cov.copy()
+            cov[k, :] *= scale_jacobian
+            cov[:, k] *= scale_jacobian
         if cov.shape != (k + 1, k + 1):
             cov = np.full((k + 1, k + 1), np.nan)
 

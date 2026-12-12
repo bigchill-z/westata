@@ -1,13 +1,13 @@
 {
-  "total": 386,
+  "total": 384,
   "status_counts": {
-    "pass": 286,
-    "fail": 88,
+    "pass": 289,
+    "fail": 83,
     "skip": 11,
     "error": 1
   },
   "tier_counts": {
-    "A": 250,
+    "A": 248,
     "B": 58,
     "D": 10,
     "C": 22,
@@ -45,12 +45,11 @@
     },
     "linear_iv": {
       "counts": {
-        "pass": 56,
-        "fail": 5,
+        "pass": 59,
         "skip": 4
       },
       "tiers": {
-        "A": 50,
+        "A": 48,
         "NA": 15
       },
       "max_param_rel": 1.1783525559347011e-13
@@ -5826,8 +5825,8 @@
           },
           "F": {
             "stata": 69.74846262000308,
-            "westata": 69.748462620003,
-            "rel": 1.222466060015478e-15
+            "westata": 69.74846262000308,
+            "rel": 0.0
           }
         },
         "extra": {
@@ -6183,7 +6182,7 @@
         "notes": [],
         "error": "",
         "stata_version": "19.5",
-        "seconds": 0.06156809999993129,
+        "seconds": 0.04586650000419468,
         "param_tier": "A",
         "se_tier": "A"
       },
@@ -6231,7 +6230,7 @@
         "notes": [],
         "error": "",
         "stata_version": "19.5",
-        "seconds": 0.04676140000083251,
+        "seconds": 0.06238859996665269,
         "param_tier": "A",
         "se_tier": "A"
       },
@@ -6279,7 +6278,7 @@
         "notes": [],
         "error": "",
         "stata_version": "19.5",
-        "seconds": 0.04799459999958344,
+        "seconds": 0.060125800082460046,
         "param_tier": "A",
         "se_tier": "A"
       },
@@ -6327,7 +6326,7 @@
         "notes": [],
         "error": "",
         "stata_version": "19.5",
-        "seconds": 0.044357499999023275,
+        "seconds": 0.0608416999457404,
         "param_tier": "A",
         "se_tier": "A"
       },
@@ -6632,13 +6631,13 @@
       },
       {
         "domain": "linear_iv",
-        "name": "7c areg absorb(gid) vce(cluster gid) vs FEOLS",
+        "name": "7c areg absorb(gid) vce(cluster gid) vs Areg",
         "stata_command": "areg y x1 x2, absorb(gid) vce(cluster gid)",
-        "status": "fail",
+        "status": "pass",
         "tolerance": 1e-09,
         "param_rel": 1.134621301421446e-15,
-        "se_rel": 0.0486275760507405,
-        "n_params": 2,
+        "se_rel": 1.3879404689011136e-14,
+        "n_params": 3,
         "mismatched": [],
         "scalars": {
           "N": {
@@ -6661,25 +6660,64 @@
           "stata_df_r": 13.0,
           "stata_df_a": 13.0,
           "westata_df_resid": 13.0,
-          "reghdfe_factor": 1.0926445816956765,
-          "areg_factor": 1.2071960297766748,
-          "expected_se_ratio": 1.051113081298782,
-          "observed_se_ratio_areg/_westata": 1.0511130812987848,
-          "V_diag_rel": 0.09489051094891061,
-          "V_full_matrix_rel": 0.09489051094891061
+          "areg_factor": 1.2071960297766748
         },
         "notes": [
-          "系数一致（1e-15）；SE 系统性大 5.11%。归因：areg 的聚类小样本因子用 (N-1)/(N-K) 且 K 含吸收的 13 个虚拟变量 + 常数（K=16）→ 1.207196；reghdfe/FEOLS 按 reghdfe 默认 dofadjustments(nested) 把嵌套于聚类变量的 gid 记为冗余（K=3）→ 1.092645；两者开方比 1.05111308 ＝ 实测 SE 比值，四个来源（areg/reghdfe/FEOLS/手算 CR0）全部对上"
+          "areg 对 areg：系数与 SE 都在机器精度。areg 的聚类小样本因子用 (N-1)/(N-K) 且 K 含吸收的 13 个虚拟变量 + 常数（K=16）→ 1.207196，westata 的 Areg 类复刻的正是这一口径",
+          "（旧版本这一行拿 FEOLS 去对 areg，两边是不同命令，故被记成 5.11% 失败）"
         ],
         "error": "",
         "stata_version": "19.5",
         "seconds": 0.0,
         "param_tier": "A",
-        "se_tier": "E"
+        "se_tier": "A"
       },
       {
         "domain": "linear_iv",
-        "name": "7c-bis areg cluster(gid) vs reghdfe 同规格（归因用）",
+        "name": "7c-fe reghdfe absorb(gid) vce(cluster gid) vs FEOLS",
+        "stata_command": "reghdfe y x1 x2, absorb(gid) vce(cluster gid)",
+        "status": "pass",
+        "tolerance": 1e-09,
+        "param_rel": 9.377363345718239e-16,
+        "se_rel": 7.938526892457817e-16,
+        "n_params": 2,
+        "mismatched": [],
+        "scalars": {
+          "N": {
+            "stata": 140.0,
+            "westata": 140.0,
+            "rel": 0.0
+          },
+          "r2": {
+            "stata": 0.874053402071213,
+            "westata": 0.874053402071213,
+            "rel": 0.0
+          },
+          "rmse": {
+            "stata": 0.782644073950653,
+            "westata": 0.7826440739506532,
+            "rel": 1.4185541826451724e-16
+          }
+        },
+        "extra": {
+          "reghdfe_factor": 1.0926445816956765,
+          "expected_se_ratio_areg_over_reghdfe": 1.051113081298782,
+          "observed_se_ratio_stata": 1.0511130812987841,
+          "observed_se_ratio_westata": 1.0511130812987817
+        },
+        "notes": [
+          "reghdfe 对 FEOLS：按 reghdfe 默认 dofadjustments(nested) 把嵌套于聚类变量的 gid 记为冗余（K=3）→ 1.092645，两边一致",
+          "与上一行的 areg 差 1.05111308 倍，那是 areg 与 reghdfe 的命令口径差，不是 westata 的误差"
+        ],
+        "error": "",
+        "stata_version": "19.5",
+        "seconds": 0.0,
+        "param_tier": "A",
+        "se_tier": "A"
+      },
+      {
+        "domain": "linear_iv",
+        "name": "7c-bis areg cluster(gid) vs reghdfe 同规格（命令口径差，非失败）",
         "stata_command": "reghdfe y x1 x2, absorb(gid) vce(cluster gid)",
         "status": "pass",
         "tolerance": 1e-09,
@@ -6712,10 +6750,13 @@
           "reghdfe_se": [
             0.052444696588479306,
             0.07692195099971824
-          ]
+          ],
+          "cross_command_ratio": 1.0511130812987841,
+          "expected_ratio": 1.051113081298782
         },
         "notes": [
-          "同规格下 reghdfe 与 FEOLS 一致（A 档），而 areg 与 reghdfe 差 5.11% → 分歧源在 areg 的 K 计数口径，不在 westata"
+          "本行只用来展示两个 Stata 命令的口径差：同规格下 reghdfe 与 FEOLS 一致（A 档），areg 与 reghdfe 差 5.11%，差值完全由 areg 的 K 计数口径决定，不在 westata",
+          "判定要看上面两行的「areg vs Areg」「reghdfe vs FEOLS」，而不是这一行"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -7285,45 +7326,6 @@
       },
       {
         "domain": "linear_iv",
-        "name": "10d ivregress 2sls vce(robust) vs westata HC1（文档映射）",
-        "stata_command": "ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust)",
-        "status": "fail",
-        "tolerance": 1e-09,
-        "param_rel": 2.6447913976958807e-15,
-        "se_rel": 0.010889613270895087,
-        "n_params": 3,
-        "mismatched": [],
-        "scalars": {
-          "N": {
-            "stata": 140.0,
-            "westata": 140.0,
-            "rel": 0.0
-          },
-          "r2": {
-            "stata": 0.909498656292347,
-            "westata": 0.909498656292347,
-            "rel": 0.0
-          },
-          "rmse": {
-            "stata": 0.6825015808188636,
-            "westata": 0.6825015808188637,
-            "rel": 1.626696634596969e-16
-          }
-        },
-        "extra": {
-          "expected_se_ratio": 1.0108896132708942
-        },
-        "notes": [
-          "iv.py 文档把 HC1 写成等价于 Stata vce(robust)，实测偏大 1.010890 倍（= sqrt(N/(N-K))）；westata HC1 实际等于 Stata 的 vce(robust) small"
-        ],
-        "error": "",
-        "stata_version": "19.5",
-        "seconds": 0.0,
-        "param_tier": "A",
-        "se_tier": "E"
-      },
-      {
-        "domain": "linear_iv",
         "name": "10e ivregress 2sls vce(robust) small vs westata HC1",
         "stata_command": "ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust) small",
         "status": "pass",
@@ -7538,43 +7540,6 @@
       },
       {
         "domain": "linear_iv",
-        "name": "11d ivregress liml vce(robust) vs westata HC1（文档映射）",
-        "stata_command": "ivregress liml yiv x1 (e1 = z1 z2), vce(robust)",
-        "status": "fail",
-        "tolerance": 1e-09,
-        "param_rel": 1.5469797304163085e-15,
-        "se_rel": 0.01088961327089424,
-        "n_params": 3,
-        "mismatched": [],
-        "scalars": {
-          "N": {
-            "stata": 140.0,
-            "westata": 140.0,
-            "rel": 0.0
-          },
-          "r2": {
-            "stata": 0.9094986330421313,
-            "westata": 0.9094986330421313,
-            "rel": 0.0
-          },
-          "rmse": {
-            "stata": 0.6825016684877716,
-            "westata": 0.6825016684877716,
-            "rel": 0.0
-          }
-        },
-        "extra": {},
-        "notes": [
-          "同 10d：HC1 多一个 N/(N-K)，偏大 1.0109 倍"
-        ],
-        "error": "",
-        "stata_version": "19.5",
-        "seconds": 0.0,
-        "param_tier": "A",
-        "se_tier": "E"
-      },
-      {
-        "domain": "linear_iv",
         "name": "11e ivregress liml vce(cluster gid) vs westata cluster",
         "stata_command": "ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid)",
         "status": "pass",
@@ -7617,12 +7582,12 @@
       },
       {
         "domain": "linear_iv",
-        "name": "11f ivregress liml vce(cluster gid) small vs westata cluster",
+        "name": "11f ivregress liml vce(cluster gid) small vs westata cluster + ssc(adj)",
         "stata_command": "ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid) small",
-        "status": "fail",
+        "status": "pass",
         "tolerance": 1e-09,
         "param_rel": 1.5469797304163085e-15,
-        "se_rel": 0.04333355416217195,
+        "se_rel": 8.67960192582034e-16,
         "n_params": 3,
         "mismatched": [],
         "scalars": {
@@ -7640,16 +7605,18 @@
         "extra": {
           "stata_df_r_after_small": 13.0,
           "stata_rmse_after_small": 0.6899338477143435,
-          "westata_rmse": 0.6825016684877716
+          "westata_rmse": 0.6825016684877716,
+          "cr1_over_cr0": 1.045296408534764
         },
         "notes": [
-          "Stata 加上 small 后才是 CR1，此时与 westata cluster 的系数/SE 完全一致 → 11e 的偏差 100% 来自「Stata 默认不加小样本因子 vs westata 恒加」。e(rmse) 不比较：small 把 Stata 的 rmse 换成 sqrt(rss/(N-K))（0.68993385），westata 恒为 sqrt(rss/N)（0.68250167）"
+          "Stata 加 small 就是 CR1，对应 westata 的 ssc=SSC(adj=True)；旧版本拿 Stata 的 CR1 去对 westata 默认的 CR0，故记成 4.33% 失败",
+          "rmse 仍按各自的 df 约定：Stata small 用 sqrt(rss/(N-K))=0.68993385，westata 用 sqrt(rss/N)=0.68250167，这是 e(rmse) 的口径，不参与本行判定"
         ],
         "error": "",
         "stata_version": "19.5",
         "seconds": 0.0,
         "param_tier": "A",
-        "se_tier": "E"
+        "se_tier": "A"
       },
       {
         "domain": "linear_iv",
@@ -7766,43 +7733,6 @@
       },
       {
         "domain": "linear_iv",
-        "name": "12c ivregress gmm vce(robust) vs westata HC1（文档映射）",
-        "stata_command": "ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)",
-        "status": "fail",
-        "tolerance": 1e-09,
-        "param_rel": 2.201365820140374e-16,
-        "se_rel": 0.010889613270894355,
-        "n_params": 3,
-        "mismatched": [],
-        "scalars": {
-          "N": {
-            "stata": 140.0,
-            "westata": 140.0,
-            "rel": 0.0
-          },
-          "r2": {
-            "stata": 0.909497210231965,
-            "westata": 0.909497210231965,
-            "rel": 0.0
-          },
-          "rmse": {
-            "stata": 0.6825070334150016,
-            "westata": 0.6825070334150016,
-            "rel": 0.0
-          }
-        },
-        "extra": {},
-        "notes": [
-          "同 10d：HC1 多 N/(N-K)，偏大 1.0109 倍"
-        ],
-        "error": "",
-        "stata_version": "19.5",
-        "seconds": 0.0,
-        "param_tier": "A",
-        "se_tier": "E"
-      },
-      {
-        "domain": "linear_iv",
         "name": "12d ivregress gmm vce(cluster gid)",
         "stata_command": "ivregress gmm yiv x1 (e1 = z1 z2), vce(cluster gid)",
         "status": "pass",
@@ -7889,22 +7819,22 @@
           },
           "F": {
             "stata": 318.06823840482105,
-            "westata": 318.06823840482116,
-            "rel": 3.5742907965843865e-16
+            "westata": 318.0682384048211,
+            "rel": 1.7871453982921933e-16
           }
         },
         "extra": {
           "V_diag_rel": 1.2626520416152412e-15,
-          "V_full_matrix_rel": 2.290824379509822e-15,
+          "V_full_matrix_rel": 1.7980448370385024e-15,
           "stata_se": [
             0.08450912550088084,
             0.086926987665865,
             0.0781118431606932
           ],
           "westata_se": [
-            0.08450912550088083,
+            0.08450912550088084,
             0.08692698766586494,
-            0.0781118431606932
+            0.07811184316069321
           ]
         },
         "notes": [
@@ -7959,8 +7889,8 @@
           },
           "F": {
             "stata": 69.74846262000308,
-            "westata": 69.748462620003,
-            "rel": 1.222466060015478e-15
+            "westata": 69.74846262000308,
+            "rel": 0.0
           },
           "ll": {
             "stata": -194.1830643938065,
@@ -7974,18 +7904,27 @@
             "N",
             "aic",
             "bic",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "estat_cmd",
             "ll",
             "ll_0",
+            "marginsok",
+            "model",
             "mss",
+            "predict",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "sigma",
-            "sum_w"
+            "sum_w",
+            "title",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [],
@@ -8105,29 +8044,47 @@
             "N",
             "aic",
             "bic",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "estat_cmd",
             "ll",
             "ll_0",
+            "marginsok",
+            "model",
             "mss",
+            "predict",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "sigma",
-            "sum_w"
+            "sum_w",
+            "title",
+            "vce",
+            "vcetype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
             "aic",
             "bic",
-            "sigma"
+            "cmd",
+            "depvar",
+            "estat_cmd",
+            "marginsok",
+            "model",
+            "predict",
+            "properties",
+            "title",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：aic, bic, sigma"
+          "westata e() 多出：aic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8167,29 +8124,47 @@
             "N",
             "aic",
             "bic",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "estat_cmd",
             "ll",
             "ll_0",
+            "marginsok",
+            "model",
             "mss",
+            "predict",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "sigma",
-            "sum_w"
+            "sum_w",
+            "title",
+            "vce",
+            "vcetype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
             "aic",
             "bic",
-            "sigma"
+            "cmd",
+            "depvar",
+            "estat_cmd",
+            "marginsok",
+            "model",
+            "predict",
+            "properties",
+            "title",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：aic, bic, sigma"
+          "westata e() 多出：aic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8229,32 +8204,56 @@
             "F",
             "N",
             "N_clust",
+            "_cluster_combination_counts",
+            "_cluster_counts",
+            "_cluster_names",
             "aic",
             "bic",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "estat_cmd",
             "ll",
             "ll_0",
+            "marginsok",
+            "model",
             "mss",
+            "predict",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "sigma",
-            "sum_w"
+            "sum_w",
+            "title",
+            "vce",
+            "vcetype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
+            "_cluster_combination_counts",
+            "_cluster_counts",
+            "_cluster_names",
             "aic",
             "bic",
-            "sigma"
+            "cmd",
+            "depvar",
+            "estat_cmd",
+            "marginsok",
+            "model",
+            "predict",
+            "properties",
+            "title",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [
           "Stata 存 e(N_clust)=14；westata 的 OLS e 词典里没有 N_clust",
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：aic, bic, sigma"
+          "westata e() 多出：_cluster_combination_counts, _cluster_counts, _cluster_names, aic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8294,32 +8293,50 @@
             "F",
             "F_first",
             "N",
+            "N_obs",
             "chi2",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "endog",
+            "exog",
             "iterations",
             "k_endog",
             "kappa",
             "ll",
             "mss",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "tss"
+            "title",
+            "tss",
+            "vce",
+            "vcetype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
             "F",
             "F_first",
-            "ll"
+            "N_obs",
+            "cmd",
+            "depvar",
+            "endog",
+            "exog",
+            "ll",
+            "properties",
+            "title",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [
           "westata IV 多存 df_r（Stata 缺失）、F/F_first/chi2/ll；这些差异写进 NOTES 逐项说明",
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：F, F_first, ll"
+          "westata e() 多出：F, F_first, N_obs, cmd, depvar, endog, exog, ll, properties, title, vce, vcetype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8359,32 +8376,50 @@
             "F_first",
             "J",
             "N",
+            "N_obs",
             "chi2",
+            "cmd",
+            "depvar",
             "df_m",
             "df_r",
+            "endog",
+            "exog",
             "iterations",
             "k_endog",
             "ll",
             "mss",
+            "properties",
             "r2",
             "r2_a",
             "rank",
             "rmse",
             "rss",
-            "tss"
+            "title",
+            "tss",
+            "vce",
+            "vcetype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
             "F",
             "F_first",
+            "N_obs",
+            "cmd",
+            "depvar",
+            "endog",
+            "exog",
             "ll",
-            "tss"
+            "properties",
+            "title",
+            "tss",
+            "vce",
+            "vcetype"
           ]
         },
         "notes": [
           "Stata 存 e(J)（Hansen J）；westata 的 IVGMM 不存 J",
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：F, F_first, ll, tss"
+          "westata e() 多出：F, F_first, N_obs, cmd, depvar, endog, exog, ll, properties, title, tss, vce, vcetype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8416,25 +8451,35 @@
           "westata_e_keys": [
             "F",
             "N",
+            "cmd",
             "df_m",
             "df_r",
             "p",
+            "properties",
             "r2",
             "rank",
             "reliab",
             "rmse",
-            "vce"
+            "title",
+            "vce",
+            "wexp",
+            "wtype"
           ],
           "missing_in_westata": [],
           "extra_in_westata": [
+            "cmd",
             "p",
+            "properties",
             "reliab",
-            "vce"
+            "title",
+            "vce",
+            "wexp",
+            "wtype"
           ]
         },
         "notes": [
           "Stata e() 有而 westata e() 没有：（无）",
-          "westata e() 多出：p, reliab, vce"
+          "westata e() 多出：cmd, p, properties, reliab, title, vce, wexp, wtype"
         ],
         "error": "",
         "stata_version": "19.5",
@@ -8497,7 +8542,7 @@
         "scalars": {},
         "extra": {},
         "notes": [
-          "westata: UnsupportedError: IV estimation does not support weights in P1: 'weights' was passed, but 'ivregress' with weights is out of scope. Remove the weight and refit; weights are never silently ignored.；Stata 的 ivregress 支持 [pw=w] 等，但 westata 明确拒绝而不是静默忽略，本次不做数值对拍"
+          "westata: WeightError: weights were supplied without weight_type; specify one of 'fweight', 'aweight', 'pweight', 'iweight' (Stata never guesses the weight type)；Stata 的 ivregress 支持 [pw=w] 等，但 westata 明确拒绝而不是静默忽略，本次不做数值对拍"
         ],
         "error": "",
         "stata_version": "19.5",

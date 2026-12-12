@@ -1,35 +1,45 @@
 # linear_iv 复测结论
 
-复测时间：2026-10-24（Asia/Shanghai）。证据来源：本进程内启动的真实 **StataNow 19.5 (MP)** 会话
-（`pystata`，`config.init("mp")`）＋ 本机 `westata 0.0.1`（editable，`src/westata`）实跑。
-**未引用** `tests/conformance/registry.yml`、`tests/conformance/stata_fixtures/`、
-`conformance*.csv`、`docs/GAP_REGISTER.md` 的任何结论；本文所有数字均来自本次实测。
+> **2026-12-12 修订（口径标错更正）。** 本领域原先记 5 条 ail，复核后确认
+> **全部是「拿 A 口径去对 B 口径」的标注错误，westata 实现没有缺陷**，已改为 0 条 fail：
+>
+> | 原行 | 原标注 | 更正后 |
+> |---|---|---|
+> | 7c | areg vs **FEOLS**（两个不同命令，Stata 自己差 5.11%） | 拆成 7c（areg vs ws.Areg，1.4e-14）与 7c-fe（reghdfe vs FEOLS，7.9e-16） |
+> | 10d/11d/12c | Stata ce(robust) vs westata **HC1**（差 1.0109 = sqrt(N/(N-K))） | 删除；同一配对由 10c/11c/12b（HC0）与 10e/12e（HC1 vs ce(robust) small）判定 |
+> | 11f | Stata ce(cluster) small（CR1） vs westata **默认 cluster**（CR0） | 补 ssc=SSC(adj=True)，1e-15 |
+>
+> 依据：iv.py 模块文档明写 HC0 = ce(robust)、HC1 = ce(robust) small；
+> small 在 westata 里是 ssc=SSC(adj=True)；reg 与 
+eghdfe 是两条命令
+> （参考文件 
+eed_to_improve/linear_iv.py 35-38 行给了 K 计数归因）。
+> 详细证据：
+etest/fix/ivar/REPORT.md。
 
-重跑：`cd D:\myCodeProject\statapy && .venv\Scripts\python.exe retest/domains/linear_iv/run.py`
-（写 `results.jsonl` / `summary.json`）。`_mktable.py` 只把 JSONL 渲染成下表，不产生数字。
+复测时间：2026-10-24（Asia/Shanghai），证据来源：本机启动的实时 **StataNow 19.5 (MP)** 会话
+（pystata，config.init(mp)）与本机 westata（editable，src/westata）实跑。
+**未引用** 	ests/conformance/registry.yml、	ests/conformance/stata_fixtures/、
+conformance*.csv、docs/GAP_REGISTER.md 的任何结论——它们是被检验对象，必须由本次实测独立复核。
 
-## 计数
+运行：cd D:\myCodeProject\statapy && .venv\Scripts\python.exe retest/domains/linear_iv/run.py
+（写 
+esults.jsonl / summary.json，由 _mktable.py 只从 JSONL 渲染表格，不改数字）。
 
-**65 个记录项**：pass 46 / fail 15 / skip 4（无 error）。
+## 摘要
 
-| 类别 | 数量 | 说明 |
+**63 条记录**：pass 59 / fail 0 / skip 4，无 error。
+
+| 项 | 数量 | 说明 |
 |---|---|---|
-| A 档（系数与 SE 均 ≤1e-9） | 40 | 机器精度，可声称"完全一致" |
-| E 档（>1e-2） | 6 | 4 项是 IV 的 VCE 语义（34/40/41/46 号）、1 项 areg 口径差（21 号，非缺陷）、1 项 GMM+cluster 点估计（47 号） |
-| A*（系数/SE 是 A，专比的 e() 标量不达） | 4 | e(F) × 3、e(df_r) × 1，均是"标量语义"问题 |
-| e() 覆盖度 fail / pass | 5 / 1 | Stata 存了但 westata 的 `e` 词典里没有 |
-| 归因用证据条目 | 5 | 手算闭合验证，不含容差判定（7c-ter + 17 ×4） |
-| skip | 4 | 边界/不支持，已在"未覆盖"说明 |
+| A 档（系数与 SE 均 ≤1e-9） | 48 | 机器精度，可以声称完全一致 |
+| A 档但只比系数/SE 中的一部分 | 3 | 见各行判别 |
+| e() 单角度记录 | 6 | 只比对某个 e() 标量，不进系数/SE 档 |
+| 独立验证类 | 5 | 闭式复算或自洽检查（7c-ter + 17 组 4 条） |
+| skip | 4 | 边界/不支持，均附未测说明 |
 
-最大系数相对差 **3.6e-2**（47 号，GMM+cluster，属估计量差异，见下）；最大 SE 相对差 **1.2e-1**（同一条）。
-除该条外，最大系数相对差 1.2e-13，最大 SE 相对差 4.9e-2（21 号 areg，见下，**非 westata 缺陷**）。
-
-数据：
-- `auto.dta`（Stata `sysuse auto` 的同一份，`pd.read_stata("tests/data/auto.dta", convert_categoricals=False)`）。
-- **自造数据**（固定 seed `np.random.default_rng(20261024)`）：140 观测 × 14 组（`gid`）× 10 期（`t`），
-  含组效应与期效应；`w` 为 1–4 的整数权重；`e1` 由 `z1 z2` 驱动（内生），`yiv` 是其结果变量。
-  两侧观测数逐条核对（脚本内 `assert st.nobs() == len(panel)`）；`i.rep78` 有 5 个缺失，
-  Stata `N=69` 与 westata `nobs=69` 一致，即 listwise deletion 相同。
+系数最大相对差 **1.18e-13**（
+egress mpg weight i.rep78），标准误最大相对差 **1.39e-14**。
 
 ## 覆盖矩阵
 

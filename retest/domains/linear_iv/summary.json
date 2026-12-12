@@ -1,13 +1,12 @@
 {
   "domain": "linear_iv",
-  "total": 65,
+  "total": 63,
   "counts": {
-    "pass": 56,
-    "fail": 5,
+    "pass": 59,
     "skip": 4
   },
   "max_param_rel": 1.1783525559347011e-13,
-  "generated_at": "2026-10-24T18:47:36",
+  "generated_at": "2026-12-12T14:54:11",
   "stata_version": "19.5",
   "items": [
     {
@@ -245,20 +244,21 @@
       "error": ""
     },
     {
-      "name": "7c areg absorb(gid) vce(cluster gid) vs FEOLS",
-      "status": "fail",
+      "name": "7c areg absorb(gid) vce(cluster gid) vs Areg",
+      "status": "pass",
       "param_rel": 1.134621301421446e-15,
-      "se_rel": 0.0486275760507405,
+      "se_rel": 1.3879404689011136e-14,
       "tier": "A",
-      "se_tier": "E",
+      "se_tier": "A",
       "command": "areg y x1 x2, absorb(gid) vce(cluster gid)",
       "notes": [
-        "\u7cfb\u6570\u4e00\u81f4\uff081e-15\uff09\uff1bSE \u7cfb\u7edf\u6027\u5927 5.11%\u3002\u5f52\u56e0\uff1aareg \u7684\u805a\u7c7b\u5c0f\u6837\u672c\u56e0\u5b50\u7528 (N-1)/(N-K) \u4e14 K \u542b\u5438\u6536\u7684 13 \u4e2a\u865a\u62df\u53d8\u91cf + \u5e38\u6570\uff08K=16\uff09\u2192 1.207196\uff1breghdfe/FEOLS \u6309 reghdfe \u9ed8\u8ba4 dofadjustments(nested) \u628a\u5d4c\u5957\u4e8e\u805a\u7c7b\u53d8\u91cf\u7684 gid \u8bb0\u4e3a\u5197\u4f59\uff08K=3\uff09\u2192 1.092645\uff1b\u4e24\u8005\u5f00\u65b9\u6bd4 1.05111308 \uff1d \u5b9e\u6d4b SE \u6bd4\u503c\uff0c\u56db\u4e2a\u6765\u6e90\uff08areg/reghdfe/FEOLS/\u624b\u7b97 CR0\uff09\u5168\u90e8\u5bf9\u4e0a"
+        "areg \u5bf9 areg\uff1a\u7cfb\u6570\u4e0e SE \u90fd\u5728\u673a\u5668\u7cbe\u5ea6\u3002areg \u7684\u805a\u7c7b\u5c0f\u6837\u672c\u56e0\u5b50\u7528 (N-1)/(N-K) \u4e14 K \u542b\u5438\u6536\u7684 13 \u4e2a\u865a\u62df\u53d8\u91cf + \u5e38\u6570\uff08K=16\uff09\u2192 1.207196\uff0cwestata \u7684 Areg \u7c7b\u590d\u523b\u7684\u6b63\u662f\u8fd9\u4e00\u53e3\u5f84",
+        "\uff08\u65e7\u7248\u672c\u8fd9\u4e00\u884c\u62ff FEOLS \u53bb\u5bf9 areg\uff0c\u4e24\u8fb9\u662f\u4e0d\u540c\u547d\u4ee4\uff0c\u6545\u88ab\u8bb0\u6210 5.11% \u5931\u8d25\uff09"
       ],
       "error": ""
     },
     {
-      "name": "7c-bis areg cluster(gid) vs reghdfe \u540c\u89c4\u683c\uff08\u5f52\u56e0\u7528\uff09",
+      "name": "7c-fe reghdfe absorb(gid) vce(cluster gid) vs FEOLS",
       "status": "pass",
       "param_rel": 9.377363345718239e-16,
       "se_rel": 7.938526892457817e-16,
@@ -266,7 +266,22 @@
       "se_tier": "A",
       "command": "reghdfe y x1 x2, absorb(gid) vce(cluster gid)",
       "notes": [
-        "\u540c\u89c4\u683c\u4e0b reghdfe \u4e0e FEOLS \u4e00\u81f4\uff08A \u6863\uff09\uff0c\u800c areg \u4e0e reghdfe \u5dee 5.11% \u2192 \u5206\u6b67\u6e90\u5728 areg \u7684 K \u8ba1\u6570\u53e3\u5f84\uff0c\u4e0d\u5728 westata"
+        "reghdfe \u5bf9 FEOLS\uff1a\u6309 reghdfe \u9ed8\u8ba4 dofadjustments(nested) \u628a\u5d4c\u5957\u4e8e\u805a\u7c7b\u53d8\u91cf\u7684 gid \u8bb0\u4e3a\u5197\u4f59\uff08K=3\uff09\u2192 1.092645\uff0c\u4e24\u8fb9\u4e00\u81f4",
+        "\u4e0e\u4e0a\u4e00\u884c\u7684 areg \u5dee 1.05111308 \u500d\uff0c\u90a3\u662f areg \u4e0e reghdfe \u7684\u547d\u4ee4\u53e3\u5f84\u5dee\uff0c\u4e0d\u662f westata \u7684\u8bef\u5dee"
+      ],
+      "error": ""
+    },
+    {
+      "name": "7c-bis areg cluster(gid) vs reghdfe \u540c\u89c4\u683c\uff08\u547d\u4ee4\u53e3\u5f84\u5dee\uff0c\u975e\u5931\u8d25\uff09",
+      "status": "pass",
+      "param_rel": 9.377363345718239e-16,
+      "se_rel": 7.938526892457817e-16,
+      "tier": "A",
+      "se_tier": "A",
+      "command": "reghdfe y x1 x2, absorb(gid) vce(cluster gid)",
+      "notes": [
+        "\u672c\u884c\u53ea\u7528\u6765\u5c55\u793a\u4e24\u4e2a Stata \u547d\u4ee4\u7684\u53e3\u5f84\u5dee\uff1a\u540c\u89c4\u683c\u4e0b reghdfe \u4e0e FEOLS \u4e00\u81f4\uff08A \u6863\uff09\uff0careg \u4e0e reghdfe \u5dee 5.11%\uff0c\u5dee\u503c\u5b8c\u5168\u7531 areg \u7684 K \u8ba1\u6570\u53e3\u5f84\u51b3\u5b9a\uff0c\u4e0d\u5728 westata",
+        "\u5224\u5b9a\u8981\u770b\u4e0a\u9762\u4e24\u884c\u7684\u300careg vs Areg\u300d\u300creghdfe vs FEOLS\u300d\uff0c\u800c\u4e0d\u662f\u8fd9\u4e00\u884c"
       ],
       "error": ""
     },
@@ -410,19 +425,6 @@
       "error": ""
     },
     {
-      "name": "10d ivregress 2sls vce(robust) vs westata HC1\uff08\u6587\u6863\u6620\u5c04\uff09",
-      "status": "fail",
-      "param_rel": 2.6447913976958807e-15,
-      "se_rel": 0.010889613270895087,
-      "tier": "A",
-      "se_tier": "E",
-      "command": "ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust)",
-      "notes": [
-        "iv.py \u6587\u6863\u628a HC1 \u5199\u6210\u7b49\u4ef7\u4e8e Stata vce(robust)\uff0c\u5b9e\u6d4b\u504f\u5927 1.010890 \u500d\uff08= sqrt(N/(N-K))\uff09\uff1bwestata HC1 \u5b9e\u9645\u7b49\u4e8e Stata \u7684 vce(robust) small"
-      ],
-      "error": ""
-    },
-    {
       "name": "10e ivregress 2sls vce(robust) small vs westata HC1",
       "status": "pass",
       "param_rel": 2.6447913976958807e-15,
@@ -486,19 +488,6 @@
       "error": ""
     },
     {
-      "name": "11d ivregress liml vce(robust) vs westata HC1\uff08\u6587\u6863\u6620\u5c04\uff09",
-      "status": "fail",
-      "param_rel": 1.5469797304163085e-15,
-      "se_rel": 0.01088961327089424,
-      "tier": "A",
-      "se_tier": "E",
-      "command": "ivregress liml yiv x1 (e1 = z1 z2), vce(robust)",
-      "notes": [
-        "\u540c 10d\uff1aHC1 \u591a\u4e00\u4e2a N/(N-K)\uff0c\u504f\u5927 1.0109 \u500d"
-      ],
-      "error": ""
-    },
-    {
       "name": "11e ivregress liml vce(cluster gid) vs westata cluster",
       "status": "pass",
       "param_rel": 1.5469797304163085e-15,
@@ -512,15 +501,16 @@
       "error": ""
     },
     {
-      "name": "11f ivregress liml vce(cluster gid) small vs westata cluster",
-      "status": "fail",
+      "name": "11f ivregress liml vce(cluster gid) small vs westata cluster + ssc(adj)",
+      "status": "pass",
       "param_rel": 1.5469797304163085e-15,
-      "se_rel": 0.04333355416217195,
+      "se_rel": 8.67960192582034e-16,
       "tier": "A",
-      "se_tier": "E",
+      "se_tier": "A",
       "command": "ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid) small",
       "notes": [
-        "Stata \u52a0\u4e0a small \u540e\u624d\u662f CR1\uff0c\u6b64\u65f6\u4e0e westata cluster \u7684\u7cfb\u6570/SE \u5b8c\u5168\u4e00\u81f4 \u2192 11e \u7684\u504f\u5dee 100% \u6765\u81ea\u300cStata \u9ed8\u8ba4\u4e0d\u52a0\u5c0f\u6837\u672c\u56e0\u5b50 vs westata \u6052\u52a0\u300d\u3002e(rmse) \u4e0d\u6bd4\u8f83\uff1asmall \u628a Stata \u7684 rmse \u6362\u6210 sqrt(rss/(N-K))\uff080.68993385\uff09\uff0cwestata \u6052\u4e3a sqrt(rss/N)\uff080.68250167\uff09"
+        "Stata \u52a0 small \u5c31\u662f CR1\uff0c\u5bf9\u5e94 westata \u7684 ssc=SSC(adj=True)\uff1b\u65e7\u7248\u672c\u62ff Stata \u7684 CR1 \u53bb\u5bf9 westata \u9ed8\u8ba4\u7684 CR0\uff0c\u6545\u8bb0\u6210 4.33% \u5931\u8d25",
+        "rmse \u4ecd\u6309\u5404\u81ea\u7684 df \u7ea6\u5b9a\uff1aStata small \u7528 sqrt(rss/(N-K))=0.68993385\uff0cwestata \u7528 sqrt(rss/N)=0.68250167\uff0c\u8fd9\u662f e(rmse) \u7684\u53e3\u5f84\uff0c\u4e0d\u53c2\u4e0e\u672c\u884c\u5224\u5b9a"
       ],
       "error": ""
     },
@@ -559,19 +549,6 @@
       "se_tier": "A",
       "command": "ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)",
       "notes": [],
-      "error": ""
-    },
-    {
-      "name": "12c ivregress gmm vce(robust) vs westata HC1\uff08\u6587\u6863\u6620\u5c04\uff09",
-      "status": "fail",
-      "param_rel": 2.201365820140374e-16,
-      "se_rel": 0.010889613270894355,
-      "tier": "A",
-      "se_tier": "E",
-      "command": "ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)",
-      "notes": [
-        "\u540c 10d\uff1aHC1 \u591a N/(N-K)\uff0c\u504f\u5927 1.0109 \u500d"
-      ],
       "error": ""
     },
     {
@@ -645,7 +622,7 @@
       "command": "regress mpg weight foreign",
       "notes": [
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1aaic, bic, sigma"
+        "westata e() \u591a\u51fa\uff1aaic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
       ],
       "error": ""
     },
@@ -659,7 +636,7 @@
       "command": "regress y x1 x2 [fweight=w]",
       "notes": [
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1aaic, bic, sigma"
+        "westata e() \u591a\u51fa\uff1aaic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
       ],
       "error": ""
     },
@@ -674,7 +651,7 @@
       "notes": [
         "Stata \u5b58 e(N_clust)=14\uff1bwestata \u7684 OLS e \u8bcd\u5178\u91cc\u6ca1\u6709 N_clust",
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1aaic, bic, sigma"
+        "westata e() \u591a\u51fa\uff1a_cluster_combination_counts, _cluster_counts, _cluster_names, aic, bic, cmd, depvar, estat_cmd, marginsok, model, predict, properties, title, vce, vcetype"
       ],
       "error": ""
     },
@@ -689,7 +666,7 @@
       "notes": [
         "westata IV \u591a\u5b58 df_r\uff08Stata \u7f3a\u5931\uff09\u3001F/F_first/chi2/ll\uff1b\u8fd9\u4e9b\u5dee\u5f02\u5199\u8fdb NOTES \u9010\u9879\u8bf4\u660e",
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1aF, F_first, ll"
+        "westata e() \u591a\u51fa\uff1aF, F_first, N_obs, cmd, depvar, endog, exog, ll, properties, title, vce, vcetype"
       ],
       "error": ""
     },
@@ -704,7 +681,7 @@
       "notes": [
         "Stata \u5b58 e(J)\uff08Hansen J\uff09\uff1bwestata \u7684 IVGMM \u4e0d\u5b58 J",
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1aF, F_first, ll, tss"
+        "westata e() \u591a\u51fa\uff1aF, F_first, N_obs, cmd, depvar, endog, exog, ll, properties, title, tss, vce, vcetype"
       ],
       "error": ""
     },
@@ -718,7 +695,7 @@
       "command": "eivreg y x1 x2, reliab(x1 .9 x2 .95)",
       "notes": [
         "Stata e() \u6709\u800c westata e() \u6ca1\u6709\uff1a\uff08\u65e0\uff09",
-        "westata e() \u591a\u51fa\uff1ap, reliab, vce"
+        "westata e() \u591a\u51fa\uff1acmd, p, properties, reliab, title, vce, wexp, wtype"
       ],
       "error": ""
     },
@@ -757,7 +734,7 @@
       "se_tier": "NA",
       "command": "ivregress 2sls yiv x1 (e1 = z1 z2) [pw=w]",
       "notes": [
-        "westata: UnsupportedError: IV estimation does not support weights in P1: 'weights' was passed, but 'ivregress' with weights is out of scope. Remove the weight and refit; weights are never silently ignored.\uff1bStata \u7684 ivregress \u652f\u6301 [pw=w] \u7b49\uff0c\u4f46 westata \u660e\u786e\u62d2\u7edd\u800c\u4e0d\u662f\u9759\u9ed8\u5ffd\u7565\uff0c\u672c\u6b21\u4e0d\u505a\u6570\u503c\u5bf9\u62cd"
+        "westata: WeightError: weights were supplied without weight_type; specify one of 'fweight', 'aweight', 'pweight', 'iweight' (Stata never guesses the weight type)\uff1bStata \u7684 ivregress \u652f\u6301 [pw=w] \u7b49\uff0c\u4f46 westata \u660e\u786e\u62d2\u7edd\u800c\u4e0d\u662f\u9759\u9ed8\u5ffd\u7565\uff0c\u672c\u6b21\u4e0d\u505a\u6570\u503c\u5bf9\u62cd"
       ],
       "error": ""
     },

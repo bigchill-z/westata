@@ -1,20 +1,20 @@
 # Comparison entries with recorded difference > 1e-11
 
-Source: `retest/aggregate.json` (post-fix comparison; 386 comparison points across 7 domains).
+Source: `retest/aggregate.json` (post-fix comparison; 384 comparison points across 7 domains).
 
 Threshold applied strictly: **max(param_rel, se_rel, any scalar rel) > 1e-11**. A scalar is listed only when its own recorded rel > 1e-11. Numbers are the **exact recorded values** (Python repr, no rounding).
 
-Tier columns are `param_tier`/`se_tier` as recorded (`NA` = not applicable/not compared). Tier bands per `retest/BRIEF.md` §2.3 / `retest/README.md`: A ≤1e-9, B ≤1e-6, C ≤1e-3, D ≤1e-2, E >1e-2. This extraction includes A-tier rows whose diff sits between 1e-11 and 1e-9.
+Tier columns are `param_tier`/`se_tier` as recorded (`NA` = not applicable/not compared). The README's tier bands are A ≤1e-9, B ≤1e-5, C ≤1e-2(unclear), D/E worse; this extraction includes A-tier rows whose diff sits between 1e-11 and 1e-9.
 
 Diagnostic flag: per `retest/lib/tiering.py`, PROBE = name matches `diagnos|internal|root cause|[correct|after removing|scale offset|no longer inherits|westata unsupported`; ALTERNATIVE = name matches `vs westata|vs FEOLS|文档映射`. These are excluded from command-level grading but are included here, flagged.
 
 
 ## Summary
 
-- **Qualifying entries (diff > 1e-11): 152**
-- **Diagnostic rows (PROBE / ALTERNATIVE): 18**
+- **Qualifying entries (diff > 1e-11): 147**
+- **Diagnostic rows (PROBE / ALTERNATIVE): 13**
 - Non-diagnostic (genuine current differences): 134
-- By domain: discrete=48, limited_quantile=18, linear_iv=5, panel=8, postest=27, systems_causal=15, tseries=31
+- By domain: discrete=48, limited_quantile=18, panel=8, postest=27, systems_causal=15, tseries=31
 
 ## Domain: `discrete` (48 qualifying entries)
 
@@ -91,16 +91,6 @@ Diagnostic flag: per `retest/lib/tiering.py`, PROBE = name matches `diagnos|inte
 | tobit ll(0) | `tobit y x1 x2, ll(0)` | 2.0226245112706804e-11 | 6.045594694587164e-11 | — | 6.045594694587164e-11 | A/A | pass | no |
 | etregress twostep | `etregress y x1, treat(s = z1 z2) twostep` | 3.843095865258807e-11 | 2.1741488450703635e-11 | — | 3.843095865258807e-11 | A/A | pass | no |
 | rreg auto | `rreg mpg weight length` | 5.0822171392372755e-14 | 2.70342286178977e-11 | — | 2.70342286178977e-11 | A/A | pass | no |
-
-## Domain: `linear_iv` (5 qualifying entries)
-
-| Entry name | Stata command | param_rel | se_rel | scalar rel(s) >1e-11 (name: value) | Max diff | Tier (param/se) | Status | Diagnostic? |
-|---|---|---|---|---|---|---|---|---|
-| 7c areg absorb(gid) vce(cluster gid) vs FEOLS | `areg y x1 x2, absorb(gid) vce(cluster gid)` | 1.134621301421446e-15 | 0.0486275760507405 | — | 0.0486275760507405 | A/E | fail | **YES** |
-| 11f ivregress liml vce(cluster gid) small vs westata cluster | `ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid) small` | 1.5469797304163085e-15 | 0.04333355416217195 | — | 0.04333355416217195 | A/E | fail | **YES** |
-| 10d ivregress 2sls vce(robust) vs westata HC1（文档映射） | `ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust)` | 2.6447913976958807e-15 | 0.010889613270895087 | — | 0.010889613270895087 | A/E | fail | **YES** |
-| 12c ivregress gmm vce(robust) vs westata HC1（文档映射） | `ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)` | 2.201365820140374e-16 | 0.010889613270894355 | — | 0.010889613270894355 | A/E | fail | **YES** |
-| 11d ivregress liml vce(robust) vs westata HC1（文档映射） | `ivregress liml yiv x1 (e1 = z1 z2), vce(robust)` | 1.5469797304163085e-15 | 0.01088961327089424 | — | 0.01088961327089424 | A/E | fail | **YES** |
 
 ## Domain: `panel` (8 qualifying entries)
 

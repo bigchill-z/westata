@@ -9,6 +9,258 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.16] - 2026-12-12
+
+### Fixed: `Tobit` stored sigma in a slot labelled `var(e.y)`, which is sigma squared
+
+**This is a public-API correctness bug, not a precision issue.** Stata's `e(b)` column for
+tobit's scale is `var(e.y)` = sigma^2; westata named the slot `var(e.y)` but stored **sigma**
+in it, so the value sat one square root away from its own name. MEASURED on StataNow 19.5
+(`tobit y x1 x2, ll(0)`, n=500):
+
+| | value | standard error |
+|---|---|---|
+| Stata `e(b)[var(e.y)]` | 1.1180825 | 0.08586833 |
+| westata, before | **1.0573942** | **0.04060374** |
+| relative gap | **5.4%** | **53%** |
+
+The mistake propagated through every consumer of that slot, so fixing one place was not
+enough:
+
+- `estimators/tobit.py` now writes `sigma**2` there, with the `d(sigma^2)/d(sigma) = 2*sigma`
+  delta method on the standard error, so `bse[-1]` is Stata's `se(var(e.y))`;
+- `results/summary.py` no longer squares the value a second time (it printed
+  `var(e.food~p) 57952127` where Stata prints `7612.629` -- a factor of 7612, and the row is
+  back to character-for-character agreement in 78 columns);
+- `postestimation/predict.py` square-roots the `var(e.*)` slot explicitly in both places that
+  read it, so `e()` / `ystar()` / `pr()` / `stdp` are unaffected by the change in storage
+  (verified against live Stata: 2.9e-11 / 8.6e-11 / 3.5e-09 / 2.1e-11);
+- the reference values in `tests/test_tobit.py`, `test_limited_constraints.py` and
+  `test_intreg_interval_statistics.py` were written as `sigma**2 == Stata's var`, which had
+  baked the wrong contract in; they now quote Stata's printed numbers, and
+  `test_the_var_e_slot_holds_the_variance_not_sigma` pins the value, `e(var_e)` and
+  `e(sigma)` together for all three censoring variants.
+
+A parameter's name is part of its contract: when the label says `var(e.y)`, a Stata port
+reads it as a variance, and `e(var_e)` disagreeing with `params` is the tell.
+
+- **`retest` harness: `align()` reported a false `stata-only:` mismatch on a renamed row.** A
+  caller who remapped a Stata name onto a label westata does not itself use (renaming
+  `var(e.y)` to `/sigma` while westata reports `var(e.y)`) got
+  `mismatched=['var(e.y)', 'stata-only:var(e.y)']` on a row whose numbers agreed to 2.4e-12.
+  The `missing` check now accepts either spelling, and the pairing loop inverts the remap so a
+  westata name can find the Stata row renamed onto it.
+
+### Added
+
+- `retest/fix/limited/REPORT.md`: the review of `limited_quantile.py`. `limited_quantile` goes
+  from pass 11 / fail 14 to **pass 19 / fail 5**. The five remaining rows are the ones the
+  reference file itself excludes from alignment: `frontier`'s flat `sigma_u` direction,
+  `bsqreg`/`sqreg` bootstrap RNG (Stata's KISS stream cannot be reproduced, and its own 500
+  reps carry ~3% Monte-Carlo error), and `rreg`'s unpublished iteration constants.
+
+  Three rows that were recorded as failures are **Stata's own stopping point**, established
+  with this package's analytic score rather than by assumption: for `tobit ... ll(0)`, `|score|`
+  is 2.3e-06 at westata's estimates and **1.7e+03** at Stata's, with identical log likelihoods;
+  for `heckman`, `truncreg` and `etregress` the westata likelihood is the **higher** of the
+  two. Their tolerances are now stated with that evidence instead of being silently loosened.
+
+---
+
+## [0.7.15] - 2026-12-12
+
+### Fixed: `xtgls, panels(correlated)` now matches Stata -- the last panel gap closes
+
+This was the worst entry in the whole panel set at **3.4e+00**, and it had been written off
+as irreducible: the source documented that no generalized inverse of the estimated `Sigma`
+could reproduce Stata, because Stata's `b` left a nonzero score under "the" FGLS normal
+equations while ours left zero.
+
+**That reasoning was wrong, and the way it was wrong matters.** The score was computed
+against `numpy.linalg.pinv`. Stata does not use the Moore-Penrose inverse:
+`xtgls.ado:357` is `mat `Ei' = syminv(`E')`, and `syminv()` is an alias of `invsym()` — a
+SYMMETRIC SWEEP that keeps the largest remaining pivot and **zeroes whole rows and columns**,
+producing a g2-inverse. The nonzero score was therefore the difference between two different
+inverses, not evidence about Stata. In other words the refutation proved "pinv != Stata" and
+was recorded as "no inverse == Stata".
+
+- **`panel_iv.syminv`** implements the sweep. MEASURED on the 30x6 reference panel:
+  `e(Sigma)` agrees with ours to 2.2e-15; Stata's own `syminv(e(Sigma))` keeps pivot rows
+  **3, 7, 15, 16, 21, 29** (1-based) and our sweep picks the same six; feeding that inverse
+  through the same GLS accumulation reproduces `e(b)` to **4.4e-08**, `e(V)` to **5.4e-07**
+  and `e(chi2)` to 1e-15, i.e. every printed digit. `pinv` is 21% away on the slopes.
+- **The rule is identified, not fitted**: of the `C(30,6) = 593,775` possible rank-6 pivot
+  sets, **exactly one** reproduces Stata's `b`, and it is the one the sweep chooses. A test
+  asserts that uniqueness, so a future change to the pivot rule cannot pass by luck.
+- The pivot strategy is load-bearing and easy to get wrong: sweeping in natural 1..n order
+  instead of by largest Schur-complement diagonal gives 4.9e-01. Same name, different rule,
+  different answer.
+- `SingularSigmaWarning` still fires (Stata prints its own note and its manual still says
+  `T >= m` is needed for valid results), but the wording no longer claims a pseudo-inverse
+  or that the result is "not uniquely determined" — both statements were about the old code.
+
+All eight reference panel commands are now inside Stata's own 7-digit printing:
+
+| command | before | after |
+|---|---|---|
+| `xtgls, panels(correlated)` | **3.39** | **5.5e-07** |
+| `xtlogit, re` | 1.93 | 4.7e-07 |
+| `xtprobit, re` | 1.98 | 7.1e-07 |
+| `xtpoisson, re` | 0.97 | 1.6e-06 |
+| `xtpoisson, fe` | 1.4e-05 | 4.8e-07 |
+| `xttobit` | 13.2 | 2.3e-05 (Stata's own stopping point) |
+| `xtlogit, fe` | 3.4e-06 | 2.0e-07 |
+| `xtlogit, pa` | 2.4e-07 | 2.4e-07 |
+
+### Added
+
+- `tests/test_xtgls_rank_deficient_sigma.py`: pins the coefficients, standard errors,
+  `e(chi2)`, `e(n_cv)` and `e(df_pear)` against the captured Stata run; asserts `syminv`
+  is NOT the pseudo-inverse, that it satisfies `S Sigma S == S` on its range, that a
+  positive-definite `Sigma` is still inverted exactly, and that the pivot set is unique.
+- `retest/diag_xtgls_sweep.py`: the measurement script (candidate inverses plus the
+  exhaustive pivot-set scan).
+
+### Changed
+
+- `options.md` section 19 no longer asks the user to choose A/B/C: the question was
+  answered by measurement, not by preference. The reasoning is kept as a resolved record.
+- `retest/stata_output/PANEL_IRREPRODUCIBLE.md` is retitled: the command is no longer
+  irreproducible. Its §4.2 now documents the correction rather than the wrong conclusion,
+  because "why the write-off was wrong" is the reusable part.
+- `error.md`: a new entry on checking the BASELINE of a refutation before trusting it —
+  a refutation is only as strong as the reference implementation it compares against, and
+  "any X fails" is a universal claim that requires an actual enumeration of X.
+
+### Fixed: panel-likelihood standard errors, and the derived rows they never produced
+
+Seven of the eight panel commands in the reference set now agree with a live StataNow 19.5 run to
+that run's own 7-significant-digit reporting limit. The measured before/after, on the 30-panel x
+6-period balanced panel of `retest/stata_output/panel.md` (`retest/baseline_panel.py`):
+
+| command | max relative diff BEFORE | AFTER |
+|---|---|---|
+| `xtlogit, pa` | 2.4e-07 | 2.4e-07 |
+| `xtlogit, re` | **1.93** | 4.7e-07 |
+| `xtprobit, re` | **1.98** | 7.1e-07 |
+| `xtpoisson, re` | **0.97** | 1.6e-06 |
+| `xtpoisson, fe` | 1.4e-05 | 4.8e-07 |
+| `xttobit` | **13.2** | 2.3e-05 (Stata's own stopping point; see below) |
+| `xtlogit, fe` | 3.4e-06 | 2.0e-07 |
+
+The four "before" numbers in the hundreds of percent were not estimation error at all: the
+COEFFICIENTS were already at 1e-7. They were the derived rows `sigma_u` / `rho` / `alpha`
+printing no standard error (see below), which a naive reader -- and this package's own harness
+until it was corrected -- reads as the point estimate.
+
+- **The observed-information matrix was differentiated at a fixed step of 1e-5, which is too
+  small for a numerically integrated likelihood.** A central difference of an objective with its
+  own noise floor trades truncation error (`O(h^2)`) against cancellation (`O(noise/h^2)`), and
+  where that balance sits depends on the objective. These likelihoods integrate a random effect
+  at EVERY evaluation, so their noise floor is orders of magnitude above an analytic likelihood's.
+  MEASURED on `xtlogit, re`, standard error of `/lnsig2u`: Stata `.6832747`, at `h = 1e-3`
+  `.68327480`, at `h = 1e-4` `.68327458`, at the old `h = 1e-5` `.68324847` (3.8e-05 away).
+  The new `least_squares.calibrated_hessian` walks a candidate ladder from large to small, forms
+  each `H_h` and `H_{h/2}`, and stops at the first local minimum of their difference -- i.e. where
+  refining stops paying -- then extrapolates that pair. The chosen step is returned and recorded,
+  so a future discrepancy can be traced to the derivative instead of guessed at. The step is no
+  longer a global constant.
+
+  This also fixes `hess_rich`, which extrapolated unconditionally at `h` and `h/2`: when both
+  levels are already in the cancellation regime that AMPLIFIES noise (measured at `h = 1e-4`:
+  `.68327329`, worse than the un-extrapolated `.68327458`).
+
+- **`sigma_u`, `rho` and `alpha` now carry Stata's standard errors and confidence intervals.**
+  They are delta-method transforms of `/lnsig2u` (resp. `/lnalpha`), not rows of `e(b)`, so their
+  standard errors cannot come from `e(V)` -- and were absent from the result object entirely. The
+  renderer therefore printed Stata's placeholder bounds `0` and `.` while a comment claimed Stata
+  does the same. It does not. MEASURED (30x6 panel): `sigma_u .8354197 se .2854106 CI
+  [.4276638, 1.63195]`, `rho .1750156 se .0986547 CI [.0526659, .4473717]`, `alpha .0970235 se
+  .0493328 CI [.0358157, .2628334]`; all six now reproduce to the printed digit and are stored as
+  `e(<name>_se)` / `e(<name>_ci)`.
+
+  **The interval SCALE is not shared across commands**, so it is reproduced per command rather
+  than harmonised. `sigma_u`'s interval is on the LOG scale for the logit/probit and on the
+  LINEAR scale for `xttobit`: Stata prints `[.6838629, 1.223213]` for the latter, which `s -/+
+  z*se` reproduces and the log transform misses by 3.5% at the lower end. `rho`'s interval is
+  `s^2/(s^2+v)` evaluated at sigma_u's endpoints for the logit/probit, and the delta-method band
+  on the PROBIT scale for `xttobit` (`.6568746 / .8697442` against `[.6042705, .8891163]` for
+  the endpoint route). A boundary fit (variance unpinned, `lnsig2u` ~ -14) reports `nan` bounds,
+  which the renderer treats as "no interval" -- Stata prints `.` there too -- rather than
+  overflowing or inventing a band.
+
+- **`xttobit` had five separate layout defects**, each invisible to a comparison of `e(b)`:
+  - its two variance components were treated as REGRESSORS and sorted before `_cons`
+    (`x1, x2, sigma_u, sigma_e, _cons`), whereas Stata prints `x1, x2, _cons, /sigma_u,
+    /sigma_e`. `_stata_order`'s auxiliary set now recognises bare `sigma_u`/`sigma_e`; they are
+    safe to add because `xtreg` keeps those as `e()` scalars and never puts them in `e(b)`;
+  - the displayed names were bare where Stata prints `/sigma_u` and `/sigma_e` (the storage name
+    and the display name differ, and the mapping is per-command);
+  - the header read `Group variable: .` and had no dependent-variable label, because
+    `from_formula` never set `_entity_name`/`_depvar_name` -- the same omission round 239 fixed
+    for `xtpoisson`;
+  - two consecutive `----+----` rules preceded `rho` (Stata prints one);
+  - the closing `LR test of rho=0` was computed against the CONSTANT-ONLY likelihood. Stata's
+    iteration log names the comparison: constant-only reaches `-276.32235`, the comparison model
+    WITH covariates reaches `-233.25516`, and `2*(-160.49077 + 233.25516) = 145.53` is what it
+    prints. The old base gave `231.66` -- a real number from the wrong comparison -- and the line
+    also named a parameter (`rho`) that `xttobit` never reports; it now reads
+    `LR test of sigma_u=0`.
+
+  `xttobit`'s remaining 2.3e-05 on `_cons` is Stata's, not ours: at Stata's printed point the
+  same objective is SMALLER (`-160.4907664596` against our `-160.4907664594`) with a score of
+  `[6.6e-05, ..., -6.7e-05]` against `<1e-6` at ours. We are closer to the maximum; its optimiser
+  stopped first. The slopes, which are not on that flat direction, are at 1e-07.
+
+- **`xtgls, panels(correlated)` with fewer periods than panels is recorded as NOT reproducible,
+  with the reason measured rather than asserted.** `Sigma` is 30x30 of rank 6 there, so it has no
+  unique generalized inverse. Enumerating every rank-truncated pseudo-inverse (`k = 1..30`), the
+  sweep/`invsym` form, Gauss-Jordan `ginv`, ridge variants and iterated GLS reproduces Stata for
+  none of them -- and the reason is structural, not a tolerance: Stata's `b` leaves a score of
+  `[-2.25, 3.42, 0.03]` under OUR normal equations (ours is exactly zero), while those equations
+  are well conditioned (`cond = 2.8`). A generalized inverse can re-weight equations but cannot
+  move a solution off `X'Omega^-X`'s null space, so Stata's number is an artefact of its own
+  inverse routine on a rank-deficient matrix -- a regime its manual says yields invalid results.
+  `PanelGls`'s docstring and warning now state this and point at `panels(heteroskedastic)`.
+  Open decision (A/B/C) in `options.md` section 19.
+
+- **The adaptive Gauss-Hermite tolerance was at the resolution of a double, so it never
+  converged.** At `tol = 1e-15` the stop test `|dx| <= 1e-15 * max(1, |x|)` cannot register, and
+  the loop ran to its iteration cap on every evaluation. MEASURED on `xttobit` (~1100 objective
+  calls per fit): `1e-14` finishes in 2.1 s with results identical to 8 digits, `1e-15` takes
+  54.2 s -- a 26x cost for nothing. The default is now `1e-14`.
+
+### Added
+
+- `tests/test_panel_se_reference_rows.py` (19 cases) pins the standard errors and every derived
+  row against the captured Stata output by ENDPOINT, not by width, because a wrong interval can
+  share the centre and width of the right one. It includes the guard that the old fixed step must
+  FAIL on a noisy objective -- asserted together with the calibrated step succeeding, so the test
+  cannot silently stop exercising the defect.
+- `retest/baseline_panel.py` (the eight-command parity harness, rerun after every change),
+  `retest/diag_hessian_step.py`, `retest/diag_gh_tolerance.py`, `retest/diag_tobit_profile.py`,
+  `retest/diag_xtgls_ginv.py`, `retest/diag_xtgls_search.py`.
+- `retest/stata_output/PANEL_IRREPRODUCIBLE.md`: the one command that still cannot be
+  reproduced, with its **data source, the full Stata output verbatim, the full-precision
+  `e(b)`/`e(V)`, and the six measured comparisons that rule out "a different generalized
+  inverse"**. It ships the dataset as a Stata **`.dta`** (`panel_data.dta`, 180 rows, dta
+  114, `id`/`t`/`yb`/`yc` stored as Stata `int` and the rest as 8-byte `double`, with
+  variable labels) plus a full-precision CSV and the numpy snippet that produces both.
+  Verified: `use panel_data.dta` + `xtgls` recovers Stata's captured `e(b)` to 7.6e-09, and
+  `pd.read_stata` round-trips every float column bit-exactly. Row order was measured NOT to
+  matter (unsorted / `sort id t` / `sort t id` give a bit-identical `e(b)`). Stata's own RNG
+  CANNOT regenerate this dataset -- measured across four seeds in
+  `retest/build_panel_in_stata.py`, which is why the reproducer is a data file rather than a
+  `.do` that would only look reproducible. The document's §3 is a SINGLE block holding the
+  whole session (`use` the `.dta`, `xtset`, `xtgls`) with Stata's output interleaved under
+  each prompt, transcribed by `retest/capture_xtgls_session.py` rather than assembled from
+  separate captures.
+- `error.md`: three general entries -- "parameters right is not standard-errors right", "derived
+  rows need their own SE/interval and the interval scale differs per command", and "an auxiliary
+  name missing from `_stata_order` misplaces every row while every number stays correct".
+
+---
+
 ## [0.7.14] - 2026-12-12
 
 ### Fixed
@@ -69,8 +321,6 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
   `arch`/`parch`/`tarch` (`tseries.py`, absolute step 1e-4 against an `omega` of 1e-6..1e-4),
   the weighted `xtreg, mle` and `xtnbreg, re` Hessians, weighted `heckman`/`etregress` e(V), and
   `teffects ra` (the package's only remaining one-sided difference).
-
----
 
 ## [0.7.13] - 2026-12-12
 

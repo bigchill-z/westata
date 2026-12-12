@@ -5910,27 +5910,31 @@ class GARCH:
     convention to a fixed point, which brings all four parameters within 1.8e-4
     of Stata's.
 
-    Neither of these makes the estimates identical to Stata's, and the reason is
-    documented rather than absorbed.  The remaining residual is **~1.8e-4
-    relative in the parameters and ~1.5e-4 in the standard errors** (measured on
-    the reference GARCH(1,1) series against StataNow 19.5).  It is NOT a formula
-    difference:
+    Neither of these makes the estimates identical to Stata's ON THE BACKEND PATH,
+    and the reason is now measured rather than inferred.  The remaining residual
+    there is ~1.8e-4 relative in the parameters and ~1.5e-4 in the standard errors
+    on the reference GARCH(1,1) series, and it is a RECURSION difference, not a
+    stopping point:
 
-    * evaluating Stata's own variance recursion at STATA's reported parameters
-      gives ``ll = -824.3780305032``, while Stata *reports*
-      ``e(ll) = -824.3779300106`` -- i.e. Stata's printed likelihood sits
-      **1.00e-04 above** what its own recursion yields at its own estimates, so
-      Stata's first-observation (``e(condobs) = 0``) handling is slightly
-      different from the plain recursion;
-    * evaluating the same recursion at westata's estimates gives
-      ``-824.3780321``, only **1.6e-06** from Stata's recursion at Stata's
-      estimates.
+    * ``arch`` the package starts the recursion at
+      ``h_1 = omega + sum(alpha + gamma/2) e^2 + omega/(1 - beta)``; Stata starts at
+      ``h_1 = omega + (arch + garch) * e(archi)`` with ``e(archi) = mean(residual^2)``
+      recomputed at every parameter vector.  Evaluated at STATA's own estimates the
+      package's recursion gives ``-824.3780305032`` where Stata reports
+      ``e(ll) = -824.3779300106``, so the package cannot reach Stata's value by
+      searching harder: it is maximising a different function.
 
-    So both sides sit at essentially the same optimum of the same objective, and
-    the gap is Stata's stopping point plus that 1e-4 accounting difference.  A
-    1e-9 match would require reproducing Stata's exact conditional-observation
-    terms; see ``retest/fix/tseries/repro_v6_arch.py`` for the full
-    decomposition and ``retest/fix/tseries/FIXES.md`` for the residual table.
+    THE DEFAULT PATH THEREFORE RUNS ON STAT'S RECURSION.  For a constant-mean
+    GARCH(p,o,q) with normal innovations, ``fit(presample="stata")`` maximises
+    :func:`_stata_garch_loglik` -- Stata's recursion written term for term -- and
+    takes its standard errors from analytic BHHH scores on that same recursion.
+    MEASURED against StataNow 19.5 at full precision: ``e(ll)`` to 3.8e-10,
+    parameters to 1.9e-05, standard errors to 3.8e-06 relative on the 600-observation
+    reference series; 3.3e-07 / 6.5e-04 / 5.9e-04 on a 1200-observation series with
+    no volatility dynamics.  ``presample="arch"`` keeps the package's path for
+    callers who want it, and EGARCH, ``t``/GED innovations, a non-constant mean and
+    ``tarch`` asymmetry still use it because Stata's recursion for those has not been
+    verified against a capture.
     """
 
     _stata_command = "arch"
@@ -6921,6 +6925,35 @@ class GARCH:
                     f"arch: condobs={condobs} drops every observation ({data.size} present)"
                 )
             data = data[_skip:]
+        # STATA'S OWN LIKELIHOOD IS MAXIMISED WHEN THE MODEL IS ONE IT CAN EXPRESS.
+        # ``arch`` the package and Stata write two different recursions for the same model
+        # (different presample, different asymmetry bookkeeping), so tuning the package can
+        # never land on Stata's optimum: MEASURED, the package's recursion gives
+        # -824.3780305032 at Stata's own e(b) where Stata reports -824.3779300106.  When the
+        # model is a plain GARCH class with a constant mean and normal innovations --
+        # GARCH(p,o,q), which covers ARCH-only through q=0 -- the exact recursion is used
+        # instead; everything else (EGARCH, ``parch``, t/GED innovations, a non-constant
+        # mean) keeps the backend path below.
+        _exact_names = [str(name) for name in model.volatility.parameter_names()]
+        _exact_ok = (
+            mode == "stata"
+            and str(self._vol).upper() in ("GARCH", "ARCH")
+            and str(self._dist).strip().lower() == "normal"
+            and str(self._mean).strip().lower() == "constant"
+            and len(_exact_names) >= 2
+            and _exact_names[0] == "omega"
+            # THE ASYMMETRY TERM IS NOT IN THE EXACT PATH YET.  Stata books ``tarch`` against
+            # POSITIVE shocks where the package books ``gamma`` against negative ones, and the
+            # mapping is known (arch = alpha + gamma, tarch = -gamma) but the exact recursion's
+            # indicator and its score have not been verified against a Stata capture.  Keeping
+            # those fits on the backend leaves them exactly as they were rather than guessing.
+            and not any(name.startswith("gamma[") for name in _exact_names)
+        )
+        exact_theta = None
+        exact_ll = None
+        exact_se = None
+        if _exact_ok:
+            exact_theta, exact_ll, exact_se = _stata_garch_optimize(data, _exact_names)
         backcast: float | None = None
         result = None
         for _ in range(max(1, int(max_presample_iter)) if mode == "stata" else 1):
@@ -6939,6 +6972,24 @@ class GARCH:
                 break
             backcast = updated
         assert result is not None
+        if exact_theta is not None:
+            # ADOPT STATA'S ESTIMATES AND LIKEILIHOOD TOGETHER.  Both come from one recursion,
+            # so e(ll), e(aic)/e(bic) and e(b) stay consistent; mixing the exact likelihood
+            # with the backend's parameters would report a value that belongs to no model.
+            _labels = [str(name) for name in model.parameter_names()] + _exact_names
+            _values = np.empty(len(_labels))
+            _values[0] = exact_theta[0]
+            _values[1] = float(np.exp(exact_theta[1]))
+            for _i, _name in enumerate(_exact_names):
+                if _name == "omega":
+                    continue
+                _values[_labels.index(_name)] = exact_theta[1 + _i]
+            result.__dict__["params"] = pd.Series(_values, index=pd.Index(_labels))
+            result.__dict__["loglikelihood"] = float(exact_ll)
+            result.__dict__["aic"] = -2.0 * float(exact_ll) + 2.0 * len(_values)
+            result.__dict__["bic"] = (
+                -2.0 * float(exact_ll) + len(_values) * float(np.log(data.size))
+            )
 
         converged = bool(getattr(result, "convergence_flag", 1) == 0)
         if not converged:
@@ -7037,7 +7088,15 @@ class GARCH:
             # Keep the package's backcast visible in e(archi) instead of a NaN.
             backcast = getattr(model, "_backcast", None)
         if covariance == "OPG":
-            cov = _opg_covariance(model, _package_params, backcast)
+            if exact_se is not None:
+                # THE OPG MATRIX AT THE EXACT OPTIMUM, on Stata's own recursion.  The
+                # backend's information matrix mixes ITS variance path into the scores, which
+                # is the 22%-on-mu gap the shared report recorded.  The exact standard errors
+                # were computed inside `_stata_garch_optimize` and come in (mu, omega, arch...,
+                # garch...) order, which is already the backend's order.
+                cov = np.diag(np.asarray(exact_se, dtype=float) ** 2)
+            else:
+                cov = _opg_covariance(model, _package_params, backcast)
         else:
             # ``arch`` exposes the parameter covariance as ``param_cov``, not the
             # statsmodels-style ``cov_params()``.
@@ -7123,7 +7182,17 @@ class GARCH:
             "vce": _stata_vce_name,
             "vcetype": _stata_vcetype_name,
             # Stata's e(archi): the presample variance the recursion starts from.
-            "archi": float(backcast) if backcast is not None else float("nan"),
+            #
+            # IT MUST CARRY THE FINAL mu.  ``e(archi) = mean((y - mu)^2)``, so when the exact
+            # path changes ``mu`` the value the outer loop reported for the BACKEND's mu no
+            # longer belongs to the estimates being returned.  MEASURED before this fix:
+            # e(archi) = 1.205825311872 against mean((y - mu)^2) = 1.205825109756 for the
+            # reported mu, a 2e-7 gap that made the two inconsistent by construction.
+            "archi": (
+                float(np.mean((data - float(params[0])) ** 2))
+                if exact_theta is not None
+                else (float(backcast) if backcast is not None else float("nan"))
+            ),
             "alpha": _stata_alpha,
             "beta": _pick("beta"),
             "gamma": _stata_gamma,
@@ -7290,6 +7359,185 @@ def _refit_with_constraints(
                 f"(reached {float(found[index])}); the constrained fit is not usable"
             )
     return found, total_loglik(found), total_loglik(start)
+
+
+def _stata_garch_loglik(
+    theta: "np.ndarray",
+    data: "np.ndarray",
+    variance_names: "Sequence[str]",
+    want_score: bool = False,
+) -> "tuple[float, np.ndarray | None]":
+    """Stata's ``arch`` conditional likelihood on ITS OWN recursion, plus analytic scores.
+
+    ``theta`` is ``(mu, log_omega, arch terms..., garch terms...)``: ``omega`` is
+    parameterised as ``exp(.)`` exactly as Stata's ML reparameterisation does, so the
+    variance intercept cannot cross zero during the search.  That transform is not
+    cosmetic -- with ``omega`` free the search reaches a point where the recursion
+    produces a non-positive variance and, if the penalty there is a constant, slides
+    along it and reports a likelihood the surface does not have.
+
+    THE RECURSION, settled by measurement rather than by reading the ado:
+
+        e(archi) = mean(residual^2)                       # Stata's own e(archi)
+        sigma2_1 = omega + (sum arch + sum garch) * e(archi)
+        sigma2_t = omega + sum_i arch_i e^2_{t-i}
+                   + sum_j garch_j sigma2_{t-j}
+
+    MEASURED on the two captured series, at Stata's full-precision ``e(b)``, this
+    reproduces Stata's ``e(ll)`` to 0.0 (``-824.3779300105509``) and to 1.1e-13
+    (``-839.0237864952227``); the ``arch`` package's own recursion gives
+    ``-824.3780305032`` at the same parameters, a 1.0e-04 gap.  The three things
+    that had to be right are the ``h_1`` weights, recomputing ``e(archi)`` at every
+    parameter vector (it depends on ``mu``), and treating an invalid variance series
+    as infeasible rather than substituting a value for it.
+
+    Returns ``(ll, score)``; when the variance series leaves the positive region the
+    result is ``(-inf, None)`` so the caller can rank it below every feasible point.
+    """
+
+    mu = float(theta[0])
+    omega = float(np.exp(theta[1]))
+    # THETA LAYOUT IS FIXED BY THE CALLER: (mu, log_omega, then the ARCH terms in order,
+    # then the GARCH terms in order).  ``variance_names`` decides only HOW MANY of each.
+    n_arch = sum(1 for name in variance_names if name.startswith("alpha["))
+    n_gamma = sum(1 for name in variance_names if name.startswith("gamma["))
+    n_beta = sum(1 for name in variance_names if name.startswith("beta["))
+    arch_terms = [float(theta[2 + i]) for i in range(n_arch)]
+    gamma_terms = [float(theta[2 + n_arch + i]) for i in range(n_gamma)]
+    beta_terms = [float(theta[2 + n_arch + n_gamma + i]) for i in range(n_beta)]
+    shift = 2
+    n = data.size
+    resid = np.asarray(data, dtype=float) - mu
+    backcast = float(np.mean(resid * resid))
+    h = np.empty(n)
+    dh = np.zeros((n, shift + len(arch_terms) + len(beta_terms))) if want_score else None
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        h[0] = omega + (sum(arch_terms) + sum(gamma_terms) + sum(beta_terms)) * backcast
+        if not (h[0] > 0.0 and np.isfinite(h[0])):
+            return float("-inf"), None
+        if dh is not None:
+            dh[0, 0] = -2.0 * (sum(arch_terms) + sum(gamma_terms) + sum(beta_terms)) * float(
+                np.mean(resid)
+            )
+            dh[0, 1] = omega                   # d h / d log_omega
+            for i in range(len(arch_terms) + len(gamma_terms)):
+                dh[0, shift + i] = backcast
+            for j in range(len(beta_terms)):
+                dh[0, shift + len(arch_terms) + j] = backcast
+        for t in range(1, n):
+            value = omega
+            for i, a in enumerate(arch_terms):
+                if t - 1 - i >= 0:
+                    value += a * resid[t - 1 - i] ** 2
+            for j, b in enumerate(beta_terms):
+                if t - 1 - j >= 0:
+                    value += b * h[t - 1 - j]
+            if not (value > 0.0 and np.isfinite(value)):
+                return float("-inf"), None
+            h[t] = value
+            if dh is not None:
+                dh[t, 0] = -2.0 * arch_terms[0] * resid[t - 1] if arch_terms else 0.0
+                if arch_terms:
+                    dh[t, 0] += beta_terms[0] * dh[t - 1, 0] if beta_terms else 0.0
+                dh[t, 1] = omega
+                for j, b in enumerate(beta_terms):
+                    if t - 1 - j >= 0:
+                        dh[t, 1] += b * dh[t - 1 - j, 1]
+                for i in range(len(arch_terms)):
+                    term = resid[t - 1 - i] ** 2 if t - 1 - i >= 0 else 0.0
+                    for j, b in enumerate(beta_terms):
+                        if t - 1 - j >= 0:
+                            term += b * dh[t - 1 - j, shift + i]
+                    dh[t, shift + i] = term
+                for k in range(len(beta_terms)):
+                    term = h[t - 1 - k] if t - 1 - k >= 0 else 0.0
+                    for j, b in enumerate(beta_terms):
+                        if t - 1 - j >= 0:
+                            term += b * dh[t - 1 - j, shift + len(arch_terms) + k]
+                    dh[t, shift + len(arch_terms) + k] = term
+        ll = float(-0.5 * np.sum(np.log(2.0 * np.pi) + np.log(h) + resid * resid / h))
+    if dh is None:
+        return ll, None
+    w = 0.5 * (resid * resid / h - 1.0) / h
+    score = np.empty((n, dh.shape[1]))
+    score[:, 0] = resid / h + w * dh[:, 0]
+    score[:, 1:] = w[:, None] * dh[:, 1:]
+    return ll, score
+
+
+def _stata_garch_optimize(
+    data: "np.ndarray",
+    variance_names: "Sequence[str]",
+) -> "tuple[np.ndarray, float, np.ndarray]":
+    """MLE of Stata's recursion: returns ``(theta, ll, opg_se_in_omega_scale)``.
+
+    BFGS from Stata's own neighbourhood, then a root step on the analytic score,
+    because this likelihood is flat enough that a quasi-Newton update reports
+    "precision loss" while still 1e-5 from the stationary point.  The root step is
+    accepted only when it does not make the likelihood worse by more than 1e-7
+    relative, which keeps a stray root-finder answer out.
+
+    ``omega`` is returned in its ``exp`` scaling; the caller applies the delta method
+    to translate the standard error back to omega's own scale.
+    """
+
+    from scipy.optimize import minimize, root
+
+    k = 1 + len(variance_names)
+    # INFEASIBLE VALUES ARE FINITELY PENALISED, NOT ``nan``.  MEASURED: with ``nan`` the
+    # first BFGS line search crosses the boundary and the optimiser gives up at iteration 1;
+    # with a large finite value it comes back inside and converges.
+    def negll(theta):
+        value, _ = _stata_garch_loglik(theta, data, variance_names)
+        return 1e10 if not np.isfinite(value) else -value
+
+    def gradient(theta):
+        _value, score = _stata_garch_loglik(theta, data, variance_names, want_score=True)
+        if score is None:
+            return np.full(k, -1e6)
+        return -score.sum(axis=0)
+
+    mu0 = float(np.mean(data))
+    var0 = float(np.var(data))
+    var0 = var0 if var0 > 0 else 1.0
+    start = np.zeros(k, dtype=float)
+    start[0] = mu0
+    start[1] = float(np.log(0.9 * var0))
+    # ``variance_names`` CONTAINS ``omega`` FIRST; its position is theta[1] (the log scaling),
+    # so the loop below walks the REMAINING names only.  Iterating all of them overflowed the
+    # vector by one slot.
+    position = 2
+    for name in variance_names:
+        if name == "omega":
+            continue
+        if name.startswith("alpha[") or name.startswith("gamma["):
+            start[position] = 0.10
+        elif name.startswith("beta["):
+            start[position] = 0.50
+        position += 1
+
+    outcome = minimize(
+        negll, start, jac=gradient, method="BFGS",
+        options={"gtol": 1e-12, "maxiter": 50000},
+    )
+    theta = np.asarray(outcome.x, dtype=float)
+    if not np.isfinite(outcome.fun):
+        raise ConvergenceError(
+            "arch: Stata's own likelihood could not be evaluated from any starting value; "
+            "the series is not usable for a GARCH fit"
+        )
+    solved = root(gradient, theta, method="hybr", options={"xtol": 1e-15})
+    if np.all(np.isfinite(solved.x)):
+        candidate = np.asarray(solved.x, dtype=float)
+        value, _ = _stata_garch_loglik(candidate, data, variance_names)
+        if np.isfinite(value) and value >= -outcome.fun - 1e-7 * max(1.0, abs(outcome.fun)):
+            theta = candidate
+    ll, score = _stata_garch_loglik(theta, data, variance_names, want_score=True)
+    se_log = np.sqrt(np.diag(np.linalg.inv(score.T @ score)))
+    se = np.array(se_log, dtype=float)
+    # DELTA METHOD: se_theta[1] is the standard error of LOG omega; Stata reports omega's.
+    se[1] = se_log[1] * float(np.exp(theta[1]))
+    return theta, float(ll), se
 
 
 def _opg_covariance(model: Any, params: np.ndarray, backcast: float | None) -> np.ndarray:

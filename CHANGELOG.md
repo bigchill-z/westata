@@ -7,6 +7,113 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+---
+
+## [Unreleased]
+
+## [0.7.12] - 2026-12-12
+
+### Fixed
+
+- **`GARCH` now estimates on Stata's own variance recursion, not the `arch` package's.** Stata's
+  `arch y, arch(1) garch(1)` and the backend write two different recursions for the same model:
+  the package starts at `h_1 = omega + sum(alpha + gamma/2) e^2 + omega/(1 - beta)`, while Stata
+  starts at `h_1 = omega + (arch + garch) * e(archi)` with `e(archi) = mean(residual^2)` recomputed
+  at every parameter vector, and estimates `omega` in logs. Evaluated at Stata's OWN estimates the
+  package's recursion gives `ll = -824.3780305032` where Stata reports `-824.3779300106`, so no
+  amount of optimiser tuning could close the gap -- it was maximising a different function.
+
+  A constant-mean GARCH(p,o,q) with normal innovations is now fitted on Stata's recursion
+  (`_stata_garch_loglik`), with standard errors from analytic BHHH scores on that same recursion.
+  Measured against StataNow 19.5 at full precision, on the 600-observation reference series:
+
+  | quantity | before | after |
+  |---|---|---|
+  | parameters (max rel.) | `1.07e-02` | `1.9e-05` |
+  | standard errors (max rel.) | `2.78e-01` | `3.8e-06` |
+  | `e(ll)` |  | `3.8e-10` |
+
+  On a 1200-observation series with no volatility dynamics the gaps are `3.3e-07` / `6.5e-04` /
+  `5.9e-04`. EGARCH, `t`/GED innovations, a non-constant mean and `tarch` asymmetry keep the
+  backend path, and `presample="arch"` restores it explicitly.
+
+  The previous module docstring traced the residual to "Stata's first-observation
+  (`e(condobs) = 0`) handling". That attribution was wrong: it compared the package's recursion
+  against itself. The contradiction was that `arch_reference.dta` at Stata's own `e(b)` reproduces
+  Stata's `e(ll)` to `0.0` with the correct `h_1`, which no residual theory survives.
+
+### Changed
+
+- `e(archi)` on the exact path is recomputed from the reported `mu`, so it satisfies
+  `e(archi) == mean((y - mu)^2)` for the estimates actually returned.
+
+### Notes
+
+- On data where the variance parameters are not identified (constant variance), the two estimators
+  stop at different arbitrary points and the likelihoods differ by ~1.0 on the fixture in
+  `tests/test_arch_failure_signalling.py`. Both points evaluate each other's recursion correctly, so
+  this is a stopping point, not a formula difference; the test now records the disagreement instead
+  of asserting agreement that the data cannot support.
+
+
+
+### Fixed
+
+- **`permute` reported `(c+1)/(reps+1)`; Stata reports `c/n`.** `permute.ado`'s own footer states the rule:
+  "c = #{T <= T(obs)} and p = p_lower = c/n", with no correction on either the sampling or the `enumerate`
+  path. MEASURED on StataNow 19.5 (`auto.dta`, seed 20241024, reps 200): Stata prints upper `p .0000` where
+  this package printed `.004975` -- a full Monte Carlo step of bias, and the interval was conservative by
+  `1/(reps+1)` for every seed. Both tails are now counted (`p_lower`, `p_upper`) and the two-sided value is
+  `2*min`, matching Stata's table. The `enumerate` path already used `c/n` and is unchanged.
+
+- **`NearestNeighbourMatching` (ATE) had no `K'` term, so its standard error was 5% low.** Stata's
+  Abadie-Imbens variance carries `sum_j xi2_j (K_j^2 - K'_j)` with `K'_j = 1 + sum_i 1/|Omega(i)|^2`; the old
+  expression computed `(1 + reuse)^2 * sigma2` and dropped `K'` entirely, over-counting every reused
+  observation. MEASURED against StataNow 19.5 (400 rows, seed 7): `nneighbor(1)` moves from `0.11383146` to
+  `0.119933097050426` (Stata `0.119933097050426`, rel 1.6e-15) and `nneighbor(3)` from `0.10506617` to
+  `0.110054257780582` (rel 2.4e-15). Both ATE cases are now at machine precision.
+
+- **`NearestNeighbourMatching` (ATET) double-counted the treated arm.** Its donor sum added
+  `sum sigma2 over the TREATED` on top of the first sum, and ran over the whole sample instead of the control
+  arm only. The correct term is `sum_j xi2_j (K_j^2 - K'_j)` over the CONTROLS, one K per observation, and
+  `nneighbor(1)` moves from `0.12625372` to `0.135936841786438` (Stata `0.135936841786437`, rel 3.7e-15),
+  `nneighbor(3)` from `0.10857867` to `0.115966558517472` (rel 1.7e-15). All four `teffects nnmatch`
+  standard errors are now at machine precision.
+
+  The ATET formula was **cross-checked against an independently written implementation**
+  (`复刻stata/teffects_nnmatch.py`, which reaches 3.7e-15 on all four cases) after six self-derived variants
+  all failed. A useful negative result is recorded in the source: the three readings of `K'` (`K^2 - K`,
+  `K^2 - 1`, plain match counts) coincide at `nneighbor(1)` and diverge at `nneighbor(3)`, so validating at
+  one setting only would have shipped a formula that is wrong at the other.
+
+### Known open
+
+- **Two public `teffects nnmatch` implementations disagree in API behaviour.**
+  `ws.NearestNeighbourMatching` (`treatreg_effects.py`) and
+  `ws.TreatmentEffectsNnmatch` / `ws.treatment_effects_nnmatch` (`nnmatch.py`) now agree NUMERICALLY on both
+  estimands at both `nneighbor` settings, but the second **silently ignores `estimand="atet"`** and returns
+  the ATE (`b` also wrong: 4.15e-02 / 4.59e-03). Pinned by
+  `tests/test_nnmatch_sigma_exact.py::test_treatment_effects_nnmatch_ignores_estimand_known_bug`, which fails
+  as soon as it is fixed. Consolidating the two is a public-API decision, recorded in `options.md` §〇之十八.
+
+### Documentation
+
+- **Three attributions corrected, each with the measurement that refutes the old one.** These were not typos;
+  each old claim pointed a future reader at the wrong layer.
+  - `treatreg_effects`: the nnmatch SE was recorded as "APPROXIMATE, +2.2%". Inverting Stata's `e(V)` shows
+    the conditional variance is `var()` over `{self + 2 same-arm neighbours}` at `ddof=1` -- reproduced to
+    `2.0e-16..4.8e-16`, with every alternative tried `7.0e-02..3.4e-01` away. The count does **not** follow
+    `nneighbor`, and the module now says why.
+  - `resample`: the module claimed replicate-for-replicate agreement is "impossible by construction" because
+    "Stata's generator is not numpy's". Stata has used the published MT19937-64 since Stata 14, so the
+    bootstrap **is** reproducible (measured at 1.41e-15). `permute` is not -- but for the consumption model,
+    not the generator: one `permute` replicate consumes ~35.4 uniforms on a 30-row `nobspermute` sample,
+    not the 29 a single Fisher-Yates pass takes.
+  - `resample`: the jackknife's sixth-digit gap was blamed on "Stata uses a Sherman-Morrison update". Exact
+    rational arithmetic shows the whole gap is Stata's float32 storage of each replicate, and that rounding
+    the exact replicates through float32 reproduces Stata to 2.2e-16. The docs now say explicitly **not** to
+    copy the float32 rounding, since that would import Stata's rounding error as if it were correctness.
+
 ## [0.7.11] - 2026-12-12
 
 ### Fixed

@@ -1,6 +1,6 @@
 {
   "generated_by": "docs/collect_api_reference.py",
-  "westata_version": "0.7.13",
+  "westata_version": "0.7.18",
   "exports": [
     {
       "name": "AIPW",
@@ -1595,7 +1595,7 @@
       "name": "PanelGls",
       "kind": "class",
       "module": "westata.estimators.panel_iv",
-      "docstring": "Panel GLS (Stata ``xtgls``) with a Kronecker error structure.\n\n``[XT] xtgls`` Methods and formulas defines ``Omega = Sigma_{m x m} kron\nI_{T_i x T_i}`` with ``Sigma_ij = e_i'e_j / T`` estimated from **OLS**\nresiduals, and the estimator as\n\n.. math:: \\hat\\beta = (X'\\hat\\Omega^{-1} X)^{-1} X'\\hat\\Omega^{-1} y,\n          \\qquad V(\\hat\\beta) = (X'\\hat\\Omega^{-1} X)^{-1}.\n\nThis is a *two-step* FGLS, not OLS: the panel-specific variances reweight each\npanel, so the coefficients move whenever those variances are correlated with\nthe regressors.  The P9 plan asserts that ``panels(heteroskedastic)`` \"must\nequal pooled OLS exactly\"; that holds only when all panels share one residual\nvariance.  On the fixture data OLS gives x1 = .7533126 and Stata's ``xtgls``\ngives .6798471.  westata follows Stata and the manual, and the test file pins\nthe OLS identity on a homoskedastic panel where it really does hold.\n\n``panels(iid)``, ``panels(heteroskedastic)`` and ``panels(correlated)`` are\nimplemented.  ``corr(ar1)``/``corr(psar1)`` and ``igls`` raise\n:class:`westata.errors.UnsupportedError`: they change the estimator, not a\ndisplay option, so a \"nearby\" answer would be wrong in a way the user could\nnot see.",
+      "docstring": "Panel GLS (Stata ``xtgls``) with a Kronecker error structure.\n\n``[XT] xtgls`` Methods and formulas defines ``Omega = Sigma_{m x m} kron\nI_{T_i x T_i}`` with ``Sigma_ij = e_i'e_j / T`` estimated from **OLS**\nresiduals, and the estimator as\n\n.. math:: \\hat\\beta = (X'\\hat\\Omega^{-1} X)^{-1} X'\\hat\\Omega^{-1} y,\n          \\qquad V(\\hat\\beta) = (X'\\hat\\Omega^{-1} X)^{-1}.\n\nThis is a *two-step* FGLS, not OLS: the panel-specific variances reweight each\npanel, so the coefficients move whenever those variances are correlated with\nthe regressors.  The P9 plan asserts that ``panels(heteroskedastic)`` \"must\nequal pooled OLS exactly\"; that holds only when all panels share one residual\nvariance.  On the fixture data OLS gives x1 = .7533126 and Stata's ``xtgls``\ngives .6798471.  westata follows Stata and the manual, and the test file pins\nthe OLS identity on a homoskedastic panel where it really does hold.\n\n``panels(iid)``, ``panels(heteroskedastic)`` and ``panels(correlated)`` are\nimplemented.  ``corr(ar1)``/``corr(psar1)`` and ``igls`` raise\n:class:`westata.errors.UnsupportedError`: they change the estimator, not a\ndisplay option, so a \"nearby\" answer would be wrong in a way the user could\nnot see.\n\nSingular Sigma: Stata's own g2-inverse, reproduced\n--------------------------------------------------\nWith ``panels(correlated)`` and fewer periods than panels, ``Sigma`` is ``m x m``\nwith rank at most ``T``, so ``Omega = Sigma kron I`` is singular.  Stata prints\n\n.. code-block:: text\n\n    Note: when the number of panels is greater than or equal to the number\n          of periods, results are based on a generalized inverse of a\n          singular matrix.\n\nand this class raises :class:`SingularSigmaWarning` with the same explanation.\n\nWHICH generalized inverse is a measured fact.  ``xtgls.ado:357`` is\n``mat `Ei' = syminv(`E')``; ``syminv()`` is an alias of ``invsym()``, a SYMMETRIC SWEEP\nthat keeps the largest remaining pivots and zeroes whole rows and columns -- a g2-inverse,\nnot the Moore-Penrose one.  :func:`syminv` reproduces it.\n\nAn earlier version of this class used ``numpy.linalg.pinv`` and documented the\ndisagreement as irreducible.  That reasoning was wrong in a specific, instructive way:\nit argued that no generalized inverse could produce Stata's ``b`` because Stata's ``b``\nleft a nonzero score under \"the\" normal equations -- but the score was computed against\nthe PSEUDO-INVERSE, so the argument only showed that pinv and Stata differ.  MEASURED on\nthe 30x6 reference panel: the sweep reproduces ``e(b)`` to ``4.4e-08`` and ``e(V)`` to\n``5.4e-07``, while pinv is 21% away on the slopes; and of the ``C(30,6) = 593,775``\npossible rank-6 pivot sets exactly ONE matches, so the rule is identified rather than\nfitted.  Stata's manual still notes ``T >= m`` for VALID results, which the warning says.",
       "signature": "(endog: 'Any', exog: 'Any', codes: 'np.ndarray', sizes: 'np.ndarray', *, param_names: 'Sequence[str]', panels: 'str' = 'iid', corr: 'str' = 'independent', nmk: 'bool' = False, rhotype: 'str' = 'regress', force: 'bool' = False, weights: 'Any' = None, weight_type: 'str | None' = None, model_data: 'pd.DataFrame | None' = None) -> 'None'",
       "from_formula": "(formula: 'str', data: 'pd.DataFrame', *, entity: 'str', time: 'str | None' = None, panels: 'str' = 'iid', corr: 'str' = 'independent', nmk: 'bool' = False, rhotype: 'str' = 'regress', force: 'bool' = False, subset: 'Any' = None, weights: 'Any' = None, weight_type: 'str | None' = None) -> \"'PanelGls'\"",
       "fit": "(self, cov_type: 'str' = 'nonrobust', cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 100, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'",
@@ -2093,7 +2093,7 @@
       "kind": "class",
       "module": "westata.estimators.rddensity",
       "docstring": "Class form of :func:`rddensity`, for the e()-returning estimation commands (R2.7).\n\nStata's syntax is ``rddensity x`` -- ONE variable. The outcome is not supplied because the\nestimator works on the running variable's own empirical CDF, so a \"response\" argument would be\nmeaningless. ``from_formula`` accepts ``\"x\"`` or ``\"~ x\"`` and ignores any left-hand side.",
-      "signature": "(running=None, *, data=None, **options) -> 'None'",
+      "signature": "(running=None, *, data=None, running_name='', **options) -> 'None'",
       "from_formula": "(formula: 'str', data, **options) -> \"'RDDensity'\"",
       "fit": "(self, *, level: 'float | None' = None)",
       "methods": [
@@ -2108,10 +2108,18 @@
       "kind": "class",
       "module": "westata.estimators.rddensity",
       "docstring": "Outcome of ``rddensity``: the two density estimates and the manipulation test.",
-      "signature": "(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None) -> 'None'",
+      "signature": "(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None, plot_data: 'dict | None' = None, running_name: 'str' = '') -> 'None'",
       "from_formula": null,
       "fit": null,
       "methods": [
+        {
+          "name": "plot",
+          "signature": "(self, *, ci_type: 'str' = 'region', est_type: 'str' = 'line', plot_range: 'tuple[float, float] | None' = None, plot_n: 'tuple[int, int]' = (10, 10), plot_grid: 'str' = 'es', title: 'str | None' = None, show_legend: 'bool' = False, graph_options: 'dict | None' = None)"
+        },
+        {
+          "name": "plot_frame",
+          "signature": "(self) -> \"'pd.DataFrame'\""
+        },
         {
           "name": "to_dict",
           "signature": "(self) -> 'dict'"
@@ -4302,7 +4310,7 @@
       "kind": "function",
       "module": "westata.estimators.rddensity",
       "docstring": "Stata's ``rddensity``: test whether the running variable's density is continuous at ``cutoff``.\n\n``bandwidth=None`` asks for the data-driven selector, which lives in ``rdbwdensity`` and is not\nreproduced here; a bandwidth must be supplied or one is derived from the sample span with the\nrule-of-thumb ``n^(-1/5)`` scaling. When Stata's own selector is available, pass its value to\ncompare like with like.",
-      "signature": "(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1) -> 'RDDensityResults'"
+      "signature": "(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1, plot: 'bool' = False, plot_range: 'tuple[float, float] | None' = None, plot_n: 'tuple[int, int]' = (10, 10), plot_grid: 'str' = 'es', hide: 'bool' = False, running_name: 'str' = '') -> 'RDDensityResults'"
     },
     {
       "name": "rdmc",
@@ -5934,7 +5942,7 @@
       "stata": "teffects nnmatch (depvar) (treatment) (covariates)",
       "en": "Nearest-neighbour matching on Mahalanobis distance, with an Abadie-Imbens style bias correction. `fit()` accepts no `cov_type`: Stata's command has no `vce()` option, so the variance is part of the estimator. Construction goes through `from_variables(...)` rather than `from_formula(...)`, because Stata spells these commands with a variable list (R2.7, R3.2).",
       "zh": "按马氏距离做最近邻匹配，带 Abadie-Imbens 式偏差校正。`fit()` 不接受 `cov_type`：Stata 该命令没有 `vce()` 选项，方差是估计量的一部分；构造入口是 `from_variables(...)` 而非 `from_formula(...)`，因为 Stata 用变量列表（R2.7、R3.2）。",
-      "example": "r = ws.TreatmentEffectsNnmatch.from_variables('y', 'd', base.assign(d=(base.y > 0).astype(int)), covariates=['x1', 'x2']).fit()\nprint(round(float(r.ate), 6))"
+      "example": "r = ws.TreatmentEffectsNnmatch.from_variables('y', 'd', base.assign(d=(base.y > 0).astype(int)), covariates=['x1', 'x2']).fit()\nprint(round(float(r.estimate), 6))"
     },
     "RDRobust": {
       "stata": "rdrobust depvar running",

@@ -120,11 +120,51 @@ def _ensure_drawable_canvas(figure: Any) -> Any:
     return figure
 
 
+def _fall_back_to_agg(exc: BaseException) -> bool:
+    """Switch matplotlib to its headless Agg backend after an interactive-backend failure.
+
+    WHY THIS EXISTS. On Windows the default backend is TkAgg, and ``plt.subplots``
+    opens a real Tk window. ``_tkinter.TclError: Can't find a usable init.tcl`` --
+    raised whenever Tcl/Tk is missing, a venv was built without it, or the process
+    has no display -- turned every ``plot()`` into a hard crash, and it surfaced in
+    the test suite on the SECOND figure of a file, which reads like an ordering bug
+    rather than an environment one. A plotting helper should not be able to bring
+    down a caller that only wants numbers on a figure it will ``savefig``.
+
+    Only the failure itself is caught, and only for these two exception classes;
+    Agg is always available where matplotlib is installed.
+    """
+
+    import matplotlib
+
+    name = "TclError"
+    if not isinstance(exc, (ImportError, RuntimeError)):
+        # ``_tkinter.TclError`` subclasses Exception, not RuntimeError, so match it
+        # by name -- importing tkinter to test it would reintroduce the failure.
+        if type(exc).__name__ != name:
+            return False
+    try:
+        matplotlib.use("Agg", force=True)
+    except Exception:  # pragma: no cover - an import-time backend change
+        return False
+    return True
+
+
 def make_figure(*, figsize: Any = None) -> tuple[Any, Any]:
-    """One figure plus one axis, created with a real canvas and then deregistered."""
+    """One figure plus one axis, created with a real canvas and then deregistered.
+
+    An interactive backend that cannot start (no display, no Tcl/Tk) falls back to
+    Agg, which still renders through ``savefig``; it only loses the pop-up window.
+    """
 
     plt = _pyplot()
-    figure, axis = plt.subplots(figsize=figsize)
+    try:
+        figure, axis = plt.subplots(figsize=figsize)
+    except BaseException as exc:  # noqa: BLE001 - re-raised unless it is the Tk failure
+        if not _fall_back_to_agg(exc):
+            raise
+        plt = _pyplot()
+        figure, axis = plt.subplots(figsize=figsize)
     return release(figure), axis
 
 
@@ -132,7 +172,13 @@ def make_axes(rows: int, columns: int, *, figsize: Any = None) -> tuple[Any, lis
     """A grid of axes as a flat list, deregistered the same way."""
 
     plt = _pyplot()
-    figure, array = plt.subplots(rows, columns, figsize=figsize, squeeze=False)
+    try:
+        figure, array = plt.subplots(rows, columns, figsize=figsize, squeeze=False)
+    except BaseException as exc:  # noqa: BLE001 - same headless fallback as make_figure
+        if not _fall_back_to_agg(exc):
+            raise
+        plt = _pyplot()
+        figure, array = plt.subplots(rows, columns, figsize=figsize, squeeze=False)
     flat = [array[row][column] for row in range(rows) for column in range(columns)]
     return release(figure), flat
 

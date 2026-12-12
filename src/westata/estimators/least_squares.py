@@ -13,7 +13,11 @@ The first two now call :func:`ols_coefficients`.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 import numpy as np
+
+from westata.errors import ConsistencyError
 
 
 def ols_coefficients(design: np.ndarray, response: np.ndarray) -> np.ndarray:
@@ -82,6 +86,88 @@ def slope_positions(
 
 #: Central-difference step, scaled by ``max(|x|, 1)`` per coordinate.
 HESSIAN_STEP = 1e-5
+
+
+def calibrated_hessian(
+    objective: Callable[[np.ndarray], float],
+    point: np.ndarray,
+    *,
+    steps: Sequence[float] = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5),
+) -> tuple[np.ndarray, float]:
+    """Central-difference Hessian with a step chosen by the data, not by habit.
+
+    WHY A FIXED STEP IS NOT GOOD ENOUGH.  A central difference of an objective that
+    carries its own numerical noise has two competing errors: truncation, which falls
+    as ``h**2``, and cancellation, which grows as ``noise / h**2``.  Their sum has a
+    well-defined minimum, but its LOCATION depends on the objective's noise floor --
+    which differs by orders of magnitude between an analytic likelihood and one that
+    integrates a random effect at every evaluation.  Measured on the 30x6 reference
+    panel (``retest/diag_hessian_step.py``), for ``xtlogit, re``:
+
+        h = 1e-2   se = [.22553949 .18922287 .18463776 .68327652]
+        h = 1e-4   se = [.22553926 .18922117 .18463668 .68327458]
+        h = 1e-5   se = [.22553895 .18922093 .18463568 .68324847]   <- HESSIAN_STEP
+
+    against Stata's ``[.2255393 .1892212 .1846367 .6832747]``.  At ``h = 1e-2`` the
+    slope standard errors already agree to 3e-7 relative; at the ``1e-5`` default the
+    variance-component standard error is off by 4e-5 -- which is exactly where the
+    production standard errors sat (``xtlogit, re`` se(x1) 1.0e-5, se(/lnsig2u) 1.6e-4
+    relative to Stata) while the PARAMETERS agreed to 1e-7.  The estimator was right;
+    the derivative was not.
+
+    WHY TWO RICHARDSON LEVELS ARE NOT ENOUGH.  ``hess_rich`` extrapolated at ``h`` and
+    ``h/2`` and kept the extrapolation unconditionally.  When both levels are already in
+    the cancellation regime the extrapolation amplifies noise instead of removing
+    truncation: measured at ``h = 1e-4`` it returned se(/lnsig2u) .68327329 against the
+    plain .68327458, i.e. it made the answer WORSE.
+
+    HOW THE STEP IS CHOSEN.  For each candidate ``h`` the routine forms the plain
+    central-difference Hessian and its ``h/2`` refinement, and takes
+
+        err(h) = max over lower-triangle entries of |H_h - H_{h/2}| / max(1, |H_h|)
+
+    which is the Richardson error estimate of the coarser one.  In the truncation regime
+    ``err`` falls roughly like ``h**2``; in the cancellation regime it rises like
+    ``1/h**2``.  The routine walks from the largest step DOWN and stops at the first
+    local minimum of ``err``, i.e. the first point where refining stops paying -- and
+    returns the Richardson extrapolation of THAT pair, which is safe because both levels
+    are on the well-conditioned side.
+
+    Returns ``(hessian, step)``; the step is reported so callers can record which one
+    the fit used (``PanelLogit``/``PanelTobit``/... store it as ``e(_hessian_step)`` in
+    the diagnostics, so a future discrepancy can be traced to a derivative, not guessed).
+    """
+
+    point = np.asarray(point, dtype=float)
+    #: (err, richardson, h) of the best pair seen so far, and of the previous one.
+    best: tuple[float, np.ndarray, float] | None = None
+    previous: tuple[float, np.ndarray, float] | None = None
+
+    for candidate in steps:
+        h = float(candidate)
+        coarse = numerical_hessian(objective, point, step=h)
+        fine = numerical_hessian(objective, point, step=h / 2.0)
+        if not (np.all(np.isfinite(coarse)) and np.all(np.isfinite(fine))):
+            # An overflow at a large step says nothing about the small ones; skip it
+            # rather than abandoning the search.
+            previous = None
+            continue
+        scale = np.maximum(1.0, np.abs(coarse))
+        err = float(np.max(np.abs(coarse - fine) / scale))
+        if previous is not None and err > previous[0]:
+            # Refining stopped paying between the previous step and this one: the pair
+            # around the previous step is the best available. Both of its levels sit on
+            # the well-conditioned side of the minimum, so extrapolating is safe.
+            return 0.5 * (previous[1] + previous[1].T), previous[2]
+        current = (err, (4.0 * fine - coarse) / 3.0, h)
+        previous = best = current
+
+    if best is None:
+        raise ConsistencyError(
+            "the objective could not be differentiated: every candidate step produced a "
+            "non-finite Hessian"
+        )
+    return 0.5 * (best[1] + best[1].T), best[2]
 
 
 def numerical_hessian(

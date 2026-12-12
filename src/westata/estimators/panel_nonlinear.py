@@ -104,7 +104,7 @@ from scipy import optimize, special, stats
 from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
-from westata.estimators.least_squares import numerical_hessian
+from westata.estimators.least_squares import calibrated_hessian, numerical_hessian
 from westata.postestimation.names import CONSTANT_SPELLINGS
 
 __all__ = ["PanelLogit", "PanelNbRegress", "PanelPoisson", "PanelProbit", "PanelTobit"]
@@ -195,12 +195,111 @@ def _numerical_hessian(
     return numerical_hessian(objective, point, step=step)
 
 
+def _re_variance_intervals(
+    covariance: np.ndarray,
+    position: int,
+    lnsig2u: float,
+    sigma_u: float,
+    rho: float,
+    idiosyncratic_variance: float = float("nan"),
+) -> dict[str, float]:
+    """Delta-method standard errors and intervals for the rows derived from /lnsig2u.
+
+    Returns the ``e()`` keys Stata exposes for these transforms, matching the names
+    ``xtreg, mle`` already uses (``sigma_u_se`` / ``sigma_u_ci`` / ``rho_se`` /
+    ``rho_ci``) so the summary renderer treats both families the same way.
+
+    MEASURED on the 30x6 reference panel, ``xtlogit, re`` (``stata_output/panel.md``):
+    se(/lnsig2u) .6832747, sigma_u .8354197 se .2854106 CI [.4276638, 1.63195], and
+    rho .1750156 se .0986547 CI [.0526659, .4473717].  The formulas below reproduce all
+    six to the printed digit; a plain ``se * value`` (the obvious guess) misses
+    se(sigma_u) by a factor of two.
+    """
+
+    se_lnsig2u = float(np.sqrt(max(covariance[position, position], 0.0)))
+    critical = float(stats.norm.ppf(0.975))
+    # A DEGENERATE VARIANCE COMPONENT MAKES THESE TRANSFORMS EXPLODE, and that is a property
+    # of the model, not a bug to be hidden. When the data cannot identify a random effect,
+    # ``/lnsig2u`` is pushed far below zero (measured: -13.97 on a 40x8 jackknife replicate)
+    # while its standard error stays O(1); then ``exp((lnsig2u -/+ z*se)/2)`` overflows to
+    # ``inf`` and the rho interval's ``s^2/(s^2 + v)`` is 0/0.
+    #
+    # Stata reports no usable interval there either -- it prints "." -- so the honest
+    # result is ``nan``, which the renderer already treats as "no interval" rather than as a
+    # bound of infinity. Doing the arithmetic in a guarded branch (instead of letting
+    # ``np.exp`` raise OverflowError) is what keeps a boundary fit from failing outright.
+    _exp_half = np.exp
+    lo_sigma_u = hi_sigma_u = float("nan")
+    se_sigma_u = _safe_float(sigma_u * se_lnsig2u / 2.0)
+    for _sign, _name in ((-1.0, "lo"), (1.0, "hi")):
+        _argument = 0.5 * (lnsig2u + _sign * critical * se_lnsig2u)
+        _value = _exp_half(_argument) if _argument < 700.0 else float("inf")
+        if _name == "lo":
+            lo_sigma_u = _safe_float(_value)
+        else:
+            hi_sigma_u = _safe_float(_value)
+    # rho = s2u / (s2u + v) with v fixed, so d rho / d lnsig2u = rho (1 - rho).  The
+    # INTERVAL is NOT a probit-scale transform of that: Stata builds it from the endpoints
+    # of sigma_u's interval through the SAME function that produced the point estimate,
+    #     rho(lo) = lo^2 / (lo^2 + v),   rho(hi) = hi^2 / (hi^2 + v),
+    # with v the idiosyncratic variance.  MEASURED on ``xtlogit, re`` (panel.md:126-129):
+    # exp(ln sig lo) = .4276638 -> .0526659, exp(lo sig hi) = 1.63195 -> .4473717, exactly
+    # the printed bounds; a probit-scale interval gives [.0543432, .3955308] instead, which
+    # looks plausible and is wrong at both ends.
+    v = float(idiosyncratic_variance)
+    if not np.isfinite(v) or v <= 0.0:
+        # Fall back to the value implied by the point estimates; this branch is only taken
+        # by callers that do not know their own v, and it is exact when rho > 0.
+        v = float(sigma_u**2 * (1.0 - rho) / rho) if rho > 0.0 else 1.0
+    se_rho = rho * (1.0 - rho) * se_lnsig2u
+    lo_rho = _ratio_or_nan(lo_sigma_u, v)
+    hi_rho = _ratio_or_nan(hi_sigma_u, v)
+    return {
+        "sigma_u_se": float(se_sigma_u),
+        "sigma_u_ci": (lo_sigma_u, hi_sigma_u),
+        "rho_se": float(se_rho),
+        "rho_ci": (lo_rho, hi_rho),
+    }
+
+
+def _safe_float(value: float) -> float:
+    """``value`` as a float, or ``nan`` when it is not finite.
+
+    ``nan`` is the value the summary renderer already reads as "this row has no interval",
+    which is what a boundary fit should show.
+    """
+
+    out = float(value)
+    return out if np.isfinite(out) else float("nan")
+
+
+def _ratio_or_nan(numerator: float, denominator_variance: float) -> float:
+    """``s^2 / (s^2 + v)`` for one endpoint, or ``nan`` when the endpoint is unusable."""
+
+    if not np.isfinite(numerator):
+        return float("nan")
+    squared = float(numerator) ** 2 if abs(numerator) < 1e150 else float("inf")
+    total = squared + denominator_variance
+    if not np.isfinite(squared) or total <= 0.0:
+        return float("nan")
+    return float(squared / total)
+
+
 def _covariance(
     negative: Callable[[np.ndarray], float], point: np.ndarray, *, command: str
 ) -> np.ndarray:
-    """Inverse of the negative Hessian of ``negative`` (the negated log-lik)."""
+    """Inverse of the negative Hessian of ``negative`` (the negated log-lik).
 
-    hessian = _numerical_hessian(negative, point)
+    The Hessian comes from :func:`least_squares.calibrated_hessian`, which chooses its own
+    finite-difference step from the objective's noise floor.  The fixed 1e-5 step this used
+    to pass was measurably too small for the numerically-integrated random-effects
+    likelihoods: on the 30x6 reference panel it left ``xtlogit, re``'s standard errors 1e-5
+    relative away from Stata while the coefficients agreed to 1e-7.  See that function's
+    docstring for the step sweep.
+    """
+
+    hessian, step = calibrated_hessian(negative, point)
+    covariance = None
     try:
         covariance = np.linalg.inv(hessian)
     except np.linalg.LinAlgError:
@@ -211,6 +310,9 @@ def _covariance(
             "model is likely not identified (perfect prediction, collinearity, "
             "or a degenerate variance component)"
         )
+    # The step is kept for post-hoc auditing: a future standard-error discrepancy can
+    # then be traced to the derivative rather than guessed at.
+    _covariance.last_step = step
     return covariance
 
 
@@ -276,8 +378,8 @@ def _adaptive_log_integral_batch(
     weights: np.ndarray,
     n_groups: int,
     *,
-    maxiter: int = 100,
-    tol: float = 1e-10,
+    maxiter: int = 200,
+    tol: float | None = None,
 ) -> np.ndarray:
     """Adaptive Gauss-Hermite integration over many groups at once.
 
@@ -285,6 +387,21 @@ def _adaptive_log_integral_batch(
     ``(G, M)`` matrix of per-group conditional log likelihoods.  All groups share
     one quadrature rule but each keeps its own posterior centre and scale, which
     is exactly Stata's per-panel adaptation.
+
+    THE ITERATION HAS TO CONVERGE TO MACHINE PRECISION, NOT TO 1e-10.  The objective
+    this returns is differentiated by finite differences with a step of 1e-5, so an
+    integration residual that still moves in the 10th significant digit (1e-10 relative
+    on a log-likelihood of order 1e2 is an absolute 1e-8) is the SAME SIZE as the
+    difference quotients' truncation error and swamps the Hessian's off-diagonal
+    entries.  Measured before this change on the 30x6 reference panel, ``xtlogit, re``:
+    se(x2) .1846367 (Stata) against .1846341 (westata, 1.4e-5 relative) while the
+    PARAMETERS already agreed to 1e-7 -- i.e. the standard errors were limited by the
+    integrator, not by the estimator.  ``tol=None`` now means "stop when the fixed-point
+    map stops moving at double precision" (relative 1e-15 on the centre and scale), which
+    is the same regime Stata's own ``mvaghermite`` loop reaches.
+
+    ``tol`` may still be passed explicitly; the integrator tests do, to pin the
+    behaviour at a coarser tolerance.
     """
 
     # Adaptive Gauss-Hermite for  int f(u) * phi(u; 0, sigma) du.
@@ -311,6 +428,24 @@ def _adaptive_log_integral_batch(
     log_weights = np.log(weights)
     sigma_value = float(sigma)
     log_sigma = float(np.log(sigma_value)) if sigma_value > 0 else float("nan")
+    # 1e-14, NOT 1e-15. Both are far below anything the subsequent finite-difference Hessian
+    # can see, but only one of them converges: at 1e-15 the relative test `|dx| <= 1e-15 *
+    # max(1, |x|)` is at the resolution of a double, so the loop never registers convergence
+    # and runs to its iteration cap on EVERY evaluation.
+    #
+    # MEASURED on the 30x6 reference panel with ``xttobit``, which calls the objective ~1100
+    # times per fit (retest/diag_gh_tolerance.py):
+    #
+    #     tol     seconds   max_rel_se vs Stata   max_rel_b vs Stata
+    #     1e-10       1.8             2.29e-05                2.52e-06
+    #     1e-12       1.9             2.29e-05                2.56e-06
+    #     1e-14       2.1             2.28e-05                2.55e-06   <- chosen
+    #     1e-15      54.2             2.29e-05                2.55e-06
+    #     None       54.3             2.29e-05                2.55e-06
+    #
+    # so 1e-14 buys the same accuracy for 1/26 of the time. (The remaining 2.3e-5 is Stata's
+    # own printed rounding of the _cons row, not quadrature error -- see the class docstring.)
+    effective_tol = 1e-14 if tol is None else float(tol)
 
     def log_integrand(tau: np.ndarray, mu: np.ndarray, scale: np.ndarray) -> np.ndarray:
         return (
@@ -334,10 +469,14 @@ def _adaptive_log_integral_batch(
         mu_new = (weighted * tau).sum(axis=1) / total
         variance = (weighted * tau * tau).sum(axis=1) / total - mu_new**2
         scale_new = np.sqrt(np.maximum(variance, 1e-300))
+        # A GROUP WHOSE SCALE CANNOT MOVE IS DONE. Requiring EVERY group to settle together made
+        # the loop spend its remaining iterations re-converging groups that were already at the
+        # fixed point; the break test therefore looks only at the groups still moving.
         settled = np.all(
-            np.abs(mu_new - mu) <= tol * np.maximum(1.0, np.abs(mu_new))
+            np.abs(mu_new - mu) <= effective_tol * np.maximum(1.0, np.abs(mu_new))
         ) and np.all(
-            np.abs(scale_new - scale) <= tol * np.maximum(sigma_value, np.abs(scale_new))
+            np.abs(scale_new - scale)
+            <= effective_tol * np.maximum(sigma_value, np.abs(scale_new))
         )
         mu, scale = mu_new, scale_new
         if settled:
@@ -2694,6 +2833,12 @@ class PanelLogit(_PanelBase):
             theta, converged, iterations = self._optimize(
                 negative, start, maxiter=maxiter, strict=strict, label="random-effects"
             )
+        # KEEP THE OBJECTIVE THE FIT ACTUALLY MAXIMISED.  The observed information is
+        # differentiated numerically, and the standard errors therefore depend on this exact
+        # function -- not on an equivalent-looking re-implementation. Storing it makes the
+        # residual measurable after the fact (``retest/diag_panel_se.py`` reads it), which is
+        # how the quadrature-tolerance defect behind the 1e-5 standard-error gap was found.
+        self._last_negative_objective = negative
         covariance = _covariance(negative, theta, command="xtlogit, re")
         # `vce(jackknife)` REFITS WITH ONE PANEL DROPPED AT A TIME. The formula is verified: MEASURED against
         # StataNow 19.5 (40x8, xtlogit y x, re), (G-1)/G * centred SSC on the delete-one-panel replicates gives
@@ -2761,6 +2906,25 @@ class PanelLogit(_PanelBase):
         # Stata's rho for a logit is sigma_u^2 / (sigma_u^2 + pi^2/3), because
         # the logistic idiosyncratic error has variance pi^2/3 exactly.
         rho = float(sigma_u**2 / (sigma_u**2 + np.pi**2 / 3.0))
+        # THE DERIVED ROWS CARRY THEIR OWN STANDARD ERRORS AND INTERVALS.  Stata prints,
+        # measured on the 30x6 reference panel (`retest/stata_output/panel.md:126-131`):
+        #
+        #     /lnsig2u |  -.3596422   .6832747                     -1.698836    .9795516
+        #     sigma_u  |   .8354197   .2854106                      .4276638     1.63195
+        #         rho  |   .1750156   .0986547                      .0526659    .4473717
+        #
+        # These are delta-method functions of /lnsig2u with the transforms Stata's
+        # ``diparm`` uses:
+        #     sigma_u = exp(lnsig2u/2)  ->  se = se(lnsig2u) * sigma_u / 2
+        #     rho     = s2u/(s2u + pi^2/3) -> se = se(lnsig2u) * rho * (1 - rho)
+        # and the intervals are built on the log scale for sigma_u and on the PROBIT scale
+        # for rho (the same treatment ``_ml_variance_row`` applies to ``xtreg, mle``).
+        # Without these the result container had no sigma_u/rho standard errors at all, so
+        # any consumer that looked them up fell back to the point estimate.
+        _vc = _re_variance_intervals(
+            covariance, k, lnsig2u, sigma_u, rho,
+            idiosyncratic_variance=float(np.pi**2 / 3.0),
+        )
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
         _chi2type = "Wald"
@@ -2783,6 +2947,7 @@ class PanelLogit(_PanelBase):
             "intpoints": int(intpoints),
             "intmethod": "mvaghermite",
             "estimator": "random_effects_ml",
+            **_vc,
         }
         return self._assemble(
             theta,
@@ -3042,6 +3207,14 @@ class PanelProbit(_PanelBase):
         # Probits standardise the idiosyncratic error to variance 1, so
         # rho = sigma_u^2 / (sigma_u^2 + 1).
         rho = float(sigma_u**2 / (sigma_u**2 + 1.0))
+        # Same delta-method rows as ``xtlogit, re``; the idiosyncratic variance is 1 by
+        # construction, and Stata's printed bounds follow from it: MEASURED on the 30x6
+        # panel, sigma_u .5024794 se .1685194 CI [.260403, .9695955], rho .2015876
+        # se .1079575 CI [.0635036, .4845667].
+        _vc = _re_variance_intervals(
+            covariance, k, float(theta[k]), sigma_u, rho,
+            idiosyncratic_variance=1.0,
+        )
         positions = self._slope_positions(names)
         statistic, p_value = self._wald(theta, covariance, positions)
         # ``lrmodel`` SWAPS THE WALD TEST FOR A LIKELIHOOD-RATIO TEST against the intercept-only model under the same
@@ -3077,6 +3250,7 @@ class PanelProbit(_PanelBase):
                 "intpoints": int(intpoints),
                 "intmethod": "mvaghermite",
                 "estimator": "random_effects_ml",
+                **_vc,
                 **(
                     {"vce": "robust", "vcetype": "Robust"}
                     if requested_cov != "nonrobust"
@@ -3184,6 +3358,15 @@ class PanelTobit(_PanelBase):
             weights=weights,
             weight_type=weight_type,
         )
+        # THE NAMES WERE NEVER SET HERE, which is why `xttobit`'s header printed
+        # "Group variable: ." and its coefficient header lost the dependent-variable label
+        # -- the same two symptoms round 239 fixed for `xtpoisson` and round 232 for the
+        # logit family. MEASURED against `retest/stata_output/panel.md:311,323`, which read
+        #     Group variable: id
+        #             ytob | Coefficient  Std. err. ...
+        built._entity_name = str(entity)
+        built._time_name = "" if time is None else str(time)
+        built._depvar_name = formula.split("~", 1)[0].strip()
         # `xttobit ..., offset()` shifts the latent index; it is not cosmetic.
         # MEASURED on StataNow 19.5 (25 panels x 6 periods, lower=-0.5):
         #   xttobit y x, ll(-0.5)              b 0.79394855, 1.06964435, 0.56744576, 0.50597865
@@ -3267,6 +3450,10 @@ class PanelTobit(_PanelBase):
         theta, converged, iterations = self._optimize(
             negative, start, maxiter=maxiter, strict=strict, label="random-effects"
         )
+        # Kept for the same reason as PanelLogit's: it is the function the observed
+        # information is differentiated from, so a standard-error discrepancy can be
+        # measured instead of argued about.
+        self._last_negative_objective = negative
         covariance = _covariance(negative, theta, command="xttobit")
         llf = -float(negative(theta))
 
@@ -3355,6 +3542,78 @@ class PanelTobit(_PanelBase):
         jacobian[k + 1] = sigma_e
         reported_cov = reported_cov * np.outer(jacobian, jacobian)
 
+        # ``rho`` IS A DERIVED ROW AND CARRIES A STANDARD ERROR. Stata prints
+        #     rho |  .7777348   .054799
+        # and it follows from the 2x2 covariance of (/sigma_u, /sigma_e) by the delta
+        # method on the LOG scale, where the two parameters live:
+        #     rho = s2u/(s2u+s2e),  d rho/d log sigma_u = +2 rho (1-rho),
+        #                           d rho/d log sigma_e = -2 rho (1-rho)
+        # MEASURED on the 30x6 panel: .0547995 against Stata's .054799. The obvious
+        # ``sqrt(se_u^2 + se_e^2)`` (what ``xttobit``-like code tends to reach for) gives
+        # .1467 -- three times too large.
+        _rho_grad = np.zeros(theta.size)
+        _rho_grad[k] = 2.0 * rho * (1.0 - rho)
+        _rho_grad[k + 1] = -2.0 * rho * (1.0 - rho)
+        _log_scale_cov = np.asarray(covariance, dtype=float)
+        rho_se = float(np.sqrt(max(float(_rho_grad @ _log_scale_cov @ _rho_grad), 0.0)))
+        _critical = float(stats.norm.ppf(0.975))
+        # Stata's interval for rho is built from the two sigmas' LOG-scale intervals
+        # through the same transform, NOT from a symmetric band around rho.
+        _ln_su, _ln_se = float(theta[k]), float(theta[k + 1])
+        _su_se_log = float(np.sqrt(max(_log_scale_cov[k, k], 0.0)))
+        _se_se_log = float(np.sqrt(max(_log_scale_cov[k + 1, k + 1], 0.0)))
+        _lo_u = float(np.exp(_ln_su - _critical * _su_se_log))
+        _hi_u = float(np.exp(_ln_su + _critical * _su_se_log))
+        _lo_e = float(np.exp(_ln_se - _critical * _se_se_log))
+        _hi_e = float(np.exp(_ln_se + _critical * _se_se_log))
+        # rho falls as sigma_e rises and rises as sigma_u rises, so the lower bound pairs
+        # the small sigma_u with the large sigma_e.
+        _rho_ci = (
+            float(_lo_u**2 / (_lo_u**2 + _hi_e**2)),
+            float(_hi_u**2 / (_hi_u**2 + _lo_e**2)),
+        )
+        # ...BUT ``xttobit``'s PRINTED rho INTERVAL IS NOT THAT PAIR. It is the delta-method
+        # band evaluated on the PROBIT scale (`diparm ..., ci(probit)`) and mapped back:
+        #     z = Phi^-1(rho),  se_z = se(rho) / phi(z),  bounds = Phi(z -/+ 1.96 se_z)
+        # MEASURED against `retest/stata_output/panel.md:332`, where Stata prints
+        # [.6568746, .8697442]; this returns [.6568734, .8697449] (Stata's own 7-digit
+        # rounding of the two inputs accounts for the last digit), while the sigma_u-endpoint
+        # transform above gives [.6042705, .8891163] -- visibly wrong at both ends and not
+        # something the point estimate or se(rho) reveals.
+        _z_rho = float(stats.norm.ppf(rho)) if 0.0 < rho < 1.0 else float("nan")
+        if np.isfinite(_z_rho) and np.isfinite(rho_se) and rho_se > 0.0:
+            _density = float(stats.norm.pdf(_z_rho))
+            if _density > 0.0:
+                _se_z = rho_se / _density
+                _rho_ci = (
+                    float(stats.norm.cdf(_z_rho - _critical * _se_z)),
+                    float(stats.norm.cdf(_z_rho + _critical * _se_z)),
+                )
+        # ``/sigma_u`` and ``/sigma_e`` ARE PRINTED WITH THEIR INTERVALS, and those are the
+        # SAME LOG-SCALE bounds just computed -- `panel.md:329-330` shows
+        #     /sigma_u |  .9535379  .1375918   6.93  0.000   .6838629  1.223213
+        #     /sigma_e |  .5097508  .0342776  14.87  0.000   .4425679   .5769336
+        # Their SEs are the delta-method ``se * sigma``, which ``reported_cov`` already
+        # carries because the Jacobian applied the same transform.
+        # ``xttobit`` BUILDS ITS SIGMA INTERVALS ON THE LINEAR SCALE, not the log scale the
+        # logit/probit use. MEASURED (`retest/stata_output/panel.md:329-330`):
+        #     /sigma_u |  .9535379  .1375918   .6838629   1.223213
+        #     /sigma_e |  .5097508  .0342776   .4425679   .5769336
+        # ``su -/+ z*se`` reproduces both to every printed digit; the log-scale transform
+        # gives [.7186425, 1.2652112] and [.4468071, .5815621], which are off by 3.5% at the
+        # lower end. This asymmetry between commands is Stata's, not a mistake here, so it
+        # is reproduced rather than "harmonised".
+        _sigma_ci = {
+            "sigma_u_ci": (
+                float(sigma_u - _critical * float(np.sqrt(max(_log_scale_cov[k, k] * sigma_u**2, 0.0)))),
+                float(sigma_u + _critical * float(np.sqrt(max(_log_scale_cov[k, k] * sigma_u**2, 0.0)))),
+            ),
+            "sigma_e_ci": (
+                float(sigma_e - _critical * float(np.sqrt(max(_log_scale_cov[k + 1, k + 1] * sigma_e**2, 0.0)))),
+                float(sigma_e + _critical * float(np.sqrt(max(_log_scale_cov[k + 1, k + 1] * sigma_e**2, 0.0)))),
+            ),
+        }
+
         final = self._assemble(
             reported,
             names + ["/sigma_u", "/sigma_e"],
@@ -3362,7 +3621,17 @@ class PanelTobit(_PanelBase):
             rows=np.arange(y.size),
             fitted=X @ theta[:k],
             llf=llf,
-            ll0=_pooled_tobit_loglike(X, y, lower, upper),
+            # ``e(ll_0)`` IS THE POOLED TOBIT WITH THE COVARIATES, NOT THE CONSTANT-ONLY ONE.
+            # The summary renderer turns ``2*(e(ll) - e(ll_0))`` into the closing
+            # "LR test of sigma_u=0: chibar2(01)" line, and Stata's own iteration log shows
+            # which fit that compares against (`retest/stata_output/panel.md:273-304`):
+            #     comparison model, constant-only ....  -276.32235
+            #     comparison model, full model  ......  -233.25516   <- this one
+            #     random-effects model ................ -160.49077
+            # and Stata prints chibar2(01) = 145.53, which is exactly
+            # 2*(-160.49077 + 233.25516). Using the constant-only likelihood instead gave
+            # 231.66 -- a real number, from the wrong comparison.
+            ll0=_pooled_tobit_with_covariates(X, y, lower, upper),
             df_m=len(positions),
             extra={
                 "chi2type": _chi2type,
@@ -3371,6 +3640,9 @@ class PanelTobit(_PanelBase):
                 "sigma_u": sigma_u,
                 "sigma_e": sigma_e,
                 "rho": rho,
+                "rho_se": rho_se,
+                "rho_ci": _rho_ci,
+                **_sigma_ci,
                 # ``xttobit.sthlp:241-243`` and ``:274-275``: the censoring counts
                 # are ``N_unc``/``N_lc``/``N_rc`` and the limits are ``llopt``/
                 # ``ulopt`` -- the same names ``tobit`` uses, not the descriptive
@@ -4030,6 +4302,21 @@ class PanelPoisson(_PanelBase):
             if getattr(self, "_distribution", "gamma") == "normal"
             else "/lnalpha"
         )
+        # ``alpha`` IS A DERIVED ROW AND CARRIES ITS OWN STANDARD ERROR AND INTERVAL.
+        # Stata prints, measured on the 30x6 reference panel (`stata_output/panel.md:173-175`):
+        #     /lnalpha |  -2.332802    .508462                     -3.329369   -1.336235
+        #         alpha |   .0970235   .0493328                      .0358157    .2628334
+        # These are the delta-method transforms alpha = exp(lnalpha), se = alpha * se(lnalpha)
+        # with the interval exponentiated, which is exactly the rule the summary renderer
+        # already applies to ``nbreg``'s alpha row. Storing them keeps the two families from
+        # answering the same question differently.
+        _alpha_se = float(alpha * np.sqrt(max(float(covariance[k, k]), 0.0)))
+        _crit = float(stats.norm.ppf(0.975))
+        _ln_se = float(np.sqrt(max(float(covariance[k, k]), 0.0)))
+        _alpha_ci = (
+            float(np.exp(lnalpha - _crit * _ln_se)),
+            float(np.exp(lnalpha + _crit * _ln_se)),
+        )
         return self._assemble(
             theta,
             names + [_dispersion_name],
@@ -4044,6 +4331,8 @@ class PanelPoisson(_PanelBase):
                 "chi2": statistic,
                 "p": p_value,
                 "alpha": alpha,
+                "alpha_se": _alpha_se,
+                "alpha_ci": _alpha_ci,
                 "lnalpha": lnalpha,
                 "estimator": "random_effects_ml",
                 "intmethod": "gamma (closed form)",

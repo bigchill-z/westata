@@ -60,6 +60,77 @@ __all__ = ["rdbwdensity"]
 # ---------------------------------------------------------------- design matrix
 
 
+def _invsym(matrix: np.ndarray) -> np.ndarray:
+    """Stata's ``invsym()``: the symmetric SWEEP generalized inverse.
+
+    WHY NOT ``np.linalg.pinv``. ``invsym`` is NOT the Moore-Penrose pseudoinverse.
+    It sweeps column by column, always taking the largest remaining diagonal as the
+    pivot and dividing the whole row/column by it, so a pivot that is merely SMALL
+    is still swept (producing a huge value) instead of being discarded. The pilot
+    Gram matrix in ``rdbwdensity`` has a condition number around 4.5e13 on the
+    senate data; on that matrix ``pinv`` and ``invsym`` disagree at ~1e-6 on the
+    Gram and far more in the higher-order coefficients, which is exactly the size
+    of the residual this module used to show (bias_right off by 1.35e-3).
+
+    A pivot is refused only when it fails ``> tol`` relative to the original
+    largest diagonal, which is Stata's own singularity rule.
+    """
+
+    symmetric = (matrix + matrix.T) / 2.0
+    size = symmetric.shape[0]
+    work = symmetric.astype(float).copy()
+    scale = float(np.max(np.abs(np.diag(work)))) if size else 0.0
+    tolerance = scale * 1e-12
+
+    # FULL RANK: the sweep of a complete pivot set IS the ordinary inverse, so use
+    # the direct solve -- it is both the textbook result and bit-for-bit what
+    # Stata's SWEEP produces when no pivot is refused. Only a rank-deficient Gram
+    # matrix needs the sweep's generalized behaviour, handled below.
+    # FULL RANK: sweeping a complete pivot set is the ordinary inverse. Decide that by
+    # ACTUAL RANK, not by a fixed threshold on the diagonal: this pilot Gram matrix is
+    # full rank yet spans 4.3e12 across its diagonal, so a fixed cut wrongly refuses
+    # two pivots and turns the inverse into garbage (measured: bsq grew by 1e38).
+    try:
+        direct = np.linalg.inv(symmetric)
+    except np.linalg.LinAlgError:
+        direct = None
+    if direct is not None and np.all(np.isfinite(direct)):
+        rank = np.linalg.matrix_rank(symmetric)
+        if rank == size:
+            return direct
+
+    pivots = np.abs(np.diag(work))
+    swept_order: list[int] = []
+    remaining = pivots.copy()
+    for _ in range(size):
+        k = int(np.argmax(remaining))
+        if not np.isfinite(remaining[k]) or remaining[k] <= tolerance:
+            break
+        swept_order.append(k)
+        remaining[k] = -np.inf
+
+    # RANK-DEFICIENT: sweep only the accepted pivots; the unswept block is the
+    # generalized inverse Stata reports.
+    inverse = np.zeros((size, size), dtype=float)
+    accepted = [False] * size
+    for k in swept_order:
+        row = work[k, :].copy()
+        col = work[:, k].copy()
+        pivot = float(row[k])
+        work = work - np.outer(col, row) / pivot
+        work[k, :] = col / pivot
+        work[:, k] = row / pivot
+        work[k, k] = -1.0 / pivot
+        accepted[k] = True
+    for i in range(size):
+        if accepted[i]:
+            inverse[i, i] = -1.0 / work[i, i]
+        for j in range(i + 1, size):
+            if not accepted[i] and not accepted[j]:
+                inverse[i, j] = inverse[j, i] = work[i, j]
+    return inverse
+
+
 def _density_bandwidth_design(
     x: np.ndarray, order: int, fitselect: str, left_count: int
 ) -> np.ndarray:
@@ -143,7 +214,8 @@ def _fv(
     weights = _density_bandwidth_weights(x, bandwidth_left, bandwidth_right, kernel, left_count)
 
     gram = design.T @ (weights[:, None] * design)
-    gram_inverse = np.linalg.pinv(gram)
+    # rddensity_fv uses Stata's `invsym(S)`, not a Moore-Penrose inverse.
+    gram_inverse = _invsym(gram)
     coefficients = gram_inverse @ (design.T @ (weights * y))
 
     left_estimate = float(coefficients[0])
@@ -336,9 +408,23 @@ def rdbwdensity(
 
     mask_b = _inside(b)
     xb, yb = x[mask_b], None
-    # the CDF transform the ado applies: rddensity uses the empirical distribution of X
-    order_b = np.argsort(np.argsort(x))
-    full_cdf = order_b / max(total - 1, 1)
+    # THE CDF TRANSFORM (rddensity.ado 225-231).
+    #
+    #   Y = (0..N-1)'/(N-1)                                    the full-sample rank scale
+    #   if repeated & masspoints:
+    #       Y = rddensity_rep(Y[indexUnique], freqUnique)      each tied group takes the rank
+    #                                                          of its LAST member
+    #
+    # `x` is already sorted, so its rank vector is 0..N-1 and the tied groups take the
+    # cumulative count, NOT the first index of the group. Using argsort(argsort(x)) -- the
+    # first index -- was invisible on the left side (1 duplicate) but biased bias_right by
+    # 0.27% on the right side, which has 37 duplicates. That 0.27% was the entire 0.034%
+    # gap in the selected h_r, because h is a fifth root of the variance/bias ratio.
+    full_cdf = np.arange(total, dtype=float) / max(total - 1, 1)
+    if masspoints:
+        _, counts, _ = _unique_blocks(x)
+        if np.any(counts > 1):
+            full_cdf = np.repeat(np.cumsum(counts) - 1, counts) / max(total - 1, 1)
 
     _, _, bias_b = _fv(
         full_cdf[mask_b],

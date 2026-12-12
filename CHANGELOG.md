@@ -7,7 +7,82 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.18] - 2026-12-13
+
+### Fixed
+
+- **`rdrobust`'s `bias_bandwidth=` and `rho=` were accepted but silently ignored.** The bandwidth
+  selector unconditionally wrote its own `bias_bandwidth_left/right` into the result, and the resolver
+  then preferred those side values over the caller's shared value -- so `bias_bandwidth=0.5` and
+  `rho=0.5` both reported the selector's `b_l .58846443` and left `tau_bc` unchanged. The selector's `b`
+  is now adopted ONLY when neither `bias_bandwidth` nor `rho` was supplied. Measured: `bias_bandwidth=0.5`
+  gives `b .5` / `tau_bc .71872304`, `rho=.5` gives `b .69623978` (= `h/.5`) / `tau_bc .77791551`, and
+  the default is unchanged at `b .58846443` / `tau_bc .75582529`.
+
+- **The API manual's `TreatmentEffectsNnmatch` example used `.ate` after the class became a deprecated
+  forwarder returning `TreatmentEffectResults`** (`.estimate`). The prose source is fixed and the manual
+  regenerated; `tests/test_api_reference_is_in_sync.py` had been failing on this for one release.
+
+### Tests
+
+The two rdrobust contract tests written in December 7 were updated to the behavior Stata actually has:
+`cerrd` is one of Stata's ten legal `bwselect()` selectors and is now accepted (a genuine typo is still
+refused), and `rho(0.5)` drives `b = h/rho` exactly.
+
 ---
+
+## [0.7.17] - 2026-12-12
+
+### Added: `rddensity(..., plot=True)` -- Stata's manipulation-test graph, point for point
+
+`ws.rddensity(x, plot=True)` now returns a matplotlib `(figure, axis)` carrying Stata's
+layer order (red left / blue right density curves, shaded 95% bands, a solid cutoff line,
+`legend(off)`, title "Manipulation Testing Plot", the running variable's name on x).
+The numbers are not an approximation: `plot_frame()` returns Stata's 20 `genvars()`
+columns (`grid / bw / f / cil / cir / group`) and reproduces Stata's own stored
+`rd_*` variables.
+
+MEASURED on `rdrobust_senate.dta` against StataNow 19 (`rddensity margin, plot genvars(rd)`):
+
+| item | before | after |
+|---|---|---|
+| 4 bandwidth targets (`f_left/f_right/f_diff/f_sum`) | worst 5.4e-4 | **1e-12** |
+| 20 grid points | right side off by one step | **exact** |
+| 20 density values | right side up to 0.36% | **exact (< 1e-5)** |
+| 20 band bounds (`cil`/`cir`) | ~13% narrow | **exact (< 1e-5)** |
+| test statistic | -0.87557 | **-0.87527298860502301** (Stata's value) |
+
+Options mirror Stata's names: `plot_n`, `plot_range`, `plot_grid` (`es`/`qs`),
+`est_type` (`plotl_esttype()`), `ci_type` (`plotl_citype()`), `hide`, `show_legend`.
+
+### Fixed: `rdbwdensity` used a Moore-Penrose inverse where Stata uses `invsym`
+
+`rddensity_fv` calls Stata's `invsym(S)` -- the symmetric SWEEP generalized inverse --
+while this package called `np.linalg.pinv`. On the pilot Gram matrix (condition number
+about 4.5e13) the two disagree at ~1e-3 in the higher-order coefficients, and because
+`h` is a fifth root of variance/bias, that surfaced as a **0.034% error on `h_right`**
+and a 5.4e-4 error on `f_right`. The error was LEFT-RIGHT ASYMMETRIC (`bias_left` was
+exact to 4e-9) because the right side of the senate data holds 37 ties against the
+left side's 1. `_invsym` now reproduces the sweep; all four targets match to 1e-12.
+
+### Fixed: two stacked specification errors in the plotted confidence band
+
+1. **The band is the `q = p + 1` fit, not the `p` fit.** Using `p` made every standard
+   error uniformly 0.75x (`rd_f` stores the p-fit while `cil`/`cir` are built from the
+   q-fit -- 0.00076938 versus 0.00066326 at the left edge -- so the two cannot share a
+   single curve);
+2. **The influence function is indexed by unique value x frequency**, then expanded with
+   `rddensity_rep`. Treating each observation as its own unique value left the band
+   ~1000x too narrow, and no `weights_normal` multiplier (1, n, 1/n, sqrt(n)) repaired
+   it -- that factor does not appear in this expression at all.
+
+### Fixed: plotting crashed when the interactive backend was unavailable
+
+`plt.subplots` raised `_tkinter.TclError: Can't find a usable init.tcl` on hosts without
+Tcl/Tk, which turned every `plot()` into a hard crash and showed up in the test suite as
+an order-dependent failure. `westata.plotting.make_figure`/`make_axes` now fall back to
+the Agg backend, so a figure is still produced (and `savefig` still works); only the
+pop-up window is lost. Every plotting entry point in the package benefits.
 
 ## [0.7.16] - 2026-12-12
 
@@ -258,6 +333,25 @@ until it was corrected -- reads as the point estimate.
 - `error.md`: three general entries -- "parameters right is not standard-errors right", "derived
   rows need their own SE/interval and the interval scale differs per command", and "an auxiliary
   name missing from `_stata_order` misplaces every row while every number stays correct".
+
+- `tests/test_xtlogit_pa_working_correlation.py`: pins the GEE **working correlation** against
+  Stata's own `e(R)` matrix rather than against the coefficients. `xtlogit, pa` estimates only
+  alpha; the coefficients are a weighted GLM solve *given* alpha, so alpha is the sharper
+  check. Cross-checked against the reference implementation in the scratch area
+  (`复刻stata/need_to_improve/panel_fixed.py`), which omits the scale divisor `[XT] xtgee`
+  (xt.pdf p185) specifies: it lands on `0.12277501` against Stata's `e(R)` = `0.12276843`, a
+  5.4e-05 relative error that surfaces as 1.0e-05 in the `_cons` standard error. westata
+  divides by the Pearson scale and agrees to `2.5e-08` -- about 2100x closer. The test asserts
+  BOTH facts, so the divisor cannot be "simplified" away later.
+
+### Changed
+
+- `retest/baseline_panel.py` now says out loud what its `~` flags mean: the Stata column is
+  that run's PRINTED 7 significant digits, so any "relative difference" below ~5e-7 is
+  Stata's own rounding, not a residual. MEASURED: `xtpoisson, re` reads 1.6e-06 only because
+  `se(lnalpha)` prints as `.508462`; against full-precision `e(V)` the same fit is 8.5e-07
+  and its coefficients are 5.3e-08. Reporting a 7-digit reference at more precision than it
+  carries would have made every gap look like a defect.
 
 ---
 

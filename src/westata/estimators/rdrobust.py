@@ -1990,7 +1990,13 @@ def _rdrobust_impl(
             bandwidth_left, bandwidth_right = float(_selected_h[0]), float(_selected_h[1])
         except (TypeError, ValueError, IndexError):
             pass
-        if _selected_b is not None:
+        # Only the SELECTOR's b is adopted here. An explicit `bias_bandwidth=` or `rho=` is the caller's
+        # own bias bandwidth and must NOT be overwritten by the selector's default -- doing so made both
+        # options accepted-and-ignored: 2069 sets b_left from the supplied value, then the old code here
+        # filled bias_bandwidth_left and 2072 replaced b_left with the selector's number. MEASURED:
+        # `RDRobust(y, x, bias_bandwidth=0.5)` used to report b_l .58846443 (the selector's b) and an
+        # unchanged tau_bc, while Stata's h/rho rule requires b = h/rho exactly.
+        if _selected_b is not None and bias_bandwidth is None and rho is None:
             try:
                 bias_bandwidth_left = float(_selected_b[0])
                 bias_bandwidth_right = float(_selected_b[1])

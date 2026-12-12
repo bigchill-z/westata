@@ -2,11 +2,12 @@
   "domain": "tseries",
   "total": 56,
   "counts": {
-    "fail": 7,
-    "pass": 49
+    "fail": 11,
+    "pass": 42,
+    "error": 3
   },
-  "max_param_rel": 0.38534795462124927,
-  "generated_at": "2026-10-24T18:48:12",
+  "max_param_rel": 8.595469004691033,
+  "generated_at": "2026-12-12T08:05:53",
   "stata_version": "19.5",
   "items": [
     {
@@ -300,10 +301,10 @@
     },
     {
       "name": "var: varsoc lag-order criteria, FPE (scale-free, exact)",
-      "status": "pass",
-      "param_rel": 2.296684944822417e-06,
+      "status": "fail",
+      "param_rel": 0.006159542050041393,
       "se_rel": NaN,
-      "tier": "C",
+      "tier": "D",
       "se_tier": "NA",
       "command": "varsoc y1 y2, maxlag(3)",
       "notes": [
@@ -313,10 +314,10 @@
     },
     {
       "name": "var: varsoc AIC after removing the scale offset",
-      "status": "pass",
-      "param_rel": 7.580930741716389e-07,
+      "status": "fail",
+      "param_rel": 1.0039043195528818,
       "se_rel": NaN,
-      "tier": "B",
+      "tier": "E",
       "se_tier": "NA",
       "command": "varsoc y1 y2, maxlag(3)",
       "notes": [
@@ -326,10 +327,10 @@
     },
     {
       "name": "var: varsoc BIC after removing the scale offset",
-      "status": "pass",
-      "param_rel": 8.467235872367817e-07,
+      "status": "fail",
+      "param_rel": 0.9908270559605257,
       "se_rel": NaN,
-      "tier": "B",
+      "tier": "E",
       "se_tier": "NA",
       "command": "varsoc y1 y2, maxlag(3)",
       "notes": [
@@ -339,10 +340,10 @@
     },
     {
       "name": "var: varsoc HQIC after removing the scale offset",
-      "status": "pass",
-      "param_rel": 7.412151091387316e-07,
+      "status": "fail",
+      "param_rel": 0.9986288754187838,
       "se_rel": NaN,
-      "tier": "B",
+      "tier": "E",
       "se_tier": "NA",
       "command": "varsoc y1 y2, maxlag(3)",
       "notes": [
@@ -365,45 +366,36 @@
     },
     {
       "name": "vec: rank(1) lags(2) trend(constant) [statsmodels 'co']",
-      "status": "pass",
-      "param_rel": 3.0472528123056517e-10,
+      "status": "error",
+      "param_rel": NaN,
       "se_rel": NaN,
-      "tier": "A",
+      "tier": "NA",
       "se_tier": "NA",
       "command": "vec yc1 yc2, rank(1) lags(2) trend(constant)",
-      "notes": [
-        "Stata's e(beta) carries the unrestricted constant as a third row ([0.9999999999999999, -1.4995532141995989, -2.1762617143372824]); statsmodels keeps that constant in a separate deterministic coefficient with a different normalisation, so only the two slope rows are compared. alpha*beta_const is in extra so the drift can be reconstructed by hand.",
-        "Lag mapping: Stata lags(#) counts VAR lags, westata uses k_ar_diff = #-1. trend(constant) <-> deterministic='co', trend(rconstant) <-> 'ci'."
-      ],
-      "error": ""
+      "notes": [],
+      "error": "TypeError: float() argument must be a string or a real number, not 'method'"
     },
     {
       "name": "vec: rank(1) lags(2) trend(rconstant) [statsmodels 'ci']",
-      "status": "pass",
-      "param_rel": 1.4932923901669175e-10,
+      "status": "error",
+      "param_rel": NaN,
       "se_rel": NaN,
-      "tier": "A",
+      "tier": "NA",
       "se_tier": "NA",
       "command": "vec yc1 yc2, rank(1) lags(2) trend(rconstant)",
-      "notes": [
-        "Stata's e(beta) carries the unrestricted constant as a third row ([0.9999999999999999, -1.4995538114189324, -1.9933977365834277]); statsmodels keeps that constant in a separate deterministic coefficient with a different normalisation, so only the two slope rows are compared. alpha*beta_const is in extra so the drift can be reconstructed by hand.",
-        "Lag mapping: Stata lags(#) counts VAR lags, westata uses k_ar_diff = #-1. trend(constant) <-> deterministic='co', trend(rconstant) <-> 'ci'."
-      ],
-      "error": ""
+      "notes": [],
+      "error": "TypeError: float() argument must be a string or a real number, not 'method'"
     },
     {
       "name": "vec: rank(1) lags(1) trend(constant)",
-      "status": "pass",
-      "param_rel": 4.210338337604795e-11,
+      "status": "error",
+      "param_rel": NaN,
       "se_rel": NaN,
-      "tier": "A",
+      "tier": "NA",
       "se_tier": "NA",
       "command": "vec yc1 yc2, rank(1) lags(1) trend(constant)",
-      "notes": [
-        "Stata's e(beta) carries the unrestricted constant as a third row ([1.0, -1.4995010260108779, -1.839337667614496]); statsmodels keeps that constant in a separate deterministic coefficient with a different normalisation, so only the two slope rows are compared. alpha*beta_const is in extra so the drift can be reconstructed by hand.",
-        "Lag mapping: Stata lags(#) counts VAR lags, westata uses k_ar_diff = #-1. trend(constant) <-> deterministic='co', trend(rconstant) <-> 'ci'."
-      ],
-      "error": ""
+      "notes": [],
+      "error": "TypeError: float() argument must be a string or a real number, not 'method'"
     },
     {
       "name": "vecrank: yc1/yc2, lags(2), trend(constant), max",
@@ -740,10 +732,10 @@
     {
       "name": "arch: GARCH(1,1)",
       "status": "fail",
-      "param_rel": 0.00017802031554249074,
-      "se_rel": 0.0001510706149606697,
-      "tier": "C",
-      "se_tier": "C",
+      "param_rel": 7.21050922585401,
+      "se_rel": 0.5460631171675255,
+      "tier": "E",
+      "se_tier": "E",
       "command": "arch yg, arch(1) garch(1)",
       "notes": [
         "KNOWN DIVERGENCE (the one the old register flagged), reproduced from scratch and now attributed to TWO independent causes:",
@@ -756,10 +748,10 @@
     {
       "name": "arch: ARCH(1) only (GARCH term omitted)",
       "status": "fail",
-      "param_rel": 0.00044328859726496005,
-      "se_rel": 0.00031654776702439515,
-      "tier": "C",
-      "se_tier": "C",
+      "param_rel": 8.595469004691033,
+      "se_rel": 0.23568823246266876,
+      "tier": "E",
+      "se_tier": "E",
       "command": "arch yg, arch(1)",
       "notes": [
         "KNOWN DIVERGENCE (the one the old register flagged), reproduced from scratch and now attributed to TWO independent causes:",
@@ -772,14 +764,14 @@
     {
       "name": "arch: GARCH(1,1) no longer inherits arch's default robust SE",
       "status": "pass",
-      "param_rel": 0.38534795462124927,
+      "param_rel": 1.1018980373388392,
       "se_rel": NaN,
       "tier": "E",
       "se_tier": "NA",
       "command": "arch yg, arch(1) garch(1)",
       "notes": [
-        "Invariant, not a Stata comparison: the library used to pass no cov_type, so it inherited arch's 'robust' default while Stata reports OPG. This row fails if that regression comes back (westata vs arch-robust rel = 3.853e-01; the old code was 0.0).",
-        "westata vs arch-classic rel = 1.809e-01: the implemented OPG is not the inverse-Hessian either, which is why 'classic' does not reproduce Stata."
+        "Invariant, not a Stata comparison: the library used to pass no cov_type, so it inherited arch's 'robust' default while Stata reports OPG. This row fails if that regression comes back (westata vs arch-robust rel = 1.102e+00; the old code was 0.0).",
+        "westata vs arch-classic rel = 8.134e-01: the implemented OPG is not the inverse-Hessian either, which is why 'classic' does not reproduce Stata."
       ],
       "error": ""
     }

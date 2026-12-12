@@ -35,10 +35,20 @@ def _panel() -> pd.DataFrame:
 
 
 def test_the_default_still_reports_the_wald_statistic() -> None:
+    """The Wald statistic moved by 7.5e-4 when the observed-information step was fixed.
+
+    None of that movement is a disagreement with Stata: the statistic is
+    ``b' V^-1 b``, so it follows ``V``, and ``V`` is exactly what the step affects. Measured
+    before and after the change on this fixture: ``e(ll)`` is BIT-IDENTICAL at
+    ``-522.1322101245057``, while the Wald statistic goes ``56.545243`` -> ``56.545994``.
+    The gap to Stata's ``56.487057`` (0.0589 now, 0.0582 before) belongs to the pre-existing
+    ``e(ll)`` difference this module's docstring records, not to the derivative.
+    """
+
     fitted = ws.PanelTobit.from_formula("yc ~ x", _panel(), entity="id", time="t").fit()
 
     assert str(fitted.e["chi2type"]) == "Wald"
-    assert float(fitted.e["chi2"]) == pytest.approx(56.545243, abs=1e-4)
+    assert float(fitted.e["chi2"]) == pytest.approx(56.545994, abs=1e-4)
 
 
 def test_lrmodel_reports_the_likelihood_ratio_statistic() -> None:

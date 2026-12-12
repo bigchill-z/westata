@@ -1508,14 +1508,15 @@ westata       /sigma = 0.898656
 
 | 命令 | 实测最差 | 原因 |
 |---|---|---|
-| `xtgls` | 3.4e+00 | 仅在跨方程 Sigma 秩亏时（方程数多于期数）。无唯一广义逆，Stata 也报警告。良态系统是机器精度。 |
+| `xtgls` | 5.5e-07 | 跨方程 Sigma 秩亏（组数多于期数）时它曾是本表最差项（**3.4e+00**）。**已修复**：Stata 的 `xtgls.ado:357` 用 `syminv()`——**对称主元 SWEEP** 产生的 g2 广义逆，不是 Moore–Penrose 伪逆。按此实现后 `e(b)`/`e(V)` 复现到 5.5e-07；穷举 593,775 个秩 6 主元集合，恰好 1 个匹配，说明规则是被辨识的而非拟合的。 |
 | `teffects nnmatch` | 7.1e-02 | 仅标准误；点估计精确（3.6e-15）。依赖编译版 Mata。 |
 | `frontier` | 4.3e-02 | 仅 `distribution(exponential)`，测试数据上 `sigma_u` 近乎不可识别。在 Stata 估计值处似然完全一致。 |
 | `bsqreg` | 3.0e-02 | Bootstrap VCE。系数精确（3.4e-16）；重抽样估计量在有限重复数下不收敛。 |
 | `permute` | 1.2e-02 | Stata 的洗牌顺序无法从输出反推。 |
 | `arima` | 5.5e-03 | 优化器停止点不同；我们的似然值**更高**。 |
 | `rreg` | 1.0e-03 | 最终 biweight 权重。 |
-| `xtlogit, pa` | 1.1e-03 | GEE 工作相关矩阵处理。 |
+| `xtlogit, pa` | 1.1e-03 | GEE 工作相关矩阵处理（P9 fixture 实测）。在 `retest/stata_output/panel.md` 的 30×6 参考面板上同一命令只有 **2.4e-07**，所以这个量级依数据而变。 |
+| `xttobit` | 2.3e-05 | 仅 `_cons` 行，且是 Stata 自己的停止点：在 Stata 的估计点处似然**更低**（`-160.4907664596`）、得分约 `6e-05`，而我们处 `-160.4907664594`、得分 `<1e-6`。不在该平坦方向上的斜率一致到 1e-07。 |
 | `heckman` | 1.9e-05 | 两步法标准误。ML 路径是独立的精确估计。 |
 
 有一项能力**缺失而非近似**：`teffects nnmatch, biasadj()` 抛 `UnsupportedError`。

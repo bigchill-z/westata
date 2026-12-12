@@ -881,6 +881,44 @@ bw.b["mserd"]        # 偏误带宽
 bw.to_frame()
 ```
 
+### 操控检验与密度图（`rddensity ..., plot`）
+
+`rddensity` 对应的 Stata 绘图选项是 `plot`。本包把结论分成两层：**结果对象**持有数据，
+**绘图**只是把它画出来——所以即使没有图形环境也能拿到与 Stata 一致的数值。
+
+```python
+# 只算数、不弹窗：Stata 的 `plot` 生成网格，`hide` 只隐藏图形
+res = ws.rddensity(x, cutoff=0.0, plot=True, hide=True)
+
+res.test_statistic      # T
+res.pvalue              # P>|T|
+
+res.plot_frame()        # 20 行：grid / bw / f / cil / cir / group（= Stata 的 genvars()）
+```
+
+```python
+# 真正画图：返回 matplotlib 的 (figure, axis)，可直接 savefig
+res = ws.RDDensity.from_formula("x", rd_frame, cutoff=0.0, plot=True).fit()
+res.figure.savefig("rddensity.png", dpi=150)
+```
+
+绘图选项与 Stata 同名同义：
+
+| 参数 | 对应 Stata | 取值 |
+|---|---|---|
+| `plot_n=(10, 10)` | `plot_n()` | 左右各绘制点数 |
+| `plot_range=(-2, 2)` | `plot_range()` | 默认为 `[c-3h_l, c+3h_r]` |
+| `plot_grid="es"` | `plot_grid()` | `es` 等距 / `qs` 分位数 |
+| `est_type="line"` | `plotl_estype()` / `plotr_estype()` | `line` / `point` / `both` / `none` |
+| `ci_type="region"` | `plotl_citype()` / `plotr_citype()` | `region` / `line` / `ebar` / `all` / `none` |
+
+> **已对齐（逐点）**：在 `rdrobust_senate.dta` 上，20 行 `grid / f / cil / cir` 全部复现
+> Stata（相对误差 < 1e-5），带宽对齐到 1e-12。
+>
+> 两个容易踩错的口径：曲线存的是 **p 阶**拟合，而置信带用 **q = p+1 阶**拟合
+> （`rd_f` 与 `cil/cir` 由此来自不同的拟合）；影响函数以**唯一值 × 频数**为单位，
+> 不是逐观测。用错任一处都只表现为一个稳定的比例因子，很难从图形上看出来。
+
 ### 局部随机化推断
 
 ```python
@@ -1784,14 +1822,15 @@ invocation. The full reasoning is in `docs/GAP_REGISTER.md`; the summary:
 
 | Command | Worst measured | Why |
 |---|---|---|
-| `xtgls` | 3.4e+00 | Only when the cross-equation Sigma is rank-deficient (more equations than periods). No unique generalised inverse exists; Stata warns here too. Well-posed systems are at machine precision. |
+| `xtgls` | 5.5e-07 | Rank-deficient `Sigma` (more panels than periods) used to be the worst entry here at **3.4e+00**. It is fixed: Stata's `xtgls.ado:357` inverts through `syminv()` — a symmetric **pivot sweep** producing a g2-inverse, not the Moore-Penrose one. Implementing that reproduces Stata's `e(b)` and `e(V)` to 5.5e-07, and of the 593,775 possible rank-6 pivot sets exactly one matches, so the rule is identified rather than fitted. |
 | `teffects nnmatch` | 7.1e-02 | Standard error only — the point estimate is exact (3.6e-15). Relies on compiled Mata. |
 | `frontier` | 4.3e-02 | `distribution(exponential)` only, where `sigma_u` is nearly unidentified on the test data. The likelihood at Stata's estimates matches exactly. |
 | `bsqreg` | 3.0e-02 | Bootstrap VCE. Coefficients are exact (3.4e-16); a resampling estimator has not converged at any finite replicate count. |
 | `permute` | 1.2e-02 | Stata's shuffle order is not reproducible from its output. |
 | `arima` | 5.5e-03 | Optimiser stopping point; our likelihood is *higher* than Stata's. |
 | `rreg` | 1.0e-03 | Final biweight case weights. |
-| `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling. |
+| `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling (measured on the P9 fixture). On the 30x6 reference panel of `retest/stata_output/panel.md` the same command is at **2.4e-07**, so the size of this is data-dependent. |
+| `xttobit` | 2.3e-05 | **Stata's own stopping point**, on the `_cons` row only. At Stata's printed estimates the likelihood is *lower* (`-160.4907664596`) than at ours (`-160.4907664594`) and its score there is `~6e-05` against `<1e-6` at our point; the slopes, off that flat direction, agree to 1e-07. |
 | `heckman` | 1.9e-05 | Two-step standard errors. The ML path is a separate, exact estimate. |
 
 One capability is **absent rather than approximate**: `teffects nnmatch, biasadj()` raises

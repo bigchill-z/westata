@@ -92,9 +92,16 @@ def test_the_point_estimate_does_not_move() -> None:
 
 def test_the_remaining_gap_is_recorded_as_open() -> None:
     """Pinned at the MEASURED value so a later change to the score/dispersion treatment surfaces here rather than
-    passing silently. Stata is .16055931; this is .1558617."""
+    passing silently. Stata is .16055931; this is .1558634.
 
-    assert _se(cov_type="robust") == pytest.approx(0.1558617, abs=1e-6)
+    THE OBSERVED-INFORMATION STEP WAS FIXED AND THIS NUMBER BARELY MOVED: .1558617 before,
+    .1558634 after, i.e. the gap to Stata stays at 2.9% either way. That is the useful part
+    of the measurement -- the robust sandwich here is limited by the score/dispersion
+    treatment (this module's own subject), not by the derivative, so the two defects are
+    genuinely independent and fixing one cannot be mistaken for fixing the other.
+    """
+
+    assert _se(cov_type="robust") == pytest.approx(0.1558634, abs=1e-6)
 
 
 def test_an_unknown_cov_type_is_still_refused() -> None:

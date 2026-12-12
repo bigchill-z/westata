@@ -450,14 +450,15 @@ points are at machine precision, so these are the outliers rather than the norm.
 
 | Command | Worst measured relative difference | Why |
 |---|---|---|
-| `xtgls` | 3.4e+00 | **Only when the cross-equation Sigma is rank-deficient** (more equations than periods). No unique generalised inverse exists; Stata warns here too. On well-posed systems this is machine precision. |
+| `xtgls` | 5.5e-07 | Rank-deficient `Sigma` (more panels than periods) used to be the worst entry here at **3.4e+00**. It is fixed: Stata's `xtgls.ado:357` inverts through `syminv()` — a symmetric **pivot sweep** producing a g2-inverse, not the Moore-Penrose one. Implementing that reproduces Stata's `e(b)` and `e(V)` to 5.5e-07, and of the 593,775 possible rank-6 pivot sets exactly one matches, so the rule is identified rather than fitted. |
 | `teffects nnmatch` | 7.1e-02 | **Standard error only** — the point estimate is exact (3.6e-15). Uses compiled Mata internally. |
 | `frontier` | 4.3e-02 | `distribution(exponential)` only, where `sigma_u` is nearly unidentified on the test data. The likelihood at Stata's estimates matches exactly. |
 | `bsqreg` | 3.0e-02 | Bootstrap VCE. Coefficients are exact (3.4e-16); a resampling estimator has not converged at any finite replicate count. |
 | `permute` | 1.2e-02 | Stata's shuffle order for the permutation draws is not reproducible from its output. |
 | `arima` | 5.5e-03 | Optimiser stopping point; our likelihood is *higher* than Stata's. |
 | `rreg` | 1.0e-03 | Final biweight case weights. |
-| `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling. |
+| `xtlogit, pa` | 1.1e-03 | GEE working-correlation handling (measured on the P9 fixture). On the 30×6 reference panel of `retest/stata_output/panel.md` the same command is at **2.4e-07**, so this is data-dependent. |
+| `xttobit` | 2.3e-05 | **Stata's own stopping point**, on the `_cons` row only. At Stata's printed estimates the likelihood is *lower* (`-160.4907664596`) than at ours (`-160.4907664594`) and its score there is `~6e-05` against `<1e-6` at our point; the slopes, off that flat direction, agree to 1e-07. |
 | `heckman` | 1.9e-05 | Two-step standard errors. The ML path added later is a separate, exact estimate. |
 | `estat granger` | 5.5e-01 | **Statistic only** — `F(6, 59)` degrees of freedom match Stata exactly. The residual is `_abs_hat_correct`, whose definition is inside `lmataado.mlib`. |
 | `teffects psmatch` | 7.6e-07 | **Standard error only, and now at rounding level.** The `nn(#)` and `vce(robust, nn(#))` variances use the point estimate's `nn()` and the variance pass's `nn()` as separate counts. Residuals: ATET exact to 1.3e-12 and the se to 7.6e-07 on the 16,177-row cps fixture, 2.3e-10 on nsw_dw. |

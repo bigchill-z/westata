@@ -160,6 +160,299 @@ def _fitted_values(
     )
 
 
+def _plot_range(
+    x: np.ndarray,
+    cutoff: float,
+    bandwidth_left: float,
+    bandwidth_right: float,
+    plot_range: tuple[float, float] | None,
+) -> tuple[float, float]:
+    """The evaluation range ``[plot_range_l, plot_range_r]``.
+
+    ``rddensity.ado`` 858-887: without ``plot_range()`` the range is
+    ``c - 3*h_l`` to ``c + 3*h_r``; an explicit one must be two numbers, else the
+    ado raises "takes two inputs".
+    """
+
+    if plot_range is not None:
+        left, right = (float(plot_range[0]), float(plot_range[1]))
+        return left, right
+    return cutoff - 3.0 * bandwidth_left, cutoff + 3.0 * bandwidth_right
+
+
+def _plot_grid(
+    x: np.ndarray,
+    cutoff: float,
+    range_left: float,
+    range_right: float,
+    plot_n: tuple[int, int],
+    grid_type: str,
+) -> np.ndarray:
+    """The points the density curve is evaluated at (``rddensity.ado`` 971-990).
+
+    THE CUTOFF APPEARS TWICE. Stata builds ``plot_n_l`` left points ending just
+    before ``c``, then appends ``c`` and ``c`` again, then ``plot_n_r - 1`` right
+    points starting just after ``c``::
+
+        grid = ( rangen(a, c - step_l, plot_n_l - 1) \\ c \\ c
+                 \\ rangen(c + step_r, b, plot_n_r - 1) )
+
+    so the grid holds ``plot_n_l + plot_n_r`` values with ``c`` at BOTH positions
+    ``plot_n_l`` and ``plot_n_l + 1``. That duplicate on either side of the jump is
+    what draws the two separate curve ends at the cutoff instead of one joined line.
+
+    ``es`` spaces the points evenly over the range; ``qs`` uses the empirical
+    quantiles of ``x`` inside the range instead (lines 976-983).
+    """
+
+    count_left, count_right = int(plot_n[0]), int(plot_n[1])
+    if count_left <= 0 or count_right <= 0:
+        raise ValueError("plot_n() must be positive integers")
+
+    # SPACING, verified against Stata on the senate data (bw 19.841108 / 27.109455):
+    #
+    #   left   c - 3h_l ... c        plot_n_l points, step = 3h_l/(plot_n_l-1)
+    #   right  c ... c + 3h_r        plot_n_r points, step = 3h_r/(plot_n_r-1)
+    #
+    # giving plot_n_l + plot_n_r rows with the cutoff appearing TWICE (the last left
+    # and the first right), which is what Stata stores. Measured: left step
+    # 6.6137028 = 59.523325/9, right step 9.0395955 = 81.356359/9 -- i.e. the step
+    # divides by (plot_n - 1), NOT by plot_n, so each side's outermost point lands
+    # exactly on c +/- 3h.
+    if grid_type == "es":
+        step_left = (cutoff - range_left) / (count_left - 1) if count_left > 1 else 0.0
+        step_right = (range_right - cutoff) / (count_right - 1) if count_right > 1 else 0.0
+        left = cutoff - step_left * np.arange(count_left - 1, -1, -1, dtype=float)
+        right = cutoff + step_right * np.arange(0, count_right, dtype=float)
+    elif grid_type == "qs":
+        # ado 976-983: the endpoints are the EMPIRICAL CDF LEVELS of the range
+        # bounds -- mean(x <= range_l) and mean(x <= range_r) -- fed through
+        # `rangen`, so they map back to data values via the empirical quantiles.
+        first = float(np.mean(x <= range_left))
+        third = float(np.mean(x <= range_right))
+        levels_left = np.linspace(first, 0.5, count_left)
+        levels_right = np.linspace(0.5, third, count_right)
+        left = np.quantile(x, np.clip(levels_left, 0.0, 1.0))
+        right = np.quantile(x, np.clip(levels_right, 0.0, 1.0))
+    else:
+        raise ValueError(f"unknown plot_grid {grid_type!r}")
+
+    # The co-located cutoff pair: the last left point and the first right point
+    # are both the cutoff, which is what breaks the curve into two ends.
+    left = np.asarray(left, dtype=float).reshape(-1)
+    right = np.asarray(right, dtype=float).reshape(-1)
+    left[-1] = cutoff
+    right[0] = cutoff
+    return np.concatenate([left, right])
+
+
+def _unique_blocks(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``rddensity_unique``: unique values, their frequencies, and the LAST index of each block.
+
+    The last index is what the CDF needs: ``Y = rddensity_rep(Y[indexUnique], freq)``
+    assigns every member of a tied group the rank of the group's LAST observation.
+    ``x`` must already be ascending.
+    """
+
+    if x.size == 0:
+        return np.empty(0), np.empty(0, dtype=int), np.empty(0, dtype=int)
+    change = np.flatnonzero(x[1:] != x[:-1]) + 1
+    last = np.r_[change - 1, x.size - 1]
+    first = np.r_[0, change]
+    return x[last], (last - first + 1).astype(int), last
+
+
+def _empirical_cdf(values: np.ndarray) -> np.ndarray:
+    """``Fn`` from ``lpdensity_fun.do`` 38-43: the cumulative weight share.
+
+    MASS POINTS ARE SHARED, NOT CUMMULATIVE. When ``massPoints`` is on, the
+    unique values are taken first and then ``runningsum`` is EXPANDED back to the
+    full sample with ``lpdensity_rep``. So every observation in a tied group
+    carries the CDF value of the group's LAST member, not one CDF value per
+    observation::
+
+        data  = [1, 1, 2]   ->  Fn = [1/3, 1/3, 1]
+
+    Building ``arange(n) / n`` instead gives ``[0, 0.5, 1]``, which is what made
+    the plotted density disagree with Stata even when the curve's shape was right.
+    """
+
+    unique, inverse = np.unique(values, return_inverse=True)
+    counts = np.bincount(inverse)
+    cumulative = np.cumsum(counts) / values.size
+    return cumulative[inverse]
+
+
+def _grid_density(
+    x_window: np.ndarray,
+    y_window: np.ndarray,
+    grid: np.ndarray,
+    bandwidths: np.ndarray,
+    cutoff: float,
+    order: int,
+    kernel: str,
+    total_n: int,
+    derivative_order: int = 1,
+    scale: float = 1.0,
+) -> np.ndarray:
+    """Evaluate the density curve on ``grid`` exactly as ``lpdensity_fn`` does.
+
+    THE FORMULA IS NOT A DERIVATIVE OF THE CDF FIT. ``rddensity.ado`` calls
+    ``lpdensity`` with ``v(1)`` (density) and each grid point runs its OWN local
+    polynomial regression centred at that point, not at the cutoff (``lpdensity_fun.do``
+    69-105)::
+
+        Xh_i = (data_i - grid_j) / bw_j                   Xh'KhXh / n
+        f_j  = factorial(v) * [ (Xh'KhXh/n)^{-1} (Xh'KhP weights' Y) ]_{v+1}
+               / bw_j^v / n
+
+    So every grid point re-weights the data around ITSELF. Reusing the
+    cutoff-centred ``beta`` (the density test's own fit) gives numbers off by
+    ~20x -- measured: 0.3984 where Stata reports 0.000769 -- because that fit is
+    local to zero and is extrapolated far outside its support.
+
+    TWO SUBSAMPLES. The ado calls ``lpdensity`` twice (1028 and 1070) -- once with
+    ``if x < c`` and once with ``if x >= c`` -- and passes ``scale(scale_l)`` /
+    ``scale(scale_r)`` with ``scale = N_side / (N_l + N_r - 1)`` (1001-1002). The
+    empirical CDF is still built over the SUBSAMPLE actually passed, which is why
+    ``y`` here is the side's own CDF and the result is rescaled by ``scale``.
+    """
+
+    values = np.zeros(grid.size, dtype=float)
+    degree = order  # lpdensity is called with p(order) = rddensity's p
+
+    for position, (point, bandwidth) in enumerate(zip(grid, bandwidths)):
+        inside = np.abs(x_window - point) <= bandwidth
+        if not np.any(inside):
+            values[position] = np.nan
+            continue
+        offset = (x_window[inside] - point) / bandwidth
+        if kernel == "uniform":
+            weight = np.full(offset.size, 0.5 / bandwidth)
+        elif kernel == "epanechnikov":
+            weight = 0.75 * (1.0 - offset**2) / bandwidth
+        else:
+            weight = (1.0 - np.abs(offset)) / bandwidth
+        # unit-sum kernel weights. `Pweights` already carries a total of n
+        # (`weights_normal = Cweights*Pweights :/ sum(:) :* n`, ado 45), so the
+        # product Kh*Pweights scales as 1/bw and must NOT be multiplied by n again:
+        # doing so inflated every curve point by exactly n^2/bw^2.
+        weight = weight / weight.sum()
+
+        design = np.column_stack([offset**j for j in range(degree + 1)])
+        # No 1/n here: `weight` is already unit-sum, so Xh'KhXh and Xh'KhY must be
+        # built on the same scale. Dividing only the Gram matrix by n (with the
+        # right-hand side left unscaled) multiplied every curve point by n.
+        gram = design.T @ (weight[:, None] * design)
+        try:
+            inverse = np.linalg.inv(gram)
+        except np.linalg.LinAlgError:
+            inverse = np.linalg.pinv(gram)
+        coefficients = inverse @ (design.T @ (weight * y_window[inside]))
+        values[position] = (
+            math.factorial(derivative_order)
+            * coefficients[derivative_order]
+            / bandwidth**derivative_order
+        )
+    return values * scale
+
+
+def _grid_standard_errors(
+    x_window: np.ndarray,
+    y_window: np.ndarray,
+    grid: np.ndarray,
+    bandwidths: np.ndarray,
+    order: int,
+    kernel: str,
+    total_n: int,
+    derivative_order: int = 1,
+    scale: float = 1.0,
+) -> np.ndarray:
+    """The per-grid-point standard errors behind the plotted confidence band.
+
+    TRANSCRIBED FROM ``lpdensity_fn`` (``lpdensity_fun.do`` 104-115). With
+    ``massPoints`` on -- the default -- the running sums are taken over the UNIQUE
+    values and then EXPANDED by the frequency vector ``rddensity_rep``, and the
+    weight matrix carries that frequency too::
+
+        A_i   = xp_i * Kh_i * freq_i                     (i runs over UNIQUE values)
+        S     = (A' xp) / n
+        F     = (Y' A) / n
+        G_ij  = repeat( cumsum_{k>=i} A_kj / n , freq )  - F_j
+        iff   = (S^{-1} G')_{v+1} * v! / sqrt(n * bw^{2v})
+        se    = sqrt( |iff' iff| / n )
+
+    THE ``freq`` FACTOR IS LOAD-BEARING. Omitting it (treating every observation as
+    its own unique value) left the band roughly 1000x too narrow with a residual
+    shape error, and no choice of a ``weights_normal`` multiplier repaired it --
+    measured across many combinations. ``weights_normal`` does NOT appear at all in
+    this expression; it belongs to the density-flavoured ``Fn`` construction, not to
+    the influence function.
+
+    ``scale`` is the ado's ``scale_l``/``scale_r`` (``N_side/(N_l+N_r-1)``); the
+    standard error is multiplied by it exactly like the point estimate, because
+    ``lpdensity`` applies ``Result[,4..7] :* scale`` (line 213).
+    """
+
+    variances = np.zeros(grid.size, dtype=float)
+    n_total = x_window.size
+    # THE BAND USES ORDER q = p + 1, NOT p. This is the bias-corrected order:
+    # `rddensity.ado` calls `lpdensity ... p(`p') q(`q')` and the stored CI comes
+    # from the q-fit (``Result[,8] = Result[,5] - critVal*Result[,7]``, i.e. f_q and
+    # se_q). Fitting the band with p alone gave 0.000372 where Stata reports
+    # 0.000229 -- a uniform 0.75x, which is how the wrong order was identified.
+    degree = order + 1
+    # The derivative order v stays 1 (the density), whatever the polynomial degree.
+
+    unique, frequency, _ = _unique_blocks(x_window)
+    # Fn at the unique values: the cumulative share, exactly as `lpdensity_fn` builds it.
+    cumulative_share = np.cumsum(frequency) / n_total
+    frequency = frequency.astype(float)
+
+    for position, (point, bandwidth) in enumerate(zip(grid, bandwidths)):
+        inside_unique = np.abs(unique - point) <= bandwidth
+        if int(frequency[inside_unique].sum()) < order + 3:
+            variances[position] = np.nan
+            continue
+        offset = (unique - point) / bandwidth
+        if kernel == "uniform":
+            kh = np.full(offset.size, 0.5 / bandwidth)
+        elif kernel == "epanechnikov":
+            kh = 0.75 * (1.0 - offset**2) / bandwidth
+        else:
+            kh = (1.0 - np.abs(offset)) / bandwidth
+        kh = kh * inside_unique
+
+        design = np.column_stack([offset**j for j in range(degree + 1)])
+        # A = xp * Kh * freq, WITHOUT a 1/n: the reference implementation
+        # (`influence` in rddensity_plot_genvars.py:263-274) divides by n only when
+        # forming S and the running sums, never inside A.
+        weighted = design * (kh * frequency)[:, None]
+        gram = (design.T @ weighted) / n_total
+        try:
+            inverse = np.linalg.inv(gram)
+        except np.linalg.LinAlgError:
+            try:
+                from westata.estimators.rdbwdensity import _invsym
+
+                inverse = _invsym(gram)
+            except Exception:
+                inverse = np.linalg.pinv(gram)
+
+        mean_weighted = (cumulative_share @ weighted) / n_total
+        cumulative = np.cumsum(weighted[::-1], axis=0)[::-1] / n_total
+        g_unique = cumulative - mean_weighted
+        g_matrix = np.repeat(g_unique, frequency.astype(int), axis=0)
+
+        vector = g_matrix @ inverse[derivative_order, :]
+        factor = math.factorial(derivative_order) / math.sqrt(
+            n_total * bandwidth ** (2 * derivative_order)
+        )
+        influence_function = vector * factor
+        variances[position] = float(np.abs(influence_function @ influence_function) / n_total)
+    return np.sqrt(variances) * scale
+
+
 class RDDensityResults:
     """Outcome of ``rddensity``: the two density estimates and the manipulation test."""
 
@@ -178,6 +471,8 @@ class RDDensityResults:
         estimates: dict,
         test_order: int | None = None,
         estimates_p: dict | None = None,
+        plot_data: dict | None = None,
+        running_name: str = "",
     ) -> None:
         self.cutoff = cutoff
         self.nobs = nobs
@@ -190,6 +485,16 @@ class RDDensityResults:
         self.kernel = kernel
         self.estimates = estimates
         self.estimates_p = estimates_p
+        #: ``rddensity.ado`` 1046-1108: what ``plot``/``genvars()`` store -- the
+        #: evaluation grid, the point estimates and the two confidence bounds.
+        #: ``None`` when ``plot`` was not requested, matching Stata, which only
+        #: computes the grid when the plotting feature is switched on.
+        self.plot_data = plot_data
+        #: The running variable's name, for the x-axis title Stata takes from it.
+        self.running_name = running_name
+        #: ``rddensity()`` fills these in when it draws the graph.
+        self.figure = None
+        self.axis = None
 
     # ---------------------------------------------------------------- convenience accessors
     @property
@@ -268,6 +573,144 @@ class RDDensityResults:
         ]
         return pd.DataFrame(rows)
 
+    def plot_frame(self) -> "pd.DataFrame":
+        """The plotted grid as a frame, one column per value (``genvars()`` layout).
+
+        Columns mirror Stata's generated variables so a reader can compare the
+        numbers directly: ``grid``, ``bw``, ``f``, ``cil``, ``cir``, ``group``.
+        """
+
+        if self.plot_data is None:
+            raise ValueError("no plot data: call rddensity(..., plot=True) first")
+        return pd.DataFrame(
+            {
+                "grid": self.plot_data["grid"],
+                "bw": self.plot_data["bw"],
+                "f": self.plot_data["f"],
+                "cil": self.plot_data["cil"],
+                "cir": self.plot_data["cir"],
+                "group": self.plot_data["group"],
+            }
+        )
+
+    # ---------------------------------------------------------------- drawing
+    def plot(
+        self,
+        *,
+        ci_type: str = "region",
+        est_type: str = "line",
+        plot_range: tuple[float, float] | None = None,
+        plot_n: tuple[int, int] = (10, 10),
+        plot_grid: str = "es",
+        title: str | None = None,
+        show_legend: bool = False,
+        graph_options: dict | None = None,
+    ):
+        """Draw Stata's ``rddensity ..., plot`` graph and return ``(figure, axis)``.
+
+        THE LAYERS ARE STATA'S (``rddensity.ado`` 1303-1494):
+
+        * left curve red, right curve blue (``lcolor(red)`` / ``lcolor(blue)``);
+        * the confidence band is a shaded region by default (``ci_type="region"``,
+          i.e. ``rarea`` with the left band red%30, the right blue%30); ``"line"``,
+          ``"ebar"``, ``"all"`` and ``"none"`` select ``rline``, ``rcap``, both, or
+          neither, exactly as ``plotl_citype()`` does;
+        * the point estimates draw as lines by default (``est_type="line"``);
+          ``"point"`` gives markers, ``"both"`` gives lines plus markers;
+        * the curves stop at the cutoff on each side instead of joining, because
+          the grid carries the cutoff twice.
+
+        A vertical line marks the cutoff. ``plot_range``/``plot_n``/``plot_grid``
+        must match what was passed to :func:`rddensity`, because they determine
+        the stored grid; passing different values is refused rather than silently
+        drawing a curve that does not correspond to the stored numbers.
+        """
+
+        if self.plot_data is None:
+            raise ValueError(
+                "no plot data: call rddensity(..., plot=True) first"
+            )
+        if est_type not in ("line", "point", "both", "none"):
+            raise ValueError(
+                "est_type must be one of line, point, both, none"
+            )
+        if ci_type not in ("region", "line", "ebar", "all", "none"):
+            raise ValueError(
+                "ci_type must be one of region, line, ebar, all, none"
+            )
+
+        from westata.plotting import apply_style, make_figure
+
+        figure, axis = make_figure()
+        options = dict(graph_options or {})
+
+        grid = self.plot_data["grid"]
+        values = self.plot_data["f"]
+        lower = self.plot_data["cil"]
+        upper = self.plot_data["cir"]
+        group = self.plot_data["group"].astype(bool)
+
+        colours = {"left": "#c0504d", "right": "#4472c4"}
+        for side, mask in (("left", ~group), ("right", group)):
+            side_grid = grid[mask]
+            side_values = values[mask]
+            side_low = lower[mask]
+            side_high = upper[mask]
+            if ci_type in ("region", "all"):
+                axis.fill_between(
+                    side_grid,
+                    side_low,
+                    side_high,
+                    color=colours[side],
+                    alpha=0.3,
+                    linewidth=0.0,
+                    label=f"95% CI, {side}",
+                    **options,
+                )
+            if ci_type in ("line", "all"):
+                axis.plot(side_grid, side_low, color=colours[side], linewidth=0.8)
+                axis.plot(side_grid, side_high, color=colours[side], linewidth=0.8)
+            if ci_type in ("ebar", "all"):
+                axis.errorbar(
+                    side_grid,
+                    side_values,
+                    yerr=[side_values - side_low, side_high - side_values],
+                    fmt="none",
+                    ecolor=colours[side],
+                    alpha=0.7,
+                    capsize=3,
+                )
+            if est_type in ("line", "both"):
+                axis.plot(
+                    side_grid,
+                    side_values,
+                    color=colours[side],
+                    linewidth=1.6,
+                    label=f"Density estimate, {side}",
+                )
+            if est_type in ("point", "both"):
+                axis.scatter(
+                    side_grid,
+                    side_values,
+                    s=14,
+                    color=colours[side],
+                    zorder=3,
+                )
+
+        axis.axvline(self.cutoff, color="black", linewidth=1.0, linestyle="-")
+        axis.set_xlabel(self.running_name or "Running variable")
+        axis.set_ylabel("")
+        axis.set_title(
+            title if title is not None else "Manipulation Testing Plot"
+        )
+        # Stata's default graph option carries `legend(off)` (ado 1480): the plot
+        # identifies the two sides by COLOUR alone (red left, blue right).
+        if show_legend:
+            axis.legend(loc="upper right", fontsize=8, frameon=False)
+        apply_style(axis)
+        self.figure, self.axis = figure, axis
+        return figure, axis
+
 
 def rddensity(
     running,
@@ -284,6 +727,12 @@ def rddensity(
     regularize: bool = True,
     nlocalmin: int = -1,
     nuniquemin: int = -1,
+    plot: bool = False,
+    plot_range: tuple[float, float] | None = None,
+    plot_n: tuple[int, int] = (10, 10),
+    plot_grid: str = "es",
+    hide: bool = False,
+    running_name: str = "",
 ) -> RDDensityResults:
     """Stata's ``rddensity``: test whether the running variable's density is continuous at ``cutoff``.
 
@@ -365,7 +814,81 @@ def rddensity(
             int(test_order) + 1, fitselect, kernel, total_n=n,
         )
 
-    return RDDensityResults(
+    # ---- plotting data: rddensity.ado 858-1108. Stata only builds the grid when
+    # the plotting feature is on, so `plot=False` leaves it absent rather than
+    # storing something no command would have produced.
+    plot_data = None
+    figure, axis = None, None
+    if plot or plot_range is not None or plot_n != (10, 10):
+        range_left, range_right = _plot_range(
+            x, 0.0, bandwidth_left, bandwidth_right, plot_range
+        )
+        grid = _plot_grid(x, 0.0, range_left, range_right, plot_n, plot_grid)
+        # THE TWO CUTOFF ROWS split by POSITION: the first `plot_n_l` grid points are
+        # the LEFT side (including the last left point, which sits on c) and the rest
+        # are the right side (including the first right point, also on c). The
+        # bandwidth assignment must use the SAME split as the curve: deriving it from
+        # `grid <= 0` instead put the second cutoff row on the right DATA but left the
+        # LEFT bandwidth, which is what kept that row 0.355% off.
+        count_left = int(plot_n[0])
+        left_mask = np.zeros(grid.size, dtype=bool)
+        left_mask[:count_left] = True
+        bandwidths = np.where(left_mask, bandwidth_left, bandwidth_right)
+
+        # TWO SEPARATE lpdensity RUNS (ado 1028/1070): `if x < c` and `if x >= c`,
+        # each with its own empirical CDF and a scale factor N_side/(N_l+N_r-1).
+        curve = np.full(grid.size, np.nan)
+        curve_q = np.full(grid.size, np.nan)
+        curve_se = np.full(grid.size, np.nan)
+        total_within = int(np.sum(x < 0.0)) + int(np.sum(x >= 0.0)) - 1
+        # THE TWO CUTOFF ROWS. The stored grid repeats c, and Stata's two rows carry
+        # DIFFERENT values: measured 0.022189 at the first and 0.018038 at the
+        # second. So the first copy is the LEFT limit and the second the RIGHT
+        # limit -- the split is by POSITION (the last left point vs the first right
+        # point), not by the ado's `grid >= c` flag, which would give the right value
+        # twice. That positional split is what draws the vertical jump between them.
+        for mask, side_data in (
+            (left_mask, x[x < 0.0]),
+            (~left_mask, x[x >= 0.0]),
+        ):
+            if not np.any(mask) or side_data.size < 2:
+                continue
+            side_cdf = _empirical_cdf(side_data)
+            side_scale = side_data.size / total_within
+            # `rd_grid`/`rd_f` store the p-fit (measured .00076938 at the left edge),
+            # while the band is built from the q-fit (.00066326 there). Both are
+            # needed: the reference produces (f_p, f_q, se_q) and stores
+            # (f_p, f_q -/+ crit*se_q). Using f_p for the band widened every lower
+            # bound -- 0.000433 versus Stata's 0.000214.
+            curve[mask] = _grid_density(
+                side_data, side_cdf, grid[mask], bandwidths[mask],
+                0.0, order, kernel, side_data.size, scale=side_scale,
+            )
+            curve_q[mask] = _grid_density(
+                side_data, side_cdf, grid[mask], bandwidths[mask],
+                0.0, order + 1, kernel, side_data.size, scale=side_scale,
+            )
+            curve_se[mask] = _grid_standard_errors(
+                side_data, side_cdf, grid[mask], bandwidths[mask],
+                order, kernel, side_data.size, scale=side_scale,
+            )
+        from statistics import NormalDist
+
+        half_width = NormalDist().inv_cdf(0.975)
+        plot_data = {
+            "grid": grid,
+            "bw": bandwidths,
+            "f": curve,
+            "f_q": curve_q,
+            "se": curve_se,
+            "cil": curve_q - half_width * curve_se,
+            "cir": curve_q + half_width * curve_se,
+            # Stata's flag is `=1 if grid >= c`, so BOTH cutoff rows carry group 1
+            # even though the first one holds the left limit's value.
+            "group": (grid >= 0.0).astype(int),
+        }
+
+    results = RDDensityResults(
         cutoff=float(cutoff),
         nobs=n,
         nobs_left=nobs_left,
@@ -378,7 +901,17 @@ def rddensity(
         estimates=estimates,
         test_order=test_order,
         estimates_p=estimates_p,
+        plot_data=plot_data,
+        running_name=running_name,
     )
+    if plot_data is not None and not hide:
+        figure, axis = results.plot(
+            plot_range=plot_range,
+            plot_n=plot_n,
+            plot_grid=plot_grid,
+        )
+        results.figure, results.axis = figure, axis
+    return results
 
 class RDDensity:
     """Class form of :func:`rddensity`, for the e()-returning estimation commands (R2.7).
@@ -388,9 +921,10 @@ class RDDensity:
     meaningless. ``from_formula`` accepts ``"x"`` or ``"~ x"`` and ignores any left-hand side.
     """
 
-    def __init__(self, running=None, *, data=None, **options) -> None:
+    def __init__(self, running=None, *, data=None, running_name="", **options) -> None:
         self._data = data
         self._running = running
+        self._running_name = running_name
         self._options = options
 
     @classmethod
@@ -400,6 +934,7 @@ class RDDensity:
         return cls(
             running=data[running].to_numpy(dtype=float),
             data=data,
+            running_name=running,
             **options,
         )
 
@@ -413,4 +948,10 @@ class RDDensity:
     def fit(self):
         """Run the density test and return the results."""
 
-        return rddensity(self._running, **self._options)
+        options = dict(self._options)
+        # Stata's plot titles the x axis with the running variable's own name
+        # (`xtitle("`runningvar'")`, ado 1480), so carry the name through the class
+        # entry point, where it is actually known.
+        if self._running_name and "running_name" not in options:
+            options["running_name"] = self._running_name
+        return rddensity(self._running, **options)

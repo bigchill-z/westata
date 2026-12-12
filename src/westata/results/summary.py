@@ -5260,14 +5260,24 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
         # Three shapes, each measured: the random-effects logit/probit add sigma_u + rho,
         # the truncated negative binomial adds alpha, and xttobit adds ONLY rho (its
         # sigma_u/sigma_e are already ordinary coefficient rows).
+        #
+        # xttobit's rho DOES get its own split rule under /sigma_e -- but the general one
+        # above already serves that purpose, so appending a second produced TWO CONSECUTIVE
+        # RULES, which Stata never prints:
+        #
+        #     sigma_e |   .509751   .0342776    14.87   0.000    .4425681   .5769338
+        # -----------+--------------------------------------------------------------------
+        # -----------+--------------------------------------------------------------------     <- ours
+        #        rho |  .7777355   .0547995                     ...
+        #
+        # Dropping the duplicate restores the single rule Stata shows
+        # (`retest/stata_output/panel.md:331`).
         if _has_re_variance:
             _derived = (("sigma_u", "sigma_u"), ("rho", "rho"))
         elif _has_alpha:
             _derived = (("alpha", "alpha"),)
         else:
             _derived = (("rho", "rho"),)
-            # xttobit's rho sits under its OWN split rule, after the sigma_e row.
-            lines.append(_split_rule)
         for _row_name, _key in _derived:
             _value = _e_float(result, _key)
             if not np.isfinite(_value):
@@ -5275,15 +5285,22 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
             # NO test statistic on these rows: they are transforms of the coefficient above,
             # not hypotheses, so z and P stay blank.
             #
-            # BUT ``alpha`` -- AND ONLY alpha -- carries a standard error and a confidence
-            # interval, by the delta method from /lnalpha: alpha = exp(lnalpha), so
-            # se(alpha) = se(lnalpha) * alpha and the interval is exp(b +/- z*se). Measured in
-            # round 243: exp(b) = .6901348 and se .185547 against Stata's alpha .6901348 with
-            # se .1855815 -- the fifth-digit gap is the same /lnalpha precision difference the
-            # row above already shows.
+            # BUT THEY DO CARRY A STANDARD ERROR AND A CONFIDENCE INTERVAL, and an earlier
+            # version of this block printed the placeholder bounds (0 and .) for every one of
+            # them except alpha -- while claiming Stata does the same. It does not. Measured
+            # on the 30x6 reference panel (`retest/stata_output/panel.md`):
             #
-            # The rho/sigma_u rows keep the placeholder bounds (0 and .) that Stata prints for
-            # them; adding an interval there would be wrong.
+            #     sigma_u |   .8354197   .2854106                      .4276638     1.63195
+            #         rho |   .1750156   .0986547                      .0526659    .4473717
+            #       alpha |   .0970235   .0493328                       .0358157    .2628334
+            #
+            # so all three rows show an SE and an interval. The estimators now store them
+            # under e(<name>_se) and e(<name>_ci), computed by the delta method on the same
+            # scale Stata uses (delta-method SE from /lnsig2u or /lnalpha; sigma_u's interval
+            # on the log scale; rho's interval by pushing sigma_u's endpoints through the
+            # rho formula). The placeholder is kept ONLY for models that genuinely have no
+            # dispersion parameter behind the row, which is why it is a fallback and not the
+            # default.
             _alpha_se = float("nan")
             _alpha_lo = float("nan")
             _alpha_hi = float("nan")
@@ -5333,6 +5350,49 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
                     f"{_row_name:>{name_width}} |"
                     f"{_stata_coef(_value, coef_w)}"
                     f"{'.':>{se_w}}"
+                    f"{'':>{stat_w}}"
+                    f"{'':>{p_w}}"
+                    f"{'':>{ci_lo_w}}"
+                    f"{'':>{ci_hi_w}}"
+                )
+                continue
+            # A DEDICATED e(<name>_se)/e(<name>_ci) WINS when the estimator stored one; the
+            # alpha-specific delta method above is the fallback for the negative binomial,
+            # which computes alpha from /lnalpha at render time. Only when NEITHER applies
+            # does the row fall back to Stata's placeholder bounds.
+            _stored_se = _e_float(result, f"{_row_name}_se")
+            _stored_ci = (getattr(result, "e", None) or {}).get(f"{_row_name}_ci")
+            # A BOUNDARY FIT HAS NO USABLE INTERVAL and the estimator reports that as NaN
+            # endpoints (see ``panel_nonlinear._re_variance_intervals``); treating "both
+            # finite" as the condition here is what keeps a degenerate variance component
+            # from printing ``inf`` or a fabricated band.
+            _row_ci_finite = False
+            _row_se = _stored_se if np.isfinite(_stored_se) else _alpha_se
+            _row_lo = _row_hi = float("nan")
+            if _stored_ci is not None:
+                try:
+                    _row_lo, _row_hi = float(_stored_ci[0]), float(_stored_ci[1])
+                except (TypeError, IndexError, ValueError):  # pragma: no cover - defensive
+                    _row_lo = _row_hi = float("nan")
+            elif np.isfinite(_alpha_lo):
+                _row_lo, _row_hi = _alpha_lo, _alpha_hi
+            _row_ci_finite = bool(np.isfinite(_row_lo) and np.isfinite(_row_hi))
+            if np.isfinite(_row_se) and _row_ci_finite:
+                lines.append(
+                    f"{_row_name:>{name_width}} |"
+                    f"{_stata_coef(_value, coef_w)}"
+                    f"{_stata_coef(_row_se, se_w)}"
+                    f"{'':>{stat_w}}"
+                    f"{'':>{p_w}}"
+                    f"{_stata_coef(_row_lo, ci_lo_w)}"
+                    f"{_stata_coef(_row_hi, ci_hi_w)}"
+                )
+                continue
+            if np.isfinite(_row_se):
+                lines.append(
+                    f"{_row_name:>{name_width}} |"
+                    f"{_stata_coef(_value, coef_w)}"
+                    f"{_stata_coef(_row_se, se_w)}"
                     f"{'':>{stat_w}}"
                     f"{'':>{p_w}}"
                     f"{'':>{ci_lo_w}}"
@@ -5501,7 +5561,16 @@ def _stata_summary(result: Any, *, theta: bool = False) -> str:
         if np.isfinite(_ll_v) and np.isfinite(_ll0_v):
             _lr = 2.0 * (_ll_v - _ll0_v)
             _p_lr = 0.5 * float(stats.chi2.sf(_lr, 1))
-            _text = f"LR test of rho=0: chibar2(01) = {_lr:.2f}"
+            # THE NULL IS NAMED AFTER THE PARAMETER THAT IS TESTED. For the logit and probit
+            # the random-effect variance is parameterised as rho, and Stata prints
+            # "LR test of rho=0". ``xttobit`` parameterises it as sigma_u and prints
+            # "LR test of sigma_u=0" (`retest/stata_output/panel.md:334`). Printing the
+            # rho wording there named a parameter the command never reports.
+            _null_name = (
+                "sigma_u" if str(getattr(result, "model_name", "") or "") == "xttobit"
+                else "rho"
+            )
+            _text = f"LR test of {_null_name}=0: chibar2(01) = {_lr:.2f}"
             _tail = f"Prob >= chibar2 = {_p_lr:.3f}"
             # "Prob >=" starts at column 55 and the row is 78 wide, like the rest of the block --
             # measured, the first version (row_width - len - 1) was one column short.

@@ -22,6 +22,26 @@ forms the same way: search, do not index.
 
 > 本文件记录需用户决定的选项；若后续不再需要，及时更新。
 
+## 〇之十九、2026-12-12 **已解决（不再是待决策项）**：`xtgls, panels(correlated)` 秩亏时的广义逆
+
+原来这一条列了 A/B/C 三个方案请你拍板，因为当时认定"Stata 的数值无法复现"。
+**该认定是错的**，已由事实消解，无需再决策：
+
+* `xtgls.ado:357` 是 `mat `Ei' = syminv(`E')` —— 注意 Stata 宏引号在 Markdown 里会打断
+  代码片段，原文为 ``mat `Ei' = syminv(`E')``；`syminv()` = `invsym()`，即
+  **对称 SWEEP 的 g2 广义逆**（保留最大剩余主元、其余行列整块置零），不是 Moore–Penrose 伪逆；
+* 按它实现后，`e(b)` 相对差 **4.4e-08**、`e(V)` **5.4e-07**，Stata 打印值逐字符一致；
+* 穷举 `C(30,6) = 593,775` 个秩 6 主元集合，**恰好 1 个**复现 Stata（正是 sweep 选中的
+  `3,7,15,16,21,29`），所以这是被辨识出的规则，而不是拟合出来的；
+* 八个面板命令现在全部在 Stata 打印精度内（全局最大 2.28e-05，且那一条是 Stata 自身停止点）。
+
+原 A/B/C 的取舍（保留供同类问题参考）：**A** = 保留结果 + 警告（最终形态）；
+**B** = 直接报错；**C** = 继续逆向（最终采用的正是 C 查出的答案）。警告措辞已从
+"基于伪逆、结果不唯一"改为"使用与 `syminv()` 相同的 g2 广义逆"，同时保留 `T >= m` 才有效的提示。
+
+细节与完整证据：`retest/stata_output/PANEL_IRREPRODUCIBLE.md`；
+回归守卫：`tests/test_xtgls_rank_deficient_sigma.py`（含"恰好一个主元集合匹配"的唯一性检查）。
+
 ## 〇之十八、2026-12-12 **已决策并实施**：`teffects nnmatch` 合并为唯一实现（方案 B）
 
 用户已选**方案 B**：保留 `treatreg_effects.NearestNeighbourMatching` 为唯一实现，
@@ -576,3 +596,5 @@ $$V=rac{\sum_{	ext{focal}}(	ext{eff}_i-\hat	au)^2+\hat\sigma^2\sum_j	ext{bracke
 **无。** 全部选项均已实现并验证。
 
 ---
+
+

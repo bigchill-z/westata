@@ -544,7 +544,8 @@ class StataResults:
                     name.startswith("/")
                     or name.startswith("cut")
                     or name.startswith("var(e.")
-                    or name in ("lnsig2u", "lnalpha", "lnsigma")
+                    or name.lower()
+                    in ("lnsig2u", "lnalpha", "lnsigma", "sigma_u", "sigma_e")
                 )
 
             _aux = [index for index in ordered_all if _is_auxiliary(index)]
@@ -565,13 +566,24 @@ class StataResults:
         # displayed WITH a slash -- Stata orders them after the constant:
         #
         #   x1 / _cons / /lnsig2u / sigma_u / rho
+        #
+        # ``xttobit`` reports BARE ``sigma_u``/``sigma_e`` rows in e(b) (they are its two
+        # variance components, not the ``xtreg`` decomposition scalars, which never enter
+        # e(b) at all), and Stata prints them after the constant too:
+        #
+        #   x1 / x2 / _cons / /sigma_u / /sigma_e / rho
+        #
+        # Measured against `retest/stata_output/panel.md:325-330`. Leaving them out of this
+        # set sorted them among the REGRESSORS, which printed `x1, x2, sigma_u, sigma_e,
+        # _cons` -- every number right, every row in the wrong place.
         auxiliary = [
             index
             for index, name in enumerate(names)
             if name.startswith("/")
             or name.startswith("cut")
             or name.startswith("var(e.")
-            or name in ("lnsig2u", "lnalpha", "lnsigma")
+            or name.strip().lower()
+            in ("lnsig2u", "lnalpha", "lnsigma", "sigma_u", "sigma_e")
         ]
         taken = set(constants) | set(auxiliary)
         slopes = [index for index in range(len(names)) if index not in taken]
@@ -712,9 +724,34 @@ class StataResults:
                 # ``['x1', 'x2', 'cut1', 'cut2']`` and ``nbreg.json``'s are
                 # ``['x1', '_cons', 'lnalpha']`` -- no slashes anywhere.
                 renamed.append(name[1:])
+            elif (
+                name.strip().lower() in ("sigma_u", "sigma_e")
+                and self._stata_display_slashed_sigmas()
+            ):
+                # ``xttobit`` is the exception to the rule above: it stores BARE
+                # ``sigma_u``/``sigma_e`` in e(b) (fixture evidence:
+                # ``xttobit.json``) but PRINTS them with the slash, because there
+                # they are the model's two parameters rather than the ``xtreg``
+                # decomposition scalars. Measured against
+                # `retest/stata_output/panel.md:329-330`:
+                #     /sigma_u |   .9535379   .1375918 ...
+                #     /sigma_e |   .5097508   .0342776 ...
+                renamed.append("/" + name.strip())
             else:
                 renamed.append(name)
         return renamed
+
+    def _stata_display_slashed_sigmas(self) -> bool:
+        """Whether ``sigma_u``/``sigma_e`` are printed with a leading slash.
+
+        Only the random-effects Tobit: it reports the variance components as ordinary
+        rows of ``e(b)``, and Stata labels those rows ``/sigma_u`` / ``/sigma_e``. Every
+        other command that mentions ``sigma_u`` (``xtreg``, ``xtlogit, re``, ...) keeps
+        the bare spelling for its derived row beneath the table, and ``xtreg`` never
+        puts them in ``e(b)`` at all.
+        """
+
+        return str(getattr(self, "model_name", "") or "") == "xttobit"
 
     @property
     def stata_params(self) -> pd.Series:

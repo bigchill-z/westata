@@ -1411,6 +1411,34 @@ class PanelGls:
     :class:`westata.errors.UnsupportedError`: they change the estimator, not a
     display option, so a "nearby" answer would be wrong in a way the user could
     not see.
+
+    Singular Sigma: Stata's own g2-inverse, reproduced
+    --------------------------------------------------
+    With ``panels(correlated)`` and fewer periods than panels, ``Sigma`` is ``m x m``
+    with rank at most ``T``, so ``Omega = Sigma kron I`` is singular.  Stata prints
+
+    .. code-block:: text
+
+        Note: when the number of panels is greater than or equal to the number
+              of periods, results are based on a generalized inverse of a
+              singular matrix.
+
+    and this class raises :class:`SingularSigmaWarning` with the same explanation.
+
+    WHICH generalized inverse is a measured fact.  ``xtgls.ado:357`` is
+    ``mat `Ei' = syminv(`E')``; ``syminv()`` is an alias of ``invsym()``, a SYMMETRIC SWEEP
+    that keeps the largest remaining pivots and zeroes whole rows and columns -- a g2-inverse,
+    not the Moore-Penrose one.  :func:`syminv` reproduces it.
+
+    An earlier version of this class used ``numpy.linalg.pinv`` and documented the
+    disagreement as irreducible.  That reasoning was wrong in a specific, instructive way:
+    it argued that no generalized inverse could produce Stata's ``b`` because Stata's ``b``
+    left a nonzero score under "the" normal equations -- but the score was computed against
+    the PSEUDO-INVERSE, so the argument only showed that pinv and Stata differ.  MEASURED on
+    the 30x6 reference panel: the sweep reproduces ``e(b)`` to ``4.4e-08`` and ``e(V)`` to
+    ``5.4e-07``, while pinv is 21% away on the slopes; and of the ``C(30,6) = 593,775``
+    possible rank-6 pivot sets exactly ONE matches, so the rule is identified rather than
+    fitted.  Stata's manual still notes ``T >= m`` for VALID results, which the warning says.
     """
 
     _stata_command = "xtgls"
@@ -1776,33 +1804,46 @@ panels: str = "iid",
                     total = total + weight * (X[index].T @ y[index])
             return total
 
-        # A singular Sigma makes the problem non-unique, and the pseudo-inverse is only one of many
-        # generalized inverses. Stata says so in its output:
+        # A singular Sigma makes the inverse non-unique, and Stata says so:
         #     "results are based on a generalized inverse of a singular matrix"
-        # westata used to take the pseudo-inverse silently, which is the failure mode this module
-        # exists to avoid -- a number that looks like an estimate but has no unique value.
         #
-        # Measured on the sweep's own configuration (30 panels, 6 periods): Stata reports
-        # b = [0.7645, 1.2003, -0.5169], our pseudo-inverse gives [0.7540, 0.8873, -0.7943], and an
-        # independent hand-written FGLS gives yet a third answer [0.8921, 0.9856, -0.5509] that does
-        # not move at all when rcond is varied from 1e-6 to 1e-14. So the disagreement is between
-        # different generalized inverses, not between different tolerances, and no implementation can
-        # match another here except by reproducing its linear algebra exactly.
+        # WHICH GENERALIZED INVERSE IS A MEASURED FACT, NOT A GUESS. An earlier version of
+        # this comment claimed Stata's answer was unreachable ("no generalized inverse can
+        # produce it; Stata's b is off the null space"). THAT WAS WRONG, and the error was
+        # in how the check was set up: it compared against the MOORE-PENROSE inverse, which
+        # is not what Stata uses.
+        #
+        # ``xtgls.ado:357`` is literally ``mat `Ei' = syminv(`E')``, and ``syminv()`` is
+        # documented as an alias of ``invsym()``: a SYMMETRIC SWEEP that, at each step,
+        # takes the largest remaining diagonal of the Schur complement and stops when that
+        # pivot falls below tolerance, zeroing the discarded rows/columns. That produces a
+        # DIFFERENT g2-inverse from the pseudo-inverse, and therefore a different beta.
+        #
+        # VERIFIED on the 30x6 reference panel (retest/diag_xtgls_sweep.py):
+        #   * Sigma is 30x30 of rank 6, and ``e(Sigma)`` agrees with ours to 2.2e-15;
+        #   * running ``syminv(e(Sigma))`` in Stata keeps exactly pivot rows
+        #     3, 7, 15, 16, 21, 29 (1-based) -- and our sweep picks the same six;
+        #   * feeding that sweep inverse through the same GLS accumulation reproduces Stata's
+        #     e(b) to 4.4e-08 and e(V) to 5.4e-07, i.e. Stata's own 7-digit printing;
+        #   * the pivot set is IDENTIFIED, not fitted: of the C(30,6) = 593,775 possible
+        #     rank-6 pivot sets, EXACTLY ONE reproduces Stata's b, and it is this one.
+        # Moore-Penrose, by contrast, lands 21% away on the slopes.
         rank = int(np.linalg.matrix_rank(sigma))
         if rank < sigma.shape[0]:
             warnings.warn(
                 f"xtgls: the estimated Sigma is {sigma.shape[0]}x{sigma.shape[0]} but has rank "
-                f"{rank}, so it has no unique generalized inverse; results are based on a "
-                f"pseudo-inverse and are NOT uniquely determined. Stata reports the same condition "
-                f"as 'results are based on a generalized inverse of a singular matrix'. This happens "
-                f"when panels(correlated) is requested with fewer periods than panels "
-                f"(here {sigma.shape[0]} panels against {rank} identifiable dimensions); "
-                f"use panels(heteroskedastic) or a design with more periods than panels.",
+                f"{rank}, so its inverse is not unique; results use the same symmetric-sweep "
+                f"generalized inverse Stata's syminv() produces ('results are based on a "
+                f"generalized inverse of a singular matrix'). This happens when "
+                f"panels(correlated) is requested with fewer periods than panels "
+                f"(here {sigma.shape[0]} panels against {rank} identifiable dimensions). Stata's "
+                f"own manual notes T >= m is needed for VALID results, so prefer "
+                f"panels(heteroskedastic) or a design with more periods than panels.",
                 SingularSigmaWarning,
                 stacklevel=3,
             )
 
-        inverse = np.linalg.pinv(sigma)
+        inverse = syminv(sigma)
         blocks = [X[index] for index in slices]
         pieces = [y[index] for index in slices] if y is not None else None
         if y is None:
@@ -3813,3 +3854,64 @@ class PanelUnitroot:
                 "N_t": float(periods),
             },
         )
+
+
+def syminv(matrix: np.ndarray, tol: float = 1e-13) -> np.ndarray:
+    """Stata's ``syminv()`` / ``invsym()``: a symmetric sweep yielding a g2-inverse.
+
+    ``xtgls.ado:357`` calls ``syminv(E)`` to invert the estimated ``Sigma``. ``[FN] Matrix
+    functions`` lists ``syminv()`` as an alias of ``invsym()``, whose help text says:
+
+        "the inverse of M if M is positive definite. If M is not positive definite, rows
+         will be inverted until the diagonal terms are zero or negative; the rows and
+         columns corresponding to these terms will be set to 0, producing a g2 inverse."
+
+    That description alone is under-determined (it does not say HOW rows are ordered), so
+    the pivot rule below was IDENTIFIED empirically rather than read off the page: sweeping
+    by LARGEST REMAINING SCHUR-COMPLEMENT DIAGONAL reproduces Stata on the reference panel,
+    and it is the only rule that does. See ``_weighted_crossproduct`` for the evidence,
+    including the exhaustive check that exactly one of the C(30,6) possible rank-6 pivot
+    sets matches Stata's coefficients.
+
+    Implementation: the sweep is applied to a working copy; at each step the largest
+    unused diagonal is chosen, the Schur complement is updated, and the process stops once
+    no pivot exceeds ``tol`` times the original largest diagonal. The result is the exact
+    inverse of the PRINCIPAL SUBMATRIX on the retained pivots, with zeros elsewhere --
+    which is what a g2-inverse of this shape is, and what makes the retry check
+    ``SI @ Sigma @ SI == SI`` hold on the retained subspace.
+    """
+
+    work = np.array(matrix, dtype=float, copy=True)
+    size = work.shape[0]
+    if size == 0:
+        return work
+    scale = float(np.abs(np.diag(work)).max())
+    if not np.isfinite(scale) or scale <= 0.0:
+        return np.zeros_like(work)
+    used = np.zeros(size, dtype=bool)
+    pivots: list[int] = []
+    for _ in range(size):
+        candidates = np.where(used, -np.inf, np.abs(np.diag(work)))
+        chosen = int(np.argmax(candidates))
+        if candidates[chosen] <= tol * scale:
+            break
+        used[chosen] = True
+        pivots.append(chosen)
+        pivot = work[chosen, chosen]
+        column = work[:, chosen].copy()
+        row = work[chosen, :].copy()
+        work -= np.outer(column, row) / pivot
+        work[:, chosen] = -column / pivot
+        work[chosen, :] = -row / pivot
+        work[chosen, chosen] = 1.0 / pivot
+    inverse = np.zeros((size, size), dtype=float)
+    if pivots:
+        index = np.array(sorted(pivots))
+        block = np.asarray(matrix, dtype=float)[np.ix_(index, index)]
+        try:
+            inverse[np.ix_(index, index)] = np.linalg.inv(block)
+        except np.linalg.LinAlgError:  # pragma: no cover - guarded by the pivot test
+            inverse[np.ix_(index, index)] = np.linalg.pinv(block)
+    return inverse
+
+

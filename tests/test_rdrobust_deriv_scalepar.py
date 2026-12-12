@@ -128,9 +128,19 @@ def test_bwselect_mserd_is_the_default() -> None:
     assert float(_fit(bwselect="mserd").tau) == pytest.approx(float(_fit().tau))
 
 
-def test_an_unsupported_bwselect_is_refused() -> None:
+def test_every_stata_selector_is_accepted_and_a_typo_is_refused() -> None:
+    """`cerrd` USED to be refused here. It is one of Stata's ten `bwselect()` selectors and is now
+    accepted -- `9859189c` wired all ten through to `rdbwselect`. What must still be refused is a name
+    Stata does not know, so a typo cannot silently fall back to `mserd`."""
+
+    assert np.isfinite(float(_fit(bwselect="cerrd").tau))
+    from westata.estimators.rdrobust import ALL_BWSELECTORS
+
+    for selector in ALL_BWSELECTORS:
+        assert np.isfinite(float(_fit(bwselect=selector).tau))
+
     with pytest.raises(Exception, match="bwselect"):
-        _fit(bwselect="cerrd")
+        _fit(bwselect="not_a_selector")
 
 
 def test_rho_is_implemented_as_a_reporting_parameter() -> None:

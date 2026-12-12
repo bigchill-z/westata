@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.13 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.18 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -1871,7 +1871,7 @@ LR test of alpha=0: chibar2(01) = 19.31               Prob >= chibar2 = 0.000
 
 **Stata 指令:** `tobit ycens x1 x2, ll(0)`
 
-左/右删失的 Tobit 回归，对齐 Stata 的 	obit（默认 lower=0，同 Stata 的 ll(0)）。删失观测贡献删失概率，未删失观测贡献正态密度。**尺度参数占一个名为 ar(e.<depvar>) 的槽位，存的是 sigma**2**——正是 Stata 该列 e(b) 的定义——其标准误也在方差尺度上，所以 se[-1] 就是 Stata 的 se(var(e.y))，而 e(sigma)/e(var_e) 分别是它的平方根与该值本身。（早期版本在那个人名写作 sigma**2 的槽位里存了 sigma，等于让数值与自己的名字差一个开方；现在每个 predict 类型都显式取平方根。）e(N_lc)、e(N_rc)、e(N_unc) 分别统计左删失、右删失与未删失观测数，e(df_r) 为残差自由度。
+带左和/或右删失的 Tobit 回归，即 Stata 的 `tobit`，默认 `lower=0`，与 Stata 的 `ll(0)` 一致。删失观测贡献其删失概率，未删失观测贡献正态密度；`/sigma` 被估计，`e(sigma) = var_e` 由之导出。`e(N_lc)`、`e(N_rc)` 与 `e(N_unc)` 分别统计左删失、右删失与未删失观测个数，`e(df_r)` 为残差自由度。
 
 **签名**
 
@@ -2257,7 +2257,7 @@ Log likelihood = -71.492167                          Prob > chi2      = 0.0002
 ------------------------------------------------------------------------------
           yb | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .6103907   .1789254     3.41   0.001     .2597033    .9610781
+          x1 |   .6103907   .1789248     3.41   0.001     .2597045    .9610769
 ```
 
 **注意:** `method='pa'` 是带可交换工作相关的 GEE，**不是**似然：它不存 `e(ll)`、`e(ll_0)`、`e(r2_p)`、`e(aic)` 或 `e(bic)`，模型检验是 Wald 统计量，并以 `e(estimator)='gee'` 标记。`fe` 路径上的 `e(ll_0)` 是在保留样本上仅含常数项的 logit，这正是 LR 统计量可比的原因。三者都没有注册任何 `predict` 类型。
@@ -2313,13 +2313,13 @@ Log likelihood = -115.42465                          Prob > chi2      = 0.0000
 ------------------------------------------------------------------------------
          ybp | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .6975478    .124335     5.61   0.000     .4538557    .9412399
-       _cons |  -.1688001   .1333415    -1.27   0.206    -.4301446    .0925444
+          x1 |   .6975478   .1243358     5.61   0.000     .4538541    .9412415
+       _cons |  -.1688001    .133342    -1.27   0.206    -.4301456    .0925454
 -------------+----------------------------------------------------------------
-    /lnsig2u |  -1.211642   .6409358                     -2.467853    .0445689
+    /lnsig2u |  -1.211642   .6409632                     -2.467907    .0446229
 -------------+----------------------------------------------------------------
-     sigma_u |   .5456262                                        0           .
-         rho |   .2294106                                        0           .
+     sigma_u |   .5456263   .1748632                      .2911393    1.022562
+         rho |   .2294106   .1133104                      .0781389    .5111539
 ------------------------------------------------------------------------------
 LR test of rho=0: chibar2(01) = 5.54                   Prob >= chibar2 = 0.009
 ```
@@ -2374,7 +2374,7 @@ Log likelihood = -203.70227                          Prob > chi2      = 0.0000
 ------------------------------------------------------------------------------
         ycnt | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .3128918   .0621931     5.03   0.000     .1909956     .434788
+          x1 |   .3128918   .0621933     5.03   0.000     .1909953    .4347884
 ```
 
 **注意:** `method='pa'` 会被拒绝（`supported: 'fe', 're'`）。`fe` 似然没有截距——组效应吸收了它，似然在常数方向上完全平坦——因此 patsy 的截距被移除而不是估计。本类不填 `e(ivar)` 与 `e(tvar)`，因此打印的 `Group variable:` 行显示为 `.`，尽管 `e(N_g)` 确实统计了组数。`predict` 未注册任何类型。
@@ -2469,7 +2469,7 @@ ws.PanelTobit.from_formula('ycensp ~ x1', d, entity='firm', method='re').fit().s
 ```text
 
 Random-effects tobit regression                      Number of obs    =    200
-Group variable: .                                    Number of groups =     40
+Group variable: firm                                 Number of groups =     40
 
 Random effects u_i ~ Gaussian                        Obs per group:
                                                                   min =      5
@@ -2482,17 +2482,16 @@ Integration method: mvaghermite                      Integration pts. =     12
 Log likelihood = -271.51546                          Prob > chi2      = 0.0000
 
 ------------------------------------------------------------------------------
-             | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
+      ycensp | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .7848094   .0872602     8.99   0.000     .6137825    .9558363
-     sigma_u |   .8057239   .1338431     6.02   0.000     .5433962    1.068052
-     sigma_e |   1.066372    .073274    14.55   0.000     .9227576    1.209987
-       _cons |     .76606   .1536457     4.99   0.000       .46492      1.0672
+          x1 |   .7848094   .0872606     8.99   0.000     .6137818     .955837
+       _cons |     .76606   .1536465     4.99   0.000     .4649183    1.067202
+    /sigma_u |    .805724   .1338449     6.02   0.000     .5433928    1.068055
+    /sigma_e |   1.066372   .0732741    14.55   0.000     .9227575    1.209987
 -------------+----------------------------------------------------------------
--------------+----------------------------------------------------------------
-         rho |   .3634196                                        0           .
+         rho |   .3634196    .084375                      .2147814    .5363624
 ------------------------------------------------------------------------------
-LR test of rho=0: chibar2(01) = 89.96                  Prob >= chibar2 = 0.000
+LR test of sigma_u=0: chibar2(01) = 29.97              Prob >= chibar2 = 0.000
 ```
 
 **注意:** `method='fe'` 会被拒绝（`supported: 're'`）。求积点数的收益是有上限的——12 是 Stata 的默认值，也是本模块的默认值，在性态良好的面板上增加点数并不改变估计。本类同样不填 `e(ivar)`，因此表头的 `Group variable:` 显示 `.`，而 `e(N_g)` 仍统计组数。`xttobit` 未注册任何 `predict` 类型。
@@ -3631,7 +3630,7 @@ ws.testnl(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1]) = 2')
             Prob > chi2 =    0.2437
 ```
 
-**注意:** 进入方差的导数是**精确**的：对校验过的表达式树做符号求导（对 `+ - * / **` 与七个白名单函数做前向模式），因此线性约束与 `lincom` 完全一致，有理表达式精确到机器精度。这条路径过去用步长 `1e-6 * max(1, |b_j|)` 的中心差分，其下界会让 ~0.0066 量级的系数被扰动出比 ~41 量级系数大 150 倍的相对量；在 `regress mpg weight foreign` 之后实测 `nlcom _b[weight]/_b[foreign]`，该步长把标准误抛到距解析 delta 方法 `2.0e-06` 之处，而符号梯度精确复现（`0.0e+00`）。
+**注意:** 进入方差的导数用中心差分，步长为 `1e-6 * max(1, |b_j|)`。因此线性约束与 `lincom` 完全一致，只有真正非线性的函数才是近似值。
 
 ### `lrtest`
 
@@ -3773,7 +3772,7 @@ ws.pairwise_compare(ws.Regress.from_formula('y ~ x1 + C(g)', d).fit(), 'C(g)')[0
 
 **Stata 指令:** `nlcom exp(_b[x1])`
 
-用 delta 方法给出系数非线性函数的点估计、标准误与置信区间（Stata `nlcom`）：`Var(g(b)) = G V G'`，G 为在估计值处取的雅可比矩阵，由校验过的表达式树**符号**求得（不做有限差分）。表达式语言为 `_b[名称]`、算术运算与白名单中的七个函数；返回值与 `lincom` 是同一个 `LincomResult` 容器，下游代码无需特判；`eform=True` 报告 `exp(g(b))` 并对区间取指数。可调用为 `ws.nlcom(result, 表达式)` 或 `result.nlcom(表达式)`。
+用 delta 方法给出系数非线性函数的点估计、标准误与置信区间（Stata `nlcom`）：`Var(g(b)) = G V G'`，G 为在估计值处取的雅可比矩阵。表达式语言为 `_b[名称]`、算术运算与白名单中的七个函数；返回值与 `lincom` 是同一个 `LincomResult` 容器，下游代码无需特判；`eform=True` 报告 `exp(g(b))` 并对区间取指数。可调用为 `ws.nlcom(result, 表达式)` 或 `result.nlcom(表达式)`。
 
 **签名**
 
@@ -3808,8 +3807,6 @@ ws.nlcom(ws.Logit.from_formula('yb ~ x1 + x2', base).fit(), 'exp(_b[x1])')
 
 边际效应与预测边际。支持 Stata 的 `dydx`、`eyex`、`dyex`、`eydx` 四种导数形式，以及 `at()` 固定协变量、`over()` 分组。拟合离散选择模型后在响应尺度上求导，这与 Stata `margins` 一致——线性指数上的导数会是另一个量。
 
-
-expression= 在**取平均之前**、对每个观测施加 `predict()` 外的变换链（`mean_i T(g(eta_i))`，而不是 `T(mean_i g(eta_i))`），并且同样作用于 **`dydx()`**——这是 Stata 的口径：`logit foreign weight mpg` 之后，`margins, dydx(weight)` 报 `-.0004569`，而 `margins, dydx(weight) expression(exp(predict()))` 报 `-.0007385`、标准误 `.0001033`。对已知响应尺度族（`logit`/`probit`/`exp`/恒等）点估计与 delta 梯度都用闭式求解，梯度同时含 `T''` 与 `T'`；数值兜底路径同样逐观测施加该链。
 **签名**
 
 ```python
@@ -8866,7 +8863,7 @@ None
 **签名**
 
 ```python
-ws.RDDensity(running=None, *, data=None, **options) -> 'None'
+ws.RDDensity(running=None, *, data=None, running_name='', **options) -> 'None'
 ```
 
 **`RDDensity.from_formula`**
@@ -8906,7 +8903,7 @@ None
 **签名**
 
 ```python
-ws.RDDensityResults(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None) -> 'None'
+ws.RDDensityResults(*, cutoff: 'float', nobs: 'int', nobs_left: 'int', nobs_right: 'int', bandwidth_left: 'float', bandwidth_right: 'float', order: 'int', fitselect: 'str', kernel: 'str', estimates: 'dict', test_order: 'int | None' = None, estimates_p: 'dict | None' = None, plot_data: 'dict | None' = None, running_name: 'str' = '') -> 'None'
 ```
 
 **示例**
@@ -9952,10 +9949,14 @@ TreatmentEffectsNnmatch.fit(self, *, level: 'float | None' = None) -> 'Any'
 
 ```python
 r = ws.TreatmentEffectsNnmatch.from_variables('y', 'd', base.assign(d=(base.y > 0).astype(int)), covariates=['x1', 'x2']).fit()
-print(round(float(r.ate), 6))
+print(round(float(r.estimate), 6))
 ```
 
-**⚠️ AttributeError: 'TreatmentEffectResults' object has no attribute 'ate'**
+**输出**
+
+```text
+None
+```
 
 ### `TreatmentEffectsPsmatch`
 
@@ -11760,7 +11761,7 @@ None
 **签名**
 
 ```python
-ws.rddensity(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1) -> 'RDDensityResults'
+ws.rddensity(running, *, cutoff: 'float' = 0.0, order: 'int' = 2, fitselect: 'str' = 'unrestricted', kernel: 'str' = 'triangular', bandwidth: 'float | tuple[float, float] | None' = None, test_order: 'int | None' = None, vce: 'str' = 'jackknife', bwselect: 'str' = 'comb', masspoints: 'bool' = True, regularize: 'bool' = True, nlocalmin: 'int' = -1, nuniquemin: 'int' = -1, plot: 'bool' = False, plot_range: 'tuple[float, float] | None' = None, plot_n: 'tuple[int, int]' = (10, 10), plot_grid: 'str' = 'es', hide: 'bool' = False, running_name: 'str' = '') -> 'RDDensityResults'
 ```
 
 **示例**

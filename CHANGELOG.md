@@ -7,6 +7,27 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.11] - 2026-12-12
+
+### Fixed
+
+- **`rdrobust` switches to Stata's exponent form when a figure overflows its column.** `rdrobust population
+  margin` printed the full fixed-point value `-318527.7516`, wider than the Coef column, which pushed every
+  following field out of place. Each figure now falls back the way Stata's `%8.4f` does: a value that does
+  not fit prints as a 2-significant-digit exponent (`-3.2e+05`), and CI bounds use `%9.0g` so `962492` stays
+  fixed while `-1599547` becomes `-1.6e+06`.
+
+  Alignment was also rebuilt: every field is right-aligned into a window with a fixed END column (Coef 27,
+  SE 38, z 47, P>|z| 55, lower 66, upper 79), which is why `-3.2e+05` starts at 21 while `7.4141` starts at
+  22. Both ordinary and oversized rows now match Stata line for line.
+
+### Documentation
+
+- The seven `retest/stata_output/*.md` captures now embed each command as a dot-prompt line (`. poisson ...`)
+  rather than a `Stata 命令：` header, so the recorded transcript is a literal session.
+
+---
+
 ## [0.7.10] - 2026-12-11
 
 ### Added

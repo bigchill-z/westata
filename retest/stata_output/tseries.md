@@ -14,12 +14,11 @@
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.85e-01**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行；底层是 VOL 上的 GARCH。
 
-Stata 命令：`arch yg, arch(1) garch(1)`
-
 ```text
+. arch yg, arch(1) garch(1)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -837.78612  
@@ -54,18 +53,18 @@ ARCH         |
              |
        _cons |   .0581858    .032649     1.78   0.075     -.005805    .1221766
 ------------------------------------------------------------------------------
+
 ```
 
 ### var: Granger causality, VAR(2) internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.71e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行；内部自由度换算。
 
-Stata 命令：`var y1 y2, lags(1/2)`
-
 ```text
+. var y1 y2, lags(1/2)
 
 Vector autoregression
 
@@ -105,11 +104,8 @@ y2           |
              |
        _cons |  -.0418463   .0565795    -0.74   0.460    -.1527401    .0690475
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`vargranger`
-
-```text
+. vargranger
 
    Granger causality Wald tests
   +------------------------------------------------------------------+
@@ -121,18 +117,18 @@ Stata 命令：`vargranger`
   |                y2                 y1 |  40.034     2    0.000    |
   |                y2                ALL |  40.034     2    0.000    |
   +------------------------------------------------------------------+
+
 ```
 
 ### var: VAR(2) e(Sigma) internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.68e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行。
 
-Stata 命令：`var y1 y2, lags(1/2)`
-
 ```text
+. var y1 y2, lags(1/2)
 
 Vector autoregression
 
@@ -172,18 +168,18 @@ y2           |
              |
        _cons |  -.0418463   .0565795    -0.74   0.460    -.1527401    .0690475
 ------------------------------------------------------------------------------
+
 ```
 
 ### var: Granger causality, VAR(1) internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.01e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行。
 
-Stata 命令：`var y1 y2, lags(1)`
-
 ```text
+. var y1 y2, lags(1)
 
 Vector autoregression
 
@@ -219,11 +215,8 @@ y2           |
              |
        _cons |  -.0419964   .0564488    -0.74   0.457    -.1526341    .0686413
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`vargranger`
-
-```text
+. vargranger
 
    Granger causality Wald tests
   +------------------------------------------------------------------+
@@ -235,18 +228,18 @@ Stata 命令：`vargranger`
   |                y2                 y1 |  44.903     1    0.000    |
   |                y2                ALL |  44.903     1    0.000    |
   +------------------------------------------------------------------+
+
 ```
 
 ### var: VAR(1) e(Sigma) internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.00e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行。
 
-Stata 命令：`var y1 y2, lags(1)`
-
 ```text
+. var y1 y2, lags(1)
 
 Vector autoregression
 
@@ -282,18 +275,18 @@ y2           |
              |
        _cons |  -.0419964   .0564488    -0.74   0.457    -.1526341    .0686413
 ------------------------------------------------------------------------------
+
 ```
 
 ### var: VAR(2) standard errors internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**8.42e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行。
 
-Stata 命令：`var y1 y2, lags(1/2)`
-
 ```text
+. var y1 y2, lags(1/2)
 
 Vector autoregression
 
@@ -333,17 +326,17 @@ y2           |
              |
        _cons |  -.0418463   .0565795    -0.74   0.460    -.1527401    .0690475
 ------------------------------------------------------------------------------
+
 ```
 
 ### arima: ARIMA(1,0,0) sarima(0,0,1,4)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.46e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arima y_s, arima(1,0,0) sarima(0,0,1,4)`
+- 数据声明：`tsset t`
 
 ```text
+. arima y_s, arima(1,0,0) sarima(0,0,1,4)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -449.32723  
@@ -381,11 +374,8 @@ ARMA4        |
 ------------------------------------------------------------------------------
 Note: The test of the variance against zero is one sided, and the two-sided
       confidence interval is truncated at zero.
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -395,18 +385,18 @@ Akaike's information criterion and Bayesian information criterion
            . |        300          .  -433.9884       4   875.9769    890.792
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### var: VAR(1) standard errors internal DOF [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.03e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行。
 
-Stata 命令：`var y1 y2, lags(1)`
-
 ```text
+. var y1 y2, lags(1)
 
 Vector autoregression
 
@@ -442,17 +432,17 @@ y2           |
              |
        _cons |  -.0419964   .0564488    -0.74   0.457    -.1526341    .0686413
 ------------------------------------------------------------------------------
+
 ```
 
 ### arima: ARIMA(1,0,0) with constant
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.74e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arima y_ar, arima(1,0,0)`
+- 数据声明：`tsset t`
 
 ```text
+. arima y_ar, arima(1,0,0)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -417.89024  
@@ -480,11 +470,8 @@ ARMA         |
 ------------------------------------------------------------------------------
 Note: The test of the variance against zero is one sided, and the two-sided
       confidence interval is truncated at zero.
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -494,17 +481,17 @@ Akaike's information criterion and Bayesian information criterion
            . |        300          .  -417.8886       3   841.7773   852.8886
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### arima: ARIMA(1,1,1) with drift
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.39e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arima y_111, arima(1,1,1)`
+- 数据声明：`tsset t`
 
 ```text
+. arima y_111, arima(1,1,1)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood =  -400.6046  
@@ -537,11 +524,8 @@ ARMA         |
 ------------------------------------------------------------------------------
 Note: The test of the variance against zero is one sided, and the two-sided
       confidence interval is truncated at zero.
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -551,17 +535,17 @@ Akaike's information criterion and Bayesian information criterion
            . |        299          .  -400.1419       4   808.2837   823.0855
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### arima: ARIMA(0,1,1) with drift
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.35e-04**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arima y_rw, arima(0,1,1)`
+- 数据声明：`tsset t`
 
 ```text
+. arima y_rw, arima(0,1,1)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -440.91706  
@@ -593,11 +577,8 @@ ARMA         |
 ------------------------------------------------------------------------------
 Note: The test of the variance against zero is one sided, and the two-sided
       confidence interval is truncated at zero.
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -607,17 +588,17 @@ Akaike's information criterion and Bayesian information criterion
            . |        299          .  -440.2732       3   886.5465   897.6478
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### arch: ARCH(1) only
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.43e-04**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arch yg, arch(1)`
+- 数据声明：`tsset t`
 
 ```text
+. arch yg, arch(1)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -839.19751  
@@ -644,11 +625,8 @@ ARCH         |
              |
        _cons |    .878115   .0607141    14.46   0.000     .7591174    .9971125
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -658,17 +636,17 @@ Akaike's information criterion and Bayesian information criterion
            . |        600          .  -839.0238       3   1684.048   1697.238
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### arch: GARCH(1,1)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.78e-04**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arch yg, arch(1) garch(1)`
+- 数据声明：`tsset t`
 
 ```text
+. arch yg, arch(1) garch(1)
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -837.78612  
@@ -703,11 +681,8 @@ ARCH         |
              |
        _cons |   .0581858    .032649     1.78   0.075     -.005805    .1221766
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -717,17 +692,17 @@ Akaike's information criterion and Bayesian information criterion
            . |        600          .  -824.3779       4   1656.756   1674.344
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### arima: ARIMA(1,0,0) noconstant
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.95e-05**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`arima y_ar, arima(1,0,0) noconstant`
+- 数据声明：`tsset t`
 
 ```text
+. arima y_ar, arima(1,0,0) noconstant
 
 (setting optimization to BHHH)
 Iteration 0:  Log likelihood = -417.89132  
@@ -752,11 +727,8 @@ ARMA         |
 ------------------------------------------------------------------------------
 Note: The test of the variance against zero is one sided, and the two-sided
       confidence interval is truncated at zero.
-```
 
-Stata 命令：`estat ic`
-
-```text
+. estat ic
 
 Akaike's information criterion and Bayesian information criterion
 
@@ -766,18 +738,18 @@ Akaike's information criterion and Bayesian information criterion
            . |        300          .  -417.8901       2   839.7802   847.1878
 -----------------------------------------------------------------------------
 Note: BIC uses N = number of observations. See [R] IC note.
+
 ```
 
 ### vecrank: borderline pair, lags(2), trend(constant), max
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.01e-05**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：声明的 r() 不含统计量，唯一证据是打印表。
 
-Stata 命令：`vecrank yb1 yb2, lags(2) trend(constant) max`
-
 ```text
+. vecrank yb1 yb2, lags(2) trend(constant) max
 
 Johansen tests for cointegration
 Trend: Constant                           Number of obs  = 298
@@ -797,17 +769,17 @@ Maximum                        ------Eigenvalue-----     value
       1      9     53.736726     0.26579      3.8369      3.76
       2      10    55.655195     0.01279
 --------------------------------------------------------------
+
 ```
 
 ### vecrank: yc1/yc2, lags(2), trend(constant), max
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**7.79e-06**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`vecrank yc1 yc2, lags(2) trend(constant) max`
+- 数据声明：`tsset t`
 
 ```text
+. vecrank yc1 yc2, lags(2) trend(constant) max
 
 Johansen tests for cointegration
 Trend: Constant                           Number of obs  = 298
@@ -828,17 +800,17 @@ Maximum                        ------Eigenvalue-----     value
       2      10    86.167128     0.00463
 --------------------------------------------------------------
 * selected rank
+
 ```
 
 ### vecrank: yc1/yc2, lags(1), trend(constant), max
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.43e-06**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`vecrank yc1 yc2, lags(1) trend(constant) max`
+- 数据声明：`tsset t`
 
 ```text
+. vecrank yc1 yc2, lags(1) trend(constant) max
 
 Johansen tests for cointegration
 Trend: Constant                           Number of obs  = 299
@@ -859,18 +831,18 @@ Maximum                        ------Eigenvalue-----     value
       2      6     85.478493     0.00435
 --------------------------------------------------------------
 * selected rank
+
 ```
 
 ### var: varsoc lag-order criteria, FPE
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.30e-06**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：Stata 把 BIC 标为 SBIC；AIC/BIC/HQIC 含 scale offset。
 
-Stata 命令：`varsoc y1 y2, maxlag(3)`
-
 ```text
+. varsoc y1 y2, maxlag(3)
 
 Lag-order selection criteria
 
@@ -886,18 +858,18 @@ Lag-order selection criteria
    * optimal lag
    Endogenous: y1 y2
     Exogenous: _cons
+
 ```
 
 ### var: varsoc BIC/AIC/HQIC after removing scale offset [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**8.47e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：诊断行；去掉 `2(ln2π+1)` 常数后比较。
 
-Stata 命令：`varsoc y1 y2, maxlag(3)`
-
 ```text
+. varsoc y1 y2, maxlag(3)
 
 Lag-order selection criteria
 
@@ -913,18 +885,18 @@ Lag-order selection criteria
    * optimal lag
    Endogenous: y1 y2
     Exogenous: _cons
+
 ```
 
 ### kpss: y_rw (H0: trend stationary), maxlag 5
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**8.24e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
+- 数据声明：`tsset t`
 - 说明：SSC 的 kpss v1.2.3（Baum），非 Stata 内置。
 
-Stata 命令：`kpss y_rw, maxlag(5)`
-
 ```text
+. kpss y_rw, maxlag(5)
  
 KPSS test for y_rw
  
@@ -942,17 +914,17 @@ Lag order    Test statistic
     3           .395
     4            .32
     5            .27
+
 ```
 
 ### kpss: y_rw, notrend (H0: level stationary), maxlag 5
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.74e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`kpss y_rw, notrend maxlag(5)`
+- 数据声明：`tsset t`
 
 ```text
+. kpss y_rw, notrend maxlag(5)
  
 KPSS test for y_rw
  
@@ -970,17 +942,17 @@ Lag order    Test statistic
     3            5.9
     4           4.75
     5           3.98
+
 ```
 
 ### kpss: y_ar, notrend (H0: level stationary), maxlag 5
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.10e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`kpss y_ar, notrend maxlag(5)`
+- 数据声明：`tsset t`
 
 ```text
+. kpss y_ar, notrend maxlag(5)
  
 KPSS test for y_ar
  
@@ -998,17 +970,17 @@ Lag order    Test statistic
     3          .0809
     4          .0731
     5          .0682
+
 ```
 
 ### kpss: y_ar (H0: trend stationary), maxlag 5
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.50e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`kpss y_ar, maxlag(5)`
+- 数据声明：`tsset t`
 
 ```text
+. kpss y_ar, maxlag(5)
  
 KPSS test for y_ar
  
@@ -1026,17 +998,17 @@ Lag order    Test statistic
     3          .0788
     4          .0712
     5          .0664
+
 ```
 
 ### vec: rank(1) lags(2) trend(constant)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.05e-10**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`vec yc1 yc2, rank(1) lags(2) trend(constant)`
+- 数据声明：`tsset t`
 
 ```text
+. vec yc1 yc2, rank(1) lags(2) trend(constant)
 
 Vector error-correction model
 
@@ -1097,17 +1069,17 @@ _ce1         |
          yc2 |  -1.499553   .0003479 -4310.10   0.000    -1.500235   -1.498871
        _cons |  -2.176262          .        .       .            .           .
 ------------------------------------------------------------------------------
+
 ```
 
 ### vec: rank(1) lags(2) trend(rconstant)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.49e-10**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`vec yc1 yc2, rank(1) lags(2) trend(rconstant)`
+- 数据声明：`tsset t`
 
 ```text
+. vec yc1 yc2, rank(1) lags(2) trend(rconstant)
 
 Vector error-correction model
 
@@ -1164,17 +1136,17 @@ _ce1         |
          yc2 |  -1.499554   .0003479 -4310.08   0.000    -1.500236   -1.498872
        _cons |  -1.993398   .0065533  -304.18   0.000    -2.006242   -1.980554
 ------------------------------------------------------------------------------
+
 ```
 
 ### vec: rank(1) lags(1) trend(constant)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.21e-11**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
-- 面板声明：`tsset t`
-
-Stata 命令：`vec yc1 yc2, rank(1) lags(1) trend(constant)`
+- 数据声明：`tsset t`
 
 ```text
+. vec yc1 yc2, rank(1) lags(1) trend(constant)
 
 Vector error-correction model
 
@@ -1223,4 +1195,5 @@ _ce1         |
          yc2 |  -1.499501   .0003323 -4512.17   0.000    -1.500152    -1.49885
        _cons |  -1.839338          .        .       .            .           .
 ------------------------------------------------------------------------------
+
 ```

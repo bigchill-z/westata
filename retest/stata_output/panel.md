@@ -15,9 +15,8 @@
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.39e+00**
 - 说明：主面板 30 个体×6 期 → Sigma 30×30 秩≤6；Stata 会打印广义逆警告。
 
-Stata 命令：`xtgls y x1 x2, panels(correlated)`
-
 ```text
+. xtgls y x1 x2, panels(correlated)
 
 Cross-sectional time-series FGLS regression
 
@@ -42,15 +41,15 @@ Note: when the number of panels is greater than or equal to the number
       of periods, results are based on a generalized inverse of a
       singular matrix.
 Note: you estimated at least as many quantities as you have observations.
+
 ```
 
 ### xtlogit, pa
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.06e-03**
 
-Stata 命令：`xtlogit yb x1 x2, pa`
-
 ```text
+. xtlogit yb x1 x2, pa
 
 Iteration 1:  Tolerance = .02080457
 Iteration 2:  Tolerance = .00075319
@@ -73,15 +72,15 @@ Scale parameter = 1                                  Prob > chi2      = 0.0024
           x2 |  -.4722072   .1589391    -2.97   0.003    -.7837221   -.1606922
        _cons |   .0567476   .1964498     0.29   0.773    -.3282869    .4417821
 ------------------------------------------------------------------------------
+
 ```
 
 ### xtlogit, re
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.91e-04**
 
-Stata 命令：`xtlogit yb x1 x2, re`
-
 ```text
+. xtlogit yb x1 x2, re
 
 Fitting comparison model:
 
@@ -130,15 +129,15 @@ Log likelihood = -115.86104                          Prob > chi2      = 0.0030
          rho |   .1750156   .0986547                      .0526659    .4473717
 ------------------------------------------------------------------------------
 LR test of rho=0: chibar2(01) = 5.38                   Prob >= chibar2 = 0.010
+
 ```
 
 ### xtpoisson, re
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.78e-04**
 
-Stata 命令：`xtpoisson yc x1 x2, re`
-
 ```text
+. xtpoisson yc x1 x2, re
 
 Fitting Poisson model:
 
@@ -176,15 +175,15 @@ Log likelihood = -305.94487                          Prob > chi2      = 0.0000
        alpha |   .0970235   .0493328                      .0358157    .2628334
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 10.37                Prob >= chibar2 = 0.001
+
 ```
 
 ### xtprobit, re
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.16e-04**
 
-Stata 命令：`xtprobit yb x1 x2, re`
-
 ```text
+. xtprobit yb x1 x2, re
 
 Fitting comparison model:
 
@@ -231,15 +230,15 @@ Log likelihood = -115.86682                          Prob > chi2      = 0.0023
          rho |   .2015876   .1079575                      .0635036    .4845667
 ------------------------------------------------------------------------------
 LR test of rho=0: chibar2(01) = 5.24                   Prob >= chibar2 = 0.011
+
 ```
 
 ### xtpoisson, fe
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.36e-05**
 
-Stata 命令：`xtpoisson yc x1 x2, fe`
-
 ```text
+. xtpoisson yc x1 x2, fe
 
 Iteration 0:  Log likelihood = -239.27015  
 Iteration 1:  Log likelihood = -217.01214  
@@ -263,15 +262,15 @@ Log likelihood = -216.94487                          Prob > chi2      = 0.0000
           x1 |   .3849351   .0659024     5.84   0.000     .2557687    .5141014
           x2 |  -.1874628   .0610709    -3.07   0.002    -.3071597    -.067766
 ------------------------------------------------------------------------------
+
 ```
 
 ### xttobit（随机效应 Tobit，ll(0)）
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**7.49e-06**
 
-Stata 命令：`xttobit ytob x1 x2, ll(0)`
-
 ```text
+. xttobit ytob x1 x2, ll(0)
 
 Fitting comparison model:
 
@@ -333,6 +332,7 @@ Log likelihood = -160.49077                         Prob > chi2       = 0.0000
          rho |   .7777348    .054799                      .6568746    .8697442
 ------------------------------------------------------------------------------
 LR test of sigma_u=0: chibar2(01) = 145.53             Prob >= chibar2 = 0.000
+
 ```
 
 ### xtlogit, fe（条件 logistic）
@@ -340,9 +340,8 @@ LR test of sigma_u=0: chibar2(01) = 145.53             Prob >= chibar2 = 0.000
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.40e-06**
 - 说明：Stata 丢弃全 0/全 1 组（e(N)=156）。
 
-Stata 命令：`xtlogit yb x1 x2, fe`
-
 ```text
+. xtlogit yb x1 x2, fe
 note: multiple positive outcomes within groups encountered.
 note: 4 groups (24 obs) omitted because of all positive or
       all negative outcomes.
@@ -369,4 +368,5 @@ Log likelihood = -61.585071                          Prob > chi2      = 0.0019
           x1 |   .3217283   .1916301     1.68   0.093    -.0538597    .6973164
           x2 |  -.5659441   .1893309    -2.99   0.003    -.9370258   -.1948625
 ------------------------------------------------------------------------------
+
 ```

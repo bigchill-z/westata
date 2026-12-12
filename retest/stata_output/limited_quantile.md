@@ -16,9 +16,8 @@
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：fr_df
 
-Stata 命令：`frontier y x1 x2, distribution(exponential)`
-
 ```text
+. frontier y x1 x2, distribution(exponential)
 
 Iteration 0:  Log likelihood = -746.04827  
 Iteration 1:  Log likelihood = -746.00021  
@@ -47,6 +46,7 @@ Log likelihood = -745.97027                             Prob > chi2   = 0.0000
       lambda |   .1431028   .6486838                     -1.128294      1.4145
 ------------------------------------------------------------------------------
 LR test of sigma_u=0: chibar2(01) = 0.01               Prob >= chibar2 = 0.460
+
 ```
 
 ### frontier halfnormal
@@ -55,9 +55,8 @@ LR test of sigma_u=0: chibar2(01) = 0.01               Prob >= chibar2 = 0.460
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：fr_df
 
-Stata 命令：`frontier y x1 x2`
-
 ```text
+. frontier y x1 x2
 
 Iteration 0:  Log likelihood = -745.94491  
 Iteration 1:  Log likelihood = -745.94186  
@@ -84,6 +83,7 @@ Log likelihood = -745.94102                             Prob > chi2   = 0.0000
       lambda |   .5344333   .8826072                     -1.195445    2.264312
 ------------------------------------------------------------------------------
 LR test of sigma_u=0: chibar2(01) = 0.07               Prob >= chibar2 = 0.397
+
 ```
 
 ### bsqreg median pooled 4x500
@@ -92,15 +92,10 @@ LR test of sigma_u=0: chibar2(01) = 0.07               Prob >= chibar2 = 0.397
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：q_df；pooled 是 4 seed(101/202/303/404) 各 500 reps 平均，此处 seed=101 单次输出
 
-Stata 命令：`set seed 101`
-
 ```text
+. set seed 101
 
-```
-
-Stata 命令：`bsqreg y x1 x2, quantile(.5) reps(500)`
-
-```text
+. bsqreg y x1 x2, quantile(.5) reps(500)
 (fitting base model)
 
 Bootstrap replications (500): .........10.........20.........30.........40.....
@@ -124,6 +119,7 @@ Median regression, bootstrap(500) SEs               Number of obs =        400
           x2 |  -.4058913   .0907675    -4.47   0.000    -.5843362   -.2274463
        _cons |   .9641242   .0859531    11.22   0.000     .7951441    1.133104
 ------------------------------------------------------------------------------
+
 ```
 
 ### sqreg q(.25 .5) pooled 4x500
@@ -132,15 +128,10 @@ Median regression, bootstrap(500) SEs               Number of obs =        400
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：q_df；pooled 是 4 seed 平均，此处 seed=101 单次输出
 
-Stata 命令：`set seed 101`
-
 ```text
+. set seed 101
 
-```
-
-Stata 命令：`sqreg y x1 x2, quantile(.25 .5) reps(500)`
-
-```text
+. sqreg y x1 x2, quantile(.25 .5) reps(500)
 (fitting base model)
 
 Bootstrap replications (500): .........10.........20.........30.........40.....
@@ -171,6 +162,7 @@ q50          |
           x2 |  -.4058913   .0898134    -4.52   0.000    -.5824605    -.229322
        _cons |   .9641242   .0831963    11.59   0.000     .8005639    1.127685
 ------------------------------------------------------------------------------
+
 ```
 
 ### etregress ml
@@ -178,9 +170,8 @@ q50          |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.39e-03**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`etregress y x1, treat(s = z1 z2)`
-
 ```text
+. etregress y x1, treat(s = z1 z2)
 
 Iteration 0:  Log likelihood = -1124.7366  
 Iteration 1:  Log likelihood = -1124.6937  
@@ -211,6 +202,7 @@ s            |
       lambda |   .4097566   .1092639                      .1956032      .62391
 ------------------------------------------------------------------------------
 LR test of indep. eqns. (rho = 0):   chi2(1) =    13.97   Prob > chi2 = 0.0002
+
 ```
 
 ### rreg final biweight case weights
@@ -219,9 +211,8 @@ LR test of indep. eqns. (rho = 0):   chi2(1) =    13.97   Prob > chi2 = 0.0002
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：q_df；`wt` 为生成的权重变量
 
-Stata 命令：`rreg y x1 x2, gen(wt)`
-
 ```text
+. rreg y x1 x2, gen(wt)
 
    Huber iteration 1:  Maximum difference in weights = .50265906
    Huber iteration 2:  Maximum difference in weights = .01307209
@@ -239,6 +230,7 @@ Robust regression                               Number of obs     =        400
           x2 |  -.4285486   .0609664    -7.03   0.000     -.548406   -.3086912
        _cons |   .9156394   .0677404    13.52   0.000     .7824647    1.048814
 ------------------------------------------------------------------------------
+
 ```
 
 ### heckman ml
@@ -246,9 +238,8 @@ Robust regression                               Number of obs     =        400
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.22e-04**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`heckman y_sel x1, select(s = z1 z2)`
-
 ```text
+. heckman y_sel x1, select(s = z1 z2)
 
 Iteration 0:  Log likelihood = -818.31732  
 Iteration 1:  Log likelihood = -818.24968  
@@ -281,6 +272,7 @@ s            |
       lambda |   .5478559   .1307715                      .2915484    .8041634
 ------------------------------------------------------------------------------
 LR test of indep. eqns. (rho = 0): chi2(1) = 13.77        Prob > chi2 = 0.0002
+
 ```
 
 ### truncreg ll(0) ul(2)
@@ -289,9 +281,8 @@ LR test of indep. eqns. (rho = 0): chi2(1) = 13.77        Prob > chi2 = 0.0002
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：tobit_df
 
-Stata 命令：`truncreg yb x1 x2, ll(0) ul(2)`
-
 ```text
+. truncreg yb x1 x2, ll(0) ul(2)
 (250 obs truncated)
 
 Fitting full model:
@@ -317,6 +308,7 @@ Log likelihood = -159.01859                     Prob > chi2       =     0.1291
 -------------+----------------------------------------------------------------
       /sigma |   1.059846   .2726904     3.89   0.000     .5253824    1.594309
 ------------------------------------------------------------------------------
+
 ```
 
 ### heckman twostep
@@ -324,9 +316,8 @@ Log likelihood = -159.01859                     Prob > chi2       =     0.1291
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.88e-05**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`heckman y_sel x1, select(s = z1 z2) twostep`
-
 ```text
+. heckman y_sel x1, select(s = z1 z2) twostep
 
 Heckman selection model -- two-step estimates   Number of obs     =        600
 (regression model with sample selection)              Selected    =        377
@@ -353,6 +344,7 @@ s            |
          rho |    0.54650
        sigma |  .97008843
 ------------------------------------------------------------------------------
+
 ```
 
 ### truncreg ll(0)
@@ -361,9 +353,8 @@ s            |
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：tobit_df
 
-Stata 命令：`truncreg y x1 x2, ll(0)`
-
 ```text
+. truncreg y x1 x2, ll(0)
 (134 obs truncated)
 
 Fitting full model:
@@ -388,6 +379,7 @@ Log likelihood = -424.61747                     Prob > chi2       =     0.0000
 -------------+----------------------------------------------------------------
       /sigma |   1.062552   .0606188    17.53   0.000     .9437417    1.181363
 ------------------------------------------------------------------------------
+
 ```
 
 ### truncreg ul(2.5)
@@ -396,9 +388,8 @@ Log likelihood = -424.61747                     Prob > chi2       =     0.0000
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：tobit_df
 
-Stata 命令：`truncreg yu x1 x2, ul(2.5)`
-
 ```text
+. truncreg yu x1 x2, ul(2.5)
 (70 obs truncated)
 
 Fitting full model:
@@ -423,6 +414,7 @@ Log likelihood = -535.42014                     Prob > chi2       =     0.0000
 -------------+----------------------------------------------------------------
       /sigma |   .9934649    .043715    22.73   0.000     .9077851    1.079145
 ------------------------------------------------------------------------------
+
 ```
 
 ### intreg interval model
@@ -431,9 +423,8 @@ Log likelihood = -535.42014                     Prob > chi2       =     0.0000
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：intreg_df
 
-Stata 命令：`intreg lo hi x1 x2`
-
 ```text
+. intreg lo hi x1 x2
 
 Fitting constant-only model:
 
@@ -471,6 +462,7 @@ Log likelihood = -649.24857                         Prob > chi2       = 0.0000
 -------------+----------------------------------------------------------------
        sigma |   1.064202   .0432527                       .982717    1.152444
 ------------------------------------------------------------------------------
+
 ```
 
 ### tobit /sigma SE root cause [diagnostic]
@@ -479,9 +471,8 @@ Log likelihood = -649.24857                         Prob > chi2       = 0.0000
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：诊断行；`/sigma` 的 SE 是 log 尺度
 
-Stata 命令：`tobit y x1 x2, ll(0)`
-
 ```text
+. tobit y x1 x2, ll(0)
 
 Refining starting values:
 
@@ -513,6 +504,7 @@ Log likelihood = -636.48906                         Pseudo R2         = 0.1907
 -------------+----------------------------------------------------------------
      var(e.y)|   1.118082   .0858683                      .9614852    1.300185
 ------------------------------------------------------------------------------
+
 ```
 
 ### tobit ll(0) ul(2)
@@ -520,9 +512,8 @@ Log likelihood = -636.48906                         Pseudo R2         = 0.1907
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.05e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`tobit yb x1 x2, ll(0) ul(2)`
-
 ```text
+. tobit yb x1 x2, ll(0) ul(2)
 
 Refining starting values:
 
@@ -555,6 +546,7 @@ Log likelihood = -554.98872                         Pseudo R2         = 0.1976
 -------------+----------------------------------------------------------------
     var(e.yb)|   1.147485   .1153406                      .9418441    1.398024
 ------------------------------------------------------------------------------
+
 ```
 
 ### tobit ul(2.5)
@@ -562,9 +554,8 @@ Log likelihood = -554.98872                         Pseudo R2         = 0.1976
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.93e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`tobit yu x1 x2, ul(2.5)`
-
 ```text
+. tobit yu x1 x2, ul(2.5)
 
 Refining starting values:
 
@@ -596,6 +587,7 @@ Log likelihood = -677.16043                         Pseudo R2         = 0.1861
 -------------+----------------------------------------------------------------
     var(e.yu)|   1.033301   .0720091                        .90108    1.184923
 ------------------------------------------------------------------------------
+
 ```
 
 ### tobit ll(0)
@@ -603,9 +595,8 @@ Log likelihood = -677.16043                         Pseudo R2         = 0.1861
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.05e-11**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`tobit y x1 x2, ll(0)`
-
 ```text
+. tobit y x1 x2, ll(0)
 
 Refining starting values:
 
@@ -637,6 +628,7 @@ Log likelihood = -636.48906                         Pseudo R2         = 0.1907
 -------------+----------------------------------------------------------------
      var(e.y)|   1.118082   .0858683                      .9614852    1.300185
 ------------------------------------------------------------------------------
+
 ```
 
 ### etregress twostep
@@ -644,9 +636,8 @@ Log likelihood = -636.48906                         Pseudo R2         = 0.1907
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.84e-11**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`etregress y x1, treat(s = z1 z2) twostep`
-
 ```text
+. etregress y x1, treat(s = z1 z2) twostep
 
 Linear regression with endogenous treatment     Number of obs      =       600
 Estimator: Two step                             Wald chi2(2)       =    670.68
@@ -671,6 +662,7 @@ hazard       |
          rho |    0.42835
        sigma |  .96698677
 ------------------------------------------------------------------------------
+
 ```
 
 ### rreg auto
@@ -678,15 +670,11 @@ hazard       |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.70e-11**
 - 说明：auto.dta
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`rreg mpg weight length`
-
-```text
+. rreg mpg weight length
 
    Huber iteration 1:  Maximum difference in weights = .76525591
    Huber iteration 2:  Maximum difference in weights = .19186785
@@ -709,4 +697,5 @@ Robust regression                               Number of obs     =         74
       length |   .0263508   .0360227     0.73   0.467    -.0454764    .0981781
        _cons |   33.95014   3.961534     8.57   0.000     26.05106    41.84921
 ------------------------------------------------------------------------------
+
 ```

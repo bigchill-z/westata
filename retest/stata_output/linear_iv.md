@@ -14,9 +14,8 @@
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.86e-02**
 
-Stata 命令：`areg y x1 x2, absorb(gid) vce(cluster gid)`
-
 ```text
+. areg y x1 x2, absorb(gid) vce(cluster gid)
 
 Linear regression, absorbing indicators             Number of obs     =    140
 Absorbed variable: gid                              No. of categories =     14
@@ -35,11 +34,8 @@ Absorbed variable: gid                              No. of categories =     14
           x2 |  -.7103637   .0808537    -8.79   0.000    -.8850374   -.5356899
        _cons |   1.037503   .0081241   127.71   0.000     1.019952    1.055054
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`reghdfe y x1 x2, absorb(gid) vce(cluster gid)`
-
-```text
+. reghdfe y x1 x2, absorb(gid) vce(cluster gid)
 (MWFE estimator converged in 1 iterations)
 
 HDFE Linear regression                            Number of obs   =        140
@@ -67,15 +63,15 @@ Absorbed degrees of freedom:
          gid |        14          14           0    *|
 -----------------------------------------------------+
 * = FE nested within cluster; treated as redundant for DoF computation
+
 ```
 
 ### 11f ivregress liml vce(cluster gid) small vs westata cluster [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.33e-02**
 
-Stata 命令：`ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid) small`
-
 ```text
+. ivregress liml yiv x1 (e1 = z1 z2), vce(cluster gid) small
 
 Instrumental-variables LIML regression            Number of obs   =        140
                                                   F(  2,    13)   =     767.48
@@ -95,15 +91,15 @@ Instrumental-variables LIML regression            Number of obs   =        140
 ------------------------------------------------------------------------------
 Endogenous: e1
 Exogenous:  x1 z1 z2
+
 ```
 
 ### 10d ivregress 2sls vce(robust) vs westata HC1 [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.09e-02**
 
-Stata 命令：`ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust)`
-
 ```text
+. ivregress 2sls yiv x1 (e1 = z1 z2), vce(robust)
 
 Instrumental-variables 2SLS regression            Number of obs   =        140
                                                   Wald chi2(2)    =    1346.09
@@ -121,15 +117,15 @@ Instrumental-variables 2SLS regression            Number of obs   =        140
 ------------------------------------------------------------------------------
 Endogenous: e1
 Exogenous:  x1 z1 z2
+
 ```
 
 ### 12c ivregress gmm vce(robust) vs westata HC1 [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.09e-02**
 
-Stata 命令：`ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)`
-
 ```text
+. ivregress gmm yiv x1 (e1 = z1 z2), vce(robust)
 
 Instrumental-variables GMM regression             Number of obs   =        140
                                                   Wald chi2(2)    =    1373.37
@@ -147,15 +143,15 @@ GMM weight matrix: Robust                         Root MSE        =     .68251
 ------------------------------------------------------------------------------
 Endogenous: e1
 Exogenous:  x1 z1 z2
+
 ```
 
 ### 11d ivregress liml vce(robust) vs westata HC1 [diagnostic]
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.09e-02**
 
-Stata 命令：`ivregress liml yiv x1 (e1 = z1 z2), vce(robust)`
-
 ```text
+. ivregress liml yiv x1 (e1 = z1 z2), vce(robust)
 
 Instrumental-variables LIML regression            Number of obs   =        140
                                                   Wald chi2(2)    =    1345.91
@@ -173,4 +169,5 @@ Instrumental-variables LIML regression            Number of obs   =        140
 ------------------------------------------------------------------------------
 Endogenous: e1
 Exogenous:  x1 z1 z2
+
 ```

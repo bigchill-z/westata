@@ -15,9 +15,8 @@
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**7.12e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`teffects nnmatch (y x1 x2) (t), atet`
-
 ```text
+. teffects nnmatch (y x1 x2) (t), atet
 
 Treatment-effects estimation                   Number of obs      =        400
 Estimator      : nearest-neighbor matching     Matches: requested =          1
@@ -31,6 +30,7 @@ ATET         |
            t |
    (1 vs 0)  |   1.893276   .1359368    13.93   0.000     1.626845    2.159707
 ------------------------------------------------------------------------------
+
 ```
 
 ### teffects nnmatch ATE, nneighbor(1)
@@ -38,9 +38,8 @@ ATET         |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.09e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`teffects nnmatch (y x1 x2) (t)`
-
 ```text
+. teffects nnmatch (y x1 x2) (t)
 
 Treatment-effects estimation                   Number of obs      =        400
 Estimator      : nearest-neighbor matching     Matches: requested =          1
@@ -54,6 +53,7 @@ ATE          |
            t |
    (1 vs 0)  |   1.971774   .1199331    16.44   0.000      1.73671    2.206839
 ------------------------------------------------------------------------------
+
 ```
 
 ### teffects nnmatch ATE, nneighbor(3)
@@ -61,9 +61,8 @@ ATE          |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.53e-02**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`teffects nnmatch (y x1 x2) (t), nneighbor(3)`
-
 ```text
+. teffects nnmatch (y x1 x2) (t), nneighbor(3)
 
 Treatment-effects estimation                   Number of obs      =        400
 Estimator      : nearest-neighbor matching     Matches: requested =          3
@@ -77,6 +76,7 @@ ATE          |
            t |
    (1 vs 0)  |   2.005732   .1100543    18.22   0.000     1.790029    2.221434
 ------------------------------------------------------------------------------
+
 ```
 
 ### permute: Monte Carlo p-value across 6 seeds（弱效应 400 reps）
@@ -85,9 +85,8 @@ ATE          |
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：6 seed 中给出前 3 个，另 3 个为 44/55/66。
 
-Stata 命令：`permute x tx = _b[x], reps(400) seed(11): regress y x`
-
 ```text
+. permute x tx = _b[x], reps(400) seed(11): regress y x
 (running regress on estimation sample)
 
 Permutations (400): .........10.........20.........30.........40.........50....
@@ -116,11 +115,8 @@ Permutation variable: x                            Number of permutations = 400
 Notes: For lower one-sided test, c = #{T <= T(obs)} and p = p_lower = c/n.
        For upper one-sided test, c = #{T >= T(obs)} and p = p_upper = c/n.
        For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.
-```
 
-Stata 命令：`permute x tx = _b[x], reps(400) seed(22): regress y x`
-
-```text
+. permute x tx = _b[x], reps(400) seed(22): regress y x
 (running regress on estimation sample)
 
 Permutations (400): .........10.........20.........30.........40.........50....
@@ -149,11 +145,8 @@ Permutation variable: x                            Number of permutations = 400
 Notes: For lower one-sided test, c = #{T <= T(obs)} and p = p_lower = c/n.
        For upper one-sided test, c = #{T >= T(obs)} and p = p_upper = c/n.
        For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.
-```
 
-Stata 命令：`permute x tx = _b[x], reps(400) seed(33): regress y x`
-
-```text
+. permute x tx = _b[x], reps(400) seed(33): regress y x
 (running regress on estimation sample)
 
 Permutations (400): .........10.........20.........30.........40.........50....
@@ -182,27 +175,20 @@ Permutation variable: x                            Number of permutations = 400
 Notes: For lower one-sided test, c = #{T <= T(obs)} and p = p_lower = c/n.
        For upper one-sided test, c = #{T >= T(obs)} and p = p_upper = c/n.
        For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.
+
 ```
 
 ### permute: same seed not replicate-reproducible
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.98e-03**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`set seed 20241024`
+. set seed 20241024
 
-```text
-
-```
-
-Stata 命令：`permute weight bweight = _b[weight], reps(200) seed(20241024) nodots: regress price mpg weight`
-
-```text
+. permute weight bweight = _b[weight], reps(200) seed(20241024) nodots: regress price mpg weight
 
 Monte Carlo permutation results                    Number of observations =  74
 Permutation variable: weight                       Number of permutations = 200
@@ -222,27 +208,20 @@ Permutation variable: weight                       Number of permutations = 200
 Notes: For lower one-sided test, c = #{T <= T(obs)} and p = p_lower = c/n.
        For upper one-sided test, c = #{T >= T(obs)} and p = p_upper = c/n.
        For two-sided test, p = 2*min(p_lower, p_upper); SE and CI approximate.
+
 ```
 
 ### jackknife: mean
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.58e-06**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`set seed 20241024`
+. set seed 20241024
 
-```text
-
-```
-
-Stata 命令：`jackknife: mean mpg`
-
-```text
+. jackknife: mean mpg
 (running mean on estimation sample)
 
 Jackknife replications (74): .........10.........20.........30.........40......
@@ -257,15 +236,15 @@ Mean estimation                             Number of obs = 74
 -------------+------------------------------------------------
          mpg |    21.2973   .6725542       19.9569     22.6377
 --------------------------------------------------------------
+
 ```
 
 ### jackknife, mse: regress
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.12e-07**
 
-Stata 命令：`jackknife, mse: regress mpg weight`
-
 ```text
+. jackknife, mse: regress mpg weight
 (running regress on estimation sample)
 
 Jackknife replications (74): .........10.........20.........30.........40......
@@ -286,15 +265,15 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087   .0005949   -10.10   0.000    -.0071943   -.0048231
        _cons |   39.44028   2.022035    19.51   0.000     35.41037    43.47019
 ------------------------------------------------------------------------------
+
 ```
 
 ### jackknife: regress (pseudovalue VCE)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.11e-07**
 
-Stata 命令：`jackknife: regress mpg weight`
-
 ```text
+. jackknife: regress mpg weight
 (running regress on estimation sample)
 
 Jackknife replications (74): .........10.........20.........30.........40......
@@ -315,6 +294,7 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087   .0005949   -10.10   0.000    -.0071943   -.0048231
        _cons |   39.44028   2.022035    19.51   0.000     35.41037    43.47019
 ------------------------------------------------------------------------------
+
 ```
 
 ### nl exp decay, Stata start values supplied
@@ -322,15 +302,11 @@ Linear regression                                       Number of obs =     74
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.73e-07**
 - 说明：Stata 侧本条 sweep 中就非 quiet 打印过。
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`nl (price = {b0}*exp({b1}*mpg))`
-
-```text
+. nl (price = {b0}*exp({b1}*mpg))
 
 Iteration 0:  Residual SS =  3.448e+09  
 Iteration 1:  Residual SS =  6.351e+08  
@@ -357,21 +333,18 @@ Iteration 10: Residual SS =  4.538e+08
          /b0 |   19581.42   3931.169     4.98   0.000     11744.77    27418.06
          /b1 |  -.0569546   .0105899    -5.38   0.000    -.0780652    -.035844
 ------------------------------------------------------------------------------
+
 ```
 
 ### nl default start values (convergence gap)
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.67e-07**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`nl (price = {b0}*exp({b1}*mpg))`
-
-```text
+. nl (price = {b0}*exp({b1}*mpg))
 
 Iteration 0:  Residual SS =  3.448e+09  
 Iteration 1:  Residual SS =  6.351e+08  
@@ -398,15 +371,15 @@ Iteration 10: Residual SS =  4.538e+08
          /b0 |   19581.42   3931.169     4.98   0.000     11744.77    27418.06
          /b1 |  -.0569546   .0105899    -5.38   0.000    -.0780652    -.035844
 ------------------------------------------------------------------------------
+
 ```
 
 ### nl power function
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.22e-07**
 
-Stata 命令：`nl (price = {b0}*mpg^{b1})`
-
 ```text
+. nl (price = {b0}*mpg^{b1})
 
 Iteration 0:  Residual SS =  3.448e+09  
 Iteration 1:  Residual SS =  6.351e+08  
@@ -440,27 +413,20 @@ Iteration 17: Residual SS =  4.194e+08
          /b0 |   215638.9   116244.4     1.86   0.068    -16090.07    447367.9
          /b1 |  -1.192753   .1866469    -6.39   0.000    -1.564826   -.8206789
 ------------------------------------------------------------------------------
+
 ```
 
 ### bootstrap SE of mean（100 reps）
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.12e-07**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`set seed 20241024`
+. set seed 20241024
 
-```text
-
-```
-
-Stata 命令：`bootstrap, reps(100) seed(20241024) nodots: mean mpg`
-
-```text
+. bootstrap, reps(100) seed(20241024) nodots: mean mpg
 
 Mean estimation                            Number of obs =  74
                                            Replications  = 100
@@ -471,21 +437,18 @@ Mean estimation                            Number of obs =  74
 -------------+------------------------------------------------
          mpg |    21.2973   .7628594      19.80212    22.79247
 --------------------------------------------------------------
+
 ```
 
 ### nl quadratic with additive constant
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.33e-08**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`nl (mpg = {b0} + {b1}*weight + {b2}*weight^2)`
-
-```text
+. nl (mpg = {b0} + {b1}*weight + {b2}*weight^2)
 
 Iteration 0:  Residual SS =      36008  
 Iteration 1:  Residual SS =  800.93753  
@@ -506,21 +469,18 @@ Iteration 2:  Residual SS =  800.93749
          /b2 |   1.32e-06   6.26e-07     2.12   0.038     7.67e-08    2.57e-06
 ------------------------------------------------------------------------------
 Note: Parameter b0 is used as a constant term during estimation.
+
 ```
 
 ### bootstrap: SE over 3 further seeds（200 reps each）
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**4.13e-08**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`bootstrap, reps(200) seed(101): regress mpg weight`
-
-```text
+. bootstrap, reps(200) seed(101): regress mpg weight
 (running regress on estimation sample)
 
 Bootstrap replications (200): .........10.........20.........30.........40.....
@@ -543,11 +503,8 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087   .0005683   -10.57   0.000    -.0071225   -.0048949
        _cons |   39.44028   1.913154    20.62   0.000     35.69057       43.19
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`bootstrap, reps(200) seed(202): regress mpg weight`
-
-```text
+. bootstrap, reps(200) seed(202): regress mpg weight
 (running regress on estimation sample)
 
 Bootstrap replications (200): .........10.........20.........30.........40.....
@@ -570,11 +527,8 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087   .0005279   -11.38   0.000    -.0070433   -.0049741
        _cons |   39.44028   1.801697    21.89   0.000     35.90902    42.97154
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`bootstrap, reps(200) seed(303): regress mpg weight`
-
-```text
+. bootstrap, reps(200) seed(303): regress mpg weight
 (running regress on estimation sample)
 
 Bootstrap replications (200): .........10.........20.........30.........40.....
@@ -597,27 +551,20 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087   .0005795   -10.37   0.000    -.0071445   -.0048728
        _cons |   39.44028   1.929324    20.44   0.000     35.65888    43.22169
 ------------------------------------------------------------------------------
+
 ```
 
 ### bootstrap SE of regress（100 reps）
 
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**8.70e-09**
 
-Stata 命令：`sysuse auto, clear`
-
 ```text
+. sysuse auto, clear
 (1978 automobile data)
-```
 
-Stata 命令：`set seed 20241024`
+. set seed 20241024
 
-```text
-
-```
-
-Stata 命令：`bootstrap, reps(100) seed(20241024) nodots: regress mpg weight`
-
-```text
+. bootstrap, reps(100) seed(20241024) nodots: regress mpg weight
 
 Linear regression                                       Number of obs =     74
                                                         Replications  =    100
@@ -634,4 +581,5 @@ Linear regression                                       Number of obs =     74
       weight |  -.0060087    .000615    -9.77   0.000    -.0072141   -.0048033
        _cons |   39.44028   2.115344    18.64   0.000     35.29429    43.58628
 ------------------------------------------------------------------------------
+
 ```

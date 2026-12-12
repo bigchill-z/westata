@@ -16,9 +16,8 @@
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：westata-only 检查；`stata_command` 记为 robust，这里给出 Stata `vce(robust)` 的真实输出。
 
-Stata 命令：`poisson y_c x1 x2, vce(robust)`
-
 ```text
+. poisson y_c x1 x2, vce(robust)
 
 Iteration 0:  Log pseudolikelihood = -871.58601  
 Iteration 1:  Log pseudolikelihood = -871.58601  
@@ -36,6 +35,7 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
           x2 |  -.3079105   .0321945    -9.56   0.000    -.3710105   -.2448105
        _cons |   .3169119   .0351285     9.02   0.000     .2480613    .3857626
 ------------------------------------------------------------------------------
+
 ```
 
 ### zinb, inflate(x1 x2) / full e(V) / e() scalars 等
@@ -44,9 +44,8 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：同命令覆盖 zinb 的 4 个条目。
 
-Stata 命令：`zinb y_zinb x1 x2, inflate(x1 x2)`
-
 ```text
+. zinb y_zinb x1 x2, inflate(x1 x2)
 
 Fitting constant-only model:
 
@@ -94,6 +93,7 @@ inflate      |
 -------------+----------------------------------------------------------------
        alpha |   .7926912   .3708342                      .3168821    1.982944
 ------------------------------------------------------------------------------
+
 ```
 
 ### tnbreg (truncated NB2) / full e(V) / e() scalars
@@ -102,9 +102,8 @@ inflate      |
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：在 `sub_nb = df[df.y_nb>0]` 上运行。
 
-Stata 命令：`tnbreg y_nb x1 x2`
-
 ```text
+. tnbreg y_nb x1 x2
 
 Fitting truncated Poisson model:
 
@@ -149,6 +148,7 @@ Log likelihood = -565.37115                             Pseudo R2     = 0.0702
        alpha |   .4317344   .1293763                      .2399607    .7767714
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 49.40                Prob >= chibar2 = 0.000
+
 ```
 
 ### zip full e(V) / inflate / e() scalars / predict / fittedvalues
@@ -157,9 +157,8 @@ LR test of alpha=0: chibar2(01) = 49.40                Prob >= chibar2 = 0.000
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：同命令覆盖 zip 多条。
 
-Stata 命令：`zip y_zi x1 x2, inflate(x1 x2)`
-
 ```text
+. zip y_zi x1 x2, inflate(x1 x2)
 
 Fitting constant-only model:
 
@@ -198,6 +197,7 @@ inflate      |
           x2 |  -.8519349   .1701078    -5.01   0.000     -1.18534   -.5185297
        _cons |  -.0798347   .1719794    -0.46   0.642    -.4169082    .2572387
 ------------------------------------------------------------------------------
+
 ```
 
 ### nbreg (default=nb2) / e() scalars / /lnalpha+alpha / tight-tolerance refit
@@ -205,9 +205,8 @@ inflate      |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.69e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`nbreg y_nb x1 x2`
-
 ```text
+. nbreg y_nb x1 x2
 
 Fitting Poisson model:
 
@@ -245,6 +244,7 @@ Log likelihood = -930.38107                             Pseudo R2     = 0.0793
        alpha |   .4936567   .0769281                      .3637304    .6699932
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 114.34               Prob >= chibar2 = 0.000
+
 ```
 
 ### nbreg, dispersion(constant) (NB1) / independent NB1 reference
@@ -252,9 +252,8 @@ LR test of alpha=0: chibar2(01) = 114.34               Prob >= chibar2 = 0.000
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.38e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`nbreg y_nb x1 x2, dispersion(constant)`
-
 ```text
+. nbreg y_nb x1 x2, dispersion(constant)
 
 Fitting Poisson model:
 
@@ -295,6 +294,7 @@ Log likelihood = -936.94651                             Pseudo R2     = 0.0728
        delta |   .8157015   .1316703                      .5944708    1.119263
 ------------------------------------------------------------------------------
 LR test of delta=0: chibar2(01) = 101.21               Prob >= chibar2 = 0.000
+
 ```
 
 ### nbreg vce(robust) / e() scalars
@@ -302,9 +302,8 @@ LR test of delta=0: chibar2(01) = 101.21               Prob >= chibar2 = 0.000
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.69e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`nbreg y_nb x1 x2, vce(robust)`
-
 ```text
+. nbreg y_nb x1 x2, vce(robust)
 
 Fitting Poisson model:
 
@@ -342,6 +341,7 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 -------------+----------------------------------------------------------------
        alpha |   .4936567   .0733123                      .3689897    .6604438
 ------------------------------------------------------------------------------
+
 ```
 
 ### nbreg vce(cluster g)
@@ -349,9 +349,8 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.69e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`nbreg y_nb x1 x2, vce(cluster g)`
-
 ```text
+. nbreg y_nb x1 x2, vce(cluster g)
 
 Fitting Poisson model:
 
@@ -390,6 +389,7 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 -------------+----------------------------------------------------------------
        alpha |   .4936567   .0995239                      .3325203    .7328783
 ------------------------------------------------------------------------------
+
 ```
 
 ### zip vce(robust)
@@ -397,9 +397,8 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.16e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`zip y_zi x1 x2, inflate(x1 x2) vce(robust)`
-
 ```text
+. zip y_zi x1 x2, inflate(x1 x2) vce(robust)
 
 Fitting constant-only model:
 
@@ -439,6 +438,7 @@ inflate      |
           x2 |  -.8519349   .1717731    -4.96   0.000    -1.188604   -.5152658
        _cons |  -.0798347   .1768838    -0.45   0.652    -.4265207    .2668512
 ------------------------------------------------------------------------------
+
 ```
 
 ### logit with i.grpf factor
@@ -446,9 +446,8 @@ inflate      |
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.02e-07**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`logit yb x1 i.grpf`
-
 ```text
+. logit yb x1 i.grpf
 
 Iteration 0:  Log likelihood = -406.82929  
 Iteration 1:  Log likelihood = -370.95834  
@@ -471,6 +470,7 @@ Log likelihood = -370.83885                             Pseudo R2     = 0.0885
              |
        _cons |   .2655204   .1497347     1.77   0.076    -.0279542     .558995
 ------------------------------------------------------------------------------
+
 ```
 
 ### ologit fittedvalues / full e(V)
@@ -478,9 +478,8 @@ Log likelihood = -370.83885                             Pseudo R2     = 0.0885
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**6.06e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`ologit ycat x1 x2`
-
 ```text
+. ologit ycat x1 x2
 
 Iteration 0:  Log likelihood = -817.68874  
 Iteration 1:  Log likelihood =  -770.4877  
@@ -503,6 +502,7 @@ Log likelihood = -770.01585                             Pseudo R2     = 0.0583
        /cut2 |   .2782635   .0864519                      .1088209    .4477062
        /cut3 |   1.769852   .1162155                      1.542074     1.99763
 ------------------------------------------------------------------------------
+
 ```
 
 ### ztp predict,n / ztp / vce(robust)
@@ -511,9 +511,8 @@ Log likelihood = -770.01585                             Pseudo R2     = 0.0583
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：在 `sub_nb` 上运行。
 
-Stata 命令：`ztp y_nb x1 x2`
-
 ```text
+. ztp y_nb x1 x2
 
 Iteration 0:  Log likelihood = -603.22358  
 Iteration 1:  Log likelihood = -590.11294  
@@ -532,6 +531,7 @@ Log likelihood = -590.06992                             Pseudo R2     = 0.1295
           x2 |  -.2229752   .0426583    -5.23   0.000    -.3065839   -.1393665
        _cons |   .4909491   .0530566     9.25   0.000       .38696    .5949381
 ------------------------------------------------------------------------------
+
 ```
 
 ### ztp vce(robust)
@@ -539,9 +539,8 @@ Log likelihood = -590.06992                             Pseudo R2     = 0.1295
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.60e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`ztp y_nb x1 x2, vce(robust)`
-
 ```text
+. ztp y_nb x1 x2, vce(robust)
 
 Iteration 0:  Log pseudolikelihood = -603.22358  
 Iteration 1:  Log pseudolikelihood = -590.11294  
@@ -561,6 +560,7 @@ Log pseudolikelihood = -590.06992                       Pseudo R2     = 0.1295
           x2 |  -.2229752   .0576792    -3.87   0.000    -.3360244    -.109926
        _cons |   .4909491   .0621708     7.90   0.000     .3690965    .6128017
 ------------------------------------------------------------------------------
+
 ```
 
 ### poisson (default)
@@ -568,9 +568,8 @@ Log pseudolikelihood = -590.06992                       Pseudo R2     = 0.1295
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.91e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`poisson y_c x1 x2`
-
 ```text
+. poisson y_c x1 x2
 
 Iteration 0:  Log likelihood = -871.58601  
 Iteration 1:  Log likelihood = -871.58601  
@@ -587,6 +586,7 @@ Log likelihood = -871.58601                             Pseudo R2     = 0.1349
           x2 |  -.3079105   .0343781    -8.96   0.000    -.3752903   -.2405307
        _cons |   .3169119   .0367576     8.62   0.000     .2448683    .3889556
 ------------------------------------------------------------------------------
+
 ```
 
 ### poisson vce(robust) / e() scalars
@@ -594,9 +594,8 @@ Log likelihood = -871.58601                             Pseudo R2     = 0.1349
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.91e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`poisson y_c x1 x2, vce(robust)`
-
 ```text
+. poisson y_c x1 x2, vce(robust)
 
 Iteration 0:  Log pseudolikelihood = -871.58601  
 Iteration 1:  Log pseudolikelihood = -871.58601  
@@ -614,6 +613,7 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
           x2 |  -.3079105   .0321945    -9.56   0.000    -.3710105   -.2448105
        _cons |   .3169119   .0351285     9.02   0.000     .2480613    .3857626
 ------------------------------------------------------------------------------
+
 ```
 
 ### poisson vce(cluster g)
@@ -621,9 +621,8 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.91e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`poisson y_c x1 x2, vce(cluster g)`
-
 ```text
+. poisson y_c x1 x2, vce(cluster g)
 
 Iteration 0:  Log pseudolikelihood = -871.58601  
 Iteration 1:  Log pseudolikelihood = -871.58601  
@@ -642,6 +641,7 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
           x2 |  -.3079105    .041462    -7.43   0.000    -.3891746   -.2266464
        _cons |   .3169119   .0425143     7.45   0.000     .2335853    .4002385
 ------------------------------------------------------------------------------
+
 ```
 
 ### poisson predict, n
@@ -649,9 +649,8 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**2.41e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`poisson y_c x1 x2`
-
 ```text
+. poisson y_c x1 x2
 
 Iteration 0:  Log likelihood = -871.58601  
 Iteration 1:  Log likelihood = -871.58601  
@@ -668,21 +667,16 @@ Log likelihood = -871.58601                             Pseudo R2     = 0.1349
           x2 |  -.3079105   .0343781    -8.96   0.000    -.3752903   -.2405307
        _cons |   .3169119   .0367576     8.62   0.000     .2448683    .3889556
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`predict double pn, n`
+. predict double pn, n
 
-```text
-
-```
-
-Stata 命令：`summarize pn`（展示 predict 生成的 `pn` 的真实数值）
-
-```text
+* predict 静默生成 `pn`；下面 summarize 展示 Stata 真实算出的数值
+. summarize pn
 
     Variable |        Obs        Mean    Std. dev.       Min        Max
 -------------+---------------------------------------------------------
           pn |        600    1.563333    .8931759   .2747058   6.224384
+
 ```
 
 ### oprobit (4 categories) / full e(V) / cut covariance [diagnostic]
@@ -690,9 +684,8 @@ Stata 命令：`summarize pn`（展示 predict 生成的 `pn` 的真实数值）
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.79e-08**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`oprobit ycat x1 x2`
-
 ```text
+. oprobit ycat x1 x2
 
 Iteration 0:  Log likelihood = -817.68874  
 Iteration 1:  Log likelihood = -769.83789  
@@ -714,6 +707,7 @@ Log likelihood = -769.77263                             Pseudo R2     = 0.0586
        /cut2 |   .1735209   .0531006                      .0694456    .2775962
        /cut3 |   1.053939   .0644726                      .9275751    1.180303
 ------------------------------------------------------------------------------
+
 ```
 
 ### e(chi2) LR->Wald switch under vce(robust)/vce(cluster)
@@ -722,9 +716,8 @@ Log likelihood = -769.77263                             Pseudo R2     = 0.0586
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 - 说明：汇总行，包含 5 条命令。
 
-Stata 命令：`logit yb x1 x2, vce(robust)`
-
 ```text
+. logit yb x1 x2, vce(robust)
 
 Iteration 0:  Log pseudolikelihood = -406.82929  
 Iteration 1:  Log pseudolikelihood = -362.43657  
@@ -745,11 +738,8 @@ Log pseudolikelihood = -362.22023                       Pseudo R2     = 0.1097
           x2 |  -.3873511   .0912876    -4.24   0.000    -.5662715   -.2084308
        _cons |   .4372318   .0906761     4.82   0.000     .2595099    .6149537
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`logit yb x1 x2, vce(cluster g)`
-
-```text
+. logit yb x1 x2, vce(cluster g)
 
 Iteration 0:  Log pseudolikelihood = -406.82929  
 Iteration 1:  Log pseudolikelihood = -362.43657  
@@ -771,11 +761,8 @@ Log pseudolikelihood = -362.22023                       Pseudo R2     = 0.1097
           x2 |  -.3873511    .098505    -3.93   0.000    -.5804174   -.1942849
        _cons |   .4372318   .0723998     6.04   0.000     .2953309    .5791328
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`poisson y_c x1 x2, vce(robust)`
-
-```text
+. poisson y_c x1 x2, vce(robust)
 
 Iteration 0:  Log pseudolikelihood = -871.58601  
 Iteration 1:  Log pseudolikelihood = -871.58601  
@@ -793,11 +780,8 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
           x2 |  -.3079105   .0321945    -9.56   0.000    -.3710105   -.2448105
        _cons |   .3169119   .0351285     9.02   0.000     .2480613    .3857626
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`poisson y_c x1 x2, vce(cluster g)`
-
-```text
+. poisson y_c x1 x2, vce(cluster g)
 
 Iteration 0:  Log pseudolikelihood = -871.58601  
 Iteration 1:  Log pseudolikelihood = -871.58601  
@@ -816,11 +800,8 @@ Log pseudolikelihood = -871.58601                       Pseudo R2     = 0.1349
           x2 |  -.3079105    .041462    -7.43   0.000    -.3891746   -.2266464
        _cons |   .3169119   .0425143     7.45   0.000     .2335853    .4002385
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`nbreg y_nb x1 x2, vce(robust)`
-
-```text
+. nbreg y_nb x1 x2, vce(robust)
 
 Fitting Poisson model:
 
@@ -858,6 +839,7 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 -------------+----------------------------------------------------------------
        alpha |   .4936567   .0733123                      .3689897    .6604438
 ------------------------------------------------------------------------------
+
 ```
 
 ### probit (default) / e() scalars / converged b / vce(cluster g)
@@ -865,9 +847,8 @@ Log pseudolikelihood = -930.38107                       Pseudo R2     = 0.0793
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.79e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`probit yb x1 x2`
-
 ```text
+. probit yb x1 x2
 
 Iteration 0:  Log likelihood = -406.82929  
 Iteration 1:  Log likelihood = -362.05751  
@@ -886,11 +867,8 @@ Log likelihood = -362.01785                             Pseudo R2     = 0.1101
           x2 |  -.2361363   .0541287    -4.36   0.000    -.3422265    -.130046
        _cons |   .2666293   .0546476     4.88   0.000      .159522    .3737366
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`probit yb x1 x2, vce(cluster g)`
-
-```text
+. probit yb x1 x2, vce(cluster g)
 
 Iteration 0:  Log pseudolikelihood = -406.82929  
 Iteration 1:  Log pseudolikelihood = -362.05751  
@@ -911,6 +889,7 @@ Log pseudolikelihood = -362.01785                       Pseudo R2     = 0.1101
           x2 |  -.2361363   .0592765    -3.98   0.000    -.3523161   -.1199565
        _cons |   .2666293   .0437001     6.10   0.000     .1809786      .35228
 ------------------------------------------------------------------------------
+
 ```
 
 ### zip predict,n / fittedvalues
@@ -918,9 +897,8 @@ Log pseudolikelihood = -362.01785                       Pseudo R2     = 0.1101
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.09e-09**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`zip y_zi x1 x2, inflate(x1 x2)`
-
 ```text
+. zip y_zi x1 x2, inflate(x1 x2)
 
 Fitting constant-only model:
 
@@ -959,21 +937,16 @@ inflate      |
           x2 |  -.8519349   .1701078    -5.01   0.000     -1.18534   -.5185297
        _cons |  -.0798347   .1719794    -0.46   0.642    -.4169082    .2572387
 ------------------------------------------------------------------------------
-```
 
-Stata 命令：`predict double zn, n`
+. predict double zn, n
 
-```text
-
-```
-
-Stata 命令：`summarize zn`（展示 predict 生成的 `zn` 的真实数值）
-
-```text
+* predict 静默生成 `zn`；下面 summarize 展示 Stata 真实算出的数值
+. summarize zn
 
     Variable |        Obs        Mean    Std. dev.       Min        Max
 -------------+---------------------------------------------------------
           zn |        600    .6748591    .1320229   .2380075   .9660578
+
 ```
 
 ### logit (default) / e() scalars
@@ -981,9 +954,8 @@ Stata 命令：`summarize zn`（展示 predict 生成的 `zn` 的真实数值）
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.63e-10**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`logit yb x1 x2`
-
 ```text
+. logit yb x1 x2
 
 Iteration 0:  Log likelihood = -406.82929  
 Iteration 1:  Log likelihood = -362.43657  
@@ -1003,6 +975,7 @@ Log likelihood = -362.22023                             Pseudo R2     = 0.1097
           x2 |  -.3873511   .0901143    -4.30   0.000    -.5639718   -.2107304
        _cons |   .4372318     .09078     4.82   0.000     .2593062    .6151574
 ------------------------------------------------------------------------------
+
 ```
 
 ### logit vce(cluster g) e() scalars
@@ -1010,9 +983,8 @@ Log likelihood = -362.22023                             Pseudo R2     = 0.1097
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**3.24e-10**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`logit yb x1 x2, vce(cluster g)`
-
 ```text
+. logit yb x1 x2, vce(cluster g)
 
 Iteration 0:  Log pseudolikelihood = -406.82929  
 Iteration 1:  Log pseudolikelihood = -362.43657  
@@ -1034,6 +1006,7 @@ Log pseudolikelihood = -362.22023                       Pseudo R2     = 0.1097
           x2 |  -.3873511    .098505    -3.93   0.000    -.5804174   -.1942849
        _cons |   .4372318   .0723998     6.04   0.000     .2953309    .5791328
 ------------------------------------------------------------------------------
+
 ```
 
 ### logit subset (if x1 > 0)
@@ -1041,9 +1014,8 @@ Log pseudolikelihood = -362.22023                       Pseudo R2     = 0.1097
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**1.32e-10**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`logit yb x1 x2 if x1 > 0`
-
 ```text
+. logit yb x1 x2 if x1 > 0
 
 Iteration 0:  Log likelihood = -170.81076  
 Iteration 1:  Log likelihood = -158.92314  
@@ -1063,6 +1035,7 @@ Log likelihood = -158.5623                              Pseudo R2     = 0.0717
           x2 |  -.5115812   .1476939    -3.46   0.001    -.8010559   -.2221065
        _cons |   .3947406    .231211     1.71   0.088    -.0584245    .8479058
 ------------------------------------------------------------------------------
+
 ```
 
 ### ologit full e(V)
@@ -1070,9 +1043,8 @@ Log likelihood = -158.5623                              Pseudo R2     = 0.0717
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.56e-11**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`ologit ycat x1 x2`
-
 ```text
+. ologit ycat x1 x2
 
 Iteration 0:  Log likelihood = -817.68874  
 Iteration 1:  Log likelihood =  -770.4877  
@@ -1095,6 +1067,7 @@ Log likelihood = -770.01585                             Pseudo R2     = 0.0583
        /cut2 |   .2782635   .0864519                      .1088209    .4477062
        /cut3 |   1.769852   .1162155                      1.542074     1.99763
 ------------------------------------------------------------------------------
+
 ```
 
 ### nbreg e() scalars
@@ -1102,9 +1075,8 @@ Log likelihood = -770.01585                             Pseudo R2     = 0.0583
 - 记录差异（相对差，来自 `REPORT_DIFF_GT_1E-11.md`）：**5.99e-11**
 - 使用数据：见顶部重建方法（本条执行前已 `st.send` 该数据框）
 
-Stata 命令：`nbreg y_nb x1 x2`
-
 ```text
+. nbreg y_nb x1 x2
 
 Fitting Poisson model:
 
@@ -1142,4 +1114,5 @@ Log likelihood = -930.38107                             Pseudo R2     = 0.0793
        alpha |   .4936567   .0769281                      .3637304    .6699932
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 114.34               Prob >= chibar2 = 0.000
+
 ```

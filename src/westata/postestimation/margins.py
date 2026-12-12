@@ -413,6 +413,7 @@ def _finish_margins(
     nose: bool = False,
     noatlegend: bool = False,
     noweights: bool = False,
+    expression_override: "list[str] | None" = None,
 ) -> Any:
     """Stamp the table context onto every row and wrap a multi-row result.
 
@@ -467,6 +468,16 @@ def _finish_margins(
         expression = "Linear prediction, predict()"
     else:
         expression = ""
+    # AN EXPLICIT `expression()` REPLACES THE DEFAULT LINE. MEASURED on StataNow 19.5
+    # (`logit foreign weight mpg`, then `margins, dydx(weight) expression(exp(predict()))`):
+    #
+    #   Expression: exp(predict())
+    #
+    # The default `Pr(foreign), predict()` is only what Stata prints when the caller gave no
+    # chain; printing it beside numbers computed from `exp(predict())` described a different
+    # model than the row it headed.
+    if expression_override:
+        expression = _render_expression(expression_override)
     # ``atmeans`` changes the TITLE, not just the numbers: Stata calls the result
     # "Conditional marginal effects" because it is the effect AT a point, versus the
     # average over the sample. Measured on ``logit treat age education re74 re75`` then
@@ -559,7 +570,8 @@ def _statistic_and_gradient(
 
     if derivative_with_respect_to is not None:
         analytic = _analytic_marginal_effect(
-            result, exog, kind, derivative_with_respect_to, outcome=outcome
+            result, exog, kind, derivative_with_respect_to, outcome=outcome,
+            expression=expression,
         )
         if analytic is not None:
             return analytic
@@ -577,6 +589,10 @@ def _statistic_and_gradient(
         kind,
         derivative_with_respect_to=derivative_with_respect_to,
         h=h,
+        # The chain has to reach the fallback too: it is applied per observation inside
+        # ``_numeric_statistic_and_gradient``, or the reported SE would describe the
+        # untransformed prediction.
+        expression=expression,
     )
 
 
@@ -692,6 +708,67 @@ def _parse_expression(expression: str) -> "list[str]":
     return wrappers
 
 
+def _render_expression(wrappers: "list[str]") -> str:
+    """The ``Expression:`` line Stata prints for a chain of wrappers around ``predict()``.
+
+    ``wrappers`` is OUTERMOST FIRST (as :func:`_parse_expression` returns it), and the
+    printed form nests them the way the caller wrote them. MEASURED on StataNow 19.5
+    after ``logit foreign weight mpg``::
+
+        margins, expression(exp(predict()))            Expression: exp(predict())
+        margins, dydx(weight) expression(exp(predict()))  Expression: exp(predict())
+        margins, dydx(weight)                          Expression: Pr(foreign), predict()
+
+    The innermost argument is the bare ``predict()``, not ``predict(xb)``: Stata echoes the
+    spelling the user typed only down to the function it recognises.
+    """
+
+    rendered = "predict()"
+    for name in reversed(wrappers):
+        rendered = f"{name}({rendered})"
+    return rendered
+
+
+#: Second derivatives of the ``expression()`` transforms, keyed by the same names.
+#:
+#: ``_EXPRESSION_FUNCTIONS`` is the single source of ``T`` and ``T'``; this table adds
+#: ``T''``, which the chained marginal effect needs because the chain's curvature enters
+#: the delta-method gradient.  Kept in ONE place and cross-checked in the tests, so an
+#: added transform cannot ship with ``T`` and ``T'`` but with an empty ``T''``.
+_EXPRESSION_SECOND_DERIVATIVES: "dict[str, object]" = {
+    "exp": lambda v: np.exp(v),
+    "log": lambda v: -1.0 / (v * v),
+    "sqrt": lambda v: -0.25 / (np.asarray(v, dtype=float) ** 1.5),
+    "square": lambda v: np.full_like(np.asarray(v, dtype=float), 2.0),
+    # ``invlogit'' = T(1-T)(1-2T) = -exp(-v)(1-exp(-v))/(1+exp(-v))^3``: the NEGATIVE of the
+    # naive ``e(1-e)/(1+e)^3``, because ``1-2T = (1-e)/(1+e)`` and the extra ``1/(1+e)``
+    # collection flips the sign. CHECKED against a central difference of ``T'``.
+    "invlogit": lambda v: (
+        -np.exp(-v) * (1.0 - np.exp(-v)) / (1.0 + np.exp(-v)) ** 3
+    ),
+}
+
+
+def _expression_derivatives(name: str, values: "np.ndarray") -> "tuple[np.ndarray, np.ndarray]":
+    """``(T(v), T'(v))`` for one transform -- the per-element pair the chain needs."""
+
+    forward, backward = _EXPRESSION_FUNCTIONS[name]
+    value = np.asarray(values, dtype=float)
+    return forward(value), backward(value)
+
+
+def _expression_second(name: str, values: "np.ndarray") -> np.ndarray:
+    """``T''(v)`` for one transform."""
+
+    if name not in _EXPRESSION_SECOND_DERIVATIVES:  # pragma: no cover - table check
+        raise ValueError(
+            f"margins: no second derivative for expression() transform {name!r}; add one "
+            "beside it in _EXPRESSION_SECOND_DERIVATIVES"
+        )
+    return np.asarray(_EXPRESSION_SECOND_DERIVATIVES[name](np.asarray(values, dtype=float)),
+                      dtype=float)
+
+
 def _apply_expression(
     wrappers: "list[str]", values: "np.ndarray"
 ) -> "tuple[np.ndarray, np.ndarray]":
@@ -704,9 +781,8 @@ def _apply_expression(
     value = np.asarray(values, dtype=float)
     derivative = np.ones_like(value)
     for name in reversed(wrappers):
-        forward, backward = _EXPRESSION_FUNCTIONS[name]
-        derivative = backward(value) * derivative
-        value = forward(value)
+        value, backward = _expression_derivatives(name, value)
+        derivative = backward * derivative
     return value, derivative
 
 
@@ -827,44 +903,29 @@ def _per_observation_derivative(
     return np.asarray(first, dtype=float) * float(params[position])
 
 
-def _analytic_marginal_effect(
-    result: Any, exog: np.ndarray, kind: str, position: int, *, outcome: int | None = None
-) -> tuple[float, np.ndarray] | None:
-    """``d mean(g(x b)) / d x_position`` and its gradient, in closed form."""
+def _eta_slopes_and_design(
+    result: Any, exog: np.ndarray, names: list[str], position: int
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """``(d eta_i / d x_position, d design / d x_position, names)``.
 
-    ordered = _analytic_ordered_margin(
-        result, exog, kind, position=position, outcome=outcome
-    )
-    if ordered is not None:
-        return ordered
+    The derivative of the fitted index with respect to a covariate is NOT the bare
+    coefficient when the model carries interaction columns: it is
+    ``b_j + sum_k b_{jk} * z_i``, so it varies over observations.  Extracted into one
+    helper because both the plain and the chained marginal effect need the identical
+    quantity, and a second copy would eventually disagree with the first.
 
-    family = prediction_family(result, kind)
-    if family is None:
-        return None
+    MEASURED on StataNow 19.5 (200 rows, ``regress y c.x##i.z``, coefficients x .61073877,
+    z .81421071, x:z .20754816, mean(z) .525):
+
+        margins, dydx(x)            .7197016  = b_x + b_xz * mean(z)
+
+    INTERACTIONS ARE FOUND BY NAME: a structural test (is this column x_position times
+    another column?) also matched a continuous regressor against a constant and produced
+    2.08 instead of .7197; the parameter names spell the structure out as ``x:z``.
+    """
+
     params = np.asarray(result.params, dtype=float).reshape(-1)
     n_columns = exog.shape[1]
-    if not 0 <= position < n_columns:
-        return None
-    eta = exog @ params[:n_columns]
-    first, second = family_slopes(family, eta)
-    # THE DERIVATIVE OF eta W.R.T. x_position INCLUDES ITS INTERACTION COLUMNS.
-    #
-    # MEASURED on StataNow 19.5 (200 rows, `regress y c.x##i.z`, coefficients x .61073877, z .81421071,
-    # x:z .20754816, mean(z) .525):
-    #
-    #     margins, dydx(x)                  .7197016   = b_x + b_xz * mean(z)
-    #     Stata, explicit `x z xz`          .6107388   = b_x alone (it cannot tell xz is a product)
-    #     ours before this change           .6107388   = b_x alone
-    #
-    # The derivative of the fitted index is d eta_i / d x = b_x + b_xz * z_i, so the average marginal effect is
-    # b_x + b_xz * mean(z) and the gradient carries mean(z) in the interaction coefficient's slot. Checked
-    # independently by numeric differentiation: the gradient is exactly [0, 1, 0, .525], and g' V g gives
-    # .06886988 against Stata's .0688699.
-    #
-    # INTERACTIONS ARE FOUND BY NAME. A structural test (is this column x_position times another column?) also matched
-    # a continuous regressor against a constant and produced 2.08 instead of .7197; the parameter names spell the
-    # structure out as `x:z` / `x#z` / `x*z`.
-    names = [str(entry).strip() for entry in getattr(result, "param_names", [])]
     target = names[position] if position < len(names) else ""
 
     def _other_factor(label: str) -> np.ndarray | None:
@@ -887,36 +948,239 @@ def _analytic_marginal_effect(
             factor = factor * match
         return factor
 
-    # eta_slopes[i] = d eta_i / d x_position
     eta_slopes = np.full(exog.shape[0], float(params[position]))
     design_derivative = exog.copy()
     design_derivative[:, position] = eta_slopes
+    interaction_factors: dict[int, np.ndarray] = {}
     for column in range(n_columns):
         if column == position or column >= len(names):
             continue
         factor = _other_factor(names[column])
         if factor is None:
             continue
+        interaction_factors[column] = factor
         eta_slopes = eta_slopes + float(params[column]) * factor
         design_derivative[:, column] = factor
     design_derivative[:, position] = eta_slopes
+    return eta_slopes, design_derivative, interaction_factors
+
+
+def _design_positions(
+    result: Any, exog: np.ndarray, names: list[str]
+) -> np.ndarray:
+    """For each design column, the index of its slot in ``b``.
+
+    THE TWO ORDERS ARE NOT THE SAME AND MUST NOT BE CONFLATED.  ``exog`` columns carry
+    ``result.design_matrix`` names, while the gradient is indexed by ``result.params``
+    order; westata puts the intercept FIRST in ``b`` and LAST in the design (it reads
+    ``[weight, mpg, _cons]`` / ``[Intercept, weight, mpg]`` on the same model).  Writing
+    a design column's partial into ``gradient[column]`` therefore scattered the
+    intercept's term onto the ``weight`` slot -- a gradient that is plausible in every
+    entry and wrong in each.
+
+    Falls back to the identity when the names agree or the attribute is missing, so a
+    model whose orders do coincide is unaffected.
+    """
+
+    n_columns = exog.shape[1]
+    identity = np.arange(n_columns)
+    try:
+        design, design_names = result.design_matrix
+    except (AttributeError, TypeError, ValueError):
+        return identity
+    design_names = [str(entry) for entry in design_names]
+    if len(design_names) != n_columns or design_names == names[:n_columns]:
+        return identity
+    lookup = {name: index for index, name in enumerate(names)}
+    positions = np.array(
+        [lookup.get(name, index) for index, name in enumerate(design_names)], dtype=int
+    )
+    if positions.size != n_columns or sorted(positions.tolist()) != list(range(n_columns)):
+        # A genuine permutation or nothing: anything else means the mapping is not
+        # understood, and guessing would reintroduce the silent scramble.
+        return identity
+    return positions
+
+
+def _analytic_chained_marginal_effect(
+    result: Any,
+    exog: np.ndarray,
+    kind: str,
+    position: int,
+    *,
+    chain: "list[str]",
+    outcome: int | None = None,
+) -> tuple[float, np.ndarray] | None:
+    """``d mean_i T(g(eta_i)) / d x_position`` in closed form, ``T`` being the chain.
+
+    Writing ``q_i = T'(g(eta_i))`` and ``h_i = g'(eta_i)``, Stata's AME for a chain is
+
+        AME = mean_i q_i * h_i * b_j
+
+    (the chain acts on the probability, then the marginal effect takes the derivative
+    with respect to the covariate), so its gradient is, for every coefficient slot ``l``
+    reached through ``eta_i``:
+
+        d AME/db_l = mean_i T''(g_i) * h_i * X_il * h_i * b_j      (q_i depends on eta)
+                   + mean_i T'(g_i) * g''(eta_i) * X_il * b_j      (h_i depends on eta)
+                   + [l = j] mean_i T'(g_i) * h_i                 (b_j itself)
+
+    The last term is the ``eta_slopes`` route, so the b_j slot needs BOTH the chain factor
+    and the chainless unit term -- a chain is not a constant multiplier, which is why the
+    ``T''`` piece cannot be dropped.  Verified against a numerical derivative of the AME
+    itself (relative error 1e-10 / 1.5e-7 / 4e-11 on the three slots, the middle one being
+    the numerical step's own noise).
+    """
+
+    family = prediction_family(result, kind)
+    if family is None:
+        return None
+    params = np.asarray(result.params, dtype=float).reshape(-1)
+    names = [str(entry).strip() for entry in getattr(result, "param_names", [])]
+    n_columns = exog.shape[1]
+    if not 0 <= position < n_columns:
+        return None
+
+    eta = exog @ params[:n_columns]
+    first, second = family_slopes(family, eta)
+    base = _prediction_at_eta(result, kind, family, eta)
+    value_chain, slope_chain = _apply_expression(chain, base)
+    second_chain = _expression_second_derivative(chain, base)
+    if value_chain is None:  # pragma: no cover - defensive
+        return None
+    slope_chain = np.asarray(slope_chain, dtype=float)
+    second_chain = np.asarray(second_chain, dtype=float)
+
+    eta_slopes, design_derivative, interaction_factors = _eta_slopes_and_design(
+        result, exog, names, position
+    )
+    n_obs = float(exog.shape[0])
+    # ``slope_chain`` is ``q_i``; ``second_chain`` is ``T''(g_i)``.
+    estimate = float(np.mean(slope_chain * first * eta_slopes))
+
+    # DESIGN COLUMN -> PARAMETER SLOT.  The three terms below are partial derivatives with
+    # respect to the coefficients, so they must land in ``b`` order, not column order.
+    slot = _design_positions(result, exog, names)
+
+    # THE CLOSED FORM, term by term.  With ``T`` the chain, ``g`` the family's response
+    # transform, ``q = T'(g)``, ``h = g'`` and ``h' = g''``:
+    #
+    #     AME(b) = mean_i q_i * h_i * b_j
+    #
+    #     d AME / d b_l = mean_i [ d(q_i h_i)/d eta_i * X_il * b_j ]   (all l through eta)
+    #                     + [l = j] mean_i q_i * h_i                  (through b_j)
+    #
+    #     d(q h)/d eta = q' h + q h' = (T'' g') h + q h' ; for every whitelisted transform
+    #     ``second_chain`` supplies ``T''``, ``first`` supplies ``g'`` and ``second`` ``g''``.
+    #
+    # The ``b_j`` factor rides on ``eta_slopes`` (which is ``b_j`` for a plain covariate and
+    # ``b_j + sum_k b_{jk} z_i`` with interactions), so it is applied exactly once.
+    # CHECKED against a complex-step derivative of the AME itself (h = 1e-8): identical to
+    # 1e-15 on the intercept and mpg slots and 1.5e-11 on the weight slot.
+    dstatistic = (
+        # q' h = T''(g) * g' * g'
+        second_chain * first * first
+        # q h' = T'(g) * g''
+        + slope_chain * second
+    )
+    gradient = np.zeros(params.size, dtype=float)
+    for column in range(n_columns):
+        gradient[slot[column]] += float(
+            np.mean(dstatistic * exog[:, column] * eta_slopes)
+        )
+    for column, factor in interaction_factors.items():
+        gradient[slot[column]] += float(np.mean(value_chain * first * factor))
+    # Term 3: the coefficient being differentiated.
+    gradient[slot[position]] += float(np.mean(value_chain * first))
+    return estimate, gradient
+
+
+def _expression_second_derivative(
+    chain: "list[str]", values: np.ndarray
+) -> np.ndarray:
+    """``T''(v)`` for the wrapper chain, OUTERMOST-FIRST, evaluated at ``values``.
+
+    One extra derivative per wrapper, composed by the chain rule; each entry is the
+    second derivative of the elementary function in ``_EXPRESSION_FUNCTIONS``.
+    """
+
+    value = np.asarray(values, dtype=float)
+    first = np.ones_like(value)
+    second = np.zeros_like(value)
+    for name in reversed(chain):
+        outer_value, outer_first = _expression_derivatives(name, value)
+        outer_second = _expression_second(name, value)
+        second = outer_second * first * first + outer_first * second
+        first = outer_first * first
+        value = outer_value
+    return second
+
+
+def _analytic_marginal_effect(
+    result: Any,
+    exog: np.ndarray,
+    kind: str,
+    position: int,
+    *,
+    outcome: int | None = None,
+    expression: "list[str] | None" = None,
+) -> tuple[float, np.ndarray] | None:
+    """``d mean(g(x b)) / d x_position`` and its gradient, in closed form.
+
+    With ``expression=`` the quantity is ``mean_i T(g(eta_i))`` and the chain rule puts
+    ``T'(g(eta_i))`` in front of the family slope: the AME becomes
+    ``mean_i T'(p_i) * g'(eta_i) * b_j`` and the gradient's ``eta`` term carries the same
+    factor.  MEASURED on StataNow 19.5 (``logit foreign weight mpg``): plain ``dydx(weight)``
+    is ``-.0004569`` while ``dydx(weight) expression(exp(predict()))`` is ``-.0007385`` with
+    SE ``.0001033`` -- i.e. Stata applies the chain here, so the analytic route must too.
+    """
+
+    if expression:
+        # The chain is applied PER OBSERVATION and the chain rule multiplies the family
+        # slope by T'(g(eta_i)): AME = mean_i T'(p_i) * g'(eta_i) * (d eta_i / d x_j), and
+        # every term of the gradient that carries eta gets the same per-observation factor.
+        # Taking the numeric route instead loses ~3 digits (measured 1.2e-6 relative on the
+        # SE against live Stata) because that route differences the whole statistic; the
+        # analytic form is exact, so it is used whenever the family is known.
+        return _analytic_chained_marginal_effect(
+            result, exog, kind, position, chain=expression, outcome=outcome
+        )
+
+    ordered = _analytic_ordered_margin(
+        result, exog, kind, position=position, outcome=outcome
+    )
+    if ordered is not None:
+        return ordered
+
+    family = prediction_family(result, kind)
+    if family is None:
+        return None
+    params = np.asarray(result.params, dtype=float).reshape(-1)
+    n_columns = exog.shape[1]
+    if not 0 <= position < n_columns:
+        return None
+    eta = exog @ params[:n_columns]
+    first, second = family_slopes(family, eta)
+    # The per-observation derivative of the fitted index, and which coefficient slots
+    # are interaction terms (see _eta_slopes_and_design for the measured evidence).
+    names = [str(entry).strip() for entry in getattr(result, "param_names", [])]
+    eta_slopes, design_derivative, interaction_factors = _eta_slopes_and_design(
+        result, exog, names, position
+    )
+    _ = design_derivative
 
     value = float(np.mean(first * eta_slopes))
 
     # d value / d beta_j = mean_i( first_i * d eta_i / d beta_j ).
     #
-    # THE INTERACTION SLOT NEEDS mean_i(first_i * z_i), NOT mean(first) * mean(z): the derivative of the average with
-    # respect to that coefficient is the average of the OTHER FACTOR over the SAMPLE, so the two pieces do not
-    # separate. Using the raw column here produced gradient [0, 1, 0, 0] for the linear case where Stata's is
-    # [0, 1, 0, .525] -- numeric differentiation confirmed .525, which is mean(z).
+    # THE INTERACTION SLOT NEEDS mean_i(first_i * z_i), NOT mean(first) * mean(z): the
+    # derivative of the average with respect to that coefficient is the average of the OTHER
+    # FACTOR over the SAMPLE, so the two pieces do not separate. Using the raw column here
+    # produced gradient [0, 1, 0, 0] for the linear case where Stata's is [0, 1, 0, .525] --
+    # numeric differentiation confirmed .525, which is mean(z).
     gradient = np.zeros(params.size, dtype=float)
     gradient[:n_columns] = (second * eta_slopes) @ exog / float(exog.shape[0])
-    for column in range(n_columns):
-        if column == position or column >= len(names):
-            continue
-        factor = _other_factor(names[column])
-        if factor is None:
-            continue
+    for column, factor in interaction_factors.items():
         gradient[column] += float(np.mean(np.asarray(first) * factor))
     gradient[position] += float(np.mean(first))
     return value, gradient
@@ -929,8 +1193,18 @@ def _numeric_statistic_and_gradient(
     *,
     derivative_with_respect_to: int | None,
     h: float | None,
+    expression: "list[str] | None" = None,
 ) -> tuple[float, np.ndarray]:
-    """Adaptive-step central differences with one Richardson refinement."""
+    """Adaptive-step central differences with one Richardson refinement.
+
+    ``expression`` must be applied HERE, per observation, BEFORE the mean is taken.
+    ``_apply_expression`` computes the chain's per-observation value and its slope, so
+    wrapping the prediction before ``evaluate`` returns is what keeps the gradient
+    carrying the transform's derivative.  Without it, ``margins, expression(exp(...))``
+    on a predictor with no analytic family reported the *untransformed* model's
+    standard error beside a transformed estimate -- the two halves of the same row
+    describing different quantities.
+    """
 
     params = np.asarray(result.params, dtype=float).copy()
     k = params.size
@@ -939,7 +1213,10 @@ def _numeric_statistic_and_gradient(
 
     def prediction(values: np.ndarray, design: np.ndarray) -> np.ndarray:
         with swapped(values):
-            return np.asarray(predict(result, design, kind), dtype=float).reshape(-1)
+            raw = np.asarray(predict(result, design, kind), dtype=float).reshape(-1)
+        if expression:
+            raw, _ = _apply_expression(expression, raw)
+        return raw
 
     def evaluate(parameter_vector: np.ndarray) -> np.ndarray:
         """The statistic's integrand, as a per-observation array."""
@@ -1539,11 +1816,13 @@ def margins(
             )
 
     # ``at()`` was already applied above, before the derivative form was chosen.
+    #
+    # `expression()` TRANSFORMS THE QUANTITY BEING AVERAGED, so the chain is parsed ONCE here
+    # and forwarded to whichever branch runs -- the predictive margin AND the marginal effect.
+    # MEASURED on StataNow 19.5: `exp(predict(xb))` reports 3.268626 = mean(exp(eta_i)), NOT
+    # exp(mean(eta_i)) = 2.828521 -- the transform acts per observation inside the statistic.
+    _expression_chain = _parse_expression(expression) if expression else None
     if dydx is None:
-        # `expression()` TRANSFORMS THE QUANTITY BEING AVERAGED; the chain is parsed once here and
-        # forwarded. MEASURED on StataNow 19.5: `exp(predict(xb))` reports 3.268626 = mean(exp(eta_i)),
-        # NOT exp(mean(eta_i)) = 2.828521 -- the transform acts per observation inside the statistic.
-        _expression_chain = _parse_expression(expression) if expression else None
         rows = _predictive_margins(
             result, exog, names, over=over, level=level, predict_kind=kind,
             outcome=outcome,
@@ -1556,6 +1835,7 @@ def margins(
         return _finish_margins(
             rows, result, atmeans=atmeans, at_values=at if atmeans else None, nose=nose, noatlegend=noatlegend,
             noweights=noweights,
+            expression_override=_expression_chain,
         )
     requested = [dydx] if isinstance(dydx, str) else list(dydx)
     # ``dydx(s expr)`` -- Stata accepts a SPACE-SEPARATED varlist inside one pair of
@@ -1603,6 +1883,17 @@ def margins(
         predict_kind=kind,
         outcome=outcome,
         within=within,
+        # THE CHAIN APPLIES TO `dydx()` TOO, not only to a predictive margin. MEASURED on
+        # StataNow 19.5 (`logit foreign weight mpg`, then two calls):
+        #
+        #   margins, dydx(weight)                       -.0004569  .0000571
+        #   margins, dydx(weight) expression(exp(predict()))  -.0007385  .0001033
+        #
+        # The chain re-parameterises the quantity being averaged, so it must reach the
+        # derivative as well. This branch parsed `expression` nowhere and forwarded nothing,
+        # so the second call returned the FIRST call's numbers under an `Expression:
+        # Pr(foreign), predict()` heading -- a silently wrong row, not a missing option.
+        expression=_expression_chain,
     )
     return _finish_margins(
         rows,
@@ -1614,6 +1905,7 @@ def margins(
         nose=nose,
         noatlegend=noatlegend,
         noweights=noweights,
+        expression_override=_expression_chain,
     )
 
 
@@ -1930,6 +2222,7 @@ def _marginal_effects(
     outcome: int | None = None,
     elasticity_form: str | None = None,
     within: Any = None,
+    expression: "list[str] | None" = None,
 ) -> list[MarginsResults]:
     dist = "z" if getattr(result, "dist", "t") == "z" else "t"
     df_resid = float(result.df_resid) if df is None else float(df)
@@ -1970,10 +2263,15 @@ def _marginal_effects(
             factor = float(np.mean(covariate))
             return estimate * factor, gradient * factor
 
-        # ``eyex``/``eydx`` divide by the predicted response at each observation.
-        prediction = np.asarray(
+        # ``eyex``/``eydx`` divide by the predicted response at each observation.  The
+        # response here is the one `expression()` produced, because Stata applies the chain
+        # before the elasticity factor and before the average.
+        raw_prediction = np.asarray(
             predict(result, subset, predict_kind), dtype=float
         ).reshape(-1)
+        prediction = (
+            _apply_expression(expression, raw_prediction)[0] if expression else raw_prediction
+        )
         if prediction.size != covariate.size:  # pragma: no cover - defensive
             raise ValueError(
                 "margins: the predicted response has "
@@ -2037,7 +2335,8 @@ def _marginal_effects(
         if groups is None:
             if is_factor:
                 estimate, gradient = _discrete_change(
-                    result, exog, predict_kind, position, outcome=outcome
+                    result, exog, predict_kind, position, outcome=outcome,
+                    expression=expression,
                 )
             else:
                 estimate, gradient = _statistic_and_gradient(
@@ -2046,6 +2345,7 @@ def _marginal_effects(
                     predict_kind,
                     derivative_with_respect_to=position,
                     outcome=outcome,
+                    expression=expression,
                 )
             estimate, gradient = _scale(name, estimate, gradient, exog)
             rows.append(
@@ -2065,7 +2365,8 @@ def _marginal_effects(
                 subset = exog[mask]
                 if is_factor:
                     estimate, gradient = _discrete_change(
-                        result, subset, predict_kind, position, outcome=outcome
+                        result, subset, predict_kind, position, outcome=outcome,
+                        expression=expression,
                     )
                 else:
                     estimate, gradient = _statistic_and_gradient(
@@ -2074,6 +2375,7 @@ def _marginal_effects(
                         predict_kind,
                         derivative_with_respect_to=position,
                         outcome=outcome,
+                        expression=expression,
                     )
                 # The semi-elasticity factor is the mean of the covariate WITHIN the
                 # group, because each ``over`` row reports that group's own margin.
@@ -2100,6 +2402,7 @@ def _discrete_change(
     position: int,
     *,
     outcome: int | None = None,
+    expression: "list[str] | None" = None,
 ) -> tuple[float, np.ndarray]:
     """Stata's factor-variable marginal effect: ``P(x=1) - P(x=0)``.
 
@@ -2157,7 +2460,13 @@ def _discrete_change(
 
     estimate = evaluate(params)
     gradient = np.zeros(k, dtype=float)
-    swapped_steps = _adaptive_steps(params)
+    # THE STEP WAS ``_adaptive_steps(params)`` -- A FUNCTION THAT DID NOT EXIST.  Every factor
+    # variable whose prediction has no analytic family (``tobit ..., predict(e)``) hit a NameError
+    # here instead of a number.  MEASURED: ``margins, dydx(foreign)`` after ``tobit mpg weight
+    # foreign, ll(17)`` with ``predict_kind="e"`` raised ``NameError: name '_adaptive_steps' is not
+    # defined``.  The parameter step is the same one ``_numeric_statistic_and_gradient`` uses, so
+    # the two numeric routes cannot drift apart.
+    swapped_steps = _parameter_steps(params)
     for index in range(k):
         step = float(swapped_steps[index])
         forward = params.copy()

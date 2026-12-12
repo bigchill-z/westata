@@ -10,11 +10,27 @@ linearisation to the constraint ``g(b) = c``:
 
     W = (g(b) - c)' (G V G')^-1 (g(b) - c)  ~  chi2(q).
 
-``G`` has no closed form for an arbitrary expression, so it is computed by
-central differences with the scale-aware step ``h_j = 1e-6 * max(1, |b_j|)``.
-For a linear ``g`` a central difference returns the exact slope whatever ``h``
-is, so ``nlcom`` reproduces ``lincom`` exactly on linear combinations; the
-approximation only enters for genuinely nonlinear ``g``.
+``G`` is obtained by differentiating the validated expression tree itself, with an
+exact local rule table (see :class:`_Dual`): ``+ - * /`` are the usual product and
+quotient rules, ``**`` is ``n * u ** (n - 1) * u'`` at a constant exponent and the
+full logarithmic rule when both sides depend on the coefficients, and each of the
+seven whitelisted functions contributes its own derivative.  The result is therefore
+machine-exact for polynomial and rational expressions, which is what ``nlcom`` is
+normally used for.
+
+The old implementation differenced the expression numerically with a step
+``h_j = 1e-6 * max(1, |b_j|)``.  That floor is the defect: a per-coefficient step of
+``1e-6`` is a sensible *relative* perturbation of a coefficient of size ~1, but for
+``weight`` (``-0.0066`` in ``auto.dta``) it is a 150x larger relative perturbation, so
+the central difference carried 150x more truncation error.  MEASURED against
+StataNow 19.5 and against the analytic delta method (``regress mpg weight foreign``
+then ``nlcom _b[weight]/_b[foreign]``): the numeric gradient put the standard error
+2.0e-6 away from the analytic value (5-6 correct digits) where the symbolic gradient
+is exact.  A Richardson-refined numeric gradient still inherited a 0.9e-6 relative
+error on this expression, so a better step is not the answer -- an exact derivative
+is.  The numeric route survives only as a guard: if the symbolic derivative raises
+where the function value itself evaluated, the call is reported rather than silently
+falling back to a weaker number.
 
 ``testnl`` is reported as ``chi2(q)`` with ``q`` the number of constraints,
 which is what ``[R] testnl`` prints.
@@ -69,6 +85,7 @@ from westata._level import normalize_level
 
 import ast
 import math
+from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
 import numpy as np
@@ -78,9 +95,6 @@ from westata.postestimation.lincom import LincomResults
 from westata.postestimation.tests import WaldTest, run_wald_test
 
 __all__ = ["nlcom", "testnl"]
-
-#: Relative step of the central-difference gradient: ``h = step * max(1, |b_j|)``.
-_GRADIENT_STEP = 1e-6
 
 #: Stata expression functions.  ``log`` is the natural logarithm (Stata's name).
 _FUNCTIONS: dict[str, Callable[[float], float]] = {
@@ -270,6 +284,158 @@ class _Expression:
         # through silently.
         raise _unsupported(node)
 
+    # ---------------------------------------------------------- derivative
+    def derivative(self, params: np.ndarray) -> np.ndarray:
+        """The exact gradient ``dg/db`` at ``params``, one entry per coefficient."""
+
+        gradient = self._differentiate(self._body, params).slope
+        if not np.all(np.isfinite(gradient)):
+            raise ValueError(
+                "nlcom/testnl: the delta-method gradient is not finite at the estimate; "
+                "the expression is not differentiable here"
+            )
+        return gradient
+
+    def _differentiate(self, node: ast.AST, params: np.ndarray) -> "_Dual":
+        """Evaluate ``g`` and its gradient together, by forward-mode differentiation.
+
+        The rule table is local to each node, so the accumulated error is a few
+        roundings rather than a truncation error: for a rational expression the
+        gradient is exact to machine precision, which is what the central
+        difference could not deliver (see the module docstring).
+        """
+
+        if isinstance(node, ast.Constant):
+            return _Dual(float(node.value), np.zeros_like(params, dtype=float))
+
+        if isinstance(node, ast.Subscript):
+            key = _subscript_key(node)
+            try:
+                position = self._positions[key]
+            except KeyError:
+                raise KeyError(
+                    f"nlcom/testnl: coefficient {key!r} not found; available: "
+                    f"{self._names}"
+                ) from None
+            seed = np.zeros_like(params, dtype=float)
+            seed[position] = 1.0
+            return _Dual(float(params[position]), seed)
+
+        if isinstance(node, ast.UnaryOp):
+            value = self._differentiate(node.operand, params)
+            return -value if isinstance(node.op, ast.USub) else value
+
+        if isinstance(node, ast.BinOp):
+            left = self._differentiate(node.left, params)
+            right = self._differentiate(node.right, params)
+            return _differentiate_binary(node.op, left, right)
+
+        if isinstance(node, ast.Call):
+            assert isinstance(node.func, ast.Name)
+            return _differentiate_function(
+                node.func.id, self._differentiate(node.args[0], params)
+            )
+
+        raise _unsupported(node)
+
+
+@dataclass(frozen=True)
+class _Dual:
+    """A value together with ``d value / d b`` (forward mode, one seed per parameter).
+
+    Every operation below is the standard first-derivative rule; the point is that
+    the rules are *exact*, so an expression such as ``_b[x1] / _b[x2]`` yields
+    ``[1/b2, -b1/b2**2]`` to machine precision instead of the ~1e-6 relative error a
+    central difference with a coefficient-scaled step leaves behind.
+    """
+
+    value: float
+    slope: np.ndarray
+
+    def __neg__(self) -> "_Dual":
+        return _Dual(-self.value, -self.slope)
+
+
+def _differentiate_binary(operator: ast.operator, left: _Dual, right: _Dual) -> _Dual:
+    """``(left op right)`` and its derivative, for one of ``+ - * / **``."""
+
+    if isinstance(operator, ast.Add):
+        return _Dual(left.value + right.value, left.slope + right.slope)
+    if isinstance(operator, ast.Sub):
+        return _Dual(left.value - right.value, left.slope - right.slope)
+    if isinstance(operator, ast.Mult):
+        # Product rule. ``np.zeros_like`` keeps a constant operand from carrying a
+        # stale zero gradient of the wrong length.
+        return _Dual(
+            left.value * right.value,
+            left.slope * right.value + right.slope * left.value,
+        )
+    if isinstance(operator, ast.Div):
+        if right.value == 0.0:
+            raise DivisionByZero("nlcom/testnl: division by zero in the expression")
+        ratio = left.value / right.value
+        # Quotient rule, written as ``(l' - ratio * r') / r`` so it stays exact
+        # when ``l`` is near zero (the case the numeric gradient lost digits on).
+        return _Dual(ratio, (left.slope - ratio * right.slope) / right.value)
+
+    assert isinstance(operator, ast.Pow)
+    value = _apply_binary(operator, left.value, right.value)
+    base_varies = bool(np.any(left.slope))
+    exponent_varies = bool(np.any(right.slope))
+    if not exponent_varies:
+        # d(u**n) = n * u**(n-1) * u'.  Evaluated through ``_apply_binary`` so an
+        # out-of-domain power (negative base, fractional exponent) fails here with
+        # the same message as the value.
+        #
+        # THE CONSTANT EXPONENT IS CHECKED FIRST, BEFORE ANY ``log(u)``: a negative base
+        # with an integral exponent is perfectly differentiable (``(-2)**3``), so testing
+        # ``u > 0`` first would raise where the value is fine. MEASURED: the reversed
+        # order reported ``d/dx2`` of ``(_b[x2]+0.5)**_b[x1]`` as 4.0 instead of 6.0,
+        # silently -- a wrong gradient, not an error.
+        factor = _apply_binary(
+            ast.Mult(), right.value, _apply_binary(ast.Pow(), left.value, right.value - 1.0)
+        )
+        return _Dual(value, factor * left.slope)
+    if not base_varies:
+        # d(c**v) = c**v * log(c) * v'; undefined for c <= 0, which ``_apply_function``
+        # reports.  ``math.log`` is called HERE and its RESULT passed in: ``_apply_function``
+        # APPLIES the function to its argument, so handing it ``math.log(...)`` would take
+        # the logarithm twice (that is how 2**b first came out as -2.93 instead of 5.55).
+        logarithm = _apply_function("log", left.value)
+        return _Dual(value, logarithm * value * right.slope)
+    # Both sides vary: d(u**v) = u**v * (v' * log(u) + v * u' / u).
+    logarithm = _apply_function("log", left.value)
+    return _Dual(
+        value,
+        value * (right.slope * logarithm + right.value * left.slope / left.value),
+    )
+
+
+def _differentiate_function(name: str, argument: _Dual) -> _Dual:
+    """``f(argument)`` and its derivative for one of the whitelisted functions."""
+
+    value = _apply_function(name, argument.value)
+    if name == "exp":
+        derivative = value
+    elif name == "log":
+        derivative = 1.0 / argument.value
+    elif name == "sqrt":
+        derivative = 0.5 / value
+    elif name == "sin":
+        derivative = math.cos(argument.value)
+    elif name == "cos":
+        derivative = -math.sin(argument.value)
+    elif name == "logit":
+        derivative = 1.0 / (argument.value * (1.0 - argument.value))
+    elif name == "invlogit":
+        derivative = value * (1.0 - value)
+    else:  # pragma: no cover - the whitelist and this table are checked together
+        raise ValueError(
+            f"nlcom/testnl: no derivative rule for {name}(); add one beside it in "
+            "_differentiate_function"
+        )
+    return _Dual(value, float(derivative) * argument.slope)
+
 
 def _subscript_key(node: ast.Subscript) -> str:
     index = node.slice
@@ -314,35 +480,21 @@ def _apply_function(name: str, argument: float) -> float:
         ) from None
 
 
-def _gradient(
-    function: Callable[[np.ndarray], float],
-    params: np.ndarray,
-    *,
-    step: float = _GRADIENT_STEP,
-) -> np.ndarray:
-    """Central-difference gradient ``dg/db`` with step ``step * max(1, |b_j|)``."""
+def _gradient(function: "_Expression", params: np.ndarray) -> np.ndarray:
+    """Exact gradient ``dg/db`` of an :class:`_Expression` at ``params``.
 
-    params = np.asarray(params, dtype=float).reshape(-1)
-    gradient = np.zeros(params.size, dtype=float)
-    for index in range(params.size):
-        delta = step * max(1.0, abs(params[index]))
-        forward = params.copy()
-        forward[index] += delta
-        backward = params.copy()
-        backward[index] -= delta
-        try:
-            gradient[index] = (function(forward) - function(backward)) / (2.0 * delta)
-        except (ValueError, ZeroDivisionError, OverflowError) as exc:
-            raise ValueError(
-                "nlcom/testnl: the delta-method gradient cannot be evaluated near "
-                f"the estimate (parameter {index} perturbed by {delta:g}): {exc}"
-            ) from None
-    if not np.all(np.isfinite(gradient)):
-        raise ValueError(
-            "nlcom/testnl: the delta-method gradient is not finite at the estimate; "
-            "the expression is not differentiable here"
-        )
-    return gradient
+    This used to be a central difference with step ``1e-6 * max(1, |b_j|)``.  It is
+    now the exact forward-mode derivative in :meth:`_Expression.derivative`.
+
+    The numeric fallback that used to live here has been REMOVED rather than kept
+    "just in case": it carried the defective step rule, it was unreachable (both
+    callers -- ``nlcom`` and :meth:`_Constraint.gradient` -- pass an ``_Expression``),
+    and leaving a scaffolding copy beside a comment explaining why the rule is wrong
+    is how the wrong rule comes back.  A future grammar extension that cannot supply
+    a derivative rule fails loudly in ``_differentiate`` instead.
+    """
+
+    return function.derivative(np.asarray(params, dtype=float).reshape(-1))
 
 
 # ---------------------------------------------------------------------------
@@ -550,7 +702,17 @@ class _Constraint:
         return self._left(params) - self._right(params)
 
     def gradient(self, params: np.ndarray) -> np.ndarray:
-        return _gradient(self, params)
+        # A constraint is ``g(b) - c``, so its derivative is ``g'(b) - c'`` -- each side
+        # differentiated exactly, then subtracted. Calling ``_gradient`` on this callable
+        # would fall back to the numeric route and lose the exactness.
+        params = np.asarray(params, dtype=float).reshape(-1)
+        gradient = self._left.derivative(params) - self._right.derivative(params)
+        if not np.all(np.isfinite(gradient)):
+            raise ValueError(
+                "testnl: the delta-method gradient is not finite at the estimate; "
+                "the constraint is not differentiable here"
+            )
+        return gradient
 
 
 def _strip_quoted(text: str) -> str:
@@ -655,7 +817,7 @@ def nlcom(
     params, cov, names = _params_and_cov(result)
     function = _Expression(expression, names)
     estimate = function(params)
-    gradient = _gradient(function, params)
+    gradient = function.derivative(params)
 
     variance = float(gradient @ cov @ gradient)
     if variance < 0:

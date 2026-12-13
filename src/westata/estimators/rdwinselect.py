@@ -2,8 +2,7 @@
 
 TRANSCRIBED FROM ``rdlocrand/rdwinselect.ado``. The procedure walks a sequence of nested windows
 outward from the cutoff and, for each, tests whether the covariates are balanced. The recommended
-window is the SMALLEST one whose balance p-value exceeds ``level`` (default 0.15) -- small enough that
-the local-randomization assumption is plausible, large enough that the test does not reject.
+window is the last one before the first failed balance test (default level 0.15).
 
 THE WINDOW SEQUENCE. Stata builds it by observation count, not by a fixed grid: starting from a minimum
 number of observations per side, each step adds ``obsstep`` observations, so the windows are defined by
@@ -49,39 +48,97 @@ def _binomial_pvalue(count_treated: int, count_total: int) -> float:
 
     if count_total == 0:
         return float("nan")
-    lower = sum(
-        math.comb(count_total, i) for i in range(0, count_treated + 1)
-    ) / 2.0**count_total
-    upper = sum(
-        math.comb(count_total, i) for i in range(count_treated, count_total + 1)
-    ) / 2.0**count_total
-    return min(1.0, 2.0 * min(lower, upper))
+    from scipy.special import bdtr
+
+    # Avoid building binomial coefficients and overflowing 2**n on wide windows.
+    tail = min(count_treated, count_total - count_treated)
+    return min(1.0, 2.0 * float(bdtr(tail, count_total, 0.5)))
+
+
+def _approximate_balance(
+    x: np.ndarray, values: np.ndarray, treated: np.ndarray, order: int, statistic: str
+) -> float:
+    """Return the smallest covariate p-value (rdwinselect.ado 510-530, 604)."""
+    from scipy import stats
+
+    if statistic == "ranksum":
+        return float(min(
+            stats.mannwhitneyu(v[treated], v[~treated], method="asymptotic",
+                               use_continuity=False).pvalue for v in values.T
+        ))
+    if statistic == "ksmirnov":
+        n1 = treated.sum()
+        scale = math.sqrt(n1 * (len(x) - n1) / len(x))
+        return float(min(
+            stats.kstwobign.sf(scale * stats.ks_2samp(
+                v[treated], v[~treated], method="asymp"
+            ).statistic) for v in values.T
+        ))
+
+    # Stata includes the constant. The two-group HC2 variance reduces to
+    # the sum of the two sample variances divided by their group counts.
+    if order == 0:
+        left, right = values[~treated], values[treated]
+        if min(len(left), len(right)) < 2:
+            return float("nan")
+        effect = right.mean(axis=0) - left.mean(axis=0)
+        variance = left.var(axis=0, ddof=1) / len(left) + right.var(axis=0, ddof=1) / len(right)
+    else:
+        # rdlocrand_hc.ado 17-24,39-62: interacted polynomial, HC3 by default.
+        if len(x) <= 2 * (order + 1):
+            raise ValueError("rdwinselect: too few observations for polynomial adjustment")
+        powers = np.polynomial.polynomial.polyvander(x / np.max(np.abs(x)), order)
+        design = np.column_stack((powers, powers * treated[:, None]))
+        if np.linalg.matrix_rank(design) < design.shape[1]:
+            raise ValueError("rdwinselect: too few distinct scores for polynomial adjustment")
+        q, r = np.linalg.qr(design)
+        leverage = np.einsum("ij,ij->i", q, q)
+        if np.any(leverage >= 1 - 1e-10):
+            raise ValueError("rdwinselect: polynomial adjustment has unit leverage")
+        contrast = np.linalg.solve(r, q.T)[order + 1]
+        effect = contrast @ values
+        residual = values - q @ (q.T @ values)
+        variance = np.sum((residual * (contrast / (1 - leverage))[:, None]) ** 2, axis=0)
+    valid = variance > 0
+    if not valid.any():
+        return float("nan")
+    return float(2 * stats.norm.sf(np.max(np.abs(effect[valid]) / np.sqrt(variance[valid]))))
 
 
 def _balance_pvalue(
-    covariate: np.ndarray, treated: np.ndarray, rng: np.random.Generator, reps: int
+    values: np.ndarray, treated: np.ndarray, rng: np.random.Generator, reps: int, statistic: str
 ) -> float:
-    """Stata's ``diffmeans`` permutation test: a SIGNED difference of means, two-sided.
+    """Use the same assignments for all covariates (rdwinselect.ado 536-578)."""
+    from scipy.stats import rankdata
 
-    ``rdrandinf_model`` (ado 21-25) returns ``stat = m1 - m0``, the signed difference, NOT its
-    absolute value. ``permute`` then forms the two-sided p-value from that signed statistic, so the
-    null distribution is centred on zero and both tails count. Taking ``abs()`` on every replicate
-    turns the test into a one-sided one and biases the p-value upwards: measured on bw_n1000, windows
-    two and three came out 7.5 and 3.3 standard errors above Stata.
-    """
-
-    observed = float(np.mean(covariate[treated])) - float(np.mean(covariate[~treated]))
     count = int(treated.sum())
     total = treated.size
-    exceed = 0
+    if statistic == "ksmirnov":
+        order = np.argsort(values, axis=0)
+        ordered = np.take_along_axis(values, order, axis=0)
+        ends = np.vstack((ordered[1:] != ordered[:-1], np.ones(values.shape[1], dtype=bool)))
+        positions = np.arange(1, total + 1)[:, None]
+
+        def magnitude(group):
+            # The two empirical CDFs can only differ after a complete tie block.
+            cumulative = np.cumsum(group[order], axis=0)
+            gap = np.abs(total * cumulative - positions * count)
+            return np.max(np.where(ends, gap, 0), axis=0)
+    else:
+        if statistic == "ranksum":
+            values = rankdata(values, axis=0)
+
+        def magnitude(group):
+            return np.abs(values[group].mean(axis=0) - values[~group].mean(axis=0))
+
+    observed = magnitude(treated)
+    exceed = np.zeros(values.shape[1], dtype=int)
+    permuted = np.empty(total, dtype=bool)
     for _ in range(reps):
-        draw = rng.choice(total, size=count, replace=False)
-        permuted = np.zeros(total, dtype=bool)
-        permuted[draw] = True
-        statistic = float(np.mean(covariate[permuted])) - float(np.mean(covariate[~permuted]))
-        if abs(statistic) >= abs(observed):
-            exceed += 1
-    return (exceed + 1) / (reps + 1)
+        permuted.fill(False)
+        permuted[rng.choice(total, size=count, replace=False)] = True
+        exceed += magnitude(permuted) >= observed
+    return float((exceed.min() + 1) / (reps + 1))
 
 
 class RDWinSelectResults:
@@ -98,7 +155,7 @@ class RDWinSelectResults:
     counts_left, counts_right : list of int
         Observation counts per side at each window.
     recommended : int or None
-        Index into ``windows`` of the selected window; ``None`` when no window passed the test.
+        Index into ``windows`` of the selected window; ``None`` when the first window fails or covariates are absent.
     window_left, window_right : float
         Bounds of the recommended window (properties); ``nan`` when ``recommended`` is ``None``.
     level : float
@@ -216,7 +273,7 @@ class RDWinSelectResults:
             )
         lines.append("-" * 18 + "+" + "-" * 39)
         if self.recommended is None:
-            lines.append(f"No window reached the {self.level:.2f} level.")
+            lines.append(f"No window recommended at the {self.level:.2f} level.")
         else:
             lines.append(
                 f"Recommended window = [{self.window_left:.4f}, {self.window_right:.4f}]"
@@ -243,18 +300,18 @@ def rdwinselect(
     approximate: bool = False,
     seed: int | None = None,
 ) -> RDWinSelectResults:
-    """Stata's ``rdwinselect``: find the smallest window in which the covariates look balanced.
+    """Stata's ``rdwinselect``: find the last balanced window before the first rejection.
 
     ``obsmin`` and ``obsstep`` control the sequence of windows by observation count, mirroring
-    Stata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` tests the running variable itself,
-    which is what Stata does when no covariates are named.
+    Stata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` only constructs the windows,
+    without computing a balance p-value or recommendation.
 
     Parameters
     ----------
     running : array_like
         Running variable.
     covariates : array_like, optional
-        Covariates to balance-test; ``None`` tests the running variable itself.
+        Covariates to balance-test; ``None`` omits the balance test.
     cutoff : float, default=0.0
         Stata ``c()``.
     obsmin : int, default=10
@@ -344,12 +401,32 @@ def rdwinselect(
     if polynomial_order > 0:
         approximate = True
 
-    # `approximate` IS honoured: it is forwarded to rdrandinf's large-sample p-value.
-
+    if not approximate and reps < 1 and covariates is not None:
+        raise ValueError("rdwinselect: reps must be positive")
+    if statistic not in ("diffmeans", "ttest", "ksmirnov", "ranksum"):
+        raise ValueError("rdwinselect: unknown statistic")
+    if polynomial_order and statistic not in ("diffmeans", "ttest"):
+        raise ValueError("rdwinselect: polynomial adjustment requires diffmeans")
 
     x = np.asarray(running, dtype=float).reshape(-1)
     keep = np.isfinite(x)
+    if covariates is not None:
+        matrix = np.asarray(covariates, dtype=float)
+        if matrix.ndim == 1:
+            matrix = matrix[:, None]
+        if matrix.ndim != 2 or len(matrix) != len(x) or not matrix.shape[1]:
+            raise ValueError("rdwinselect: covariates must have one row per running value")
+        keep &= np.isfinite(matrix).all(axis=1)
     x = x[keep] - float(cutoff)
+    if not x.size or not (x.min() < 0 <= x.max()):
+        raise ValueError("rdwinselect: need complete observations on both sides of the cutoff")
+    design = None if covariates is None else matrix[keep]
+    if np.any(x[1:] < x[:-1]):
+        indices = np.argsort(x, kind="stable")
+        x = x[indices]
+        if design is not None:
+            design = design[indices]
+    del keep
 
     if wmasspoints:
         # ado 136: the observation-count controls contradict a mass-point walk
@@ -369,33 +446,9 @@ def rdwinselect(
         obsstep = 1
         wasymmetric = True
 
-    if covariates is None:
-        design = x.reshape(-1, 1)
-        names = ["running"]
-    else:
-        matrix = np.asarray(covariates, dtype=float)
-        if matrix.ndim == 1:
-            matrix = matrix.reshape(-1, 1)
-        keep_rows = np.isfinite(matrix).all(axis=1)
-        design = matrix[keep_rows]
-        x = x[keep_rows]
-        names = [f"covariate{j + 1}" for j in range(design.shape[1])]
-
-    order_index = np.argsort(x, kind="stable")
-    x = x[order_index]
-    design = design[order_index]
-
-    treated = x >= 0.0
-    total = x.size
-    share = float(treated.mean())
-    rng = np.random.default_rng(seed)
-
-    # ---- the window sequence, following rdlocrand_findwobs_sym
-    # x is sorted and centred, so controls come first (x < 0) then treated (x >= 0).
-    left_values = x[~treated]
-    right_values = x[treated]
-    n_control = left_values.size
-    n_treated = right_values.size
+    rng = np.random.default_rng(seed) if not approximate else None
+    n_total = len(x)
+    n_control = int(x.searchsorted(0.0))
 
     windows_list: list[tuple[float, float]] = []
     balance: list[float] = []
@@ -412,31 +465,19 @@ def rdwinselect(
     # the case where fewer than `windows` windows exist: on bw_n1000 with `rdwinselect y x` Stata emits
     # only THREE windows and warns "not enough observations to calculate 10 windows", because the left
     # side has just 24 controls.
-    order_index = np.argsort(x, kind="stable")
-    sorted_values = x[order_index]
-    # 1-based copy of the sorted running variable, matching the Mata's indexing
-    r: list[float] = [0.0] + sorted_values.tolist()
-    n_total = sorted_values.size
-    n_control = int(np.sum(sorted_values < 0))
+    # Keep Mata's 1-based positions, but only inspect ties at visited scores.
+    r = np.empty(n_total + 1)
+    r[0], r[1:] = 0.0, x
 
-    # `dups[i]` is the size of the equal-value block that position i belongs to
-    dups = [0] * (n_total + 1)
-    block_start = 0
-    while block_start < n_total:
-        block_end = block_start
-        while block_end + 1 < n_total and sorted_values[block_end + 1] == sorted_values[block_start]:
-            block_end += 1
-        for position in range(block_start, block_end + 1):
-            dups[position + 1] = block_end - block_start + 1
-        block_start = block_end + 1
+    def block_size(position: int) -> int:
+        value = r[position]
+        return int(x.searchsorted(value, "right") - x.searchsorted(value))
 
     def count_ge(threshold: float, low: int, high: int) -> int:
-        """#{i in [low, high] : r[i] >= threshold}, 1-based and inclusive like the Mata."""
-        return sum(1 for i in range(low, high + 1) if r[i] >= threshold)
+        return max(0, high - max(low - 1, int(x.searchsorted(threshold))))
 
     def count_le(threshold: float, low: int, high: int) -> int:
-        """#{i in [low, high] : r[i] <= threshold}."""
-        return sum(1 for i in range(low, high + 1) if r[i] <= threshold)
+        return max(0, min(high, int(x.searchsorted(threshold, "right"))) - low + 1)
 
     def findwobs_sym(wobs: int, nwin: int, posl: int, posr: int) -> list[float]:
         """Transcription of ``rdlocrand_findwobs_sym``: returns the symmetric half-widths."""
@@ -450,12 +491,12 @@ def rdwinselect(
             posl_old, posr_old = posl, posr
 
             # advance the left by whole blocks until it has moved at least `wobs` observations
-            while dups[posl] < wobs and count_ge(r[posl], posl, posl_old) < wobs:
-                posl = max(posl - dups[posl], 1)
+            while block_size(posl) < wobs and count_ge(r[posl], posl, posl_old) < wobs:
+                posl = max(posl - block_size(posl), 1)
 
             # likewise on the right
-            while dups[posr] < wobs and count_le(r[posr], posr_old, posr) < wobs:
-                posr = min(posr + dups[posr], n_total)
+            while block_size(posr) < wobs and count_le(r[posr], posr_old, posr) < wobs:
+                posr = min(posr + block_size(posr), n_total)
 
             # force symmetry: whichever side is closer to the cutoff gets pushed out to match
             if abs(r[posl]) < r[posr]:
@@ -466,14 +507,15 @@ def rdwinselect(
             widths_out.append(max(-r[posl], r[posr]))
 
             # the Mata's end-of-loop step, which the NEXT window inherits
-            posl = max(posl - dups[posl], 1)
-            posr = min(posr + dups[posr], n_total)
+            posl = max(posl - block_size(posl), 1)
+            posr = min(posr + block_size(posr), n_total)
             win += 1
 
         return widths_out
 
     # ---- stage 1: the minimum window, `obsmin` observations per side
     spacing = int(obsstep) if int(obsstep) > 0 else 5
+    pairs = []
     if wmasspoints:
         # ado 136: wmasspoints is mutually exclusive with obsmin/wobs, and ado 250 sets wobs=1, so BOTH
         # the initial window and every later step advance by one whole block of equal values.
@@ -499,8 +541,8 @@ def rdwinselect(
             pairs = [(abs(float(r[n_control])), 0.0)]
             posl, posr = n_control, n_control + 1
             while len(widths) < int(windows):
-                posl_next = max(posl - dups[posl], 1)
-                posr_next = min(posr + dups[posr], n_total)
+                posl_next = max(posl - block_size(posl), 1)
+                posr_next = min(posr + block_size(posr), n_total)
                 if posl_next == posl and posr_next == posr:
                     break
                 posl, posr = posl_next, posr_next
@@ -512,15 +554,14 @@ def rdwinselect(
         initial = None
 
     if not wmasspoints:
-        pairs = []
         initial = findwobs_sym(int(obsmin), 1, n_control, n_control + 1)
         if not initial:
             # fewer than obsmin observations on one side: Stata cannot build even the first window
             widths = []
         else:
             minimum_width = float(initial[0])
-            inside_left = int(np.sum(sorted_values[:n_control] >= -minimum_width))
-            inside_right = int(np.sum(sorted_values[n_control:] <= minimum_width))
+            inside_left = int(np.sum(x[:n_control] >= -minimum_width))
+            inside_right = int(np.sum(x[n_control:] <= minimum_width))
             start_left = max(n_control - inside_left, 1)
             start_right = min(n_control + 1 + inside_right, n_total)
             if wasymmetric:
@@ -553,35 +594,32 @@ def rdwinselect(
         # the width IS an order statistic of |x|, so the boundary point must be included; a strict
         # comparison can drop it by one ULP after the arithmetic that produced `width`
         tolerance = 1e-12 * max(1.0, abs(width))
-        inside = (x >= -width_left - tolerance) & (x <= width_right + tolerance)
-        inside_treated = inside & treated
-        n_right = int(inside_treated.sum())
-        n_left = int(inside.sum()) - n_right
-        if n_left == 0 or n_right == 0:
+        start = int(x.searchsorted(-width_left - tolerance))
+        stop = int(x.searchsorted(width_right + tolerance, "right"))
+        n_left, n_right = n_control - start, stop - n_control
+        if min(n_left, n_right) <= 0:
             continue
         windows_list.append((-width_left, width_right))
         counts_left.append(n_left)
         counts_right.append(n_right)
-        binomial.append(_binomial_pvalue(n_right, int(inside.sum())))
-        balance.append(
-            _balance_pvalue(design[inside, 0], inside_treated[inside], rng, reps)
-        )
+        binomial.append(_binomial_pvalue(n_right, stop - start))
+        scores = x[start:stop]
+        treated = scores >= 0
+        if design is None:
+            balance.append(float("nan"))
+        elif approximate:
+            balance.append(_approximate_balance(
+                scores, design[start:stop], treated, polynomial_order, statistic
+            ))
+        else:
+            balance.append(_balance_pvalue(design[start:stop], treated, rng, reps, statistic))
 
-    # ado 640: "Recommended window: largest window before first crossing", implemented by the Mata
-    # function rdlocrand_reclength over the first column of Results. The rule scans the p-values from
-    # the LARGEST window down and returns the largest window that still passes, i.e. the last window
-    # BEFORE the p-value first drops below `level`. MEASURED on bw_n1000 with
-    # `rdwinselect y x` (runvar=y, covariate=x) at reps(200):
-    # Stata reports Bal test .91/.71/.36 for the three windows and recommends the THIRD (-0.25982255),
-    # because all three exceed level=0.15 and there is no crossing at all -- so the answer is the last
-    # window. A "smallest window that passes" rule would return the first one, which is what this code
-    # used to do.
+    # rdwinselect.ado 640: stop at the first crossing, even if later windows pass.
     recommended = None
-    for index in range(len(balance) - 1, -1, -1):
-        pvalue = balance[index]
-        if pvalue is not None and np.isfinite(pvalue) and pvalue > float(level):
-            recommended = index
+    for index, pvalue in enumerate(balance):
+        if not np.isfinite(pvalue) or pvalue <= float(level):
             break
+        recommended = index
 
     return RDWinSelectResults(
         cutoff=float(cutoff),

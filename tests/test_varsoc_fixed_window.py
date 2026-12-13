@@ -79,58 +79,21 @@ def test_the_criteria_match_stata(order, column: str, expected: list[float]) -> 
 
 
 def test_the_fpe_matches_stata(order) -> None:
-    """The gap recorded in rounds 178-179 is CLOSED, by reading Stata's own source.
-
-    ``var.ado:296`` gives the formula exactly:
-
-        fpe = ((T + eqparm)/(T - eqparm))**K * detsig_ml
-
-    with ``eqparm`` = e(df_eq) = lag*K + 1 (per equation, including the constant) -- NOT the
-    table's total parameter count -- and, crucially, THE SAMPLE:
-
-      * lag 0 uses the common window (6.592e-08, rounding to the printed 6.6e-08);
-      * lag >= 1 uses that order's OWN sample (2.823167e-09, 1.267578e-09, 1.227644e-09,
-        1.239910e-09).
-
-    Rounds 178-179 forced the common window everywhere and then solved for the correction's
-    parameter count, which came out non-integral -- the symptom of the wrong T, not a wrong shape.
-    """
-
-    fpe = [float(value) for value in order["FPE"]]
-    # Stata's printed values (two significant figures) for lags 0-4.
-    printed = [6.6e-08, 2.823e-09, 1.2676e-09, 1.228e-09, 1.2399e-09]
-    for index, (mine, target) in enumerate(zip(fpe, printed)):
-        assert mine == pytest.approx(target, rel=0.01), index
+    """StataNow 19.5: varsoc dinf unem, maxlag(4), column 6 of r(stats)."""
+    np.testing.assert_allclose(
+        order["FPE"],
+        [6.5923170956380092e-08, 2.8018913828628230e-09, 1.2033059183749345e-09,
+         1.2114194247741311e-09, 1.2399104711650743e-09],
+        rtol=1e-11, atol=0,
+    )
 
 
-def test_the_fpe_uses_a_different_sample_from_the_criteria(order) -> None:
-    """Which is the whole subtlety: LL is on the common window, FPE is not.
-
-    Reproducing FPE on the common window gives 1.2033e-09 at lag 2 against Stata's 1.2676e-09, so
-    the two quantities genuinely disagree about their sample.
-    """
-
-    import numpy as np
-
-    frame = pd.read_stata(DATA).dropna().reset_index(drop=True)
-    values = frame[["dinf", "unem"]].to_numpy(float)
-    start, lag, k = 4, 2, 2
-    usable = values.shape[0] - start
-    target = values[start:]
-    regressors = [np.ones((usable, 1))]
-    for step in range(1, lag + 1):
-        regressors.append(values[start - step : values.shape[0] - step])
-    design = np.column_stack(regressors)
-    coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
-    residuals = target - design @ coefficients
-    sigma = residuals.T @ residuals / usable
-    per_equation = lag * k + 1
-    common_window = (
-        (usable + per_equation) / (usable - per_equation)
-    ) ** k * float(np.linalg.det(sigma))
-
-    assert float(order["FPE"].iloc[2]) == pytest.approx(1.2676e-09, rel=0.01)
-    assert abs(common_window - 1.2676e-09) / 1.2676e-09 > 0.05
+def test_the_fpe_uses_the_same_sample_as_the_criteria(order) -> None:
+    """Standalone var dinf unem, lags(1/2) uses 164 rows. varsoc uses 162."""
+    standalone = 1.267577621884583e-9
+    expected = 1.2033059183749345e-9
+    assert abs(standalone - expected) / expected > 0.05
+    assert float(order["FPE"].iloc[2]) == pytest.approx(expected, rel=1e-11, abs=0)
 
 
 def test_the_window_starts_at_the_largest_lag() -> None:

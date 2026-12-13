@@ -288,10 +288,11 @@ def treatment_balance_summarize(
         print(summary)   # Stata: tebalance summarize
     """
 
-    if hasattr(treatment, "match_weights"):
+    stored_weights = getattr(treatment, "match_weights", None)
+    if stored_weights is not None:
         estimate = treatment
         if match_weights is None:
-            match_weights = np.asarray(estimate.match_weights, dtype=float)
+            match_weights = np.asarray(stored_weights, dtype=float)
         if covariates is None:
             # The result remembers the matrix it was fitted on, so the caller need not repeat it.
             stored = getattr(estimate, "covariates", None)

@@ -1250,49 +1250,6 @@ def _reorder_orthogonal(fitted: Any, order: Sequence[str], steps: int) -> "np.nd
     return stacked[:, inverse][:, :, inverse]
 
 
-def _fpe(values: np.ndarray, lag: int, equations: int, start: int) -> float:
-    """Stata's final prediction error for one lag order.
-
-    Transcribed from ``var.ado:296`` (round 180):
-
-        fpe = ((T + eqparm) / (T - eqparm))**K * detsig_ml
-
-    with ``eqparm`` = ``e(df_eq)``, "the number of parameters in the equation with most parameters
-    ... includes the constant" -- so ``lag * K + 1``, NOT the table's total parameter count.
-
-    THE SAMPLE IS THE SUBTLE PART, and it took three rounds to get right:
-
-      * lag 0 uses the COMMON window (``start`` rows dropped), because with no lags there is
-        nothing to start the series later for and Stata evaluates that row on the same block as
-        the criteria: 6.592e-08, which rounds to the printed 6.6e-08. Using all 166 rows gave
-        6.446e-08 instead.
-
-      * lag >= 1 uses THAT ORDER'S OWN sample, dropping only its own lags. Rounds 178-179 forced
-        the common window on every row and then, finding the numbers too high, "solved" for the
-        correction's parameter count -- which came out non-integral (13.6, 14.4, 17.1). That
-        non-integer was the symptom of the wrong T, not of a wrong formula.
-    """
-
-    drop = start if lag == 0 else lag
-    usable = values.shape[0] - drop
-    if usable <= 0:  # pragma: no cover - select_order validates the length
-        return float("nan")
-    target = values[drop:]
-    regressors = [np.ones((usable, 1))]
-    for step in range(1, lag + 1):
-        regressors.append(values[drop - step : values.shape[0] - step])
-    design = np.column_stack(regressors)
-    coefficients, *_ = np.linalg.lstsq(design, target, rcond=None)
-    residuals = target - design @ coefficients
-    # detsig_ml is the ML determinant: divide by T, not by T - k.
-    sigma = residuals.T @ residuals / usable
-    per_equation = lag * equations + 1
-    return float(
-        ((usable + per_equation) / (usable - per_equation)) ** equations
-        * np.linalg.det(sigma)
-    )
-
-
 def _stata_stat(value: float, digits: int = 7) -> str:
     """Stata's header numerals: fixed significant digits, leading zero dropped."""
 
@@ -1724,7 +1681,6 @@ class VAR:
             # equations=2 (which is right) but is the wrong shape in general and was arrived at by
             # fitting the three lags rather than by deriving it.
             parameters = equations * (lag * equations + 1)
-            sigma_hat = sigma * (usable - design.shape[1]) / usable
             # Stata's varsoc scales these WITHOUT the usual factor of 1/2:
             #     AIC = -2*LL/N + 2*k/N  written as  -LL/N + k/N, i.e. in "per-observation
             #     half-units". Emitting the textbook AIC made every column exactly half of
@@ -1741,20 +1697,12 @@ class VAR:
                         -2.0 * log_likelihood / usable
                         + 2.0 * parameters * np.log(np.log(usable)) / usable
                     ),
-                    # FPE uses a DIFFERENT SAMPLE from the criteria above it. Read from Stata's
-                    # own source in round 180 -- `var.ado:296`:
-                    #     fpe = ((T + eqparm)/(T - eqparm))**K * detsig_ml
-                    # where eqparm is e(df_eq), "the number of parameters in the equation with
-                    # most parameters ... includes the constant", i.e. lag*K + 1 -- not the total
-                    # parameter count -- and T is THAT ORDER'S OWN sample size (e(N)), not the
-                    # common window the likelihood uses.
-                    #
-                    # Rounds 178-179 failed by assuming one sample for the whole table and by
-                    # solving for a non-integer k, which was a symptom of the wrong T: with each
-                    # order's own sample the four lags come out 2.823167e-09, 1.267578e-09,
-                    # 1.227644e-09 and 1.239910e-09 against Stata's 2.823e-09, 1.267577621885e-09,
-                    # 1.228e-09 and 1.239910471165e-09.
-                    "FPE": float(_fpe(values, lag, equations, start)),
+                    # varsoc.ado 363-365 holds the sample fixed for every lag.
+                    # var.ado 296 uses the per-equation parameter count.
+                    "FPE": float(
+                        ((usable + design.shape[1]) / (usable - design.shape[1])) ** equations
+                        * np.linalg.det(sigma)
+                    ),
                 }
             )
         table = pd.DataFrame(rows, index=pd.Index(range(maxlags + 1), name="lag"))
@@ -6925,7 +6873,7 @@ class GARCH:
         _is_nparch = getattr(self, "_nparch", None) is not None
         _is_saarch = getattr(self, "_saarch", None) is not None
 
-        def negative_log_likelihood(theta: "np.ndarray") -> float:
+        def conditional_variance(theta: np.ndarray, residual: np.ndarray) -> np.ndarray | None:
             mu = float(theta[0])
             omega = float(theta[1])
             ab = float(theta[2])
@@ -6936,14 +6884,13 @@ class GARCH:
             gam = float(theta[3]) if _is_aarch else 0.0
             np_phi = float(theta[4]) if _is_nparch else 0.0
             if not np.isfinite(mu) or not np.isfinite(omega) or omega <= 0.0 or ab < 0.0:
-                return 1e10
-            residual = data - mu
+                return None
             sigma2 = np.empty(count, dtype=float)
             # STAT'S `e(archi)` IS THE SAMPLE VARIANCE -- measured in round 37: e(archi) .80322369 against
             # mean(e^2) .80322369, identical to eight digits. It is NOT an iterated fixed point.
             sigma2[0] = float(np.mean(residual**2))
             if sigma2[0] <= 0.0:
-                return 1e10
+                return None
             if _is_saarch:
                 # SIMPLE ASYMMETRIC ARCH, variance level: sigma2_t = omega + a*|e_{t-1}|, plus the arch() term when
                 # p=1. Matched Stata's published series to 1e-08 in round 62.
@@ -6956,50 +6903,45 @@ class GARCH:
                 for t in range(1, count):
                     sigma2[t] = omega + ab * residual[t - 1]
                     if sigma2[t] <= 0.0 or not np.isfinite(sigma2[t]):
-                        return 1e10
+                        return None
             elif _is_nparch:
                 # sigma^phi_t = omega + g*|e_{t-1} - kappa|^phi, sigma2 = (sigma^phi)^(2/phi).
                 if np_phi <= 1e-6 and np_phi >= -1e-6:
-                    return 1e10
-                powered = np.empty(count, dtype=float)
-                powered[0] = float(np.mean(residual**2)) ** (np_phi / 2.0)
-                for t in range(1, count):
-                    powered[t] = omega + ab * abs(residual[t - 1] - kappa) ** np_phi
-                    if powered[t] <= 0.0 or not np.isfinite(powered[t]):
-                        return 1e10
-                    sigma2[t] = powered[t] ** (2.0 / np_phi)
-                    if not np.isfinite(sigma2[t]):
-                        return 1e10
+                    return None
+                # Both powers depend only on lagged innovations, never on lagged variance.
+                with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                    powered = omega + ab * np.float_power(np.abs(residual[:-1] - kappa), np_phi)
+                    if not np.isfinite(powered).all() or np.any(powered <= 0):
+                        return None
+                    np.float_power(powered, 2.0 / np_phi, out=sigma2[1:])
             elif _is_aarch:
-                for t in range(1, count):
-                    sigma2[t] = omega + ab * (abs(residual[t - 1]) + gam * residual[t - 1]) ** 2
-                    if sigma2[t] <= 0.0 or not np.isfinite(sigma2[t]):
-                        return 1e10
+                shift = np.abs(residual[:-1]) + gam * residual[:-1]
+                sigma2[1:] = omega + ab * shift**2
             elif _is_pgarch:
                 # GARCH ON sigma^phi: sigma^phi_t = omega + a*e_{t-1}^2 + pg*sigma^phi_{t-1}, sigma2 = (sigma^phi)^(2/phi)
                 if phi_pg <= 1e-6:
-                    return 1e10
+                    return None
                 powered = np.empty(count, dtype=float)
                 powered[0] = float(np.mean(residual**2)) ** (phi_pg / 2.0)
                 for t in range(1, count):
                     powered[t] = omega + ab * residual[t - 1] ** 2 + pg * powered[t - 1]
                     if powered[t] <= 0.0 or not np.isfinite(powered[t]):
-                        return 1e10
+                        return None
                     sigma2[t] = powered[t] ** (2.0 / phi_pg)
                     if not np.isfinite(sigma2[t]):
-                        return 1e10
+                        return None
             elif _is_parch:
                 # POWER FORM: sigma^phi = omega + a*|e|^phi, then sigma2 = (sigma^phi)^(2/phi).
                 # phi must stay positive; a non-positive phi is rejected by returning a large objective.
                 if phi <= 1e-6:
-                    return 1e10
+                    return None
                 for t in range(1, count):
                     powered = omega + ab * abs(residual[t - 1]) ** phi
                     if powered <= 0.0:
-                        return 1e10
+                        return None
                     sigma2[t] = powered ** (2.0 / phi)
                     if not np.isfinite(sigma2[t]):
-                        return 1e10
+                        return None
             elif _is_narch:
                 # VARIANCE-LEVEL, TWO PARAMETERS: sigma2_t = omega + a*(e - kappa)^2. Verified against Stata's predicted
                 # series to 2.3e-8 (round 42).
@@ -7013,14 +6955,21 @@ class GARCH:
                         innovation = _lagged_innovation(residual, t, _order)
                     sigma2[t] = omega + ab * _variance_level_drive("narch", innovation, kappa)
                     if sigma2[t] <= 0.0:
-                        return 1e10
+                        return None
             else:
                 for t in range(1, count):
                     level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
                     if level <= 0.0:
-                        return 1e10
+                        return None
                     sigma2[t] = level * level
-            if not np.all(np.isfinite(sigma2)):
+            if not np.all(np.isfinite(sigma2)) or np.any(sigma2 <= 0):
+                return None
+            return sigma2
+
+        def negative_log_likelihood(theta: np.ndarray) -> float:
+            residual = data - theta[0]
+            sigma2 = conditional_variance(theta, residual)
+            if sigma2 is None:
                 return 1e10
             return 0.5 * float(np.sum(np.log(2.0 * np.pi * sigma2) + residual**2 / sigma2))
 
@@ -7099,43 +7048,9 @@ class GARCH:
         theta = np.asarray(best.x, dtype=float)
         n_par = 5 if (_is_pgarch or _is_nparch) else (4 if (_is_narch or _is_parch or _is_aarch) else 3)
         mu, omega, ab = float(theta[0]), float(theta[1]), float(theta[2])
-        kappa = float(theta[3]) if (_is_narch or _is_nparch) else 0.0
-        phi = float(theta[3]) if _is_parch else 0.0
-        pg = float(theta[3]) if _is_pgarch else 0.0
-        phi_pg = float(theta[4]) if _is_pgarch else 0.0
-        gam = float(theta[3]) if _is_aarch else 0.0
-        np_phi = float(theta[4]) if _is_nparch else 0.0
-        residual = data - mu
-        sigma2 = np.empty(count, dtype=float)
-        sigma2[0] = float(np.mean(residual**2))
-        if _is_saarch:
-            for t in range(1, count):
-                sigma2[t] = omega + ab * residual[t - 1]
-        if _is_nparch:
-            powered = np.empty(count, dtype=float)
-            powered[0] = float(np.mean(residual**2)) ** (np_phi / 2.0)
-            for t in range(1, count):
-                powered[t] = omega + ab * abs(residual[t - 1] - kappa) ** np_phi
-                sigma2[t] = powered[t] ** (2.0 / np_phi)
-        if _is_aarch:
-            for t in range(1, count):
-                sigma2[t] = omega + ab * (abs(residual[t - 1]) + gam * residual[t - 1]) ** 2
-        if _is_pgarch:
-            powered = np.empty(count, dtype=float)
-            powered[0] = float(np.mean(residual**2)) ** (phi_pg / 2.0)
-            for t in range(1, count):
-                powered[t] = omega + ab * residual[t - 1] ** 2 + pg * powered[t - 1]
-                sigma2[t] = powered[t] ** (2.0 / phi_pg)
-        for t in range(1, count):
-            if _is_pgarch:
-                break
-            if _is_parch:
-                sigma2[t] = (omega + ab * abs(residual[t - 1]) ** phi) ** (2.0 / phi)
-            elif _is_narch:
-                sigma2[t] = omega + ab * _variance_level_drive("narch", residual[t - 1], kappa)
-            else:
-                level = omega + ab * _drive(self._abarch_kind, residual[t - 1])
-                sigma2[t] = level * level
+        sigma2 = conditional_variance(theta, data - mu)
+        if sigma2 is None:
+            raise ConvergenceError("arch: no valid conditional variance at the optimum")
         llf = -float(best.fun)
 
         # STANDARD ERRORS FROM THE NUMERICAL HESSIAN OF THE OBJECTIVE (Stata's OIM shape). A hand-derived gradient for a

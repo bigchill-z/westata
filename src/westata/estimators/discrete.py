@@ -1626,6 +1626,23 @@ class _DiscreteBase:
         e = self._stata_scalars(
             result, params, cov, names, llf, nobs, canonical, groups
         )
+        # At the NB2 Poisson limit Stata drops the dispersion row from
+        # e(V). LR loses a degree of freedom, Wald still tests all slopes.
+        # Require the comparison likelihood as well as a small alpha.
+        if (
+            getattr(self, "_dispersion_is_alpha", False)
+            and not _resampling
+            and constraints is None
+            and e.get("alpha", np.inf) < 1e-5
+            and llf <= e.get("ll_c", -np.inf)
+        ):
+            dispersion = names.index("/lnalpha")
+            cov[dispersion, :] = cov[:, dispersion] = 0.0
+            e["rank"] = len(names) - 1
+            if e["chi2type"] == "LR" and e["df_m"] > 1:
+                e["df_m"] -= 1
+                e["p"] = _chi2_pvalue(e["chi2"], e["df_m"])
+
         # ``logit.sthlp:264``/``poisson.sthlp:244``: e(depvar) is part of the
         # documented surface, and ``lfit.ado:120`` prints it as "Variable: ...".
         response = getattr(self, "_response_name", None)
@@ -2179,15 +2196,8 @@ class _DiscreteBase:
         chi2type, statistic, df_m = _model_test(
             params, cov, names, llf, ll_null, canonical != "nonrobust"
         )
-        # STATA REPORTS e(df_m) NET OF THE AUXILIARY PARAMETERS. Measured on
-        # `nbreg mpg weight fgn` with TWO slopes: e(df_m) = 1, not 2, while e(chi2) =
-        # 69.876594 keeps the likelihood-ratio value. `nbreg.sthlp` documents df_m as the
-        # model degrees of freedom and `e(k_aux)` separately, and the printed header says
-        # "LR chi2(1)". Deducting k_aux reproduces it; without this the header read
-        # "LR chi2(2)" beside a statistic whose p-value assumed one.
-        _aux = int(getattr(self, "_aux_count", 0) or 0)
-        if _aux:
-            df_m = max(int(df_m) - _aux, 1)
+        # _model_test already excludes the constant and auxiliary parameters.
+        # A rank loss at the NB2 Poisson limit is handled after the comparison fit.
         scalars: dict[str, Any] = {
             "N": getattr(self, "_reported_nobs", None) or nobs,
             "df_m": df_m,
@@ -2328,11 +2338,13 @@ class _DiscreteBase:
             scalars[key] = value
         # Stata's parameter-count block.  ``e(k)`` counts every estimated
         # parameter including auxiliary ones, ``e(k_dv)`` the dependent
-        # variables (always one here), ``e(k_eq)`` the equations (one per
-        # linear predictor: two for the zero-inflated models, one otherwise).
+        # variables. nbreg counts the auxiliary dispersion equation in k_eq
+        # but not k_eq_model. Its null model fits an intercept and dispersion.
         scalars["k"] = int(params.size)
         scalars["k_dv"] = 1
-        scalars["k_eq"] = 1
+        scalars["k_eq"] = 2 if command == "nbreg" else 1
+        if command == "nbreg":
+            scalars["rank0"] = 2
         # ``k_eq_model`` counts the equations that actually carry a model
         # (as opposed to an auxiliary equation).  For every single-equation ML
         # model here that is 1; the zero-inflated models override it through
@@ -2451,10 +2463,6 @@ class _DiscreteBase:
                 scalars["chi2_c"] = float(2.0 * (llf - comparison))
             else:
                 scalars["chi2_c"] = 0.0
-            # The constant-only Poisson model has one parameter, so its e(V) has
-            # rank 1 unless the model itself is constant-only.
-            scalars["rank0"] = float(1 if len(self._param_names) > 1 else len(self._param_names))
-
         if groups is not None:
             scalars["N_clust"] = int(np.unique(groups).size)
         return scalars
@@ -3351,7 +3359,7 @@ class NegativeBinomial(_DiscreteBase):
     Notes
     -----
     Mirrors Stata's ``nbreg`` (NB2, ``Var = mu + alpha*mu^2``). BFGS is used
-    because the Newton step diverges from a Poisson start. ``cov_type='robust'``
+    with multiple starts. A stalled interior fit is retried with Newton. ``cov_type='robust'``
     is the dedicated ML sandwich (``ML_ROBUST``), not HC0/HC1.
 
     Examples
@@ -3451,6 +3459,26 @@ class NegativeBinomial(_DiscreteBase):
             candidate_ll = float(getattr(candidate, "llf", -np.inf))
             if np.isfinite(candidate_ll) and candidate_ll > best_ll + _IMPROVEMENT:
                 best, best_ll = candidate, candidate_ll
+        # With badly scaled regressors BFGS can return the starting dispersion
+        # unchanged (auto.dta, price ~ weight + foreign). Newton uses the curvature
+        # in the original alpha coordinates. Never trade a usable fit for a failed
+        # step or for cancellation near the Poisson limit.
+        if not best.mle_retvals.get("converged", False) and best.params[-1] > 1e-5:
+            try:
+                candidate = model.fit(
+                    start_params=np.asarray(best.params, dtype=float).copy(),
+                    method="newton", maxiter=maxiter, tol=tol, disp=0, use_t=False,
+                )
+                if (
+                    candidate.mle_retvals.get("converged", False)
+                    and np.isfinite(candidate.params).all()
+                    and candidate.params[-1] > 1e-5
+                    and np.isfinite(candidate.llf)
+                    and candidate.llf > best_ll
+                ):
+                    return candidate
+            except (np.linalg.LinAlgError, ValueError, FloatingPointError, OverflowError):
+                pass
         return best
 
     def _extra_param_names(self, count: int) -> list[str]:
@@ -3518,7 +3546,7 @@ class NegativeBinomial(_DiscreteBase):
         try:
             import statsmodels.api as sm
 
-            poisson = sm.Poisson(self._y, self._X).fit(disp=False, maxiter=200)
+            poisson = self._weighted(sm.Poisson).fit(disp=False, maxiter=200)
             candidate = float(poisson.llf)
         except Exception:  # noqa: BLE001 - omitting the keys is better than guessing
             return None

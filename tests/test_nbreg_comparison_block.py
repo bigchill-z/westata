@@ -96,7 +96,11 @@ def test_chi2_c_is_twice_the_difference(nb2_fit) -> None:
 def test_rank0_is_the_constant_only_rank(nb2_fit) -> None:
     _, _, result = nb2_fit
 
-    assert result.e["rank0"] == 1.0
+    # StataNow 19.5, nbreg y x on the seed-7 sample: the null NB model
+    # includes dispersion, even though ll_c refers to the Poisson comparison.
+    assert result.e["rank0"] == 2
+    assert result.e["k_eq"] == 2
+    assert result.e["k_eq_model"] == 1
 
 
 def test_nb2_beats_poisson_on_data_simulated_from_it(nb2_fit) -> None:

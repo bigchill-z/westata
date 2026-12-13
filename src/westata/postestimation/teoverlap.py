@@ -325,9 +325,10 @@ def _resolve_series(
 
     weights = None
     score = None
-    if hasattr(treatment, "match_weights"):
+    stored_weights = getattr(treatment, "match_weights", None)
+    if stored_weights is not None:
         estimate = treatment
-        weights = np.asarray(estimate.match_weights, dtype=float)
+        weights = np.asarray(stored_weights, dtype=float)
         score = getattr(estimate, "propensity_score", None)
         arm = np.asarray(getattr(estimate, "treatment"), dtype=float).reshape(-1)
         if variable is not None and covariates is None:

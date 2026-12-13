@@ -1,10 +1,4 @@
-"""Pins for the two ``rdrobust`` bandwidth helpers that DO reproduce Stata.
-
-The selector as a whole is NOT implemented -- ``rdrobust`` still raises ``UnsupportedError``
-when ``bandwidth`` is omitted, and nothing in the public API imports
-``westata.estimators.rdbandwidth``. What is tested here are the two pieces that were measured
-against Stata's own behaviour and are exact, so a future attempt starts from them rather than
-re-deriving them.
+"""Stata reference checks for pilot bandwidths and full automatic selection.
 
 Both were errors in earlier attempts:
 
@@ -23,6 +17,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from datasets import require_dataset
+
 from westata.estimators.rdbandwidth import (
     C_C_EPANECHNIKOV,
     C_C_TRIANGULAR,
@@ -31,15 +27,12 @@ from westata.estimators.rdbandwidth import (
     prepare_sample,
 )
 
-DATA = r"D:\myCodeProject\test_westata\work\rdrobust_senate.dta"
 
 
 @pytest.fixture(scope="module")
 def senate():
-    try:
-        return pd.read_stata(DATA, convert_categoricals=False)
-    except FileNotFoundError:  # pragma: no cover - data lives outside the repo
-        pytest.skip("rdrobust_senate.dta is not available")
+    path = require_dataset("rdrobust_senate.dta")
+    return pd.read_stata(path, convert_categoricals=False)
 
 
 def test_the_usable_sample_is_1297_not_1390(senate) -> None:
@@ -73,11 +66,11 @@ def test_the_kernel_constants_are_the_documented_ones() -> None:
     assert C_C_UNIFORM == 1.843
 
 
-def test_rdrobust_still_refuses_to_guess_a_bandwidth(senate) -> None:
-    """Guard the honest failure: a 50x-wrong selector must not be silently used."""
-
+def test_automatic_bandwidth_uses_the_complete_cases(senate) -> None:
+    """StataNow 19.5, rdrobust vote margin on all 1390 records including missing values."""
     from westata.estimators.rdrobust import rd_robust
-    from westata.errors import UnsupportedError
 
-    with pytest.raises(UnsupportedError, match="bandwidth"):
-        rd_robust(senate["vote"].to_numpy(), senate["margin"].to_numpy())
+    result = rd_robust(senate["vote"].to_numpy(), senate["margin"].to_numpy())
+    assert (result.nobs_left, result.nobs_right) == (595, 702)
+    assert result.bandwidth == pytest.approx(17.754397221173704, rel=1e-10)
+    assert result.bias_bandwidth == pytest.approx(28.02808715116167, rel=1e-10)

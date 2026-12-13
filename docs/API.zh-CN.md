@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.20 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.21 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -1570,7 +1570,7 @@ ws.NegativeBinomial.from_formula('yod ~ x1 + x2', d).fit().summary(style='stata'
 ```text
 
 Negative binomial regression                            Number of obs =    200
-                                                        LR chi2(1)    =  33.33
+                                                        LR chi2(2)    =  33.33
 Dispersion: mean                                        Prob > chi2   = 0.0000
 Log likelihood = -472.86915                             Pseudo R2     = 0.0340
 

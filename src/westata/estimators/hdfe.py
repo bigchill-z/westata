@@ -1935,9 +1935,9 @@ class Areg(RegressHighDimFixedEffects):
             Add back degrees of freedom lost to collinear absorbed effects
             (Stata ``dfabsorb`` option).
         noabsorb : bool or None, optional
-            Deprecated inverse of ``absorb_test``. Stata's ``reghdfe`` ignores
-            its ``noabsorb`` option (``reghdfe.ado:179-181``); it is not a real
-            Stata switch.
+            Deprecated inverse of ``absorb_test``. Stata's ``areg`` has no ``noabsorb``
+            option. In ``reghdfe`` the option does not do anything
+            (``reghdfe.ado:179-181``).
 
         Raises
         ------

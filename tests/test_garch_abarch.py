@@ -329,6 +329,11 @@ def test_nparch_is_available_with_a_free_negative_power() -> None:
     assert values["power"] < 0.0
     assert values["power"] == pytest.approx(-0.2722305, abs=2e-2)
     assert float(fitted.llf) == pytest.approx(-521.06374, abs=0.10)
+    # Reported conditional standard deviations must describe the fitted likelihood.
+    variance = np.asarray(fitted.fittedvalues) ** 2
+    residuals = np.asarray(fitted.resid)
+    ll = -0.5 * np.sum(np.log(2 * np.pi * variance) + residuals**2 / variance)
+    assert ll == pytest.approx(float(fitted.llf), abs=1e-9)
 
 
 def test_saarch_is_the_simple_asymmetric_term() -> None:

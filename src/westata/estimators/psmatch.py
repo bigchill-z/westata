@@ -17,6 +17,12 @@
     westata's Logit predictions (2.75e-8 apart), with tie tolerances 1e-8 to
     1e-6 giving the same ATETs.
 
+    The Abadie-Imbens variance has an explicit estimator. On nsw_dw,
+    Stata reports 811.5662 for the ATET iid standard error. Using the sample
+    variance of treated effects alone gives 626.7777, too small by a factor
+    of 1.2948. There is no "simple iid version first" shortcut. The first-stage
+    correction also matters for iid. The hetprobit variance is not written yet.
+
     Notes
     -----
     Stata correspondence: ``teffects psmatch`` (builtin estimator; behaviour
@@ -217,13 +223,14 @@ class PsmatchResults:
         if self.matched_ids is None:
             return weights
         ids = np.asarray(self.matched_ids)
-        for row in range(ids.shape[0]):
-            picked = ids[row][ids[row] > 0]
-            if picked.size == 0:
-                continue
-            share = 1.0 / picked.size
-            for member in picked:
-                weights[int(member) - 1] += share
+        # Bound scratch space even when many ties make the ID matrix wide.
+        rows = max(1, 65536 // max(1, ids.shape[1]))
+        for start in range(0, len(ids), rows):
+            block = ids[start:start + rows]
+            valid = block > 0
+            counts = valid.sum(axis=1)
+            shares = 1.0 / np.maximum(counts, 1)
+            np.add.at(weights, block[valid].astype(np.intp) - 1, np.repeat(shares, counts))
         return weights
 
     def plot(

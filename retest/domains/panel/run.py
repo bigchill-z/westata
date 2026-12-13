@@ -521,7 +521,7 @@ with Stata() as st:
     _Xl = _d[["x1", "x2"]].copy()
     _Xl["const"] = 1.0
     _lm = _LMPanelOLS(_d[["y"]], _Xl, entity_effects=True)
-    _rl = _lm.fit(cov_type="clustered", clusters=_d.index.get_level_values(0),
+    _rl = _lm.fit(cov_type="clustered", cluster_entity=True,
                   group_debias=True, auto_df=True, debiased=True)
     _ln = [str(n) for n in _rl.params.index]
     _lmap = {"x1": "x1", "x2": "x2", "_cons": "const"}

@@ -29,21 +29,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from datasets import require_dataset
+
 import westata as ws
 
-DATA = r"D:\myCodeProject\test_westata\work\rdrobust_senate.dta"
 H = 17.75
 B = 28.03
 
 
 @pytest.fixture(scope="module")
 def senate():
-    try:
-        frame = pd.read_stata(DATA, convert_categoricals=False).dropna(
-            subset=["vote", "margin"]
-        )
-    except FileNotFoundError:  # pragma: no cover - data lives outside the repo
-        pytest.skip("rdrobust_senate.dta is not available")
+    path = require_dataset("rdrobust_senate.dta")
+    frame = pd.read_stata(path, convert_categoricals=False).dropna(
+        subset=["vote", "margin"]
+    )
     frame = frame.copy()
     squared = frame["margin"] ** 2
     frame["cov1"] = (squared - squared.mean()) / squared.std()
@@ -92,10 +91,16 @@ def test_the_covariate_really_changes_the_estimate(senate) -> None:
     assert abs(float(plain.tau) - float(adjusted.tau)) > 0.05
 
 
-def test_missing_covariate_values_are_refused(senate) -> None:
+def test_missing_covariate_drops_the_matching_observation(senate) -> None:
+    """StataNow 19.5: rdrobust vote margin, h(17.75) b(28.03) covs(cov1)."""
     covariates = senate["cov1"].to_numpy().copy()
     covariates[0] = np.nan
-    with pytest.raises(Exception, match="missing"):
-        ws.rd_robust(
-            senate["vote"], senate["margin"], bandwidth=H, bias_bandwidth=B, covs=covariates
-        )
+    result = ws.rd_robust(
+        senate["vote"], senate["margin"], bandwidth=H, bias_bandwidth=B, covs=covariates
+    )
+    assert (result.nobs_left, result.nobs_right) == (594, 702)
+    np.testing.assert_allclose(
+        [result.tau, result.tau_bc, result.se, result.se_tau_rb],
+        [7.489207452819428, 7.517583645962635, 1.4589169520989826, 1.741192936940021],
+        rtol=1e-10,
+    )

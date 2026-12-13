@@ -1,8 +1,6 @@
 """Sharp regression discontinuity: Stata's ``rdrobust`` (point estimate and bandwidths).
 
-``rdrobust`` is an SSC package with no readable ``ado`` source here, but it RUNS in the local
-StataNow, so its numbers are available as a reference. That makes this a verifiable port rather
-than a from-scratch design.
+``rdrobust`` is an SSC package. The reference values below come from StataNow.
 
 Reference on a synthetic sharp RD sample (n = 400, true jump 8.0)::
 
@@ -27,19 +25,11 @@ linear regression with a triangular kernel, fitted separately on each side of th
 gives 7.6896241 against Stata's 7.6896241, with 96 left and 69 right observations inside the
 bandwidth.
 
-**What is NOT reproduced**: the standard error. The sandwich form, and its equivalence-kernel
-rewrite, both give 0.32163224 against Stata's 0.31709743 -- a 1.4%% gap that is not a scaling
-factor (Stata/ours = 0.98581, not sqrt(n/(n-1)) or any simple adjustment). ``rdrobust`` uses a
-specific variance estimator whose exact weighting this port does not yet match, so
-``se``/``z``/``p``/the confidence interval are reported as unavailable rather than filled in
-with a number that is nearly right.
-
 Notes
 -----
-Stata correspondence: the SSC command ``rdrobust`` (``rdrobust.ado``), whose numbers are
-available from the local StataNow installation. Numerical consistency: the point estimate and
-effective sample counts are measured exact (7.6896241 vs 7.6896241); the standard error is
-known to differ by about 1.4%% and is reported as unavailable, not claimed to match.
+Stata correspondence: SSC rdrobust.ado. The nearest-neighbour variance expands
+whole tie blocks. The Senate and synthetic reference tests compare conventional
+and robust standard errors separately, including asymmetric bandwidths.
 """
 
 from __future__ import annotations
@@ -704,7 +694,7 @@ def _covariate_adjusted(
     response: np.ndarray,
     distance: np.ndarray,
     covariates: Any,
-    bandwidth: float,
+    bandwidths: tuple[float, float],
     order: int,
     kernel: str = "triangular",
     sample_weights: "np.ndarray | None" = None,
@@ -756,6 +746,7 @@ def _covariate_adjusted(
         # `inside` true everywhere, so both "sides" contained all 683 observations and the
         # estimate collapsed to 0.
         signed = sign * distance[mask]
+        bandwidth = bandwidths[0 if sign < 0 else 1]
         weight = _kernel_weights(signed, bandwidth, kernel)
         if sample_weights is not None:
             weight = weight * np.asarray(sample_weights, dtype=float).reshape(-1)[mask]
@@ -830,8 +821,8 @@ def _covariate_adjusted_bias(
     response: np.ndarray,
     distance: np.ndarray,
     covariates: Any,
-    bandwidth: float,
-    bias_bandwidth: float,
+    bandwidths: tuple[float, float],
+    bias_bandwidths: tuple[float, float],
     order: int,
     kernel: str,
     sample_weights: "np.ndarray | None",
@@ -866,6 +857,8 @@ def _covariate_adjusted_bias(
 
     for mask, sign in ((right, 1.0), (left, -1.0)):
         signed = sign * distance[mask]
+        side = 0 if sign < 0 else 1
+        bandwidth, bias_bandwidth = bandwidths[side], bias_bandwidths[side]
         weights_h = _kernel_weights(signed, bandwidth, kernel)
         weights_b = _kernel_weights(signed, bias_bandwidth, kernel)
         if sample_weights is not None:
@@ -1207,58 +1200,22 @@ def _bias_corrected_intercept(
 
 
 def _nearest_neighbour_sigma2(
-    fit_distance: np.ndarray,
-    fit_response: np.ndarray,
-    pool_distance: np.ndarray,
-    pool_response: np.ndarray,
-    nnmatch: int,
+    distance: np.ndarray, response: np.ndarray, nnmatch: int
 ) -> np.ndarray:
-    """sigma2_i = k/(k+1) * (y_i - mean of its k nearest neighbours)^2, one value per fitted point.
+    """Expand whole tie blocks, then restore the pool's original row order.
 
-    Recovered from the compiled `lrdrobust.mlib` by CALLING it, not by guessing. `rdrobust_res` (11
-    arguments, taken from `rdrobust.ado:1051`) returns an n x 2 matrix whose first column carries
-    ANTISYMMETRIC PAIRS -- rows i and j equal in magnitude, opposite in sign -- which is what a pairwise
-    quantity looks like and what a residual does not:
-
-        i     X_i          residual      v1
-        12   -0.03234022    0.27644202    0.35755776
-        13   -0.13007352   -0.08432788   -0.35755776
-
-    TWO things had to be right, and the second is why every earlier attempt failed by about a percent with
-    ALTERNATING SIGN across k:
-
-      1. sigma2 is a per-observation quantity built from the neighbour MEAN difference, scaled by k/(k+1).
-         Dividing a sum of squared differences by 2k -- the textbook Rice estimator -- gives k=1 exactly and
-         then +1.31%, -1.41%, -1.63%, -1.88%, +1.03% for k=2..6. Those alternating signs were the tell: the
-         divisor was not the problem, the SET was.
-
-      2. The neighbour POOL is EVERY observation on the same side of the cutoff, not just those inside the
-         bandwidth. With the pool restricted to |x| <= h the errors were +0.00005%, -0.00018%, -0.00039% at
-         k=4,5,6; with the whole side they vanish.
-
-    MEASURED on StataNow 19.5, rd_fixture.dta, h=0.25826680128621, b=0.39105731477097, p=1, all six k to
-    14 digits (0.09417494245789 / 0.09879215903689 / 0.09961424382821 / 0.10053255043148 /
-    0.09974291585063 / 0.10058850439196). k=1 alone would not have established this -- it is exact under
-    both the correct and the wrong pool, because one neighbour is unambiguous.
+    The conventional fit selects its rows *after* computing neighbours on the
+    full side. The robust fit supplies its own combined h/b sample.
     """
-
-    k = int(nnmatch)
-    if k < 1:
-        raise ValueError(f"rdrobust: nnmatch must be a positive integer; got {nnmatch!r}")
-    if pool_distance.size < k + 1:
-        return np.full(fit_distance.shape, float("nan"))
-
-    # |x_i - x_j| for every fitted point against every candidate, then drop self-matches by index.
-    gaps = np.abs(fit_distance[:, None] - pool_distance[None, :])
-    # A fitted point is inside the pool, so it matches itself at distance 0. Mask the diagonal by
-    # identifying the exact (distance, response) pair rather than assuming index alignment.
-    self_hit = (gaps <= 0.0) & (fit_response[:, None] == pool_response[None, :])
-    gaps = np.where(self_hit, np.inf, gaps)
-
-    order = np.argsort(gaps, axis=1, kind="stable")[:, :k]
-    neighbour_mean = pool_response[order].mean(axis=1)
-    difference = fit_response - neighbour_mean
-    return difference * difference * (k / (k + 1.0))
+    if nnmatch < 1:
+        raise ValueError("rdrobust: nnmatch must be a positive integer")
+    if distance.size <= nnmatch:
+        return np.full(distance.shape, np.nan)
+    order = np.argsort(distance, kind="stable")
+    residual = _nearest_neighbour_residuals_signed(distance[order], response[order], nnmatch)
+    variance = np.empty_like(residual)
+    variance[order] = residual ** 2
+    return variance
 
 
 def _side_variance(
@@ -1319,9 +1276,7 @@ def _side_variance(
         # local-polynomial residual, so it is computed on the FULL same-side sample (see the helper).
         if pool_distance is None or pool_response is None:
             return float("nan")
-        sigma2 = _nearest_neighbour_sigma2(
-            distance[inside], values, pool_distance, pool_response, nnmatch
-        )
+        sigma2 = _nearest_neighbour_sigma2(pool_distance, pool_response, nnmatch)[inside]
         middle = design.T @ ((w * w * sigma2)[:, None] * design)
         e1_nn = np.zeros(order + 1)
         e1_nn[0] = 1.0
@@ -1521,7 +1476,7 @@ def _side_variance_robust(
     # `vce(nn)` builds the variance from the neighbour residuals. `_nearest_neighbour_sigma2`
     # returns `k/(k+1) * (y_i - neighbour mean)^2`, which IS the squared residual the reference's
     # `_nn_residuals` produces (it returns sqrt(Ji/(Ji+1)) * (y_i - mean), and V_rb squares it).
-    sigma2 = _nearest_neighbour_sigma2(xc, yv, pool_x, pool_y, nnmatch)
+    sigma2 = _nearest_neighbour_sigma2(pool_x, pool_y, nnmatch)
     combined = gam - b_const * omg
 
     if mode == "nn":
@@ -1619,7 +1574,7 @@ class RDRobust:
     -----
     Stata correspondence: ``rdrobust depvar running`` (SSC ``rdrobust.ado``); option names map
     one-to-one to the constructor arguments above. Numerical consistency: see
-    :class:`RDRobustResults` for the measured exact point estimate and known SE non-match;
+    :class:`RDRobustResults` for the reported estimates and standard errors;
     no new claim is made at construction time.
 
     Examples
@@ -1667,8 +1622,6 @@ class RDRobust:
         # the RESOLVED order, matching Stata's e(q); `bias_order` keeps the sentinel for re-resolution
         self._resolved_bias_order = bias_order if bias_order > 0 else self.order + 1
         self.kernel = kernel
-        self.vce = vce
-        self.nnmatch = nnmatch
         self.vce = vce
         self.nnmatch = nnmatch
         # MEASURED on StataNow 19.5 (400 rows, sharp RD): deriv(1) moves tau from .7805277 to 2.7888315
@@ -1793,8 +1746,8 @@ class RDRobust:
     def fit(self, *, level: float | None = None) -> RDRobustResults:
         """Estimate the sharp RD effect and return an :class:`RDRobustResults` (Stata ``rdrobust``).
 
-        ``deriv``, ``scalepar`` and ``rho`` ARE APPLIED HERE rather than inside the estimation core, because each is a
-        POST-PROCESSING step on a fit the core already knows how to produce. MEASURED on StataNow 19.5 (400 rows):
+        The bias bandwidth is computed separately on each side before bias correction.
+        Measured on StataNow 19.5 (400 rows):
 
             rdrobust y x                  tau .7805277   h_l .34811989   b_l .58846443
             rdrobust y x, deriv(0)        identical
@@ -1840,20 +1793,8 @@ class RDRobust:
             res.tau
         """
 
-        # `rho` IS ACCEPTED AND SILENTLY IGNORED, WHICH IS THE SAME DEFECT `bias_bandwidth` HAD.
-        #
-        # MEASURED: `RDRobust(y, x, rho=<anything>).fit()` returns identical tau AND se -- 0.5, 1.0 and 2.0 all give
-        # tau .83146094 / se .10619184. The constructor stores it and `_rdrobust_impl` never receives it.
-        #
-        # Stata's `rho(0.5)` moves ONLY the bias bandwidth: tau and h_l are unchanged while b_l goes from .58846443 to
-        # .69623978. Since this estimator has no bias-bandwidth step at all (bias_bandwidth now refuses for the same
-        # reason), there is nothing for rho to scale -- so it is refused rather than stored.
-        # `rho` REPLACES THE OLD REFUSAL. Round 167 measured the rule exactly -- b = h / rho, verified to 1e-8 --
-        # and also measured that Stata's rho() leaves tau and h_l untouched while moving only b_l. So rho is a
-        # REPORTING parameter: `_rdrobust_impl` turns it into bias_bandwidth and the table prints the resulting
-        # "BW bias (b)". Refusing it was justified by rounds 238/239 on the mistaken ground that Stata had an
-        # estimator step this package lacked; it does not.
-        if int(self.deriv) not in (0, 1):            raise UnsupportedError(
+        if int(self.deriv) not in (0, 1):
+            raise UnsupportedError(
                 f"rdrobust: deriv must be 0 or 1; got {self.deriv!r}"
             )
         if int(self.deriv) == 1:
@@ -2363,7 +2304,7 @@ def _rdrobust_impl(
     Stata correspondence: ``rdrobust`` (SSC ``rdrobust.ado``); selector delegated to
     ``rdbwselect``. Numerical consistency: selected ``h`` measured exact to 1e-13 against
     StataNow 19.5 and feeding Stata's exact ``h`` reproduces ``tau`` to 1e-14; see
-    :class:`RDRobustResults` for the known SE non-match.
+    :class:`RDRobustResults` for the conventional and robust standard errors.
 
     Examples
     --------
@@ -2524,9 +2465,12 @@ def _rdrobust_impl(
             )
     elif rho is not None:
         rho_value = float(rho)
-        if rho_value <= 0.0:
+        if not np.isfinite(rho_value) or rho_value <= 0.0:
             raise ValueError(f"rdrobust: rho must be positive; got {rho_value}")
-        bias_bandwidth = bandwidth / rho_value
+        # rdrobust.ado 662-665: the scalar summary must never replace the two fit widths.
+        bias_bandwidth_left = h_left / rho_value
+        bias_bandwidth_right = h_right / rho_value
+        bias_bandwidth = max(bias_bandwidth_left, bias_bandwidth_right)
     else:
         # Stata reports b_l/b_r next to h_l/h_r and both come from the same selector, so the default
         # bias bandwidth is the selector's `b`, not NaN. NaN remains when the caller supplied `bandwidth`
@@ -2576,7 +2520,7 @@ def _rdrobust_impl(
                 bias_corrected = None
     else:
         tau_covs, used_left, used_right, covariate_coefficients, gamma = _covariate_adjusted(
-            y, distance, covs, bandwidth, order, kernel, weights
+            y, distance, covs, (h_left, h_right), order, kernel, weights
         )
         mu_right = tau_covs
         mu_left = 0.0
@@ -2588,7 +2532,7 @@ def _rdrobust_impl(
         if bias_bandwidth is not None and float(bias_bandwidth) > 0.0:
             try:
                 bias_corrected = _covariate_adjusted_bias(
-                    y, distance, covs, bandwidth, float(bias_bandwidth), order, kernel, weights,
+                    y, distance, covs, (h_left, h_right), (b_left, b_right), order, kernel, weights,
                     gamma, float(scalepar),
                 )
             except (ConsistencyError, np.linalg.LinAlgError):

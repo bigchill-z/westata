@@ -692,42 +692,18 @@ def run_var(st: Stata) -> None:
     try:
         parsed = parse_varsoc(st.output("varsoc y1 y2, maxlag(3)"))
         sel = ws.VAR(Y_VAR, lags=1, trend="c").select_order(maxlags=3)
-        neqs = 2
-        offset = neqs * (np.log(2 * np.pi) + 1.0)
-        lags_sorted = sorted(parsed["table"])
-        print("  [varsoc] Stata table:", parsed["table"], flush=True)
-        print(f"  [varsoc] offset neqs*(ln2pi+1) = {offset:.12f}", flush=True)
-        print("  [varsoc] westata table:\n", sel, flush=True)
-
-        fpe_s = np.array([parsed["table"][l]["FPE"] for l in lags_sorted])
-        fpe_w = np.array([float(sel.loc[l, "FPE"]) for l in lags_sorted])
-        record(
-            "var: varsoc lag-order criteria, FPE (scale-free, exact)",
-            "varsoc y1 y2, maxlag(3)",
-            stata_b=fpe_s, west_b=fpe_w,
-            pairing=[f"FPE at lag {l}" for l in lags_sorted],
-            tolerance=1e-5,
-            notes=["Stata prints 5 decimals, so 1e-5 is the achievable floor. FPE is the one "
-                   "criterion whose definition carries no normalising constant, so it is "
-                   "comparable without correction (and it matches)."],
-            extra={"stata_table": parsed["table"]},
-        )
-        for col, key in (("AIC", "AIC"), ("BIC", "SBIC"), ("HQIC", "HQIC")):
-            s_vals = np.array([parsed["table"][l][key] for l in lags_sorted])
-            w_vals = np.array([float(sel.loc[l, col]) for l in lags_sorted]) + offset
+        # varsoc.ado returns full precision in r(stats), in lag order.
+        table = st.matrix("r(stats)")
+        lags_sorted = table[:, 0].astype(int).tolist()
+        for col, index in (("FPE", 5), ("AIC", 6), ("HQIC", 7), ("BIC", 8)):
             record(
-                f"var: varsoc {col} after removing the scale offset",
+                f"var: varsoc {col} on the common sample",
                 "varsoc y1 y2, maxlag(3)",
-                stata_b=s_vals, west_b=w_vals,
-                pairing=[f"{col} at lag {l}" for l in lags_sorted],
-                tolerance=1e-5,
-                notes=[f"Stata reports {col} = (-2*ll + penalty)/T, i.e. on the LEVEL scale with "
-                       f"the normalising constant neqs*(ln 2pi + 1) = {offset:.9f}; statsmodels "
-                       f"reports ln|Sigma_ml| + penalty/T. Raw values differ by that constant "
-                       "(5.65 vs -0.02, which looks catastrophic); after removing it they agree "
-                       "to the printed precision."],
-                extra={"offset": float(offset), "stata_raw": s_vals.tolist(),
-                       "westata_raw": (w_vals - offset).tolist()},
+                stata_b=table[:, index],
+                west_b=sel.loc[lags_sorted, col].to_numpy(dtype=float),
+                pairing=[f"{col} at lag {lag}" for lag in lags_sorted],
+                tolerance=1e-9,
+                notes=["Compare r(stats) directly. Both implementations include the likelihood constant."],
             )
         # Stata calls BIC "SBIC"; map the two vocabularies explicitly.
         pairs = [("AIC", "AIC"), ("BIC", "SBIC"), ("HQIC", "HQIC"), ("FPE", "FPE")]
@@ -777,7 +753,7 @@ def run_vec(st: Stata) -> None:
                 west_b=np.concatenate([alpha_w, beta_w[:2]]),
                 pairing=["alpha (yc1 equation)", "alpha (yc2 equation)",
                          "beta: yc1 (normalised to 1)", "beta: yc2"],
-                scalars={"ll": (ll_s, float(fit.llf)),
+                scalars={"ll": (ll_s, float(fit.llf())),
                          "N": (st.scalar("e(N)"), float(fit.nobs))},
                 tolerance=1e-9,
                 notes=["Stata's e(beta) carries the unrestricted constant as a third row "
@@ -1169,8 +1145,8 @@ def run_arch(st: Stata) -> None:
             record(
                 label, command,
                 stata_b=b_full[order], stata_se=se_full[order],
-                west_b=np.asarray(west.params, dtype=float),
-                west_se=np.asarray(west.bse, dtype=float),
+                west_b=west.params.loc[west_names].to_numpy(dtype=float),
+                west_se=west.bse.loc[west_names].to_numpy(dtype=float),
                 pairing=[f"stata '{names[i]}' <-> westata '{n}'"
                          for i, n in zip(order, west_names)],
                 scalars={"ll": (stata_ll, float(west.e["ll"])),
@@ -1178,24 +1154,7 @@ def run_arch(st: Stata) -> None:
                          "bic": (bic_s, float(west.e["bic"])),
                          "N": (st.scalar("e(N)"), float(west.e["N"]))},
                 tolerance=1e-6,
-                notes=[
-                    "KNOWN DIVERGENCE (the one the old register flagged), reproduced from "
-                    "scratch and now attributed to TWO independent causes:",
-                    "(a) STANDARD ERRORS -- Stata's arch reports OPG (e(vcetype)='OPG'); "
-                    "westata's GARCH.fit() never passes cov_type, so arch the package's default "
-                    "'robust' (Bollerslev-Wooldridge) is used. westata's SEs equal arch's robust "
-                    "SEs exactly (separate attribution entry). The SE gap is up to 2.8e-1 "
-                    "relative, which can move a z statistic across a significance boundary.",
-                    "(b) LIKELIHOOD / POINT ESTIMATES -- the GARCH recursion needs a presample "
-                    "h_0. Stata uses e(archi) = mean of squared demeaned residuals; the arch "
-                    "package uses an exponentially weighted backcast. Different h_0 means a "
-                    "slightly different OBJECTIVE, so the maximisers differ: omega moves most "
-                    "(it absorbs the presample level). extra['ll_at_stata_params_by_presample_h0'] "
-                    "shows that swapping h_0 to Stata's e(archi) reproduces Stata's ll to ~1e-4, "
-                    "while arch's own h_0 leaves a ~1.3e-2 gap at the same parameters.",
-                    "Significance impact: for this series alpha and beta are significant under "
-                    "both, but the omega z statistic moves noticeably.",
-                ],
+                notes=["Align the variance intercept by name before comparing coefficients and OPG SEs."],
                 extra=(arch_ll_attribution(b_full, stata_ll, Y_GARCH, archi)
                        if kwargs["q"] == 1 else {}),
             )
@@ -1210,13 +1169,13 @@ def run_arch(st: Stata) -> None:
         robust = am.fit(disp="off", cov_type="robust")
         classic = am.fit(disp="off", cov_type="classic")
         west = ws.GARCH(Y_GARCH, p=1, q=1).fit()
-        w_se = np.asarray(west.bse, dtype=float)
+        w_se = west.bse.loc[["mu", "omega", "alpha[1]", "beta[1]"]].to_numpy(dtype=float)
         # The old row asserted "westata SE == arch's default robust SE", which was
         # the *defect*: Stata's arch uses OPG.  After the fix the invariant is the
         # opposite one -- westata must NO LONGER be identical to arch-robust, and
         # must be closer to Stata than arch-robust is.
         st.quiet("arch yg, arch(1) garch(1)")
-        stata_se_vec = np.sqrt(np.asarray(st.matrix("e(V)"), dtype=float).diagonal())
+        stata_se_vec = np.sqrt(np.asarray(st.matrix("e(V)"), dtype=float).diagonal())[[0, 3, 1, 2]]
         arch_robust_se = np.sqrt(np.diag(robust.param_cov))
         arch_classic_se = np.sqrt(np.diag(classic.param_cov))
         still_robust = rel_diff(w_se, arch_robust_se)

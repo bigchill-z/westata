@@ -1059,17 +1059,15 @@ def section_predict(rec, st, auto):
         extra={"part_rel": {n: float(abs(w - s) / abs(s))
                             for n, w, s in zip(block_names, se_ws, se_stata)}}))
 
-    sigma_ws0 = float(tb.params.iloc[-1])
+    # Both results store variance. Apply the same delta method on each side.
+    sigma_ws = float(np.sqrt(tb.params.iloc[-1]))
     sigma_stata = float(np.sqrt(c.b[3]))
     cmp_vec(rec, "tobit: sigma point estimate (var(e.mpg) -> sigma)",
             "tobit mpg weight foreign, ll(17)", [sigma_stata], ["sigma"],
-            [sigma_ws0], ["sigma"], tolerance=1e-9,
-            notes=["Stata stores var(e.mpg) = sigma^2 and prints sigma; westata calls "
-                   "the same parameter /sigma, and the point estimate matches"])
+            [sigma_ws], ["sigma"], tolerance=1e-9)
 
-    sigma_se_stata = float(np.sqrt(c.V[3, 3]) / (2.0 * np.sqrt(c.b[3])))
-    sigma_se_ws = float(tb.bse.iloc[-1])
-    sigma_ws = float(tb.params.iloc[-1])
+    sigma_se_stata = float(np.sqrt(c.V[3, 3]) / (2.0 * sigma_stata))
+    sigma_se_ws = float(tb.bse.iloc[-1]) / (2.0 * sigma_ws)
     sigma_rel = abs(sigma_se_ws - sigma_se_stata) / sigma_se_stata
     rec.add(Comparison(
         domain=rec.domain, name="tobit: SE of /sigma (delta method on var(e.y))",
@@ -1079,7 +1077,7 @@ def section_predict(rec, st, auto):
         notes=[f"Stata var(e.mpg) = {c.b[3]:.10g} with SE {np.sqrt(c.V[3, 3]):.10g}; "
                f"sigma = {np.sqrt(c.b[3]):.10g} and its SE (delta method) is "
                f"{sigma_se_stata:.10g}",
-               f"westata reports /sigma = {sigma_ws:.10g} with SE {sigma_se_ws:.10g}, "
+               f"westata implied sigma = {sigma_ws:.10g} with SE {sigma_se_ws:.10g}, "
                f"relative difference {sigma_rel:.3e}.",
                "Before the repair westata carried se(log sigma) into the sigma row "
                "(ratio exactly 1/sigma), which made the printed t for /sigma wrong; "

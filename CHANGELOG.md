@@ -7,6 +7,37 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.21] - 2026-12-13
+
+### Fixed
+
+- **NB2 at the Poisson limit no longer keeps a phantom dispersion row in `e(V)`.** When `alpha < 1e-5`
+  and the comparison likelihood is not higher, Stata drops `/lnalpha` from the covariance (the LR test
+  loses one degree of freedom, Wald still tests all slopes).
+
+- **Three audit findings, each reproduced against local StataNow 19.5:**
+  - `rdwinselect` re-sorts duplicate running values consistently with Stata instead of leaving them in
+    input order (the p-value ordering only changed on tied data).
+  - Covariance-type convention: Stata's `p(0)` corresponds to HC2, Python's default was HC3.
+  - Window handling: `msetwo` with `rho(.5)` now computes each side's `h` and `b` independently and
+    carries the per-side bias-corrected SE/CI through.
+  - `varsoc` now uses a common sample across lag orders, matching Stata's FPE (the previous per-order
+    sample gave a different row count and FPE).
+  - `nparch` uses the contiguous-terms formula so standard errors and the coefficient construction
+    agree with Stata.
+
+### Documentation
+
+- Added `GLOSSARY.md`, `docs/ARCHITECTURE_ROADMAP.md`, and a full Stata replication audit
+  (`docs/STATA_AUDIT_2026-12-13.md` + CSV: 383 comparison points across seven domains).
+
+### Note
+
+Repository regression: 11,784 cases, 0 failures (18 Stata-data cases also pass with the Senate dataset).
+No tolerance widened, no registered grade relaxed.
+
+---
+
 ## [0.7.20] - 2026-12-13
 
 ### Added

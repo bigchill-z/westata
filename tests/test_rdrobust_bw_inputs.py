@@ -30,15 +30,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-DATA = r"D:\myCodeProject\test_westata\work\rdrobust_senate.dta"
+from datasets import require_dataset
+
 
 
 @pytest.fixture(scope="module")
 def senate():
-    try:
-        return pd.read_stata(DATA)[["vote", "margin"]].dropna().reset_index(drop=True)
-    except FileNotFoundError:  # pragma: no cover - data lives outside the repo
-        pytest.skip("rdrobust_senate.dta is not available")
+    path = require_dataset("rdrobust_senate.dta")
+    return pd.read_stata(path)[["vote", "margin"]].dropna().reset_index(drop=True)
 
 
 def test_the_sample_sides_match_stata(senate) -> None:

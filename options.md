@@ -22,17 +22,6 @@ forms the same way: search, do not index.
 
 > 本文件记录需用户决定的选项；若后续不再需要，及时更新。
 
-## 〇之二十、2026-12-13 PyPI 发布阻塞：缺少上传凭据（需用户提供）
-
-0.7.19 已完成全部代码/文档工作并提交（`39d45a3e`），`dist/` 下 sdist + wheel 已用
-`python -m build` 构建、`python -m twine check` 通过（Version: 0.7.19）。但当前环境
-**没有任何 PyPI 凭据**：`TWINE_USERNAME`/`TWINE_PASSWORD` 未设置、无 `~/.pypirc`、
-keyring WinVault 无 pypi 条目、pip config 为空、CI（.github/workflows/ci.yml）只有测试无发布 job。
-
-需用户配置凭据（环境变量或 `.pypirc`，或用令牌）后执行：
-`python -m twine upload dist/westata-0.7.19*`。
-凭据到位前不要也无法上传——不要伪造凭据或跳过上传。
-
 ## 〇之十九、2026-12-12 **已解决（不再是待决策项）**：`xtgls, panels(correlated)` 秩亏时的广义逆
 
 原来这一条列了 A/B/C 三个方案请你拍板，因为当时认定"Stata 的数值无法复现"。

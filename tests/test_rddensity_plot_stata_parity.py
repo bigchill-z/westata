@@ -252,6 +252,150 @@ def test_unknown_ci_and_est_types_are_refused() -> None:
     with pytest.raises(ValueError, match="ci_type"):
         result.plot(ci_type="band")
 
+
+#: The bars Stata builds for this sample: 25 left cells of 2.380933 and 26 right
+#: cells of 3.129091, from ``hist_n = ceil(min(sqrt(N_side), 10*log10(N_side)))``
+#: on the counts INSIDE the histogram range (620 and 675).
+STATA_HIST_BINS = (25, 26)
+STATA_HIST_WIDTH_LEFT = 2.3809330025704822
+STATA_HIST_WIDTH_RIGHT = 3.129090742451592
+STATA_HIST_HEIGHT_MAX = 0.019942608354467383
+
+
+@needs_senate
+def test_the_histogram_reproduces_stata_bars(margin) -> None:
+    """The bar count, widths and heights follow the ado's own histogram.
+
+    THE DENOMINATOR IS THE TRAP. ``rddensity.ado`` 1275 divides each cell count by
+    ``N_l' + `N_r'`` -- the FULL-SAMPLE side counts (640 + 750 = 1390), not the
+    in-range counts (620 + 675 = 1295) that decide how many bins there are. Using
+    the in-range counts makes every bar 7.3% too tall, which is visible but easy
+    to mistake for a rounding difference.
+    """
+
+    result = ws.rddensity(
+        margin, bandwidth=(STATA_H_LEFT, STATA_H_RIGHT), plot=True, hide=True
+    )
+    hist = result.hist_frame()
+    assert len(hist) == sum(STATA_HIST_BINS)
+    assert (hist["hist_group"] == 0).sum() == STATA_HIST_BINS[0]
+    assert (hist["hist_group"] == 1).sum() == STATA_HIST_BINS[1]
+    # rel=1e-8, not 1e-12: the width is (c - range_l) / n_l, so it inherits the
+    # 1.8e-9 relative difference between the bandwidth passed in here and the one
+    # Stata's selector printed.
+    assert hist["hist_width"].iloc[0] == pytest.approx(STATA_HIST_WIDTH_LEFT, rel=1e-8)
+    assert hist["hist_width"].iloc[-1] == pytest.approx(STATA_HIST_WIDTH_RIGHT, rel=1e-8)
+    # Same 1.8e-9 bandwidth offset as the width above; the height is a count
+    # divided by a width, so it moves by the same relative amount.
+    assert hist["hist_height"].max() == pytest.approx(STATA_HIST_HEIGHT_MAX, rel=1e-7)
+
+
+@needs_senate
+def test_the_histogram_cells_tile_the_range_and_stop_at_the_cutoff(margin) -> None:
+    """Left cells end at the cutoff, right cells start there, and nothing gaps.
+
+    This is what makes the bars a histogram rather than a set of floating boxes:
+    each cell's right end is the next cell's left end, the last left end is
+    exactly ``c``, and the first right end is exactly ``c``.
+    """
+
+    result = ws.rddensity(
+        margin, bandwidth=(STATA_H_LEFT, STATA_H_RIGHT), plot=True, hide=True
+    )
+    hist = result.hist_frame()
+    ends_l = hist["hist_endl"].to_numpy()
+    ends_r = hist["hist_endr"].to_numpy()
+    np.testing.assert_allclose(ends_r[:-1], ends_l[1:], rtol=0, atol=1e-9)
+    assert ends_r[STATA_HIST_BINS[0] - 1] == pytest.approx(0.0, abs=1e-9)
+    assert ends_l[STATA_HIST_BINS[0]] == pytest.approx(0.0, abs=1e-9)
+
+
+@needs_senate
+def test_the_histogram_can_be_switched_off_like_nohistogram(margin) -> None:
+    """``histogram=False`` is Stata's ``nohistogram``: grid yes, bars no."""
+
+    result = ws.rddensity(
+        margin,
+        bandwidth=(STATA_H_LEFT, STATA_H_RIGHT),
+        plot=True,
+        hide=True,
+        histogram=False,
+    )
+    assert result.plot_frame()["grid"].size == 20
+    with pytest.raises(ValueError, match="histogram=False"):
+        result.hist_frame()
+
+
+@needs_senate
+def test_hist_n_and_hist_width_reach_the_bars(margin) -> None:
+    """The two histogram options override the default cell count and width.
+
+    ``hist_width`` alone is the interesting case: the ado (1187-1207) keeps the
+    supplied width and DERIVES the bin count from it, while supplying ``hist_n``
+    alongside makes the width be ignored and recomputed from the count.
+    """
+
+    by_count = ws.rddensity(
+        margin,
+        bandwidth=(STATA_H_LEFT, STATA_H_RIGHT),
+        plot=True,
+        hide=True,
+        hist_n=(4, 5),
+    )
+    hist = by_count.hist_frame()
+    assert (hist["hist_group"] == 0).sum() == 4
+    assert (hist["hist_group"] == 1).sum() == 5
+
+    by_width = ws.rddensity(
+        margin,
+        bandwidth=(STATA_H_LEFT, STATA_H_RIGHT),
+        plot=True,
+        hide=True,
+        hist_width=(5.0, 5.0),
+    )
+    hist = by_width.hist_frame()
+    assert hist["hist_width"].iloc[0] == pytest.approx(5.0)
+    # ceil(59.523325 / 5) = 12 on the left, ceil(81.356359 / 5) = 17 on the right.
+    assert (hist["hist_group"] == 0).sum() == 12
+    assert (hist["hist_group"] == 1).sum() == 17
+
+
+@needs_senate
+def test_the_graph_draws_statas_frame_not_the_house_style(margin) -> None:
+    """The plot reproduces Stata's frame: two spines, dashed grid, its own colours.
+
+    Measured off the reference PNG (``stata_rddensity.png``): no top or right
+    spine, grid at ``#f0f0f0``, ticks only at -50/0/50/100 and 0/.01/.02/.03, and
+    pure red/blue for the two sides. The house style would have added a full box
+    and a grey grid, which is what this guards against.
+    """
+
+    result = ws.rddensity(
+        margin, bandwidth=(STATA_H_LEFT, STATA_H_RIGHT), plot=True
+    )
+    axis = result.axis
+    assert not axis.spines["top"].get_visible()
+    assert not axis.spines["right"].get_visible()
+    assert axis.spines["left"].get_visible() and axis.spines["bottom"].get_visible()
+    labels = [text.get_text() for text in axis.get_xticklabels()]
+    assert labels == ["-50", "0", "50", "100"]
+    assert [text.get_text() for text in axis.get_yticklabels()] == ["0", ".01", ".02", ".03"]
+
+
+@needs_senate
+def test_the_drawn_bars_carry_the_histogram_heights(margin) -> None:
+    """The bars on the axes are the stored histogram, split red left / blue right."""
+
+    result = ws.rddensity(
+        margin, bandwidth=(STATA_H_LEFT, STATA_H_RIGHT), plot=True
+    )
+    hist = result.hist_frame()
+    bars = [patch for patch in result.axis.patches if hasattr(patch, "get_height")]
+    assert len(bars) == len(hist)
+    heights = sorted(patch.get_height() for patch in bars)
+    np.testing.assert_allclose(heights, np.sort(hist["hist_height"].to_numpy()), rtol=1e-12)
+
+
 @needs_senate
 def test_all_four_bandwidth_targets_match_stata(margin) -> None:
     """The selector's four targets, at Stata's full precision.

@@ -101,8 +101,20 @@ def test_the_results_can_be_taken_out(running) -> None:
 
 @needs_fixture
 def test_the_summary_reports_both_densities(running) -> None:
+    """The summary carries one column per side, headed the way the ado heads them.
+
+    This used to assert the words "left density"/"right density", which Stata
+    never prints, and then "Density", which is not a row of ``rddensity``'s table
+    either -- the reference transcript (``stata_commond_output.txt`` 16-24) shows
+    the two sides as the ``Left of c``/``Right of c`` COLUMNS, with the density
+    itself reported only through the ``Robust`` T row. So the check is the two
+    column heads plus that row; the character-exact layout is pinned by the
+    other tests in this file.
+    """
+
     rendered = str(ws.rddensity(running, bandwidth=(0.5, 0.5)))
-    assert "left density" in rendered and "right density" in rendered
+    assert "Left of c" in rendered and "Right of c" in rendered
+    assert "Robust" in rendered
 
 
 def test_too_few_observations_is_refused() -> None:

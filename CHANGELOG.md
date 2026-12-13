@@ -7,6 +7,19 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.20] - 2026-12-13
+
+### Added
+
+- **`rddensity(..., plot)` reproduces Stata's histogram.** The per-bin height is
+  `count / (N_l + N_r) / width`, with `N_l`/`N_r` the FULL-SAMPLE side counts (senate 640+750=1390),
+  not the bandwidth-in counts (620+675=1295) that choose the bin count. Using the latter made every
+  bar uniformly 7.3% too tall. New `hist_frame()` exposes `hist_width`/`hist_center`/`hist_height`/
+  `hist_group`/`hist_endl`/`hist_endr`. Options: `histogram`, `hist_n`, `hist_width`, `hist_range`.
+  When only `hist_width` is given the bin count is inferred; giving `hist_n` too ignores the width.
+
+---
+
 ## [0.7.19] - 2026-12-13
 
 ### Changed

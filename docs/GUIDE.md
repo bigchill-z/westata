@@ -898,6 +898,7 @@ res.test_statistic      # T
 res.pvalue              # P>|T|
 
 res.plot_frame()        # 20 行：grid / bw / f / cil / cir / group（= Stata 的 genvars()）
+res.hist_frame()        # 51 行：hist_width / hist_center / hist_height / hist_group / hist_endl / hist_endr
 ```
 
 ```python
@@ -915,6 +916,14 @@ res.figure.savefig("rddensity.png", dpi=150)
 | `plot_grid="es"` | `plot_grid()` | `es` 等距 / `qs` 分位数 |
 | `est_type="line"` | `plotl_estype()` / `plotr_estype()` | `line` / `point` / `both` / `none` |
 | `ci_type="region"` | `plotl_citype()` / `plotr_citype()` | `region` / `line` / `ebar` / `all` / `none` |
+| `histogram=True` | `nohistogram` | 直方图默认开启，`False` 关掉 |
+| `hist_n=(25, 26)` | `hist_n()` | 左右格数；默认 `ceil(min(sqrt(N), 10*log10(N)))` |
+| `hist_width=(2.38, 3.13)` | `hist_width()` | 柱宽；**只给宽度时反推格数，同时给 `hist_n` 则宽度被忽略** |
+| `hist_range=(-60, 81)` | `hist_range()` | 默认 `[max(min, c-3h_l), min(max, c+3h_r)]` |
+
+> **直方图分母的坑**：每格高度是「格内观测数 / (`N_l` + `N_r`) / 柱宽」，这里的分母是
+> **全样本**两侧计数（senate 上 640+750=1390），不是决定格数的带宽内计数（620+675=1295）。
+> 用后者会让所有柱统一高 7.3%，看上去像舍入误差，实为口径错。
 
 > **已对齐（逐点）**：在 `rdrobust_senate.dta` 上，20 行 `grid / f / cil / cir` 全部复现
 > Stata（相对误差 < 1e-5），带宽对齐到 1e-12。

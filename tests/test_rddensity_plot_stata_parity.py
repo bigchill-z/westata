@@ -427,3 +427,22 @@ def test_all_four_bandwidth_targets_match_stata(margin) -> None:
         )
     # `comb` takes f_diff on the right and f_left on the left for this sample.
     assert selection["selected"]["bandwidth_right"] == pytest.approx(27.11878643457926, rel=1e-9)
+
+
+@needs_senate
+def test_senate_binomial_windows_and_cutoff_limits(margin):
+    result = ws.rddensity(margin, cutoff=0.0, plot=True, hide=True)
+    rows = result.binomial
+    assert [(r["count_left"], r["count_right"]) for r in rows] == [
+        (8, 12), (17, 25), (25, 34), (45, 47), (51, 55),
+        (66, 65), (79, 71), (94, 86), (105, 94), (115, 107),
+    ]
+    assert [round(r["pvalue"], 4) for r in rows] == [
+        .5034, .2800, .2976, .9170, .7709, 1., .5678, .6020, .4785, .6386,
+    ]
+    _, axis = result.plot()
+    lines = {line.get_label(): line for line in axis.lines}
+    for side, idx, row in [("left", -1, 9), ("right", 0, 10)]:
+        line = lines[f"Density estimate, {side}"]
+        assert line.get_xdata()[idx] == 0
+        assert line.get_ydata()[idx] == result.plot_frame()["f"].iloc[row]

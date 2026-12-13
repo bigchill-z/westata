@@ -551,12 +551,8 @@ def _binomial_tests(
     half-width ``w`` around the cutoff, whether the number of observations just
     below ``c`` is a plausible draw from ``Binomial(n_left + n_right, prob)``.
 
-    THE FIRST WINDOW IS SYMMETRIC BY CONSTRUCTION. When ``width`` is not given,
-    Stata takes the ``count``-th nearest distance on EACH side and keeps the
-    LARGER of the two, then copies it to both sides -- so the default table has
-    ten rows of identical left and right half-widths and prints the single
-    ``Window Length / 2`` heading. Only ``bino_w()`` can make the two differ,
-    and then the heading drops the ``/ 2``.
+    Choose the initial radius by ranking distances across both sides.
+    Include all ties at the boundary.
 
     The growth rule has three cases, exactly as the ado branches on
     ``flag_step_window``:
@@ -584,9 +580,8 @@ def _binomial_tests(
     if width is not None:
         left_window, right_window = float(width[0]), float(width[1])
     else:
-        left_window = float(left_distance[min(count, nobs_left) - 1])
-        right_window = float(right_distance[min(count, nobs_right) - 1])
-        left_window = right_window = max(left_window, right_window)
+        rank = min(count, x.size) - 1
+        left_window = right_window = float(np.partition(np.abs(x), rank)[rank])
 
     left_windows = [left_window]
     right_windows = [right_window]
@@ -1347,7 +1342,8 @@ class RDDensityResults:
         values = self.plot_data["f"]
         lower = self.plot_data["cil"]
         upper = self.plot_data["cir"]
-        group = self.plot_data["group"].astype(bool)
+        # Both cutoff rows have group 1. Reuse the fit split.
+        left_mask = self.plot_data["left_mask"]
 
         # STATA'S OWN COLOURS, not this package's house palette: the ado passes
         # `color(red%30)` / `color(blue%30)` for the bands (1318/1361) and
@@ -1378,7 +1374,7 @@ class RDDensityResults:
                     zorder=1,
                 )
 
-        for side, mask in (("left", ~group), ("right", group)):
+        for side, mask in (("left", left_mask), ("right", ~left_mask)):
             side_grid = grid[mask]
             side_values = values[mask]
             side_low = lower[mask]
@@ -1577,7 +1573,7 @@ def rddensity(
     binomial : bool, default=True
         Run the binomial probability test (Stata ``binomial``); ``False`` is ``nobinomial``.
     binom_n : int, default=0
-        Stata ``binom_n()``; ``0`` means the ado default of 20.
+        Stata ``binom_n()``; ``0`` means 20 observations across both sides.
     binom_nstep : int, default=0
         Stata ``binom_nstep()``, the step between candidate ``n`` values.
     binom_w : float or (float, float), optional
@@ -1798,6 +1794,7 @@ def rddensity(
         plot_data = {
             "grid": grid,
             "bw": bandwidths,
+            "left_mask": left_mask,
             "f": curve,
             "f_q": curve_q,
             "se": curve_se,
@@ -1850,7 +1847,7 @@ def rddensity(
             nobs_right,
             bandwidth_left,
             bandwidth_right,
-            # ado 611-620: bino_n(0) means the ado default of 20.
+            # ado 611-620: bino_n(0) means 20 observations across both sides.
             count=20 if int(binom_n) == 0 else int(binom_n),
             width=width_pair,
             width_step=step_pair,

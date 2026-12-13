@@ -7,6 +7,28 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.22] - 2026-12-13
+
+### Fixed
+
+- **`rddensity` binomial windows now rank distances across both sides.** The old code took the
+  `count`-th nearest distance separately on each side and copied the larger to both. Stata ranks the
+  absolute distances globally and includes all ties at the boundary. Verified on the Senate data: ten
+  windows yield counts `(8,12) (17,25) (25,34) (45,47) (51,55) (66,65) (79,71) (94,86) (105,94)
+  (115,107)` with p-values `.5034 .2800 .2976 .9170 .7709 1. .5678 .6020 .4785 .6386` -- all matching
+  Stata.
+
+- **The density plot keeps the two cutoff rows on their own sides.** Both rows carry `group == 1`, so
+  splitting by that column put both at the right cutoff; the plot now reuses the fit's `left_mask`, and
+  each cutoff point sits at `x = 0` on its own curve.
+
+### Note
+
+32 rddensity tests pass, including the new Senate binomial-window/cutoff-limit test (which runs with
+data present). `check_naming` 0 findings; `check_api_conventions` 0 to fix.
+
+---
+
 ## [0.7.21] - 2026-12-13
 
 ### Fixed

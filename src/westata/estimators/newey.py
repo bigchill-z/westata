@@ -1,44 +1,31 @@
-"""``newey`` -- regression with Newey-West standard errors.
+"""
+    ``newey`` — regression with Newey-West (HAC) standard errors.
 
-Transcribed from ``newey.ado`` (StataNow 19.5).  This is NOT a new estimator: the
-point estimates are plain OLS (``newey.ado:96`` calls ``_regress``), and only the
-variance differs.  So this module fits ``OLS`` and asks for a HAC VCE, then
-rewrites the ``e()`` collection to match ``newey``'s own.
+    Transcribed from ``newey.ado`` (StataNow 19.5). This is not a new
+    estimator: the point estimates are plain OLS (``newey.ado:96`` calls
+    ``_regress``); only the variance differs. The module fits OLS with a HAC
+    VCE and then rewrites ``e()`` to newey's own narrower surface:
 
-What ``newey`` does, in order (``newey.ado:14-215``):
+    1. ``lag()`` is required with no default; a negative lag is rejected.
+    2. A time variable must be set (Stata's ``tsset``); ``Checkt``
+       (``newey.ado:263-290``) classifies spacing as regular interval 1,
+       irregular, or regular with interval > 1. The last is always an error;
+       irregular is an error unless ``force`` is given.
+    3. ``aweight`` is rescaled by its mean (``newey.ado:87-90``).
+    4. The HAC accumulation is delegated to ``westata.vce.hac``.
+    5. ``e()`` is posted fresh (``newey.ado:191-232``): keys ``regress``
+       stores but ``newey`` does not (``r2``, ``rss``, ``mss``, ``rmse``,
+       ``sigma``, ``ll``, ``df_a``) are removed rather than invented.
 
-1. ``syntax varlist(fv ts) [if] [in] [aw/], lag(integer) [noconstant force]`` --
-   ``lag()`` is REQUIRED with no default (``newey.sthlp:55``), and a negative lag
-   is rejected (``newey.ado:24-27``).
-2. A time variable must be set (``xt_tis``); without it Stata exits 111
-   ("time variable not set, use -tsset varname ...-").
-3. ``Checkt`` (``newey.ado:263-290``) classifies the spacing:
-
-   =========  ===========================================================
-   ``tflag``  meaning
-   =========  ===========================================================
-   0          regularly spaced, interval 1
-   1          irregularly spaced
-   2          regularly spaced but interval > 1
-   =========  ===========================================================
-
-   ``tflag == 2`` is ALWAYS an error (``newey.ado:74-77``), even with
-   ``force``.  ``tflag == 1`` is an error unless ``force`` is given
-   (``newey.ado:78-81``).
-4. ``aweight`` is rescaled by its mean (``newey.ado:87-90``:
-   ``replace wvar = wvar/r(mean)``) -- note this is ``w/mean(w)``, i.e. normalised
-   so that ``mean(w) = 1``, which is the same target as summing to ``N``.
-5. The HAC accumulation and ``v' = (xtxi*xtx*xtxi)*(nobs/tdf)``
-   (``newey.ado:135-189``), which ``westata.vce.hac`` already implements.
-6. ``e()`` is POSTed directly (``newey.ado:191-232``) and therefore does NOT
-   inherit ``regress``'s contents.  ``newey.sthlp:156-187`` lists the complete
-   set: scalars ``N df_m df_r F p lag rank``, macros ``cmd cmdline depvar wtype
-   wexp title vcetype properties estat_cmd predict asbalanced asobserved``,
-   matrices ``b V``.
-
-   In particular ``newey`` stores **no** ``r2``/``r2_a``/``rmse``/``sigma``/
-   ``rss``/``mss``/``ll``/``df_a`` -- those are ``regress`` keys that a plain
-   ``mat post`` never creates.  Reporting them would be an invented surface.
+    Notes
+    -----
+    Stata correspondence: ``newey depvar indepvars, lag(#)`` (``newey.ado``,
+    ``newey_p.ado``, ``newey_estat.ado``). The HAC variance and e() surface
+    follow the transcribed ado; measured against captured StataNow 19.5
+    output (see the module's conformance fixtures). No agreement is claimed
+    beyond the measured quantities; in particular ``estat durbinalt`` is
+    refused rather than borrowed from another command.
+    
 """
 
 from __future__ import annotations
@@ -61,27 +48,35 @@ NEWEY_VCETYPE = "Newey–West"
 
 
 def check_time_spacing(time_values: Any) -> tuple[int, float | None]:
-    """Classify the spacing of ``time_values``; ``Checkt`` (``newey.ado:263-290``).
+    """
+    Classify the spacing of ``time_values`` (Stata's ``Checkt``, ``newey.ado:263-290``).
+
+    Parameters
+    ----------
+    time_values : array-like
+        Time values; converted to float and differenced in row order, which
+        matches Stata's ``sort touse tvar``.
 
     Returns
     -------
-    (tflag, delta)
-        ``tflag`` is 0 (regular, interval 1), 1 (irregular) or 2 (regular but
-        interval > 1).  ``delta`` is the common interval when regular, else
-        ``None``.
+    (tflag, delta) : tuple of (int, float or None)
+        ``tflag`` is 0 (regular, interval 1), 1 (irregular) or 2 (regular
+        but interval > 1). ``delta`` is the common interval when regular,
+        otherwise ``None``.
 
     Notes
     -----
-    Stata reads ``_dta[_TSdelta]`` (the delta from ``tsset``) and divides the
-    first differences by it.  With no delta set it uses 1.  Both the min and max
-    of those scaled differences are then compared:
+    Mirrors ``Checkt`` in ``newey.ado``. Stata divides first differences by
+    the ``tsset`` delta; with no delta it uses 1. Both min and max of the
+    scaled differences are compared: unequal gives ``tflag=1``, a common
+    value greater than 1 gives ``tflag=2``.
 
-    * ``r(min) != r(max)``              -> ``tflag = 1`` (irregular)
-    * ``r(mean) > 1 & r(min) == r(max)`` -> ``tflag = 2`` (interval > 1)
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-    Because a ``pd.Timedelta`` or a float delta both work, the caller's array is
-    converted to float first and differences are taken on the ROW ORDER, matching
-    Stata's ``sort touse tvar``.
+        check_time_spacing([1, 2, 3, 4])   # Stata: tsset-aware Checkt after newey
+    
     """
 
     values = np.asarray(time_values, dtype=float).reshape(-1)
@@ -105,16 +100,44 @@ def check_time_spacing(time_values: Any) -> tuple[int, float | None]:
 
 
 class NeweyWestResults:
-    """``newey``'s result: ``regress``'s numbers behind ``newey``'s narrower surface.
+    """
+    ``newey``'s result: ``regress``'s numbers behind ``newey``'s narrower surface.
 
     Two things differ from a plain ``StataResults`` and both are visible to
-    callers, so they cannot be left to inheritance:
+    callers, so they are not left to inheritance: ``e()`` holds only
+    ``newey``'s scalars, and ``predict`` accepts only ``xb``/``index``/
+    ``stdp``/``residuals`` (``newey_p.ado:20``) — ``regress``'s other fifteen
+    types would claim a surface Stata does not offer after ``newey``.
 
-    * ``e()`` holds only ``newey``'s scalars (managed by :func:`newey`);
-    * ``predict`` accepts only ``xb``/``index``/``stdp``/``residuals``
-      (``newey_p.ado:20``: ``local myopts XB Index STDP REsiduals``).  ``regress``
-      offers fifteen types; forwarding all of them would claim a surface
-      ``newey_p`` does not have.
+    Attributes
+    ----------
+    lag : int
+        The HAC truncation lag (Stata ``e(lag)``), the one quantity ``newey``
+        reports that ``regress`` does not.
+    SUPPORTED_PREDICT_TYPES : tuple of str
+        Class attribute: ``('xb', 'index', 'stdp', 'residuals')``.
+    _results : StataResults
+        The wrapped OLS-with-HAC fit; all other attributes are forwarded via
+        ``__getattr__`` (``params``, ``bse``, ``tvalues``, ``pvalues``, ``e``, ...).
+
+    See Also
+    --------
+    newey_west, Newey : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``newey``'s result surface (``newey.sthlp:156-187``). ``e()``
+    deliberately omits ``r2``/``rss``/``mss``/``rmse``/``sigma``/``ll``
+    because a Stata ``mat post`` never creates them. No numeric-consistency
+    claim beyond the transcribed/measured ado behaviour.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = newey_west("y ~ x", data, lag=1)   # Stata: newey y x, lag(1)
+        res.lag, res.params
+    
     """
 
     #: ``newey_p.ado:20``.  ``fitted`` is excluded: ``newey_p`` does not list it.
@@ -128,13 +151,27 @@ class NeweyWestResults:
         return getattr(self._results, name)
 
     def to_dict(self) -> dict[str, Any]:
-        """Flat ``{name: value}`` of ``newey``'s scalars (R4.1).
+        """
+    Flat ``{name: value}`` of ``newey``'s scalars (R4.1).
 
-        ``StataResults`` deliberately does not offer ``to_dict`` (R4.1's
-        ``protocol_implementors`` exemption: an estimation result implements the
-        statsmodels surface instead), so this builds the dict from that surface rather
-        than forwarding a method the wrapped object does not have.  ``lag`` is added
-        because it is the one quantity ``newey`` reports that ``regress`` does not.
+    Returns
+    -------
+    dict of str to float
+        Counts, VCE label, ``lag`` and the numeric ``e()`` scalars. Keys that
+        are NaN (e.g. ``llf``/``rsquared``, which ``newey`` does not store)
+        are omitted rather than emitted as fake measured values.
+
+    Notes
+    -----
+    Mirrors ``newey``'s ``e()`` scalars; ``StataResults`` deliberately has no
+    ``to_dict``, so this builds the dict from its statsmodels-style surface.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_dict()["lag"]   # Stata: e(lag) after newey
+    
         """
 
         wrapped = self._results
@@ -162,7 +199,26 @@ class NeweyWestResults:
         return payload
 
     def to_frame(self) -> Any:
-        """One row per coefficient, in Stata's column order (R4.1)."""
+        """
+    One row per coefficient, in Stata's column order (R4.1).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``params``, ``bse``, ``tvalues``, ``pvalues``; index the
+        coefficient names.
+
+    Notes
+    -----
+    Mirrors the ``newey`` coefficient table; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: matrix list e(b) / e(V) after newey
+    
+        """
 
         import pandas as pd
 
@@ -178,12 +234,43 @@ class NeweyWestResults:
         )
 
     def predict(self, exog: Any = None, kind: str = "xb", **kwargs: Any) -> Any:
-        """``predict`` with ``newey_p``'s type list (``newey_p.ado:20``).
+        """
+    ``predict`` with ``newey_p``'s type list (``newey_p.ado:20``).
 
-        ``index`` and ``xb`` are synonyms in ``newey_p``: ``newey_p.ado:54`` tests
-        ``if "`type'" == "" | "`type'" == "index" | "`type'" == "xb"`` and sends
-        both to the same branch.  So ``index`` is mapped rather than refused --
-        refusing it would reject something Stata accepts.
+    Parameters
+    ----------
+    exog : array-like or None, optional
+        Points at which to predict; ``None`` uses the estimation sample.
+    kind : {'xb', 'index', 'stdp', 'residuals'}, default='xb'
+        ``newey_p``'s statistic list. ``index`` and ``xb`` are synonyms
+        (``newey_p.ado:54``) and both map to the wrapped ``xb``. There is no
+        module-level constant table; the set is
+        :attr:`NeweyWestResults.SUPPORTED_PREDICT_TYPES`, transcribed from
+        ``newey_p.ado:20``.
+    **kwargs
+        Forwarded to the wrapped result's ``predict``.
+
+    Returns
+    -------
+    array-like
+        Predictions of the requested kind.
+
+    Raises
+    ------
+    ValueError
+        For a type outside ``newey_p``'s list.
+
+    Notes
+    -----
+    Mirrors ``newey_p``. Refusing ``index`` would reject something Stata
+    accepts, so it is mapped rather than refused.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.predict(kind="stdp")   # Stata: predict se, stdp after newey
+    
         """
 
         requested = str(kind).strip().lower()
@@ -199,13 +286,41 @@ class NeweyWestResults:
         return self._results.predict(exog, kind=forwarded, **kwargs)
 
     def estat(self, subcommand: str, **kwargs: Any) -> Any:
-        """``estat`` dispatch: ``newey_estat.ado:5-20``.
+        """
+    ``estat`` dispatch: ``newey_estat.ado:5-20``.
 
-        Only ``durbinalt`` has a dedicated branch in Stata, and it REQUIRES
-        ``force`` ("You must specify force for this command to work after newey",
-        ``newey_estat.ado:14-16``); everything else falls through to
-        ``estat_default``.  ``durbinalt`` is not implemented, so it refuses rather
-        than borrowing another command's test.
+    Parameters
+    ----------
+    subcommand : str
+        ``durbinalt`` (aliases ``durbin_alt``/``durbina``) or any subcommand
+        defined on the wrapped result (falls through to ``estat_default``).
+    **kwargs
+        Forwarded to the wrapped ``estat_<subcommand>`` method.
+
+    Returns
+    -------
+    object
+        The wrapped result's ``estat`` output.
+
+    Raises
+    ------
+    NotImplementedError
+        For ``durbinalt``: Stata requires ``force`` (``newey_estat.ado:14-16``)
+        and the dedicated test is not implemented.
+    ValueError
+        For a name newey has no subcommand for.
+
+    Notes
+    -----
+    Mirrors ``newey_estat``. ``durbinalt`` is refused rather than borrowing
+    another command's test; no numeric-consistency claim is made for it.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.estat("durbinalt")   # Stata: estat durbinalt after newey, force
+    
         """
 
         name = str(subcommand).strip().lower().replace("-", "_")
@@ -225,12 +340,26 @@ class NeweyWestResults:
         return method(**kwargs)
 
     def __str__(self) -> str:
-        """Render the STATA-style table.
+        """
+    Render the STATA-style table.
 
-        ``StataResults.summary()`` returns the statsmodels-style layout, which
-        prints ``R-squared``/``Adj R-squared`` rows -- exactly the numbers
-        ``newey`` does not store.  The Stata layout lives in
-        ``render_summary(..., style="stata")``, so that is what ``str()`` calls.
+    Returns
+    -------
+    str
+        ``render_summary(..., style="stata")`` of the wrapped fit.
+
+    Notes
+    -----
+    Mirrors ``newey``'s printed table. ``StataResults.summary()`` would print
+    ``R-squared``/``Adj R-squared`` rows — numbers ``newey`` does not store —
+    so the Stata renderer is used instead.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        print(res)   # Stata: newey y x, lag(1) output table
+    
         """
 
         from westata.results.summary import render_summary
@@ -252,10 +381,52 @@ def newey_west(
     weights: Any = None,
     weight_type: str | None = None,
 ) -> NeweyWestResults:
-    """Fit ``newey depvar indepvars, lag(#)``.
+    """
+    Fit ``newey depvar indepvars, lag(#)`` — deprecated function wrapper.
 
-    Thin wrapper over :class:`westata.Newey` -- the class is the implementation, this
-    function keeps the documented ``(formula, data, *, ...)`` call working (R2.7).
+    Thin wrapper over :class:`Newey`; use ``Newey.from_formula`` instead.
+    The function is kept for the documented ``(formula, data, *, ...)`` call
+    (R2.7) and emits a ``DeprecationWarning``.
+
+    Parameters
+    ----------
+    formula : str
+        Patsy-style formula, e.g. ``"y ~ x1 + x2"``.
+    data : pandas.DataFrame
+        Estimation frame.
+    lag : int
+        Required HAC truncation lag (Stata ``lag(#)``); negative values are
+        rejected.
+    time : array-like or None, optional
+        Time variable for ``Checkt``; plays the role of Stata's ``tsset``.
+    force : bool, default=False
+        Stata ``force``: allow irregularly spaced time values.
+    noconstant : bool, default=False
+        Stata ``noconstant``; rejected with no regressors.
+    weights : array-like or None, optional
+        Weights; only ``aweight`` is allowed.
+    weight_type : {'aweight'} or None, optional
+        Stata's ``[aw/]``. Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``; only 'aweight' is accepted. No module-level constant table; the single
+        accepted value is checked in :func:`_newey_impl`.
+
+    Returns
+    -------
+    NeweyWestResults
+        Carries ``lag`` and the OLS-with-HAC coefficient surface with
+        newey's narrowed ``e()``.
+
+    Notes
+    -----
+    Mirrors ``newey`` (``newey.ado``); see :func:`_newey_impl` for the
+    transcription and measured claims. Deprecated wrapper — no new claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = newey_west("y ~ x", data, lag=1)   # Stata: newey y x, lag(1)
+    
     """
     import warnings as _warnings
     _warnings.warn(
@@ -290,41 +461,60 @@ def _newey_impl(
     weight_type: str | None = None,
     level: float | None = None,
 ) -> NeweyWestResults:
-    """Fit ``newey depvar indepvars, lag(#)``.
+    """
+    Fit ``newey depvar indepvars, lag(#)`` (implementation behind the class/wrapper).
 
     Parameters
     ----------
-    formula:
-        Patsy-style formula for the right-hand side, e.g. ``"y ~ x1 + x2"``.
-    data:
-        The estimation frame.
-    lag:
-        Required truncation.  ``newey.ado:24-27`` rejects a negative value.
-    time:
-        The time variable.  ``newey`` needs ``tsset``; passing the column here
-        plays that role and enables the ``Checkt`` validation.
-    force:
+    formula : str
+        Patsy-style formula for the regression.
+    data : pandas.DataFrame
+        Estimation frame.
+    lag : int
+        Required truncation lag; ``newey.ado:24-27`` rejects a negative value.
+    time : array-like or None, optional
+        Time variable for ``Checkt`` (Stata's ``tsset``).
+    force : bool, default=False
         Allow irregularly spaced time values (``newey.ado:78-81``).
-    noconstant:
-        Suppress the intercept (``newey.ado:44-58``).  Stata rejects
-        ``noconstant`` with no regressors.
-    weights, weight_type:
-        Only ``aweight`` is allowed (``newey.ado:15``: ``[aw/]``).
+    noconstant : bool, default=False
+        Suppress the intercept (``newey.ado:44-58``); rejected with no
+        regressors.
+    weights : array-like or None, optional
+        Weights; only ``aweight`` is allowed (``newey.ado:15``, ``[aw/]``).
+    weight_type : {'aweight'} or None, optional
+        Stata's weight type. Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``; only 'aweight' is accepted
+        here (newey.ado:15, ``[aw/]``).
+    level : float or None, optional
+        Stata ``level(#)`` as a fraction, affecting only the interval.
+
+    Returns
+    -------
+    NeweyWestResults
+        The OLS-with-HAC result with ``e()`` rewritten to newey's own list.
 
     Raises
     ------
     ValueError
-        For a negative ``lag``, a missing ``lag``, irregular spacing without
-        ``force``, or a spacing interval greater than 1.
+        Missing/negative ``lag``, irregular spacing without ``force``, a
+        spacing interval greater than 1, or ``noconstant`` without regressors.
     NotImplementedError
-        For weight types other than ``aweight``.
+        A weight type other than ``aweight``.
 
     Notes
     -----
-    The ``e()`` collection is rewritten to ``newey``'s own list.  Keys that
-    ``regress`` stores but ``newey`` does not (``r2``, ``rss``, ``mss``,
-    ``rmse``, ``sigma``, ``ll``, ...) are REMOVED rather than left in place --
-    a plain ``mat post`` never creates them.
+    Mirrors ``newey`` (``newey.ado:14-232``). The ``e()`` collection is
+    rewritten to newey's own list; ``regress``-only keys (``r2``, ``rss``,
+    ``mss``, ``rmse``, ``sigma``, ``ll``, ``df_a``) are removed rather than
+    left in place, matching a Stata ``mat post``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _newey_impl("y ~ x", data, lag=1, time="year")
+        res.lag   # Stata: newey y x, lag(1)
+    
     """
 
     if lag is None:
@@ -434,28 +624,42 @@ def _newey_impl(
 
 
 class Newey:
-    """``newey depvar indepvars, lag(#)`` -- OLS with a HAC (Newey-West) VCE.
+    """
+    ``newey depvar indepvars, lag(#)`` — OLS with a HAC (Newey-West) VCE.
 
-    The class form of :func:`westata.newey`, provided so that an estimation command can
-    be used the same way as every other one in the package::
+    Class form of :func:`westata.newey`, provided so an estimation command is
+    used like every other one in the package::
 
         ws.Newey.from_formula("y ~ x1 + x2", data, lag=1).fit()
-        ws.newey_west("y ~ x1 + x2", data, lag=1)      # the same fit, still supported
+        ws.newey_west("y ~ x1 + x2", data, lag=1)      # same fit, still supported
 
-    Why this is a class at all (R2.7): ``newey`` is an ESTIMATION command -- it consumes
-    raw data -- not a post-estimation command.  Before this, it was one of 19 estimation
-    commands reachable only as a bare function, so the same operation had a construction
-    step in some families (``ws.Regress.from_formula(...).fit()``) and none in others.  The
-    function remains as a thin wrapper; there is exactly one implementation.
+    ``lag`` is required and belongs to the model, not ``fit()``: it selects
+    how many autocovariances enter the HAC sum, and Stata declares it a
+    required option with no default. ``fit()`` takes no ``cov_type`` because
+    Stata's ``newey`` has no ``vce()`` option — the HAC variance IS the
+    estimator.
 
-    ``lag`` is REQUIRED and belongs to the model, not to ``fit()``: it selects the
-    estimator (how many autocovariances enter the HAC sum), and Stata declares it a
-    required option with no default (``newey.ado:15``, ``newey.sthlp:55``).
+    Attributes
+    ----------
+    model_name : str
+        Stata command name (``"newey"``).
+    lag : int
+        Number of autocovariances in the HAC sum (Stata's ``lag(#)``).
+    data : pandas.DataFrame
+        Estimation sample.
 
-    ``fit()`` takes NO ``cov_type``.  That is deliberate, not an oversight: Stata's
-    ``newey`` has no ``vce()`` option at all -- the HAC variance IS the estimator -- so
-    accepting one here would be an interface that promises a choice that does not exist
-    (R2.1, R1.5).
+    Notes
+    -----
+    Mirrors ``newey`` (``newey.ado``). See :func:`_newey_impl` for the
+    transcription, the ``Checkt`` spacing rules and the ``e()`` rewrite.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Newey.from_formula("y ~ x", data, lag=1).fit()
+        res.params   # Stata: newey y x, lag(1)
+    
     """
 
     model_name = "newey"
@@ -498,7 +702,46 @@ class Newey:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "Newey":
-        """Construct from a patsy formula -- ``(formula, data, *, ...)`` (R3.2)."""
+        """
+    Construct from a patsy formula — ``(formula, data, *, ...)`` (R3.2).
+
+    Parameters
+    ----------
+    formula : str
+        Patsy-style regression formula.
+    data : pandas.DataFrame
+        Estimation frame.
+    lag : int
+        Required HAC truncation lag (Stata ``lag(#)``).
+    time : array-like or None, optional
+        Time variable for ``Checkt`` (Stata ``tsset``).
+    force : bool, default=False
+        Allow irregular spacing (Stata ``force``).
+    noconstant : bool, default=False
+        Suppress the constant (Stata ``noconstant``).
+    weights : array-like or None, optional
+        Weights; only ``aweight`` is allowed.
+    weight_type : {'aweight'} or None, optional
+        Stata's weight type; single accepted value checked in
+        :func:`_newey_impl`.
+
+    Returns
+    -------
+    Newey
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``newey``; see :func:`_newey_impl` for measured claims.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Newey.from_formula("y ~ x", data, lag=1, time="year")
+        m.fit()   # Stata: newey y x, lag(1)
+    
+        """
 
         return cls(
             data,
@@ -514,9 +757,38 @@ class Newey:
     def fit(
         self, *, lag: int | None = None, level: float | None = None
     ) -> NeweyWestResults:
-        """Estimate.  ``lag`` may be overridden here for a single fit.
+        """
+    Estimate. ``lag`` may be overridden here for a single fit.
 
-        There is no ``cov_type`` parameter: see the class docstring.
+    There is no ``cov_type`` parameter: Stata's ``newey`` has no ``vce()``
+    option, so accepting one would promise a choice that does not exist.
+
+    Parameters
+    ----------
+    lag : int or None, optional
+        Override the model's lag for this fit; ``None`` uses the constructor
+        value (Stata ``lag(#)``).
+    level : float or None, optional
+        Confidence level as a fraction (Stata ``level(#)``), affecting only
+        the interval.
+
+    Returns
+    -------
+    NeweyWestResults
+        Result of :func:`_newey_impl` with the stored options.
+
+    Notes
+    -----
+    Mirrors ``newey``; the HAC variance and ``e()`` rewrite follow the
+    transcribed ado.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Newey.from_formula("y ~ x", data, lag=1).fit(lag=2)
+        res.lag   # Stata: newey y x, lag(2)
+    
         """
 
         return _newey_impl(

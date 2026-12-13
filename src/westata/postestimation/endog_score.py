@@ -113,17 +113,45 @@ def _score_from_rhat(rhat: np.ndarray) -> float:
 
 
 class EndogScoreResults:
-    """An endogeneity score test.
+    """An endogeneity score test (Stata's ``robwool``/``acwool``).
+
+    Returned by :func:`endog_score_test` (or by ``estat_endogenous`` after a
+    robust or HAC VCE). The fields mirror Stata's ``r(r_score)``/
+    ``r(p_r_score)`` or ``r(hac_score)``/``r(p_hac_score)``/``r(lags)``.
 
     Attributes
     ----------
-    statistic, df, pvalue:
-        The chi-square statistic, its degrees of freedom (the number of
-        endogenous regressors tested) and the upper-tail p-value.
-    test:
+    statistic : float
+        The chi-square statistic ``e(N) - e(rss)``. This is a computed value,
+        not a categorical field; there is no named constant. Enum source: n/a
+        (computed chi-square statistic, validated inline in endog_score).
+    df : float
+        Degrees of freedom: the number of endogenous regressors tested.
+    pvalue : float
+        Upper-tail probability of the chi-square statistic.
+    test : str
         ``"robwool"`` for the robust variant, ``"acwool"`` for HAC.
-    lags:
+    lags : int or None
         HAC truncation used for prewhitening; ``None`` for the robust variant.
+
+    See Also
+    --------
+    endog_score_test : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat endogenous`` robust score (``robwool``) and
+    HAC score (``acwool``), transcribed from ``ivregress_estat.ado:1187-1263``.
+    The HAC prewhitening transcription was measured against StataNow 19.5;
+    no claim of an unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = endog_score_test(iv_structure, resid, y, hac=True, lags=1)
+        # Stata: estat endogenous (HAC score)
+        res.statistic, res.pvalue
     """
 
     __slots__ = ("statistic", "df", "pvalue", "test", "lags")
@@ -182,34 +210,65 @@ def endog_score_test(
     lags: int = 0,
     tested: Sequence[str] | None = None,
 ) -> EndogScoreResults:
-    """Run ``robwool`` (robust) or ``acwool`` (HAC).
+    """Stata's ``robwool`` (robust) or ``acwool`` (HAC) endogeneity score test.
+
+    The statistic has the same shape as the overidentification score test:
+    regress a vector of ones on the residualised, instrument-projected
+    endogenous regressors without a constant and report ``N - rss``; the HAC
+    variant first prewhitens those columns by their own lags.
 
     Parameters
     ----------
-    structure:
+    structure : dict
         The ``iv_structure`` dict with ``exog``/``endog``/``instruments`` and
         their names.
-    resid:
-        The IV residuals of the consistent (2SLS) fit.  The ado refits an OLS for
+    resid : ndarray
+        The IV residuals of the consistent (2SLS) fit. The ado refits an OLS for
         ``uhat``; on the estimation sample that is the same residual series only
         when ``exog`` spans the same space, so the caller passes the consistent
         residuals explicitly.
-    response:
+    response : ndarray
         The dependent variable, used to rebuild ``uhat`` exactly as the ado does.
-    hac:
+    hac : bool, default=False
         Use the HAC variant (prewhiten the ``rhat`` columns).
-    lags:
+    lags : int, default=0
         HAC truncation; ignored unless ``hac`` is true.
-    tested:
-        Endogenous regressors to test.  Stata refuses a subset under a
+    tested : sequence of str, optional
+        Endogenous regressors to test. Stata refuses a subset under a
         robust/cluster/HAC VCE (``ivregress_estat.ado:1070-1076``), so a subset
         longer or shorter than the full list is rejected here too.
+
+    Returns
+    -------
+    EndogScoreResults
+        Carries ``statistic`` (chi-square), ``df`` and ``pvalue`` (the
+        ``r(r_score)``/``r(p_r_score)`` or ``r(hac_score)``/``r(p_hac_score)``
+        scalars), plus ``test`` (``"robwool"``/``"acwool"``) and ``lags``.
 
     Raises
     ------
     ValueError
         When ``tested`` is not exactly the full set of endogenous regressors, or
         when no endogenous regressor is present.
+
+    See Also
+    --------
+    estat_endogenous : Dispatch to the appropriate endogeneity test.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat endogenous`` robust/HAC score
+    (``robwool``/``acwool``), transcribed from ``ivregress_estat.ado:1187-1263``.
+    The HAC prewhitening was checked against StataNow 19.5; no claim of an
+    unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = endog_score_test(iv_structure, resid, y, hac=True, lags=1)
+        # Stata: estat endogenous (HAC score)
+        res.statistic, res.pvalue
     """
 
     exog = np.asarray(structure["exog"], dtype=float)

@@ -36,18 +36,56 @@ from westata.postestimation.names import require_iv_structure
 class WeakRobustResults:
     """One weak-instrument-robust test.
 
+    Returned by :func:`estat_weakrobust`. The fields mirror Stata's
+    ``r(chi2)``/``r(F)``/``r(df)``/``r(df_r)``/``r(p)``.
+
     Attributes
     ----------
-    test:
-        ``"Anderson-Rubin"``.
-    statistic:
-        The chi-square form of the statistic.
-    f_statistic:
-        The F form, which Stata prints alongside it.
-    df, df_denom:
-        Numerator (number of instruments tested) and denominator degrees of freedom.
-    pvalue:
-        Upper-tail probability of the F form.
+    test : str
+        ``"Anderson-Rubin"`` (the only implemented test).
+    statistic : float
+        The chi-square form of the statistic (``r(chi2)``). This is a computed
+        value, not a categorical field; there is no named constant. Enum source:
+        n/a (computed chi-square statistic, validated inline in weakrobust).
+    f_statistic : float
+        The F form, which Stata prints alongside it (``r(F)``).
+    df : float
+        Numerator degrees of freedom, the number of instruments tested
+        (``r(df)``).
+    df_denom : float
+        Denominator degrees of freedom, ``n - k`` (``r(df_r)``).
+    pvalue : float
+        Upper-tail probability of the F form (``r(p)``).
+    interval : tuple of float or None
+        Anderson-Rubin confidence interval ``(lower, upper)`` when ``ci=True``
+        for a single endogenous regressor; ``None`` otherwise.
+    level : float
+        Confidence level of ``interval`` as a FRACTION, ``0 < level < 1``
+        (default ``0.95``), not a percentage.
+    coefficient : float
+        The 2SLS point estimate printed beside the interval; ``NaN`` when
+        unavailable.
+    test_name : str
+        Endogenous regressor's name, used for the ``ci`` table row label.
+
+    See Also
+    --------
+    estat_weakrobust : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat weakrobust``
+    (``ivregress_postestimation.sthlp``). The Anderson-Rubin confidence
+    interval (``ci=True``) was measured against StataNow 19.5 (300 rows) and
+    reproduced to every printed digit at 90%, 95% and 99%; no Stata-match claim
+    is made for the CLR test, which is not implemented.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_weakrobust(model, ar=True)  # Stata: estat weakrobust, ar
+        res.statistic, res.pvalue
     """
 
     test: str
@@ -414,15 +452,23 @@ def estat_weakrobust(
 ) -> WeakRobustResults:
     """Stata's ``estat weakrobust``.
 
+    Weak-instrument-robust inference on endogenous regressor coefficients
+    (``ivregress_postestimation.sthlp:364-375``). Only the Anderson-Rubin (1949)
+    test is implemented: it is a restricted-vs-unrestricted F that does not
+    depend on instrument strength. ``ar``/``clr`` map to Stata's options;
+    ``ci`` requests the inverted confidence interval at ``level``.
+
     Parameters
     ----------
-    ar:
+    result : fitted IV result
+        An ``ivregress`` fit with extractable instrument structure.
+    ar : bool or None, optional
         Force the Anderson-Rubin test.  It is also the default for a just-identified
         model (``sthlp:365-367``).
-    clr:
+    clr : bool or None, optional
         Request the conditional likelihood-ratio test.  Accepted so the option is
         recognised, then refused with the reason -- see the module docstring.
-    betanull:
+    betanull : mapping, sequence, or None, optional
         The null hypothesis on the endogenous coefficients
         (``sthlp:457-485``).  Three accepted forms, matching Stata:
 
@@ -434,19 +480,54 @@ def estat_weakrobust(
         A sequence longer or shorter than the number of endogenous regressors is
         refused, because silently padding or truncating would test a different
         hypothesis than the caller wrote.
+    ci : bool, default=False
+        Report the Anderson-Rubin confidence interval instead of the test
+        table; supported only for a single endogenous regressor.
+    level : float, default=0.95
+        Confidence level for ``ci`` as a FRACTION, ``0 < level < 1`` (e.g.
+        ``0.90``, ``0.95``, ``0.99``), not a percentage. Used only with ``ci``.
+
+    Returns
+    -------
+    WeakRobustResults
+        ``test`` (``"Anderson-Rubin"``), ``statistic``, ``f_statistic``, ``df``,
+        ``df_denom`` and ``pvalue``; with ``ci=True`` also ``interval``,
+        ``level``, ``coefficient`` and ``test_name``. ``to_dict()`` gives Stata's
+        ``r()`` scalars.
+
+    Raises
+    ------
+    NotImplementedError
+        For ``clr`` without ``ar``, or for an overidentified model when ``ar``
+        was not requested -- Stata defaults to CLR there and it is not
+        implemented.
+    ValueError
+        When the IV structure is invalid or ``betanull`` mis-specified.
+    TypeError
+        When ``betanull`` is a string instead of a mapping or sequence.
+
+    See Also
+    --------
+    estat_mundlak : Specification test after panel regression.
 
     Notes
     -----
-    ``level`` was REMOVED rather than converted.  It only ever fed Stata's ``ci``
-    option, which is not implemented here (it needs the inverted test, not the
-    statistic), so every accepted value was discarded -- a percentage default of
-    ``95.0`` that no caller could observe.  Deleting a dead parameter is honest;
-    retuning its unit would have advertised a feature that does not exist (R3.3, R1.5).
-
     ``sthlp:365-373`` makes the DEFAULT depend on identification: Anderson-Rubin when
     just identified, CLR when overidentified.  Since only AR is implemented, an
     overidentified model without ``ar`` refuses rather than silently reporting a
-    different test than Stata would.
+    different test than Stata would. The chi-square form divides by
+    ``RSS_unrestricted/n`` (no degrees-of-freedom correction) while the printed
+    F uses ``n - k``; measured on three StataNow 19.5 samples the ratio was
+    exactly ``n/(n-3)``. The confidence interval was reproduced to every
+    printed digit at 90%, 95% and 99%.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IVRegress.from_formula("y ~ x", data, instruments="z").fit()
+        res = estat_weakrobust(model, ar=True, ci=True, level=0.95)  # Stata: estat weakrobust, ar ci(95)
+        res.interval
     """
 
     structure = _require_iv(result)

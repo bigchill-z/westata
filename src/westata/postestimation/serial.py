@@ -109,6 +109,9 @@ def _residuals(result: Any, command: str) -> np.ndarray:
 class DurbinWatsonResults(ResultSerialisation):
     """``estat dwatson``: the Durbin-Watson d statistic.
 
+    Returned by :func:`estat_dwatson`. Stata prints one line naming the
+    parameter count (excluding the constant) and the sample size.
+
     Stata prints one line::
 
         Durbin-Watson d-statistic(  4,    30) =  1.021169
@@ -119,6 +122,35 @@ class DurbinWatsonResults(ResultSerialisation):
     With gaps in the sample, ``estat dwatson`` prints ``Number of gaps in sample = N`` on
     its own line first (measured: ``drop if time == 5`` gives ``= 1``, and removing two
     periods gives ``= 2``), then a blank line, then the statistic.
+
+    Attributes
+    ----------
+    d : float
+        The Durbin-Watson statistic.
+    df : float
+        Parameter count printed in the title (``e(df_m) + 1``).
+    nobs : int
+        Sample size.
+    n_gaps : int
+        ``r(N_gaps)``; zero for a contiguous sample, which prints no note.
+
+    See Also
+    --------
+    estat_dwatson : Compute this result.
+    estat_bgodfrey : Breusch-Godfrey LM test for autocorrelation.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat dwatson`` builtin (arithmetic in
+    ``ac.ado``). Values were measured against StataNow 19.5 on icecream.dta
+    (d = 1.021169); see :func:`estat_dwatson`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_dwatson(model)       # Stata: estat dwatson
+        res.d
     """
 
     d: float
@@ -193,6 +225,48 @@ def estat_dwatson(
     differenced, because ``L.`` is undefined across it. Measured on icecream.dta with
     ``time == 5`` dropped: Stata reports ``.8930395``, and differencing adjacent ROWS gives
     ``1.0868969``.
+
+    Parameters
+    ----------
+    result : fitted result or numeric series
+        A fit carrying ``resid``, or a bare series of residuals.
+    time : str, period values, or None, optional
+        Stands in for ``tsset``: a column name or period values, one per row.
+        With it, lags follow the TIME axis and pairs straddling a gap are
+        dropped; without it, differences follow row order.
+    delta : float, default=1.0
+        The lag step (``tsset``'s ``Delta:``).
+
+    Returns
+    -------
+    DurbinWatsonResults
+        ``d``, ``df``, ``nobs`` and ``n_gaps``; ``str(...)`` prints Stata's line.
+
+    Raises
+    ------
+    ConsistencyError
+        For fewer than two observations, all-zero residuals, missing values, a
+        panel fit, or an unresolvable ``time`` axis.
+
+    See Also
+    --------
+    estat_bgodfrey : Breusch-Godfrey LM test.
+    wntestq : Ljung-Box portmanteau Q test.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat dwatson`` builtin (arithmetic in ``ac.ado``).
+    Measured against StataNow 19.5: 1.021169 on icecream.dta, and .8930395 when
+    ``time == 5`` is dropped (row-order differencing gives 1.0868969). The
+    printed parameter count includes the constant (``e(df_m)+1``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_dwatson(model)       # Stata: estat dwatson
+        res.d
     """
 
     resid = _residuals(result, "estat dwatson")
@@ -352,7 +426,40 @@ def _partial_autocorrelations(
 
 @dataclass(frozen=True)
 class PortmanteauResults(ResultSerialisation):
-    """``wntestq``: Ljung-Box portmanteau Q for white noise."""
+    """Ljung-Box portmanteau Q for white noise; Stata ``wntestq``.
+
+    Returned by :func:`wntestq`. Mirrors Stata's ``r()`` results.
+
+    Attributes
+    ----------
+    q : float
+        The Ljung-Box Q statistic (``r(Q)``).
+    df : int
+        Degrees of freedom, equal to the lag count.
+    pvalue : float
+        Upper-tail chi-square p-value (``r(p)``).
+    lags : int
+        Number of lags used.
+    n_gaps : int
+        ``r(N_gaps)``; ``wntestq`` announces a gap on its own line first.
+
+    See Also
+    --------
+    wntestq : Compute this result.
+    estat_corrgram : Per-lag autocorrelation table with Q.
+
+    Notes
+    -----
+    Corresponds to Stata's ``wntestq`` builtin (``corrgram.ado:68``). Values
+    were measured against StataNow 19.5; see :func:`wntestq`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = wntestq(model, lags=10)   # Stata: wntestq e1, lags(10)
+        res.q, res.pvalue
+    """
 
     q: float
     df: int
@@ -397,6 +504,52 @@ def wntestq(
     numbers: Q 26.1974, p .0160; with ``lags(10)``: Q 16.3718, p .0895.
 
     ``time`` stands in for ``tsset``; see :func:`estat_dwatson`.
+
+    Parameters
+    ----------
+    result : fitted result or numeric series
+        A fit carrying ``resid``, or a bare series of residuals (Stata's
+        ``wntestq varname``).
+    lags : int or None, optional
+        Number of lags. ``None`` uses ``max(1, min(int(n/2) - 2, 40))``
+        (``wntestq.ado:16-24``); must lie in ``1..n-1``.
+    time : str, period values, or None, optional
+        Stands in for ``tsset``; see :func:`estat_dwatson`.
+    delta : float, default=1.0
+        The lag step (``tsset``'s ``Delta:``).
+
+    Returns
+    -------
+    PortmanteauResults
+        ``q``, ``df``, ``pvalue``, ``lags`` and ``n_gaps``; ``str(...)`` prints
+        Stata's portmanteau block.
+
+    Raises
+    ------
+    ValueError
+        When ``lags`` is outside ``1..n-1``.
+    ConsistencyError
+        For an empty or missing-valued series, constant residuals, a panel fit,
+        or an unresolvable ``time`` axis.
+
+    See Also
+    --------
+    estat_dwatson : Durbin-Watson d statistic.
+    estat_corrgram : Per-lag autocorrelation and Q table.
+
+    Notes
+    -----
+    Mirrors Stata's ``wntestq`` builtin (``corrgram.ado:68``). Measured against
+    StataNow 19.5 on icecream.dta: Q 26.1974, chi2(13), p .0160; with
+    ``lags(10)``: Q 16.3718, p .0895. The default lag count is independent of
+    the previous regression's parameter count.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = wntestq(model, lags=10)   # Stata: wntestq e1, lags(10)
+        res.q, res.pvalue
     """
 
     resid = _residuals(result, "wntestq")
@@ -422,7 +575,38 @@ def wntestq(
 
 @dataclass(frozen=True)
 class CorrelogramRow:
-    """One lag of the correlogram."""
+    """One lag of the correlogram.
+
+    Attributes
+    ----------
+    lag : int
+        Lag order.
+    ac : float
+        Autocorrelation at this lag.
+    pac : float
+        Partial autocorrelation at this lag; ``NaN`` when not estimable.
+    q : float
+        Cumulative Ljung-Box Q using lags ``1..lag``.
+    pvalue : float
+        Upper-tail chi-square probability of ``q`` with ``lag`` df.
+
+    See Also
+    --------
+    Correlogram : The full table.
+    estat_corrgram : Compute this result.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``corrgram`` output; measured against
+    StataNow 19.5, see :func:`estat_corrgram`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_corrgram(model, lags=2)  # Stata: corrgram e1, lags(2)
+        res.rows[0].ac
+    """
 
     lag: int
     ac: float
@@ -433,7 +617,41 @@ class CorrelogramRow:
 
 @dataclass(frozen=True)
 class Correlogram(ResultSerialisation):
-    """``corrgram``: the autocorrelation table with Ljung-Box Q at each lag."""
+    """Autocorrelation table with Ljung-Box Q at each lag; Stata ``corrgram``.
+
+    Returned by :func:`estat_corrgram`.
+
+    Attributes
+    ----------
+    rows : tuple of CorrelogramRow
+        One row per lag, each with ``lag``, ``ac``, ``pac``, ``q`` and ``pvalue``.
+    n_gaps : int
+        ``r(N_gaps)``; ``corrgram`` prints a gap note before the table when
+        non-zero.
+    noplot : bool
+        Whether the character bar plots (and the ``-1 0 1`` scale row) were
+        suppressed (Stata's ``, noplot``).
+
+    See Also
+    --------
+    CorrelogramRow : One lag.
+    estat_corrgram : Compute this result.
+    wntestq : Ljung-Box Q at a single order.
+
+    Notes
+    -----
+    Corresponds to Stata's ``corrgram`` builtin (``corrgram.ado``). The PAC
+    column is the lag-``k`` coefficient from a regression with a constant
+    (``pac.ado``), not Yule-Walker (``, yw``) unless requested. Layout and
+    values were measured against StataNow 19.5; see :func:`estat_corrgram`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_corrgram(model, lags=2)  # Stata: corrgram e1, lags(2)
+        res.to_frame()
+    """
 
     rows: tuple[CorrelogramRow, ...]
     #: ``r(N_gaps)``; ``corrgram`` prints ``(note: time series has N gap(s))`` before the
@@ -591,6 +809,60 @@ def estat_corrgram(
     function of the previous regression's parameter count.
 
     ``time`` stands in for ``tsset``; see :func:`estat_dwatson`.
+
+    Parameters
+    ----------
+    result : fitted result or numeric series
+        A fit carrying ``resid``, or a bare residual series (Stata's
+        ``corrgram varname``).
+    lags : int or None, optional
+        Number of lags. ``None`` uses ``max(1, min(int(n/2) - 2, 40))``
+        (``corrgram.ado:18``); must lie in ``1..n-1``.
+    time : str, period values, or None, optional
+        Stands in for ``tsset``; see :func:`estat_dwatson`.
+    delta : float, default=1.0
+        The lag step (``tsset``'s ``Delta:``).
+    noplot : bool, default=False
+        Suppress the character bar plots and the ``-1 0 1`` scale row (Stata's
+        ``, noplot``).
+    yw : bool, default=False
+        Compute partial autocorrelations by the Yule-Walker equations instead
+        of the regression-based default (Stata's ``, yw``).
+
+    Returns
+    -------
+    Correlogram
+        ``rows`` of :class:`CorrelogramRow` (``lag``, ``ac``, ``pac``, ``q``,
+        ``pvalue``), plus ``n_gaps`` and ``noplot``. ``to_frame()`` gives the
+        table as a DataFrame.
+
+    Raises
+    ------
+    ValueError
+        When ``lags`` is outside ``1..n-1``.
+    ConsistencyError
+        For an empty or missing-valued series, constant residuals, a panel fit,
+        or an unresolvable ``time`` axis.
+
+    See Also
+    --------
+    wntestq : Ljung-Box Q at a single order.
+    estat_dwatson : Durbin-Watson d statistic.
+
+    Notes
+    -----
+    Mirrors Stata's ``corrgram`` builtin (``corrgram.ado``). The default PAC is
+    the lag-``k`` coefficient with a constant (``pac.ado:128-156``): on
+    icecream.dta lag 1 is .3969, versus .3298 for the autocorrelation and .4006
+    for the no-intercept slope. With ``yw`` the PAC at lag 1 equals the AC.
+    Values and layout were measured against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_corrgram(model, lags=2, yw=True)  # Stata: corrgram e1, lags(2) yw
+        res.to_frame()
     """
 
     resid = _residuals(result, "estat corrgram")

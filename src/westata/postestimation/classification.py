@@ -84,22 +84,44 @@ def _percent_text(value: float) -> str:
 
 
 class ClassificationResults:
-    """The ``estat classification`` table and its nine percentages.
+    """The ``estat classification`` table and its nine percentages (Stata output).
 
     Attributes
     ----------
-    table:
+    table : pandas.DataFrame
         3x3 DataFrame: rows ``+``/``-``/``Total``, columns ``D``/``~D``/``Total``.
-    cutoff:
+    cutoff : float
         The probability threshold used (Stata's ``cutoff()``).
-    percent_correct, sensitivity, specificity:
+    percent_correct, sensitivity, specificity : float
         Stata's ``r(P_corr)``, ``r(P_p1)``, ``r(P_n0)``.
-    false_positive_rate, false_negative_rate:
+    false_positive_rate, false_negative_rate : float
         ``r(P_p0)`` (given true ~D) and ``r(P_n1)`` (given true D).
-    positive_predictive_value, negative_predictive_value:
+    positive_predictive_value, negative_predictive_value : float
         ``r(P_1p)`` and ``r(P_0n)``.
-    false_positive_classified, false_negative_classified:
+    false_positive_classified, false_negative_classified : float
         ``r(P_0p)`` and ``r(P_1n)``, the rates given the *classified* class.
+    model_label, depvar : str
+        Model family as Stata titles it (``Logistic``/``Probit``) and the
+        dependent-variable name.
+
+    See Also
+    --------
+    estat_classification : Compute this table after a binary-outcome fit.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat classification`` (``lstat.ado``). All rates are on
+    the 0-100 scale Stata prints; the positive class is the non-zero outcome
+    ("True D defined as y != 0").  Values were transcribed from StataNow 19.5
+    output; this is a faithful port rather than an independently measured fit.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_classification(model, cutoff=0.5)  # Stata: estat classification, cutoff(.5)
+        res.table, res.percent_correct
     """
 
     __slots__ = (
@@ -312,18 +334,33 @@ def estat_classification(
 ) -> ClassificationResults:
     """Stata's ``estat classification`` after ``logit``/``probit``.
 
+    Transcribed from ``lstat.ado``: a 2x2 observed-versus-predicted table at
+    ``cutoff()`` (default 0.5) plus nine Stata ``r()`` rates on the 0-100 scale.
+    ``all`` scores the entire data rather than the estimation sample.
+
     Parameters
     ----------
-    result:
-        A fitted binary-outcome result.
-    cutoff:
+    result : fitted binary-outcome result
+        A fitted ``logit``/``probit``/``logistic`` result.
+    cutoff : float, default=0.5
         The probability threshold (Stata's ``cutoff()``); must lie in [0, 1].
-    y:
+    y : array-like, optional
         The observed binary response.  When omitted it is rebuilt from the
         fitted values and residuals.
-    probabilities:
+    probabilities : array-like, optional
         The predicted probability of the positive class.  When omitted,
         ``result.predict(kind="pr")`` is used.
+    all : bool, default=False
+        Score every observation in the data rather than the estimation sample
+        (Stata's ``estat classification, all``).
+
+    Returns
+    -------
+    ClassificationResults
+        ``.table`` is the 3x3 classification matrix; ``.percent_correct``,
+        ``.sensitivity``, ``.specificity``, the four rate fields and the two
+        predictive-value fields are Stata's nine ``r()`` percentages;
+        ``.cutoff``, ``.model_label`` and ``.depvar`` carry the metadata.
 
     Raises
     ------
@@ -331,6 +368,25 @@ def estat_classification(
         For a model Stata does not route ``estat classification`` from.
     ValueError
         For a cutoff outside [0, 1], or when the response is not binary.
+
+    See Also
+    --------
+    ClassificationResults : The returned result object.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat classification`` (``lstat.ado``). Rates are
+    reported on the 0-100 scale Stata uses and the positive class is the
+    non-zero outcome.  Values were transcribed from StataNow 19.5 output; no
+    independent numerical match to Stata is claimed here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_classification(model, all=True)  # Stata: estat classification, all
+        res.table
     """
 
     model_name = str(getattr(result, "model_name", "") or "").strip().lower()

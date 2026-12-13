@@ -1,68 +1,30 @@
-"""Regression adjustment treatment effects: Stata's ``teffects ra``.
+"""
+    Regression adjustment treatment effects (Stata ``teffects ra``).
 
-``teffects`` has readable ``ado`` in ``ado/base/t/teffects.ado``, but the estimators themselves
-are builtins, so the numbers were pinned by measurement rather than transcription.
+    ``teffects`` has readable ``ado`` in ``ado/base/t/teffects.ado``, but the
+    estimators are builtins, so the numbers were pinned by measurement.
+    Regression adjustment fits one outcome regression per treatment arm and
+    averages the predicted counterfactuals:
 
-Reference on a synthetic sample (n = 500, true effect 1.5)::
+        PO(j) = mean_i x_i' b_j
+        ATE   = mean_i (x_i' b_1 - x_i' b_0)
+        ATET  = mean_{i: t_i = 1} (x_i' b_1 - x_i' b_0)
 
-    teffects ra (y age educ) (treat)
-        ATE        1.592426   .2430606     z 6.55
-        POmean(0)  44.25704   .3107156
-        POmean(1)  45.84947   .232849
+    Every point estimate was reproduced exactly against StataNow 19.5 on a
+    synthetic sample (ATE 1.592426, POmean(0) 44.25704, POmean(1) 45.84947,
+    ATET 1.635659).
 
-    teffects ra (y age educ) (treat), atet
-        ATET       1.635659   .2765799
-
-**What is reproduced exactly**: every point estimate. Regression adjustment fits one outcome
-regression per treatment arm and averages the predicted counterfactuals:
-
-    PO(j) = mean_i  x_i' b_j
-    ATE   = mean_i (x_i' b_1 - x_i' b_0)
-    ATET  = mean_{i: t_i = 1} (x_i' b_1 - x_i' b_0)
-
-which gives 1.592426 / 44.257040 / 45.849466 / 1.635659 against Stata's 1.592426 / 44.25704 /
-45.84947 / 1.635659.
-
-**What is NOT reproduced**: the robust standard errors.
-
-Six influence-function forms were tried against three different samples, with Stata's value as
-the target each time:
-
-===========================================  =========================  ==========
-form                                          result on seed 20261105   ratio
-===========================================  =========================  ==========
-fitted counterfactuals treated as data        0.0146934                  0.060
-outcome scores + coefficient terms            0.1827790                  0.752
-  same, on seeds 11 and 22                                              0.814 / 0.761
-the above plus a heuristic p-hat term         0.2436296                  1.002
-full GMM with the treatment-proportion moment 0.6288181                  2.587
-  same, on seeds 11 and 22                                              3.005 / 2.860
-===========================================  =========================  ==========
-
-The third row is the interesting one: adding ``-(t/p - (1-t)/(1-p)) * ATE`` to the influence
-function lands within 0.2% on the first seed, but 2% high on seed 11 and 2.5% low on seed 22.
-A term that is right on one sample and wrong in both directions on others is a coincidence, not
-a derivation -- so it is not shipped.
-
-The right place to look is ``_teffects_ra_gmm.ado``, which IS readable -- but reading it in
-round 68 shows it only SETS UP the GMM system and calls Stata's ``gmm`` command. The file is
-177 lines with no occurrence of influence/variance/psi/robust/score, so it contains no variance
-code at all. The variance is produced inside the builtin ``gmm``: the same kind of boundary as
-``rdrobust_vce``, where the estimator is visible and the sandwich is not.
-
-``se``/``z``/``p``/the interval therefore stay NaN, and a test pins them that way -- the same
-call made for ``rdrobust``.
-
-Round 68 re-measured the gap on nsw_dw.dta (8 covariates, ``teffects ra (re78 ...) (treat)``)
-so the limitation stays quantified rather than becoming folklore:
-
-    Stata e(b)[1,1]        = 1621.583081895851   this package: 1621.5830818958466
-    Stata sqrt(e(V)[1,1])  =   679.054055509282
-
-Every influence-function variant tried lands 2.9-3.4% LOW: the plain AIPW form gives 656.90
-(-3.26%), adding Var(beta) 657.66 (-3.16%), adding the E[X|T] estimation term 659.51 (-2.88%).
-Three independent refinements all move toward the target and stop short of it, which says a
-term is still missing rather than mis-scaled -- so none is shipped.
+    Notes
+    -----
+    Stata correspondence: ``teffects ra (y x) (t)`` (builtin estimator; the
+    ado sets up the GMM system and calls Stata's ``gmm``). Point estimates
+    match captured StataNow 19.5 output exactly, including on nsw_dw.dta.
+    The robust standard errors are NOT reproduced: six influence-function
+    forms were tried on three samples, each landing 2.9-3.4% low on nsw_dw,
+    and Stata's variance comes from the builtin ``gmm`` sandwich (no readable
+    variance code). ``se``/``z``/``p``/the interval stay NaN rather than
+    carrying a plausible guess; no agreement is claimed for them.
+    
 """
 
 from __future__ import annotations
@@ -96,7 +58,51 @@ def _interval_from_se(estimate: float, se: float, level: float = 0.95) -> dict:
 
 @dataclass(frozen=True)
 class TreatmentEffectsRaResults(ResultSerialisation):
-    """``teffects ra``: regression-adjustment treatment effects."""
+    """
+    Result of ``teffects ra`` (Stata's regression-adjustment treatment effects).
+
+    Returned by :func:`treatment_effects_ra` / :meth:`TreatmentEffectsRa.fit`.
+
+    Attributes
+    ----------
+    ate, atet : float
+        Average treatment effect and effect on the treated (Stata ``ATE``,
+        ``ATET``).
+    po_0, po_1 : float
+        Potential-outcome means for treatment levels 0 and 1 (Stata's
+        ``POmean`` rows).
+    nobs, treated : int
+        Observation count and number of treated units.
+    estimate : float
+        The selected estimand's value (``ate`` or ``atet``).
+    estimand : {'ATE', 'ATET'}
+        Which quantity ``estimate`` holds.
+    se, z, pvalue, ci_lower, ci_upper : float
+        Standard error, z statistic, two-sided p-value and 95% interval.
+        These are NaN when the exact variance is not available (see the
+        module docstring); ``variance_matches_stata`` records the status.
+    variance_matches_stata : bool, default=False
+        False because the influence-function variance is not complete for
+        this family; no Stata-match claim is made for the SE.
+
+    See Also
+    --------
+    treatment_effects_ra, TreatmentEffectsRa : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``. Point estimates reproduce captured StataNow 19.5
+    output exactly; the variance columns are deliberately NaN (measured gap,
+    not an approximation).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = treatment_effects_ra(y, t, X, estimand="atet")
+        res.estimate, res.po_0   # Stata: teffects ra (y x) (t), atet
+    
+    """
 
     ate: float
     po_0: float
@@ -156,19 +162,41 @@ class TreatmentEffectsRaResults(ResultSerialisation):
 
 
 class TreatmentEffectsRa:
-    """``teffects ra (depvar covariates) (treatment)`` -- regression adjustment.
+    """
+    ``teffects ra (depvar covariates) (treatment)`` — regression adjustment.
 
-    Class form of :func:`westata.teffects_ra` (R2.7).  Stata writes this subcommand with
-    a VARIABLE LIST, not a formula::
+    Class form of :func:`westata.teffects_ra` (R2.7). Stata writes this
+    subcommand with a VARIABLE LIST, not a formula, so construction goes
+    through :meth:`from_variables`, matching the other non-formula families.
+    ``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option and
+    the influence-function variance is part of the estimator (R1.5).
 
-        teffects ra (y age educ) (treat)
+    Attributes
+    ----------
+    response, treatment, covariates : object
+        Outcome, binary-treatment and covariate inputs.
+    estimand : {'ate', 'atet'}
+        Which effect to report. Enum source: n/a (validated by
+        ``_valid_estimand``; no named constant).
+    add_constant : bool
+        Whether an intercept is included in each arm's regression.
+    fweight, pweight : object or None
+        Optional Stata ``[fw=]`` / ``[pw=]`` weights.
+    model_name : str
+        ``'teffects_ra'``.
 
-    so construction takes the variable names through :meth:`from_variables`, matching
-    the other non-formula families (``Didregress``, ``RegressionAdjustment``); calling
-    it ``from_formula`` would be the "name lies" defect R3.2 removes.
+    Notes
+    -----
+    Stata correspondence: ``teffects ra``. See the module docstring for the
+    exact point estimates and the unresolved variance gap.
 
-    ``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option, and the
-    influence-function variance is part of the estimator (R1.5).
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = TreatmentEffectsRa.from_variables("y", "t", data, covariates=["x1", "x2"])
+        m.fit()   # Stata: teffects ra (y x1 x2) (t)
+    
     """
 
     model_name = "teffects_ra"
@@ -204,7 +232,48 @@ class TreatmentEffectsRa:
         fweight: Any = None,
         pweight: Any = None,
     ) -> "TreatmentEffectsRa":
-        """Build from a frame and column names -- ``teffects ra (y x) (t)``."""
+        """
+    Build from a frame and column names — ``teffects ra (y x) (t)``.
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and binary-treatment column names.
+    data : pandas.DataFrame
+        Estimation frame.
+    covariates : sequence of str or None, optional
+        Covariate columns; ``None`` uses no covariates.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report. No module-level enum constant; the set is
+        checked in ``_teffects_ra_impl``.
+    add_constant : bool, default=True
+        Prepend an intercept to the covariate matrix.
+    fweight : array-like or None, optional
+    pweight : array-like or None, optional
+        Stata ``[fw=]`` / ``[pw=]`` weights; both enter the weighted fits,
+        only ``fweight`` expands the reported observation count. Supplying
+        both raises ``ConsistencyError``.
+
+    Returns
+    -------
+    TreatmentEffectsRa
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``; weights were measured against StataNow 19.5
+    (``[fw=w]`` and ``[pw=w]`` move the estimate identically, only e(N)
+    differs).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = TreatmentEffectsRa.from_variables("y", "t", data, covariates=["x"], estimand="atet")
+        m.fit()   # Stata: teffects ra (y x) (t), atet
+    
+        """
 
         frame = data
         columns = [outcome, treatment] if covariates is None else [outcome, treatment, *covariates]
@@ -225,7 +294,31 @@ class TreatmentEffectsRa:
         )
 
     def fit(self, *, level: float = 0.95) -> TreatmentEffectsRaResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """
+    Estimate. No ``cov_type`` — see the class docstring.
+
+    Parameters
+    ----------
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(#)``).
+
+    Returns
+    -------
+    TreatmentEffectsRaResults
+        The selected estimand, both POmeans and the inference columns.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``; exact point estimates, variance unresolved.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = TreatmentEffectsRa.from_variables("y", "t", data, covariates=["x"]).fit(level=0.9)
+        res.ci_lower   # Stata: teffects ra (y x) (t), level(90)
+    
+        """
 
         return _teffects_ra_impl(
             self.response,
@@ -247,7 +340,39 @@ def treatment_effects_ra(
     estimand: str = "ate",
     add_constant: bool = True,
 ) -> TreatmentEffectsRaResults:
-    """Fit Stata's ``teffects ra`` -- thin wrapper over :class:`westata.TeffectsRa`."""
+    """
+    Fit Stata's ``teffects ra`` — thin wrapper over :class:`TreatmentEffectsRa`.
+
+    Parameters
+    ----------
+    response : array-like
+    treatment : array-like
+    covariates : array-like
+        Outcome, 0/1 treatment and ``(n, k)`` covariate matrix.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report. No module-level enum constant; the set is
+        checked in ``_teffects_ra_impl``.
+    add_constant : bool, default=True
+        Prepend an intercept to the covariates.
+
+    Returns
+    -------
+    TreatmentEffectsRaResults
+        Carries ``ate``, ``atet``, ``po_0``/``po_1`` and the inference columns.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``; point estimates match captured StataNow 19.5
+    output exactly, the robust variance is deliberately NaN.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = treatment_effects_ra(y, t, X)   # Stata: teffects ra (y x) (t)
+        res.ate
+    
+    """
 
     return _teffects_ra_impl(
         response,
@@ -269,10 +394,38 @@ def _teffects_ra_impl(
     pweight: Any = None,
     level: float = 0.95,
 ) -> TreatmentEffectsRaResults:
-    """Regression-adjustment treatment effect, as ``teffects ra (y x) (t)``.
+    """
+    Regression-adjustment treatment effect (``teffects ra (y x) (t)`` implementation).
 
-    ``covariates`` is an ``(n, k)`` array; a constant column is prepended unless
-    ``add_constant`` is False.
+    Parameters mirror :func:`treatment_effects_ra` and add ``fweight``,
+    ``pweight`` and ``level``. See :meth:`TreatmentEffectsRa.from_variables`
+    for full descriptions.
+
+    Returns
+    -------
+    TreatmentEffectsRaResults
+        Point estimates and available inference.
+
+    Raises
+    ------
+    ConsistencyError, UnsupportedError
+        Shape disagreement, a treatment other than 0/1, an estimand outside
+        ``ate``/``atet``, both weight types, or an unidentified arm.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``. ``fweight`` and ``pweight`` were measured against
+    StataNow 19.5 (identical estimates, different e(N)); the SE follows the
+    one-step GMM sandwich only for the unweighted case and otherwise stays
+    NaN rather than being fabricated.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _teffects_ra_impl(y, t, X, estimand="ate")
+        res.ate   # Stata: teffects ra (y x) (t), ate
+    
     """
 
     y = np.asarray(response, dtype=float).reshape(-1)

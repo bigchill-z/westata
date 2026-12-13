@@ -44,7 +44,22 @@ __all__ = [
 
 
 class ExpListError(ValueError):
-    """Raised when text does not conform to Stata's ``exp_list`` grammar."""
+    """Raised when text does not conform to Stata's ``exp_list`` grammar (no Stata equivalent — a pure-Python parse error).
+
+    Notes
+    -----
+    Mirrors the grammar of ``[U] exp_list``; a parse failure is a Python
+    ``ValueError`` carrying the offending text, not a Stata ``r()`` code.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        try:
+            parse_exp_list("mean = ")
+        except ExpListError:
+            pass   # (no Stata equivalent — malformed exp_list)
+    """
 
 
 @dataclass(frozen=True)
@@ -53,6 +68,18 @@ class StoredResults:
 
     ``r`` and ``e`` hold scalars; ``b`` and ``se`` map coefficient names. These are exactly
     the four tables ``specname`` can reach.
+
+    Attributes
+    ----------
+    r, e, b, se : mapping of str to float
+        The four Stata storage tables (``r()``, ``e()``, ``_b[]``, ``_se[]``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        stored = StoredResults(r={"mean": 42.0})   # Stata: r(mean) after summarize
+        stored.lookup("r", "mean")
     """
 
     r: Mapping[str, float] = field(default_factory=dict)
@@ -270,7 +297,20 @@ class StatisticGroup:
 
 @dataclass(frozen=True)
 class ParsedExpressionList:
-    """A parsed ``exp_list``, ready to evaluate against one replicate's results."""
+    """A parsed ``exp_list``, ready to evaluate against one replicate's results (Stata ``exp_list``, e.g. bootstrap's ``(name: exp)``).
+
+    Attributes
+    ----------
+    groups : tuple of StatisticGroup
+        The parenthesised groups, each holding named statistics.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        parsed = parse_exp_list("(location: mean=r(mean))")
+        parsed.evaluate(StoredResults(r={"mean": 42.0}))   # Stata: bootstrap ... (location: mean=r(mean))
+    """
 
     groups: tuple[StatisticGroup, ...]
 
@@ -366,6 +406,23 @@ def parse_exp_list(text: str) -> ParsedExpressionList:
     Accepts either the fully parenthesised form (``(location: mean=r(mean))``) or the bare
     form Stata allows at top level (``or=(exp(_b[mpg]))``, ``_b[x1]``), which is what the
     manual's later examples use.
+
+    Parameters
+    ----------
+    text : str
+        The ``exp_list`` source text, in Stata's ``[U] exp_list`` grammar.
+
+    Returns
+    -------
+    ParsedExpressionList
+        Parsed groups, ready to ``.evaluate(stored)``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        parsed = parse_exp_list("(location: mean=r(mean))")   # Stata: exp_list (location: mean=r(mean))
+        parsed.names
     """
 
     source = text.strip()

@@ -1,43 +1,29 @@
-"""Harris-Tzavalis (1999) panel unit-root test, transcribed from Stata's own source.
+"""
+    Harris-Tzavalis (1999) panel unit-root test (Stata ``xtunitroot ht``).
 
-Follows ``ado/base/_/_xturht.ado``. Like ``xtunitroot_llc.py`` and ``xtunitroot_ips.py``, this file quotes the
-source's constants rather than inferring them, because the published corrections differ between papers in the third
-decimal and the whole point of the test is the small-sample correction.
+    Follows ``ado/base/_/_xturht.ado``. Its finite-sample corrections are
+    quoted from the source rather than inferred, because published variants
+    differ in the third decimal and the correction is the point of the test.
+    On the within-transformed series (demeaned, or detrended under ``trend``):
 
-Audit 6.11 recorded that FOUR of Stata's six panel unit-root tests are missing outright -- ``ht``, ``breitung``,
-``fisher``, ``hadri``. This module is the first; the sibling modules take the others.
+        rho = sum_i sum_t lag * target / sum_i sum_t lag^2
+        z   = (rho - mean) / sqrt(var),   p = Phi(z)
 
-The test
---------
-On the within-transformed series (each panel demeaned, or detrended under ``trend``):
+    where ``mean``/``var`` depend on ``T`` and the deterministic model:
+    model 1 (noconstant) mean 1, model 2 (constant) ``1 - 3/(T+1)``, model 3
+    (trend) ``1 - 15/(2(T+2))``, with the matching ``var`` formulas from the
+    ado. A pooled AR(1) on raw levels would sit at its null mean for every
+    DGP, so the within transform is not optional. ``altt`` shortens the
+    series by one period (Stata's ``, altt``) and every moment uses that
+    count.
 
-1. Stack ``y_it`` on ``y_i,t-1`` with no constant and take the pooled slope:
-
-       rho = sum_i sum_t lag * target  /  sum_i sum_t lag^2
-
-2. Compare ``rho`` against its null distribution under a unit root, which depends on the number of periods and on
-   the deterministic specification:
-
-       model 1 (noconstant):  mean = 1
-                              var  = (1/N) 2 / (T (T-1))
-       model 2 (constant):    mean = 1 - 3/(T+1)
-                              var  = (1/N) 3(17T^2 - 20T + 17) / (5 (T-1) (T+1)^3)
-       model 3 (trend):       mean = 1 - 15/(2(T+2))
-                              var  = (1/N) 15(193T^2 - 728T + 1147) / (112 (T+2)^3 (T-2))
-
-3. ``z = (rho - mean) / sqrt(var)`` and ``p = Phi(z)``.
-
-WHY THE WITHIN TRANSFORM IS NOT OPTIONAL. ``_xturht.ado`` subtracts each panel's own mean before the pooled
-regression (lines 115-119). A pooled AR(1) on raw levels is near 1 by construction, so the statistic would sit at
-its null mean for every DGP and the test would never reject anything.
-
-``altt`` SHORTENS THE SERIES BY ONE PERIOD: the alternative-hypothesis option loses an observation to the lag
-(lines 140-145), and every mean and variance above is a function of that count. Using ``T`` where the source uses
-``T - 1`` shifts the statistic most on the short panels these tests exist for.
-
-MEASURED on StataNow 19.5 (20 panels x 12 periods, random-walk DGP): ``xtunitroot ht y`` gives
-
-    rho  0.7716      z  0.0453      p  0.5181
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot ht`` (``_xturht.ado``). Measured on
+    StataNow 19.5 (20 panels x 12 periods, random walk): ``rho 0.7716``,
+    ``z 0.0453``, ``p 0.5181``, reproduced by the transcribed formulas.
+    Reference: Harris and Tzavalis (1999), Econometric Reviews 18:297-327.
+    
 """
 
 from __future__ import annotations
@@ -52,7 +38,47 @@ from scipy import stats as _stats
 
 @dataclass(frozen=True)
 class HarrisTzavalisResults:
-    """What ``xtunitroot ht`` reports: the pooled coefficient, its null, and the normalised statistic."""
+    """
+    What ``xtunitroot ht`` reports: pooled coefficient, null and z statistic.
+
+    Attributes
+    ----------
+    statistic : float
+        Normalised z statistic; Stata's ``z`` (also exposed as ``z`` in
+        :meth:`as_dict`).  A real-valued test statistic, so its domain is the
+        real line rather than a finite string set.  Enum source: n/a (data
+        field; no named constant).
+    pvalue : float
+        Normal p-value of ``z`` (Stata ``p``).
+    coefficient : float
+        Pooled within AR(1) slope ``rho`` (Stata ``rho`` via ``as_dict``).
+    null_mean, null_variance : float
+        Finite-sample null moments for the selected model.
+    panels, periods : int
+        Panel count and mean usable period count (``r(N_g)``, ``r(N_t)``);
+        ``as_dict`` also gives ``N = panels * periods``.
+    model : {1, 2, 3}
+        1 = noconstant, 2 = constant, 3 = trend.
+    test : str, default="harris-tzavalis"
+        Test label.
+
+    See Also
+    --------
+    harris_tzavalis : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot ht``; the measured reference fixture is described
+    in :func:`harris_tzavalis`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = harris_tzavalis(panel, "y", "id", "year")  # Stata: xtunitroot ht y
+        res.statistic, res.pvalue
+    
+    """
 
     statistic: float
     pvalue: float
@@ -87,7 +113,28 @@ class HarrisTzavalisResults:
     to_dict = as_dict
 
     def to_frame(self) -> Any:
-        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+        """
+    A one-row frame of the reported scalars.
+
+    Mirrors the other ``xtunitroot`` result objects; columns come from
+    :meth:`as_dict`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row with {\"rho\", \"z\", \"p\", null moments and counts}.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot ht``; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: return list after xtunitroot ht y
+    
+        """
 
         import pandas as pd
 
@@ -105,16 +152,62 @@ def harris_tzavalis(
     constant: bool = True,
     altt: bool = False,
 ) -> HarrisTzavalisResults:
-    """Run the Harris-Tzavalis panel unit-root test.
+    """
+    Run the Harris-Tzavalis panel unit-root test (Stata ``xtunitroot ht``).
+
+    The series are first demeaned (or detrended) within each panel, with the
+    target and lag series centred separately as ``_xturht.ado`` does. The
+    pooled slope ``rho`` is compared with the finite-sample null mean and
+    variance for the selected model (noconstant / constant / trend), and the
+    normalised ``z = (rho - mean) / sqrt(var)`` gives ``p = Phi(z)``.
+
+    Option mapping: ``trend`` is Stata ``, trend`` (model 3), ``constant=False``
+    with ``trend=False`` is ``, noconstant`` (model 1), ``altt`` is ``, altt``
+    (series shortened by one period). The null is a unit root.
 
     Parameters
     ----------
-    trend:
-        Detrend each panel instead of demeaning it (Stata's ``trend``, model 3).
-    constant:
-        Include the panel mean; ``False`` with ``trend=False`` is Stata's ``noconstant`` (model 1).
-    altt:
-        Shorten the series by one period for the lag, as Stata's ``altt`` does.
+    data : pandas.DataFrame
+        Long panel containing ``variable``, ``entity`` and ``time``.
+    variable : str
+        Outcome column, Stata's ``depvar``.
+    entity : str
+        Panel identifier (``tsset`` panel variable).
+    time : str
+        Time identifier (``tsset`` time variable).
+    trend : bool, default=False
+        Detrend each panel rather than demean it (Stata ``, trend``).
+    constant : bool, default=True
+        Include the panel mean; with ``trend=False``, ``False`` is Stata's
+        ``, noconstant``.
+    altt : bool, default=False
+        Shorten the series by one period for the lag (Stata ``, altt``).
+
+    Returns
+    -------
+    HarrisTzavalisResults
+        Carries ``coefficient`` (rho), ``statistic`` (z), ``pvalue``,
+        ``null_mean``/``null_variance`` and the model number.
+
+    Raises
+    ------
+    ValueError
+        No panel with two observations, no variation in the lagged series,
+        or a panel too short for the selected specification.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot ht`` (``_xturht.ado``). The default specification on
+    the 20x12 StataNow 19.5 fixture gives ``rho 0.7716``, ``z 0.0453``,
+    ``p 0.5181``, matching all printed digits.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = harris_tzavalis(panel, "y", "id", "year", trend=True)
+        res.statistic   # Stata: xtunitroot ht y, trend
+    
     """
 
     frame = data[[entity, time, variable]].dropna().sort_values([entity, time])
@@ -210,7 +303,38 @@ def harris_tzavalis(
     )
 
 class HarrisTzavalis:
-    """Class form of :func:`harris_tzavalis` (R2.7), matching the other ``xtunitroot`` sub-tests."""
+    """
+    Class form of :func:`harris_tzavalis` (Stata ``xtunitroot ht``).
+
+    Follows the other ``xtunitroot`` estimator classes: construct with
+    ``from_variables`` (or the array-style ``__init__``), then call ``fit``.
+
+    Attributes
+    ----------
+    data : pandas.DataFrame
+        The panel data in long form.
+    variable, entity, time : str
+        Names of the outcome, panel-identifier and time columns.
+    trend : bool
+        Stata's ``, trend`` flag.
+    constant : bool
+        Whether to include a constant (Stata's ``noconstant`` negation).
+    altt : bool
+        Stata's ``altt`` alternative (trend-stationarity/null with trend).
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot ht``. See :func:`harris_tzavalis` for
+    the measured agreement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = HarrisTzavalis.from_variables(panel, "y", "id", "year").fit()
+        res.coefficient   # Stata: xtunitroot ht y
+
+    """
 
     def __init__(
         self,
@@ -261,6 +385,31 @@ class HarrisTzavalis:
         return cls(data, variable, entity, time, trend=trend, constant=constant, altt=altt)
 
     def fit(self) -> HarrisTzavalisResults:
+        """
+    Run the Harris-Tzavalis test with this instance's settings.
+
+    Parameters
+    ----------
+    level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    HarrisTzavalisResults
+        Pooled rho, normalised z and p-value.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot ht``; measured rho 0.7716, z 0.0453, p 0.5181 on the
+    20x12 StataNow 19.5 fixture (see :func:`harris_tzavalis`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = HarrisTzavalis.from_variables(panel, "y", "id", "year").fit()  # Stata: xtunitroot ht y
+        res.statistic
+    
+        """
         return harris_tzavalis(
             self.data,
             self.variable,

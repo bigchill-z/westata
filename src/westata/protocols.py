@@ -25,7 +25,23 @@ class SSC:
         Apply the ``G / (G - 1)`` cluster correction on top of ``adj``.
     df:
         Which convention to use for the t/z degrees of freedom.  ``"stata"``
-        follows the corresponding Stata command's default.
+        follows the corresponding Stata command's default. Enum source: n/a
+        (string convention; no named constant — validated as a string in
+        ``westata.estimators.hdfe``).
+
+    Attributes
+    ----------
+    adj, cluster_adj : bool
+        Small-sample correction flags (see Parameters).
+    df : str
+        Degrees-of-freedom convention (see Parameters).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        ssc = SSC(adj=True, cluster_adj=True, df="stata")   # Stata: regress ..., vce(cluster id) small-sample df
+        ssc.adj
     """
 
     adj: bool = True

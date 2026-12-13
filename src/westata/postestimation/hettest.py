@@ -71,24 +71,48 @@ _METHODS = ("normal", "iid", "fstat")
 
 
 class HetTestResults:
-    """The Breusch-Pagan/Cook-Weisberg heteroskedasticity test.
+    """Result of Stata's ``estat hettest`` (Breusch-Pagan / Cook-Weisberg).
+
+    Returned by :func:`estat_hettest`. The fields mirror what Stata prints as
+    ``r(chi2)``/``r(F)``, ``r(df)`` and ``r(p)`` for the simultaneous test.
 
     Attributes
     ----------
-    method:
-        ``"normal"`` (the default), ``"iid"`` or ``"fstat"``.
-    statistic, df, pvalue:
-        The reported test statistic, its degrees of freedom and the upper-tail
-        p-value.  For ``method="fstat"`` ``df`` is the numerator df and
-        ``df_denom`` holds the denominator.
-    df_denom:
-        Denominator df, only for ``method="fstat"``.
-    variables:
-        The auxiliary regressors used.  Empty means the fitted values were used,
-        which is Stata's behaviour with no varlist.
-    label:
+    method : {'normal', 'iid', 'fstat'}
+        Which statistic is reported. Enum source:
+        ``westata.postestimation.hettest._METHODS``.
+    statistic : float
+        The test statistic: ``e(mss)/2`` (``'normal'``), ``e(N)*e(r2)``
+        (``'iid'``), or the auxiliary regression's F (``'fstat'``).
+    df : float
+        Degrees of freedom: numerator df for ``method='fstat'``.
+    pvalue : float
+        Upper-tail p-value (chi-squared, or F for ``method='fstat'``).
+    df_denom : float or None
+        Denominator df, populated only for ``method='fstat'``; otherwise ``None``.
+    variables : tuple of str
+        Auxiliary regressors used. Empty means the fitted values were used --
+        Stata's behaviour when no varlist is given.
+    label : str
         Stata's ``Variable:``/``Variables:`` line, e.g. ``"Fitted values of mpg"``
         or ``"All independent variables"``.
+
+    See Also
+    --------
+    estat_hettest : Compute this result.
+
+    Notes
+    -----
+    All statistics were measured against captured StataNow 19.5 output; see
+    :func:`estat_hettest`. Stata refuses this test after robust/clustered VCE
+    and on pweighted data, and so does the producing function.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_hettest(model, method="fstat")  # Stata: estat hettest, fstat
+        res.statistic, res.df, res.df_denom, res.pvalue
     """
 
     __slots__ = (
@@ -457,36 +481,75 @@ def estat_hettest(
     rhs: bool = False,
     mtest: str | None = None,
 ) -> Any:
-    """Stata's ``estat hettest`` (Breusch-Pagan / Cook-Weisberg).
+    """Breusch-Pagan / Cook-Weisberg heteroskedasticity test; Stata ``estat hettest``.
+
+    The auxiliary regression is the standardised squared residual on the fitted
+    values when no varlist is given -- Stata's behaviour in ``hettest.ado:110-115``,
+    which is NOT the same test as ``rhs=True`` (all regressors). Option mapping:
+    Stata ``, iid`` / ``, fstat`` / ``, rhs`` / ``, mtest()`` become
+    ``method="iid"`` / ``method="fstat"`` / ``rhs=True`` / ``mtest=...``.
+    Estimation weights are reused by the auxiliary regression; a robust or
+    clustered VCE, pweighted data and a ``noconstant`` fit are refused, as the
+    ado refuses them.
 
     Parameters
     ----------
-    result:
-        A fitted linear result that retained its design, residuals and weights.
-    method:
-        ``"normal"`` (default) reports ``e(mss)/2``; ``"iid"`` reports
-        ``e(N)*e(r2)``; ``"fstat"`` reports the auxiliary regression's ``F``.
-    variables:
-        Design columns for the auxiliary regression, named exactly as they appear
-        in ``result.design_matrix[1]`` (a factor level is e.g.
-        ``"foreign[T.Foreign]"``).  ``None`` or an empty sequence regresses on
-        the **fitted values**, which is Stata's behaviour with no varlist -- it
-        is not "all regressors"; use ``rhs=True`` for that.
-    rhs:
-        Stata's ``, rhs``: add every non-constant regressor to the auxiliary
-        regression (``hettest.ado:69-76``).  Combines with ``variables`` as a
-        union, exactly as the ado does.
-    mtest:
-        Request the per-regressor multiple-testing table.  As in
-        ``hettest.ado:126-128``, a single-regressor auxiliary regression drops
-        ``mtest()`` silently and only the simultaneous test is returned.
+    result : fitted linear result
+        A fit that retained its design matrix, residuals and weights; refit with
+        a ``from_formula`` constructor if ``design_matrix`` is absent.
+    method : {'normal', 'iid', 'fstat'}, default='normal'
+        Reported statistic. ``'normal'`` gives ``e(mss)/2`` (the default),
+        ``'iid'`` gives ``e(N)*e(r2)``, ``'fstat'`` gives the auxiliary
+        regression's F with denominator df in ``df_denom``. Enum source:
+        ``westata.postestimation.hettest._METHODS``.
+    variables : sequence of str, optional
+        Auxiliary regressors, named as source data variables (``'rep78'``, the
+        raw 1-5 column) or, failing that, design columns (``'foreign[T.Foreign]'``).
+        ``None`` or empty regresses on the fitted values -- Stata's no-varlist
+        behaviour, NOT "all regressors"; use ``rhs=True`` for that.
+    rhs : bool, default=False
+        Stata ``, rhs``: add every non-constant regressor to the auxiliary
+        regression (``hettest.ado:69-76``); unions with ``variables``.
+    mtest : {'bonferroni', 'holm', 'sidak', 'noadjust'} or None, optional
+        Request the per-regressor multiple-testing table. Enum source:
+        ``westata.postestimation.mtest.MTEST_METHODS``. As in ``hettest.ado:126-128``,
+        a single-regressor auxiliary regression drops ``mtest()`` silently and
+        only the simultaneous test is returned.
+
+    Returns
+    -------
+    HetTestResults or MTestResults
+        ``HetTestResults`` carries ``statistic``, ``df``, ``pvalue``, ``variables``
+        and ``label`` (``df_denom`` only for ``method='fstat'``). When ``mtest``
+        is requested on a multi-regressor auxiliary regression, returns
+        ``MTestResults`` instead (``to_frame()`` gives the per-variable table).
 
     Raises
     ------
     ValueError
-        For a robust/clustered VCE, pweighted data, a noconstant fit, an
-        inconsistent ``method``/option combination, or when the design was not
-        retained.
+        Robust/clustered VCE, pweighted data, a ``noconstant`` fit, an
+        inconsistent ``method``/``mtest`` combination (``iid``/``fstat`` with
+        ``mtest``), unknown regressors, a non-positive residual variance, or a
+        design that was not retained. Stata refuse these as ``r(198)``/``r(459)``.
+
+    See Also
+    --------
+    estat_imtest : Cameron & Trivedi's information-matrix test (White's test).
+
+    Notes
+    -----
+    Mirrors Stata's ``estat hettest`` (``hettest.ado``). The default statistic is
+    ``e(mss)/2``, not ``N*R2``; ``method='iid'`` is ``N*R2`` and ``method='fstat'``
+    the auxiliary F. All statistics were measured against captured StataNow 19.5
+    output (e.g. chi2(1)=7.89 vs chi2(2)=24.17 on ``regress mpg weight foreign``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_hettest(model, method="iid", rhs=True)  # Stata: estat hettest, iid rhs
+        res.statistic, res.pvalue
     """
 
     normalized = str(method).strip().lower()

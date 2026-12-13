@@ -54,19 +54,49 @@ __all__ = ["RcmResults", "rcm"]
 
 @dataclass(frozen=True)
 class PlaceboRow:
-    """One row of Stata's placebo table -- the real unit or one fake unit/time.
+    """One row of Stata's ``rcm`` placebo table; real unit or one fake unit/time.
 
-    MEASURED on StataNow 19.5, the in-space table prints four columns per row:
+    Returned inside :class:`PlaceboResults`. MEASURED on StataNow 19.5, the
+    in-space table prints four columns per row::
 
         Unit |  Pre MSPE  Post MSPE   Post/Pre MSPE    Pre MSPE of Fake Unit/
              |                                       Pre MSPE of Treated Unit
            1 |    0.0108     0.3271        30.2222                    1.0000
            2 |    0.0043     0.0110         2.5361                    0.4005
 
-    so ``pre_mspe`` is the mean squared prediction error BEFORE the fake treatment, ``post_mspe`` the same after it,
-    ``ratio`` their quotient (larger means a more decisive break, which is what makes a placebo convincing), and
-    ``relative_pre`` the fake unit's pre-MSPE against the real treated unit's -- a check that the fake is fitted about as
-    well as the real one, without which the ratio is not comparable.
+    ``ratio`` is ``post_mspe / pre_mspe`` (larger means a more decisive break,
+    which is what makes a placebo convincing); ``relative_pre`` checks that the
+    fake is fitted about as well as the real unit, without which the ratio is
+    not comparable.
+
+    Attributes
+    ----------
+    label : Any
+        Unit identifier (in-space) or period (in-time) of this placebo row.
+    pre_mspe : float
+        Mean squared prediction error BEFORE the fake treatment.
+    post_mspe : float
+        Mean squared prediction error AFTER the fake treatment.
+    relative_pre : float
+        Fake unit's pre-MSPE divided by the real treated unit's pre-MSPE.
+
+    See Also
+    --------
+    PlaceboResults : The in-space/in-time tables of rows like this one.
+    PlaceboRow.ratio : The ``Post/Pre MSPE`` column.
+
+    Notes
+    -----
+    Corresponds to a row of Stata's ``rcm`` placebo output. ``ratio()`` returns
+    ``nan`` when ``pre_mspe`` is zero, which Stata prints as ``.``. All values
+    were measured against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        row = result.placebo.in_space[0]
+        row.pre_mspe, row.ratio()   # Stata: rcm ..., placebo(inspace)
     """
 
     label: Any
@@ -84,14 +114,41 @@ class PlaceboRow:
 
 @dataclass(frozen=True)
 class PlaceboResults(ResultSerialisation):
-    """``rcm ..., placebo(...)``: the in-space and/or in-time robustness tables.
+    """``rcm ..., placebo(...)`` robustness tables; Stata ``rcm``.
 
-    Both tests work by re-running the WHOLE procedure with a fake treatment assignment and asking whether the real one
-    stands out. An in-space placebo replaces the treated UNIT; an in-time placebo replaces the treatment PERIOD on the real
-    unit. MEASURED on StataNow 19.5, the two print different headers:
+    Both tests re-run the WHOLE procedure with a fake treatment assignment and
+    ask whether the real one stands out. An in-space placebo replaces the
+    treated UNIT; an in-time placebo replaces the treatment PERIOD on the real
+    unit. MEASURED on StataNow 19.5, the two print different headers::
 
         Implementing in-space placebo test using fake treatment unit 2...
         Implementing in-time placebo test using fake treatment time 6...
+
+    Attributes
+    ----------
+    in_space : tuple of PlaceboRow
+        Rows from fake treated units; empty when no in-space test was run.
+    in_time : tuple of PlaceboRow
+        Rows from fake treatment periods; empty when no in-time test was run.
+
+    See Also
+    --------
+    PlaceboRow : One row of either table.
+    RcmResults.placebo : The placebo result carried on a fitted model.
+
+    Notes
+    -----
+    Corresponds to Stata's ``rcm ..., placebo(inspace)`` /
+    ``placebo(intime)``. ``str()`` renders both tables with Stata's headers and
+    columns, measured to the printed digits against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = rcm(y, x, unit, time, treated_unit=3, treatment_period=1989,
+                    placebo_unit=[2], placebo_period=[1985])
+        print(result.placebo)   # Stata: rcm ..., placebo(inspace) placebo(intime)
     """
 
     in_space: tuple[PlaceboRow, ...] = ()
@@ -130,7 +187,71 @@ class PlaceboResults(ResultSerialisation):
 
 @dataclass(frozen=True)
 class RcmResults(ResultSerialisation):
-    """Regression control method outcome."""
+    """Regression control method outcome; Stata ``rcm``.
+
+    Returned by :func:`rcm` and :meth:`RegressionControlMethod.fit`. ``str()``
+    renders Stata's prediction table (actual / predicted outcome and treatment
+    effect per post-treatment period, with the mean ATT).
+
+    Attributes
+    ----------
+    att : float
+        Average treatment effect over the post-treatment period; Stata's
+        ``e(att)``. Reproduced to ~1e-7 on the reference dataset.
+    unit : str
+        Treated unit identifier (Stata's ``trunit()``).
+    treatment_period : float
+        Period treatment begins (Stata's ``trperiod()``).
+    predictors : tuple of str
+        Control units selected by the search, in Stata's selection order.
+    coefficients : ndarray
+        OLS coefficients of the selected fit (intercept + selected donors).
+    pre_years, post_years : ndarray
+        Pre-/post-treatment periods used to fit and to average the effect.
+    actual, predicted : ndarray
+        Treated unit's observed and counterfactual outcomes, post-period.
+    pre_actual, pre_predicted : ndarray
+        Observed and fitted outcomes on the pre-period (fit diagnostics).
+    method : {'forward', 'lasso'}, default='forward'
+        How donor units were selected (no named constant; data field).
+        Enum source: n/a (data field; ``'lasso'`` uses :mod:`sklearn`
+        ``LassoCV`` and may select a different set than Stata).
+    estimate : {'ols'}, default='ols'
+        How the selected model is estimated; only ``ols`` is implemented.
+    criterion : {'aic', 'aicc', 'bic', 'mbic'}, default='aicc'
+        Selection criterion; matches ``rcm.ado:790-793``.
+    extra_regressors : Any or None
+        Additional regressor columns (Stata's ``indepvars``); ``None`` if none.
+    scope : tuple of int or None
+        Inclusive donor-count range searched; ``None`` when not constrained.
+    placebo_unit, placebo_period : sequence or None
+        Fake units / periods requested for placebo tests.
+    placebo : PlaceboResults or None
+        The in-space/in-time robustness tables, when placebo was requested.
+
+    See Also
+    --------
+    rcm : Fit this model from arrays.
+    RegressionControlMethod : Class form of the estimator.
+    PlaceboResults : Placebo robustness tables.
+
+    Notes
+    -----
+    Corresponds to Stata's ``rcm`` (Synth ``rcm`` package). When the donor set
+    is supplied explicitly the result matches Stata to the printed digits;
+    the automatic search reproduces Stata's selection on the reference dataset
+    but is not guaranteed to match its internal cross-validation path. All
+    numeric checks were measured against captured StataNow 19.5 output
+    (reference ATT ``-44.12853209`` on ``synth_smoking.dta``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = rcm(y, x, unit, time, treated_unit=3, treatment_period=1989,
+                    selected=[7, 8, 13])
+        print(result.att)   # Stata: rcm cigsale lnincome beer, trunit(3) trperiod(1989)
+    """
 
     att: float
     unit: str
@@ -268,13 +389,69 @@ def _fit(design: np.ndarray, target: np.ndarray) -> np.ndarray:
 
 
 class RegressionControlMethod:
-    """``rcm depvar predictors, unit() time() trunit() trperiod()`` -- regression control.
+    """Regression control estimator; Stata ``rcm depvar, unit() time() trunit() trperiod()``.
 
-    Class form of :func:`westata.rcm` (R2.7).  Stata passes variable names as options, so
-    construction goes through :meth:`from_variables` (R3.2).
+    Class form of :func:`rcm` (the functional wrapper is :func:`westata.rcm`).
+    Stata passes variable names as options, so construction from a frame goes
+    through :meth:`from_variables`; the array form is :func:`rcm`. Call
+    :meth:`fit` to obtain :class:`RcmResults`.
 
-    ``fit()`` takes no ``cov_type``: ``rcm`` reports a fixed placebo-based inference, not
-    a ``vce()`` switch (R1.5).
+    ``fit()`` takes no ``cov_type``: ``rcm`` reports a fixed placebo-based
+    inference, not a ``vce()`` switch.
+
+    Attributes
+    ----------
+    response, predictors, unit, time : Any
+        Equal-length panel inputs: outcome, candidate control variables, unit
+        identifier and period.
+    treated_unit : Any
+        Unit receiving treatment (Stata's ``trunit()``).
+    treatment_period : float
+        Period treatment begins (Stata's ``trperiod()``).
+    method : {'forward', 'lasso'}, default='forward'
+        Donor-selection method (no named constant; data field). Enum source:
+        n/a (data field; ``'forward'`` searches by ``criterion``, ``'lasso'``
+        uses ``LassoCV``).
+    estimate : {'ols'}, default='ols'
+        Estimation method for the selected model; only ``ols`` implemented.
+    criterion : {'aic', 'aicc', 'bic', 'mbic'}, default='aicc'
+        Donor-selection criterion.
+    extra_regressors : Any or None
+        Additional regressor columns (Stata's ``indepvars``).
+    scope : tuple of int or None
+        Inclusive donor-count range searched.
+    placebo_unit, placebo_period : sequence or None
+        Fake units / periods for placebo tests.
+    selected : sequence or None
+        Explicit donor set; when ``None`` a search is run.
+    max_predictors : int or None
+        Cap on the number of selected donors.
+    counit : sequence or None
+        Restrict the donor pool (Stata's ``counit()``).
+    preperiod, postperiod : sequence or None
+        Explicit pre-/post-treatment period sets.
+
+    See Also
+    --------
+    rcm : Functional wrapper returning :class:`RcmResults`.
+    RcmResults : Fitted outcome.
+    from_variables : Construct from a frame and column names.
+    fit : Estimate and return the result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``rcm`` (Synth ``rcm`` package). All numeric
+    behaviour was measured against captured StataNow 19.5 output; the
+    automatic search matches Stata on the reference dataset but does not
+    reproduce its internal cross-validation path in general.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = RegressionControlMethod(y, x, unit, time,
+                    treated_unit=3, treatment_period=1989)
+        result = model.fit()   # Stata: rcm y x, trunit(3) trperiod(1989)
     """
 
     model_name = "rcm"
@@ -415,7 +592,91 @@ def rcm(
     preperiod: Sequence[float] | None = None,
     postperiod: Sequence[float] | None = None,
 ) -> RcmResults:
-    """Fit Stata's ``rcm`` -- thin wrapper over :class:`westata.Rcm`."""
+    """Fit Stata's ``rcm`` regression control method; Stata ``rcm``.
+
+    Predicts the treated unit's post-treatment outcome from the control units'
+    pre-treatment outcomes and averages the gap over the post-period. Thin
+    functional wrapper over the same implementation as
+    :class:`RegressionControlMethod`; :class:`RcmResults` is returned.
+
+    Parameters
+    ----------
+    response : Any
+        Outcome vector for every (unit, period) row of a balanced panel.
+    predictors : Any
+        Candidate control-variable columns; accepted for API compatibility and
+        not used as regressors (genuine extra regressors go in
+        ``extra_regressors`` on the class form). ``None`` means no covariates.
+    unit : Any
+        Unit identifier per row.
+    time : Any
+        Period identifier per row.
+    treated_unit : Any
+        Unit receiving treatment; must appear in ``unit``.
+    treatment_period : float
+        Period treatment begins.
+    method : {'forward', 'lasso'}, default='forward'
+        Donor-selection method (no named constant; data field). ``'forward'``
+        searches by ``criterion``; ``'lasso'`` uses :mod:`sklearn` ``LassoCV``
+        and may select a different set than Stata. Enum source: n/a (value
+        domain inline; no named constant).
+    estimate : {'ols'}, default='ols'
+        Estimation method for the selected model (no named constant; data
+        field). Only ``ols`` is implemented; ``'lasso'`` is refused.
+    criterion : {'aic', 'aicc', 'bic', 'mbic'}, default='aicc'
+        Selection criterion (no named constant; data field), matching
+        ``rcm.ado:790-793``.
+    selected : sequence of Any, optional
+        Explicit donor units to use; reproduces Stata exactly when the same
+        set is chosen. ``None`` runs the automatic search.
+    max_predictors : int, optional
+        Cap on the number of selected donors.
+    counit : sequence of Any, optional
+        Restrict the donor pool to these control units (Stata's ``counit()``).
+    preperiod : sequence of float, optional
+        Explicit pre-treatment periods for fitting (Stata's ``preperiod()``).
+    postperiod : sequence of float, optional
+        Explicit post-treatment periods for averaging (Stata's
+        ``postperiod()``); must start at ``treatment_period``.
+
+    Returns
+    -------
+    RcmResults
+        Fitted result. ``att`` is the average treatment effect, ``predictors``
+        the selected donors, and ``str(result)`` renders Stata's prediction
+        table. See :class:`RcmResults` for all user-read fields.
+
+    Raises
+    ------
+    ConsistencyError
+        The panel lengths disagree, ``treated_unit`` is absent, ``counit`` /
+        period sets are invalid, or there are no control units.
+    UnsupportedError
+        ``estimate`` is not ``'ols'`` or ``method`` is not ``'forward'`` /
+        ``'lasso'``.
+
+    See Also
+    --------
+    RegressionControlMethod : Class form of the estimator.
+    RcmResults : Fitted outcome and its fields.
+
+    Notes
+    -----
+    Corresponds to Stata's ``rcm`` (Synth ``rcm`` package). With an explicit
+    ``selected`` set the result matches Stata to the printed digits; the
+    automatic search reproduces Stata's selection on the reference
+    ``synth_smoking.dta`` (ATT ``-44.12853209``) but is not guaranteed to match
+    its internal Mata cross-validation path. All numeric checks were measured
+    against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = rcm(y, x, unit, time, treated_unit=3, treatment_period=1989,
+                    selected=[7, 8, 13])
+        result.att   # Stata: rcm cigsale lnincome beer, trunit(3) trperiod(1989)
+    """
 
     return _rcm_impl(
         response,

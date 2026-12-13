@@ -7,10 +7,16 @@ depends on the window; reading across a row shows which effects the data can rul
 
 DEFAULTS, both of which matter for reproducing Stata:
     wlist   the windows from ``rdwinselect``, if not given
-    tlist   a grid spanning the 95% CI from a regression on the FIRST window, stepped in units of
+    tlist   a grid spanning the 95%% CI from a regression on the FIRST window, stepped in units of
             (upper-lower)/10 rounded to 0.01 -- see the ado's "Default tlist" block
 
 The CI half of the output comes from ``rdrbounds``: the set of ``t`` NOT rejected at level ``alpha``.
+
+Notes
+-----
+Stata correspondence: ``rdlocrand/rdsensitivity.ado``. Numerical consistency: the module
+transcribes the ado's grid and default-list construction; the randomization p-values are
+Monte Carlo and seed-dependent, so no digit-for-digit Stata-match claim is made.
 """
 
 from __future__ import annotations
@@ -25,7 +31,44 @@ from westata.estimators.rdwinselect import rdwinselect
 
 
 class RDSensitivityResults:
-    """Outcome of ``rdsensitivity``: the window-by-effect p-value grid and the confidence set."""
+    """Outcome of ``rdsensitivity``: the window-by-effect p-value grid and the confidence set (Stata ``rdsensitivity``).
+
+    Attributes
+    ----------
+    windows : list of float
+        Window half-widths scanned (the ``wlist`` grid).
+    effects : list of float
+        Hypothesised effects ``t`` (the ``tlist`` grid).
+    pvalues : list of list of float
+        ``pvalues[i][j]`` is the randomization p-value for ``H0: tau = effects[j]``
+        at ``windows[i]``.
+    ci : (float, float) or None
+        Confidence set of effects not rejected at level ``alpha``; ``None`` when
+        it could not be formed.
+    ci_level : float
+        Confidence level as a fraction (0.95 == 95%%).
+    reps : int
+        Number of permutations per grid point.
+    order : int
+        Polynomial order used for the underlying randomization test.
+
+    See Also
+    --------
+    rdsensitivity : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdsensitivity.ado``; attributes mirror its ``r(table)`` grid and
+    the ``r(ci)`` confidence set. Numerical consistency: p-values are Monte Carlo and
+    seed-dependent; no digit-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdsensitivity(y, x, reps=1000, seed=1)   # Stata: rdsensitivity y x, reps(1000)
+        res.pvalues[0][0]
+    """
 
     def __init__(
         self,
@@ -47,7 +90,7 @@ class RDSensitivityResults:
         self.order = order
 
     def to_dict(self) -> dict:
-        """The grid plus the confidence set."""
+        """The grid plus the confidence set, as a plain dict (Stata ``rdsensitivity``)."""
 
         return {
             "windows": list(self.windows),
@@ -61,7 +104,7 @@ class RDSensitivityResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per (window, effect) pair -- long form, which is what plots want."""
+        """One row per (window, effect) pair -- long form, which is what plots want (Stata ``rdsensitivity``)."""
 
         rows = []
         for window_index, window in enumerate(self.windows):
@@ -119,6 +162,71 @@ def rdsensitivity(
 
     ``windows=None`` derives the window list from ``rdwinselect``, as Stata does. ``effects=None``
     builds the default grid from the 95% CI on the first window.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable.
+    running : array_like
+        Outcome and running variable.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    windows : array_like, optional
+        Stata ``wlist()``; ``None`` derives them from ``rdwinselect``.
+    effects : array_like, optional
+        Stata ``tlist()``; ``None`` builds a grid spanning the 95% CI on the first window.
+    order : int, default=0
+        Polynomial order for the randomization test (Stata ``p()``).
+    kernel : {'uniform', 'triangular', 'epanechnikov'}, default='uniform'
+        Kernel for the polynomial path (Stata ``kernel()``). Enum source: the ``kernel``
+        check in ``westata.estimators.rdsensitivity``.
+    reps : int, default=1000
+        Number of permutations per grid point (Stata ``reps()``).
+    ci_level : float, default=0.95
+        Confidence level as a fraction (0.95 == 95%), not a percentage.
+    evalat : {'cutoff', 'means'}, default='cutoff'
+        Evaluation point for polynomial terms (Stata ``evalat()``). Enum source: the
+        ``evalat`` check in ``westata.estimators.rdsensitivity``.
+    statistic : {'diffmeans', 'ksmirnov', 'ranksum'}, default='diffmeans'
+        Test statistic (Stata ``statistic()``). Enum source: the ``statistic`` check
+        in ``westata.estimators.rdsensitivity``.
+    vce : {'hc1', 'hc2', 'hc3'}, optional
+        Large-sample variance estimator (Stata ``vce()``); ``None`` uses randomization inference.
+        Enum source: the ``vce`` check in ``westata.estimators.rdsensitivity``. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; these commands expose no ``cov_type`` argument.
+    ci_alpha : float, optional
+        Stata's alpha spelling of the confidence level: ``ci_level = 1 - ci_alpha``.
+        Cannot be combined with a non-default ``ci_level``.
+    seed : int, optional
+        Seed for the permutation generator.
+
+    Returns
+    -------
+    RDSensitivityResults
+        Carries ``windows``, ``effects``, the ``pvalues`` grid and the ``ci`` confidence set.
+
+    Raises
+    ------
+    ValueError
+        If ``evalat``, ``kernel``, ``statistic`` or ``vce`` is not one of the listed values,
+        or both ``ci_level`` and ``ci_alpha`` are supplied.
+
+    See Also
+    --------
+    rdwinselect : Supplies the default windows.
+    rdrbounds : Supplies the confidence set of non-rejected effects.
+
+    Notes
+    -----
+    Stata correspondence: ``rdlocrand/rdsensitivity.ado``. Numerical consistency: the grid and
+    default lists follow the ado; p-values are Monte Carlo and seed-dependent, so no
+    digit-for-digit Stata-match claim is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdsensitivity(y, x, reps=1000, seed=1)   # Stata: rdsensitivity y x, reps(1000)
+        res.pvalues[0][0]
     """
     if evalat not in {"cutoff", "means"}:
         raise ValueError(f"evalat must be 'cutoff' or 'means'; got {evalat!r}")

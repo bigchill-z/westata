@@ -19,7 +19,34 @@ from typing import Any, Mapping
 
 
 class EReturn(dict[str, Any]):
-    """Mapping of Stata ``e()`` scalars with item and attribute access."""
+    """Mapping of Stata ``e()`` scalars with item and attribute access.
+
+    Mirrors the scalars listed by Stata's ``ereturn list`` command: keys are
+    the bare scalar names (``"N"``, ``"r2"``, ...). Item access follows normal
+    mapping semantics and raises ``KeyError`` for a missing scalar, while
+    attribute access is deliberately forgiving and returns ``None`` for a
+    scalar that was not recorded -- the "this e() scalar is not stored" case.
+    Both the bare ``"N"`` and the ``"e(N)"`` spelling copied out of an
+    ``ereturn list`` listing are accepted as keys.
+
+    Attributes
+    ----------
+    (none beyond the inherited dict storage)
+        Every stored scalar is available as an item ``e["N"]`` and as an
+        attribute ``e.N``. Unrecorded scalars read as ``None`` via attribute
+        access; setting an attribute stores the corresponding key.
+
+    See Also
+    --------
+    westata.results.base.StataResults : Results object exposing ``e``.
+
+    Examples
+    --------
+    >>> e = EReturn({"N": 100, "r2": 0.81})
+    >>> e["N"], e.r2, e["e(N)"]
+    (100, 0.81, 100)
+    # Stata: ereturn list
+    """
 
     def __init__(
         self,

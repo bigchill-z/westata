@@ -58,7 +58,32 @@ _CRITICAL_TREND = {0.10: 0.119, 0.05: 0.146, 0.025: 0.176, 0.01: 0.216}
 
 @dataclass(frozen=True)
 class KpssRow:
-    """One lag order of the ``kpss`` table."""
+    """One lag order of the ``kpss`` table.
+
+    Attributes
+    ----------
+    lag : int
+        Bartlett bandwidth / lag order.
+    statistic : float
+        The KPSS statistic at this lag order.
+
+    See Also
+    --------
+    KpssResults : The full table of rows.
+    kpss : Compute this result.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``kpss`` output; no readable ado exists
+    (builtin). Values were measured against StataNow 19.5; see :func:`kpss`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = kpss(y, maxlag=4)  # Stata: kpss y, maxlag(4)
+        res.rows[0].statistic
+    """
 
     lag: int
     statistic: float
@@ -66,7 +91,51 @@ class KpssRow:
 
 @dataclass(frozen=True)
 class KpssResults:
-    """``kpss``: KPSS test for stationarity, one row per lag order."""
+    """KPSS test for stationarity, one row per lag order; Stata ``kpss``.
+
+    Returned by :func:`kpss`. The reported statistic is the maximum-lag row.
+
+    Attributes
+    ----------
+    rows : tuple of KpssRow
+        One row per lag order from 0 to ``maxlag``, each with ``lag`` and
+        ``statistic``.
+    trend : bool
+        Whether the null is trend stationarity (Stata's default); ``False`` is
+        level stationarity (``notrend``).
+    nobs : int
+        Observations used.
+    critical : dict of float to float
+        Critical values keyed by significance level (0.10, 0.05, 0.025, 0.01);
+        the trend table is used when ``trend=True``, else the level table.
+    name : str
+        Series name printed in the title and H0 line; empty keeps generic wording.
+    maxlag_explicit : bool
+        Whether ``maxlag`` was supplied by the caller (Stata prints "chosen by
+        Schwert criterion" only for the automatic choice).
+    statistic : float (property)
+        Reported statistic, taken at the maximum lag (``rows[-1].statistic``).
+    maxlag : int (property)
+        Maximum lag order (``rows[-1].lag``).
+
+    See Also
+    --------
+    KpssRow : One lag order.
+    kpss : Compute this result.
+    df_gls : DF-GLS unit-root test (opposite null).
+
+    Notes
+    -----
+    Corresponds to Stata's ``kpss`` builtin (no readable ``kpss.ado``). All
+    values were measured against StataNow 19.5; see :func:`kpss`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = kpss(y)  # Stata: kpss y
+        res.statistic, res.to_frame()
+    """
 
     rows: tuple[KpssRow, ...]
     trend: bool
@@ -175,15 +244,60 @@ def kpss(
     maxlag: int | None = None,
     name: str = "",
 ) -> KpssResults:
-    """KPSS test for stationarity, as ``kpss varname``.
+    """KPSS test for stationarity; Stata ``kpss``.
 
-    ``trend=True`` is Stata's DEFAULT (``trend stationary``); pass ``trend=False`` for its
-    ``notrend`` option. ``maxlag=None`` uses KPSS's rule, ``int(4*(n/100)**0.25)``. Supplying
-    ``maxlag`` explicitly also changes the printed Maxlag line, because Stata only says "chosen by
-    Schwert criterion" for the automatic choice.
+    Computes one row per lag order from 0 to the Bartlett bandwidth, each
+    re-weighting the autocovariances with its own kernel. Stata's bare command
+    tests TREND stationarity by default; ``trend=False`` selects ``notrend``
+    (level stationarity). Option mapping: Stata's ``notrend``/``maxlag(#)``
+    become ``trend=False``/``maxlag=``; ``name=`` supplies the printed label.
 
-    ``name`` is optional: Stata prints the variable name in the title and H0 line, but a bare
-    ndarray has no name, so the generic wording is kept when it is omitted.
+    Parameters
+    ----------
+    values : array-like
+        The series to test; finite entries are used, others dropped.
+    trend : bool, default=True
+        Null is trend stationarity (Stata's default); ``False`` is ``notrend``.
+    maxlag : int or None, optional
+        Maximum lag/bandwidth. ``None`` uses KPSS's rule
+        ``int(4*(n/100)**0.25)``; must be non-negative. Explicit values change
+        the printed Maxlag line (no "chosen by Schwert criterion").
+    name : str, default=''
+        Series name in the title and H0 line; empty keeps generic wording.
+
+    Returns
+    -------
+    KpssResults
+        ``rows`` of :class:`KpssRow` (``lag``, ``statistic``), plus ``trend``,
+        ``nobs``, ``critical`` (levels 0.10/0.05/0.025/0.01), ``name``,
+        ``maxlag_explicit`` and the ``statistic``/``maxlag`` properties.
+        ``to_frame()`` gives the table.
+
+    Raises
+    ------
+    ValueError
+        For fewer than 10 observations or a negative ``maxlag``.
+    ConsistencyError
+        When the long-run variance at some lag is not positive.
+
+    See Also
+    --------
+    df_gls : DF-GLS unit-root test (opposite null).
+
+    Notes
+    -----
+    Corresponds to Stata's ``kpss`` builtin; no ``kpss.ado`` source is
+    available, so the definition comes from its output and the standard KPSS
+    statistic. Values were measured against StataNow 19.5: on macro_swatson.dta's
+    ``inf`` the lag-0 statistic is 2.14 (trend), and statsmodels' level default
+    would instead report 0.3197 -- a different question.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = kpss(y, maxlag=4)  # Stata: kpss y, maxlag(4)
+        res.statistic, res.to_frame()
     """
 
     series = np.asarray(values, dtype=float).reshape(-1)

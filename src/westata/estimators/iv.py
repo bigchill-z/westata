@@ -375,32 +375,72 @@ _IV_TITLES = {
 class IV2SLS:
     """Two-stage least squares (Stata ``ivregress 2sls``).
 
+    Solves the same estimating equations as Stata's ``ivregress 2sls`` using
+    ``linearmodels.iv.IV2SLS`` for the point estimates; this class owns the
+    Stata-facing layer (covariance mapping, degrees of freedom, ``e()``
+    scalars).  Use :meth:`from_formula` for the usual
+    ``"y ~ exog + [endog ~ instruments]"`` syntax.
+
     Parameters
     ----------
-    endog:
-        Dependent variable, length ``n`` (linearmodels calls this
-        ``dependent``; it is named ``endog`` here for the Stata ``ivregress``
-        reading "the left-hand-side variable").
-    exog:
-        Exogenous regressors, ``n x k1``, including the constant when wanted.
-        ``None`` (or a zero-column array) fits a model without exogenous
-        regressors.
-    endog_instr:
-        Endogenous regressors, ``n x k2``.  May be ``None`` for a model without
+    endog : array_like
+        Dependent variable, length ``n`` (Stata's LHS variable; linearmodels
+        calls this ``dependent``).
+    exog : array_like or None
+        Included exogenous regressors, ``n x k1``, with the constant when
+        wanted.  ``None`` fits a model with no exogenous regressors.
+    endog_instr : array_like or None
+        Endogenous regressors, ``n x k2``.  ``None`` gives a model with no
         endogenous regressors (the estimator then reduces to OLS).
-    instruments:
-        Excluded instruments, ``n x p`` with ``p >= k2``.  Required whenever
+    instruments : array_like or None
+        Excluded instruments, ``n x p`` with ``p >= k2``; required whenever
         ``endog_instr`` has columns.
-    param_names:
-        Coefficient names in ``[exog..., endog_instr...]`` order.  Defaults to
+    param_names : sequence of str, optional
+        Coefficient names in ``[exog..., endog_instr...]`` order; defaults to
         ``x1, x2, ...`` for ``exog`` and ``endog1, ...`` for ``endog_instr``.
+    weights : array_like, optional
+        Stata observation weights, one per row.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Required whenever ``weights`` is given; Stata never guesses the type.
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.
+    **kwargs : Any
+        Rejected loudly: Stata's plural weight spellings (``fweights``, etc.)
+        are not keywords, and any other keyword is an error.
+
+    Attributes
+    ----------
+    params : ndarray
+        Estimated coefficients (from :meth:`fit`'s result).
+    bse, pvalues : ndarray
+        Standard errors and p-values from the fitted result.
+    e : dict
+        Stata ``e()`` block on the result, with ``chi2``, ``df_m``, ``F_first``,
+        ``N``, ``rmse`` and (for ``vce(cluster)``) ``N_clust``.
+
+    See Also
+    --------
+    from_formula : Build the model from an IV formula.
+    fit : Estimate the model and return a :class:`~westata.results.base.StataResults`.
+    IVLIML, IVGMM : Other ``ivregress`` estimators.
 
     Notes
     -----
-    Weights are supported and follow ``ivregress``: ``weight_type`` is required whenever
-    ``weights`` is given, because Stata never guesses it. ``e(N)`` is the effective sample
-    size (the weight sum for ``fweight``, the row count otherwise) and ``e(rss)`` is on the
-    normalised weight scale, matching ``regress``.
+    Mirrors Stata's ``ivregress 2sls`` (``[R] ivregress``).  Unlike OLS,
+    ``vce(robust)`` is HC0 (not HC1) and ``HC2``/``HC3`` are not available;
+    ``e(df_r)`` is stored as ``N`` because the slot doubles as the inference
+    degrees of freedom.  Both conventions are documented in the module
+    docstring.  The covariance and point estimates match captured StataNow 19.5
+    output to <= 1e-14 (``HC0`` vs ``vce(robust)``, ``HC1`` vs
+    ``vce(robust) small``).  Weights follow ``ivregress``: ``e(N)`` is the
+    effective sample size and ``e(rss)`` is on the normalised weight scale,
+    matching ``regress``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IV2SLS.from_formula("y ~ x1 + [endog ~ z1 + z2]", data)
+        res = model.fit()   # Stata: ivregress 2sls y x1 (endog = z1 z2)
     """
 
     _backend_cls = _LMIV2SLS
@@ -545,14 +585,72 @@ class IV2SLS:
     # -------------------------------------------------------------- builders
     @classmethod
     def from_formula(cls, formula: str, data: pd.DataFrame, **kwargs: Any) -> "IV2SLS":
-        """Build the model from ``"y ~ exog + [endog ~ instruments]"``.
+        """Build the model from an IV formula (Stata ``ivregress``).
 
-        The grammar is linearmodels' (and statsmodels') IV convention; parsing
-        is delegated to ``linearmodels.iv.IV2SLS.from_formula`` so that the
-        supported syntax is exactly the backend's.  Rows with missing values in
-        any of the used columns are dropped by linearmodels, and the same
-        sample is used for estimation and for ``cov_kwds['clusters']``
-        alignment.
+        Stata command: ``ivregress 2sls depvar [exog] (endog = instruments)``.
+        The grammar is linearmodels' IV convention, written as
+        ``"y ~ exog + [endog ~ instruments]"``; parsing is delegated to
+        ``linearmodels.iv.from_formula`` so the supported syntax is exactly the
+        backend's.  A constant is added automatically unless the formula
+        suppresses it, matching Stata's default (Stata's ``hascons`` is
+        accepted as a keyword; ``noconstant``/``-1`` in the formula suppresses
+        the constant).  ``absorb()``/``dfabsorb()`` are refused because the
+        backend cannot reproduce Stata's absorbed dimensions.
+
+        Rows with missing values in any column used by the formula are dropped
+        before parsing (Stata's listwise deletion), and the same sample aligns
+        the estimation data and ``cov_kwds['clusters']``.
+
+        Parameters
+        ----------
+        formula : str
+            IV formula, e.g. ``"y ~ x1 + [endog ~ z1 + z2]"``.
+        data : pandas.DataFrame
+            Frame holding the variables named in ``formula``.
+        **kwargs : Any
+            ``weights`` (array or column name), ``weight_type`` (one of
+            ``fweight/aweight/pweight/iweight``; Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``), ``subset`` (Stata
+            ``if``/``in``), ``hascons``, and the ``absorb``/``dfabsorb``
+            options; all others are rejected with ``TypeError``.
+
+        Returns
+        -------
+        IV2SLS
+            A model whose :meth:`fit` produces a
+            :class:`~westata.results.base.StataResults` with ``params``/``bse``/
+            ``pvalues`` and the Stata ``e()`` block.
+
+        Raises
+        ------
+        TypeError
+            If ``data`` is not a :class:`pandas.DataFrame` or an unexpected
+            keyword is passed.
+        UnsupportedError
+            For ``absorb``/``dfabsorb`` or Stata's plural weight keywords.
+        WeightError
+            If ``weights`` is given without a valid ``weight_type``.
+
+        See Also
+        --------
+        IV2SLS : The model constructor and its parameters.
+        fit : Estimate the model.
+
+        Notes
+        -----
+        Mirrors Stata's ``ivregress`` (``[R] ivregress``).  Automatic constant
+        insertion and listwise deletion match Stata; ``hascons`` yields the
+        same coefficients as ``noconstant`` but counts the constant in
+        ``e(df_m)``, as in Stata.  Parsing is delegated to linearmodels, and the
+        resulting estimates are measured against captured StataNow 19.5 output
+        (e.g. ``ivregress 2sls`` on a 140x14 panel agrees to <= 1e-14).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = IV2SLS.from_formula("y ~ x1 + [endog ~ z1 + z2]", data)
+            model.fit()   # Stata: ivregress 2sls y x1 (endog = z1 z2)
         """
 
         # ``weights``/``weight_type`` are legal here, so they come out BEFORE the
@@ -713,23 +811,74 @@ class IV2SLS:
         ssc: SSC | None = None,
         level: float | None = None,
     ) -> StataResults:
-        """Estimate the model and return a Stata-conformant result object.
+        """Estimate an IV model and return a Stata-conformant result (``ivregress``).
+
+        Stata command: ``ivregress 2sls depvar [exog] (endog = instruments) [, vce() small level()]``.
+        Option mapping: ``cov_type=`` is Stata's ``vce()`` (note the IV-specific
+        meanings below); ``ssc=ssc.adj`` corresponds to Stata's ``small``;
+        ``cov_kwds={'clusters': labels}`` supplies ``vce(cluster id)``;
+        ``level=`` is Stata's ``level()``.
 
         Parameters
         ----------
-        cov_type:
-            ``None``/``"nonrobust"``, ``"HC0"``, ``"HC1"`` or ``"cluster"``.
-            ``None`` selects Stata's default for ``ivregress`` (unadjusted).
-            ``"HC0"`` corresponds to Stata's ``vce(robust)`` and ``"HC1"`` to
-            ``vce(robust) small``; ``"cluster"`` is CR0 unless ``ssc.adj`` is on
-            (Stata's ``small``).  See the module docstring.
-        cov_kwds:
-            ``{"clusters": labels}`` for ``cov_type="cluster"``; must be empty
-            otherwise.
-        ssc:
+        cov_type : {'nonrobust', 'HC0', 'HC1', 'cluster', 'HAC', 'robust'} or None, optional
+            Stata ``vce()``.  ``None`` selects Stata's IV default (unadjusted).
+            ``'robust'`` resolves to ``HC0`` (Stata's ``vce(robust)`` for
+            ``ivregress``; unlike OLS, NOT HC1); ``HC1`` is
+            ``vce(robust) small``; ``cluster`` is CR0 unless ``ssc.adj`` is on.
+            ``HC2``/``HC3`` are rejected (no IV analogue in Stata).  Enum
+            source: ``westata.estimators.iv._IV_COV_TYPES`` (subset of
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``).
+        cov_kwds : mapping, optional
+            ``{"clusters": labels}`` for ``cov_type="cluster"`` (aliases
+            ``'groups'``/``'cluster'`` accepted); must be empty otherwise.
+        ssc : SSC or None, optional
             Stata small-sample settings; ``None`` uses
             ``SSC(adj=False, cluster_adj=True)``, i.e. ``ivregress`` without
             ``small``.
+        level : float or None, optional
+            Confidence level for the table (Stata ``level()``); ``None`` uses
+            Stata's default of 95.
+
+        Returns
+        -------
+        StataResults
+            Carries ``params``, ``bse``, ``pvalues``, ``conf_int()`` (z-based,
+            ``dist='z'``), ``resid``, ``cov_type`` and the Stata ``e()`` block
+            with ``chi2``, ``df_m``, ``N``, ``rmse``, ``F_first``, and
+            ``F`` (a Wald statistic on the reported covariance).
+
+        Raises
+        ------
+        UnsupportedError
+            ``vce(bootstrap/jackknife)`` (Stata supports it) or ``HC2``/``HC3``;
+            see the module docstring.
+        ConsistencyError
+            The model is not identified (too few observations or instruments).
+        ValueError
+            Unknown ``cov_type`` or cluster labels of the wrong length.
+
+        See Also
+        --------
+        IV2SLS : The model constructor.
+        IVLIML, IVGMM : Other ``ivregress`` estimators with the same signature.
+
+        Notes
+        -----
+        Mirrors Stata's ``ivregress 2sls`` (``[R] ivregress``).  Stata reports
+        z statistics and Wald chi2 (``dist='z'``), and stores ``e(df_r)``
+        missing unless ``small``; westata stores ``N`` instead so inference
+        degrees of freedom stay valid (documented in the module docstring).
+        Values are measured against captured StataNow 19.5 output: ``HC0``
+        matches ``vce(robust)`` and ``HC1`` matches ``vce(robust) small`` to
+        <= 1e-14; `e(F_first)` mirrors ``estat firststage``.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = IV2SLS.from_formula("y ~ x1 + [endog ~ z1 + z2]", data).fit(cov_type="HC0")
+            res.params, res.bse   # Stata: ivregress 2sls y x1 (endog = z1 z2), vce(robust)
         """
 
         # ``vce(bootstrap)`` / ``vce(jackknife)`` ARE REAL STATA OPTIONS FOR ``ivregress`` -- MEASURED on
@@ -1454,7 +1603,38 @@ class IVLIML(IV2SLS):
     point estimates are identical to 2SLS when the model is exactly identified
     and differ otherwise, which is the expected LIML behaviour.
 
-    ``cov_type="HC2"``/``"HC3"`` are rejected; see :class:`IV2SLS`.
+    Parameters
+    ----------
+    endog, exog, endog_instr, instruments, param_names, weights, weight_type, **kwargs
+        Identical to :class:`IV2SLS`; see that class for full descriptions.
+        ``weight_type`` accepts ``{'fweight', 'aweight', 'pweight', 'iweight'}``
+        (Enum source: ``westata.data.weights.WEIGHT_TYPES``).
+
+    Attributes
+    ----------
+    params, bse, pvalues, e : see :class:`IV2SLS`
+        The fitted result is a :class:`~westata.results.base.StataResults` with
+        ``e(kappa)`` (the LIML k-class parameter) in addition to the shared
+        IV scalars.
+
+    See Also
+    --------
+    IV2SLS : Shared constructor, ``from_formula`` and :meth:`fit` signature.
+
+    Notes
+    -----
+    Mirrors Stata's ``ivregress liml`` (``[R] ivregress``).  Like 2SLS, ``vce(
+    robust)`` means HC0 and ``vce(robust) small`` means HC1; ``HC2``/``HC3`` are
+    rejected (no IV analogue).  The covariance comes from the backend's
+    kappa-corrected estimator, which matches ``[R] ivregress`` formulas;
+    point estimates agree with captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = IVLIML.from_formula("y ~ x1 + [endog ~ z1 + z2]", data).fit()
+        res.e["kappa"]   # Stata: ivregress liml y x1 (endog = z1 z2)
     """
 
     _backend_cls = _LMIVLIML
@@ -1483,6 +1663,39 @@ class IVGMM(IV2SLS):
     The covariance is the GMM weight-matrix sandwich from the backend; it
     cannot be expressed through :func:`westata.vce.dispatch.compute_cov`, which
     assumes an OLS-shaped bread.
+
+    Parameters
+    ----------
+    endog, exog, endog_instr, instruments, param_names, weights, weight_type, **kwargs
+        Identical to :class:`IV2SLS`; see that class for full descriptions.
+        ``weight_type`` accepts ``{'fweight', 'aweight', 'pweight', 'iweight'}``
+        (Enum source: ``westata.data.weights.WEIGHT_TYPES``).
+
+    Attributes
+    ----------
+    params, bse, pvalues, e : see :class:`IV2SLS`
+        The fitted result is a :class:`~westata.results.base.StataResults` with
+        ``e(J)`` (Hansen's J) and ``e(iterations)``.
+
+    See Also
+    --------
+    IV2SLS : Shared constructor, ``from_formula`` and default :meth:`fit` behaviour.
+
+    Notes
+    -----
+    Mirrors Stata's ``ivregress gmm`` (``[R] ivregress``).  By default the
+    two-step GMM variance is used; an explicit ``cov_type`` overrides it.
+    ``vce(cluster g)`` also clusters the GMM weight matrix (moving the point
+    estimates, as Stata does).  Coefficients and ``e(V)`` are measured against
+    captured StataNow 19.5 output (agree to <= 5e-14 on the 140x14 and 240x24
+    panels).  ``HC2``/``HC3`` are rejected; see :class:`IV2SLS`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = IVGMM.from_formula("y ~ x1 + [endog ~ z1 + z2]", data).fit()
+        res.e["J"], res.params   # Stata: ivregress gmm y x1 (endog = z1 z2)
     """
 
     _backend_cls = _LMIVGMM
@@ -1572,12 +1785,69 @@ class IVGMM(IV2SLS):
         ssc: Any = None,
         **kwargs: Any,
     ) -> StataResults:
-        """Fit, using Stata's two-step GMM variance unless the caller asked for another.
+        """Fit GMM, using Stata's two-step variance unless asked otherwise (``ivregress gmm``).
 
-        The distinction has to be made HERE, on what the caller passed. ``_canonical_cov_type``
-        maps ``None`` to a default NAME, so testing for None downstream never fires -- the
-        earlier attempt did exactly that, left the variance unchanged, and still passed every
-        test because the coefficients were already exact.
+        Stata command: ``ivregress gmm depvar [exog] (endog = instruments) [, vce() small wmatrix() igmm level()]``.
+        Option mapping: ``cov_type=`` is ``vce()``; ``ssc.adj`` is ``small``;
+        ``wmatrix=``/``igmm=``/``eps=``/``weps=`` map to Stata's options of the
+        same name; ``level=`` is Stata's ``level()``.  Without an explicit
+        ``cov_type`` the two-step GMM variance is substituted after the fit.
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'HC0', 'HC1', 'cluster', 'HAC', 'robust'} or None, optional
+            Stata ``vce()``; ``None`` uses Stata's two-step GMM variance.  An
+            explicit value wins (``'robust'`` -> HC0 as for all IV; ``HC2``/
+            ``HC3`` rejected).  Enum source:
+            ``westata.estimators.iv._IV_COV_TYPES`` (subset of
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``).
+        cov_kwds : mapping, optional
+            ``{"clusters": labels}`` for ``cov_type="cluster"``; otherwise empty.
+        ssc : SSC or None, optional
+            Small-sample settings; ``None`` uses ``ivregress`` defaults
+            (no ``small``).
+        **kwargs : Any
+            Stata GMM options: ``wmatrix`` in ``{'robust', 'unadjusted'}``
+            (default ``robust``; ``hac`` refused), ``igmm`` (bool), and
+            ``eps``/``weps`` (only with ``igmm``).
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Carries ``params``, ``bse``, ``pvalues`` (z-based) and the Stata
+            ``e()`` block including ``J`` (Hansen's J) and ``iterations``.
+
+        Raises
+        ------
+        UnsupportedError
+            ``wmatrix('hac')``, ``eps``/``weps`` without ``igmm``, or a
+            resampled VCE (see :meth:`IV2SLS.fit`).
+        ValueError
+            Unknown ``wmatrix`` or ``cov_type``.
+
+        See Also
+        --------
+        IV2SLS.fit : Shared fit signature and covariance rules.
+
+        Notes
+        -----
+        Mirrors Stata's ``ivregress gmm`` (``[R] ivregress``).  Stata's GMM
+        weight matrix follows ``vce()``, so ``vce(cluster g)`` changes the point
+        estimates as well as the standard errors; the two-step covariance uses
+        different residual sets for ``W`` and ``S``, matching captured
+        StataNow 19.5 output to <= 5e-14.  An explicit ``cov_type`` is honoured
+        rather than silently replaced.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = IVGMM.from_formula("y ~ x1 + [endog ~ z1 + z2]", data).fit(wmatrix="unadjusted")
+            res.e["J"]   # Stata: ivregress gmm y x1 (endog = z1 z2), wmatrix(unadjusted)
         """
 
         # `wmatrix` is Stata's standalone option for the GMM weight matrix; it is not a VCE, so it travels

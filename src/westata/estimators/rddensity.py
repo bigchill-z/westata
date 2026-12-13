@@ -16,6 +16,13 @@ default -- Stata's default ``vce(jackknife)``, not the ``plugin`` variant.
 
 The restricted design deserves a note: ``Xp`` is ``[Xl, Xr, 1, Xl^2, Xl^3, ...]``, so the FIRST TWO
 columns are the one-sided slopes and every later power is shared. That is what makes it "restricted".
+
+Notes
+-----
+Stata correspondence: ``rddensity.ado`` and ``rddensity_fun.do`` (Cattaneo, Jansson &
+Ma manipulation test). Numerical consistency: the module transcribes the ado's estimator;
+the reference fixture ``rddensity x, c(0) p(1)`` gives ``T_q = -0.590669465131`` with
+``h_l = 0.451473383580`` / ``h_r = 0.515764394365`` (see :func:`westata.rdbwdensity`).
 """
 
 from __future__ import annotations
@@ -454,7 +461,58 @@ def _grid_standard_errors(
 
 
 class RDDensityResults:
-    """Outcome of ``rddensity``: the two density estimates and the manipulation test."""
+    """Outcome of ``rddensity``: the two density estimates and the manipulation test (Stata ``rddensity``).
+
+    Attributes
+    ----------
+    cutoff : float
+        The cutoff ``c()`` tested.
+    nobs, nobs_left, nobs_right : int
+        Total observations and counts on each side.
+    bandwidth_left, bandwidth_right : float
+        Selected estimation bandwidths.
+    order : int
+        Local-polynomial order ``p``.
+    fitselect : {'restricted', 'unrestricted'}
+        Which design was used. Enum source: the ``fitselect`` check in
+        ``westata.estimators.rddensity``.
+    kernel : str
+        Kernel name. Enum source: ``westata.estimators.rddensity.PLUGIN_VARV0``.
+    estimates : dict
+        ``f_left``/``f_right``/``f_difference``/``f_sum`` and their ``se_*`` entries.
+    test_statistic : float
+        ``f_difference / se_difference`` (property).
+    pvalue : float
+        Two-sided normal p-value of ``test_statistic`` (property).
+    test_order : int or None
+        Order of the tested derivative, when a derivative test was requested.
+    estimates_p : dict or None
+        Derivative-order estimates, populated only for a derivative test.
+    plot_data : dict or None
+        ``grid``/``bw``/``f``/``cil``/``cir``/``group`` arrays when ``plot=True``; ``None``
+        otherwise, matching Stata only computing the grid when plotting is switched on.
+    running_name : str
+        Running variable's name, used for the x-axis label.
+    figure, axis : matplotlib objects or None
+        Populated by :meth:`plot` when the graph is drawn.
+
+    See Also
+    --------
+    rddensity : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rddensity.ado``; attributes mirror its ``e()`` results and the
+    ``genvars()`` plot data. Numerical consistency: the manipulation statistic is built from
+    the transcribed ado estimator; no extra match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rddensity(x, cutoff=0.0)   # Stata: rddensity x, c(0)
+        res.test_statistic, res.pvalue
+    """
 
     def __init__(
         self,
@@ -546,7 +604,7 @@ class RDDensityResults:
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
-        """The estimates, their standard errors, and the test outcome."""
+        """The estimates, their standard errors, and the test outcome as a plain dict (Stata ``rddensity``)."""
 
         payload = {
             "cutoff": self.cutoff,
@@ -565,7 +623,7 @@ class RDDensityResults:
         return payload
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per reported quantity."""
+        """One row per reported quantity, as a DataFrame (Stata ``rddensity``)."""
 
         rows = [
             {"quantity": key, "value": value}
@@ -574,10 +632,10 @@ class RDDensityResults:
         return pd.DataFrame(rows)
 
     def plot_frame(self) -> "pd.DataFrame":
-        """The plotted grid as a frame, one column per value (``genvars()`` layout).
+        """The plotted grid as a frame, one column per value (Stata ``rddensity ..., genvars()``).
 
-        Columns mirror Stata's generated variables so a reader can compare the
-        numbers directly: ``grid``, ``bw``, ``f``, ``cil``, ``cir``, ``group``.
+        Columns mirror Stata's generated variables so a reader can compare the numbers directly:
+        ``grid``, ``bw``, ``f``, ``cil``, ``cir``, ``group``.
         """
 
         if self.plot_data is None:
@@ -740,6 +798,81 @@ def rddensity(
     reproduced here; a bandwidth must be supplied or one is derived from the sample span with the
     rule-of-thumb ``n^(-1/5)`` scaling. When Stata's own selector is available, pass its value to
     compare like with like.
+
+    Parameters
+    ----------
+    running : array_like
+        Running variable; finite values are used as the empirical CDF.
+    cutoff : float, default=0.0
+        Stata ``c()``, the manipulation threshold.
+    order : int, default=2
+        Local-polynomial order ``p`` (Stata ``p()``); the ado default.
+    fitselect : {'unrestricted', 'restricted'}, default='unrestricted'
+        Design form. Enum source: the ``fitselect`` check in ``westata.estimators.rddensity``.
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: ``westata.estimators.rddensity.PLUGIN_VARV0``.
+    bandwidth : float or (float, float), optional
+        Stata ``h()``; a scalar applies to both sides, or a ``(left, right)`` pair. ``None``
+        uses the ``rdbwdensity`` selector.
+    test_order : int, optional
+        Order of the density derivative to test; ``None`` tests the density itself.
+    vce : {'jackknife', 'plugin'}, default='jackknife'
+        Variance estimator (Stata ``vce()``); jackknife is the ado default. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+    bwselect : {'each', 'diff', 'sum', 'comb'}, default='comb'
+        Bandwidth combination rule forwarded to ``rdbwdensity`` (Stata ``bwselect()``).
+    masspoints : bool, default=True
+        Treat repeated values as mass points (Stata ``masspoints(on)``).
+    regularize : bool, default=True
+        Clamp preliminary bandwidths and enforce local/unique minima.
+    nlocalmin : int, default=-1
+        Minimum local/unique observations; ``-1`` uses the ado defaults.
+    nuniquemin : int, default=-1
+        Minimum local/unique observations; ``-1`` uses the ado defaults.
+    plot : bool, default=False
+        Compute the plotting grid (Stata ``plot``).
+    plot_range : (float, float), optional
+        Stata ``plot_range()``, the evaluation range for the density curve.
+    plot_n : (int, int), default=(10, 10)
+        Stata ``n()`` points on each side of the cutoff.
+    plot_grid : {'es', 'qs'}, default='es'
+        Even spacing or empirical-quantile spacing (Stata ``plot_grid()``). Enum source: the
+        ``plot_grid`` check in ``westata.estimators.rddensity``.
+    hide : bool, default=False
+        Compute the grid without drawing (Stata ``hide``).
+    running_name : str, optional
+        Name of the running variable for the graph label.
+
+    Returns
+    -------
+    RDDensityResults
+        Carries left/right density estimates, ``test_statistic``, ``pvalue`` and (when
+        ``plot=True``) ``plot_data`` for the density graph.
+
+    Raises
+    ------
+    ValueError
+        Fewer than 20 observations, fewer than 5 on one side within the bandwidth, or an
+        unknown ``fitselect``/``kernel``.
+
+    See Also
+    --------
+    rdbwdensity : The data-driven bandwidth selector used when ``bandwidth=None``.
+    RDDensity : Class form of this command.
+
+    Notes
+    -----
+    Stata correspondence: ``rddensity.ado`` (Cattaneo-Jansson-Ma test), default
+    ``vce(jackknife)``. Numerical consistency: the reference fixture gives
+    ``T_q = -0.590669465131`` with selected ``h_l = 0.451473383580`` /
+    ``h_r = 0.515764394365``; the module transcribes the ado rather than fitting a new
+    approximation. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rddensity(x, cutoff=0.0)   # Stata: rddensity x, c(0)
+        res.test_statistic, res.pvalue
     """
 
     x = np.asarray(running, dtype=float).reshape(-1)
@@ -914,11 +1047,35 @@ def rddensity(
     return results
 
 class RDDensity:
-    """Class form of :func:`rddensity`, for the e()-returning estimation commands (R2.7).
+    """Class form of :func:`rddensity`, for the e()-returning estimation commands (Stata ``rddensity``).
 
     Stata's syntax is ``rddensity x`` -- ONE variable. The outcome is not supplied because the
     estimator works on the running variable's own empirical CDF, so a "response" argument would be
     meaningless. ``from_formula`` accepts ``"x"`` or ``"~ x"`` and ignores any left-hand side.
+
+    Attributes
+    ----------
+    running : array-like or None
+        The running variable's values (Stata's single ``rddensity x`` argument).
+    data : pandas.DataFrame or None
+        Frame that ``from_variables``/``from_formula`` read from.
+    running_name : str, default=''
+        Running-variable name used for the x-axis label.
+    options : dict
+        Estimator options (``cutoff``, ``kernel``, ``p``, ``fitselect``, ...)
+        forwarded to :func:`rddensity`; see that function for the full set.
+
+    Notes
+    -----
+    Stata correspondence: ``rddensity x`` (single-variable syntax); see :func:`rddensity` for the
+    estimator and numerical-consistency statement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDDensity.from_formula("x", data, cutoff=0.0).fit()   # Stata: rddensity x, c(0)
+        res.pvalue
     """
 
     def __init__(self, running=None, *, data=None, running_name="", **options) -> None:
@@ -929,7 +1086,7 @@ class RDDensity:
 
     @classmethod
     def from_variables(cls, running: str, data, **options) -> "RDDensity":
-        """Build from a frame and the running-variable column name (R3.2)."""
+        """Build from a frame and the running-variable column name (Stata ``rddensity x``)."""
 
         return cls(
             running=data[running].to_numpy(dtype=float),
@@ -940,13 +1097,13 @@ class RDDensity:
 
     @classmethod
     def from_formula(cls, formula: str, data, **options) -> "RDDensity":
-        """Build from ``"x"`` or ``"~ x"``; a left-hand side is accepted but not used."""
+        """Build from ``"x"`` or ``"~ x"``; a left-hand side is accepted but not used (Stata ``rddensity x``)."""
 
         right = formula.split("~", 1)[1] if "~" in formula else formula
         return cls.from_variables(right.strip(), data, **options)
 
     def fit(self):
-        """Run the density test and return the results."""
+        """Run the density test and return an :class:`RDDensityResults` (Stata ``rddensity``)."""
 
         options = dict(self._options)
         # Stata's plot titles the x axis with the running variable's own name

@@ -35,7 +35,40 @@ __all__ = ["VarStableResults", "var_stable"]
 
 @dataclass(frozen=True)
 class VarStableResults:
-    """``varstable``: eigenvalues of the companion matrix."""
+    """Stata's ``varstable``: eigenvalues of a VAR's companion matrix.
+
+    Returned by :func:`var_stable`. The eigenvalues are those of the
+    companion matrix -- ``lags * equations`` values, sorted by descending
+    modulus -- not those of the per-equation coefficient matrices.
+
+    Attributes
+    ----------
+    eigenvalues : tuple of complex
+        Companion-matrix eigenvalues, in descending order of modulus. Ties
+        keep NumPy's order.
+    modulus : tuple of float
+        Absolute values of ``eigenvalues``, in the same order. ``stable`` is
+        true when all are strictly below 1.
+
+    See Also
+    --------
+    var_stable : Build this result from a fitted VAR.
+    VecStableResults : Companion eigenvalues for a VECM (``vecstable``).
+
+    Notes
+    -----
+    Mirrors Stata's ``varstable``. Reference eigenvalues after
+    ``var dinf unem, lags(1/2)`` on ``macro_swatson.dta`` were measured from
+    StataNow 19.5 (.82182, .7970223, -.2258777 +/- .6292178i); values agree
+    at the printed digits. No stronger equality is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = var_stable(fit)  # Stata: varstable
+        result.stable, result.modulus[0]
+    """
 
     eigenvalues: tuple[complex, ...]
     modulus: tuple[float, ...]
@@ -67,39 +100,64 @@ class VarStableResults:
         unit_circle: bool = True,
         **scatter_kwds: Any,
     ) -> Any:
-        """Draw the roots of the companion matrix, the figure Stata's ``varstable, graph`` makes.
+        """Draw companion-matrix roots, the figure Stata's ``varstable, graph`` makes.
 
-        Each eigenvalue is one point in the COMPLEX PLANE -- real part on x, imaginary part on y --
-        with the unit circle drawn behind it. A point strictly inside the circle is a stable root;
-        one on or outside it breaks stability. This is the companion matrix's spectrum, so a
-        bivariate VAR(2) contributes four points, not two.
-
-        ``matplotlib`` is imported HERE rather than at module scope, following ``irf_table().plot()``:
-        a user who never plots should not need it installed (R1.1 -- no forced dependency).
+        Each eigenvalue is one point in the complex plane (real part on x,
+        imaginary part on y) with the unit circle behind it; a point strictly
+        inside is stable. Because this is the companion spectrum, a bivariate
+        VAR(2) contributes four points, not two. ``matplotlib`` is imported
+        here rather than at module scope, so a user who never plots need not
+        install it.
 
         Parameters
         ----------
-        ax:
-            An existing ``matplotlib`` axis to draw into. When omitted a square figure is created.
-        figsize:
-            Passed to ``plt.subplots``; defaults to ``(5.0, 5.0)``. The axes are kept square
-            (``aspect=1``) so the unit circle is a circle rather than an ellipse.
-        labels:
-            Annotate each point. ``True`` writes the modulus (``modlabel`` in Stata's ado),
-            ``"distance"`` writes ``1 - |eigenvalue|`` (Stata's ``dlabel``), and any other string is
-            used as a ``format`` spec for the modulus.
-        title:
+        ax : matplotlib axis or None, optional
+            Existing axis to draw into. When omitted, a square figure is
+            created with ``aspect=1`` so the unit circle is a circle.
+        figsize : tuple of float or None, optional
+            Figure size, default ``(5.0, 5.0)``.
+        labels : bool or str, default=False
+            Annotate each point. ``True`` writes the modulus (Stata's
+            ``modlabel``), ``"distance"`` writes ``1 - |eigenvalue|``
+            (Stata's ``dlabel``); any other string is a format spec. The two
+            string values are the accepted enum candidates.
+        title : str or None, optional
             Override the default ``"Roots of the companion matrix"``.
-        grid:
-            Draw a light grid. Off by default, matching Stata's ``nogrid`` on both axes.
-        unit_circle:
-            Draw the unit circle. Off leaves only the points.
-        **scatter_kwds:
-            Forwarded to ``Axes.scatter`` for the eigenvalues.
+        grid : bool, default=False
+            Draw a light grid. Off by default, matching Stata's ``nogrid``.
+        unit_circle : bool, default=True
+            Draw the unit circle. ``False`` leaves only the points.
+        **scatter_kwds : Any
+            Forwarded to ``Axes.scatter``.
 
         Returns
         -------
-        The matplotlib ``Figure``.
+        matplotlib.figure.Figure
+            The figure with the roots in the complex plane.
+
+        Raises
+        ------
+        ImportError
+            When ``matplotlib`` is not installed; the message points to
+            ``pip install 'westata[plot]'``.
+
+        See Also
+        --------
+        var_stable : Produce the eigenvalue result this plots.
+
+        Notes
+        -----
+        Mirrors Stata's ``varstable, graph`` (``_vec_grcroots.ado``), which
+        draws the same companion roots against a unit circle. Layout was
+        measured against StataNow 19.5 output; no claim of exact figure
+        equality is made.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = var_stable(fit)  # Stata: varstable, graph
+            figure = result.plot(labels=True, unit_circle=True)
         """
 
         try:
@@ -331,9 +389,49 @@ def _format_complex(value: complex) -> str:
 
 
 def var_stable(result: Any) -> VarStableResults:
-    """Eigenvalues of the VAR's companion matrix, as ``varstable``.
+    """Stata's ``varstable``: eigenvalues of a VAR's companion matrix.
 
-    ``result`` must be a fitted VAR exposing ``coefs`` with shape ``(lags, K, K)``.
+    Builds the companion matrix from the fitted coefficient matrices and
+    returns its spectrum in descending order of modulus. The eigenvalues of
+    the per-equation coefficient matrices are a different object: a bivariate
+    VAR(2) has four companion eigenvalues, not two.
+
+    Parameters
+    ----------
+    result : fitted VAR result
+        A fit exposing ``coefs`` with shape ``(lags, K, K)``, either directly
+        or on its ``_result`` wrapper.
+
+    Returns
+    -------
+    VarStableResults
+        ``eigenvalues`` and ``modulus`` in descending modulus order;
+        ``stable`` is true when every modulus is strictly below 1.
+
+    Raises
+    ------
+    ConsistencyError
+        When ``coefs`` is absent, not 3-D, or the VAR has no lags.
+
+    See Also
+    --------
+    vec_stable : Companion eigenvalues for a VECM (``vecstable``).
+    var_select_order : Lag selection before stability analysis.
+
+    Notes
+    -----
+    Mirrors Stata's ``varstable``. Reference values after
+    ``var dinf unem, lags(1/2)`` on ``macro_swatson.dta`` were measured from
+    captured StataNow 19.5 output (.82182, .7970223, the complex pair
+    .668533); values agree at the printed digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VAR.from_formula(["dinf", "unem"], data, lags=2).fit()
+        result = var_stable(fit)  # Stata: varstable
+        result.stable
     """
 
     inner = getattr(result, "_result", result)

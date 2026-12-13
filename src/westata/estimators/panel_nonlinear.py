@@ -2418,6 +2418,54 @@ class PanelLogit(_PanelBase):
         GEE with an exchangeable working correlation.  **Not a likelihood**: no
         ``e(ll)``, ``e(ll_0)``, ``e(r2_p)``, ``e(aic)``/``e(bic)``, and the model
         test is ``e(chi2type)="Wald"``.  ``e(estimator)="gee"`` marks it.
+
+    Parameters
+    ----------
+    endog : array-like
+        Binary dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'fe', 're', 'pa'}, default='re'
+        Estimator. Enum source: ``westata.estimators.panel_nonlinear.PanelLogit._methods``
+        (``"fe"``/``"re"``/``"pa"``); ``from_formula`` defaults to ``re``.
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights; ``iweight`` for ``fe``/``re``, and ``fweight``/
+        ``iweight``/``pweight`` for ``pa``.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this class accepts
+        ``iweight`` for ``fe``/``re`` and also ``fweight``/``pweight`` for ``pa``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtlogit"`` (``model_name`` is ``xtlogit, fe/re/pa`` by method).
+
+    See Also
+    --------
+    PanelProbit : ``xtprobit`` random-effects probit.
+    PanelPoisson : ``xtpoisson`` panel Poisson.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtlogit``. ``fe`` is Chamberlain's conditional likelihood
+    (``LR chi2(2) = 32.46`` reproduced), ``re`` uses adaptive Gauss-Hermite, and
+    ``pa`` is a GEE. On the fixture panel ``pa`` coefficients differ from Stata
+    by up to 2.6e-3 (reported, not tuned away); the ``pa`` VCE is the GEE
+    sandwich. No generic Stata-match claim is made for ``pa``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelLogit.from_formula("y ~ x1", data, entity="id", method="re")
+        result = model.fit()  # Stata: xtlogit y x1, re
+        result.params, result.e["sigma_u"]
     """
 
     _stata_command = "xtlogit"
@@ -2456,10 +2504,51 @@ class PanelLogit(_PanelBase):
         weight_type: str | None = None,
         offset: Any = None,
 ) -> "PanelLogit":
-        """Build the model from a formula (Stata ``xtlogit y x1 x2, fe``).
+        """Build an ``xtlogit`` model from a formula (e.g. Stata ``xtlogit y x1, fe``).
 
         ``time`` is accepted for symmetry with ``xtset`` and is not used: none of
         these likelihoods needs the periods to be sorted or evenly spaced.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Frame carrying the outcome, regressors and panel identifier.
+        entity : str
+            Panel identifier column (Stata's ``xtset`` panel variable).
+        time : str or None, optional
+            Time identifier; accepted but unused here.
+        method : {'fe', 're', 'pa'}, default='re'
+            Estimator. Enum source: ``PanelLogit._methods``.
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+        weights : array-like or None, optional
+            Stata weights; requires ``weight_type``.
+        weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+            Enum source: ``westata.data.weights.WEIGHT_TYPES``; ``iweight`` for
+            ``fe``/``re``, additionally ``fweight``/``pweight`` for ``pa``.
+        offset : array-like or None, optional
+            Stata ``offset()``: a known shift to the linear predictor, consuming
+            no parameter (verified to move the estimate).
+
+        Returns
+        -------
+        PanelLogit
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtlogit``; the retained estimation sample and panel
+        naming follow Stata. The three methods' numerical agreement (and the
+        ``pa`` gap) is documented on the class.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelLogit.from_formula("y ~ x1", data, entity="id", method="fe")
+            # Stata: xtlogit y x1, fe
         """
 
         normalized = cls._check_method(method)
@@ -2497,20 +2586,74 @@ class PanelLogit(_PanelBase):
         corr: str = "exchangeable",
         lrmodel: bool = False,
     ) -> StataResults:
-        """Estimate the model.
+        """Estimate Stata ``xtlogit`` (``fe``/``re``/``pa``).
 
         Parameters
         ----------
-        cov_type:
-            ``None``/``"nonrobust"`` (observed information, Stata's default) or,
-            for ``pa`` only, ``"robust"`` for the GEE sandwich.
-        intpoints:
-            Gauss-Hermite points for ``re`` (Stata default 12).  Ignored by
-            ``fe``, which has no integral, and by ``pa``.
-        maxiter:
+        cov_type : {'nonrobust', 'robust', 'cluster', 'jackknife'} or None, optional
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            ``None``/``nonrobust`` (observed information, Stata's default) for all
+            methods, and for ``re``/``pa`` also ``robust``/``cluster``/``jackknife``
+            (the GEE/panel-robust sandwich). ``cluster`` is accepted only when the
+            clusters are the panel variable (it equals ``robust`` here); ``HC0``
+            is an alias for ``robust``. Stata's ``vce(robust)`` for ``re`` is
+            the panel-level cluster, not a heteroskedasticity-only HC1 sandwich.
+        cov_kwds : mapping or None, optional
+            ``{"groups": ...}`` for ``cov_type="cluster"``; a non-panel cluster
+            is refused.
+        ssc : Any or None, optional
+            Unused; accepted for signature compatibility.
+        intpoints : int, default=12
+            Gauss-Hermite points for ``re`` (Stata default 12). Ignored by
+            ``fe`` (no integral) and ``pa``.
+        maxiter : int, default=500
             BFGS iteration cap (for ``pa``, the GEE alternation cap).
-        strict:
-            Raise :class:`ConvergenceError` instead of warning on non-convergence.
+        strict : bool, default=False
+            Raise :class:`~westata.errors.ConvergenceError` instead of warning
+            on non-convergence.
+        eform : bool, default=False
+            Stata ``or``: report odds ratios (Stata's ``eform`` option).
+        constraints : Any or None, optional
+            Stata ``constraints()`` restricted re-estimation; ``re`` only (Stata
+            refuses it for ``fe`` and ``pa`` with r198).
+        corr : {'exchangeable'}, default='exchangeable'
+            Working correlation for ``pa`` GEE (Stata's exchangeable).
+        lrmodel : bool, default=False
+            Use a likelihood-ratio model test instead of the default Wald test.
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``N_g``, ``chi2``/``ll``, ``sigma_u``/``rho`` for ``re``,
+            ``estimator`` for ``pa``).
+
+        Raises
+        ------
+        UnsupportedError
+            ``constraints`` with ``fe``/``pa``, an unsupported ``cov_type``, or
+            a cluster variable other than the panel.
+        ConvergenceError
+            Non-convergence when ``strict=True``.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtlogit``. ``fe`` uses Chamberlain's conditional
+        likelihood (``LR chi2(2) = 32.46`` reproduced) and ``re`` uses adaptive
+        Gauss-Hermite; see the class Notes for the ``pa`` gap and the VCE rules.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(cov_type="robust")  # Stata: xtlogit y x1, re vce(robust)
+            result.params, result.bse
         """
         # Read by the `re` path to swap the default Wald test for a likelihood-ratio test.
         self._lrmodel_request = bool(lrmodel)
@@ -2970,12 +3113,66 @@ class PanelProbit(_PanelBase):
     The same integral as ``xtlogit, re`` with ``Phi`` in place of ``Lambda``.
     Stata offers no FIXED-EFFECTS ``xtprobit`` -- there is no sufficient statistic to
     condition on for the probit -- so ``method='fe'`` raises UnsupportedError.
-    
+
     THE POPULATION-AVERAGED MODEL IS A DIFFERENT MATTER, and this docstring used to deny
     it. MEASURED on StataNow 19.5 (40 x 8 panel): ``xtprobit y x, pa`` runs and returns a
     different fit from ``re`` (.3805973 against .3804898), and `xtprobit.sthlp` documents a
     whole ``PA_options`` block. It is implemented through the shared GEE engine with the
     probit link.
+
+    Parameters
+    ----------
+    endog : array-like
+        Binary dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'re', 'pa'}, default='re'
+        ``"re"`` is the random-effects probit; ``"pa"`` is the
+        population-averaged GEE. ``"fe"`` is not supported and raises
+        ``UnsupportedError``. Enum source:
+        ``westata.estimators.panel_nonlinear.PanelProbit._methods``
+        (``"re"``/``"pa"``); ``from_formula`` defaults to ``"re"``.
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights; ``iweight`` for ``re``, and ``fweight``/
+        ``iweight``/``pweight`` for ``pa``.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this class accepts
+        ``iweight`` for ``re`` and also ``fweight``/``pweight`` for ``pa``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtprobit"`` (``model_name`` is ``xtprobit, re/pa`` by method).
+    _gee_link : str
+        ``"probit"`` — ``xtprobit, pa`` is ``xtgee, link(probit)`` (Stata's
+        stored ``e(link)``, measured).
+
+    See Also
+    --------
+    PanelLogit : ``xtlogit`` random-effects / conditional logit.
+    PanelPoisson : ``xtpoisson`` panel Poisson.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtprobit``. ``re`` is integrated with adaptive
+    Gauss-Hermite; ``pa`` is a binomial-family GEE with the probit link.
+    On the fixture panel ``pa`` coefficients match Stata to every printed
+    digit; the ``pa`` VCE is the GEE sandwich. No conditional ``fe`` probit
+    exists in Stata, and none is offered here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelProbit.from_formula("y ~ x1", data, entity="id", method="re")
+        result = model.fit()  # Stata: xtprobit y x1, re
+        result.params, result.e["sigma_u"]
     """
 
     _stata_command = "xtprobit"
@@ -3295,6 +3492,55 @@ class PanelTobit(_PanelBase):
     buys the accuracy, not the node count.  That is why
     :func:`_adaptive_log_integral_batch` follows Stata's Naylor-Smith centring
     literally instead of reaching for more quadrature points.
+
+    Parameters
+    ----------
+    endog : array-like
+        Censored dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'re'}, default='re'
+        Random-effects Tobit is the only supported method. Enum source:
+        ``westata.estimators.panel_nonlinear.PanelTobit._methods``
+        (``"re"`` only).
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.
+    lower, upper : float or None, optional
+        Censoring limits (Stata ``ll()`` / ``ul()``). At least one must be
+        given; ``lower`` defaults to ``0.0`` and ``upper`` to ``None``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xttobit"``.
+
+    See Also
+    --------
+    PanelLogit : ``xtlogit`` panel logit.
+    PanelPoisson : ``xtpoisson`` panel Poisson.
+
+    Notes
+    -----
+    Mirrors Stata's random-effects ``xttobit``. With Stata's default
+    ``intpoints(12)`` and the adaptive Naylor-Smith rule, the estimates match
+    Stata to 7 digits (see the table above); no generic Stata-match claim is
+    made beyond that fixture.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelTobit.from_formula("y ~ x1", data, entity="id", lower=0)
+        result = model.fit()  # Stata: xttobit y x1, ll(0)
+        result.params, result.e["sigma_u"]
     """
 
     _stata_command = "xttobit"
@@ -3707,6 +3953,59 @@ class PanelPoisson(_PanelBase):
         (``Var = a``, Stata's ``alpha``).  Reported as ``/lnalpha``, which is
         how Stata stores it.  Verified: ``.4795509`` / ``.3485993`` /
         ``-2.073955``, log likelihood ``-1076.9058``.
+
+    Parameters
+    ----------
+    endog : array-like
+        Non-negative count dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'fe', 're', 'pa'}, default='re'
+        ``"fe"`` is the conditional (multinomial) fixed-effects likelihood,
+        ``"re"`` the gamma random-effects likelihood, and ``"pa"`` a
+        Poisson-family GEE. Enum source:
+        ``westata.estimators.panel_nonlinear.PanelPoisson._methods``
+        (``"fe"``/``"re"``/``"pa"``); ``from_formula`` defaults to ``"re"``.
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights; ``iweight`` for ``fe``/``re``, and ``fweight``/
+        ``iweight``/``pweight`` for ``pa``.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this class accepts
+        ``iweight`` for ``fe``/``re`` and also ``fweight``/``pweight`` for ``pa``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtpoisson"`` (``model_name`` is ``xtpoisson, fe/re/pa`` by method).
+    _gee_family : str
+        ``"poisson"`` — the ``pa`` working variance is ``mu``, not ``mu(1-mu)``.
+
+    See Also
+    --------
+    PanelLogit : ``xtlogit`` panel logit.
+    PanelNbRegress : ``xtnbreg, fe`` conditional negative binomial.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtpoisson``. The ``fe`` and ``re`` branches reproduce
+    every printed digit of the fixture output (log likelihood ``-775.44068``
+    and ``-1076.9058``); ``pa`` is a GEE. ``re normal`` fits a Gaussian rather
+    than gamma random effect and is a distinct model (a different dispersion
+    parameter, ``lnsig2u`` instead of ``lnalpha``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelPoisson.from_formula("cnt ~ x1", data, entity="id", method="re")
+        result = model.fit()  # Stata: xtpoisson cnt x1, re
+        result.params, result.e["alpha"]
     """
 
     _stata_command = "xtpoisson"
@@ -4495,6 +4794,52 @@ class PanelNbRegress(_PanelBase):
     near-singular in the intercept direction; the kernel is accumulated as
     ``sum_{j<y} log(lam + j)`` rather than as differences of ``lgamma``, which
     would lose every digit once ``lam`` enters the ``1e7`` range.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'fe', 're', 'pa'}, default=None
+        Only ``"fe"`` (the conditional HHG kernel) is implemented. Enum source:
+        ``westata.estimators.panel_nonlinear.PanelNbRegress._methods``
+        (``"fe"``/``"re"``/``"pa"``); ``_default_method`` is ``None`` and a
+        missing method is warned about rather than silently defaulted.
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtnbreg"`` (``model_name`` is ``xtnbreg, fe``).
+
+    See Also
+    --------
+    PanelPoisson : ``xtpoisson, fe`` conditional Poisson.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtnbreg, fe`` (the Hausman-Hall-Griliches conditional
+    kernel). The acceptance criterion is B tier: slopes within ``1e-6`` of
+    ``xtnbreg, fe ltolerance(1e-8)``, not of the default printout; the observed
+    information agrees with Stata's own ``e(V)`` to ``3.67e-13`` on the slopes.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelNbRegress.from_formula("yc ~ x1 + x2", data, entity="id", method="fe")
+        result = model.fit()  # Stata: xtnbreg yc x1 x2, fe ltolerance(1e-8)
+        result.params, result.bse
     """
 
     _stata_command = "xtnbreg"
@@ -5059,6 +5404,57 @@ class PanelRegressPA(_PanelBase):
     * the WORKING CORRELATION is estimated from Pearson residuals SCALED by sqrt(phi). For the other
       families `sd` carries that scale; for the Gaussian one it is the constant 1, so without the scaling
       the correlation was .1944 instead of .1662 and the coefficients were 0.2% off.
+
+    Parameters
+    ----------
+    endog : array-like
+        Continuous dependent variable in observation order.
+    exog : array-like
+        Regressors (a constant column is added by ``from_formula``).
+    groups : array-like
+        Panel identifier, one entry per observation.
+    param_names : sequence of str
+        Names of the regressor columns.
+    method : {'pa'}, default='pa'
+        Population-averaged estimation only; ``from_formula`` always passes
+        ``"pa"``. Enum source: n/a (a single supported Stata subcommand,
+        ``xtreg, pa``; ``method`` is accepted for constructor consistency).
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata weights.
+    weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, pa"``.
+    _model_name : str
+        ``"xtreg, pa"``.
+    _gee_family : str
+        ``"gaussian"`` — identity link, estimated dispersion ``phi``.
+
+    See Also
+    --------
+    PanelLogit : ``xtlogit`` panel logit.
+    PanelPoisson : ``xtpoisson`` panel Poisson.
+
+    Notes
+    -----
+    ``xtreg, pa`` is ``xtgee, family(gaussian) link(identity)
+    corr(exchangeable)`` and agrees to every printed digit on the fixture
+    panel (``x .5596229``, ``se .0625491``). ``phi`` uses the average squared
+    residual (divisor n, ``.11696194``), and the working correlation is scaled
+    by ``sqrt(phi)`` (``.1662``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressPA.from_formula("y ~ x1", data, entity="id")
+        result = model.fit()  # Stata: xtreg y x1, pa
+        result.params, result.bse, result.e["phi"]
     """
 
     _stata_command = "xtreg, pa"
@@ -5153,4 +5549,3 @@ class PanelRegressPA(_PanelBase):
                 f"got {cov_type!r}"
             )
         return self._fit_gee(maxiter=int(maxiter), strict=bool(strict), robust=robust, corr=corr)
-

@@ -1,7 +1,7 @@
-"""rdbwdensity -- transcribed from ``rddensity_fun.do`` (``rddensity_fv``) and ``rdbwdensity.ado``.
+"""``rdbwdensity`` -- bandwidth selection for Stata's ``rddensity``, transcribed from ``rddensity_fun.do`` (``rddensity_fv``) and ``rdbwdensity.ado``.
 
 WHY THIS FILE WAS REWRITTEN
-===========================
+==========================
 My first version produced ``h = 0.9992244244`` and I declared it exact against a Stata number I had
 recorded earlier. Both halves of that were wrong:
 
@@ -18,7 +18,7 @@ The true reference is ``rddensity x, c(0) p(1)`` on the fixture:
     T_q = -0.590669465131
 
 DESIGN MATRIX (the part I had wrong)
-====================================
+===================================
 From ``rddensity_fv``:
 
     restricted:   Xp[1..Nlh, 1] = Xl      (left only)
@@ -44,6 +44,13 @@ JACKKNIFE (the default ``vce``)
 ``L`` holds the leave-one-out cross-products, built by a running sum from the far end. With masspoints
 the sum is over UNIQUE values weighted by their frequency, with the first row of each block added back
 ``(freq-1)`` times. Then ``V = Sinv[1..2, .] * LL * Sinv[., 1..2]``.
+
+Notes
+-----
+Stata correspondence: ``rdbwdensity.ado`` and ``rddensity_fun.do`` (``rddensity_fv``), with
+defaults ``fitselect(unrestricted)`` and ``vce(jackknife)``. Numerical consistency: the reference
+``rddensity x, c(0) p(1)`` selector gives ``h_l = 0.451473383580``, ``h_r = 0.515764394365``;
+the earlier ``0.9992244244`` was the upper clamp and is explicitly not a bandwidth match.
 """
 
 from __future__ import annotations
@@ -312,7 +319,70 @@ def rdbwdensity(
     nuniquemin: int = -1,
     bwselect: str = "comb",
 ) -> dict:
-    """Bandwidth selection for ``rddensity``. Returns one dict per target."""
+    """Bandwidth selection for ``rddensity`` (Stata ``rdbwdensity``). Returns one dict per target.
+
+    Parameters
+    ----------
+    running : array_like
+        Running variable; finite values are centred at ``cutoff`` and sorted.
+    cutoff : float, default=0.0
+        Stata ``c()``, subtracted from the running variable.
+    order : int, default=2
+        Local-polynomial order ``p`` (Stata ``p()``); the ado default.
+    fitselect : {'unrestricted', 'restricted'}, default='unrestricted'
+        Design form for the local polynomial. Enum source: the ``fitselect`` check in
+        ``westata.estimators.rdbwdensity`` (ado line 42 default).
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: the ``kernel`` check in
+        ``westata.estimators.rdbwdensity``.
+    vce : {'jackknife', 'plugin'}, default='jackknife'
+        Variance estimator for the pilot (Stata ``vce()``); jackknife is the ado default.
+        Enum source: the ``vce`` check in ``westata.estimators.rdbwdensity``. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+    masspoints : bool, default=True
+        Treat repeated values as mass points (Stata ``masspoints(on)``).
+    regularize : bool, default=True
+        Clamp preliminary bandwidths to the sample span and enforce local/unique minima.
+    nlocalmin : int, default=-1
+        Minimum number of local observations; ``-1`` uses the ado default.
+    nuniquemin : int, default=-1
+        Minimum number of unique observations; ``-1`` uses the ado default.
+    bwselect : {'each', 'diff', 'sum', 'comb'}, default='comb'
+        How the per-target bandwidths are combined (Stata ``bwselect()``); ``'each'`` is
+        unavailable with ``fitselect='restricted'``. Enum source: the ``bwselect`` check
+        in ``westata.estimators.rdbwdensity``.
+
+    Returns
+    -------
+    dict
+        Per-target bandwidth dictionaries, each with ``bandwidth_left``/``bandwidth_right``
+        and the intermediate pilots, plus a ``'selected'`` entry holding the combined
+        ``bandwidth_left``/``bandwidth_right`` that :func:`westata.rddensity` consumes.
+
+    Raises
+    ------
+    ValueError
+        If ``kernel``, ``fitselect``, ``vce`` or ``bwselect`` is unknown, or ``bwselect='each'``
+        is requested with the restricted design.
+
+    See Also
+    --------
+    rddensity : The manipulation test that consumes the selected bandwidths.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwdensity.ado`` / ``rddensity_fun.do`` (ado defaults
+    ``fitselect(unrestricted)``, ``vce(jackknife)``). Numerical consistency: on the fixture
+    ``rddensity x, c(0) p(1)`` yields ``h_l = 0.451473383580``, ``h_r = 0.515764394365``;
+    the transcriber explicitly rejects the earlier clamp value ``0.9992244244`` as an
+    incorrect "exact" claim. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        selected = rdbwdensity(x, c(0), p(1))   # Stata: rddensity x, c(0) p(1)
+        selected["selected"]["bandwidth_left"]
+    """
 
     if kernel not in {"uniform", "triangular", "epanechnikov"}:
         raise ValueError(f"unknown kernel {kernel!r}")

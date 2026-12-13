@@ -30,9 +30,44 @@ from westata.errors import ConsistencyError
 
 
 def null_space(constraint: np.ndarray) -> np.ndarray:
-    """An orthonormal basis of ``{v : constraint @ v = 0}``.
+    """Orthonormal basis of the null space of a linear constraint (no Stata equivalent).
 
-    Returns the identity when there are no constraints, so callers need no special case.
+    Returns an orthonormal basis of ``{v : constraint @ v = 0}``. This is the
+    feasible-direction basis used to impose Stata's ``constraints()`` on a
+    maximum-likelihood fit; it returns the identity when there are no
+    constraints, so callers need no special case.
+
+    Parameters
+    ----------
+    constraint : numpy.ndarray
+        The constraint matrix ``R`` of ``R @ b = r`` (shape ``q x k``). An
+        empty matrix yields the identity basis of the full parameter space.
+
+    Returns
+    -------
+    numpy.ndarray
+        An orthonormal basis of the null space (shape ``k x (k - rank)``),
+        or the identity ``k x k`` when there are no constraints.
+
+    See Also
+    --------
+    particular_solution : The minimum-norm point satisfying the constraints.
+    restricted_fit : Full constrained maximum-likelihood fit.
+
+    Notes
+    -----
+    Stata correspondence: implements the null-space step behind Stata's
+    ``constraints()`` option (e.g. ``logit y x, constraints(1)``). The
+    constrained-fit result built with this basis was measured against
+    StataNow 19.5 on ``logit foreign price, constraints(price = 0)`` and
+    reproduced the printed digits; see :func:`restricted_fit`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        N = null_space(R)   # Stata: constraint framework behind constraints()
+        feasible_b = b0 + N @ t
     """
 
     constraint = np.atleast_2d(np.asarray(constraint, dtype=float))
@@ -44,7 +79,38 @@ def null_space(constraint: np.ndarray) -> np.ndarray:
 
 
 def particular_solution(constraint: np.ndarray, rhs: np.ndarray) -> np.ndarray:
-    """The minimum-norm point satisfying ``constraint @ b = rhs``."""
+    """Minimum-norm point satisfying a linear constraint (no Stata equivalent).
+
+    Parameters
+    ----------
+    constraint : numpy.ndarray
+        The constraint matrix ``R`` of ``R @ b = r`` (shape ``q x k``).
+    rhs : numpy.ndarray
+        The right-hand side ``r`` (length ``q``).
+
+    Returns
+    -------
+    numpy.ndarray
+        The minimum-norm vector ``b`` satisfying ``constraint @ b = rhs``
+        (length ``k``), or zeros when there are no constraints.
+
+    See Also
+    --------
+    null_space : Basis of feasible directions added to this offset.
+
+    Notes
+    -----
+    Stata correspondence: the particular solution ``b0 = R'(RR')^-1 r`` in
+    Stata's ``constraints()`` optimisation. No separate numerical comparison
+    applies to this helper alone; the assembled constrained fit is measured
+    against StataNow 19.5 in :func:`restricted_fit`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        b0 = particular_solution(R, r)   # Stata: constraints(price = 0)
+    """
 
     constraint = np.atleast_2d(np.asarray(constraint, dtype=float))
     rhs = np.asarray(rhs, dtype=float).reshape(-1)
@@ -65,11 +131,68 @@ def restricted_fit(
     rhs: np.ndarray,
     information: Callable[[np.ndarray], np.ndarray],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Maximise ``objective`` subject to ``constraint @ b = rhs``; return (b, covariance).
+    """Constrained maximum-likelihood fit subject to linear constraints (Stata ``constraints()``).
 
-    ``objective`` is the NEGATIVE log-likelihood (minimised). ``information`` maps a parameter vector
-    to the observed information matrix of the UNRESTRICTED problem; it is projected onto the feasible
-    directions, so the caller does not have to know about the restriction.
+    Maximises ``objective`` subject to ``constraint @ b = rhs`` and returns
+    ``(b, covariance)``. ``objective`` is the NEGATIVE log-likelihood
+    (minimised). ``information`` maps a parameter vector to the observed
+    information matrix of the UNRESTRICTED problem; it is projected onto the
+    feasible directions, so the caller does not have to know about the
+    restriction. The covariance is singular in the constrained directions,
+    which gives the zero rows/columns Stata prints for fixed parameters.
+
+    Parameters
+    ----------
+    objective : callable
+        Maps a parameter vector to the negative log-likelihood to minimise.
+    start : numpy.ndarray
+        Starting parameter vector for the optimisation.
+    constraint : numpy.ndarray
+        Constraint matrix ``R`` of ``R @ b = r`` (shape ``q x k``).
+    rhs : numpy.ndarray
+        Right-hand side ``r`` (length ``q``); must match the row count of
+        ``constraint``.
+    information : callable
+        Maps a parameter vector to the observed information matrix of the
+        UNRESTRICTED problem, projected onto feasible directions internally.
+
+    Returns
+    -------
+    b : numpy.ndarray
+        The constrained parameter estimate (length ``k``).
+    covariance : numpy.ndarray
+        The covariance matrix (shape ``k x k``), singular in constrained
+        directions (zero row/column for a fixed parameter).
+
+    Raises
+    ------
+    ConsistencyError
+        If ``constraint`` and ``rhs`` have incompatible sizes, or no feasible
+        point with a finite likelihood can be found.
+
+    See Also
+    --------
+    build_constraint : Turn user constraint specs into ``(R, r)``.
+    null_space : Feasible-direction basis used internally.
+
+    Notes
+    -----
+    Stata correspondence: implements Stata's ``constraints()`` option, e.g.
+    ``logit foreign price, constraints(price = 0)``. The measured target
+    reproduces the intercept-only logit exactly (``b(_cons) =
+    -0.8602012652``, ``se = 0.2543330782``, ``ll = -45.0332095570``,
+    ``e(V) = [[0, 0], [0, .06468531]]``) against StataNow 19.5, verified
+    before this module was written. Multi-start plus a deterministic scatter
+    guards against degenerate ``-inf`` basins (e.g. ``constraints(price =
+    mpg)``), since a single BFGS run could otherwise win with a non-result.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        R, r = build_constraint(["price = 0"], ["_cons", "price"])
+        b, V = restricted_fit(neg_ll, start, R, r, info)
+        # Stata: logit foreign price, constraints(price = 0)
     """
 
     from scipy import optimize
@@ -166,11 +289,54 @@ def build_constraint(
     specs: Sequence[Any],
     names: Sequence[str],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Turn user constraint specs into ``(R, r)``.
+    """Turn user constraint specifications into ``(R, r)`` (Stata ``constraints()``).
 
-    A spec is ``"name = value"``, ``"a = b"`` (two coefficient names), or an explicit
-    ``(row_mapping, rhs)`` pair. Name resolution reuses :func:`westata.postestimation.tests.resolve_names`
-    so wildcards behave exactly as they do in ``test``/``lincom``.
+    A spec is ``"name = value"``, ``"a = b"`` (two coefficient names), or an
+    explicit ``(row_mapping, rhs)`` pair. Name resolution reuses
+    :func:`westata.postestimation.tests.resolve_names`, so wildcards behave
+    exactly as they do in Stata's ``test``/``lincom``.
+
+    Parameters
+    ----------
+    specs : sequence of str or tuple
+        Constraint specifications. Each is a string ``"name = value"``, a
+        string ``"a = b"`` naming two coefficients, or an explicit
+        ``(row_mapping, rhs)`` pair where ``row_mapping`` maps parameter
+        positions to weights.
+    names : sequence of str
+        Parameter names used to resolve coefficient names (and wildcards) in
+        the string specs.
+
+    Returns
+    -------
+    R : numpy.ndarray
+        The constraint matrix (shape ``q x k``), one row per spec.
+    r : numpy.ndarray
+        The right-hand-side values (length ``q``).
+
+    Raises
+    ------
+    ConsistencyError
+        If a spec lacks ``=``, names no coefficient, or is otherwise invalid.
+
+    See Also
+    --------
+    restricted_fit : Fit a model subject to the built constraints.
+
+    Notes
+    -----
+    Stata correspondence: builds the ``R``/``r`` matrices for Stata's
+    ``constraints()`` syntax; name resolution matches ``test``/``lincom``.
+    The resulting constrained fit is measured against StataNow 19.5 in
+    :func:`restricted_fit` (``logit foreign price, constraints(price = 0)``);
+    no independent comparison is made for name parsing alone.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        R, r = build_constraint(["foreign = 0"], ["_cons", "foreign"])
+        # Stata: constraint 1 foreign = 0
     """
 
     from westata.postestimation.tests import resolve_names

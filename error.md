@@ -13365,3 +13365,22 @@ f_q=0.00066326，二者不同）。用 f_p 构造 CI 会让整个下界偏高（
 `grid / f / cil / cir` 全部与 Stata 一致（相对误差 < 1e-5），
 带宽 1e-12，检验统计量 T = -0.87527（Stata -0.87527298860502301）。
 测试 `tests/test_rddensity_plot_stata_parity.py` 12 项全通过，无 xfail。
+
+## 2026-12-13 批量替换 docstring 时工具吞掉了 `"""` 分隔符：模块级/类 docstring 变裸文本
+
+全量迁移 docstring 时，一个批量替换脚本把文件顶部的模块 docstring 和类 docstring 的
+**开头 `"""`** 丢掉了，只剩裸文本（如 `xtunitroot_ht.py` 第 1 行直接是
+`Harris-Tzavalis (1999) ...`，`class HarrisTzavalisResults:` 后面直接跟 `What ...`）。
+后果：`compile()` 立即 `SyntaxError: unterminated string literal`，整个文件无法导入；
+而 `import westata` 若命中 `.pyc` 缓存仍可能假成功。
+
+**通用做法：**
+
+1. **docstring 替换要把开闭 `"""` 当作内容的一部分一起写回**，不能只替换中间正文；
+   批量脚本尤其容易在"定位到首行文本 → 回写时忘了前置引号"时丢分隔符。
+2. **每写完一个文件立刻 `compile(read_bytes().decode('utf-8'), path, 'exec')`**，不要等
+   全量 checker——兄弟代理的 import-based 检查会被一个坏文件整体卡住（本轮的教训）。
+3. **修复要回到干净基线**：把坏文件从 git 恢复（`git checkout -- <file>`）后修正工具、
+   重新应用，而不是在损坏文本上继续打补丁——后者容易留下第二处丢失的分隔符。
+4. **并行写入时，owner 必须自己编译自检后再交付**，否则其它代理的校验器会连带失败，
+   排查成本成倍上升。

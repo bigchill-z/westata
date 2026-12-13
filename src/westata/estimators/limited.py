@@ -1495,6 +1495,14 @@ class TruncatedRegress(_MLLimitedBase):
         Truncation limits in the units of ``endog``; at least one is required.
         Use ``None`` for an open limit (``-inf`` / ``+inf``).
 
+    Attributes
+    ----------
+    _stata_command : str
+        ``"truncreg"``.
+    _n_truncated : int
+        Number of observations dropped for lying outside ``(lower, upper)``
+        (Stata's ``e(n_truncated)``).
+
     Notes
     -----
     Stata's ``truncreg`` excludes observations with ``y <= lower`` or
@@ -1502,6 +1510,14 @@ class TruncatedRegress(_MLLimitedBase):
     ``(N obs truncated)``; this does the same, records the count in
     ``e(n_truncated)`` and warns, because silently changing the sample would
     make ``e(N)`` impossible to reconcile with the input data.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = TruncatedRegress.from_formula("y ~ x", data, lower=0.5)
+        result = model.fit()  # Stata: truncreg y x, ll(0.5)
+        result.params, result.bse
     """
 
     _stata_command = "truncreg"
@@ -1903,6 +1919,49 @@ class GeneralizedNegBinRegress(_MLLimitedBase):
                 + (1/alpha_i) ln(1/(1+alpha_i mu_i)) + y_i ln(alpha_i mu_i/(1+alpha_i mu_i))
 
     with ``mu_i = exp(x_i beta)``. The parameter vector is ``[beta, gamma]``.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count dependent variable.
+    exog : array-like
+        Mean-equation design matrix including a constant.
+    dispersion_exog : array-like
+        Dispersion-equation design matrix (Stata's ``lnalpha()`` covariates).
+    param_names : list of str or None, optional
+        Names of the mean-equation regressors.
+    dispersion_names : list of str or None, optional
+        Names of the dispersion-equation regressors (the ``lnalpha:`` block).
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"gnbreg"``.
+    _dispersion : numpy.ndarray
+        Dispersion-equation design matrix.
+    _dispersion_names : list of str
+        Names of the dispersion covariates.
+
+    See Also
+    --------
+    NegativeBinomial : ``nbreg`` with a single, constant dispersion.
+
+    Notes
+    -----
+    Mirrors Stata's ``gnbreg`` NB2 likelihood with a covariate-dependent
+    ``alpha_i = exp(z_i gamma)``. MEASURED on StataNow 19.5: the dispersion
+    coefficient for ``z`` (``.0527813``) and the mean slope (``.3428465``)
+    match Stata, and differ from ``nbreg``'s constant-dispersion slope
+    (``.3426402``). The dispersion coefficients start at zero (``alpha = 1``)
+    to avoid ``gammaln(1/alpha)`` overflow.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = GeneralizedNegBinRegress.from_formula("y ~ x", data, lnalpha="z")
+        result = model.fit()  # Stata: gnbreg y x, lnalpha(z)
+        result.params, result.bse
     """
 
     _stata_command = "gnbreg"
@@ -2104,11 +2163,30 @@ class IntervalRegress(_MLLimitedBase):
     exog:
         Design matrix including a constant.
 
+    Attributes
+    ----------
+    _stata_command : str
+        ``"intreg"``.
+    _scale_name : str
+        ``"/lnsigma"`` — the parameter stored in ``e(b)``; Stata also prints a
+        derived ``sigma`` row (``e(sigma)``).
+    _lower, _upper : numpy.ndarray
+        The interval bounds; midpoints are used only as optimiser starting
+        values and for ``resid``/``fittedvalues``.
+
     Notes
     -----
     The class stores the interval midpoints as its response, but only as an
     optimiser starting value and as the basis of the reported ``resid`` and
     ``fittedvalues``; the likelihood never uses them.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IntervalRegress.from_formula("lo hi ~ x", data)
+        result = model.fit()  # Stata: intreg lo hi x
+        result.params, result.bse
     """
 
     _stata_command = "intreg"
@@ -3617,12 +3695,33 @@ class Heckman:
         point of the estimator: a missing ``y`` is what marks a non-selected
         observation, so ``y`` may be missing off the selected rows.
 
+    Attributes
+    ----------
+    _stata_command : str
+        ``"heckman"``.
+    _selected : numpy.ndarray
+        Boolean mask of selected (outcome-observed) rows.
+    _outcome_names, _selection_names : list of str
+        Regressor names for the outcome and selection equations.
+
+    See Also
+    --------
+    EndogenousTreatmentRegress : ``etregress`` control-function estimator.
+
     Notes
     -----
     Standard errors are the two-step M-estimator sandwich: the first stage's
     estimation error is propagated into the second stage, so they are *not*
     naive OLS standard errors (see the module docstring).  They are also not
     Stata's ML standard errors, because these are two-step estimates.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Heckman.from_formula("y ~ x + select(s ~ z)", data)
+        result = model.fit()  # Stata: heckman y x, select(s = z) twostep
+        result.params, result.bse
     """
 
     _stata_command = "heckman"
@@ -4715,6 +4814,19 @@ class EndogenousTreatmentRegress:
         outcome equation automatically; naming it there as well
         (``"y ~ x + t + treat(t ~ z)"``) is accepted and does not duplicate it.
 
+    Attributes
+    ----------
+    _stata_command : str
+        ``"etregress"``.
+    _treated : numpy.ndarray
+        Boolean treatment indicator (full sample).
+    _outcome_names, _treatment_names : list of str
+        Regressor names for the outcome and treatment equations.
+
+    See Also
+    --------
+    Heckman : ``heckman`` sample-selection estimator.
+
     Notes
     -----
     ``y`` is observed for treated and control units alike, so every row enters
@@ -4723,6 +4835,14 @@ class EndogenousTreatmentRegress:
 
     Standard errors are the two-step M-estimator sandwich (see the module
     docstring), not naive OLS standard errors and not Stata's ML ones.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = EndogenousTreatmentRegress.from_formula("y ~ x + treat(t ~ z)", data)
+        result = model.fit()  # Stata: etregress y x, treat(t = z) twostep
+        result.params, result.bse
     """
 
     _stata_command = "etregress"

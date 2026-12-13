@@ -1,4 +1,4 @@
-"""``rdrobust`` bandwidth selection: the algorithm, transcribed to the point where it stops.
+"""``rdrobust`` bandwidth selection: the algorithm, transcribed to the point where it stops (Stata ``rdbwselect``).
 
 STATUS: PARTIAL, NOT WIRED UP. ``rdrobust`` still raises ``UnsupportedError`` when
 ``bandwidth`` is omitted. Nothing in the public API imports this module.
@@ -56,6 +56,14 @@ only 1.07x, which rules density out as the explanation.
 Reference: ``rdrobust vote margin`` on rdrobust_senate.dta.
     h = 17.7543972212   b = 28.0280871512
     tau = 7.4141308020  se = 1.4587160238   (se is NaN here; the vce is compiled)
+
+Notes
+-----
+Stata correspondence: the pilot and combination rules follow ``rdbwselect.ado``
+(lines 326-334, 361-369, 499, 523, 527, 537). Numerical consistency: the pilot evaluates to
+0.457666 on the reference data, matching the ado; the final ``rdrobust_bw()`` numbers are NOT
+reproduced because that routine lives in compiled Mata bytecode, so nothing here claims to
+match Stata's reported ``h`` or ``b``. No ``cov_type`` switch exists in Stata's bandwidth step.
 """
 
 from __future__ import annotations
@@ -86,10 +94,46 @@ C_C_UNIFORM = 1.843
 def prepare_sample(
     response: np.ndarray, running: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Drop rows missing EITHER variable, as Stata does before selecting a bandwidth.
+    """Drop rows missing EITHER variable, as Stata does before selecting a bandwidth (Stata ``rdbwselect``).
 
     The reference data has 1390 rows and 1297 usable ones. Scaling by the wrong N is not a
     rounding difference: ``N^(-1/5)`` appears in the pilot and the exponents compound.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome values; flattened to one dimension.
+    running : array_like
+        Running-variable values; must have the same number of entries as ``response``.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(response, running)`` after removing rows where either entry is non-finite.
+        Both arrays have the same length and preserve their original order.
+
+    Raises
+    ------
+    ValueError
+        If ``response`` and ``running`` have different lengths.
+
+    See Also
+    --------
+    pilot_bandwidth : The pilot bandwidth computed from the cleaned running variable.
+
+    Notes
+    -----
+    Stata correspondence: ``marksample touse`` in ``rdbwselect.ado`` drops observations with
+    missing values before any bandwidth calculation. Numerical consistency: on
+    ``rdrobust_senate.dta`` this returns 1297 usable rows from 1390; using 1390 changes the
+    pilot by a whole multiplicative factor, not a rounding difference.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        y, x = prepare_sample(vote, margin)   # Stata: rdbwselect vote margin (drops missings)
+        len(y)
     """
 
     y = np.asarray(response, dtype=float).reshape(-1)
@@ -103,10 +147,46 @@ def prepare_sample(
 
 
 def pilot_bandwidth(running: np.ndarray) -> float:
-    """``c_bw = C_c * min(1, (iqr/sd)/1.349) * N^(-1/5)`` on the STANDARDISED variable.
+    """Compute ``c_bw = C_c * min(1, (iqr/sd)/1.349) * N^(-1/5)`` on the STANDARDISED running variable (Stata ``rdbwselect`` pilot).
 
     ``rdbwselect.ado:361-369, 459``. ``stdvars(on)`` is the default, so the running variable is
     divided by its standard deviation first and ``BWp`` is then capped at 1.
+
+    Parameters
+    ----------
+    running : array_like
+        Running-variable values, already cleaned of missing rows (see
+        :func:`prepare_sample`). Flattened to one dimension.
+
+    Returns
+    -------
+    float
+        The pilot bandwidth ``c_bw`` for a triangular kernel. ``nan`` is never returned here;
+        a non-positive standard deviation raises instead.
+
+    Raises
+    ------
+    ValueError
+        If the running variable has no variation (zero standard deviation).
+
+    See Also
+    --------
+    combine_mserd : The difference-form combination that consumes pilot-derived vectors.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado:361-369, 459`` with ``stdvars(on)``, using
+    ``C_c = 2.576`` for the triangular kernel from ``rdbwselect.ado:326-334``. Numerical
+    consistency: this evaluates to 0.457666 on the reference senate data, matching the ado's
+    pilot; it is the first of three nested steps, not the final bandwidth.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        y, x = prepare_sample(vote, margin)
+        c_bw = pilot_bandwidth(x)   # Stata: rdbwselect vote margin, pilot c_bw
+        c_bw
     """
 
     x = np.asarray(running, dtype=float).reshape(-1)
@@ -123,19 +203,73 @@ def pilot_bandwidth(running: np.ndarray) -> float:
 
 
 def rd_exponent(order: int) -> float:
-    """``C[4]``: the exponent that goes with an order-``order`` fit."""
+    """Return ``C[4]``, the exponent that goes with an order-``order`` fit (Stata ``rdbwselect``).
+
+    Parameters
+    ----------
+    order : int
+        Local-polynomial order ``p``.
+
+    Returns
+    -------
+    float
+        ``1 / (2 * order + 3)``, the exponent ``C[4]`` used by the combination rules.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado`` defines ``C[4]`` as ``1/(2*p+3)``; the combination
+    helpers :func:`combine_mserd`, :func:`combine_msesum` and :func:`combine_msetwo` take it from
+    the ``rdrobust_bw()`` vectors rather than recomputing it. Numerical consistency: this is an
+    exact transcription of the ado's formula, not a fitted approximation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        exponent = rd_exponent(1)   # Stata: C[4] for p(1)
+        exponent
+    """
 
     return 1.0 / (2 * order + 3)
 
 
 def derivative_scale(order: int) -> float:
-    """The factorial that converts a polynomial coefficient into a derivative."""
+    """Return the factorial that converts a polynomial coefficient into a derivative (Stata ``rdbwselect``).
+
+    Parameters
+    ----------
+    order : int
+        Derivative order; the factorial ``order!`` is returned.
+
+    Returns
+    -------
+    float
+        ``float(math.factorial(order))``.
+
+    Raises
+    ------
+    ValueError
+        If ``order`` is negative (``math.factorial`` rejects it).
+
+    Notes
+    -----
+    Stata correspondence: the ``q!`` factor that the ado divides into polynomial coefficients
+    when forming derivative-scaled bandwidth targets. Numerical consistency: an exact integer
+    factorial, not an approximation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        scale = derivative_scale(2)   # Stata: 2! for the bias derivative
+        scale
+    """
 
     return float(math.factorial(order))
 
 
 def combine_mserd(c_left: np.ndarray, c_right: np.ndarray) -> float:
-    """``d_bw_d`` / ``b_bw_d`` / ``h_bw_d``: the default, difference form.
+    """Combine per-side ``C`` vectors with the default MSERD (difference) form (Stata ``rdbwselect``).
 
     ``rdbwselect.ado:537`` computes
 
@@ -147,11 +281,44 @@ def combine_mserd(c_left: np.ndarray, c_right: np.ndarray) -> float:
                                           + scaleregul*(C_b_r[3] + C_b_l[3]))) ^ C_b_l[4]
 
     THE MINUS IS LOAD-BEARING. The MSESUM variant adds the two ``C[2]`` entries instead; using the
-    wrong sign yields a plausible bandwidth belonging to a different estimator (the module docstring
-    records that mistake from an earlier attempt).
+    wrong sign yields a plausible bandwidth belonging to a different estimator (the module
+    docstring records that mistake from an earlier attempt).
 
     ``C[1..3]`` come from ``rdrobust_bw()`` in the Mata library, which is non-readable bytecode --
     so this function is the COMBINATION step only and expects those vectors as input.
+
+    Parameters
+    ----------
+    c_left : numpy.ndarray
+        The ``C`` vector from the left-side ``rdrobust_bw()`` call: ``[C1, C2, C3, C4]`` in
+        zero-based terms.
+    c_right : numpy.ndarray
+        The corresponding vector from the right side.
+
+    Returns
+    -------
+    float
+        The combined bandwidth ``d_bw_d`` / ``b_bw_d`` / ``h_bw_d``. ``nan`` when the
+        (regularised) denominator is non-positive.
+
+    See Also
+    --------
+    combine_msesum : The sum form, which adds instead of subtracting ``C[2]``.
+    combine_msetwo : The per-side form.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado:537``, with the regularisation term added for the
+    bias and estimate steps. Numerical consistency: the sign convention is transcribed from the
+    ado; this function only combines vectors supplied by the caller, so it makes no claim about
+    matching Stata's final ``h`` or ``b`` without those exact vectors.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        bw = combine_mserd(c_left, c_right)   # Stata: rdbwselect ..., bwselect(mserd)
+        bw
     """
 
     numerator = float(c_left[0] + c_right[0])
@@ -169,7 +336,40 @@ def combine_mserd(c_left: np.ndarray, c_right: np.ndarray) -> float:
 
 
 def combine_msesum(c_left: np.ndarray, c_right: np.ndarray) -> float:
-    """``*_bw_s``: the SUM form, where the two ``C[2]`` entries are added."""
+    """Combine per-side ``C`` vectors with the MSESUM (sum) form (Stata ``rdbwselect``).
+
+    ``*_bw_s``: the SUM form, where the two ``C[2]`` entries are added.
+
+    Parameters
+    ----------
+    c_left : numpy.ndarray
+        The ``C`` vector from the left-side ``rdrobust_bw()`` call: ``[C1, C2, C3, C4]``.
+    c_right : numpy.ndarray
+        The corresponding vector from the right side.
+
+    Returns
+    -------
+    float
+        The combined bandwidth ``d_bw_s`` / ``b_bw_sum`` / ``h_bw_s``. ``nan`` when the
+        (regularised) denominator is non-positive.
+
+    See Also
+    --------
+    combine_mserd : The default difference form, which subtracts ``C[2]``.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado:527`` (and the later bias/estimate steps). Numerical
+    consistency: the formula is transcribed from the ado; no claim is made about matching Stata
+    without the exact ``rdrobust_bw()`` vectors.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        bw = combine_msesum(c_left, c_right)   # Stata: rdbwselect ..., bwselect(msesum)
+        bw
+    """
 
     numerator = float(c_left[0] + c_right[0])
     denominator = float(c_right[1] + c_left[1]) ** 2
@@ -184,9 +384,40 @@ def combine_msesum(c_left: np.ndarray, c_right: np.ndarray) -> float:
 
 
 def combine_msetwo(c_left: np.ndarray, c_right: np.ndarray) -> tuple[float, float]:
-    """``*_bw_l`` and ``*_bw_r``: the TWO form computes each SIDE separately.
+    """Combine per-side ``C`` vectors with the MSETWO (per-side) form (Stata ``rdbwselect``).
 
-    ``rdbwselect.ado:499`` uses ``C[2]^2 + scaleregul*C[3]`` per side, with no cross-side term.
+    ``*_bw_l`` and ``*_bw_r``: the TWO form computes each SIDE separately. ``rdbwselect.ado:499``
+    uses ``C[2]^2 + scaleregul*C[3]`` per side, with no cross-side term.
+
+    Parameters
+    ----------
+    c_left : numpy.ndarray
+        The ``C`` vector from the left-side ``rdrobust_bw()`` call: ``[C1, C2, C3, C4]``.
+    c_right : numpy.ndarray
+        The corresponding vector from the right side.
+
+    Returns
+    -------
+    tuple of float
+        ``(left_bandwidth, right_bandwidth)``. Each entry is ``nan`` when that side's
+        denominator is non-positive.
+
+    See Also
+    --------
+    combine_mserd : The pooled difference form.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado:499``. Numerical consistency: the per-side formula is
+    transcribed from the ado; no claim is made about matching Stata without the exact
+    ``rdrobust_bw()`` vectors.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        h_l, h_r = combine_msetwo(c_left, c_right)   # Stata: rdbwselect ..., bwselect(msetwo)
+        h_l, h_r
     """
 
     def one_side(c: np.ndarray) -> float:

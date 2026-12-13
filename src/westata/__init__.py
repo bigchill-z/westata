@@ -323,13 +323,32 @@ try:  # pragma: no cover - the fallback is exercised only from an uninstalled tr
     try:
         __version__ = _distribution_version("westata")
     except PackageNotFoundError:
-        __version__ = "0.7.18"
+        __version__ = "0.7.19"
 except Exception:  # pragma: no cover - very old interpreters
-    __version__ = "0.7.18"
+    __version__ = "0.7.19"
 
 
 def ssc(**kwargs: object) -> SSC:
-    """Convenience constructor mirroring ``ws.ssc(adj=True, ...)``."""
+    """Convenience constructor mirroring ``ws.ssc(adj=True, ...)`` (Stata ``set default`` small-sample correction settings).
+
+    Parameters
+    ----------
+    **kwargs : object
+        Forwarded to :class:`~westata.protocols.SSC`` (``adj``, ``cluster_adj``,
+        ``df``).
+
+    Returns
+    -------
+    SSC
+        The small-sample-correction settings value object.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        s = ws.ssc(adj=True, cluster_adj=True, df="stata")   # Stata: small-sample correction settings
+        s.adj
+    """
 
     return SSC(**kwargs)  # type: ignore[arg-type]
 
@@ -703,6 +722,22 @@ def varstable_table(result: Any) -> Any:
 
     ``ws.varstable(result)`` already returns the same object; this name exists so every plotting
     entry point reads the same way -- ``rvf_table(res).plot()``, ``varstable_table(res).plot()``.
+
+    Parameters
+    ----------
+    result : VARResults
+        A fitted VAR result.
+
+    Returns
+    -------
+    Any
+        The eigenvalue stability table (plot with ``.plot()``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        ws.varstable_table(ws.VAR(y, lags=2).fit()).plot()   # Stata: varstable, graph
     """
 
     return varstable(result)

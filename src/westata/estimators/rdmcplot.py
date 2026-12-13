@@ -1,8 +1,14 @@
-"""rdmcplot is the plotting companion of rdmc: it draws the binned means per cutoff.
+"""``rdmcplot`` is the plotting companion of Stata's ``rdmc``: it draws the binned means per cutoff.
 
 Its arithmetic is rdplot applied to each cutoff's subsample, so it is implemented by looping rdplot --
 which is already exact (all eight binselect rules match Stata). No new estimation code is needed, and
 inventing one would risk disagreeing with rdplot.
+
+Notes
+-----
+Stata correspondence: ``rdmulti/rdmcplot.ado``. Numerical consistency: all plotting data come
+from :func:`westata.rdplot`, whose eight ``binselect`` rules are measured to match Stata;
+this module adds no arithmetic of its own.
 """
 
 from __future__ import annotations
@@ -14,7 +20,41 @@ from westata.estimators.rdplot import rdplot
 
 
 class RDMCPlotResults:
-    """Outcome of ``rdmcplot``: one binned-plot payload per cutoff."""
+    """Outcome of ``rdmcplot``: one binned-plot payload per cutoff (Stata ``rdmcplot``).
+
+    Attributes
+    ----------
+    cutoffs : list of float
+        Distinct cutoffs, one plot per entry.
+    plots : list of RDPlotResults
+        One per-cutoff binned-plot result, in the same order as ``cutoffs``.
+    order : int
+        Local-polynomial order used for the per-cutoff fits.
+    binselect : str
+        Bin-selection rule forwarded to each ``rdplot`` call; one of the eight values documented
+        in :func:`westata.rdplot`. Enum source:
+        ``westata.estimators.rdplot.BINSELECT_METHODS``.
+    ci : float or None
+        Confidence level for per-bin intervals; ``None`` draws no intervals.
+    shade, nobins, nopoly, noxline : bool
+        Graphing switches: shaded intervals, no scatter, no polynomial lines, no cutoff lines.
+
+    See Also
+    --------
+    rdmcplot : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmcplot.ado``. Numerical consistency: plotting data come
+    from the exact-per-``binselect`` :func:`westata.rdplot` loop; no separate numerical claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdmcplot(y, x, cvar, binselect="esmv")   # Stata: rdmcplot y x, cvar(cvar)
+        res.plots[0].bins_left
+    """
 
     def __init__(
         self,
@@ -44,7 +84,7 @@ class RDMCPlotResults:
         self.axis = None
 
     def to_dict(self) -> dict:
-        """The per-cutoff bin counts and binned means."""
+        """The per-cutoff bin counts and binned means as a plain dict (Stata ``rdmcplot``)."""
 
         return {
             "cutoffs": list(self.cutoffs),
@@ -54,7 +94,7 @@ class RDMCPlotResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per bin, tagged by cutoff and side."""
+        """One row per bin, tagged by cutoff and side (Stata ``rdmcplot``)."""
 
         frames = []
         for cutoff, plot in zip(self.cutoffs, self.plots):
@@ -72,7 +112,7 @@ class RDMCPlotResults:
         title: str | None = None,
         graph_options: dict | None = None,
     ):
-        """Draw one RD plot per cutoff, each in its own colour.
+        """Draw one RD plot per cutoff, each in its own colour (Stata ``rdmcplot``).
 
         ``rdmcplot.ado`` 481-495 builds three layers per cutoff, all sharing that cutoff's colour: a
         scatter of the bin means, a polynomial line on each side, and a dashed vertical line at the
@@ -181,6 +221,71 @@ def rdmcplot(
     =====================  ==========================================
 
     ``nobins`` and ``nopoly`` together are rejected (ado 332-333).
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome values.
+    running : array_like
+        Running variable.
+    cutoff_variable : array_like
+        Per-observation cutoff column (``cvar()``), or a list of distinct cutoff values; in the
+        latter case observations are assigned to the nearest cutoff.
+    order : int, default=1
+        Local-polynomial order; each per-cutoff ``rdplot`` uses ``order + 1``.
+    binselect : {'es', 'esmv', 'espr', 'esmvpr', 'qs', 'qsmv', 'qspr', 'qsmvpr'}, default='esmv'
+        Bin-selection rule forwarded to each ``rdplot`` call. Enum source:
+        ``westata.estimators.rdplot.BINSELECT_METHODS``.
+    bins : int, optional
+        Fixed bin count per side, overriding ``binselect`` (Stata ``nbins()``).
+    ci : float, optional
+        Confidence level for per-bin intervals (Stata ``ci()``); ``None`` disables them.
+    shade : bool, default=False
+        Draw intervals as a shaded band instead of capped bars (Stata ``shade``).
+    nobins : bool, default=False
+        Drop the scatter layer (Stata ``nobins``/``noscatter``).
+    noscatter : bool, default=False
+        Drop the scatter layer (Stata ``nobins``/``noscatter``).
+    nopoly : bool, default=False
+        Drop the polynomial fit lines (Stata ``nopoly``).
+    noxline : bool, default=False
+        Drop the vertical cutoff lines (Stata ``noxline``).
+    nodraw : bool, default=False
+        Draw nothing at all (Stata ``nodraw``).
+    hide : bool, default=False
+        Suppress drawing without changing the computed plot data.
+    plot : bool, default=True
+        Draw the combined figure and attach it as ``result.figure``/``result.axis``.
+
+    Returns
+    -------
+    RDMCPlotResults
+        Carries ``cutoffs``, one ``RDPlotResults`` per cutoff in ``plots``, and the graphing
+        switches; ``figure``/``axis`` hold the combined graph when ``plot=True``.
+
+    Raises
+    ------
+    ValueError
+        If ``nobins``/``noscatter`` is combined with ``nopoly`` (ado 332-333), or if
+        ``binselect`` is not one of the eight supported rules.
+
+    See Also
+    --------
+    rdmc : Estimate the multi-cutoff effects that are plotted here.
+    rdplot : The per-cutoff binning engine.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmcplot.ado`` lines 17, 489, 506, 577, 578-586. Numerical
+    consistency: all plotted numbers come from :func:`westata.rdplot`, whose ``binselect`` rules
+    are measured against Stata; this function only selects layers.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdmcplot(y, x, cvar, binselect="esmv")   # Stata: rdmcplot y x, cvar(cvar)
+        res.figure
     """
 
     if (nobins or noscatter) and nopoly:
@@ -242,10 +347,39 @@ def rdmcplot(
     return result
 
 class RDMCPlot:
-    """Class form of :func:`rdmcplot` (R2.7).
+    """Class form of :func:`rdmcplot` (Stata ``rdmcplot``).
 
     A multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes
     ``cutoff_variable`` alongside the outcome and running variable.
+
+    Attributes
+    ----------
+    response, running : array-like
+        Outcome and running variables.
+    cutoff_variable : array-like
+        Per-observation cutoff (Stata ``cvar()``).
+    data : pandas.DataFrame or None
+        Frame that ``from_variables``/``from_formula`` read from.
+    order : int, default=1
+        Local-polynomial order for the per-cutoff fits.
+    binselect : str, default='esmv'
+        Bin-selection rule; one of {'es', 'esmv', 'espr', 'esmvpr', 'qs',
+        'qsmv', 'qspr', 'qsmvpr'}. Enum source:
+        ``westata.estimators.rdplot.BINSELECT_METHODS``.
+    bins : int or None
+        Explicit number of bins; ``None`` lets ``binselect`` choose.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmcplot.ado``; see :func:`rdmcplot` for the layer rules and
+    numerical-consistency statement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDMCPlot.from_variables("y", "x", "cvar", data).fit()   # Stata: rdmcplot y x, cvar(cvar)
+        res.plots
     """
 
     def __init__(
@@ -267,7 +401,7 @@ class RDMCPlot:
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, cutoff: str, data, **options):
-        """Build from a frame and three column names (R3.2)."""
+        """Build a multi-cutoff plot from a frame and three column names (Stata ``rdmcplot``)."""
 
         return cls(
             response=data[outcome].to_numpy(dtype=float),
@@ -279,7 +413,7 @@ class RDMCPlot:
 
     @classmethod
     def from_formula(cls, formula: str, data, cutoff: str, **options):
-        """Build from ``"y ~ x"`` plus the cutoff column name."""
+        """Build from ``"y ~ x"`` plus the cutoff column name (Stata ``rdmcplot``)."""
 
         if "~" not in formula:
             raise ValueError("formula must look like 'outcome ~ running'")
@@ -287,7 +421,7 @@ class RDMCPlot:
         return cls.from_variables(outcome, running, cutoff, data, **options)
 
     def fit(self):
-        """Run the estimator and return the results."""
+        """Run the plotting estimator and return an :class:`RDMCPlotResults` (Stata ``rdmcplot``)."""
 
         return rdmcplot(
             self._response,

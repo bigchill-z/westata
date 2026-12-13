@@ -42,14 +42,28 @@ class WeightSpec:
     weights:
         Weights to use in the weighted least-squares problem, already
         normalized according to the Stata rules for ``weight_type``.
-    weight_type:
-        One of ``"fweight"``, ``"aweight"``, ``"pweight"``, ``"iweight"``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}
+        Which Stata weight syntax produced these weights.
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.
     effective_n:
         Sample size to use in degrees-of-freedom calculations.
     implies_robust:
         True for ``pweight``: Stata's ``[pw=w]`` implies ``vce(robust)``.
     n_obs:
         Number of rows in the data (not the effective sample size).
+
+    Notes
+    -----
+    Mirrors Stata's weight syntax (``[fw=]``, ``[aw=]``, ``[pw=]``, ``[iw=]``;
+    ``[U] 20.24``). Frequency counts scale ``N``; analytic weights are
+    normalized; sampling weights switch the variance to a robust sandwich.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        spec = normalize_weights(w, "aweight")   # Stata: regress y x [aw=w]
+        spec.effective_n, spec.implies_robust
     """
 
     weights: np.ndarray
@@ -72,14 +86,28 @@ def normalize_weights(weights: Any, weight_type: str) -> WeightSpec:
     ----------
     weights:
         Array-like of non-negative weights, one per observation.
-    weight_type:
-        ``"fweight"``, ``"aweight"``, ``"pweight"`` or ``"iweight"``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}
+        Stata weight syntax to emulate: frequency, analytic, sampling or
+        importance weights. Enum source: ``westata.data.weights.WEIGHT_TYPES``.
+
+    Returns
+    -------
+    WeightSpec
+        Normalized weights plus metadata (``effective_n``, ``implies_robust``,
+        ``dropped``, ``kept``) the estimators use.
 
     Raises
     ------
     WeightError
         If the weight type is unknown, the array is empty, has non-positive
         total weight, or contains negative or missing values.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        spec = normalize_weights([1, 2, 3], "fweight")   # Stata: [fw=w]
+        spec.weights, spec.effective_n
     """
 
     if not isinstance(weight_type, str):

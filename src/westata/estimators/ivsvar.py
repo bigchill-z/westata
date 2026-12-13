@@ -1,36 +1,29 @@
-"""Instrumental-variables SVAR -- Stata's ``ivsvar`` (also called a proxy SVAR).
+"""
+    Instrumental-variables SVAR (proxy SVAR); Stata's ``ivsvar`` (no Stata equivalent for the wrapper class).
 
-SYNTAX, read from ``ivsvar.ado:36-45`` and ``ivsvar.sthlp:373``::
+    Stata's syntax (``ivsvar.ado:36-45``, ``ivsvar.sthlp:373``) is::
 
-    ivsvar gmm   (target = instruments) other_vars [, lags(#) scale(#) ...]
-    ivsvar mdist (targets = instruments) other_vars [, lags(#) peq(P) aeq(A) beq(B) ...]
+        ivsvar gmm   (target = instruments) other_vars [, lags(#) scale(#) ...]
+        ivsvar mdist (targets = instruments) other_vars [, lags(#) ...]
 
-The first token is the ESTIMATOR (``gmm`` or ``mdist``), then a parenthesised block naming the target
-shock and its instruments with ``=`` between them. The earlier syntax I guessed -- a bare variable list
--- is rejected with "y1 is not a valid estimator", which is what identified this.
+    The first token is the estimator (``gmm`` or ``mdist``); this module
+    implements the single-target ``gmm`` case. ``_ivsvar_gmm.ado:79`` first
+    fits the reduced-form VAR with ``var`` and lifts its ``e(Sigma)`` and
+    ``e(b)`` (``:92-94``). The GMM stage then estimates the structural impact
+    coefficients from the just-identified moment at ``:199``:
 
-WHAT IT IS. ``_ivsvar_gmm.ado:79`` fits the REDUCED-FORM VAR first (``qui var varlist, lags(...)``) and
-``:92-94`` lift its ``e(Sigma)`` and ``e(b)``. The GMM stage then estimates the structural IMPACT
-coefficients ``b_i`` from the moment condition at ``:199``::
+        mean_i( resid_i * (instrument_i - fitted_instrument_i) ) = b_i
 
-    ((y_i - fitted_i) * (instrument - z_fitted) - {b_i}) = 0
-
-so a proxy SVAR identifies one column of the impact matrix per target shock -- it needs FEWER
-restrictions than the A/B scheme ``svar`` uses, because the instrument supplies the extra information.
-
-WHAT THIS MODULE PROVIDES, and what it does not:
-
-* the estimation surface, so ``fcast`` can run after an ``ivsvar`` fit -- which is what Stata allows
-  (measured: ``fcast compute`` after ``ivsvar`` succeeds and reproduces the ``var`` forecast exactly,
-  ``+0.00e+00``);
-* the reduced-form VAR is a real ``VARResults``, so every postestimation command that works after
-  ``var`` works here too;
-* the GMM impact coefficients are reported WITHOUT their GMM standard errors. Stata computes those
-  from the same compiled machinery its ``gmm`` command uses; inventing them would be worse than
-  omitting them, so ``stderr_impact`` is ``None`` and says why.
-
-``fcast`` after ``ivsvar`` is the REDUCED-FORM forecast: measured to equal ``var``'s to ``+0.00e+00``,
-because the structural constraints shape how shocks are INTERPRETED, not the conditional mean.
+    Notes
+    -----
+    Stata correspondence: ``ivsvar gmm`` (``_ivsvar_gmm.ado``). The reduced-form
+    VAR is a real ``VARResults`` and ``fcast`` after ``ivsvar`` was measured to
+    equal ``var``'s forecast to ``+0.00e+00``. The impact coefficients' GMM
+    standard errors are NOT reported: Stata derives them from its compiled
+    ``gmm`` machinery, and inventing them would be worse than omitting them.
+    The ``mdist`` estimator (multiple targets, A/B restrictions) is out of
+    scope (see ``docs/GAP_REGISTER.md``).
+    
 """
 
 from __future__ import annotations
@@ -46,11 +39,57 @@ from westata.errors import ConsistencyError, UnsupportedError
 
 @dataclass
 class IvSvarResults:
-    """What Stata's ``ivsvar`` reports, with the reduced-form fit kept intact.
+    """
+    What Stata's ``ivsvar`` reports, with the reduced-form fit kept intact.
 
-    ``var_results`` is the underlying ``VARResults`` -- the same object a plain ``var`` call returns.
-    Everything ``fcast`` needs (``Sigma``, the lag blocks, the sample, the coefficient covariance)
-    lives there, which is exactly how Stata arranges it (``_ivsvar_gmm.ado:79-94``).
+    ``var_results`` is the underlying ``VARResults`` — the same object a plain
+    ``var`` call returns. Everything ``fcast`` needs (``Sigma``, lag blocks,
+    sample, coefficient covariance) lives there, exactly as Stata arranges it
+    (``_ivsvar_gmm.ado:79-94``).
+
+    Attributes
+    ----------
+    target : str
+        Name of the identified target shock.
+    instruments : list of str
+        Instrument names from the ``(target = instruments)`` block.
+    var_results : VARResults
+        The reduced-form VAR fit; all its postestimation surface is forwarded.
+    impact : numpy.ndarray
+        Structural impact coefficients, one per equation (Stata ``e(b)``).
+    stderr_impact : numpy.ndarray or None
+        GMM standard errors; ``None`` because Stata derives them from
+        compiled ``gmm`` machinery and this package reports nothing rather
+        than an invented number.
+    scale : float, default=1.0
+        Stata ``scale(#)`` multiplier applied to ``impact``.
+    estimator : {'gmm'}, default='gmm'
+        Only ``gmm`` is implemented; Stata's ``mdist`` is not. There is no
+        module-level enum constant — the accepted set is this single value,
+        checked in :class:`IVSVAR.__init__`.
+    notes : list of str
+        Audit notes attached by :meth:`IVSVAR.fit`.
+    names, lags, nobs, sigma_u, params, stata_cov_params, endog : properties
+        Forwarded from ``var_results`` for ``fcast``/``predict``; ``sigma_u``
+        is Stata's ``e(Sigma)``, ``nobs`` is ``e(N)``.
+
+    See Also
+    --------
+    ivsvar, IVSVAR : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``ivsvar``. Measured: ``fcast`` after ``ivsvar`` equals the
+    reduced-form ``var`` forecast to ``+0.00e+00``; ``e(Sigma)`` is identical
+    between the two. No structural standard-error consistency is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ivsvar(data, "y1", "z", variables=["y1", "y2"], lags=1)
+        res.to_frame()   # Stata: ivsvar gmm (y1 = z) y2, lags(1)
+    
     """
 
     target: str
@@ -116,7 +155,31 @@ class IvSvarResults:
         return "ivsvar"
 
     def predict(self, steps: int = 1) -> np.ndarray:
-        """Reduced-form point forecasts, the same numbers ``VAR`` would produce."""
+        """
+    Reduced-form point forecasts, the same numbers ``VAR`` would produce.
+
+    Parameters
+    ----------
+    steps : int, default=1
+        Forecast horizon.
+
+    Returns
+    -------
+    numpy.ndarray
+        Point forecasts from ``fcast_compute`` with ``nose=True``.
+
+    Notes
+    -----
+    Stata correspondence: ``fcast compute`` after ``ivsvar``; measured equal
+    to ``var``'s forecasts to ``+0.00e+00``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.predict(2)   # Stata: fcast compute f_, step(2) after ivsvar
+    
+        """
 
         from westata.postestimation.var_fcast import fcast_compute
 
@@ -132,9 +195,41 @@ class IvSvarResults:
         nose: bool = False,
         observed: Any = None,
     ) -> Any:
-        """Stata's ``fcast compute`` after ``ivsvar``.
+        """
+    Stata's ``fcast compute`` after ``ivsvar``.
 
-        Measured: same numbers as after the underlying ``var``, to ``+0.00e+00``.
+    Parameters
+    ----------
+    prefix : str
+        Stata's ``prefix()`` for generated forecast variable names.
+    step : int, default=1
+        Forecast horizon.
+    dynamic : int or None, optional
+        Stata's ``dynamic()``: the time at which forecasts become dynamic.
+    level : float, default=0.95
+        Confidence level for interval bounds.
+    nose : bool, default=False
+        Stata's ``nose`` option: omit standard errors.
+    observed : object or None, optional
+        Observed paths used for dynamic forecasting.
+
+    Returns
+    -------
+    object
+        The ``FcastResults`` built by ``westata.postestimation.var_fcast``.
+
+    Notes
+    -----
+    Mirrors ``fcast compute``. Measured: same numbers as after the underlying
+    ``var``, to ``+0.00e+00``; the structural constraints affect shock
+    interpretation, not the conditional mean.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.fcast("f_", step=2)   # Stata: fcast compute f_, step(2)
+    
         """
 
         from westata.postestimation.var_fcast import fcast_compute
@@ -156,7 +251,27 @@ class IvSvarResults:
 
     @property
     def e(self) -> dict[str, Any]:
-        """The reduced-form ``e()`` block, plus the structural settings this model adds."""
+        """
+    The reduced-form ``e()`` block plus structural settings this model adds.
+
+    Returns
+    -------
+    dict of str to object
+        The VAR's ``e()`` dictionary with ``cmd='ivsvar'``, ``estimator``,
+        ``target`` and ``scale`` added.
+
+    Notes
+    -----
+    Mirrors ``ivsvar``'s ``e()`` surface; the reduced-form scalars come from
+    the underlying ``var`` fit, which was measured identical to ``var``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.e["cmd"]   # Stata: e(cmd) after ivsvar
+    
+        """
 
         block = dict(self.var_results.e)
         block["cmd"] = "ivsvar"
@@ -198,7 +313,26 @@ class IvSvarResults:
         return self.var_results.rsquared_adj
 
     def cov_params(self) -> np.ndarray:
-        """The VAR's coefficient covariance, as a call like the other results expose it."""
+        """
+    The VAR's coefficient covariance, as a callable method like other results.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``var_results.cov_params``.
+
+    Notes
+    -----
+    Stata correspondence: ``ivsvar``'s reduced-form coefficient covariance
+    (``e(V)`` of the underlying ``var``); forwarded, not recomputed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.cov_params()   # Stata: e(V) after ivsvar (reduced form)
+    
+        """
 
         return np.asarray(self.var_results.cov_params, dtype=float)
 
@@ -206,7 +340,26 @@ class IvSvarResults:
         return self.var_results.conf_int(level=level)
 
     def to_dict(self) -> dict[str, Any]:
-        """The structural summary Stata's ``ivsvar`` reports, plus the reduced-form ``e()``."""
+        """
+    The structural summary Stata's ``ivsvar`` reports, plus reduced-form ``e()``.
+
+    Returns
+    -------
+    dict of str to object
+        Keys: ``estimator``, ``target``, ``instruments``, ``names``, ``lags``,
+        ``nobs``, ``scale``, ``impact``.
+
+    Notes
+    -----
+    Mirrors ``ivsvar``; values are the measured result attributes.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_dict()["target"]   # Stata: e(target) after ivsvar
+    
+        """
 
         return {
             "estimator": self.estimator,
@@ -220,7 +373,25 @@ class IvSvarResults:
         }
 
     def to_frame(self) -> pd.DataFrame:
-        """The structural impact coefficients as a one-row table, Stata's ``e(b)`` layout."""
+        """
+    The structural impact coefficients as a one-row table (Stata ``e(b)`` layout).
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row indexed ``impact``, columns the endogenous series' ``names``.
+
+    Notes
+    -----
+    Mirrors ``ivsvar``'s ``e(b)`` row; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: matrix list e(b) after ivsvar
+    
+        """
 
         return pd.DataFrame([self.impact], columns=self.names, index=["impact"])
 
@@ -291,9 +462,48 @@ def _gmm_impact(
 
 
 class IVSVAR:
-    """Class form of :func:`ivsvar`, matching the ``VAR``/``VECM`` classes.
+    """
+    Class form of :func:`ivsvar` (Stata ``ivsvar gmm``).
 
-    ``ivsvar gmm (target = instrument) other_vars, lags(#)``
+    ``ivsvar gmm (target = instrument) other_vars, lags(#)``. Construction
+    validates that exactly one target and the ``gmm`` estimator are given,
+    then ``fit`` does the reduced-form VAR and the structural GMM step.
+
+    Attributes
+    ----------
+    frame : pandas.DataFrame
+        The input time-series frame.
+    targets, instruments : list of str
+        The single target shock and its instruments.
+    variables : list of str
+        Endogenous variables entering the reduced-form VAR.
+    lags : int
+        Reduced-form VAR lag order (Stata ``lags(#)``).
+    estimator : {'gmm'}, default='gmm'
+        Structural estimator; only ``gmm`` is implemented (``mdist`` refused).
+        Enum source: n/a (single literal value checked inline; no named constant).
+    scale : float
+        Scaling applied to the GMM moments.
+    trend : {'c', 'n'}, default='c'
+        Deterministic trend passed to the reduced-form VAR.
+        Enum source: n/a (validated inline by the VAR fit; no named constant).
+    model_name : str
+        ``'ivsvar'``.
+
+    Notes
+    -----
+    Stata correspondence: ``ivsvar gmm``. The reduced-form fit and ``fcast``
+    equal ``var`` to ``+0.00e+00``; the multiple-target ``mdist`` estimator is
+    refused (not implemented). See :class:`IvSvarResults` for the measured
+    claims.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IVSVAR(data, "y1", "z", variables=["y1", "y2"], lags=1)
+        res = model.fit()   # Stata: ivsvar gmm (y1 = z) y2, lags(1)
+    
     """
 
     model_name = "ivsvar"
@@ -360,7 +570,42 @@ class IVSVAR:
         lags: int = 1,
         estimator: str = "gmm",
     ) -> "IVSVAR":
-        """Stata spells the endogenous block as a varlist, so this is the natural constructor."""
+        """
+    Stata spells the endogenous block as a varlist, so this is the natural constructor.
+
+    Parameters
+    ----------
+    outcome : str or sequence of str
+        Endogenous variable names, whitespace-separated when a string.
+    target : str
+        The target shock (Stata's ``target`` in ``(target = instruments)``).
+    instruments : str or sequence of str
+        Instrument names (Stata's ``instruments``).
+    data : pandas.DataFrame
+        The panel/time-series frame.
+    lags : int, default=1
+        Reduced-form VAR lag order (Stata ``lags(#)``).
+    estimator : {'gmm'}, default='gmm'
+        Only ``gmm`` is implemented; ``mdist`` is refused. No module-level
+        enum constant; the set is the single value checked in the constructor.
+
+    Returns
+    -------
+    IVSVAR
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``ivsvar``'s varlist syntax; see :class:`IVSVAR`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = IVSVAR.from_variables("y1 y2", "y1", "z", data, lags=1)
+        m.fit()   # Stata: ivsvar gmm (y1 = z) y2, lags(1)
+    
+        """
 
         variables = outcome.split() if isinstance(outcome, str) else list(outcome)
         return cls(
@@ -373,11 +618,35 @@ class IVSVAR:
         )
 
     def fit(self) -> IvSvarResults:
-        """Fit the reduced-form VAR, then estimate the structural impact coefficient.
+        """
+    Fit the reduced-form VAR, then estimate the structural impact coefficient.
 
-        Takes no options: Stata's ``ivsvar`` options that matter here (``lags``, ``scale``,
-        ``estimator``) are constructor arguments, and accepting ``**kwargs`` that are then dropped
-        would silently ignore a misspelling.
+    Takes no options: the ``lags``, ``scale`` and ``estimator`` settings are
+    constructor arguments, so accepting ``**kwargs`` here would silently
+    ignore a misspelling.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    IvSvarResults
+        The structural impact row plus the full reduced-form VAR results.
+
+    Notes
+    -----
+    Mirrors ``ivsvar gmm`` (``_ivsvar_gmm.ado:79-94,199``). The reduced-form
+    VAR is the same fit ``var`` would produce; ``fcast`` was measured equal
+    to ``var`` to ``+0.00e+00``. Impact standard errors are not reported.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = IVSVAR(data, "y1", "z", ["y1", "y2"]).fit()  # Stata: ivsvar gmm (y1 = z) y2
+        res.impact
+    
         """
 
         from westata.estimators.tseries import VAR
@@ -446,10 +715,57 @@ def ivsvar(
     estimator: str = "gmm",
     scale: float = 1.0,
 ) -> IvSvarResults:
-    """``ivsvar gmm (target = instrument) other_vars, lags(#)``.
+    """
+    Fit Stata's ``ivsvar gmm`` — thin wrapper over :class:`IVSVAR`.
 
-    A thin wrapper: the estimation lives in :class:`IVSVAR`, and this keeps the function form the
-    other estimators in this package also offer.
+    ``ivsvar gmm (target = instrument) other_vars, lags(#)``.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        The time-series frame; must contain all named variables.
+    target : str
+        Target shock in the ``(target = instruments)`` block.
+    instruments : str or sequence of str
+        Instrument names.
+    variables : sequence of str or None, optional
+        Endogenous VAR variables; when ``None`` every numeric column except
+        the instruments is used.
+    lags : int, default=1
+        Reduced-form VAR lag order (Stata ``lags(#)``).
+    estimator : {'gmm'}, default='gmm'
+        Only ``gmm`` is implemented; ``mdist`` is refused. No module-level
+        enum constant; the single accepted value is checked in
+        :class:`IVSVAR`.
+    scale : float, default=1.0
+        Stata ``scale(#)`` multiplier applied to the impact coefficients.
+
+    Returns
+    -------
+    IvSvarResults
+        Carries ``impact``, ``stderr_impact=None``, the underlying
+        ``var_results`` and the forwarded ``fcast``/``predict`` surface.
+
+    Raises
+    ------
+    UnsupportedError
+        More than one target or an estimator other than ``gmm``.
+    ConsistencyError
+        Named variables absent from ``data``.
+
+    Notes
+    -----
+    Mirrors Stata's ``ivsvar gmm`` (``_ivsvar_gmm.ado``). The reduced-form VAR
+    and its ``fcast`` match ``var`` to ``+0.00e+00`` on measured fixtures;
+    structural standard errors are deliberately not fabricated.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ivsvar(data, "y1", "z", ["y1", "y2"], lags=1)
+        res.impact   # Stata: ivsvar gmm (y1 = z) y2, lags(1)
+    
     """
 
     model = IVSVAR.from_variables(

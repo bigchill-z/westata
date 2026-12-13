@@ -97,7 +97,47 @@ _TRACE_CRITICAL_TAIL_TREND: tuple[float, ...] = (3.74, 18.17, 34.55)
 
 @dataclass(frozen=True)
 class VecRankRow:
-    """One rank of the ``vecrank`` table."""
+    """One rank of Stata's ``vecrank`` table.
+
+    Attributes
+    ----------
+    rank : int
+        Cointegration rank tested on this row.
+    params : int
+        Number of free parameters (Stata's ``Params`` column).
+    loglikelihood : float
+        Maximised log-likelihood under this rank.
+    eigenvalue : float
+        Eigenvalue associated with this rank; ``nan`` on rank 0.
+    trace : float
+        Johansen trace statistic; ``nan`` on the last row.
+    trace_critical : float
+        5% (or 1% with ``level99``) critical value for ``trace``.
+    maximum : float
+        Maximum-eigenvalue statistic; ``nan`` on the last row.
+    maximum_critical : float
+        Critical value for ``maximum``.
+
+    See Also
+    --------
+    VecRankResults : Table of rows.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``vecrank`` output. Statistics were
+    measured against captured StataNow 19.5 output; see :func:`vec_rank`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        row = VecRankRow(rank=0, params=6, loglikelihood=1132.9103,
+                         eigenvalue=float("nan"), trace=183.0918,
+                         trace_critical=15.41, maximum=175.3107,
+                         maximum_critical=14.07)
+        # Stata: rank 0 row of `vecrank dinf unem, lags(2)`
+        row.trace
+    """
 
     rank: int
     params: int
@@ -111,7 +151,58 @@ class VecRankRow:
 
 @dataclass(frozen=True)
 class VecRankResults:
-    """``vecrank``: Johansen tests for cointegration."""
+    """Stata's ``vecrank`` table of Johansen cointegration tests.
+
+    Returned by :func:`vec_rank`. The trace statistic is sequential from rank
+    0 upward; ``rank`` is the first rank the trace test does not reject at
+    the chosen level.
+
+    Attributes
+    ----------
+    rows : tuple of VecRankRow
+        One entry per rank ``0..equations`` with ``params``,
+        ``loglikelihood``, ``eigenvalue``, ``trace``, ``trace_critical``,
+        ``maximum`` and ``maximum_critical``.
+    nobs : int
+        Observation count (``rows - lags``), matching Stata's ``Number of obs``.
+    lags : int
+        VAR lag order as Stata spells it (``lags(p)``).
+    equations : int
+        Number of endogenous equations in the system.
+    deterministic : {'none', 'rconstant', 'constant', 'rtrend', 'trend'}, default='constant'
+        Johansen's five deterministic cases (Stata's ``trend()``), deciding
+        the critical-value table and the ``Trend:`` line. Enum source:
+        ``westata.postestimation.vecrank._DETERMINISTIC_CASES``.
+    show_max : bool
+        Whether ``max`` was requested: Stata then prints a second
+        maximum-eigenvalue table after the trace table.
+    notrace : bool
+        ``notrace`` suppresses the whole table (and Stata estimates nothing).
+    ic : bool
+        ``ic`` appends an information-criteria block (SBIC/HQIC/AIC per rank).
+
+    See Also
+    --------
+    vec_rank : Build this result from data.
+    VecRankRow : One rank.
+    vec_stable : VECM companion stability (``vecstable``).
+
+    Notes
+    -----
+    Mirrors Stata's ``vecrank`` (display layer ``vecrank.ado``; statistics
+    from the Johansen procedure). Statistics and critical values were
+    measured against captured StataNow 19.5 output on ``macro_swatson.dta``:
+    ``vecrank dinf unem, lags(2)`` gives trace 183.0918 / 7.7811 at ranks
+    0/1 against 5% criticals 15.41 / 3.76. Values agree at the printed
+    digits; no stronger equality is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = vec_rank(data, lags=2, show_max=True)  # Stata: vecrank y1 y2, lags(2) max
+        result.rank, result.to_frame()
+    """
 
     rows: tuple[VecRankRow, ...]
     nobs: int
@@ -635,15 +726,82 @@ def vec_rank(
     notrace: bool = False,
     ic: bool = False,
 ) -> VecRankResults:
-    """Johansen cointegration rank test, as ``vecrank``.
+    """Stata's ``vecrank``: Johansen cointegration rank test.
 
-    ``data`` holds the endogenous series in time order (rows) by equation (columns); missing
-    rows must already be dropped. ``lags`` counts the VAR lag order as Stata does, so the
-    number of differenced lags is ``lags - 1``.
+    ``data`` holds the endogenous series in time order (rows) by equation
+    (columns); missing rows must already be dropped. ``lags`` counts the VAR
+    lag order as Stata does, so the number of differenced lags is ``lags -
+    1``. ``show_max=True`` is Stata's ``max`` option: a second
+    maximum-eigenvalue table is printed below the trace table, though the
+    ``maximum`` fields are populated either way. All five of Stata's
+    ``trend()`` specifications are supported, including the restricted cases
+    that place a deterministic term inside the cointegrating relation.
 
-    ``show_max=True`` is Stata's ``max`` option: the trace table is printed with a SECOND table of
-    maximum-eigenvalue statistics below it. Stata always shows both when ``max`` is given, so this
-    is a display flag -- the ``maximum`` and ``maximum_critical`` fields are populated either way.
+    Parameters
+    ----------
+    data : array-like
+        Endogenous series in time order (rows) by equation (columns);
+        non-finite values must already be dropped.
+    lags : int, default=2
+        Stata's ``lags(p)``: VAR lag order, at least 1. The number of
+        differenced lags is ``lags - 1``.
+    trend : {'none', 'rconstant', 'constant', 'rtrend', 'trend'}, default='constant'
+        Stata's ``trend()`` / Johansen's deterministic case. Aliases ``n``,
+        ``rc``, ``c`` and ``rt`` are accepted for the first four. Enum source:
+        ``westata.postestimation.vecrank._DETERMINISTIC_CASES``. The five
+        cases place deterministic terms symmetrically or inside the
+        cointegrating relation.
+    show_max : bool, default=False
+        Stata's ``max``: print the maximum-eigenvalue table after the trace
+        table. Display only; ``maximum`` fields are always populated.
+    level99 : bool, default=False
+        Stata's ``level99``: use 1% instead of 5% critical values. Only the
+        threshold changes, not the statistics.
+    notrace : bool, default=False
+        Stata's ``notrace``: suppress the whole table.
+    ic : bool, default=False
+        Stata's ``ic``: append an SBIC/HQIC/AIC block per rank with Stata's
+        selection markers.
+
+    Returns
+    -------
+    VecRankResults
+        ``rows`` holds the trace/maximum statistics and critical values per
+        rank; ``rank`` is the first non-rejected rank; ``to_frame()`` gives
+        the table as a DataFrame.
+
+    Raises
+    ------
+    ConsistencyError
+        Non-2D data, non-finite values, or too few observations for ``lags``.
+    ValueError
+        ``lags`` below 1.
+    UnsupportedError
+        An unknown ``trend``, or more equations than the measured critical
+        tables cover (the larger-V tables are not transcribed).
+
+    See Also
+    --------
+    vec_stable : Companion stability after rank selection (``vecstable``).
+    var_select_order : Lag selection for a level VAR.
+
+    Notes
+    -----
+    Mirrors Stata's ``vecrank`` (``vecrank.ado`` display layer; statistics
+    from the Johansen procedure). ``lags(1)`` is computed directly because
+    statsmodels cannot express Stata's sample there. Measured against
+    captured StataNow 19.5 output on ``macro_swatson.dta``:
+    ``vecrank dinf unem, lags(2)`` yields trace 183.0918 / 7.7811 at ranks
+    0/1 (5% criticals 15.41 / 3.76), and ``lags(1)`` yields 172.5034 /
+    1.2744. Values agree at the printed digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = vec_rank(data, lags=2, trend="constant", level99=False)
+        # Stata: vecrank y1 y2, lags(2) trend(constant)
+        result.rank
     """
 
     values = np.asarray(data, dtype=float)

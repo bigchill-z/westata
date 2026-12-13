@@ -19,6 +19,10 @@ standard errors, at full double precision — not from comparing printed output.
   real but bounded difference; **E1** means it deviates somewhere, or is not covered.
 - **A reproducible check.** `retest/` re-runs the comparison against live Stata; `tests/` replays the
   committed captures without needing a licence.
+- **Complete docstrings.** Every public function and class has a NumPy-style docstring with the full
+  parameter list, Returns/Attributes, pseudocode examples, an explicit Stata-command correspondence,
+  and `Enum source:` markers for enum parameters. The contract lives in
+  [`DOCSTRING_SPEC.md`](DOCSTRING_SPEC.md) and is enforced by `python scripts/check_docstrings.py --check`.
 
 Current counts: **54 E3, 26 E2, 15 E1** across 95
 registry entries. The E1 entries are listed with their measured numbers in

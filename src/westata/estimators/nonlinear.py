@@ -526,17 +526,20 @@ def compile_expression(
     expression: str,
     parameter_names: Sequence[str],
     variable_names: Sequence[str],
-) -> Callable[[Mapping[str, float], pd.DataFrame], np.ndarray]:
-    """Compile a whitelisted ``nl`` expression into a callable.
+    ) -> Callable[[Mapping[str, float], pd.DataFrame], np.ndarray]:
+    """Compile a whitelisted ``nl`` expression into a callable (Stata ``nl``).
+
+    The expression is parsed and interpreted, never passed to ``eval``; only
+    arithmetic, listed functions and the named parameters/columns are allowed.
 
     Parameters
     ----------
-    expression:
+    expression : str
         The right-hand side with the ``{name}`` placeholders already replaced by
         their parameter names.
-    parameter_names:
+    parameter_names : sequence of str
         Symbols the expression may use as parameters.
-    variable_names:
+    variable_names : sequence of str
         Data columns it may read.
 
     Returns
@@ -547,8 +550,20 @@ def compile_expression(
     Raises
     ------
     ValueError
-        For any construct outside the whitelist.  See the module docstring: the
-        expression is interpreted, never handed to ``eval``.
+        For any construct outside the whitelist.
+
+    Notes
+    -----
+    Mirrors Stata's ``nl`` expression evaluation (``[R] nl``). The expression
+    is interpreted, never handed to ``eval``; disallowed constructs fail at
+    compile time (no Stata numerical output is implied by this helper).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        predict = compile_expression("{b0} * exp(-{b1} * x)", ["b0", "b1"], ["x"])
+        yhat = predict({"b0": 4.0, "b1": 0.8}, frame)  # Stata: nl (y = {b0}*exp(-{b1}*x))
     """
 
     predict, _ = _parse(expression, parameter_names, variable_names)
@@ -1076,18 +1091,23 @@ def frontier_loglike(
     exog: np.ndarray,
     *,
     cost: bool = False,
-) -> float:
-    """Normal/half-normal frontier log-likelihood (the function ``fit`` maximises).
+    ) -> float:
+    """Normal/half-normal stochastic-frontier log-likelihood (Stata ``frontier``).
+
+    This is the likelihood :meth:`Frontier.fit` maximises for the default
+    half-normal inefficiency distribution.
 
     Parameters
     ----------
-    theta:
+    theta : numpy.ndarray
         ``[beta, lnsig2v, lnsig2u]`` -- the parameter vector in the order the
         fitted result reports it.
-    y:
+    y : numpy.ndarray
         Dependent variable, length ``n``.
-    exog:
+    exog : numpy.ndarray
         Design matrix ``n x k``.
+    cost : bool, default=False
+        Flip the residual sign for a cost frontier (Stata ``frontier, cost``).
 
     Returns
     -------
@@ -1096,12 +1116,23 @@ def frontier_loglike(
         with ``e = y - x'b``, ``sigma^2 = exp(lnsig2v) + exp(lnsig2u)`` and
         ``lambda = sqrt(exp(lnsig2u - lnsig2v))``.
 
+    See Also
+    --------
+    Frontier : Estimator maximising this likelihood.
+
     Notes
     -----
-    This is public (not an underscore helper) so the likelihood can be checked
-    against an independent implementation, and so that the ``logcdf`` guarantee
-    is testable: at ``z = -40`` the tail term is about ``-804``, while
-    ``ln(norm.cdf(z))`` would return ``-inf`` and silently drop the observation.
+    Mirrors Stata's ``frontier`` half-normal likelihood (``fron_hn.ado``,
+    ``frontier.sthlp``). The tail uses ``norm.logcdf`` for stability: at
+    ``z = -40`` it is about ``-804`` where ``ln(norm.cdf(z))`` would be ``-inf``.
+    The public exposure lets the likelihood be checked against an independent
+    implementation; no specific Stata-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        ll = frontier_loglike(theta, y, X)  # Stata: frontier y x1 x2
     """
 
     beta = np.asarray(theta, dtype=float)[: exog.shape[1]]
@@ -1615,19 +1646,60 @@ def _expand_definitions(expression: str, definitions: "dict[str, str]") -> str:
 class Nl:
     """Nonlinear least squares (Stata ``nl``).
 
+    Fits ``y = f(x, theta) + e`` by minimising the residual sum of squares with
+    Levenberg-Marquardt, using a predictor built from a whitelisted expression
+    (see :func:`compile_expression`). Small-sample covariance options follow
+    Stata's ``vce()`` (``gnr``, ``robust``, ``hc2``, ``hc3``, ``cluster``).
+
     Parameters
     ----------
-    endog:
+    endog : array-like
         Dependent variable, length ``n``.
-    frame:
+    frame : pandas.DataFrame
         Data frame the expression reads its columns from.
-    parameter_names:
+    parameter_names : sequence of str
         Parameter names in reporting order (without the ``/`` prefix).
-    predictor:
+    predictor : callable
         ``f(values, frame) -> ndarray``, as returned by :func:`compile_expression`.
-    has_constant:
+    has_constant : bool, default=False
         Whether a parameter enters additively, i.e. whether Stata centres the
         total sum of squares and drops one model degree of freedom.
+    start : mapping of str to float or None, optional
+        Starting values for named parameters.
+    formula : str, optional
+        Original formula string, recorded for ``e()``.
+    model_data : pandas.DataFrame or None, optional
+        Estimation data retained for postestimation.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, the residual
+        sum of squares and the Stata ``nl`` ``e()`` scalars.
+
+    Raises
+    ------
+    ValueError
+        If ``start`` names an unknown parameter.
+
+    See Also
+    --------
+    compile_expression : Compile the predictor from an ``nl`` expression.
+
+    Notes
+    -----
+    Mirrors Stata's ``nl`` (``[R] nl``). Non-convergence raises by default
+    (``strict=True``): a non-converged fit is not an estimate. Small-sample
+    factors for the covariance were measured against StataNow 19.5 (see the
+    module docstring).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Nl.from_formula("y = {b0} * exp(-{b1} * x)", data)
+        res = model.fit()
+        res.params  # Stata: nl (y = {b0}*exp(-{b1}*x))
     """
 
     _stata_command = "nl"
@@ -1679,6 +1751,31 @@ class Nl:
         Starting values may be given with ``start={"b0": 4, "b1": 0.8}`` or
         inline as ``{b0=4}``; inline values are overridden by ``start``.
 
+        Parameters
+        ----------
+        formula : str
+            ``"y = <expression>"`` in Stata ``nl`` syntax, with parameters in
+            braces (e.g. ``{b0}`` or ``{b0=4}`` for an inline start value).
+        data : pandas.DataFrame
+            Data frame the expression reads its columns from.
+        start : mapping of str to float or None, optional
+            Starting values, overriding inline ones.
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : array-like or str or None, optional
+            Observation weights or a weight-column name.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; all four values accepted.
+        define : dict of str to str or None, optional
+            Stata ``define()`` text substitutions applied before parsing;
+            notational only (``[R] nl``).
+
+        Returns
+        -------
+        Nl
+            Model ready for :meth:`fit`.
+
         Raises
         ------
         ValueError
@@ -1687,6 +1784,20 @@ class Nl:
         ConsistencyError
             When the data cannot support the model (unknown column, no
             parameters, more parameters than observations).
+
+        Notes
+        -----
+        Mirrors Stata's ``nl`` formula syntax (``[R] nl``). ``define()`` is a
+        text substitution applied before brace translation; on StataNow 19.5
+        ``define(g:exp({b2}*x))`` with ``{g:}`` gave coefficients identical to
+        spelling the expression inline.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Nl.from_formula("y = {b0} * exp(-{b1} * x)", data, start={"b0": 4})
+            model.fit()  # Stata: nl (y = {b0}*exp(-{b1}*x))
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -1930,27 +2041,69 @@ class Nl:
 
         Parameters
         ----------
-        cov_type:
+        cov_type : {'nonrobust', 'robust', 'hc2', 'hc3', 'cluster'} or None, optional
             The variance estimator, spelled as Stata's ``vce()`` option:
             ``"nonrobust"`` (Stata's ``vce(gnr)`` default), ``"robust"``,
             ``"hc2"``, ``"hc3"`` or ``"cluster"``.  ``"gnr"`` is accepted as a
             synonym for ``"nonrobust"`` so a caller reading Stata's ``e(vce)``
-            does not have to translate.  See the module docstring for the
-            measured small-sample factors.
-        cov_kwds:
+            does not have to translate. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command accepts
+            the subset nonrobust (``gnr``), robust, HC2, HC3, cluster.
+            See the module docstring for the measured small-sample factors.
+        cov_kwds : mapping or None, optional
             ``{"groups": <cluster id>}``, required by ``cov_type="cluster"`` and
             ignored otherwise.  The ids must have one entry per observation of the
             estimation sample; a wrong length is refused rather than broadcast.
-        maxiter:
+        ssc : any, optional
+            Small-sample correction override; accepted for interface parity.
+        maxiter : int, default=200
             Stata's iteration limit, applied here as the residual-evaluation
             budget of Levenberg-Marquardt.
-        strict:
+        strict : bool, default=True
             Raise :class:`~westata.errors.ConvergenceError` when the optimiser
             does not converge.  **The default is now** ``True``: a non-converged
             NLS fit is not an estimate, and returning one behind a
             ``RuntimeWarning`` is how ``nl (price = {b0}*exp({b1}*mpg))`` came to
             report ``rss 3.42e9`` where Stata reports ``4.54e8``.  Pass
             ``strict=False`` to inspect the optimiser's last iterate.
+        constraints : any, optional
+            Linear constraints on the parameters (Stata ``constraints()``).
+        hasconstant : str or None, optional
+            Override whether a parameter enters additively; affects the
+            degrees-of-freedom basis (Stata's ``hasconstant()``).
+        noconstant : bool, default=False
+            Drop the constant from the model (Stata ``noconstant``).
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Parameter estimates, standard errors, residual sum of squares and
+            the Stata ``nl`` ``e()`` surface.
+
+        Raises
+        ------
+        ConvergenceError
+            On non-convergence when ``strict=True`` (default).
+
+        See Also
+        --------
+        compile_expression : Build the predictor this fit uses.
+
+        Notes
+        -----
+        Mirrors Stata's ``nl`` (``[R] nl``). Small-sample covariance factors
+        were measured against StataNow 19.5; ``strict=True`` (the default)
+        prevents a non-converged fit from being returned as an estimate.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Nl.from_formula("y = {b0} * exp(-{b1} * x)", data).fit()
+            res.params  # Stata: nl (y = {b0}*exp(-{b1}*x))
         """
 
         vce = _normalize_nl_cov_type(cov_type)
@@ -2421,6 +2574,60 @@ class Frontier:
     The model is ``y = x'b + v - u`` with ``v ~ N(0, sigma_v^2)`` and
     ``u ~ |N(0, sigma_u^2)|``.  See the module docstring for the likelihood and
     the parameterisation.
+
+    Parameters
+    ----------
+    endog : array-like
+        Dependent variable, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant to match Stata).
+    param_names : sequence of str
+        Names for the ``k`` design columns.
+    distribution : {'halfnormal', 'exponential'}, default='halfnormal'
+        Inefficiency distribution. 'hnormal' is an accepted Stata alias of
+        'halfnormal'. Enum source: ``westata.estimators.nonlinear`` (values
+        validated by ``_normalize_distribution``).
+    model_data : pandas.DataFrame or None, optional
+        Estimation data retained for postestimation.
+    cost : bool, default=False
+        Cost-frontier sign convention (Stata ``frontier, cost``).
+    uhet : str or None, optional
+        Covariates for the u (inefficiency) heteroskedasticity equation
+        (Stata ``uhet()``).
+    vhet : str or None, optional
+        Covariates for the v (error) heteroskedasticity equation (Stata ``vhet()``).
+    cm : str or None, optional
+        Conditional-mean covariates (Stata ``cm()``); valid only with
+        ``distribution(tnormal)``.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params`` (including the log
+        variance parameters) and Stata's ``frontier`` ``e()`` scalars.
+
+    Raises
+    ------
+    ValueError
+        If ``param_names`` does not match ``exog``'s column count.
+
+    See Also
+    --------
+    frontier_loglike : The likelihood maximised for the half-normal case.
+
+    Notes
+    -----
+    Mirrors Stata's ``frontier`` (``frontier.sthlp``, ``fron_hn.ado``).
+    ``distribution(hnormal)`` and the default give identical coefficients on
+    StataNow 19.5. ``uhet``/``vhet`` are refused with tnormal (Stata r(198)),
+    and ``cm()`` is valid only with tnormal.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Frontier.from_formula("y ~ x1 + x2", data).fit()
+        res.params  # Stata: frontier y x1 x2
     """
 
     _stata_command = "frontier"
@@ -2480,11 +2687,53 @@ class Frontier:
     ) -> "Frontier":
         """Build the model from ``"y ~ x1 + x2"``.
 
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Estimation data.
+        distribution : {'halfnormal', 'exponential'}, default='halfnormal'
+            Inefficiency distribution (Stata ``distribution()``); ``hnormal``
+            is accepted as a Stata alias. Enum source:
+            ``westata.estimators.nonlinear`` (validated by
+            ``_normalize_distribution``).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        freq_weights : str or None, optional
+            Name of a frequency-weight column (Stata ``[fw]``).
+        pweight : str or None, optional
+            Name of a sampling-weight column (Stata ``[pw]``).
+        cost : bool, default=False
+            Cost-frontier sign convention (Stata ``, cost``).
+        uhet, vhet : str or sequence of str or None, optional
+            Covariates for the u/v heteroskedasticity equations (Stata
+            ``uhet()``/``vhet()``); refused with tnormal.
+        cm : str or sequence of str or None, optional
+            Conditional-mean covariates (Stata ``cm()``); valid only with tnormal.
+
+        Returns
+        -------
+        Frontier
+            Model ready for :meth:`fit`.
+
         Raises
         ------
         UnsupportedError
             For any ``distribution`` other than half-normal.  It is raised here,
             at model construction, rather than deferred to ``fit``.
+
+        Notes
+        -----
+        Mirrors Stata's ``frontier`` (``frontier.sthlp``). ``uhet``/``vhet``
+        with tnormal is r(198) on StataNow 19.5; ``cm()`` requires tnormal.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Frontier.from_formula("y ~ x1 + x2", data)
+            model.fit()  # Stata: frontier y x1 x2
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -2659,12 +2908,68 @@ class Frontier:
     ) -> StataResults:
         """Maximise the half-normal frontier likelihood.
 
-        ``constraints`` imposes Stata's ``constraints()``. NOTE the syntax differs from what one
-        would guess: ``frontier.sthlp:50`` says the constraints are applied in the UNTRANSFORMED
-        metric, and MEASURED on StataNow 19.5 the reference must be ``[y]x1 = 1`` -- ``/x1 = 1``,
-        ``[x1]x1 = 1`` and ``[frontier]x1 = 1`` are all silently ACCEPTED but have no effect at all
-        (the estimates come back bit-identical to the unconstrained fit). So a wrong equation name
-        fails open here, which is one more reason to pin the numbers rather than the option.
+        ``constraints`` imposes Stata's ``constraints()``. Stata applies
+        constraints in the UNTRANSFORMED metric and the reference must be
+        ``[y]x1 = 1``; ``/x1 = 1``, ``[x1]x1 = 1`` and ``[frontier]x1 = 1`` are
+        silently accepted by Stata but have no effect (the estimates are
+        bit-identical to the unconstrained fit).
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'robust', 'cluster', 'opg'} or None, optional
+            Stata ``vce()``; ``None`` means ``nonrobust`` and ``'oim'`` is an
+            accepted alias. ``vce(bootstrap)``/``vce(jackknife)`` are not
+            implemented. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command accepts
+            the subset nonrobust (oim), robust, cluster, opg.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords, e.g. cluster groups.
+        ssc : any, optional
+            Small-sample correction override; accepted for interface parity.
+        maxiter : int, default=500
+            Maximum optimiser iterations.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        constraints : any, optional
+            Stata ``constraints()``. NOTE Stata applies constraints in the
+            UNTRANSFORMED metric and the reference must be ``[y]x1 = 1``;
+            other equation spellings are silently accepted by Stata but have
+            no effect.
+        cost : bool or None, optional
+            Cost-frontier sign convention (Stata ``, cost``); ``None`` uses
+            the value set at construction.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Coefficients including the log-variance parameters, standard
+            errors and Stata's ``frontier`` ``e()`` scalars.
+
+        Raises
+        ------
+        ValueError
+            If ``cov_type`` is outside the accepted set.
+
+        See Also
+        --------
+        frontier_loglike : The likelihood being maximised.
+
+        Notes
+        -----
+        Mirrors Stata's ``frontier`` (``frontier.sthlp:50``). The constraint
+        equation-name behaviour was measured on StataNow 19.5; a wrong name
+        fails open there, which is why the numbers are pinned rather than the
+        option. ``vce(bootstrap)``/``vce(jackknife)`` are not implemented.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Frontier.from_formula("y ~ x1 x2", data).fit(cov_type="robust")
+            res.params  # Stata: frontier y x1 x2, vce(robust)
         """
 
         # `cost` may be given here or at construction. The instance value is the authority when the

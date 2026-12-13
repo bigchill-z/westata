@@ -7,6 +7,37 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.19] - 2026-12-13
+
+### Changed
+
+- **All 334 user-facing functions and classes now carry complete NumPy-style docstrings.** The old
+  docstrings documented only a fraction of the parameters (for example `margins()` documented 7 of
+  29, `etable()` 6 of 13, `newey_west()` 2 lines), omitted Returns/Attributes, and hid deprecations
+  in the body. Every public API now has a one-line summary, a Parameters section covering every
+  `inspect.signature` parameter, a Returns (functions) or Attributes (classes) section, pseudocode
+  Examples, and an explicit Stata-command correspondence. Enum-valued parameters list every
+  accepted literal plus a single-line `Enum source:` marker naming the real code constant (or an
+  explicit `n/a` with the reason where the value is validated inline or is a data field).
+
+- **A mechanical quality gate now enforces this.** `scripts/check_docstrings.py` checks C1-C6 against
+  the live objects plus C7 over the prose sources; `docs/DOCSTRING_SPEC.md` records the six decisions,
+  the section templates, the enum rules, and the registration table for deliberate exceptions. Both
+  are checked in. Current status: 334 public APIs, 0 findings; prose 0 findings.
+
+- The generated API reference (`docs/API.md` / `docs/API.zh-CN.md` and `api_data.json`) was regenerated
+  so it carries the new docstrings and this version. No numerical behaviour changed: the migration is
+  docstring-only (verified by AST comparison against the previous release, with one semantically inert
+  move of a class-attribute assignment that makes an existing string literal a real `__doc__`).
+
+### Fixed
+
+- The runtime-injected `level` keyword (added to every estimator `fit()` by `westata._level`) is now
+  documented on those methods per `docs/DOCSTRING_SPEC.md` §4.5; previously it was invisible to
+  `help()` and IDEs.
+
+---
+
 ## [0.7.18] - 2026-12-13
 
 ### Fixed

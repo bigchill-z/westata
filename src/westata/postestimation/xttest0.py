@@ -46,7 +46,55 @@ __all__ = ["PanelTest0Results", "panel_test0"]
 
 @dataclass(frozen=True)
 class PanelTest0Results(ResultSerialisation):
-    """``xttest0``: the Breusch-Pagan LM test for random effects."""
+    """Stata's ``xttest0``: the Breusch-Pagan LM test for random effects.
+
+    Returned by :func:`panel_test0`. The fields mirror the variance block and
+    the ``chibar2(01)``/``Prob > chibar2`` lines Stata prints.
+
+    Attributes
+    ----------
+    chibar2 : float
+        The Breusch-Pagan LM statistic, referred to a 50:50 mixture of
+        ``chi2(0)`` and ``chi2(1)`` (Stata's ``chibar2(01)``).
+    pvalue : float
+        Upper-tail probability under that mixture (``Prob > chibar2``).
+    var_u : float
+        Estimated between-entity (random effect) variance.
+    var_e : float
+        Estimated within-entity (idiosyncratic) variance.
+    var_y : float
+        Variance of the dependent variable (first row of Stata's table).
+    nobs : int
+        Total number of observations.
+    entities : int
+        Number of panels/entities.
+    periods : int
+        Number of time periods per entity.
+    depvar : str
+        The dependent variable's name, used in Stata's equation line.
+    entity_name : str
+        The panel identifier's name, used in Stata's equation line.
+    time_name : str
+        The time identifier's name, used in Stata's equation line.
+
+    See Also
+    --------
+    panel_test0 : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``xttest0`` after ``xtreg, re``, a Breusch-Pagan LM
+    test of ``Var(u) = 0``. Only the balanced case is implemented. Measured on
+    StataNow 19.5 on a balanced 12x10 panel: ``chibar2(01) = 252.58``,
+    ``Prob > chibar2 = 0.0000``. No claim of an unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_test0(re_fit)   # Stata: xttest0
+        res.chibar2, res.pvalue
+    """
 
     chibar2: float
     pvalue: float
@@ -203,12 +251,54 @@ def panel_test0(
     *,
     entity: Any = None,
 ) -> PanelTest0Results:
-    """Breusch-Pagan LM test for a random effect, as ``xttest0`` after ``xtreg, re``.
+    """Stata's ``xttest0``: Breusch-Pagan LM test after ``xtreg, re``.
 
-    ``entity`` supplies the group labels when ``result`` does not carry them. The residuals
-    are always those of the POOLED OLS regression, which is what the test is built on --
-    Stata takes them from the ``re`` fit's ``e(rss)`` scale but the statistic itself uses the
-    pooled residuals.
+    The null is ``Var(u) = 0`` (no random effect). ``entity`` supplies the group
+    labels when ``result`` does not carry them. The residuals are always those
+    of the POOLED OLS regression, which is what the test is built on -- Stata
+    takes them from the ``re`` fit's ``e(rss)`` scale but the statistic itself
+    uses the pooled residuals.
+
+    Parameters
+    ----------
+    result : fitted random-effects result
+        A fitted ``xtreg, re`` result carrying residuals and, ideally, its
+        model data and panel identifier.
+    entity : array-like, optional
+        Group labels for each observation, used when ``result`` does not already
+        carry them (Stata's ``xtset`` panel identifier).
+
+    Returns
+    -------
+    PanelTest0Results
+        Carries ``chibar2``, ``pvalue``, the variance components ``var_u``/
+        ``var_e``/``var_y``, and the sample sizes ``nobs``/``entities``/
+        ``periods`` plus the equation-line names ``depvar``/``entity_name``/
+        ``time_name``.
+
+    Raises
+    ------
+    ConsistencyError
+        When the result has no residuals, the entity labels cannot be found, or
+        the labels do not match the residual count. An unbalanced panel is also
+        refused, as Stata's formula here is defined for balanced panels only.
+
+    See Also
+    --------
+    PanelTest0Results : The returned result.
+
+    Notes
+    -----
+    Mirrors Stata's ``xttest0`` after ``xtreg, re``. On a balanced 12x10 panel
+    measured against StataNow 19.5, ``chibar2(01) = 252.58`` and
+    ``Prob > chibar2 = 0.0000``; no claim of an unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_test0(re_fit)   # Stata: xttest0
+        res.chibar2, res.pvalue
     """
 
     frame = getattr(result, "model_data", None)

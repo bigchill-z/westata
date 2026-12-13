@@ -388,6 +388,11 @@ docs/              design spec and implementation plans
   captured from a real run. Both files are generated from the code
   ([`docs/render_api_reference.py`](docs/render_api_reference.py)), so signatures and
   example outputs cannot drift from it.
+- **User-facing docstrings**: every public function and class has a NumPy-style docstring
+  (full parameter list, Returns/Attributes, pseudocode examples, explicit Stata correspondence,
+  and `Enum source:` markers for enum parameters). The contract is
+  [`docs/DOCSTRING_SPEC.md`](docs/DOCSTRING_SPEC.md) and the mechanical gate is
+  [`scripts/check_docstrings.py`](scripts/check_docstrings.py) (`python scripts/check_docstrings.py --check`).
 - **Comparing westata with Stata**: [`docs/USING_WITH_STATA.md`](docs/USING_WITH_STATA.md) —
   which quantities are interchangeable and which are not, for the four E2 commands.
 - **Fixing a mismatch against Stata**: [`docs/TESTING_SOP.md`](docs/TESTING_SOP.md) —

@@ -432,16 +432,61 @@ def _subset(data: Any, subset: Any) -> pd.DataFrame:
 class SeeminglyUnrelatedRegress:
     """Seemingly unrelated regression (Stata ``sureg``).
 
+    Fits a system of equations with possibly different regressors by feasible
+    GLS, using the cross-equation residual covariance (Stata's two-step SUR).
+    ``vce()``, ``level()``, ``isure`` and a single-coefficient-zero
+    ``constraints()`` are accepted; Stata's ``[fw]``/``[aw]`` weights map to
+    ``weights``/``weight_type``.
+
     Parameters
     ----------
-    designs:
+    designs : sequence of numpy.ndarray
         One ``n x k_i`` design matrix per equation.  A constant must be
         present explicitly (``build_design`` adds it).
-    responses:
+    responses : sequence of numpy.ndarray
         One length-``n`` dependent variable per equation.
-    equation_names:
+    equation_names : sequence of str
         Stata's equation labels (the dependent variable names), used as the
         parameter prefixes.
+    param_names : sequence of sequence of str
+        Parameter names for each equation's design columns.
+    model_data : pandas.DataFrame or None, optional
+        Estimation data retained for postestimation.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries stacked ``params``, ``bse``, the
+        cross-equation covariance and the Stata ``sureg`` ``e()`` scalars.
+
+    Raises
+    ------
+    ConsistencyError
+        If no equation is given, sample sizes differ, or equations drop
+        different rows.
+    ValueError
+        If the four per-equation sequences have different lengths.
+
+    See Also
+    --------
+    MultivariateRegress : Common-design multivariate regression (Stata ``mvreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``sureg`` (``sureg.sthlp``). ``e(method)`` is ``sure`` by
+    default and ``isure`` when ``iterate=True``; on measured fixtures the
+    iterated coefficients coincide with the two-step ones. Stata accepts only
+    ``fweight``/``aweight`` for this command (``pweight`` is r(101)). Values
+    such as ``sureg (y1 y3 x1) (y2 x2)`` were verified on StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = SeeminglyUnrelatedRegress.from_formula(
+            ["y1 ~ x1", "y2 ~ x2"], data
+        ).fit()
+        res.params  # Stata: sureg (y1 x1) (y2 x2)
     """
 
     _stata_command = "sureg"
@@ -501,10 +546,45 @@ class SeeminglyUnrelatedRegress:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "SeeminglyUnrelatedRegress":
-        """Build from formulas such as ``["y1 ~ x1 + x2", "y2 ~ x2 + x3"]``.
+        """Build a SUR system from a sequence of formulas.
 
-        ``names`` overrides the equation labels (which default to each
-        equation's dependent variable).
+        Parameters
+        ----------
+        equations : sequence of str
+            Formulas such as ``["y1 ~ x1 + x2", "y2 ~ x2 + x3"]``. A
+            multi-name left-hand side like ``"y1 y3 x1"`` treats the names
+            after the first as regressors (Stata's ``sureg (y1 y3 x1)``).
+        data : pandas.DataFrame
+            Estimation data.
+        names : sequence of str or None, optional
+            Override equation labels (default: each equation's dependent
+            variable).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : array-like or str or None, optional
+            Observation weights or the name of a weight column.
+        weight_type : {'fweight', 'aweight'} or None, optional
+            Kind of ``weights``; required when weights are supplied. Enum
+            source: ``westata.data.weights.WEIGHT_TYPES``; this command
+            accepts only the subset ``fweight``/``aweight`` (``pweight`` and
+            ``iweight`` are refused with Stata's r(101)).
+
+        Returns
+        -------
+        SeeminglyUnrelatedRegress
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        Every equation must use the same observations; Stata's ``sureg``
+        requires a common estimation sample. Verified on StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = SeeminglyUnrelatedRegress.from_formula(["y1 ~ x1", "y2 ~ x2"], data)
+            model.fit()  # Stata: sureg (y1 x1) (y2 x2)
         """
 
         if isinstance(equations, str):
@@ -740,13 +820,54 @@ class SeeminglyUnrelatedRegress:
     ) -> StataResults:
         """Estimate the system by feasible GLS.
 
-        ``level`` is Stata's ``level(#)``: it changes only the reported confidence interval, never
-        the point estimates or the standard errors. MEASURED on StataNow 19.5 -- `sureg` with and
-        without ``level(99)`` returns bit-identical e(b) and e(V). Both spellings are accepted
-        (``99`` and ``0.99``), the same convention the rest of the package uses.
+        Parameters
+        ----------
+        cov_type : str or None, default='nonrobust'
+            Stata ``vce()``; resolved by :func:`_resolve_cov_type` (full VCE
+            set supported where the estimator allows it). Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords, e.g. cluster labels.
+        ssc : any, optional
+            Small-sample correction settings.
+        iterate : bool, default=False
+            Stata's ``isure``: iterate the disturbance covariance and FGLS
+            until parameters converge (two-step estimates otherwise).
+        constraints : any, optional
+            Stata ``constraints()``; a single coefficient set to zero, as in
+            ``[price]o.mpg = 0``.
+        level : float or None, optional
+            Stata ``level(#)``; a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)``. Changes only the confidence interval, never ``e(b)``
+            or ``e(V)`` (measured: ``level(99)`` gives bit-identical estimates).
+        dfk : bool, default=False
+            Stata's small-sample degrees-of-freedom correction.
+        dfk2 : bool, default=False
+            Stata's second small-sample degrees-of-freedom correction.
 
-        ``iterate=True`` is Stata's ``isure`` and raises
-        :class:`~westata.errors.UnsupportedError`; see the module docstring.
+        Returns
+        -------
+        StataResults
+            Stacked ``params``/``bse``, covariance, and ``e(method)``
+            (``sure`` or ``isure``).
+
+        See Also
+        --------
+        MultivariateRegress.fit : Common-design alternative (Stata ``mvreg``).
+
+        Notes
+        -----
+        Mirrors Stata's ``sureg`` (``sureg.sthlp:162-166``). On measured
+        StataNow 19.5 fixtures the iterated coefficients match the two-step
+        ones; ``e(method)`` is the observable difference.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = SeeminglyUnrelatedRegress.from_formula(["y1 ~ x1", "y2 ~ x2"], data)
+            res = model.fit(level=0.99)
+            res.params  # Stata: sureg (y1 x1) (y2 x2), level(99)
         """
 
         # `iterate=True` IS Stata's `isure`: re-estimate Sigma from the SUR residuals and re-run the
@@ -1297,6 +1418,43 @@ class MultivariateRegress:
     ``mvreg`` and ``sureg`` therefore disagree on identical data whenever the
     equations contain different regressors -- ``mvreg`` puts every regressor in
     every equation.  That is a specification difference, not an inconsistency.
+
+    Parameters
+    ----------
+    designs : sequence of numpy.ndarray
+        One design matrix per outcome (all must be identical).
+    responses : sequence of numpy.ndarray
+        One length-``n`` dependent variable per outcome.
+    outcome_names : sequence of str
+        Names of the response variables.
+    param_names : sequence of str
+        Names for the shared design columns.
+    model_data : pandas.DataFrame or None, optional
+        Estimation data retained for postestimation.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries per-outcome ``params``/``bse`` and
+        the cross-outcome covariance.
+
+    See Also
+    --------
+    SeeminglyUnrelatedRegress : Different regressors per equation (Stata ``sureg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``mvreg``. The VCE uses ``Sigma (x) (X'X)^-1`` with divisor
+    ``n - k`` (against ``n`` for ``sureg``), which is what reproduces Stata's
+    standard errors. Supports Stata's ``fweight``/``aweight`` only. Values
+    were verified digit for digit against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = MultivariateRegress.from_formula("y1 y2 = x1 x2", data).fit()
+        res.params  # Stata: mvreg y1 y2 = x1 x2
     """
 
     _stata_command = "mvreg"
@@ -1351,7 +1509,44 @@ class MultivariateRegress:
         weight_type: str | None = None,
         noconstant: bool = False,
     ) -> "MultivariateRegress":
-        """Build from ``"y1 y2 = x1 x2 x3"`` (every regressor in every equation)."""
+        """Build from Stata's ``"y1 y2 = x1 x2 x3"`` syntax.
+
+        Parameters
+        ----------
+        formula : str
+            Space-separated outcomes ``=`` regressors; every regressor goes
+            into every equation.
+        data : pandas.DataFrame
+            Estimation data.
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : array-like or str or None, optional
+            Observation weights or a weight-column name.
+        weight_type : {'fweight', 'aweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; this command accepts only
+            ``fweight``/``aweight`` (``pweight``/``iweight`` are refused).
+        noconstant : bool, default=False
+            Drop the intercept from every equation (Stata ``noconstant``);
+            measured to move the slopes as Stata does.
+
+        Returns
+        -------
+        MultivariateRegress
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        ``noconstant`` was measured on StataNow 19.5 (``mvreg y1 y2 = x1 x2,
+        noconstant`` removes both ``_cons`` rows and changes the slopes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = MultivariateRegress.from_formula("y1 y2 = x1 x2", data)
+            model.fit()  # Stata: mvreg y1 y2 = x1 x2
+        """
 
         data = _subset(data, subset)
         outcomes, rhs = _require_outcomes(formula, data, "mvreg")
@@ -1390,10 +1585,38 @@ class MultivariateRegress:
         *,
         level: float | None = None,
     ) -> StataResults:
-        """Estimate the multivariate regression.
+        """Estimate the multivariate regression by OLS with a joint VCE.
 
-        ``level`` is Stata's ``level(#)``; it changes only the reported interval. Both spellings
-        (``99`` and ``0.99``) are accepted, as everywhere else in the package.
+        Parameters
+        ----------
+        cov_type : str or None, default='nonrobust'
+            Stata ``vce()``. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords, e.g. cluster labels.
+        ssc : any, optional
+            Small-sample correction settings.
+        level : float or None, optional
+            Stata ``level(#)``, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)``; changes only the reported confidence interval.
+
+        Returns
+        -------
+        StataResults
+            Per-outcome ``params``, joint covariance and fit statistics.
+
+        Notes
+        -----
+        Coefficients are per-equation OLS on the shared design; the VCE uses
+        ``Sigma (x) (X'X)^-1`` with divisor ``n - k``, which is what matches
+        Stata's ``mvreg`` (verified against StataNow 19.5).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = MultivariateRegress.from_formula("y1 y2 = x1 x2", data).fit()
+            res.params  # Stata: mvreg y1 y2 = x1 x2
         """
 
         resolved = _resolve_cov_type(cov_type, "mvreg", cov_kwds=cov_kwds, ssc=ssc)
@@ -1600,6 +1823,51 @@ class ErrorsInVariablesRegress:
         sigma^2 = (y'y - n b'Ab) / (n - k)          (Root MSE = .835714)
         R^2     = 1 - sigma^2 (n - k) / TSS         (0.8639837)
         F       = (b_s' V_ss^-1 b_s) / (k - 1)      (407.77933)
+
+    Parameters
+    ----------
+    endog : array-like
+        Response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant to match Stata).
+    reliab : mapping of str to float
+        Assumed reliability ``r_j`` in ``(0, 1]`` for named regressors; the
+        measurement-error variance is subtracted from the cross-product to
+        undo attenuation (Stata's ``reliab()`` option).
+    param_names : sequence of str
+        Names for the ``k`` design columns.
+    model_data : pandas.DataFrame or None, optional
+        Estimation data retained for postestimation.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries corrected coefficients, the
+        M-estimator sandwich covariance and Stata's fit statistics.
+
+    Raises
+    ------
+    ConsistencyError
+        If a reliability names a non-regressor or lies outside ``(0, 1]``.
+    ValueError
+        If design/response/name dimensions disagree.
+
+    Notes
+    -----
+    Mirrors Stata's ``eivreg`` (``[R] eivreg`` Methods and formulas). The
+    cross-product uses Stata's ``1/n`` divisor; the variance includes the
+    derivative of the reliability correction (dropping it leaves se(x1) at
+    .0965 against Stata's .0757645). Supports Stata's ``fweight``/``aweight``
+    only. Reported fit statistics were verified digit for digit on StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ErrorsInVariablesRegress.from_formula(
+            "y ~ x1 + x2", data, reliab={"x1": 0.7}
+        ).fit()
+        res.params  # Stata: eivreg y x1 x2, reliab(x1 0.7)
     """
 
     _stata_command = "eivreg"
@@ -1655,7 +1923,45 @@ class ErrorsInVariablesRegress:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "ErrorsInVariablesRegress":
-        """Build from ``"y ~ x1 + x2"`` and ``reliab={"x1": 0.7}``."""
+        """Build from a formula and a reliability mapping.
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Estimation data.
+        reliab : mapping of str to float or None, optional
+            Reliability ``r_j`` in ``(0, 1]`` per measured regressor (Stata
+            ``reliab()``); required, since without it the estimator is OLS.
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : array-like or str or None, optional
+            Observation weights or a weight-column name.
+        weight_type : {'fweight', 'aweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; this command accepts only
+            ``fweight``/``aweight``.
+
+        Returns
+        -------
+        ErrorsInVariablesRegress
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        A reliability must be supplied: Stata's ``eivreg`` without one is
+        plain OLS, and this constructor refuses that silently-unhelpful case.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = ErrorsInVariablesRegress.from_formula(
+                "y ~ x1", data, reliab={"x1": 0.7}
+            )
+            model.fit()  # Stata: eivreg y x1, reliab(x1 0.7)
+        """
 
         data = _subset(data, subset)
         if reliab is None:
@@ -1689,6 +1995,44 @@ class ErrorsInVariablesRegress:
         *,
         eform: bool = False,
     ) -> StataResults:
+        """Fit the errors-in-variables regression with corrected cross-products.
+
+        Parameters
+        ----------
+        cov_type : str or None, default='nonrobust'
+            Stata ``vce()``. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords, e.g. cluster labels.
+        ssc : any, optional
+            Small-sample correction settings.
+        eform : bool, default=False
+            Report exponentiated coefficients (Stata ``eform``).
+
+        Returns
+        -------
+        StataResults
+            Corrected coefficients, M-estimator sandwich covariance, Root MSE,
+            R-squared and F, matching Stata's ``eivreg`` output.
+
+        Raises
+        ------
+        ConsistencyError
+            If the model is not identified (``n <= k``).
+
+        Notes
+        -----
+        Mirrors Stata's ``eivreg``. The sandwich includes the derivative of
+        the reliability correction; fit statistics were verified digit for
+        digit against StataNow 19.5 (Root MSE .835714, R2 .8639837).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = ErrorsInVariablesRegress.from_formula("y ~ x1", data, reliab={"x1": 0.7}).fit()
+            res.params  # Stata: eivreg y x1, reliab(x1 0.7)
+        """
         resolved = _resolve_cov_type(cov_type, "eivreg", cov_kwds=cov_kwds, ssc=ssc)
 
         X, y = self._X, self._y
@@ -1836,6 +2180,50 @@ class ManovaResults(ResultSerialisation):
 
     ``df_hypothesis``/``df_error``/``f_statistic``/``pvalue`` are retained as
     aliases for the earlier field names.
+
+    Attributes
+    ----------
+    wilks_lambda : float
+        Wilks' lambda, the statistic Stata ``manova`` prints.
+    df : float
+        Hypothesis degrees of freedom for the factor (``g - 1``).
+    df1, df2 : float
+        Numerator/denominator degrees of freedom of Rao's F approximation.
+    F, p : float
+        Rao's F statistic and its p-value.
+    term : str
+        Factor name (``e(term)``).
+    nobs, groups, n_equations : int
+        Observation count, number of factor levels and number of responses
+        (``e(k_eq)``).
+    statistics : mapping of str to float
+        All four multivariate statistics; ``KeyError`` for an unavailable one.
+    r2_by_equation, rmse_by_equation, f_by_equation, p_f_by_equation : sequence of float
+        Per-equation univariate fit measures (``manova.sthlp:238-241``).
+    depvar_names : sequence of str
+        Response variable names (``e(depvar)``).
+    design_matrix, coefficients, fitted_values, responses : array-like
+        Retained for :meth:`predict` and residual computation.
+    wtype, wexp : str
+        Stata ``e(wtype)``/``e(wexp)``; empty when unweighted.
+
+    See Also
+    --------
+    Manova : Estimator producing this result (Stata ``manova``).
+
+    Notes
+    -----
+    Mirrors Stata's ``manova`` output; ``manova`` prints only Wilks' lambda,
+    while the other three statistics come from ``manovatest`` and raise
+    ``KeyError`` rather than returning a silent ``nan``. Values follow the
+    captured Stata fixtures.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Manova.from_formula("y1 y2 = g", data).fit()
+        res.wilks_lambda, res.F  # Stata: manova y1 y2 = g
     """
 
     wilks_lambda: float
@@ -2261,6 +2649,50 @@ class Manova:
     several factors are not implemented and raise
     :class:`~westata.errors.UnsupportedError`; so are the Pillai,
     Lawley-Hotelling and Roy statistics.
+
+    Parameters
+    ----------
+    responses : numpy.ndarray
+        Response matrix, one column per dependent variable.
+    groups : array-like
+        Factor labels, one per observation.
+    term : str, default='group'
+        Factor name (Stata ``e(term)``).
+    noconstant : bool, default=False
+        Remove the per-equation intercept (shifts Stata's e(rank)/e(df_r)).
+    weights : array-like or None, optional
+        Observation weights aligned with ``responses``.
+    weight_type : {'fweight', 'aweight'} or None, optional
+        Kind of ``weights``. Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``; this command accepts only
+        ``fweight``/``aweight`` (``iweight``/``pweight`` are r(101)).
+
+    Returns
+    -------
+    ManovaResults
+        Obtained from :meth:`fit`; carries ``wilks_lambda``, ``F``, ``p`` and
+        the per-equation fit measures.
+
+    Raises
+    ------
+    ValueError
+        If group labels or weights do not match the observation count.
+    UnsupportedError
+        If more than one factor/covariate is supplied.
+
+    Notes
+    -----
+    Mirrors Stata's ``manova`` (``manova.sthlp``) with Wilks' lambda and Rao's
+    F. fweight and aweight differ only in scale (which cancels in Wilks'
+    lambda); ``iweight``/``pweight`` are refused as Stata refuses them.
+    Factor variables must be integer valued (Stata r(452)).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Manova.from_formula("y1 y2 = g", data).fit()
+        res.wilks_lambda  # Stata: manova y1 y2 = g
     """
 
     _stata_command = "manova"
@@ -2317,7 +2749,42 @@ class Manova:
         noconstant: bool = False,
         weight_type: str | None = None,
     ) -> "Manova":
-        """Build from ``"y1 y2 = g"``."""
+        """Build a one-way MANOVA model from a formula.
+
+        Parameters
+        ----------
+        formula : str
+            Stata spelling ``"y1 y2 = g"`` with exactly one factor.
+        data : pandas.DataFrame
+            Estimation data.
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : array-like or str or None, optional
+            Observation weights or a weight-column name.
+        noconstant : bool, default=False
+            Remove the per-equation intercept.
+        weight_type : {'fweight', 'aweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; this command accepts only
+            ``fweight``/``aweight``.
+
+        Returns
+        -------
+        Manova
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        More than one factor or a covariate raises ``UnsupportedError``; the
+        factor must be integer valued as in Stata (r(452)).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Manova.from_formula("y1 y2 = g", data)
+            model.fit()  # Stata: manova y1 y2 = g
+        """
 
         data = _subset(data, subset)
         outcomes, rhs = _require_outcomes(formula, data, "manova")
@@ -2360,7 +2827,31 @@ class Manova:
         return model
 
     def fit(self) -> ManovaResults:
-        """Compute the between/within matrices and Rao's F for Wilks' lambda."""
+        """Compute the between/within matrices and Rao's F for Wilks' lambda.
+
+        Returns
+        -------
+        ManovaResults
+            Wilks' lambda, Rao's F and p-value, and per-equation fit measures.
+
+        Raises
+        ------
+        ConsistencyError
+            If the factor has fewer than two levels.
+
+        Notes
+        -----
+        Mirrors Stata's ``manova`` Wilks' lambda and Rao's F approximation.
+        fweight and aweight differ only in scale, which cancels in the
+        statistic; values follow the captured Stata fixtures.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Manova.from_formula("y1 y2 = g", data).fit()
+            res.F, res.p  # Stata: manova y1 y2 = g
+        """
 
         Y = self._Y
         n, p = Y.shape

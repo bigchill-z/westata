@@ -40,7 +40,51 @@ __all__ = ["DFGLSResults", "df_gls"]
 
 @dataclass(frozen=True)
 class DFGLSCell:
-    """One lag order of the ``dfgls`` table."""
+    """One lag order of the ``dfgls`` table.
+
+    Attributes
+    ----------
+    lags : int
+        Lag order.
+    statistic : float
+        The DF-GLS tau statistic (t ratio on the lagged level).
+    nobs : int
+        Observations in the ADF regression for this lag.
+    rmse : float
+        ``sqrt(rss/nobs)`` (Stata's armse, no degrees-of-freedom correction).
+    critical_1 : float
+        1% critical value; ``NaN`` for the no-trend path's response surface.
+    critical_5 : float
+        5% critical value.
+    critical_10 : float
+        10% critical value.
+    sc : float
+        Schwarz criterion used by the ``Min SIC`` footer.
+    maic : float
+        Modified AIC used by the ``Min MAIC`` footer.
+    lag_pvalue : float
+        Wald p-value of the highest lag, used by the Ng-Perron sequential-t
+        ``Opt lag`` selection.
+
+    See Also
+    --------
+    DFGLSResults : The full table of cells.
+    df_gls : Compute this result.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``dfgls`` (``dfgls.ado``); values were
+    measured against StataNow 19.5, see :func:`df_gls`. The no-trend 5% value
+    at the largest lag is approximate (``GetCritM`` sits at the fitted region's
+    edge).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = df_gls(y, maxlag=4, trend=False)  # Stata: dfgls y, maxlag(4) notrend
+        res.cells[0].statistic
+    """
 
     lags: int
     statistic: float
@@ -169,7 +213,42 @@ def _crit_t(nobs: int, lags: int) -> tuple[float, float]:
 
 @dataclass(frozen=True)
 class DFGLSResults:
-    """``dfgls``: the DF-GLS test across a range of lag orders."""
+    """DF-GLS unit-root test across a range of lag orders; Stata ``dfgls``.
+
+    Returned by :func:`df_gls`. Cells are ordered by DESCENDING lag order.
+
+    Attributes
+    ----------
+    cells : tuple of DFGLSCell
+        One row per lag order, each with ``statistic``, ``nobs``, ``rmse``, the
+        1%/5%/10% ``critical_*`` values, ``sc``, ``maic`` and ``lag_pvalue``.
+    trend : bool
+        Whether a trend was included (Stata's default); ``False`` is ``notrend``.
+    variable : str
+        Series name printed in Stata's ``Variable:`` line; empty for a bare array.
+    ers : bool
+        Whether the fixed ERS critical-value table was used (``dfgls, ers``).
+    best_lag : int (property)
+        The ``Opt lag (Ng-Perron seq t)``: first lag scanning down from the
+        maximum whose ``lag_pvalue`` is below 0.10.
+
+    See Also
+    --------
+    DFGLSCell : One lag order.
+    df_gls : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``dfgls`` (``dfgls.ado``). All reference values were
+    measured against StataNow 19.5; see :func:`df_gls`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = df_gls(y, maxlag=4)  # Stata: dfgls y, maxlag(4)
+        res.best_lag, res.to_frame()
+    """
 
     cells: tuple[DFGLSCell, ...]
     trend: bool
@@ -400,29 +479,70 @@ def df_gls(
     ers: bool = False,
     **legacy: Any,
 ) -> DFGLSResults:
-    """DF-GLS unit-root test, as ``dfgls varname [, maxlag(#) notrend]``.
+    """DF-GLS unit-root test; Stata ``dfgls``.
 
-    **Stata defaults to a TREND, not to no trend.** ``dfgls.ado:39-46`` sets ``trend=1`` unless
-    the user writes ``notrend``; the earlier version of this function defaulted to ``False`` and
-    so implemented Stata's ``notrend`` case while being compared against Stata's default output.
-    That single inverted default is the whole reason rounds 119-123 spent five rounds seeing
-    tau +0.806 against Stata's -1.284 and concluding the algorithm was unexplainable.
+    GLS-detrends the series then runs an ADF regression without a constant or
+    trend, reporting the t ratio on the lagged level for each lag order
+    (``dfgls.ado:60-215``). Stata DEFAULTS TO A TREND; ``trend=False`` selects
+    ``notrend`` (``cbar=-7`` instead of ``-13.5``). Option mapping: Stata's
+    ``maxlag(#)``/``notrend``/``ers`` become ``maxlag=``/``trend=False``/
+    ``ers=True``; ``name=`` supplies the printed ``Variable:`` label.
 
-    Measured on nelson_plosser.dta's lrgnp (both from live Stata):
+    Parameters
+    ----------
+    series : array-like
+        The time series to test; finite entries are used, others dropped.
+    maxlag : int or None, optional
+        Maximum lag order. ``None`` uses Schwert's rule
+        ``int(12*(n/100)**0.25)`` (``dfgls.ado:64``); must be at least 1.
+    trend : bool, default=True
+        Include a trend. Stata's default is trend; ``False`` is ``notrend``.
+    name : str, default=''
+        Series name for Stata's ``Variable:`` line; empty omits the line.
+    ers : bool, default=False
+        Use the fixed ERS critical-value table (``dfgls, ers``) instead of the
+        lag-dependent response surface; the test statistic is unchanged.
+    **legacy : Any
+        Deprecation shim: ``notrend=True`` is accepted and sets ``trend=False``
+        for one release; any other key raises ``TypeError``.
 
-        dfgls lrgnp             lag 10  tau = -1.284   (default, trend)
-        dfgls lrgnp, notrend    lag 10  tau = +0.806   (the no-trend case)
+    Returns
+    -------
+    DFGLSResults
+        ``cells`` (descending lag order) with ``statistic``, ``nobs``, ``rmse``,
+        ``critical_1/5/10``, ``sc``, ``maic`` and ``lag_pvalue``; plus ``trend``,
+        ``variable``, ``ers`` and the ``best_lag`` property. ``to_frame()`` gives
+        the lag/statistic table.
 
-    ``trend=False`` selects the second. With the trend the detrending uses
-    ``cbar=-13.5`` and subtracts ``b_iota + b_qdtrd*t``; without it, ``cbar=-7`` and only
-    ``b_iota``. Both cases reproduce Stata to the printed digit.
+    Raises
+    ------
+    ValueError
+        For fewer than 10 observations, ``maxlag < 1``, a lag that leaves no
+        observations or residual degrees of freedom.
+    ConsistencyError
+        When the lagged-level coefficient has no variance.
+    TypeError
+        For unexpected legacy keyword arguments.
 
-    ``maxlag=None`` uses Schwert's rule ``int(12*(n/100)**0.25)`` (``dfgls.ado:64``).
+    See Also
+    --------
+    kpss : KPSS stationarity test (opposite null).
 
-    ``notrend=`` was REMOVED (R3.1): it and ``trend=`` set the same state, and having two
-    switches made ``notrend=False`` a no-op that nevertheless looked meaningful.  Stata
-    spells the option ``notrend``; the Python argument is the positive ``trend``, and
-    ``notrend=True`` is still accepted for one release as a deprecation shim.
+    Notes
+    -----
+    Mirrors Stata's ``dfgls`` (``dfgls.ado``). All reference values were
+    measured against StataNow 19.5: on nelson_plosser.dta's lrgnp at lag 10,
+    the default (trend) gives tau = -1.284 and ``notrend`` gives +0.806; on
+    macro_swatson.dta's ``inf`` the ``notrend`` values at lags 1-4 are
+    -2.067/-1.744/-1.434/-1.715. The no-trend 5% critical value at the largest
+    lag is approximate (``GetCritM`` at the edge of its fitted region).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = df_gls(y, maxlag=4, trend=False)  # Stata: dfgls y, maxlag(4) notrend
+        res.best_lag, res.to_frame()
     """
 
     if "notrend" in legacy:

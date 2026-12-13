@@ -13,6 +13,12 @@ the data are consistent with. Reporting both gives a bound on the conclusion rat
 The search over ``u`` is what the ado does with its ``ulist`` loop: for each ``u`` it marks the ``u``
 most extreme outcomes as potentially misassigned, recomputes the Bernoulli probabilities, and reruns
 ``rdrandinf``. The bound is the extreme p-value across that grid.
+
+Notes
+-----
+Stata correspondence: ``rdlocrand/rdrbounds.ado``. Numerical consistency: the module transcribes
+the ado's ``ulist`` search and bound arithmetic; it makes no separate digit-for-digit match claim
+against Stata output, and the randomization stream is seed-dependent.
 """
 
 from __future__ import annotations
@@ -26,7 +32,46 @@ from westata.estimators.rdrandinf import rdrandinf
 
 
 class RDRBoundsResults:
-    """Outcome of ``rdrbounds``: the p-value bounds at each level of imperfect assignment."""
+    """Outcome of ``rdrbounds``: the p-value bounds at each level of imperfect assignment (Stata ``rdrbounds``).
+
+    Attributes
+    ----------
+    window, windows : float or list of float
+        The window(s) scanned; ``windows`` is the normalised list form.
+    gammas : list of float
+        Contamination fractions scanned (default 0.00, 0.05, ..., 0.50).
+    pvalues_lower, pvalues_upper : list of float
+        Smallest and largest randomization p-value at each gamma.
+    cutoff : float
+        The cutoff ``c()``.
+    reps : int
+        Number of permutations per scan.
+    statistic : str
+        Statistic used. Enum source: the ``statistic`` validation in
+        ``westata.estimators.rdrandinf``.
+    nulltau : float
+        Null effect under test.
+    fmpvalues_lower, fmpvalues_upper : list of float or None
+        Fogarty-Minck twin bounds, populated only with ``fmpval=True``; ``None`` otherwise.
+
+    See Also
+    --------
+    rdrbounds : Compute this result.
+    rdrandinf : The underlying randomization test.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrbounds.ado``; fields mirror its ``r(lbound)``/``r(ubound)``
+    matrices. Numerical consistency: the Fogarty-Minck twin mirrors Stata returning row 1 alone
+    without ``fmpval`` (ado 495-501); no digit-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdrbounds(y, x, reps=500, seed=1)   # Stata: rdrbounds y x, reps(500)
+        res.pvalues_lower, res.pvalues_upper
+    """
 
     def __init__(
         self,
@@ -61,7 +106,7 @@ class RDRBoundsResults:
         self.fmpvalues_upper = fmpvalues_upper
 
     def to_dict(self) -> dict:
-        """The grid of bounds, plus the settings that produced it.
+        """The grid of bounds, plus the settings that produced it (Stata ``rdrbounds``).
 
         The Fogarty-Minck twin appears only when ``fmpval`` was requested, matching Stata returning row 1
         alone otherwise (``rdrbounds.ado`` 495-501).
@@ -84,7 +129,7 @@ class RDRBoundsResults:
         return payload
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per gamma; the Fogarty-Minck columns appear only when ``fmpval`` was requested."""
+        """One row per gamma; the Fogarty-Minck columns appear only when ``fmpval`` was requested (Stata ``rdrbounds``)."""
 
         payload = {
             "gamma": self.gammas,
@@ -142,6 +187,72 @@ def rdrbounds(
     ``pvalues`` (row 1) and ``fmpvalues`` (row 2).
 
     ``bound``, ``expgamma``, ``evalat`` and ``prob`` are honoured; see their individual notes.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable.
+    running : array_like
+        Outcome and running variable.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    window : float or sequence of float, optional
+        Stata ``wlist()``; ``None`` uses the smallest window from ``rdwinselect``.
+    gammas : array_like, optional
+        Stata ``gammalist()``, the contamination fractions; default ``0.00 .. 0.50`` by 0.05.
+    statistic : {'diffmeans', 'ksmirnov', 'ranksum'}, default='ranksum'
+        Test statistic (Stata ``statistic()``). Enum source: the ``statistic`` validation
+        in ``westata.estimators.rdrandinf``.
+    reps : int, default=500
+        Number of permutations (Stata ``reps()``).
+    order : int, default=0
+        Polynomial order for the large-sample path.
+    nulltau : float, default=0.0
+        Null effect under test (Stata ``nulltau()``).
+    seed : int, optional
+        Seed for the permutation generator.
+    fmpval : bool, default=False
+        Add the Fogarty-Minck p-value row (Stata ``fmpval``).
+    bound : {'both', 'upper', 'lower'}, optional
+        Which bounds to report (Stata ``bound()``). Enum source: the ``bound`` check in
+        ``westata.estimators.rdrbounds``.
+    expgamma : array_like, optional
+        Alias for ``gammas`` (Stata ``expgamma()``); cannot be combined with it.
+    evalat : {'cutoff', 'means'}, optional
+        Evaluation point for polynomial terms (Stata ``evalat()``). Enum source: the
+        ``evalat`` check in ``westata.estimators.rdrbounds``.
+    prob : float, optional
+        Treatment probability; must lie in ``[0, 1]`` (Stata ``prob()``).
+
+    Returns
+    -------
+    RDRBoundsResults
+        Carries ``gammas`` and the ``pvalues_lower``/``pvalues_upper`` grid, plus the
+        Fogarty-Minck twin arrays when ``fmpval=True``.
+
+    Raises
+    ------
+    ValueError
+        If ``bound``/``evalat`` is not one of the listed values, ``prob`` is outside
+        ``[0, 1]``, or ``gammas`` and ``expgamma`` are both supplied.
+
+    See Also
+    --------
+    rdrandinf : The randomization test whose p-values are bounded here.
+    rdwinselect : Supplies the default window when none is given.
+
+    Notes
+    -----
+    Stata correspondence: ``rdlocrand/rdrbounds.ado`` (lines 208-216, 495-501).
+    Numerical consistency: bounds are computed by scanning the ado's ``ulist`` grid; no
+    digit-for-digit Stata-match claim is made, and the permutation stream is seed-dependent. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; these commands expose no ``cov_type`` argument.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdrbounds(y, x, reps=500, seed=1)   # Stata: rdrbounds y x, reps(500)
+        res.pvalues_upper
     """
 
 

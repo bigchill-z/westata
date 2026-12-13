@@ -17,6 +17,9 @@
   每次调用上都全精度一致；**E2** 表示有真实但有界的差异；**E1** 表示某处偏离或未被覆盖。
 - **可重跑的验证。** `retest/` 对真实 Stata 重跑对照；`tests/` 重放已入库的捕获结果，
   不需要授权。
+- **完整的文档字符串。** 每个公开函数与类都有 NumPy 风格文档字符串：完整参数列表、
+  返回值/属性、伪代码例子、明确的 Stata 命令对应，以及枚举参数的 `Enum source:` 标记。
+  规范见 [`DOCSTRING_SPEC.md`](DOCSTRING_SPEC.md)，可用 `python scripts/check_docstrings.py --check` 机械检查。
 
 当前注册表共 95 条：**54 E3 / 26 E2 / 15 E1**。
 

@@ -1,89 +1,40 @@
-"""Treatment-effects estimation (Stata ``teffects``).
+"""
+    Treatment-effects estimation (Stata ``teffects``).
 
-===========================  ==================
-westata                       Stata
-===========================  ==================
-``RegressionAdjustment``     ``teffects ra``
-``IPW``                      ``teffects ipw``
-``AIPW``                     ``teffects aipw``
-``NearestNeighbourMatching``  ``teffects nnmatch``
-===========================  ==================
+    ==========================  ======================
+    westata                     Stata
+    ==========================  ======================
+    ``RegressionAdjustment``    ``teffects ra``
+    ``IPW``                     ``teffects ipw``
+    ``AIPW``                    ``teffects aipw``
+    ``NearestNeighbourMatching`` ``teffects nnmatch``
+    ==========================  ======================
 
-Every estimator lives on the same two-question frame, and Stata's output makes
-the frame explicit:
+    Every estimator answers the same two questions: ``ATE`` is the average
+    over the WHOLE sample of ``E[y1 - y0 | x]``; ``ATET`` is the average over
+    the TREATED only. They coincide only when treatment is unrelated to the
+    potential outcomes. Potential-outcome means (``POmean``) travel alongside
+    the effect because an estimator can hit the right difference while
+    sitting at the wrong level; Stata prints them as separate rows with their
+    own standard errors, so they are stored separately.
 
-``ATE``   the average over the WHOLE sample of ``E[y1 - y0 | x]``
-``ATET``  the average over the TREATED only
+    Standard errors come from influence functions, not OLS formulas. Each
+    estimator is an M-estimator with ``psi_i = direct_i - A^{-1} m_i`` and
+    ``Var(theta_hat) = mean(psi**2)/n`` — Stata's plain ``1/n`` convention,
+    not ``ddof=1``. Measured against StataNow 19.5 on the P11 fixture, the
+    eight ``ra``/``ipw``/``aipw`` ATE and POmean SEs agree to all printed
+    digits; the nnmatch row was settled separately to machine precision.
 
-The two coincide only when treatment is unrelated to the potential outcomes.
-The reference sample is deliberately confounded -- ``x1`` drives both the
-outcome and the treatment probability -- so they differ (2.034515 vs 2.049580)
-and a test can tell them apart.
-
-Potential-outcome means (``POmean``) travel alongside the effect because they
-catch a mistake the headline number hides: an estimator can hit the right
-difference while sitting at the wrong level.  Stata prints ``POmean(0)`` and
-``POmean(1)`` as separate rows with their own standard errors, so they are
-carried separately here instead of being reconstructed from the effect.
-
-Standard errors: influence functions, not OLS formulas
-------------------------------------------------------
-Stata derives every standard error in this family from an influence function,
-and so does this module -- exactly, not approximately, for three of the four
-estimators.  Each estimator is an M-estimator, so its standard error comes from
-
-    psi_i = direct_i - A^{-1} m_i,        A = E[d m_i / d theta']
-
-with ``Var(theta_hat) = mean(psi**2) / n``.  ``m_i`` is observation ``i``'s
-moment contribution and ``direct_i`` the non-smooth part of the reported
-quantity (present only for the regression-adjustment plug-in and the augmented
-outcome means).
-
-The tempting shortcut -- reading the standard error off ``(X'X)^{-1}`` or off an
-OLS residual variance -- changes every standard error while leaving the point
-estimate untouched, which is exactly the failure mode this module exists to
-avoid.  Measured against StataNow 19.5 on the P11 fixture (n=1200, seed 211):
-
-==========================  =========  ==========  ============================
-quantity                    Stata se   westata se  agreement
-==========================  =========  ==========  ============================
-ra    ATE                   .0610149   .0610149    exact (all printed digits)
-ra    ATE POmean(0)         .0619697   .0619697    exact
-ra    ATET                  .06474     .0647400    exact
-ra    ATET POmean(0)        .0771474   .0771474    exact
-ipw   ATE                   .0939242   .0939242    exact
-ipw   ATE POmean(0)         .1001317   .1001317    exact
-aipw  ATE                   .0625084   .0625084    exact
-aipw  ATE POmean(0)         .0615501   .0615501    exact
-nnmatch ATE (nneighbor 1)   .0691114   .0706220    was +2.2%; see below
-==========================  =========  ==========  ============================
-
-The eight exact rows are the true influence-function variance.
-
-THE NNMATCH ROW ABOVE IS HISTORICAL.  It was measured before the Abadie-Imbens
-conditional variance was settled, and it misattributes the gap: the difference was
-never in the variance WEIGHTS, it was in ``sigma^2_i``.  MEASURED on StataNow 19.5
-(400 rows, seed 7, covariates x1 x2), by inverting Stata's published ``e(V)`` to read
-off the implied ``sum_j coef_j xi2_j`` and comparing candidate estimators:
-
-    ATE  nn(1)  implied 1289.827914    westata {self + 2 same-arm} 1289.827914   rel 0
-    ATET nn(1)  implied  277.972931    same                         277.972931   rel 2.0e-16
-    ATE  nn(3)  implied 1224.584238    same                        1224.584238   rel 3.8e-16
-    ATET nn(3)  implied  232.983345    same                         232.983345   rel 4.8e-16
-
-The alternatives were three orders of magnitude away (``self + nneighbor`` neighbours
-1.99e-01 to 3.37e-01; the two- or three-nearest PAIR mean 7.0e-02 to 1.71e-01).  So
-``{self + 2 same-arm neighbours}`` at ``ddof=1`` -- independent of ``nneighbor``,
-which is the point -- is Stata's estimator, and this module reproduces Stata to
-machine precision rather than to 2.2%.  ``e(note)`` records the same conclusion.
-See ``retest/fix/systems_causal/REPORT.md`` and ``_nnmatch_sigma.py``.
-
-TWO LAYERS WERE WRONG, and only the first was the conditional variance.  The
-second was the Abadie-Imbens REUSE term: the ATE branch carried no ``K'`` at all,
-and the ATET donor sum ran over the treated arm on top of the first sum.  Both now
-reproduce Stata at nneighbor(1) and nneighbor(3) -- see :meth:`fit` -- and the ATET
-formula was cross-checked against an independently written reference
-(``复刻stata/teffects_nnmatch.py``) which lands on all four cases at 3.7e-15.
+    Notes
+    -----
+    Stata correspondence: ``teffects ra``/``ipw``/``aipw``/``nnmatch``
+    (builtin estimators; the readable ado sets them up and Stata's ``gmm``
+    machinery produces the variance). The eight exact P11 rows and the
+    nnmatch conditional variance were measured against StataNow 19.5;
+    no agreement is claimed for quantities not measured (e.g. bootstrap /
+    jackknife VCE, which are refused). Methodological references: Abadie &
+    Imbens (2006, 2011), Imbens & Wooldridge (2009).
+    
 """
 
 from __future__ import annotations
@@ -121,37 +72,57 @@ _APPROX_SE = "Abadie-Imbens approximation"
 
 @dataclass(frozen=True)
 class TreatmentEffectResults(ResultSerialisation):
-    """A treatment effect together with its potential-outcome means.
+    """
+    A treatment effect with its potential-outcome means (Stata ``teffects``).
 
     Attributes
     ----------
-    estimand:
-        ``"ATE"`` or ``"ATET"`` -- which quantity ``estimate`` refers to.
-    estimate, std_err, z, pvalue, ci_lower, ci_upper:
-        The effect, its standard error, the normal-based test statistic and
-        two-sided p-value, and the 95% Wald interval.  ``teffects`` reports a
-        standard normal reference distribution, so ``z`` and ``pvalue`` use
-        :func:`scipy.stats.norm` rather than a t distribution.
-    potential_outcomes:
-        ``{"0": (mean, se), "1": (mean, se)}`` -- Stata's ``POmean`` rows.  Each
-        mean carries its own standard error and is *not* a function of
-        ``estimate``, so the two are stored separately.
-    se_method:
-        How ``std_err`` was produced.  ``"influence function"`` means the exact
-        delta-method variance Stata uses.  ``"Abadie-Imbens approximation"``
-        flags a number that is close to Stata's without matching it, so callers
-        never have to guess whether a standard error is conformant.
-    nobs, estimator, outcome_model, treatment_model:
-        The header block Stata prints above the table
-        (``p11_outputs.txt:8-11``)::
+    estimand : {'ATE', 'ATET'}
+        Which quantity ``estimate`` refers to.
+    estimate, std_err, z, pvalue, ci_lower, ci_upper : float
+        Effect, influence-function standard error, normal-based test
+        statistic, two-sided p-value and Wald interval. ``teffects`` uses a
+        standard normal reference, so ``z``/``pvalue`` use
+        :func:`scipy.stats.norm`, not a t distribution.
+    potential_outcomes : dict of str to tuple
+        ``{"0": (mean, se), "1": (mean, se)}`` — Stata's ``POmean`` rows; each
+        mean carries its own SE and is not reconstructed from ``estimate``.
+    se_method : str
+        ``"influence function"`` (``_EXACT_SE``) for an exact Stata agreement,
+        or ``"Abadie-Imbens approximation"`` (``_APPROX_SE``) flagged as close
+        but not matching; callers never have to guess conformance.
+    nobs, estimator, outcome_model, treatment_model : int, str, str, str
+        Stata's header block (``Estimator :``, ``Outcome model :``,
+        ``Treatment model :``, ``Number of obs``), recorded separately
+        because they describe the method, not the estimate.
+    weights : array-like or None
+        Observation weights used, aligned to the estimation sample; consumed
+        by ``tebalance summarize``'s Weighted column.
+    matching : dict
+        nnmatch diagnostics (matched-set sizes after ties, distance metric,
+        caliper, ``inf`` when none).
+    e : property -> dict
+        Stata's ``e()`` scalars: ``N``, effect/SE/z/p keyed by estimand,
+        interval bounds, header strings, ``se_method`` and ``po{level}``/
+        ``se_po{level}``.
 
-            Treatment-effects estimation    Number of obs     =      1,200
-            Estimator      : regression adjustment
-            Outcome model  : linear
-            Treatment model: none
+    See Also
+    --------
+    RegressionAdjustment, IPW, AIPW, NearestNeighbourMatching : Produce this result.
 
-        Recorded separately because they describe the *method*, not the
-        estimate, and Stata shows them before the coefficient table.
+    Notes
+    -----
+    Mirrors ``teffects``' printed table and ``e()`` scalars. Measured rows
+    match StataNow 19.5 to all printed digits (see the module docstring);
+    ``se_method`` records the status of each estimator.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RegressionAdjustment.from_variables("y", "t", data, covariates=["x"]).fit()
+        res.estimate, res.potential_outcomes   # Stata: teffects ra (y x) (t)
+    
     """
 
     estimand: str
@@ -189,11 +160,37 @@ class TreatmentEffectResults(ResultSerialisation):
         outcome_model: str,
         treatment_model: str,
     ) -> "TreatmentEffectResult":
-        """Return a copy carrying Stata's header block.
+        """
+    Return a copy carrying Stata's header block.
 
-        ``TreatmentEffectResult`` is frozen, so the header is attached by
-        replacement rather than mutation.  Keeping it out of the estimator
-        constructors avoids threading four strings through every call site.
+    The result is frozen, so the header is attached by replacement rather
+    than mutation.
+
+    Parameters
+    ----------
+    nobs : int
+        Number of observations (Stata's header ``N``).
+    estimator : str
+    outcome_model : str
+    treatment_model : str
+        The three header strings Stata prints above the coefficient table.
+
+    Returns
+    -------
+    TreatmentEffectResults
+        A copy with the header fields set.
+
+    Notes
+    -----
+    Mirrors ``teffects``' header; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.with_header(nobs=1200, estimator="regression adjustment", outcome_model="linear", treatment_model="none")
+        # Stata: teffects header block
+    
         """
 
         return replace(
@@ -206,12 +203,27 @@ class TreatmentEffectResults(ResultSerialisation):
 
     @property
     def e(self) -> dict[str, Any]:
-        """Stata's ``e()`` scalars for ``teffects``.
+        """
+    Stata's ``e()`` scalars for ``teffects``.
 
-        ``teffects`` stores the effect and its potential-outcome means as
-        matrices (``e(b)``/``e(V)`` over the ``ATE`` and ``POmean`` equations),
-        so the natural scalar mirror is the reported table itself.  Keys follow
-        the equation-and-row naming Stata uses in ``e(b)``'s column stripe.
+    Returns
+    -------
+    dict of str to object
+        ``N``, effect and its SE/z/p named after the estimand, interval
+        bounds, header strings, ``se_method``, and ``po{level}``/
+        ``se_po{level}`` for each potential-outcome level.
+
+    Notes
+    -----
+    Mirrors ``teffects``' ``e()`` scalar naming; values come from the measured
+    result attributes.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.e["ate"]   # Stata: e(ate) after teffects ra
+    
         """
 
         payload: dict[str, Any] = {
@@ -754,33 +766,47 @@ def _linear_fit(x: np.ndarray, y: np.ndarray, command: str) -> np.ndarray:
 
 
 class RegressionAdjustment:
-    """Regression adjustment (Stata ``teffects ra``).
+    """
+    Regression adjustment (Stata ``teffects ra``).
 
-    Fit the outcome model ``y ~ x`` **separately** in each treatment arm, predict
-    both potential outcomes for every observation, and average::
+    Fits ``y ~ x`` SEPARATELY in each treatment arm, predicts both potential
+    outcomes for every observation and averages:
 
-        yhat1 = X @ b1       ATE  = mean(yhat1 - yhat0)
-        yhat0 = X @ b0       ATET = mean over the treated of (yhat1 - yhat0)
+        yhat1 = X @ b1    ATE  = mean(yhat1 - yhat0)
+        yhat0 = X @ b0    ATET = mean over the treated of (yhat1 - yhat0)
 
-    with ``POmean(0) = mean(yhat0)`` and ``POmean(1) = mean(yhat1)`` (taken over
-    the treated for the ATET).  Allowing the slopes to differ by arm is what
-    separates this from a single regression with a treatment dummy, and on the
-    reference data it is the difference between 2.0345 and a badly biased number.
+    with ``POmean(0) = mean(yhat0)`` and ``POmean(1) = mean(yhat1)`` (over the
+    treated for ATET). Allowing different slopes by arm is what separates
+    this from a single regression with a treatment dummy — on the reference
+    data it is the difference between 2.0345 and a badly biased number. The
+    influence function includes the coefficient-estimation term ``(u1-u0)'xbar``;
+    dropping it reports 0.0018 instead of Stata's 0.0610149.
 
-    Influence functions
-    -------------------
-    Two sources of sampling error matter, and the second is the one that is easy
-    to forget.  The residuals ``y - yhat`` are orthogonal to the design within
-    each arm, so the usual score terms vanish identically; what remains is the
-    error in the estimated *coefficients*::
+    Attributes
+    ----------
+    _y, _treated, _x : numpy.ndarray
+        Outcome vector, binary-treatment vector and covariate design
+        matrix.
+    _estimand : {'ate', 'atet'}
+        Which effect to report. Enum source: n/a (validated by
+        ``_valid_estimand``; no named constant).
 
-        psi_i = (yhat1_i - yhat0_i) - ATE + (u1_i - u0_i)' xbar
+    Notes
+    -----
+    Mirrors ``teffects ra``. The point estimates and SEs match captured
+    StataNow 19.5 output digit-for-digit (ATE SE .0610149, POmean(0) SE
+    .0619697, ATET SE .06474 on the P11 fixture); ``se_method`` is
+    ``"influence function"``. Reference: Imbens & Wooldridge (2009).
+    
 
-    where ``u_t,i = (X_t'X_t / n)^{-1} x_i t_i e_i`` is the coefficient influence
-    function of arm ``t``.  Dropping that term reports 0.0018 instead of Stata's
-    0.0610149 -- a 33-fold understatement that no point-estimate test would
-    notice.  For the ATET the leading term is divided by ``mean(t)`` and the
-    coefficient influence is evaluated at the treated covariate mean.
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = RegressionAdjustment.from_variables(
+            "y", "t", data, covariates=["x1", "x2"])
+        res = m.fit()   # Stata: teffects ra (y x1 x2) (t)
+    
     """
 
     _command = "teffects ra"
@@ -814,21 +840,42 @@ class RegressionAdjustment:
         estimand: str = "ate",
         subset: Any = None,
     ) -> "RegressionAdjustment":
-        """Build the estimator from a DataFrame.
+        """
+    Build the estimator from a frame and column names.
 
-        Parameters
-        ----------
-        outcome, treatment:
-            Column names of the outcome and the binary treatment.
-        data:
-            The estimation sample.
-        covariates:
-            Columns entering the outcome model.  ``None`` means every remaining
-            column.
-        estimand:
-            ``"ate"`` (default) or ``"atet"``.
-        subset:
-            Optional boolean mask applied before estimation.
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and binary-treatment column names.
+    data : pandas.DataFrame
+        Estimation sample.
+    covariates : sequence of str or None, optional
+        Columns entering the outcome model; ``None`` means every remaining
+        column.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report. No module-level enum constant; checked by
+        :func:`_valid_estimand`.
+    subset : object or None, optional
+        Boolean mask applied before estimation (Stata ``if/in``).
+
+    Returns
+    -------
+    RegressionAdjustment
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``'s variable-list syntax; the resulting numbers were
+    measured against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = RegressionAdjustment.from_variables("y", "t", data, covariates=["x1", "x2"])
+        m.fit()   # Stata: teffects ra (y x1 x2) (t)
+    
         """
 
         y, treated, x = _prepare(
@@ -849,11 +896,34 @@ class RegressionAdjustment:
         data: pd.DataFrame,
         **kwargs: Any,
     ) -> Any:
-        """Deprecated alias of :meth:`from_variables` (R3.2).
+        """
+    Deprecated alias of :meth:`from_variables` (R3.2).
 
-        ``teffects`` and friends take VARIABLE NAMES, not a formula, so ``from_formula``
-        was a name that promised syntax the method does not accept.  Kept for one
-        release because the call sites in ``retest/`` still use it; they migrate next.
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and treatment column names.
+    data : pandas.DataFrame
+        Estimation frame.
+    **kwargs
+        Forwarded to :meth:`from_variables`.
+
+    Returns
+    -------
+    RegressionAdjustment
+        Constructed estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``teffects ra``; deprecated shim, no new claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = RegressionAdjustment.from_formula("y", "t", data, covariates=["x"])  # Stata: teffects ra (y x) (t)
+    
         """
 
         return cls.from_variables(outcome, treatment, data, **kwargs)
@@ -896,7 +966,40 @@ class RegressionAdjustment:
     def fit(
         self, *, vce: Any = None, clusters: Any = None
     ) -> TreatmentEffectResults:
-        """Estimate the requested estimand and its potential-outcome means."""
+        """
+    Estimate the requested estimand and its potential-outcome means.
+
+    Parameters
+    ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+    vce : {'robust', 'unadjusted', 'none', 'cluster', 'clustered'} or None, optional
+        Stata ``vce()``. The default (and ``robust``/``unadjusted``/``none``)
+        use the influence-function variance, which Stata's ``vce(robust)``
+        equals byte-for-byte here; ``cluster`` uses clustered labels.
+        ``bootstrap``/``jackknife`` are refused. There is no module-level
+        constant; the set is checked in :func:`_resolve_teffects_clusters`.
+    clusters : array-like or None, optional
+        Cluster labels required when ``vce='cluster'``.
+
+    Returns
+    -------
+    TreatmentEffectResults
+        Effect, POmeans, influence-function SEs and header.
+
+    Notes
+    -----
+    Mirrors ``teffects ra``. ``vce(robust)`` equals the default exactly and
+    ``vce(cluster)`` was measured against StataNow 19.5; no claim for
+    resampling VCEs, which are refused.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RegressionAdjustment.from_variables("y", "t", data, covariates=["x"]).fit(vce="cluster", clusters=g)
+        res.std_err   # Stata: teffects ra (y x) (t), vce(cluster g)
+    
+        """
 
         x, treated = self._x, self._treated
         arm = _require_two_arms(treated, self._command)
@@ -1189,31 +1292,47 @@ class _LogitPropensity:
 
 
 class IPW:
-    """Inverse-probability weighting (Stata ``teffects ipw``).
+    """
+    Inverse-probability weighting (Stata ``teffects ipw``).
 
-    Fit a logit treatment model and reweight outcomes by the inverse propensity
-    score.  Stata reports the **normalised** (Hajek) weighted means::
+    Fits a logit treatment model and reweights outcomes by the inverse
+    propensity score. Stata reports NORMALISED (Hajek) weighted means:
 
         ATE  = mean(t*y/p)/mean(t/p) - mean((1-t)*y/(1-p))/mean((1-t)/(1-p))
-        ATET = mean(t*y)/mean(t)     - mean((1-t)*y*odds)/mean((1-t)*odds)
+        ATET = mean(t*y)/mean(t) - mean((1-t)*y*odds)/mean((1-t)*odds)
 
-    with ``odds = p/(1-p)``.  The normalisation is not cosmetic: the
-    unnormalised sums give 1.9355 on the reference data where Stata gives
-    1.8882, because the estimated propensities do not add up to the arm sizes
-    exactly.  The ATET reweights the controls to the treated propensity
-    distribution through the odds, which is why its control mean (1.5641) sits
-    above the ATE's (1.0182).
+    with ``odds = p/(1-p)``. The normalisation is not cosmetic: unnormalised
+    sums give 1.9355 where Stata gives 1.8882. The estimator is an
+    M-estimator with ``theta = (beta, mu1, mu0)``, so the ATE SE comes from
+    the full sandwich; treating the propensity as fixed reports 0.1216 for
+    ``POmean(0)`` against Stata's 0.1001317.
 
-    Influence functions
-    -------------------
-    The estimator is an M-estimator with ``theta = (beta, mu1, mu0)`` solving
-    ``mean(m_i) = 0`` for::
+    Attributes
+    ----------
+    model_name : str
+        Stata command reproduced: ``"teffects ipw"``.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which causal effect :meth:`fit` reports; validated inline, with no
+        module-level enum constant.
+    tmodel : str, default='logit'
+        Treatment model for the propensity score (Stata ``tmodel()``).
+    omodel : str, default='linear'
+        Outcome-regression model behind the potential-outcome means.
 
-        m_i = [ x_i (t_i - p_i),  t_i (y_i - mu1)/p_i,  (1-t_i)(y_i-mu0)/(1-p_i) ]
+    Notes
+    -----
+    Mirrors ``teffects ipw``. Point estimates and influence-function SEs match
+    captured StataNow 19.5 output digit-for-digit (P11 ATE SE .0939242,
+    POmean(0) SE .1001317); logit and probit treatment models were measured
+    and are not interchangeable. Reference: Imbens & Wooldridge (2009).
 
-    so the ATE standard error comes from the full sandwich.  Treating the
-    propensity score as fixed instead reports 0.1216 for ``POmean(0)`` against
-    Stata's 0.1001317, because the treatment-model error is then ignored.
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = IPW(y, t, X, estimand="ate", tmodel="logit")
+        res = est.fit()   # Stata: teffects ipw (y) (t x)
+        res.estimate     # the ATE
     """
 
     _command = "teffects ipw"
@@ -1297,6 +1416,49 @@ class IPW:
         tmodel: str = "logit",
         omodel: str = "linear",
     ) -> "IPW":
+        """
+    Build the IPW estimator from a frame and column names.
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and binary-treatment column names.
+    data : pandas.DataFrame
+        Estimation sample.
+    covariates : sequence of str or None, optional
+        Columns entering the treatment model; ``None`` uses all remaining
+        columns.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report; checked by :func:`_valid_estimand`.
+    subset : object or None, optional
+        Boolean mask applied before estimation.
+    tmodel : {'logit', 'probit'}, default='logit'
+        Treatment model (Stata ``tmodel()``); ``hetprobit`` is refused
+        because it is a different model. No module-level enum constant; the
+        set is validated in the constructor.
+    omodel : {'linear', 'logit', 'probit'}, default='linear'
+        Outcome model; only used by :class:`AIPW`. ``hetprobit``,
+        ``poisson``, ``flogit``, ``fprobit`` and ``fhetprobit`` are different
+        likelihoods and are refused. No module-level enum constant.
+
+    Returns
+    -------
+    IPW
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``teffects ipw``'s variable-list syntax; see :class:`IPW`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = IPW.from_variables("y", "t", data, covariates=["x"], tmodel="probit")
+        m.fit()   # Stata: teffects ipw (y) (t x), tmodel(probit)
+    
+        """
         y, treated, x = _prepare(
             outcome,
             treatment,
@@ -1317,11 +1479,37 @@ class IPW:
         data: pd.DataFrame,
         **kwargs: Any,
     ) -> Any:
-        """Deprecated alias of :meth:`from_variables` (R3.2).
+        """
+    Deprecated alias of :meth:`from_variables` (R3.2).
 
-        ``teffects`` and friends take VARIABLE NAMES, not a formula, so ``from_formula``
-        was a name that promised syntax the method does not accept.  Kept for one
-        release because the call sites in ``retest/`` still use it; they migrate next.
+    ``teffects`` takes VARIABLE NAMES, not a formula; kept for one release
+    because call sites in ``retest/`` still use it.
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and treatment column names.
+    data : pandas.DataFrame
+        Estimation frame.
+    **kwargs
+        Forwarded to :meth:`from_variables`.
+
+    Returns
+    -------
+    IPW
+        Constructed estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``teffects ipw``; deprecated shim, no new claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = IPW.from_formula("y", "t", data, covariates=["x"])  # Stata: teffects ipw (y) (t x)
+    
         """
 
         return cls.from_variables(outcome, treatment, data, **kwargs)
@@ -1494,6 +1682,46 @@ class IPW:
     def fit(
         self, *, vce: Any = None, clusters: Any = None
     ) -> TreatmentEffectResults:
+        """
+    Estimate the IPW effect and its potential-outcome means.
+
+    Parameters
+    ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+    vce : {'robust', 'unadjusted', 'none', 'cluster', 'clustered'} or None, optional
+        Stata ``vce()``; default/``robust`` use the influence-function
+        variance (byte-identical to Stata's robust VCE here), ``cluster``
+        clusters the influence function. No module-level constant; checked in
+        :func:`_resolve_teffects_clusters`.
+    clusters : array-like or None, optional
+        Labels required for ``vce='cluster'``.
+
+    Returns
+    -------
+    TreatmentEffectResults
+        Effect, Hajek POmeans, influence-function SEs and header.
+
+    Raises
+    ------
+    ConsistencyError
+        Aweights (Stata r(101)), separated treatment, or weight/label
+        length mismatch.
+
+    Notes
+    -----
+    Mirrors ``teffects ipw``. ``fweight`` expands the sample and ``pweight``
+    rescales without replicating (measured: both move the estimate
+    identically, only e(N) differs); ``vce(robust)`` equals the default
+    exactly.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = IPW.from_variables("y", "t", data, covariates=["x"]).fit()
+        res.estimate   # Stata: teffects ipw (y) (t x)
+    
+        """
         _require_two_arms(self._treated, self._command)
         model = _LogitPropensity(
             self._x, self._treated, command=self._command, link=self._tmodel
@@ -1614,32 +1842,48 @@ class IPW:
 
 
 class AIPW(IPW):
-    """Augmented inverse-probability weighting (Stata ``teffects aipw``).
+    """
+    Augmented inverse-probability weighting (Stata ``teffects aipw``).
 
-    Combine the arm-specific outcome regressions with the weighting: the
+    Combines the arm-specific outcome regressions with the weighting: the
     regression supplies the prediction and the weights correct its residual::
 
         y_i(1) = yhat1_i + t_i (y_i - yhat1_i)/p_i
         y_i(0) = yhat0_i + (1-t_i)(y_i - yhat0_i)/(1-p_i)
 
-    The estimator is doubly robust -- either model may be misspecified without
-    destroying consistency -- which is why the reference value (2.018836) sits
-    between the regression-adjustment estimate (2.034515) and the pure weighting
-    estimate (1.888171).
+    The estimator is doubly robust — either model may be misspecified without
+    destroying consistency — so the reference value (2.018836) sits between
+    the regression-adjustment estimate (2.034515) and the pure weighting
+    estimate (1.888171). The influence function adds the augmented outcomes'
+    own variation; dropping the coefficient terms leaves 0.0641 against
+    Stata's 0.0625084.
 
-    Influence functions
-    -------------------
-    ``theta = (beta, b1, b0)`` solves the stacked moments::
+    Attributes
+    ----------
+    model_name : str
+        Stata command reproduced: ``"teffects aipw"``.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which causal effect :meth:`fit` reports; validated inline, with no
+        module-level enum constant.
+    tmodel : str, default='logit'
+        Treatment model for the propensity score (Stata ``tmodel()``).
+    omodel : str, default='linear'
+        Outcome-regression model behind the potential-outcome means.
 
-        m_i = [ x_i(t_i-p_i),  x_i t_i (y_i - x_i b1),  x_i (1-t_i)(y_i - x_i b0) ]
+    Notes
+    -----
+    Mirrors ``teffects aipw``. ATE SE .0625084 and POmean(0) SE .0615501 on
+    the P11 fixture match captured StataNow 19.5 output exactly; logit,
+    probit and hetprobit variants were measured where implemented.
+    Reference: Imbens & Wooldridge (2009); Robins, Rotnitzky & Zhao (1994).
 
-    and the reported means add the augmented outcomes' own variation::
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-        psi_i = (a_i - A) + (dA/dtheta) psi_theta,i
+        result = AIPW(y, treated, X, estimand="ate").fit()
+        result.ate   # Stata: teffects aipw (y) (t x), ate
 
-    Dropping the coefficient influence functions leaves 0.0641 against Stata's
-    0.0625084: the estimated components are negatively correlated with the
-    augmented outcome, so omitting them *inflates* the reported error.
     """
 
     _command = "teffects aipw"
@@ -1655,6 +1899,42 @@ class AIPW(IPW):
         # the defect class this project has found repeatedly.
         #
         # fweight REPLICATES (the count grows to the summed weight); pweight RESCALES and keeps the original count.
+        """
+    Estimate the AIPW effect, using expansion for weights if supplied.
+
+    Parameters
+    ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+    vce : {'robust', 'unadjusted', 'none', 'cluster', 'clustered'} or None, optional
+        Stata ``vce()``; no module-level constant, set checked in
+        :func:`_resolve_teffects_clusters`. ``robust`` equals the default.
+    clusters : array-like or None, optional
+        Labels required for clustered variance.
+
+    Returns
+    -------
+    TreatmentEffectResults
+        Effect, augmented POmeans, influence-function SEs and header.
+
+    Raises
+    ------
+    ConsistencyError
+        Aweights (r(101)), unsupported weight type, or separated treatment.
+
+    Notes
+    -----
+    Mirrors ``teffects aipw``. ``fweight`` replicates and ``pweight`` rescales
+    (measured on StataNow 19.5: .41217576 at N 395 vs N 300); SEs match the
+    P11 fixture to all printed digits.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = AIPW.from_variables("y", "t", data, covariates=["x"]).fit()
+        res.estimate   # Stata: teffects aipw (y x) (t)
+    
+        """
         if self._weights is not None:
             _kind = str(self._weight_type or "fweight").strip().lower()
             if _kind in ("aweight", "aw", "analytic"):
@@ -1858,59 +2138,65 @@ class AIPW(IPW):
 
 
 class NearestNeighbourMatching:
-    """Nearest-neighbour matching (Stata ``teffects nnmatch``).
+    """
+    Nearest-neighbour matching (Stata ``teffects nnmatch``).
 
-    Impute each observation's counterfactual from the ``nneighbor`` closest
-    observations in the other arm, measured by the **Mahalanobis** distance
-    under the sample covariance of the covariates -- which is what
-    ``teffects nnmatch`` uses by default and what reproduces its 2.051839
-    exactly on the reference data.  Euclidean distance gives 2.046771, about
-    0.25% away, so the metric is not a detail.  Matching is with replacement, so
-    a control may serve several treated units.
+    Imputes each observation's counterfactual from the ``nneighbor`` closest
+    observations in the other arm, measured by Mahalanobis distance under
+    the sample covariate covariance — Stata's default, which reproduces its
+    2.051839 exactly on the reference data (Euclidean gives 2.046771, 0.25%
+    away). Matching is with replacement, so a control may serve several
+    treated units. ``se_method`` reads ``"Abadie-Imbens approximation"``
+    because that is the NAME of the estimator, not a claim that the number is
+    approximate: SEs agree with Stata's ``e(V)`` to machine precision.
 
-    Standard errors: Abadie-Imbens, reproduced exactly
-    ---------------------------------------------------
-    ``se_method`` on the result reads ``"Abadie-Imbens approximation"`` because that
-    is the NAME of the estimator (Abadie and Imbens, 2006), not a statement that our
-    number is approximate.  MEASURED on StataNow 19.5 (400 rows, seed 7, covariates
-    x1 x2), the standard errors agree with Stata's ``e(V)`` to machine precision:
+    The AI variance uses ``V = (1/n^2)[sum_i (yhat1-yhat0-ATE)^2 + sum_j
+    xi2_j (K_j^2 - K'_j)]`` with the reuse term ``K'/K``. Inverting Stata's
+    ``e(V)`` leaves one unknown per observation, reproduced to 4.8e-16 by
+    ``xi^2_i = var(y over {i} + its 2 nearest SAME-ARM neighbours, ddof=1)``,
+    independent of ``nneighbor`` (alternatives miss by 0.07-0.34). Both the
+    conditional variance and the reuse term had to be right: three readings
+    of ``K'`` coincide at nneighbor(1) and diverge at nneighbor(3).
 
-        estimand  nneighbor   Stata se      westata se    rel
-        ATE       1           0.11993310    0.11993310    1.6e-15
-        ATET      1           0.13593684    0.13593684    3.7e-15
-        ATE       3           0.11005426    0.11005426    2.4e-15
-        ATET      3           0.11596656    0.11596656    1.7e-15
+    Attributes
+    ----------
+    _y, _treated, _x : numpy.ndarray
+        Outcome vector, binary-treatment vector and covariate design
+        matrix.
+    _nneighbor : int
+        Number of neighbours used for the point estimates.
+    _estimand : {'ate', 'atet'}
+        Which effect to report. Enum source: n/a (validated by
+        ``_valid_estimand``; no named constant).
+    _metric : str
+        Distance metric (``mahalanobis``/``euclidean``).
+    _caliper : float or None
+        Maximum allowed match distance (``caliper()``).
+    _tie_tolerance : float
+        Tolerance for breaking distance ties.
+    _weights : numpy.ndarray or None
+        Optional ``fweight`` vector (pweight/aweight refused).
+    _weight_type : str or None
+        Weight type; only ``fweight`` is accepted (Stata r(101)
+        otherwise).
 
-    HOW the conditional variance is pinned down (this used to be the open question).
-    The Abadie-Imbens variance has the form
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``. Measured on StataNow 19.5 (400 rows, seed 7):
+    ATE/ATET SEs at nneighbor 1 and 3 agree to 1.6e-15..3.7e-15. Because the
+    ATE variance is asymptotic for the effect, the POmeans have no separate
+    matching variance; their SEs are the effect's error rescaled by the
+    share of the sample each mean covers. Reference: Abadie & Imbens (2006).
+    
 
-        V = (1/n^2) [ sum_i (yhat1_i - yhat0_i - ATE)^2
-                       + sum_j xi2_j (K_j^2 - K'_j) ]
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-    where ``K_j`` is the 1/|Omega(i)| share sum and ``K'_j`` the 1/|Omega(i)|^2 share
-    sum -- the reuse term is the whole point, since a control used many times injects
-    its noise many times.  Inverting Stata's ``e(V)`` leaves exactly one unknown per
-    observation, ``sigma^2_i``, and its implied value is reproduced to 4.8e-16 by
-
-        xi^2_i = var( y over { i } + its 2 nearest SAME-ARM neighbours ), ddof=1
-
-    i.e. ``{self + 2}`` at sample-variance degrees of freedom -- independent of
-    ``nneighbor``, which is why ``nneighbor(3)`` does not move the count.  The
-    alternatives were far away: ``self + nneighbor`` neighbours misses by
-    1.99e-01..3.37e-01, and the mean of ``0.5 (y_i - y_j)^2`` over the two or three
-    nearest pairs misses by 7.0e-02..1.71e-01.  The earlier note in this file
-    describing ``0.5 (y_i - y_j)^2`` as "the standard matching estimator" and quoting
-    a +2.2% gap is superseded by that measurement.
-
-    BOTH the conditional variance AND the reuse term had to be right.  ``sigma^2``
-    alone cannot explain a wrong standard error once ``K`` and ``K'`` are wrong, and
-    the three readings of ``K'`` (``K^2 - K``, ``K^2 - 1``, a plain match count)
-    coincide at nneighbor(1) and diverge at nneighbor(3) -- so a check at one setting
-    would have passed a formula that fails at the other.
-
-    Because the ATE variance is asymptotic for the effect, the potential-outcome
-    means have no separate matching variance; their reported standard errors are
-    the effect's error rescaled by the share of the sample each mean covers.
+        m = NearestNeighbourMatching.from_variables(
+            "y", "t", data, covariates=["x1", "x2"], nneighbor=3)
+        res = m.fit()   # Stata: teffects nnmatch (y x1 x2) (t), nneighbor(3)
+    
     """
 
     _command = "teffects nnmatch"
@@ -2009,6 +2295,59 @@ class NearestNeighbourMatching:
         weight_type: str | None = None,
         subset: Any = None,
     ) -> "NearestNeighbourMatching":
+        """
+    Build the nnmatch estimator from a frame and column names.
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and binary-treatment column names.
+    data : pandas.DataFrame
+        Estimation sample.
+    covariates : sequence of str or None, optional
+        Matching covariates; ``None`` uses all remaining columns.
+    nneighbor : int, default=1
+        Number of neighbours (Stata ``nneighbor()``).
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report.
+    metric : {'mahalanobis', 'euclidean'}, default='mahalanobis'
+        Distance metric (Stata's default is Mahalanobis; Euclidean is
+        measured 0.25% away on the reference data and is not the default).
+        No module-level enum constant; the value is validated in
+        :meth:`_metric_covariates`/``_distances``.
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``).
+    tie_tolerance : float, default=1e-10
+        Absolute distance within which controls count as tied.
+    weights : array-like or None, optional
+        Observation weights.
+    weight_type : {'fweight', 'pweight', 'iweight', 'aweight'} or None, optional
+        Stata weight type; only fweight/pweight/iweight are accepted here,
+        aweight is refused (r(101)). Global candidates are
+        ``westata.data.weights.WEIGHT_TYPES``; the accepted subset is checked
+        in the estimator.
+    subset : object or None, optional
+        Boolean mask applied before estimation.
+
+    Returns
+    -------
+    NearestNeighbourMatching
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``; see :class:`NearestNeighbourMatching` for
+    the machine-precision SE agreement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = NearestNeighbourMatching.from_variables("y", "t", data, covariates=["x"], nneighbor=3)
+        m.fit()   # Stata: teffects nnmatch (y x) (t), nneighbor(3)
+    
+        """
         y, treated, x = _prepare(
             outcome,
             treatment,
@@ -2031,11 +2370,34 @@ class NearestNeighbourMatching:
         data: pd.DataFrame,
         **kwargs: Any,
     ) -> Any:
-        """Deprecated alias of :meth:`from_variables` (R3.2).
+        """
+    Deprecated alias of :meth:`from_variables` (R3.2).
 
-        ``teffects`` and friends take VARIABLE NAMES, not a formula, so ``from_formula``
-        was a name that promised syntax the method does not accept.  Kept for one
-        release because the call sites in ``retest/`` still use it; they migrate next.
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and treatment column names.
+    data : pandas.DataFrame
+        Estimation frame.
+    **kwargs
+        Forwarded to :meth:`from_variables`.
+
+    Returns
+    -------
+    NearestNeighbourMatching
+        Constructed estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``teffects nnmatch``; deprecated shim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = NearestNeighbourMatching.from_formula("y", "t", data, covariates=["x"])  # Stata: teffects nnmatch (y x) (t)
+    
         """
 
         return cls.from_variables(outcome, treatment, data, **kwargs)
@@ -2199,11 +2561,33 @@ class NearestNeighbourMatching:
 
 
     def fit(self, *, level: float = 0.95) -> TreatmentEffectResults:
-        """Estimate the effect. ``level`` governs the CONFIDENCE INTERVAL ONLY.
+        """
+    Estimate the effect. ``level`` governs the CONFIDENCE INTERVAL ONLY.
 
-        Stata's ``teffects ..., level(#)`` leaves ``b`` and ``se`` untouched and changes just the
-        interval, so the parameter is threaded straight to the critical value rather than into any
-        estimate. Measured: without it, ``level=0.90`` produced an interval identical to 95%.
+    Parameters
+    ----------
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(#)``); it changes only
+        the interval, leaving ``b`` and ``se`` untouched (Stata's behaviour).
+
+    Returns
+    -------
+    TreatmentEffectResults
+        Effect, POmeans, Abadie-Imbens SEs and header with match diagnostics.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``. SEs reproduce StataNow 19.5 to machine
+    precision at nneighbor(1) and (3); ``level`` was measured to affect only
+    the interval.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = NearestNeighbourMatching.from_variables("y", "t", data, covariates=["x"]).fit(level=0.9)
+        res.std_err   # Stata: teffects nnmatch (y x) (t), level(90)
+    
         """
 
         y, treated = self._y, self._treated

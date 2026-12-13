@@ -100,10 +100,46 @@ IRF_REFUSED_STATISTICS = {
 
 @dataclass(frozen=True)
 class IrfSeries:
-    """One statistic's series, shaped ``(step, response, impulse)`` like statsmodels.
+    """One IRF statistic's series, shaped ``(step, response, impulse)``.
 
-    ``lower``/``upper`` are ``None`` when no confidence band exists for the statistic --
-    ``fevd`` is a variance share and Stata prints no interval for it.
+    Returned by :func:`irf_series`; the input to all three graph commands.
+
+    Attributes
+    ----------
+    statistic : str
+        Statistic name. One of ``IRF_GRAPH_STATISTICS``
+        (``'irf'``, ``'oirf'``, ``'cirf'``, ``'coirf'``, ``'fevd'``). Enum
+        source: ``westata.postestimation.irf_graph.IRF_GRAPH_STATISTICS``.
+    names : sequence of str
+        Endogenous variable names for both the response and impulse axes.
+    steps : tuple of int
+        Step numbers (0-based rows) covered by ``values``.
+    values : ndarray
+        Shape ``(step, response, impulse)``.
+    lower, upper : ndarray or None
+        Confidence bands, same shape; ``None`` when Stata prints no interval
+        (``fevd`` is a variance share and carries none).
+    level : float
+        Confidence level as a fraction (``0.95`` = Stata's ``level(95)``).
+
+    See Also
+    --------
+    irf_series : Build this result.
+    irf_graph, irf_ograph, irf_cgraph : The three Stata graph commands.
+
+    Notes
+    -----
+    Mirrors the series Stata's ``irf graph`` family draws. Values and
+    confidence bands were measured against captured StataNow 19.5 output;
+    see :func:`irf_series`. No unmeasured match is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        series = irf_series(fit, statistic="oirf", periods=10)
+        # Stata: irf graph oirf
+        series.at("dinf", "unem")
     """
 
     statistic: str
@@ -119,12 +155,55 @@ class IrfSeries:
         return int(self.values.shape[1])
 
     def at(self, response: str | int, impulse: str | int) -> np.ndarray:
-        """The path for one (response, impulse) pair, in step order."""
+        """Return one (response, impulse) path, in step order.
+
+        Parameters
+        ----------
+        response : str or int
+            Response variable name or 1-based position (Stata's ``r()``).
+        impulse : str or int
+            Impulse variable name or 1-based position (Stata's ``i()``).
+
+        Returns
+        -------
+        ndarray
+            The series over ``steps``.
+
+        Notes
+        -----
+        Integer positions are 1-based, matching Stata's ``i()``/``r()``
+        (measured: ``i(1)`` is the first variable).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            series.at("dinf", "unem")  # Stata: irf graph oirf, r(dinf) i(unem)
+        """
 
         return self.values[:, _index(self.names, response), _index(self.names, impulse)]
 
     def to_frame(self) -> Any:
-        """Long frame: step, impulse, response, value (and the band when present)."""
+        """Return a long-format DataFrame of this series.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``step``, ``impulse``, ``response``, ``value``, plus
+            ``lower``/``upper`` when a band is present.
+
+        Notes
+        -----
+        (no Stata equivalent): a tidy view of the series Stata's
+        ``irf graph`` draws.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            frame = irf_series(fit, statistic="oirf").to_frame()  # Stata: irf graph oirf
+            frame.head()
+        """
 
         import pandas as pd
 
@@ -202,25 +281,71 @@ def irf_series(
     lstep: int | None = None,
     ustep: int | None = None,
 ) -> IrfSeries:
-    """The series ``irf graph`` would draw for ``statistic``.
+    """Build the series Stata's ``irf graph`` would draw for ``statistic``.
+
+    The statistics come from ``_irf_stats.ihlp``. After a plain ``var`` only
+    five are defined; ``dm``/``cdm`` (ARDL/ECM) and ``sirf``/``csirf``/
+    ``sfevd`` (``svar``) are accepted by Stata's syntax but print ``.``, so
+    they are refused here rather than plotted as zeros. ``coirf`` is the
+    cumulative of the ORTHOGONALISED responses, not statsmodels'
+    ``orth_cum_effects``, which differs by 2.1e-04 at step 4.
 
     Parameters
     ----------
-    result:
+    result : fitted VAR result or IRAnalysis
         A fitted ``ws.VAR`` result, or its ``irf()`` analysis.
-    statistic:
-        One of :data:`IRF_GRAPH_STATISTICS`. The statistics Stata accepts but does not
-        define after ``var`` raise, naming the model they belong to, rather than
-        returning zeros.
-    periods:
-        Last step to compute, inclusive. ``ustep`` narrows the reported range; it never
-        widens it.
-    level:
-        Confidence level for the bands (Stata's ``level(95)`` is ``0.95``).
-    lstep, ustep:
-        Stata's ``lstep(#)`` / ``ustep(#)``: the first and last step to REPORT. They trim the
-        plotted range only -- the series are still computed through ``periods``, so a
-        cumulative statistic keeps the sum it would have had over the full horizon.
+    statistic : {'irf', 'oirf', 'cirf', 'coirf', 'fevd'}, default='irf'
+        The statistic to draw. Enum source:
+        ``westata.postestimation.irf_graph.IRF_GRAPH_STATISTICS``. The
+        full syntax set is ``IRF_STATISTICS``; the five refused after
+        ``var`` are keyed in ``IRF_REFUSED_STATISTICS`` and raise, naming
+        their model, instead of returning zeros.
+    periods : int, default=10
+        Last step to compute, inclusive. ``ustep`` narrows what is reported,
+        never widens it.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata's ``level(95)`` is ``0.95``).
+    lstep : int or None, optional
+        Stata's ``lstep(#)``: first step to REPORT. Trims output only; the
+        series is still computed through ``periods``.
+    ustep : int or None, optional
+        Stata's ``ustep(#)``: last step to REPORT, with the same trimming
+        semantics.
+
+    Returns
+    -------
+    IrfSeries
+        ``values`` shaped ``(step, response, impulse)``, with ``lower``/
+        ``upper`` bands (``None`` for ``fevd``, which Stata prints no
+        interval for).
+
+    Raises
+    ------
+    ConsistencyError
+        A refused/unknown statistic, ``periods < 1``, a result that is not
+        a fitted VAR or ``irf()`` analysis, or invalid ``lstep``/``ustep``.
+
+    See Also
+    --------
+    irf_graph : Plot one or more series in subgraphs.
+    irf_ograph : Overlay several statistics on one axis.
+    irf_cgraph : Combine several specs as subgraphs.
+
+    Notes
+    -----
+    Mirrors Stata's ``irf graph`` statistics (``_irf_stats.ihlp``). Measured
+    against captured StataNow 19.5 output on ``macro_swatson.dta``:
+    ``coirf`` matches to 4.3e-07 (printed precision) while statsmodels'
+    ``orth_cum_effects`` is off by 2.1e-04; FEVD axis order and the
+    delta-method bands on ``(B, Sigma)`` jointly were measured to about
+    1e-07. No exact match beyond measured precision is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        series = irf_series(fit, statistic="coirf", periods=10)  # Stata: irf graph coirf
+        series.values.shape
     """
 
     text = str(statistic).strip().lower()
@@ -628,56 +753,99 @@ def irf_graph(
     save: str | None = None,
     **plot_kwds: Any,
 ) -> Any:
-    """Plot what ``irf graph`` plots.
+    """Stata's ``irf graph``: IRFs in one panel per impulse-response pair.
 
-    One subgraph per impulse-response combination, which is Stata's default when neither
-    ``impulse()`` nor ``response()`` is given. Narrowing either to one name draws a single
-    panel.
+    This is Stata's default layout when neither ``impulse()`` nor
+    ``response()`` narrows the set; narrowing either to one name draws a
+    single panel. A result store (``ws.IrfStore``) with several named IRFs
+    produces one panel per (name, impulse, response) triple. Panels share
+    one y range by default, as Stata does.
 
     Parameters
     ----------
-    result:
-        A fitted ``ws.VAR`` result, or its ``irf()`` analysis.
-    statistic:
-        ``irf``, ``oirf``, ``cirf``, ``coirf`` or ``fevd``. The statistics that Stata
-        accepts but does not define after ``var`` (``dm``, ``cdm``, ``sirf``, ``csirf``,
-        ``sfevd``) raise rather than plotting zeros.
-    impulse, response:
-        One name/index, a sequence of them, or ``None`` for all. Stata's ``impulse()`` and
-        ``response()``.
-    periods:
-        Last step, inclusive.
-    level:
+    result : fitted VAR result, IRAnalysis, or IrfStore
+        A fitted ``ws.VAR`` result, its ``irf()`` analysis, or a store with
+        a ``select()`` method.
+    statistic : {'irf', 'oirf', 'cirf', 'coirf', 'fevd'}, default='irf'
+        Enum source:
+        ``westata.postestimation.irf_graph.IRF_GRAPH_STATISTICS``. The
+        statistics accepted by Stata's syntax but undefined after ``var``
+        (``dm``, ``cdm``, ``sirf``, ``csirf``, ``sfevd``) raise rather than
+        plotting zeros.
+    impulse : str, int, sequence, or None, optional
+        One name/1-based index, a sequence of them, or ``None`` for all
+        impulses. Stata's ``impulse()``.
+    response : str, int, sequence, or None, optional
+        One name/1-based index, a sequence of them, or ``None`` for all
+        responses. Stata's ``response()``.
+    periods : int, default=10
+        Last step to compute, inclusive.
+    level : float, default=0.95
         Confidence level; Stata's ``level(95)`` is ``0.95``.
-    lstep, ustep:
-        Stata's ``lstep(#)`` / ``ustep(#)``: trim the reported step range. The series is still
-        computed through ``periods``, so a cumulative statistic keeps its full-horizon sum.
-    show_ci:
-        Draw the band. ``False`` is Stata's ``noci``.
-    individual:
-        One FIGURE per combination instead of one figure with subgraphs. Returns a list of
-        figures in that case. Stata's ``individual``.
-    figsize:
-        Defaults to a grid sized to the number of panels.
-    same_y:
-        Share one y range across every panel. ON by default because that is what Stata does: its
-        `irf graph oirf` prints all four subgraphs on ONE scale with no option involved -- exported
-        and measured, the four panels all read -.01 to .02. The previous default of False gave each
-        panel its own range, so a pair whose band was 50x larger set the scale for itself alone and
-        the small ones looked flat by comparison. Pass ``same_y=False`` for independent scales.
-    title:
+    lstep : int or None, optional
+        Stata's ``lstep(#)``: first reported step. Trims output only; the
+        series is still computed through ``periods``.
+    ustep : int or None, optional
+        Stata's ``ustep(#)``: last reported step, with the same trimming
+        semantics.
+    irf : str or sequence of str or None, optional
+        Named IRFs to select from a result store. Stata's ``irfname``.
+    show_ci : bool, default=True
+        Draw the confidence band. ``False`` is Stata's ``noci``.
+    individual : bool, default=False
+        One figure per combination instead of subgraphs; returns a list of
+        figures. Stata's ``individual``.
+    figsize : tuple of float or None, optional
+        Figure size; defaults to a grid sized to the number of panels.
+    same_y : bool, default=True
+        Share one y range across panels. ON by default because measured
+        Stata ``irf graph oirf`` output puts all four subgraphs on one
+        scale (-.01 to .02); pass ``False`` for independent scales.
+    title : str or None, optional
         Override the figure title.
-    ax:
-        Draw into this axis instead; only valid when exactly one panel is requested.
-    grid:
+    ax : matplotlib axis or None, optional
+        Draw into this axis; valid only when exactly one panel is requested.
+    grid : bool, default=True
         Light grid in each panel.
-    save:
-        Write the figure to this path, Stata's ``isaving()``. With ``individual=True`` the
-        panels share the stub and each file gets a numbered suffix, which is what
-        ``iname(stub)`` / ``isaving(stub)`` do in Stata -- otherwise every panel would
-        overwrite the same file.
-    **plot_kwds:
+    save : str or None, optional
+        Write the figure to this path (Stata's ``isaving()``). With
+        ``individual=True`` files get numbered suffixes, as Stata's
+        ``iname(stub)`` / ``isaving(stub)`` do.
+    **plot_kwds : Any
         Forwarded to ``Axes.plot`` for the point path.
+
+    Returns
+    -------
+    matplotlib.figure.Figure, list of Figure, or Axes
+        One figure, a list when ``individual=True``, or the axis when
+        ``ax`` was supplied.
+
+    Raises
+    ------
+    ConsistencyError
+        ``irf=`` without a store, ``ax=`` with more than one panel, or an
+        invalid statistic/index.
+    ImportError
+        When ``matplotlib`` is not installed.
+
+    See Also
+    --------
+    irf_series : Build the plotted series.
+    irf_ograph : Overlay several statistics on one axis.
+    irf_cgraph : Combine specs as subgraphs.
+
+    Notes
+    -----
+    Mirrors Stata's ``irf graph``. Statistic definitions, subgraph layout
+    and the shared y scale were measured against captured StataNow 19.5
+    output; values agree at the reported digits, not exactly.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        figure = irf_graph(fit, statistic="oirf", impulse="dinf", response="unem")
+        # Stata: irf graph oirf, i(dinf) r(unem)
     """
 
     try:
@@ -846,43 +1014,87 @@ def irf_ograph(
     grid: bool = True,
     **plot_kwds: Any,
 ) -> Any:
-    """Overlaid impulse responses -- Stata's ``irf ograph``.
+    """Stata's ``irf ograph``: overlaid impulse responses on one axis.
 
-    ``irf graph`` draws one SUBGRAPH per combination; ``irf ograph`` lays several on ONE axis so
-    their shapes can be compared.
-
-    STATA'S SPEC HAS **FOUR** FIELDS, in this order::
-
-        irf ograph (irfname impulsevar responsevar stat) [(spec_2) ... [(spec_15)]]
-
-    so ``ographs=`` takes four-tuples, the first being the IRF-name slot::
-
-        ws.irf_ograph(
-            fit,
-            ographs=[("iu", "unem", "dinf", "oirf"), ("iu", "unem", "unem", "oirf")],
-        )
-
-    A three-tuple ``(impulse, response, stat)`` is still accepted for compatibility. At most 15
-    specs, as Stata documents.
-
-    The convenience form takes one impulse/response pair and several statistics, which is the
-    comparison a reader usually wants::
-
-        ws.irf_ograph(fit, impulse="dinf", response="unem", statistic=["oirf", "coirf"])
+    ``irf graph`` draws one subgraph per combination; ``irf ograph`` lays
+    several on one axis so their shapes can be compared. Stata's spec has
+    four fields, ``(irfname impulsevar responsevar stat)``, so ``ographs=``
+    takes four-tuples (the three-tuple ``(impulse, response, stat)`` is
+    still accepted for compatibility), up to 15 specs. The convenience form
+    takes one impulse/response pair and several statistics.
 
     Parameters
     ----------
-    result:
+    result : fitted VAR result or IRAnalysis
         A fitted ``ws.VAR`` result, or its ``irf()`` analysis.
-    ographs:
-        Explicit ``(impulse, response, statistic)`` triples. When given, ``statistic``,
-        ``impulse`` and ``response`` are ignored -- Stata's spec list wins.
-    statistic:
-        One statistic or a list of them, drawn over each other on one axis.
-    impulse, response:
-        The single pair the convenience form uses.
-    periods, level, show_ci, lstep, ustep:
-        As in :func:`irf_graph`.
+    ographs : sequence of tuples or None, optional
+        Explicit ``(irfname, impulse, response, statistic)`` four-tuples or
+        ``(impulse, response, statistic)`` triples. When given,
+        ``statistic``/``impulse``/``response`` are ignored (Stata's spec
+        list wins). At most 15, as Stata documents.
+    statistic : str or sequence of str, default='oirf'
+        One statistic or a list to overlay on one axis, when ``ographs``
+        is omitted. Enum source:
+        ``westata.postestimation.irf_graph.IRF_GRAPH_STATISTICS`` (the
+        five defined after ``var``).
+    impulse : str or int, default=1
+        The impulse used by the convenience form. Integer positions are
+        1-based (Stata's ``i()``).
+    response : str or int, default=1
+        The response used by the convenience form. Integer positions are
+        1-based (Stata's ``r()``).
+    periods : int, default=10
+        Last step to compute, inclusive.
+    level : float, default=0.95
+        Confidence level; Stata's ``level(95)`` is ``0.95``.
+    show_ci : bool, default=True
+        Draw the band, but only for a single spec -- Stata documents the
+        band per spec because overlapping bands are unreadable.
+    lstep : int or None, optional
+        Stata's ``lstep(#)``: first reported step; trims output only.
+    ustep : int or None, optional
+        Stata's ``ustep(#)``: last reported step; trims output only.
+    figsize : tuple of float or None, optional
+        Figure size, default ``(7.0, 4.0)``.
+    title : str or None, optional
+        Override the figure title.
+    ax : matplotlib axis or None, optional
+        Draw into this axis instead of building a figure.
+    grid : bool, default=True
+        Light grid behind the lines.
+    **plot_kwds : Any
+        Forwarded to ``Axes.plot``.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure with overlaid response lines.
+
+    Raises
+    ------
+    ConsistencyError
+        A spec with a wrong field count, more than 15 specs, an empty spec
+        list, or an invalid statistic/index.
+    ImportError
+        When ``matplotlib`` is not installed.
+
+    See Also
+    --------
+    irf_graph : One subgraph per combination.
+    irf_cgraph : Several specs combined as subgraphs.
+
+    Notes
+    -----
+    Mirrors Stata's ``irf ograph``: the four-field spec and 15-spec ceiling
+    follow Stata's documentation. Values come from :func:`irf_series`,
+    measured against captured StataNow 19.5 output; no exact-match claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        figure = irf_ograph(fit, ographs=[("iu", "unem", "dinf", "oirf")])
+        # Stata: irf ograph (iu unem dinf oirf)
     """
 
     try:
@@ -1030,33 +1242,82 @@ def irf_cgraph(
     grid: bool = True,
     **plot_kwds: Any,
 ) -> Any:
-    """Combined panels -- Stata's ``irf cgraph``, the third member of the ``irf`` graph family.
+    """Stata's ``irf cgraph``: several specs combined as subgraphs.
 
-    The three commands differ only in LAYOUT, and that is exactly what makes them easy to
-    confuse:
-
-    ==============  ==================================================================
-    ``irf graph``   one subgraph per (impulse, response) combination; a SPEC is one panel
-    ``irf ograph``  several statistics overlaid on ONE axis; a SPEC is one line
-    ``irf cgraph``  several SPECS combined as subgraphs of one figure; a SPEC is one panel
-    ==============  ==================================================================
-
-    Stata writes a spec as ``(irfname impulse response stat)``; ``specs=`` takes those triples,
-    and a spec may itself name several statistics, in which case they share that panel::
-
-        ws.irf_cgraph(fit, specs=[("dinf", "unem", "oirf"), ("dinf", "unem", "fevd")])
-        ws.irf_cgraph(fit, specs=[("dinf", "dinf", ["oirf", "cirf"])])
+    The three ``irf`` graph commands differ only in layout: ``irf graph``
+    makes one subgraph per (impulse, response) pair, ``irf ograph`` overlays
+    several statistics on one axis, and ``irf cgraph`` combines several
+    specs as subgraphs, one panel per spec. A spec may itself name several
+    statistics, in which case they share that panel.
 
     Parameters
     ----------
-    specs:
-        Explicit ``(impulse, response, statistic-or-list)`` triples. When omitted, the
-        convenience form builds one spec per (impulse, response) pair.
-    statistic, impulse, response:
-        Used only when ``specs`` is omitted. ``statistic`` may be a list, which is then drawn
-        overlaid inside every panel -- the shorthand for "same panel, several series".
-    periods, level, show_ci, lstep, ustep:
-        As in :func:`irf_graph`.
+    result : fitted VAR result or IRAnalysis
+        A fitted ``ws.VAR`` result, or its ``irf()`` analysis.
+    specs : sequence of tuples or None, optional
+        Explicit ``(impulse, response, statistic-or-list)`` triples. When
+        omitted, the convenience form builds one spec per (impulse,
+        response) pair.
+    statistic : str or sequence of str, default='oirf'
+        Used only when ``specs`` is omitted; a list is drawn overlaid inside
+        every panel. Enum source:
+        ``westata.postestimation.irf_graph.IRF_GRAPH_STATISTICS``.
+    impulse : str, int, sequence, or None, optional
+        Used only when ``specs`` is omitted: impulse names or 1-based
+        positions (Stata's ``i()``); ``None`` means all.
+    response : str, int, sequence, or None, optional
+        Used only when ``specs`` is omitted: response names or 1-based
+        positions (Stata's ``r()``); ``None`` means all.
+    periods : int, default=10
+        Last step to compute, inclusive.
+    level : float, default=0.95
+        Confidence level; Stata's ``level(95)`` is ``0.95``.
+    show_ci : bool, default=True
+        Draw the confidence band.
+    lstep : int or None, optional
+        Stata's ``lstep(#)``: first reported step; trims output only.
+    ustep : int or None, optional
+        Stata's ``ustep(#)``: last reported step; trims output only.
+    figsize : tuple of float or None, optional
+        Figure size; defaults to a grid sized to the number of panels.
+    title : str or None, optional
+        Override the figure title.
+    grid : bool, default=True
+        Light grid in each panel.
+    **plot_kwds : Any
+        Forwarded to ``Axes.plot``.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure with one panel per spec.
+
+    Raises
+    ------
+    ConsistencyError
+        A spec naming no statistic, an empty spec list, or no statistic
+        selected.
+    ImportError
+        When ``matplotlib`` is not installed.
+
+    See Also
+    --------
+    irf_graph : One subgraph per combination.
+    irf_ograph : Overlay several statistics on one axis.
+
+    Notes
+    -----
+    Mirrors Stata's ``irf cgraph`` layout (``irf`` graph family). Values
+    come from :func:`irf_series`, measured against captured StataNow 19.5
+    output; no exact-match claim is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        figure = irf_cgraph(fit, specs=[("dinf", "unem", "oirf"),
+                                        ("dinf", "unem", "fevd")])
+        # Stata: irf cgraph (dinf unem oirf) (dinf unem fevd)
     """
 
     try:

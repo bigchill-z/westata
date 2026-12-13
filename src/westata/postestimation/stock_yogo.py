@@ -168,30 +168,57 @@ SIZE_LABELS = ("10%", "15%", "20%", "25%")
 
 
 def mineig_critical_values(n_endog: int, n_instruments: int) -> np.ndarray:
-    """The 3x4 ``r(mineigcv)`` matrix for the given model shape.
+    """Stata's ``r(mineigcv)`` Stock-Yogo 3x4 critical-value matrix.
+
+    Transcribed verbatim from ``ivregress_estat.ado:2483-2641``
+    (``Calcmineigcv``), which selects rows/columns from three hard-coded
+    tables of Stock and Yogo's published simulation values and stacks them.
+    The tables are reproduced literally rather than re-derived.
 
     Parameters
     ----------
-    n_endog:
-        Number of endogenous regressors.
-    n_instruments:
-        Number of EXCLUDED instruments.
+    n_endog : int
+        Number of endogenous regressors (1..3 supported; beyond 3 the
+        matrix is all ``nan``).
+    n_instruments : int
+        Number of EXCLUDED instruments (1..30; ``MAX_INSTRUMENTS``). Beyond
+        30 the matrix is all ``nan``.
 
     Returns
     -------
     numpy.ndarray
-        ``3 x 4``; row 0 relative bias (5/10/20/30%), row 1 TSLS size
-        (10/15/20/25%), row 2 LIML size.  Entries Stata leaves as ``.`` are
-        ``nan``.
+        Shape ``(3, 4)``: row 0 relative bias (worst-case 5/10/20/30%),
+        row 1 TSLS size (10/15/20/25% rejection), row 2 LIML size. Entries
+        Stata leaves as ``.`` are ``nan``.
+
+    Raises
+    ------
+    (none)
+        Invalid shapes are not errors: they return an all-``nan`` matrix,
+        as Stata's ``Calcmineigcv`` leaves the result missing.
+
+    See Also
+    --------
+    estat_firststage : Uses this matrix for Stock-Yogo weak-instrument diagnostics.
 
     Notes
     -----
-    Follows ``ado:2642-2668`` exactly, including the cases where a whole row is
-    missing:
+    Mirrors Stata's ``r(mineigcv)`` from ``ivregress estat firststage``
+    (``ivregress_estat.ado:2483-2668``). Values are transcribed verbatim,
+    not measured or re-derived, so they equal Stata's published tables by
+    construction; no independent numerical match is claimed. Selection
+    follows the ado exactly, including missing rows: ``n_endog > 3`` or
+    ``n_instruments > 30`` gives all ``nan``; TSLS/LIML size rows are
+    missing for ``n_endog > 2``; the bias row's third block (columns 9-12)
+    exists only for ``n_endog == 3``.
 
-    * ``n_endog > 3`` or ``n_instruments > 30`` -> every entry ``nan``;
-    * the TSLS and LIML size rows are missing when ``n_endog > 2``;
-    * the bias row's third block (columns 9-12) exists only for ``n_endog == 3``.
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        matrix = mineig_critical_values(n_endog=1, n_instruments=2)
+        # Stata: r(mineigcv) after ivregress estat firststage with 1 endog, 2 excluded instruments
+        matrix[0]
     """
 
     result = np.full((3, 4), np.nan)

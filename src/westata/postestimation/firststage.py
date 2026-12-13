@@ -121,23 +121,55 @@ def _residualise(y: np.ndarray, design: np.ndarray) -> np.ndarray:
 
 
 class FirstStageResults:
-    """One row per endogenous regressor, plus the headline F.
+    """First-stage statistics of Stata's ``estat firststage`` for an IV fit.
 
     Attributes
     ----------
-    endog:
+    endog : list of str
         Names of the endogenous regressors, in reported order.
-    r2, adj_r2:
+    r2, adj_r2 : array-like of float
         R-squared of the endogenous regressor on **all** exogenous variables.
-    partial_r2:
+    partial_r2 : array-like of float
         R-squared of the residualised endogenous regressor on the residualised
         excluded instruments.
-    f, df_num, df_denom, pvalue:
+    f, df_num, df_denom, pvalue : array-like of float
         The joint test of the excluded instruments in that first stage.
-    shea, shea_adj:
+    shea, shea_adj : array-like of float or None
         Shea's partial R-squared and its degrees-of-freedom adjustment.  Only
         computed when there is more than one endogenous regressor, because with
         one the two coincide with ``partial_r2``.
+    mineig : float or None
+        Cragg-Donald minimum eigenvalue statistic (suppressed under a robust
+        VCE unless ``forcenonrobust`` was requested).
+    mineigcv : numpy.ndarray or None
+        3x4 matrix of Stock-Yogo critical values for ``mineig``: row 0 is
+        relative bias (5/10/20/30%), rows 1-2 are TSLS/LIML size distortions
+        (10/15/20/25%); missing Stata ``.`` entries are ``nan``.
+    show_all, force_nonrobust : bool
+        The ``all`` and ``forcenonrobust`` options that produced this result.
+    robust_vce : bool
+        Whether the underlying fit used a robust/clustered VCE.
+
+    See Also
+    --------
+    estat_firststage : Compute this result after an IV fit.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat firststage`` (``ivregress_postestimation.sthlp``).
+    With more than one endogenous regressor Stata reports Shea's partial
+    R-squared unless ``all`` is given; the minimum-eigenvalue statistic and
+    Stock-Yogo critical values follow Cragg-Donald / Stock-Yogo.  Values were
+    transcribed from the Stata machinery; no independent numerical match is
+    claimed here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IVRegress.from_formula("y ~ x1 + x2 | z1 + z2", data).fit()
+        res = estat_firststage(model)              # Stata: estat firststage
+        res.r2, res.shea
     """
 
     __slots__ = (
@@ -600,19 +632,36 @@ def estat_firststage(
 ) -> FirstStageResults:
     """Stata's ``estat firststage`` for an IV fit.
 
+    Reports first-stage R-squared, Shea's partial R-squared for multiple
+    endogenous regressors, and the Cragg-Donald minimum eigenvalue with its
+    Stock-Yogo critical values (``ivregress_postestimation.sthlp:408-422``).
+
     Parameters
     ----------
-    all:
+    result : fitted IV result
+        A fit that carries IV structure (endogenous regressors, instruments
+        and excluded instruments).
+    all : bool, default=False
         Stata's ``all`` option: report the R-squared block even when the model has MORE
         than one endogenous regressor.  ``ivregress_postestimation.sthlp:408-414`` says
         the default switches to Shea's partial R-squared in that case, and that ``all``
         asks for every first-stage statistic "regardless of whether the model contains
         one or more endogenous regressors".
-    forcenonrobust:
+    forcenonrobust : bool, default=False
         Stata's ``forcenonrobust`` option (``sthlp:416-422``): report the minimum
         eigenvalue statistic and its critical values even though a robust VCE was used.
         Without it those numbers are suppressed under a robust VCE, because the critical
         values assume independent, identically distributed normal errors.
+
+    Returns
+    -------
+    FirstStageResults
+        ``.endog``, ``.r2``, ``.adj_r2``, ``.partial_r2``, ``.f``,
+        ``.df_num``, ``.df_denom`` and ``.pvalue`` are the per-regressor
+        first-stage statistics; ``.shea``/``.shea_adj`` the Shea measures;
+        ``.mineig`` and ``.mineigcv`` the Cragg-Donald statistic and
+        Stock-Yogo critical values; ``.show_all``, ``.force_nonrobust`` and
+        ``.robust_vce`` record the options and VCE.
 
     Raises
     ------
@@ -621,6 +670,24 @@ def estat_firststage(
     ValueError
         When the model has no endogenous regressor, or no excluded instrument
         (in which case the first stage is not identified).
+
+    See Also
+    --------
+    FirstStageResults : The returned result object.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat firststage``. The Shea and
+    minimum-eigenvalue branches follow the Stata ado; figures were transcribed
+    from its documented formulas, not independently measured against Stata.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = IVRegress.from_formula("y ~ x1 + x2 | z1 + z2", data).fit()
+        res = estat_firststage(model, all=True)     # Stata: estat firststage, all
+        res.r2, res.mineig
     """
 
     structure = _require_iv(result)

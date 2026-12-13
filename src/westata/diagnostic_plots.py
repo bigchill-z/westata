@@ -182,7 +182,24 @@ def _finish(
 # --------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class RvfTable:
-    """Residuals against fitted values -- Stata's ``rvfplot``."""
+    """Residuals against fitted values -- Stata's ``rvfplot``.
+
+    Attributes
+    ----------
+    fitted : numpy.ndarray
+        Fitted values (the x-axis, Stata's ``hat``-less fitted series).
+    residuals : numpy.ndarray
+        Regression residuals (the y-axis).
+    reference : float, default=0.0
+        Height of the horizontal reference line drawn by :meth:`plot`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = rvf_table(fit)                      # Stata: rvfplot
+        frame = table.to_frame()                    # columns: fitted, residuals
+    """
 
     fitted: np.ndarray
     residuals: np.ndarray
@@ -218,7 +235,26 @@ class RvfTable:
 
 
 def rvf_table(result: Any) -> RvfTable:
-    """``rvfplot``: residuals against the fitted values."""
+    """Build the data behind Stata's ``rvfplot`` (residuals vs. fitted).
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing fitted values and residuals via
+        :func:`_series` (``rvfplot`` is a regress postestimation command).
+
+    Returns
+    -------
+    RvfTable
+        Fitted/residual pairs plus a ``to_frame()`` and ``plot()`` helper.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = rvf_table(fit)                      # Stata: rvfplot
+        table.plot(title="Residuals vs fitted")
+    """
 
     _require_regress(result)
     fitted = _series(result, "fitted")
@@ -232,7 +268,26 @@ def rvf_table(result: Any) -> RvfTable:
 # --------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class RvpTable:
-    """Residuals against one predictor -- Stata's ``rvpplot``."""
+    """Residuals against one predictor -- Stata's ``rvpplot``.
+
+    Attributes
+    ----------
+    predictor : str
+        Name of the predictor on the x-axis.
+    values : numpy.ndarray
+        The predictor's model-matrix column.
+    residuals : numpy.ndarray
+        Regression residuals (the y-axis).
+    reference : float, default=0.0
+        Height of the horizontal reference line drawn by :meth:`plot`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = rvp_table(fit, "mpg")               # Stata: rvpplot mpg
+        table.plot()
+    """
 
     predictor: str
     values: np.ndarray
@@ -269,7 +324,27 @@ class RvpTable:
 
 
 def rvp_table(result: Any, predictor: str) -> RvpTable:
-    """``rvpplot predictor``: residuals against that predictor's own values."""
+    """Build Stata's ``rvpplot``: residuals against one predictor's values.
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing residuals and a model matrix.
+    predictor : str
+        Name of the predictor to place on the x-axis; must be in the model.
+
+    Returns
+    -------
+    RvpTable
+        Predictor/residual pairs for that predictor.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = rvp_table(fit, "mpg")               # Stata: rvpplot mpg
+        table.to_frame()
+    """
 
     _require_regress(result)
     available = _predictors(result)
@@ -297,6 +372,24 @@ class CprTable:
     residual. ``acprplot`` is the augmented version, which adds the predictor's own linear
     correction ``b_j * (x_j - mean(x_j))``; on an OLS fit with the intercept present the two differ
     only by that constant shift.
+
+    Attributes
+    ----------
+    predictor : str
+        Name of the predictor whose component is plotted.
+    values : numpy.ndarray
+        The predictor's model-matrix column (x-axis).
+    component_plus_residual : numpy.ndarray
+        ``b_j * values + residuals`` (y-axis).
+    slope : float, default=0.0
+        The predictor's coefficient ``b_j``, drawn as the reference line.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = cpr_table(fit, "mpg")               # Stata: cprplot mpg
+        table.plot(lowess=True)
     """
 
     predictor: str
@@ -341,7 +434,29 @@ class CprTable:
 
 @dataclass(frozen=True)
 class AcprTable(CprTable):
-    """Augmented component-plus-residual -- Stata's ``acprplot``."""
+    """Augmented component-plus-residual -- Stata's ``acprplot``.
+
+    Inherits :class:`CprTable`'s attributes; the plotted ordinate additionally
+    includes the predictor's own linear correction.
+
+    Attributes
+    ----------
+    predictor : str
+        Name of the predictor whose component is plotted.
+    values : numpy.ndarray
+        The predictor's model-matrix column (x-axis).
+    component_plus_residual : numpy.ndarray
+        ``b_j * values + residual + b_j * (values - mean(values))``.
+    slope : float
+        The predictor's coefficient ``b_j``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = acpr_table(fit, "mpg")              # Stata: acprplot mpg
+        table.plot(lowess=True)
+    """
 
     def plot(self, **kwargs: Any) -> Any:
         figure = super().plot(**kwargs)
@@ -349,7 +464,28 @@ class AcprTable(CprTable):
 
 
 def cpr_table(result: Any, predictor: str) -> CprTable:
-    """``cprplot predictor``."""
+    """Build Stata's ``cprplot`` (component plus residual).
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing residuals, parameters and a model matrix.
+    predictor : str
+        Name of the predictor whose fitted component is plotted; must be in
+        the model.
+
+    Returns
+    -------
+    CprTable
+        Component-plus-residual values for that predictor.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = cpr_table(fit, "mpg")               # Stata: cprplot mpg
+        table.to_frame()
+    """
 
     _require_regress(result)
     matrix, names = _model_matrix(result)
@@ -379,6 +515,25 @@ def acpr_table(result: Any, predictor: str) -> AcprTable:
     ``b_j * x_j + residual + b_j * (x_j - mean(x_j))`` -- Stata draws it to undo the shrinkage the
     partialling introduces. With an intercept in the model the two plots differ by a constant, and
     the slope through both is ``b_j``.
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing residuals, parameters and a model matrix.
+    predictor : str
+        Name of the predictor to augment; must be in the model.
+
+    Returns
+    -------
+    AcprTable
+        Augmented component-plus-residual values.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = acpr_table(fit, "mpg")              # Stata: acprplot mpg
+        table.plot()
     """
 
     base = cpr_table(result, predictor)
@@ -402,6 +557,24 @@ class Lvr2Table:
     BOTH AXES ARE NORMALISED by their means, which is what makes the two reference lines sit at 1:
     the leverage axis is ``h_i / mean(h)`` (and ``mean(h) = k/N``) and the residual axis is
     ``e_i^2 / mean(e^2)``.
+
+    Attributes
+    ----------
+    leverage : numpy.ndarray
+        Per-observation hat values (diagonal of the hat matrix).
+    squared_residual : numpy.ndarray
+        Squared residuals.
+    leverage_mean : float, default=0.0
+        Mean leverage, the divisor for ``normalised_leverage``.
+    residual_mean : float, default=0.0
+        Mean squared residual, the divisor for ``normalised_residual``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = lvr2_table(fit)                     # Stata: lvr2plot
+        table.plot()
     """
 
     leverage: np.ndarray
@@ -461,7 +634,25 @@ class Lvr2Table:
 
 
 def lvr2_table(result: Any) -> Lvr2Table:
-    """``lvr2plot``: leverage against the squared residual, both divided by their means."""
+    """Build Stata's ``lvr2plot`` (leverage vs. squared residual).
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing hat values and residuals.
+
+    Returns
+    -------
+    Lvr2Table
+        Leverage/residual pairs and their mean-normalised versions.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = lvr2_table(fit)                     # Stata: lvr2plot
+        table.to_frame()
+    """
 
     _require_regress(result)
     leverage = _series(result, "hat")
@@ -504,6 +695,24 @@ class AvPlotTable:
 
     Both axes are residuals: the predictor is regressed on the OTHER predictors and the response on
     the same set, which is what makes a partial-regression leverage plot.
+
+    Attributes
+    ----------
+    predictor : str
+        Name of the predictor whose partial leverage is plotted.
+    x : numpy.ndarray
+        Residuals of the predictor regressed on the other predictors.
+    y : numpy.ndarray
+        Residuals of the response regressed on the other predictors.
+    slope : float, default=0.0
+        Slope of the line through these residual pairs (``x @ y / x @ x``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = av_table(fit, "mpg")                # Stata: avplot mpg
+        table.plot()
     """
 
     predictor: str
@@ -582,7 +791,27 @@ def _av_data(result: Any, predictor: str) -> tuple[np.ndarray, np.ndarray, float
 
 
 def av_table(result: Any, predictor: str) -> AvPlotTable:
-    """``avplot predictor``: the added-variable plot for one predictor."""
+    """Build Stata's ``avplot`` for one predictor (added-variable plot).
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing its model matrix and response.
+    predictor : str
+        Name of the predictor to partial out; must be in the model.
+
+    Returns
+    -------
+    AvPlotTable
+        Partial-regression residual pairs and their fitted slope.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = av_table(fit, "mpg")                # Stata: avplot mpg
+        table.to_frame()
+    """
 
     _require_regress(result)
     x, y, slope = _av_data(result, predictor)
@@ -591,7 +820,20 @@ def av_table(result: Any, predictor: str) -> AvPlotTable:
 
 @dataclass(frozen=True)
 class AvPlotsTable:
-    """Every added-variable plot in one image -- Stata's ``avplots``."""
+    """Every added-variable plot in one image -- Stata's ``avplots``.
+
+    Attributes
+    ----------
+    panels : tuple of AvPlotTable
+        One :class:`AvPlotTable` per plotted predictor.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = avplots_table(fit)                  # Stata: avplots
+        table.plot(columns=2)
+    """
 
     panels: tuple[AvPlotTable, ...] = field(default_factory=tuple)
 
@@ -650,7 +892,27 @@ class AvPlotsTable:
 
 
 def avplots_table(result: Any, predictors: Sequence[str] | None = None) -> AvPlotsTable:
-    """``avplots``: one added-variable panel per predictor."""
+    """Build Stata's ``avplots`` (one added-variable panel per predictor).
+
+    Parameters
+    ----------
+    result : object
+        A fitted regression exposing its model matrix and response.
+    predictors : sequence of str or None, optional
+        Which predictors to plot; ``None`` plots all of them.
+
+    Returns
+    -------
+    AvPlotsTable
+        One :class:`AvPlotTable` per requested predictor.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = avplots_table(fit)                  # Stata: avplots
+        table = avplots_table(fit, ["mpg", "weight"])  # Stata: avplots mpg weight
+    """
 
     _require_regress(result)
     chosen = list(predictors or _predictors(result))

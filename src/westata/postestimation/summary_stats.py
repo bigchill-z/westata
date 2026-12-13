@@ -50,7 +50,38 @@ def _stata_number(value: float, *args: Any, **kwargs: Any) -> str:
 
 @dataclass(frozen=True)
 class SummarizeTable(ResultSerialisation):
-    """The ``summarize`` table."""
+    """The six-column Stata ``summarize`` table.
+
+    Returned by :func:`summarize` unless ``detail=True``. ``str()`` renders
+    Stata's table with columns ``Variable | Obs Mean Std. dev. Min Max``;
+    values use Stata's ``%9.0g``-style display (seven significant digits, no
+    leading zero), so rows have different decimal counts.
+
+    Attributes
+    ----------
+    rows : list of tuple
+        One ``(name, Obs, Mean, Std. dev., Min, Max)`` tuple per variable, in
+        report order. Missing statistics are ``nan`` and print as ``.``.
+
+    See Also
+    --------
+    summarize : Compute this table.
+    SummarizeDetail : The ``summarize, detail`` block.
+
+    Notes
+    -----
+    Mirrors Stata's ``summarize`` (``[R] summarize``). Table geometry was
+    measured from captured output: 71-character lines, pipe at column 13, and
+    column ends at 25 (Obs), 37 (Mean), 49 (Std. dev.), 60 (Min), 71 (Max).
+    The renderer opens with a blank line, as Stata's table does.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = summarize(data, ["k", "l"])  # Stata: summarize k l
+        print(table)
+    """
 
     rows: list[tuple[str, float, float, float, float, float]]
 
@@ -117,7 +148,41 @@ _DETAIL_HEADING_ROW = 6
 
 @dataclass(frozen=True)
 class SummarizeDetail:
-    """The ``summarize v, detail`` block: percentiles and extremes beside the statistics."""
+    """The Stata ``summarize v, detail`` block: percentiles and extremes beside statistics.
+
+    Returned by :func:`summarize` when ``detail=True`` for one variable.
+    ``str()`` renders Stata's detail block with nine percentiles, the smallest
+    and largest values, and summary statistics (Obs, Sum of wgt., Mean,
+    Std. dev., Variance, Skewness, Kurtosis).
+
+    Attributes
+    ----------
+    name : str
+        Variable name printed as the block heading.
+    values : ndarray
+        The variable's raw values; non-finite entries are excluded.
+
+    See Also
+    --------
+    summarize : Compute this block with ``detail=True``.
+    SummarizeTable : The ordinary six-column table.
+
+    Notes
+    -----
+    Mirrors Stata's ``summarize, detail`` (``[R] summarize``). Measured details:
+    the default percentile method is ``averaged_inverted_cdf`` (not linear),
+    kurtosis is the ORIGINAL (not excess) moment-based value (uniform 1..100
+    gives 1.79976), thousands separators are printed (``1,000``), percentiles
+    and extremes end at columns 15/30, statistics at 60, and an absent extreme
+    slot prints ``.`` rather than a blank.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        detail = summarize(data, ["w"], detail=True)  # Stata: summarize w, detail
+        print(detail)
+    """
 
     name: str
     values: "np.ndarray"
@@ -230,11 +295,67 @@ def summarize(
     weights: Any = None,
     detail: bool = False,
 ) -> Any:
-    """Stata's ``summarize`` over ``data`` (a DataFrame, Series or array).
+    """Descriptive statistics over ``data``; Stata ``summarize``.
 
-    ``variables`` names the columns to report; omitted, every column is included. Missing
-    values are excluded per variable, exactly as Stata's ``Obs`` column reports the number of
-    non-missing observations.
+    Accepts a DataFrame, Series or array. ``variables`` selects columns; when
+    omitted every column is reported. Missing values are excluded per variable,
+    exactly as Stata's ``Obs`` column counts non-missing observations. With
+    ``weights`` the statistics are weighted (``Obs`` becomes ``sum(w)``).
+
+    Parameters
+    ----------
+    data : DataFrame, Series or array_like
+        The data to summarize. A Series becomes one column; a 1-D array becomes
+        one column named ``x1``; a 2-D array gets ``x1``, ``x2``, ... columns.
+    variables : sequence of str or None, optional
+        Column names to report; ``None`` includes every column.
+    weights : array_like or None, optional
+        Observation weights; must have one entry per row. Only finite, positive
+        weights are used. ``fweight``-style replication inflates the statistics
+        (``Obs`` = sum of weights).
+    detail : bool, default=False
+        Stata's ``, detail``: return a :class:`SummarizeDetail` block instead of
+        the six-column table. Only ONE variable may be named in this mode
+        (Stata prints one detail block per variable).
+
+    Returns
+    -------
+    SummarizeTable or SummarizeDetail
+        The six-column table (``detail=False``) or the single-variable detail
+        block (``detail=True``). ``str()`` renders Stata's output.
+
+    Raises
+    ------
+    KeyError
+        A named variable is not in the data.
+    ValueError
+        ``detail=True`` with anything other than exactly one variable, or
+        ``weights`` whose length differs from the number of rows.
+
+    See Also
+    --------
+    SummarizeTable : The six-column result.
+    SummarizeDetail : The detail result.
+    westata.postestimation.summarize.estat_summarize : Estimation-sample variant
+        (Stata ``estat summarize``).
+
+    Notes
+    -----
+    Mirrors Stata's ``summarize`` (``[R] summarize``; ``summarize.sthlp``). The
+    plain command had no entry point before (so ``summarize resid`` after
+    ``predict`` could not be expressed). Values use Stata's ``%9.0g`` display:
+    seven significant digits with no leading zero, so ``106.2666`` and
+    ``29.61636`` appear with different decimal counts in the same table. Table
+    geometry (71-character lines, pipe at column 13) was measured from captured
+    StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = summarize(data, ["mpg", "weight"])  # Stata: summarize mpg weight
+        detail = summarize(data, ["mpg"], detail=True)  # Stata: summarize mpg, detail
+        print(table)
     """
 
     if isinstance(data, pd.Series):

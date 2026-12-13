@@ -52,14 +52,49 @@ _POWERS = (2, 3, 4)
 class OvTestResults:
     """Ramsey's RESET test.
 
+    Returned by :func:`estat_ovtest` (``ovtest.ado``).
+
     Attributes
     ----------
-    statistic, df, df_denom, pvalue:
-        The F statistic, its numerator and denominator degrees of freedom, and
-        the upper-tail p-value.
-    omitted:
+    statistic : float
+        F statistic (``r(F)``). This is a computed value, not a categorical
+        field; there is no named constant. Enum source: n/a (computed F
+        statistic, validated inline in ovtest).
+    df : float
+        Numerator degrees of freedom (``r(df)``).
+    df_denom : float
+        Denominator degrees of freedom (``r(df_r)``).
+    pvalue : float
+        Upper-tail p-value (``r(p)``).
+    omitted : str
         Human-readable description of what the powers were taken of, matching
         Stata's ``Omitted:`` line.
+    dropped : tuple of str
+        Columns the auxiliary regression could not identify, each producing a
+        ``note: <name> omitted because of collinearity.`` line above the table.
+    ambiguous : bool
+        Whether the auxiliary design contains an exact tie, making ``df``
+        dependent on column order (Stata's internal reordering may differ).
+
+    See Also
+    --------
+    estat_ovtest : Compute this result.
+    linktest : Pregibon's link test for specification error.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat ovtest`` (``ovtest.ado``), a joint F on the
+    2nd/3rd/4th powers of rescaled fitted values (or RHS variables with
+    ``rhs=True``). The rescaling to ``[0,1]`` is transcribed from the ado and
+    changes the statistic if omitted; printed values were measured against
+    StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_ovtest(model)        # Stata: estat ovtest
+        res.statistic, res.pvalue
     """
 
     __slots__ = (
@@ -328,13 +363,24 @@ def estat_ovtest(
 ) -> OvTestResults:
     """Stata's ``estat ovtest`` (Ramsey RESET).
 
+    A joint F test on powers of the fitted values (default) or of the
+    right-hand-side variables (``ovtest.ado``). Fitted values are rescaled to
+    ``[0,1]`` before taking the 2nd, 3rd and 4th powers; ``rhs=True`` is
+    Stata's ``, rhs``.
+
     Parameters
     ----------
-    result:
+    result : fitted linear result
         A fitted linear result that retained its design and residuals.
-    rhs:
+    rhs : bool, default=False
         Stata's ``, rhs``: test powers of the right-hand-side variables instead
         of powers of the fitted values.
+
+    Returns
+    -------
+    OvTestResults
+        ``statistic``, ``df``, ``df_denom``, ``pvalue``, ``omitted``, ``dropped``
+        and ``ambiguous``. ``to_dict()`` gives Stata's ``r()`` scalars.
 
     Raises
     ------
@@ -344,6 +390,28 @@ def estat_ovtest(
         ``ovtest.ado:7`` makes a precondition on both paths), when every
         regressor is an indicator (so no powers exist), or when the auxiliary
         fit has no residual df.
+
+    See Also
+    --------
+    linktest : Pregibon's link test for specification error.
+    estat_hettest : Heteroskedasticity test.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat ovtest`` (``ovtest.ado``). Adopted from the ado: the
+    default rescales fitted values to ``[0,1]`` (dropping it changes the
+    statistic), and ``, rhs`` skips indicator regressors. On a Mincer-style fit
+    the auxiliary design can contain an exact tie; Stata's pre-sweep column
+    reordering then makes ``df`` run-dependent, which the result flags rather
+    than inventing a match.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_ovtest(model, rhs=True)  # Stata: estat ovtest, rhs
+        res.statistic, res.df
     """
 
     design = getattr(result, "design_matrix", None)

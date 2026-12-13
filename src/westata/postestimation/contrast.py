@@ -85,7 +85,28 @@ _KNOWN_UNSUPPORTED_METHODS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class _Factor:
-    """A factor variable resolved against a result's design matrix."""
+    """A factor variable resolved against a result's design matrix (internal helper).
+
+    Resolves a factor term to its design columns, full level set and reference
+    level, so contrast/pwcompare can weight level means correctly.
+
+    Attributes
+    ----------
+    variable : str
+        The underlying data variable name.
+    design_base : str
+        The design-matrix prefix shared by the factor's columns.
+    levels : list of str
+        All levels, in Stata's report order (including the reference level).
+    columns : mapping
+        Level -> column position in the design matrix.
+    reference : str or None
+        The omitted (reference) level; ``None`` when none is omitted or unknown.
+    complete : bool
+        Whether the level set is known to be complete.
+    column_names : mapping
+        Level -> design column name, for readable expressions.
+    """
 
     variable: str
     design_base: str
@@ -539,7 +560,7 @@ def _adjust_rows(
 
 
 class ContrastResult(list):
-    """Contrasts plus Stata's joint Wald test.
+    """Contrasts plus Stata's joint Wald test; Stata ``contrast``.
 
     ``contrast`` in Stata prints an ANOVA-style block by default::
 
@@ -555,6 +576,42 @@ class ContrastResult(list):
     and only ``contrast ..., nowald`` prints the per-comparison coefficients. The list
     behaviour is unchanged -- iterating still yields one :class:`LincomResult` per row --
     so existing callers keep working; the joint test is additional information.
+
+    Attributes
+    ----------
+    term : str
+        The factor variable name reported on the test row.
+    fvalue : float
+        Joint F statistic (``W / df``), or ``W / df`` reported as chi2/m for a
+        z-based fit.
+    df : int
+        Numerator degrees of freedom (number of contrasts).
+    pvalue : float
+        ``P > F`` (or ``P > chi2``) for the joint test.
+    df_denom : float
+        Denominator degrees of freedom (model's ``df_resid``); ``nan`` makes
+        the ``Denominator`` row omitted.
+
+    See Also
+    --------
+    contrast : Compute this result.
+    PwCompareTable : The pairwise-comparison table.
+
+    Notes
+    -----
+    Mirrors Stata's ``contrast`` (``[R] contrast``). The default output is the
+    joint Wald/F block; ``nowald`` prints the per-comparison rows. Table
+    geometry was measured from captured StataNow 19.5 output: 48-character
+    lines, pipe at column 13, df/F/P>F ending at 25/37/48, and a
+    ``Denominator`` row carrying the second degree of freedom.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x + C(g)", data).fit()
+        res = contrast(model, "C(g)", method="r")  # Stata: contrast r.g
+        res.fvalue, res.df, res.pvalue
     """
 
     def __init__(self, rows, *, term, fvalue, df, pvalue, df_denom):
@@ -660,30 +717,85 @@ def contrast(
     level: float = 0.95,
     nowald: bool = False,
 ) -> list[LincomResults]:
-    """ANOVA-style contrasts of a factor variable's estimated means.
+    """ANOVA-style contrasts of a factor's estimated means; Stata ``contrast``.
+
+    Operates on estimated marginal means of a factor, so on a linear model each
+    quantity is a linear combination of coefficients evaluated by
+    :func:`westata.postestimation.lincom.run_lincom`: ``contrast r.`` is each
+    level minus the reference, ``g.`` each level minus the unweighted mean over
+    all levels, ``a.`` consecutive level differences. Factor columns are
+    recognised by patsy name (treatment or cell-means coding only). Option
+    mapping: Stata ``contrast r.g, level(90) nowald`` becomes
+    ``method='r', level=0.9, nowald=True``.
 
     Parameters
     ----------
-    result:
-        Any fitted result carrying ``params``, ``cov_params()``, ``param_names``,
-        ``dist`` and ``df_resid``.
-    term:
-        The factor's design-matrix prefix, e.g. ``"C(g)"`` or ``"g"``.  It is
-        matched on the data variable, so ``"C(g)"`` also finds the columns of a
-        model fitted with ``C(g, base='a')``.
-    method:
-        ``"r"`` reference (each non-reference level minus the reference level),
-        ``"g"`` grand mean (each level minus the unweighted average of all
-        levels), or ``"a"`` adjacent (``level[i+1] - level[i]``).  Anything else
-        raises :class:`UnsupportedError`.
-    level:
-        Confidence level as a fraction (Stata's ``level(95)`` -> ``0.95``).
+    result : fitted result
+        Any fit exposing ``params``, ``cov_params()``, ``param_names``, ``dist``
+        and ``df_resid``.
+    term : str
+        The factor's design-matrix prefix, e.g. ``"C(g)"`` or ``"g"``. Matched
+        on the data variable, so ``"C(g)"`` also finds columns of a model fitted
+        with ``C(g, base='a')``.
+    method : {'r', 'g', 'a'}, default='r'
+        Stata's contrast operator. ``"r"`` reference (each non-reference level
+        minus the reference), ``"g"`` grand mean (each level minus the
+        unweighted average of all levels), ``"a"`` adjacent
+        (``level[i+1] - level[i]``). Aliases with a trailing ``.`` (``"r."``)
+        are accepted. Enum source: ``westata.postestimation.contrast._METHODS``
+        (``r``=reference, ``g``=grand mean, ``a``=adjacent). The Helmert (``h``)
+        and multiple-comparison (``m``) operators are out of scope
+        (``_KNOWN_UNSUPPORTED_METHODS``); anything else raises.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``),
+        constrained to Stata's [10, 99.99] via ``normalize_level``.
+    nowald : bool, default=False
+        Stata's ``, nowald``: return only the per-comparison rows instead of the
+        joint Wald/F block.
 
     Returns
     -------
-    list[LincomResult]
+    list of LincomResults or ContrastResult
         One row per comparison, in level order: ``L - 1`` rows for ``"r"`` and
-        ``"a"``, ``L`` rows for ``"g"``.
+        ``"a"``, ``L`` rows for ``"g"``. With ``nowald=False`` the rows are
+        wrapped in a :class:`ContrastResult` carrying the joint F test.
+
+    Raises
+    ------
+    UnsupportedError
+        The method is unsupported (Helmert, multiple-comparison or unknown), the
+        factor is coded non-treatment, appears only in interactions, has an
+        incomplete/unknown level set, or has duplicate columns.
+    KeyError
+        The term matches no factor column; the available coefficients are named.
+    ValueError
+        ``level`` is outside Stata's [10, 99.99].
+
+    See Also
+    --------
+    ContrastResult : The joint-Wald wrapper returned by default.
+    pairwise_compare : All pairwise level differences (Stata ``pwcompare``).
+    westata.postestimation.lincom.LincomResults : One comparison row.
+
+    Notes
+    -----
+    Mirrors Stata's ``contrast`` (``[R] contrast``; ``contrast.sthlp``). Each
+    row's SE is ``sqrt(L V L')`` and its statistic is ``(L b)/se`` with the
+    model's own reference distribution. Measured against captured StataNow 19.5
+    output: adjacent contrast signs match Stata (``a.g`` prints ``(0 vs 1)
+    -.8134023`` where ``r.g`` prints ``(1 vs 0) .8134023``), and the default
+    Wald block geometry is 48-character lines. Refuses, rather than
+    approximates, Helmert/multiple-comparison contrasts, interaction terms and
+    non-treatment coding.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x + C(g)", data).fit()
+        res = contrast(model, "C(g)", method="g", nowald=True)
+        # Stata: contrast g.g, nowald
+        len(res), res[0].estimate
     """
 
     # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and
@@ -782,7 +894,7 @@ def contrast(
 
 
 class PwCompareTable(list):
-    """A whole ``pwcompare`` table: N pairwise contrasts rendered as ONE Stata table.
+    """A whole Stata ``pwcompare`` table: N pairwise contrasts as ONE table.
 
     Subclasses ``list`` for the same reason :class:`MarginsTable` does -- ``pwcompare``
     has always returned a plain list of :class:`LincomResult` and callers index, iterate
@@ -806,6 +918,39 @@ class PwCompareTable(list):
     Measured geometry: table lines are 62 characters with the pipe at column 13; the
     contrast ends at 25, the standard error at 36, the lower bound at 50 and the upper
     bound at 62.
+
+    Attributes
+    ----------
+    term : str
+        Factor name printed as the group row.
+    margin_label : str
+        The ``Margins:`` line label (default ``"asbalanced"``).
+    comparison : str
+        The comparison-type heading (default ``"Unadjusted"``).
+    level : float
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``) for the
+        printed interval header.
+
+    See Also
+    --------
+    pairwise_compare : Compute this table.
+    contrast : ANOVA-style contrasts with a joint Wald test.
+
+    Notes
+    -----
+    Mirrors Stata's ``pwcompare`` (``[R] pwcompare``). Table geometry was
+    measured from captured StataNow 19.5 output: 62-character lines, pipe at
+    column 13, contrast/SE/lower/upper ending at 25/36/50/62, and seven-decimal
+    cells with trailing zeros dropped. ``level(90)`` moves only the interval
+    header and bounds.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x + C(g)", data).fit()
+        table = pairwise_compare(model, "C(g)")  # Stata: pwcompare g
+        table.to_frame()
     """
     def to_dict(self) -> list[dict[str, Any]]:
         """One dict per pairwise contrast, in table order (R4.1)."""
@@ -904,24 +1049,72 @@ def pairwise_compare(
     level: float = 0.95,
     adjust: str | None = None,
 ) -> Any:
-    """All pairwise differences between the levels of a factor variable.
+    """All pairwise differences between factor levels; Stata ``pwcompare``.
 
     Row ``(i, j)`` with ``j > i`` reports ``level_j - level_i``, so a factor with
     ``L`` levels yields ``L * (L - 1) / 2`` rows in that order.
 
     Parameters
     ----------
-    result, term, level:
-        As in :func:`contrast`.
-    adjust:
-        Multiple-comparison adjustment.  Only ``None`` (Stata's ``adjust(none)``,
-        also accepted spelled out) is implemented: every real correction raises
-        :class:`UnsupportedError` rather than being silently dropped.
+    result : fitted result
+        As in :func:`contrast`: exposes ``params``, ``cov_params()``,
+        ``param_names``, ``dist`` and ``df_resid``.
+    term : str
+        The factor's design-matrix prefix, e.g. ``"C(g)"`` or ``"g"``; as in
+        :func:`contrast`.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``),
+        constrained to [10, 99.99] via ``normalize_level``.
+    adjust : {'noadjust', 'bonferroni', 'sidak', 'scheffe'} or None, optional
+        Stata's ``mcompare(method)``. ``None`` (default) means unadjusted.
+        Enum source: ``westata.postestimation.contrast._ADJUST_METHODS``
+        (``noadjust``, ``bonferroni``, ``sidak``, ``scheffe``; from
+        ``margins.sthlp:582-635``). All four are implemented here: p-values and
+        intervals are corrected together (Bonferroni ``m p``, Šidák
+        ``1-(1-p)^m``, Scheffé F-tail with its own critical value). Other Stata
+        corrections (Tukey, Dunnett, ...) are not implemented.
 
     Returns
     -------
-    list[LincomResult]
-        ``L * (L - 1) / 2`` comparisons.
+    PwCompareTable
+        ``L * (L - 1) / 2`` comparisons as a :class:`PwCompareTable` (a list of
+        :class:`~westata.postestimation.lincom.LincomResults`); ``str()`` renders
+        Stata's pairwise table, ``to_dict()``/``to_frame()`` expose the rows.
+
+    Raises
+    ------
+    UnsupportedError
+        An unknown ``adjust`` method, or the same factor-resolution failures as
+        :func:`contrast` (non-treatment coding, interaction-only term,
+        incomplete level set).
+    ValueError
+        ``level`` is outside Stata's [10, 99.99], or an ``eyex``/``eydx``
+        adjustment divides by a non-positive fitted value.
+
+    See Also
+    --------
+    contrast : ANOVA-style contrasts with a joint Wald test.
+    PwCompareTable : The returned table.
+
+    Notes
+    -----
+    Mirrors Stata's ``pwcompare`` (``[R] pwcompare``; ``pwcompare.sthlp``). Each
+    comparison's SE is ``sqrt(L V L')``. Multiple-comparison corrections were
+    measured against captured StataNow 19.5 output: Scheffé's critical value is
+    ``sqrt((m-1) F(level; m-1, df))`` (2.4601857 vs Stata's 2.4601848 on a
+    three-level factor), Bonferroni uses alpha/m, and Šidák uses its own
+    ``1-(1-alpha)^(1/m)`` tail (critical 2.3877 vs Bonferroni's 2.3940, so the
+    Šidák interval is slightly narrower). The table leaves the reference
+    level's coefficient at zero by construction, as Stata does.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x + C(g)", data).fit()
+        table = pairwise_compare(model, "C(g)", adjust="bonferroni", level=0.9)
+        # Stata: pwcompare g, mcompare(bonferroni) level(90)
+        table.to_frame()
     """
 
     # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and

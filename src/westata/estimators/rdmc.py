@@ -1,11 +1,12 @@
 """Stata's ``rdmc`` -- RD estimates with MULTIPLE cutoffs.
 
-TRANSCRIBED FROM ``rdmulti/rdmc.ado``. When a policy has several thresholds, running one RD per cutoff
-and reporting them separately loses precision; ``rdmc`` estimates each cutoff's effect and then pools
-them into a single summary.
+TRANSCRIBED FROM ``rdmulti/rdmc.ado``. When a policy has several thresholds, running one RD per
+cutoff and reporting them separately loses precision; ``rdmc`` estimates each cutoff's effect
+and then pools them into a single summary.
 
-THE ESTIMATOR. Each cutoff gets its own ``rdrobust`` run on the observations around it, using the
-running variable RECENTRED at that cutoff. The pooled estimate is a precision-weighted average:
+THE ESTIMATOR. Each cutoff gets its own ``rdrobust`` run on the observations around it, using
+the running variable RECENTRED at that cutoff. The pooled estimate is a precision-weighted
+average:
 
     tau_pooled = sum_c (tau_c / V_c) / sum_c (1 / V_c)
 
@@ -15,6 +16,12 @@ number toward itself.
 
 The ado also reports the per-cutoff bandwidths (``b_l``/``b_r``) so the user can see how much data each
 estimate rests on.
+
+Notes
+-----
+Stata correspondence: ``rdmulti/rdmc.ado``; option names ``cvar()`` and ``hvar()`` map to
+``cutoff_variable`` and ``bandwidth``. Numerical consistency: the module transcribes the ado's
+pooling arithmetic; individual numbers are not claimed to match Stata to any digit count here.
 """
 
 from __future__ import annotations
@@ -27,7 +34,51 @@ from westata.errors import ConsistencyError
 
 
 class RDMCResults:
-    """Outcome of ``rdmc``: one estimate per cutoff, plus the pooled summary."""
+    """Outcome of ``rdmc``: one estimate per cutoff, plus the pooled summary (Stata ``rdmc``).
+
+    Attributes
+    ----------
+    cutoffs : list of float
+        The distinct cutoffs, one per row.
+    estimates : list of float
+        Per-cutoff RD point estimates (``e(tau_cl)`` style).
+    standard_errors : list of float
+        Per-cutoff standard errors.
+    bandwidths_left, bandwidths_right : list of float
+        Per-cutoff bandwidths on each side of the cutoff.
+    nobs : list of int
+        Observations used at each cutoff.
+    pooled_estimate, pooled_standard_error : float
+        The precision-weighted (fixed-effect meta-analysis) pooled estimate and its SE,
+        from Stata's ``e(b)``/``e(V)`` pooled row.
+    weighted_estimate, weighted_standard_error : float
+        Alternative pooled summary reported by the ado alongside the standard pooled row.
+    weights : list of float
+        Precision weights ``1 / V_c`` used for the pooled estimate.
+    level : float
+        Confidence level as a fraction (0.95 == 95%).
+    order : int
+        Local-polynomial order used at each cutoff.
+    kernel : str
+        Kernel label (one of ``'triangular'``, ``'uniform'``, ``'epanechnikov'``).
+        Enum source: the kernel accepted by ``westata.estimators.rdrobust._rdrobust_impl``.
+
+    See Also
+    --------
+    rdmc : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmc.ado``. Numerical consistency: field meanings echo the
+    ado's ``e()`` results; no per-number Stata-match claim is made in this class.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdmc(y, x, cvar, level=0.95)   # Stata: rdmc y x, cvar(cvar) level(95)
+        res.pooled_estimate, res.estimates
+    """
 
     def __init__(
         self,
@@ -71,7 +122,7 @@ class RDMCResults:
         )
 
     def to_dict(self) -> dict:
-        """Per-cutoff rows plus the pooled estimate."""
+        """Per-cutoff rows plus the pooled estimate, as a plain dict (Stata ``rdmc``)."""
 
         return {
             "cutoffs": list(self.cutoffs),
@@ -91,7 +142,7 @@ class RDMCResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per cutoff."""
+        """One row per cutoff, as a pandas DataFrame (Stata ``rdmc``)."""
 
         return pd.DataFrame(
             {
@@ -158,6 +209,61 @@ def rdmc(
     ``len(cutoffs)`` gives ONE BANDWIDTH PER CUTOFF. Stata's ``*var`` options are per-cutoff columns, not
     per-observation ones -- ``rdmcplot.ado`` 68-97 requires the variable's non-missing length to equal the
     cutoff count -- so a list is the natural shape here.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome values.
+    running : array_like
+        Running variable, centered at each cutoff internally.
+    cutoff_variable : array_like
+        Per-observation cutoff column (``cvar()``), or a list of distinct cutoff values; in the
+        latter case observations are assigned to the nearest cutoff.
+    order : int, default=1
+        Local-polynomial order ``p`` passed to each per-cutoff ``rdrobust`` fit.
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Kernel for each per-cutoff fit. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    level : float, default=0.95
+        Confidence level as a fraction (0.95 == 95%), not a percentage.
+    conventional : bool, default=False
+        Report the conventional (``tau_cl``) estimate instead of the robust bias-corrected
+        (``tau_bc``) one, matching Stata's ``conventional`` option.
+    bandwidth : float or list of float, optional
+        Stata's ``hvar()``: a scalar for all cutoffs, or one value per cutoff in a list.
+        ``None`` lets each per-cutoff fit select its own bandwidth.
+    bias_bandwidth : float or list of float, optional
+        Stata's ``bvar()``: a scalar for all cutoffs, or one value per cutoff in a list.
+
+    Returns
+    -------
+    RDMCResults
+        Carries ``cutoffs``, ``estimates``, ``standard_errors``, per-cutoff ``bandwidths_left`` /
+        ``bandwidths_right``, ``nobs``, and the ``pooled_estimate`` / ``pooled_standard_error``.
+
+    Raises
+    ------
+    ValueError
+        If ``bandwidth`` is a per-cutoff list whose length differs from the cutoff count, or
+        if no cutoff is supplied.
+
+    See Also
+    --------
+    RDMC : Class form of this command.
+    rdmcplot : Binned plots for each cutoff of a multi-cutoff design.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmc.ado``; option names ``cvar()``/``hvar()`` map to
+    ``cutoff_variable``/``bandwidth``. Numerical consistency: each per-cutoff fit uses the same
+    ``rdrobust`` core as :func:`westata.rdrobust`, whose measured agreement with Stata is stated
+    there; no additional Stata-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdmc(y, x, cvar, level=0.95)   # Stata: rdmc y x, cvar(cvar) level(95)
+        res.pooled_estimate
     """
     # PER-CUTOFF OPTION COLUMNS. Stata's `*var` options (hvar, bvar, pvar, ...) take a VARIABLE whose
     # non-missing length must EQUAL the number of cutoffs -- one value per cutoff, not per observation
@@ -301,10 +407,42 @@ def rdmc(
     )
 
 class RDMC:
-    """Class form of :func:`rdmc` (R2.7).
+    """Class form of :func:`rdmc` (Stata ``rdmc``).
 
     A multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes
-    ``cutoff_variable`` alongside the outcome and running variable.
+    ``cutoff_variable`` alongside the outcome and running variable. ``from_variables(...).fit()``
+    mirrors Stata's two-variable-plus-``cvar()`` syntax.
+
+    Attributes
+    ----------
+    response, running : array-like
+        Outcome and running variables.
+    cutoff_variable : array-like
+        Per-observation cutoff (Stata ``cvar()``).
+    data : pandas.DataFrame or None
+        Frame that ``from_variables``/``from_formula`` read from.
+    order : int, default=1
+        Local-polynomial order.
+    kernel : str, default='triangular'
+        Kernel function (Stata ``kernel()``).
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level()``).
+    conventional : bool, default=False
+        Whether to use the conventional (bias-uncorrected) variance.
+    bandwidth, bias_bandwidth : float, list of float or None
+        Bandwidth(s) and bias bandwidth(s); per-cutoff or common.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdmc.ado``; see :func:`rdmc` for the estimator and its
+    numerical-consistency statement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDMC.from_variables("y", "x", "cvar", data, level=0.95).fit()   # Stata: rdmc y x, cvar(cvar)
+        res.pooled_estimate
     """
 
     def __init__(
@@ -336,7 +474,7 @@ class RDMC:
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, cutoff: str, data, **options):
-        """Build from a frame and three column names (R3.2)."""
+        """Build a multi-cutoff fit from a frame and three column names (Stata ``rdmc``)."""
 
         return cls(
             response=data[outcome].to_numpy(dtype=float),
@@ -348,7 +486,7 @@ class RDMC:
 
     @classmethod
     def from_formula(cls, formula: str, data, cutoff: str, **options):
-        """Build from ``"y ~ x"`` plus the cutoff column name."""
+        """Build from ``"y ~ x"`` plus the cutoff column name (Stata ``rdmc``)."""
 
         if "~" not in formula:
             raise ValueError("formula must look like 'outcome ~ running'")
@@ -356,7 +494,7 @@ class RDMC:
         return cls.from_variables(outcome, running, cutoff, data, **options)
 
     def fit(self):
-        """Run the estimator and return the results."""
+        """Run the estimator and return an :class:`RDMCResults` (Stata ``rdmc``)."""
 
         return rdmc(
             self._response,

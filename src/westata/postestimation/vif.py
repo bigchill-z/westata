@@ -92,15 +92,36 @@ def _display_name(name: str) -> str:
 class VifResults:
     """The ``estat vif`` table.
 
+    Returned by :func:`estat_vif` (``vif.ado``).
+
     Attributes
     ----------
-    names:
+    names : list of str
         Regressor names in the reported order (descending VIF, matching Stata's
         ``gsort -vvv nms``, unless ``nosort=True`` was requested).
-    vif, tolerance:
-        The VIF and its reciprocal, per regressor.
-    mean_vif:
+    vif : numpy.ndarray
+        Variance inflation factor ``1/(1-R2_j)`` per regressor.
+    tolerance : numpy.ndarray
+        Reciprocal ``1/VIF_j`` per regressor.
+    mean_vif : float
         Arithmetic mean of the reported VIFs.
+
+    See Also
+    --------
+    estat_vif : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat vif`` (``vif.ado``). The table layout and
+    descending-VIF sort were transcribed from that ado; no separate Stata-match
+    claim beyond the documented formula is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_vif(model)           # Stata: estat vif
+        res.to_frame()
     """
 
     __slots__ = ("names", "vif", "tolerance", "mean_vif")
@@ -274,20 +295,29 @@ def estat_vif(
 ) -> VifResults:
     """Stata's ``estat vif`` for a linear fit.
 
+    For each regressor, regresses it on the others and reports
+    ``VIF_j = 1/(1-R2_j)`` and its tolerance (``vif.ado``), plus the mean VIF.
+    Stata's ``, uncentered`` and ``, nosort`` map to ``uncentered=`` and
+    ``nosort=``. Only linear models are served, as Stata reaches ``vif.ado``
+    through ``regress_estat``.
+
     Parameters
     ----------
-    result:
+    result : fitted linear result
         A fitted linear result that retained its design (``design_matrix``).
-    uncentered:
+    uncentered : bool, default=False
         Do not centre the auxiliary regressions (Stata's ``, uncentered``).
         Required if the model has no constant, mirroring ``vif.ado``'s refusal.
-    nosort:
+    nosort : bool, default=False
         Keep the model's own regressor order instead of sorting by VIF
         (Stata's ``, nosort``).
 
     Returns
     -------
-    VifResult
+    VifResults
+        ``names``, ``vif``, ``tolerance`` and ``mean_vif``. ``to_frame()`` gives
+        the table indexed by regressor; ``to_dict()`` gives Stata's ``r(vif_#)``
+        scalars keyed by name.
 
     Raises
     ------
@@ -296,6 +326,26 @@ def estat_vif(
     ValueError
         If the design was not retained, or if a model without a constant is
         queried without ``uncentered=True``.
+
+    See Also
+    --------
+    estat_vce : Coefficient covariance/correlation matrix.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat vif`` (``vif.ado``). Stata refuses the test after
+    bootstrap/jackknife/svy prefixes and after ``regress, nocons`` unless
+    ``uncentered`` is given; the latter is enforced here. ``ivregress`` and
+    ``newey`` are deliberately excluded because their postestimation dispatches
+    do not reach ``vif.ado``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_vif(model)           # Stata: estat vif
+        res.to_frame()
     """
 
     _require_linear(result)

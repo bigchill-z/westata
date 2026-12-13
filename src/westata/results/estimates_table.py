@@ -156,6 +156,11 @@ def render_estimates_table(
 ) -> str:
     """Reproduce ``estimates table m1 m2 ..., b se``.
 
+    Stacks fitted models side by side in the fixed-width layout of Stata's
+    ``estimates table`` command: a ``Variable |`` gutter, one column per model,
+    coefficients with optional standard errors (or p-values or stars), and a
+    ``Legend: b/se`` footer. This is a different command from ``esttab``.
+
     ``model_names`` is the equivalent of the ``estimates store`` names: Stata prints whatever the
     models were stored as, abbreviated to ten characters where needed.
 
@@ -171,6 +176,51 @@ def render_estimates_table(
     ``(1) (2) ...`` numbers and the model names, no ``Variable |`` gutter, a ``12 + 16*n`` rule and
     three-significant-figure coefficients. ``stats`` adds the footer rows that ``esttab`` prints for
     names such as ``"N"``, ``"r2"``, ``"r2_a"`` and ``"rmse"``.
+
+    Parameters
+    ----------
+    results : Sequence[Any]
+        Fitted westata results, one per model column.
+    model_names : Sequence[str] or None, default=None
+        Stored-estimate names for the header, abbreviated as Stata does when
+        longer than ten characters; defaults to ``m1``, ``m2``, ....
+    se : bool, default=True
+        Print the standard-error row beneath each coefficient, as in
+        ``estimates table ..., b se``.
+    star : Sequence[float] or None, default=None
+        Stata's ``star(...)`` thresholds (e.g. ``(0.1, 0.05, 0.01)``). Passing
+        it switches to the wider starred layout and drops the error row.
+    mtitle : bool, default=False
+        Use the ``esttab`` table shape (numbered columns and model titles)
+        instead of the ``estimates table`` shape.
+    stats : Sequence[str] or None, default=None
+        Footer statistics for the ``esttab`` shape, such as ``"N"``, ``"r2"``,
+        ``"r2_a"`` and ``"rmse"``.
+    pvalues : bool, default=False
+        Add a p-value row under each coefficient, as in
+        ``estimates table ..., b p``. Cannot be combined with ``star``.
+
+    Returns
+    -------
+    str
+        The rendered fixed-width table as a single string.
+
+    Raises
+    ------
+    ValueError
+        If there are no models, the names disagree with the models, or both
+        ``star`` and ``pvalues`` are supplied (which Stata rejects).
+
+    See Also
+    --------
+    westata.results.esttab.render_esttab : The ``esttab`` text renderer.
+    westata.report.etable : Build the coefficient table as a DataFrame.
+
+    Examples
+    --------
+    >>> text = ws.render_estimates_table([m1, m2], model_names=["m1", "m2"], se=True)
+    >>> print(text)
+    # Stata: estimates table m1 m2, b se
     """
 
     models = list(results)

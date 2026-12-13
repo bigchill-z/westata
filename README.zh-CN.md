@@ -235,6 +235,7 @@ docs/               GUIDE.md、对照数据、生成脚本
 | [docs/GAP_REGISTER.md](docs/GAP_REGISTER.md) | 每个未解决差异的排查记录与结论 |
 | [docs/USING_WITH_STATA.md](docs/USING_WITH_STATA.md) | 哪些量与 Stata 可互换，哪些不可 |
 | [docs/TESTING_SOP.md](docs/TESTING_SOP.md) | **与 Stata 对不上时怎么修**：从实跑捕获基准、改实现、改测试到登记证据的完整流程，含六个已踩过的陷阱 |
+| [docs/DOCSTRING_SPEC.md](docs/DOCSTRING_SPEC.md) | 公开函数/类的文档字符串规范（NumPy 风格、完整参数、Stata 对应、`Enum source:` 标记）；机械检查见 `python scripts/check_docstrings.py --check` |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更与已知局限 |
 
 ## 0.4.1 新增与变更

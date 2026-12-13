@@ -664,16 +664,27 @@ class DIDRegress:
         ``e(wexp)``).  ``iweight`` is refused with Stata's ``r(101)``.
     weight_type:
         ``"fweight"``, ``"aweight"`` or ``"pweight"`` (aliases ``fw``/``aw``/
-        ``pw``).  Stata never infers the weight type, so passing ``weights``
-        without it is an error.
+        ``pw``). Enum source: ``westata.data.weights.WEIGHT_TYPES`` (the
+        full set also includes ``"iweight"``, which DID refuses with r(101)).
+        Stata never infers the weight type, so passing ``weights`` without it
+        is an error.
+
+    Attributes
+    ----------
+    model_name : str
+        Stata command name (``"didregress"``).
+    data_type : str
+        Stata's "Data type:" label (``"Repeated cross-sectional"``).
+    inferred_covariates : list of str
+        Covariates inferred when ``covariates="all"`` was used.
 
     Examples
     --------
-    >>> result = Didregress.from_formula(              # doctest: +SKIP
-    ...     "y x1", "treated", panel, group="unit", time="period"
-    ... ).fit()
-    >>> float(result.params["treated"])                # the ATET
-    1.1861296209175862
+    Pseudocode (not executed)::
+
+        est = DIDRegress("y x1", "treated", panel, group="unit", time="period")  # Stata: didregress (y x1) (treated), group(unit) time(period)
+        result = est.fit()                          # Stata: e(atet) is the ATET
+        result.params["treated"]                    # the ATET
     """
 
     #: Stata command reproduced by this class (also ``results.model_name``).
@@ -1427,6 +1438,18 @@ class PanelDIDRegress(DIDRegress):
     requirement ("repeated time values within panel").  Unbalanced panels are
     estimated (the within transform handles them); the exact agreement with
     :class:`Didregress` is guaranteed, and tested, for balanced panels.
+
+    Attributes
+    ----------
+    model_name, data_type
+        See :class:`DIDRegress`; here ``"xtdidregress"`` / ``"Longitudinal"``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = PanelDIDRegress("y", "treated", panel, group="unit", time="year")  # Stata: xtdidregress (y) (treated), group(unit) time(year)
+        result = est.fit()
     """
 
     model_name = "xtdidregress"
@@ -1490,6 +1513,23 @@ def estat_ptrends(result: Any) -> dict[str, float]:
     dummy and the interaction into the pretreatment subsample makes them collinear -- before
     treatment begins the dummy is constant within group and the interaction is the dummy times the
     period -- so the design is rank deficient. Only the interaction belongs in the design.
+
+    Parameters
+    ----------
+    result : DIDRegress or PanelDIDRegress
+        A fitted DID estimator carrying the panel and treatment information.
+
+    Returns
+    -------
+    dict of str to float
+        ``statistic`` (F), ``df_numerator``, ``df_denominator`` and ``pvalue``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = estat_ptrends(fit)   # Stata: estat ptrends
+        est["pvalue"]
     """
 
     info = (getattr(result, "e", {}) or {}).get("_did_info")
@@ -1611,6 +1651,23 @@ def estat_granger(result: Any) -> dict[str, float]:
     jointly testing the placebo coefficients. Two details that a within-transformation-only design gets
     wrong: the TIME DUMMIES and TREATPOST stay in the regression (treatpost varies within group, so the
     group effect does not absorb it), and the placebo columns go in RAW rather than demeaned.
+
+    Parameters
+    ----------
+    result : DIDRegress or PanelDIDRegress
+        A fitted DID estimator carrying the panel and treatment information.
+
+    Returns
+    -------
+    dict of str to float
+        ``statistic`` (F), ``df_numerator``, ``df_denominator`` and ``pvalue``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = estat_granger(fit)   # Stata: estat granger
+        est["pvalue"]
     """
 
     info = (getattr(result, "e", {}) or {}).get("_did_info")
@@ -1780,6 +1837,34 @@ def estat_bdecomp(
     THE SUMMARY ROWS AGGREGATE THE FULL TABLE: the never-treated weight .697674 is .325581 + .372093, and each
     earlier/later pair contributes its single cell unchanged. The identity
     ``sum(component * weight) == ATET`` holds on the full table.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Panel data in long (unit x period) form.
+    outcome : str
+        Name of the dependent-variable column.
+    treatment : str
+        Name of the 0/1 treatment-indicator column.
+    group : str
+        Column naming the unit (defines each adoption cohort).
+    time : str
+        Column naming the period.
+    covariates : sequence of str or None, optional
+        Additional covariates; ``None`` adds none.
+
+    Returns
+    -------
+    dict of str to object
+        ``"cells"`` (per-cohort ``2x2`` coefficients and weights),
+        ``"summary"`` (aggregated components) and ``"atet"``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        decomp = estat_bdecomp(panel, "y", "treated", group="unit", time="year")  # Stata: estat bdecomp
+        decomp["summary"]
     """
 
     frame = data

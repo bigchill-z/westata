@@ -41,22 +41,47 @@ from scipy import stats as scipy_stats
 class MoranResults:
     """Moran's I test for spatial correlation.
 
+    Returned by :func:`estat_moran`. The statistic mirrors Stata's
+    ``r(chi2)``/``r(df)``/``r(p)`` convention.
+
     Attributes
     ----------
-    statistic:
+    statistic : float
         ``chi2`` -- the squared standardised ``I``, on one degree of freedom.
-    df:
+        Enum source: n/a (``statistic`` is a continuous chi-square test
+        statistic, not a finite enumeration; no named constant).
+    df : float
         Always 1 for a single error lag.
-    pvalue:
+    pvalue : float
         ``P > chi2(1)``.
-    moran_i:
-        Moran's ``I`` itself.
-    expected_i:
-        ``E[I] = -1/(n-1)``.
-    z:
+    moran_i : float
+        Moran's ``I`` itself, ``(n/S0)*(e' W e)/(e' e)``.
+    expected_i : float
+        ``E[I] = -1/(n-1)`` under randomisation.
+    z : float
         ``(I - E[I]) / sd(I)``.
-    errorlags:
-        How many weighting matrices were combined.
+    errorlags : int
+        How many weighting matrices were combined (summed into one lag
+        operator).
+
+    See Also
+    --------
+    estat_moran : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat moran`` (``estat_moran.sthlp``) after
+    ``regress`` with spatial data. Stata's own ``r(chi2)`` formula is not
+    locally available (the methods section is external and the ado is a
+    compiled builtin), so the statistic is the standard randomisation-based
+    Moran test; it may differ from Stata's number.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_moran(model, errorlag=W)  # Stata: estat moran, errorlag(W)
+        res.statistic, res.moran_i
     """
 
     statistic: float
@@ -169,16 +194,30 @@ def estat_moran(
 ) -> MoranResults:
     """Stata's ``estat moran``.
 
+    Performs Moran's test for spatial correlation among the residuals of a
+    linear regression (``estat_moran.sthlp``), using one or more spatial
+    weighting matrices combined by summation. ``errorlag=`` is Stata's
+    repeatable ``errorlag()`` option; ``weights=`` is a Python-friendly alias.
+
     Parameters
     ----------
-    errorlag:
+    result : fitted linear result
+        A ``regress``/``areg`` fit carrying residuals.
+    errorlag : matrix or sequence of matrices or None, optional
         One spatial weighting matrix, or a sequence of them for a higher-order test
         (``sthlp:66-68``: "``errorlag()`` is required ... repeatable to allow testing of
         higher-order error lags").  Repeated matrices are SUMMED, which is how Stata
         combines several ``spmatrix`` objects into one lag operator.
-    weights:
+    weights : matrix or sequence of matrices or None, optional
         Alias for ``errorlag`` -- ``errorlag`` is Stata's option name, ``weights`` reads
         better in Python.  Supplying both is an error.
+
+    Returns
+    -------
+    MoranResults
+        ``statistic`` (``chi2``), ``df``, ``pvalue``, ``moran_i``,
+        ``expected_i``, ``z`` and ``errorlags``. ``to_dict()`` gives Stata's
+        ``r()`` scalars.
 
     Raises
     ------
@@ -188,12 +227,25 @@ def estat_moran(
         When no weighting matrix is given, when it does not match the estimation sample,
         or when the statistic is undefined.
 
+    See Also
+    --------
+    estat_bgodfrey : Breusch-Godfrey test for serial correlation.
+
     Notes
     -----
     See the module docstring: Stata's own ``r(chi2)`` formula is not locally available
     (the methods section is external and the ado is a compiled builtin), so the reported
     statistic is the standard randomisation-based Moran test.  Its p-value is exact for
-    the hypothesis "no spatial correlation", but it may differ from Stata's number.
+    the hypothesis "no spatial correlation", but it may differ from Stata's number;
+    no Stata-match claim is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_moran(model, errorlag=W)  # Stata: estat moran, errorlag(W)
+        res.statistic
     """
 
     if errorlag is not None and weights is not None:

@@ -174,7 +174,28 @@ def _cholesky(sigma: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class ImpulseResponse(ResultSerialisation):
-    """One response path: the point estimates and their delta-method bands."""
+    """One impulse-response path -- Stata's ``irf graph``/``irf table``.
+
+    Attributes
+    ----------
+    impulse : str
+        Name of the variable receiving the shock.
+    response : str
+        Name of the variable whose path is traced.
+    steps : tuple of int
+        Horizon indices (0, 1, ...).
+    values : tuple of float
+        Point estimates at each horizon.
+    lower, upper : tuple of float
+        Delta-method confidence bands at each horizon.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        path = irf_results.responses[0]             # Stata: irf table irf
+        path.at(1)                                  # (value, lower, upper) at step 1
+    """
 
     impulse: str
     response: str
@@ -190,7 +211,44 @@ class ImpulseResponse(ResultSerialisation):
 
 @dataclass(frozen=True)
 class IrfResults(ResultSerialisation):
-    """The fitted VAR plus everything ``irf table`` needs."""
+    """The fitted VAR plus everything ``irf table`` needs (Stata's ``varbasic``).
+
+    Attributes
+    ----------
+    names : list of str
+        Endogenous variable names.
+    lags : int
+        Number of lags in the VAR.
+    nobs : int
+        Estimation-sample size.
+    sample_first, sample_last : object or None
+        First/last time values in the estimation sample.
+    sample_has_gap : bool
+        True when the time axis has an interior gap (Stata prints ``, but with a gap``).
+    coefficients, sigma, sigma_se : numpy.ndarray
+        Stacked OLS coefficients, residual covariance, and its standard errors.
+    ll, aic, hqic, sbic, fpe, det_sigma : float
+        Log-likelihood and the information criteria Stata reports.
+    rmse, r2, chi2, chi2_p, parms : tuple
+        Per-equation RMSE, R-squared, Wald chi-squared and p-values, parameter counts.
+    responses : tuple of ImpulseResponse
+        Filled in by :func:`irf_table`; empty immediately after :func:`varbasic`.
+    design, endog : numpy.ndarray
+        Regressor matrix and full observed series (used by forecasting).
+    sample_rows : tuple of int
+        Original row positions of the estimation sample.
+    regressor_names : tuple of str
+        Regressor names in printed table order.
+    lag_orders : int or tuple of int
+        The lag argument verbatim (single distance or retained lags).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = varbasic(df, "dlny", lags=1)          # Stata: varbasic dlny, lags(1)
+        table = irf_table(res)                      # Stata: irf table irf
+    """
 
     names: list[str]
     lags: int
@@ -487,6 +545,18 @@ class VarBasic:
     ``varbasic(frame, "dlny", lags=1, time="year")``. The function stays as a thin wrapper because
     Stata's ``varbasic`` is itself a one-line command, and callers coming from ``ws.panel_test0(...)``
     style expect the bare call to work.
+
+    Attributes
+    ----------
+    _data, _variables, _lags, _trend, _time, _subset
+        Stored constructor arguments used by :meth:`fit`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = VarBasic(df, "dlny", lags=1, time="year")  # Stata: varbasic dlny, lags(1)
+        res = est.fit()                             # same as varbasic(...)
     """
 
     def __init__(
@@ -682,6 +752,36 @@ def varbasic(
     observations there, while a frame sliced at 1985 has no value for 1985's lag and yields 28. If a
     series is available before the slice, slice only the TAIL (or pass the full frame and accept the
     smaller sample) -- matching Stata's head-cut sample is the caller's decision, not a hidden one.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Panel/time-series data in long form.
+    variables : sequence of str or str
+        Endogenous variable names (Stata's ``varlist``).
+    lags : int or sequence of int, default=(1, 2)
+        Lags to include (Stata's ``lags()``); a single integer is a lag block
+        at that distance, a sequence lists retained lags explicitly.
+    trend : {'c', ''}, default='c'
+        Deterministic term: ``'c'`` includes a constant (Stata's default
+        constant), ``''`` suppresses it (Stata's ``noconstant``). Enum source:
+        n/a (validated inline in ``varbasic``).
+    time : str or None, optional
+        Time variable name for the lag axis (Stata's ``tsset`` dimension).
+    subset : object or None, optional
+        Row mask applied as ``data.loc[subset]`` before estimation (Stata's ``if``/``in``).
+
+    Returns
+    -------
+    IrfResults
+        Fitted VAR; call :func:`irf_table` to register the impulse responses.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = varbasic(df, "dlny", lags=1, time="year")  # Stata: varbasic dlny, lags(1)
+        res = varbasic(df, ["dlny", "dlnx"], lags=(1, 2), trend="c")  # Stata: varbasic dlny dlnx, lags(1 2)
     """
 
     names = [variables] if isinstance(variables, str) else list(variables)
@@ -963,7 +1063,22 @@ def varbasic(
 # ---------------------------------------------------------------- IRF
 @dataclass(frozen=True)
 class IrfTable(ResultSerialisation):
-    """Stata's ``irf table irf`` block."""
+    """Stata's ``irf table irf`` block.
+
+    Attributes
+    ----------
+    responses : tuple of ImpulseResponse
+        One response path per (impulse, response) pair.
+    ci_level : str, default='95'
+        Confidence level label of the bands (Stata's ``set level``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = irf_table(res, all=True)            # Stata: irf table irf, all
+        table.plot(columns=2)                       # Stata: irf graph irf
+    """
 
     responses: "tuple[ImpulseResponse, ...]"
     ci_level: str = "95"
@@ -1177,6 +1292,37 @@ def irf_table(
 
     The bands come from the coefficient covariance with Stata's ``/T`` normalisation, not
     ``/(T - k)``.
+
+    Parameters
+    ----------
+    fitted : IrfResults
+        A VAR fitted by :func:`varbasic` with its IRF registered.
+    level : float or None, optional
+        Confidence level for the bands; a fraction in (0, 1) or a Stata-style
+        percentage in (1, 100). Enum source: n/a (validated by
+        ``westata._level.normalize_level``). Stata equivalent: ``level(#)``.
+    show_ci : bool, default=True
+        Whether to compute the delta-method confidence bands.
+    impulse : str or None, optional
+        Shock variable; defaults to the first variable in the VAR.
+    response : str or None, optional
+        Response variable; defaults to the first variable in the VAR.
+    steps : int, default=8
+        Number of horizons to tabulate.
+    all : bool, default=False
+        Tabulate every (impulse, response) pair instead of just one.
+
+    Returns
+    -------
+    IrfTable
+        Response paths with bands, ready to print or plot.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = irf_table(res, impulse="dlny", response="dlny", steps=8)  # Stata: irf table irf
+        table = irf_table(res, all=True)                                   # Stata: irf table irf, all
     """
 
     names = list(fitted.names)
@@ -1433,4 +1579,3 @@ def _gradient(
         )[response, impulse]
         gradient[index] = (f_plus - f_minus) / (2 * epsilon)
     return gradient
-

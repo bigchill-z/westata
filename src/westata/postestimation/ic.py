@@ -50,11 +50,43 @@ class IcResults:
 
     Attributes
     ----------
-    n, ll_null, ll_model, df:
-        The first four columns, matching Stata's ``r(S)`` layout
-        ``(N, ll(null), ll(model), df, ...)``.
-    aic, bic, aicc, caic:
-        The four information criteria.
+    n : float
+        Sample size ``N`` (first column of Stata's ``r(S)`` layout).
+    ll_null : float
+        Null-model log-likelihood ``ll(null)``; ``NaN`` if not recorded.
+    ll_model : float
+        Fitted-model log-likelihood ``ll(model)``.
+    df : float
+        Degrees of freedom, matching Stata's ``df`` column.
+    aic : float
+        ``-2*ll + 2*df`` (Akaike's information criterion).
+    bic : float
+        ``-2*ll + log(N)*df`` (Bayesian information criterion).
+    aicc : float
+        ``-2*ll + 2*df*N/(N-df-1)`` (corrected AIC); ``NaN`` if ``N-df-1<=0``.
+    caic : float
+        ``-2*ll + df*(log(N)+1)`` (consistent AIC).
+    model : str
+        Command name from ``e(cmd)`` for the ``Model`` column; empty prints ``.``.
+    mode : {'default', 'aiccorrected', 'aicconsistent', 'all'}
+        Which ``estat ic`` table ``render()`` prints.
+
+    See Also
+    --------
+    estat_ic : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat ic`` (``estimates.ado:985-1002``). The
+    rendering and cell widths were measured against captured StataNow 19.5
+    output; see :func:`estat_ic`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_ic(model)             # Stata: estat ic
+        res.aic, res.bic
     """
 
     __slots__ = (
@@ -410,21 +442,63 @@ def estat_ic(
 ) -> IcResults:
     """Stata's ``estat ic`` for one fitted model.
 
+    Computes AIC, BIC, AICc and CAIC from the log-likelihood (``estimates.ado``
+    behind ``estat ic``). Stata's option switches map to booleans: ``,
+    aiccorrected``/``, aicconsistent``/``, all`` become ``aiccorrected=True`` /
+    ``aicconsistent=True`` / ``all=True``; ``n(#)`` and ``df(#)`` override the
+    sample size and degrees of freedom. ``df`` defaults to ``rank(V)``, not the
+    coefficient count.
+
     Parameters
     ----------
-    result:
-        A fitted result carrying ``e(ll)`` (and optionally ``e(ll_0)``).
-    n:
-        Override ``N`` used by BIC/AICc/CAIC (Stata's ``n(#)``).
-    df:
-        Override the degrees-of-freedom count used by all four criteria
-        (Stata's ``df(#)``).
+    result : fitted maximum-likelihood result
+        A fit carrying ``e(ll)`` and optionally ``e(ll_0)``.
+    n : float or None, optional
+        Override ``N`` used by BIC/AICc/CAIC (Stata's ``n(#)``). ``None`` uses
+        ``e(N_ic)`` then ``e(N)`` (``ic_note.sthlp``).
+    df : float or None, optional
+        Override degrees of freedom for all four criteria (Stata's ``df(#)``).
+        ``None`` follows ``e(df_ic)`` > ``rank(V)``, with absorbed fits using
+        ``e(df_m)+1``.
+    aiccorrected : bool, default=False
+        Print the AICc/BIC table (Stata's ``, aiccorrected``); mutually
+        exclusive with the other two display switches.
+    aicconsistent : bool, default=False
+        Print the CAIC/BIC table (Stata's ``, aicconsistent``).
+    all : bool, default=False
+        Print the four-criteria table with a legend (Stata's ``, all``).
+
+    Returns
+    -------
+    IcResults
+        ``n``, ``ll_null``, ``ll_model``, ``df`` and the four criteria
+        ``aic``/``bic``/``aicc``/``caic``; ``model`` and ``mode`` control
+        printing. ``to_dict()`` gives Stata's ``r()`` names.
 
     Raises
     ------
     ValueError
-        When the model has no log-likelihood (a criterion cannot be built for a
-        fit that is not maximum likelihood), or ``N``/``df`` cannot be resolved.
+        When the model has no finite log-likelihood, ``N``/``df`` cannot be
+        resolved, or more than one display switch is requested.
+
+    See Also
+    --------
+    estat_gof : Goodness-of-fit tests after Poisson/logit/probit.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat ic`` (``estimates.ado:985-1002``). The table layout
+    and seven-significant-figure cells were measured against captured StataNow
+    19.5 output, including the ``aiccorrected``, ``aicconsistent`` and ``all``
+    variants. AICc is transcribed as ``-2ll + 2df*N/(N-df-1)``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_ic(model)                 # Stata: estat ic
+        res.aic, res.bic
     """
 
     e = getattr(result, "e", {})

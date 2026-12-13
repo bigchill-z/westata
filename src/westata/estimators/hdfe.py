@@ -254,25 +254,61 @@ def _absorbed_collinear_dof(data: Any, absorb: Any) -> int:
 class RegressHighDimFixedEffects:
     """Fixed-effects OLS with high-dimensional fixed effects (Stata ``reghdfe``).
 
+    Uses PyFixest's ``feols`` to absorb the fixed-effect block after ``|`` in
+    the formula (e.g. ``"y ~ x1 | firm + year"``) and assembles results that
+    mimic Stata's ``reghdfe``. Stata's ``vce()`` options are accepted as
+    ``cov_type``; ``[pw=w]`` implies robust and selects HC1 by default.
+
     Parameters
-    ----------    formula:
+    ----------
+    formula : str
         PyFixest formula with optional fixed-effect block after ``|``, e.g.
         ``"y ~ x1 + x2 | firm + year"``.
-    data:
+    data : pandas.DataFrame
         Estimation sample; must contain every variable named in ``formula``
         (and every ``weights`` / cluster variable).
-    weights:
+    weights : array-like or None, optional
         Optional Stata-weighted observation weights, aligned positionally with
         ``data``.
-    weight_type:
-        One of ``"fweight"``, ``"aweight"``, ``"pweight"``, ``"iweight"``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
         Required whenever ``weights`` is given; Stata never guesses the type
-        (``[U] 20.24``).
+        (``[U] 20.24``). Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``; all four values are accepted.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, absorbed-effect
+        degrees of freedom and the Stata ``reghdfe`` ``e()`` surface.
+
+    Raises
+    ------
+    TypeError, ValueError
+        If ``formula``/``data`` are of the wrong kind or ``formula`` has no ``~``.
+    WeightError
+        If weights are given without a ``weight_type`` or their length
+        mismatches the data.
+
+    See Also
+    --------
+    Areg : Stata ``areg`` (absorb with a required ``absorb()`` option).
 
     Notes
     -----
-    ``pweight`` implies ``vce(robust)``: :meth:`fit` therefore selects ``HC1``
-    when ``cov_type`` is left at its default.
+    Mirrors Stata's ``reghdfe`` (and PyFixest's ``feols`` backend). Supported
+    VCEs are ``nonrobust``, ``HC0``, ``HC1`` and ``cluster``
+    (``westata.estimators.hdfe.SUPPORTED_COV_TYPES``); HC2/HC3 are not available
+    here because PyFixest hides the leverage of the full dummy design.
+    ``pweight`` implies ``vce(robust)``, so :meth:`fit` selects HC1 when
+    ``cov_type`` is left at its default. Stata fixtures were captured from
+    the real command, not from prose.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RegressHighDimFixedEffects.from_formula("y ~ x | firm", data).fit()
+        res.params  # Stata: reghdfe y x, absorb(firm)
     """
 
     #: ``e(cmd)``. Subclasses override these to present themselves as a different Stata
@@ -353,12 +389,38 @@ class RegressHighDimFixedEffects:
         weight_type: str | None = None,
         subset: Any = None,
     ) -> "RegressHighDimFixedEffects":
-        """Build a model from a PyFixest formula (see :class:`FEOLS`).
+        """Build a fixed-effects model from a PyFixest formula.
 
-        ``subset=`` restricts the estimation sample, matching ``OLS``/``Logit``/
-        ``Poisson`` and Stata's ``if``/``in``. Filtering the frame by hand instead would
-        work numerically but loses the distinction between the frame and the sample, and
-        the absorbed-effect prediction added earlier reads the estimation frame.
+        Parameters
+        ----------
+        formula : str
+            Formula with a fixed-effect block after ``|``, e.g. ``"y ~ x | firm"``.
+        data : pandas.DataFrame
+            Estimation data.
+        weights : array-like or None, optional
+            Observation weights aligned positionally with ``data``.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Kind of ``weights``; required when weights are given. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; all four values accepted.
+        subset : any, optional
+            Row selector restricting the sample (Stata ``if``/``in``).
+
+        Returns
+        -------
+        RegressHighDimFixedEffects
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        ``subset`` matches other estimators and Stata's ``if``/``in``; the
+        absorbed-effect prediction reads the retained estimation frame.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = RegressHighDimFixedEffects.from_formula("y ~ x | firm", data)
+            model.fit()  # Stata: reghdfe y x, absorb(firm)
         """
 
         if subset is not None:
@@ -377,16 +439,52 @@ class RegressHighDimFixedEffects:
 
         Parameters
         ----------
-        cov_type:
-            ``None`` selects the Stata default (``"nonrobust"``, or ``"HC1"``
-            for a ``pweight`` model).  Supported: ``"nonrobust"``, ``"HC0"``,
-            ``"HC1"``, ``"cluster"``; see :data:`SUPPORTED_COV_TYPES`.
-        cov_kwds:
-            ``{"cluster": <name | list of names | array>}`` for
-            ``cov_type="cluster"``; ``{"groups": ...}`` is accepted as an alias.
-        ssc:
+        cov_type : {'nonrobust', 'HC0', 'HC1', 'cluster'} or None, optional
+            Stata ``vce()``; ``None`` selects ``nonrobust``, or ``HC1`` for a
+            pweighted model (``[pw=w]`` is identical to ``vce(robust)``).
+            Enum source: ``westata.estimators.hdfe.SUPPORTED_COV_TYPES``;
+            this command accepts exactly those four values (a narrower subset
+            of ``westata.vce.dispatch.SUPPORTED_COV_TYPES``: no HC2/HC3/HAC).
+        cov_kwds : mapping or None, optional
+            For ``cov_type='cluster'``, ``{"cluster": <name | list | array>}``;
+            ``{"groups": ...}`` is accepted as an alias (Stata ``vce(cluster g)``).
+        ssc : SSC or None, optional
             Stata small-sample settings; defaults to
-            ``SSC(adj=True, cluster_adj=True, df="stata")``.
+            ``SSC(adj=True, cluster_adj=True, df='stata')``.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Coefficients, standard errors, absorbed degrees of freedom and
+            the Stata ``reghdfe`` ``e()`` surface.
+
+        Raises
+        ------
+        ConsistencyError
+            If every regressor is collinear with the absorbed effects, or a
+            nonrobust VCE is requested with pweights.
+
+        See Also
+        --------
+        Areg.fit : Adds ``vce(hc2/hc3)`` and resampling VCEs.
+
+        Notes
+        -----
+        Mirrors Stata's ``reghdfe`` via PyFixest ``feols``. HC2/HC3 are refused
+        because PyFixest does not expose the full dummy design's leverage;
+        ``Areg`` can honour them. Small-sample corrections follow Stata;
+        fixture values come from captures of the real command.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = RegressHighDimFixedEffects.from_formula("y ~ x | firm", data)
+            res = model.fit(cov_type="cluster", cov_kwds={"cluster": "firm"})
+            res.params  # Stata: reghdfe y x, absorb(firm) vce(cluster firm)
         """
 
         spec = self._weight_spec
@@ -1712,7 +1810,7 @@ def _group_weighted_mean(values: np.ndarray, groups: Any, weights: np.ndarray) -
 
 
 class Areg(RegressHighDimFixedEffects):
-    """Linear regression absorbing categorical indicators -- Stata ``areg``.
+    """Linear regression absorbing categorical indicators (Stata ``areg``).
 
     This is a DIFFERENT command from ``reghdfe``, not a synonym, and the differences are
     the reason it needs its own class:
@@ -1735,15 +1833,59 @@ class Areg(RegressHighDimFixedEffects):
 
     Parameters
     ----------
-    formula:
+    formula : str
         ``"y ~ x1 + x2"`` alongside the ``absorb=`` keyword, matching Stata's
         ``areg y x1 x2, absorb(firm)``.  The ``|`` form is also accepted for symmetry with
         :class:`FEOLS`, but ``absorb=`` is the documented Stata spelling.
-    data:
+    data : pandas.DataFrame
         Estimation sample.
-    absorb:
+    absorb : str or sequence of str
         One or more categorical variables to absorb, e.g. ``"firm"`` or
         ``("firm", "year")``.  Required, as in Stata.
+    weights : array-like or None, optional
+        Observation weights aligned with ``data``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Kind of ``weights``; required when weights are given. Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``; all four values accepted.
+    absorb_test : bool, default=True
+        Report the absorbed-indicator F test. This is a package EXTENSION:
+        neither ``areg`` nor ``reghdfe`` offers a switch to suppress it.
+    dfabsorb : bool, default=False
+        Add back degrees of freedom lost to collinearity among absorbed
+        variables (Stata ``dfabsorb`` option, ``areg.sthlp:151-154``).
+    noabsorb : bool or None, optional
+        Deprecated inverse of ``absorb_test``; Stata's ``reghdfe`` ignores its
+        ``noabsorb`` option entirely.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params`` (including ``_cons``),
+        the absorbed-variable F test and the Stata ``areg`` ``e()`` surface.
+
+    Raises
+    ------
+    ValueError
+        If ``absorb`` is missing or empty.
+
+    See Also
+    --------
+    RegressHighDimFixedEffects : Stata ``reghdfe`` parent class.
+
+    Notes
+    -----
+    Mirrors Stata's ``areg``. Identity fields (``e(title2)``, ``e(predict)``,
+    ``e(marginsnotok)``, ``df_a``) come from a capture of the real command
+    (``tests/conformance/stata_fixtures/areg.json``), not from prose. Stata's
+    ``noabsorb`` is a no-op (``reghdfe.ado:179-181``); measured ``absorb(g)`` and
+    ``absorb(g) noabsorb`` return identical coefficients on StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Areg.from_formula("y ~ x", data, absorb="firm").fit()
+        res.params  # Stata: areg y x, absorb(firm)
     """
 
     _command_name = "areg"
@@ -1771,29 +1913,51 @@ class Areg(RegressHighDimFixedEffects):
         dfabsorb: bool = False,
         noabsorb: bool | None = None,
     ) -> None:
-        """``absorb_test=False`` suppresses the absorbed-indicator F test.
+        """Build an ``areg`` model; ``absorb_test=False`` suppresses the absorbed F test.
 
-        The argument used to be ``noabsorb`` (R3.1), and the rename stands, but the
-        JUSTIFICATION this docstring used to give was wrong.  It said "the real switch in
-        ``reghdfe`` is ``noabsorbtest``", and no such option exists: `grep` over
-        ``~/ado/plus/reghdfe.ado`` and ``reghdfe.sthlp`` finds zero occurrences, and
-        ``reghdfe y x, absorb(g) noabsorbtest`` returns r(198).
+        Parameters
+        ----------
+        formula : str
+            ``"y ~ x1 + x2"``; ``absorb=`` supplies the absorbed variables.
+        data : pandas.DataFrame
+            Estimation sample.
+        absorb : str or sequence of str
+            Categorical variables to absorb (Stata ``absorb(varlist)``); required.
+        weights : array-like or None, optional
+            Observation weights aligned with ``data``.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; all four values accepted.
+        absorb_test : bool, default=True
+            Report the absorbed-indicator F test. This is a package EXTENSION:
+            neither Stata ``areg`` nor ``reghdfe`` has a switch to suppress it.
+        dfabsorb : bool, default=False
+            Add back degrees of freedom lost to collinear absorbed effects
+            (Stata ``dfabsorb`` option).
+        noabsorb : bool or None, optional
+            Deprecated inverse of ``absorb_test``. Stata's ``reghdfe`` ignores
+            its ``noabsorb`` option (``reghdfe.ado:179-181``); it is not a real
+            Stata switch.
 
-        What ``reghdfe`` actually does with ``noabsorb`` is NOTHING.  Its option parser says
-        (``reghdfe.ado:179-181``)::
+        Raises
+        ------
+        ValueError
+            If ``absorb`` is missing or empty.
 
-            /* Kept for backward-compatibility with reghdfe v5.9 */
-            noCONstant /* report constant; enabled by default as otherwise -margins- fails */
-            noAbsorb2 /* doesn't do anything; suffix it with "2" so it doesn't override absorb() */
+        Notes
+        -----
+        ``noabsorbtest`` does not exist in Stata (``reghdfe y x, absorb(g)
+        noabsorbtest`` is r(198)). Measured on StataNow 19.5, ``absorb(g)`` and
+        ``absorb(g) noabsorb`` return identical coefficients (0.47642607 and
+        1.16642995). ``absorb_test=`` is documented as an extension, not as a
+        transcription of a nonexistent Stata option.
 
-        MEASURED on StataNow 19.5 (400 rows, 40 groups with strong effects): ``absorb(g)`` and
-        ``absorb(g) noabsorb`` return the same e(b), 0.47642607 and 1.16642995.
+        Examples
+        --------
+        Pseudocode (not executed)::
 
-        So ``reghdfe`` has no way to switch the absorbed-indicator test off either.  This
-        package's ``absorb_test=`` is therefore an EXTENSION, not a transcription, and it is
-        documented as such rather than attributed to a Stata option that does not exist.
-        Stata's ``areg`` genuinely has no ``noabsorb`` option, which is the part of the old
-        note that was right.
+            model = Areg("y ~ x", data, absorb="firm", absorb_test=False)
+            model.fit()  # Stata: areg y x, absorb(firm)  (F test suppressed here only)
         """
         if noabsorb is not None:
             absorb_test = not bool(noabsorb)
@@ -1847,7 +2011,53 @@ class Areg(RegressHighDimFixedEffects):
         dfabsorb: bool = False,
         method: str | None = None,
     ) -> "Areg":
-        """Build from Stata's spelling: ``"y ~ x1 + x2"`` with ``absorb="firm"``."""
+        """Build an ``areg`` model from Stata's spelling.
+
+        Parameters
+        ----------
+        formula : str
+            Regression formula such as ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Estimation data.
+        absorb : str or sequence of str
+            Categorical variables to absorb (Stata ``absorb(varlist)``); required.
+        weights : array-like or None, optional
+            Observation weights aligned with ``data``.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Kind of ``weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; all four values accepted.
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        absorb_test : bool, default=True
+            Report the absorbed-indicator F test (package extension).
+        noabsorb : bool or None, optional
+            Deprecated inverse of ``absorb_test``; ignored by Stata ``reghdfe``.
+        dfabsorb : bool, default=False
+            Add back absorbed-collinearity degrees of freedom (Stata ``dfabsorb``).
+        method : {'halperin', 'cimmino'} or None, optional
+            Convergence path of the alternating-projection iteration when
+            several variables are absorbed (Stata ``absorb(, method)``,
+            ``areg.sthlp:185-195``). Both paths converge to the same within
+            data; with one absorbed variable the option is ignored.
+            Enum source: ``westata.estimators.hdfe`` (documented Stata values).
+
+        Returns
+        -------
+        Areg
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        ``halperin`` (default) and ``cimmino`` gave identical coefficients and
+        standard errors on two crossed designs measured against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Areg.from_formula("y ~ x", data, absorb="firm")
+            model.fit()  # Stata: areg y x, absorb(firm)
+        """
 
         if subset is not None:
             data = data.loc[subset]
@@ -1976,16 +2186,63 @@ class Areg(RegressHighDimFixedEffects):
         tolerance: float | None = None,
         iterate: int | None = None,
     ) -> StataResults:
-        """Fit, honouring ``vce(hc2 [clustvar])`` and ``vce(hc3)``.
+        """Fit, honouring Stata ``areg``'s VCE options including ``vce(hc2/hc3)``.
 
-        ``areg.sthlp`` lists ``vce(hc2 [clustvar])`` among its SE/Robust options, and
-        HC2 needs the leverage ``h_jj`` of the FULL dummy design. FEOLS cannot offer it
-        because PyFixest does not expose those leverages -- but ``Areg`` builds that design
-        itself for ``_cons``, so the restriction does not apply here.
+        ``areg.sthlp`` lists ``vce(hc2 [clustvar])``; HC2/HC3 need the leverage
+        of the full dummy design, which PyFixest does not expose. ``Areg``
+        builds that design for ``_cons``, so the covariance is rebuilt there.
+        Point estimates do not depend on the VCE.
 
-        The estimate is computed by FEOLS's machinery (the point estimates do not depend on
-        the VCE); the LEVERAGE-based covariance is then rebuilt on the full design in
-        ``_with_intercept``, which is where the design already exists.
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster', 'jackknife', 'bootstrap'} or None, optional
+            Stata ``vce()``; ``None`` uses the Stata default (HC1 under pweights,
+            otherwise nonrobust). ``'jackknife'``/``'bootstrap'`` refit on
+            resampled estimation frames. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES`` plus the leverage and
+            resampling values that ``areg`` supports.
+        cov_kwds : mapping or None, optional
+            Cluster specification ``{"cluster": ...}`` (alias ``{"groups": ...}``).
+        ssc : SSC or None, optional
+            Stata small-sample settings.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+        tolerance : float or None, optional
+            Stata ``tolerance(#)`` for the absorption iteration; must lie in
+            ``(0, 1)``. With one absorbed variable it changes nothing measured.
+        iterate : int or None, optional
+            Stata ``iterate(#)``; a positive integer. With one absorbed
+            variable Stata prints "option iterate() ignored" and estimates do
+            not change.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (including ``_cons``), Stata ``areg`` standard errors,
+            and the absorbed-variable F test unless suppressed.
+
+        Raises
+        ------
+        ValueError
+            If ``iterate`` is not a positive integer or ``tolerance`` is outside
+            ``(0, 1)``.
+
+        Notes
+        -----
+        Mirrors Stata's ``areg`` (``areg.sthlp``). Measured on StataNow 19.5:
+        ``vce(jackknife)`` se .0455197 and ``vce(bootstrap)`` se .0496488
+        against default .0419203, with the same point estimate .509424;
+        ``HC2`` se .069765 vs HC1 .069568. ``iterate()`` produces only a note
+        for a single absorbed variable (``areg.sthlp``).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Areg.from_formula("y ~ x", data, absorb="firm")
+            res = model.fit(cov_type="HC2")
+            res.params  # Stata: areg y x, absorb(firm) vce(hc2)
         """
 
         # JACKKNIFE/BOOTSTRAP ARE REFIT FROM THE FRAME, not asked of the backend: it exposes neither, but the

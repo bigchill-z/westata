@@ -123,7 +123,87 @@ def _margin_rate(value: float, decimals: int, end_column: int, used: int) -> str
 
 @dataclass
 class MarginsResults:
-    """One row of a ``margins`` table plus its covariance."""
+    """One row of a Stata ``margins`` table, with its table context.
+
+    Returned by :func:`margins` (a single-row call returns one bare instance;
+    multiple rows are wrapped in :class:`MarginsTable`). ``str()`` renders the
+    Stata margins table; ``to_dict()`` maps to the rows of Stata's ``r(table)``
+    (``b``, ``se``, ``t``, ``p``, ``ll``, ``ul``).
+
+    Attributes
+    ----------
+    label : str
+        Row label: the covariate name for a marginal effect, ``_cons`` for a
+        single predictive margin (Stata's spelling), or a group/at() label.
+    estimate : float
+        The margin: an average marginal effect, elasticity, or adjusted
+        prediction.
+    std_err : float
+        Delta-method standard error ``sqrt(G V G')`` (Stata ``vce(delta)``).
+    statistic : float
+        ``estimate / std_err``, labelled t or z per the model's distribution.
+    pvalue : float
+        Two-sided p-value.
+    ci_lower, ci_upper : float
+        Confidence bounds at ``level``.
+    prediction : str
+        The prediction type whose margin was computed (e.g. ``"pr"``, ``"xb"``).
+    title : str
+        Stata's table title: ``"Average marginal effects"``,
+        ``"Conditional marginal effects"`` (atmeans/at()), or
+        ``"Predictive margins"``.
+    nobs : float
+        Sample size printed on the title line: ``e(N)`` (weighted count) unless
+        ``noweights=True``, then the row count.
+    vce_label : str
+        VCE label for the ``Model VCE:`` line (e.g. ``"OIM"`` for ML models under
+        nonrobust VCE); empty when not established.
+    expression : str
+        The ``Expression:`` line, e.g. ``"Pr(y), predict()"`` or an explicit
+        ``expression()`` chain.
+    variables : tuple of str
+        The ``dy/dx wrt:`` covariate list (empty for predictive margins).
+    column_label : str
+        Column heading (``"dy/dx"``, ``"Margin"``, or an elasticity label).
+    stat_label : {'t', 'z'}
+        Statistic column label from the model's distribution.
+    at_means : tuple of (str, float, bool)
+        ``At:`` values Stata prints under ``atmeans``/``at()``; the bool marks a
+        sample mean (which gets a ``(mean)`` suffix).
+    noatlegend : bool
+        Whether ``noatlegend`` suppressed the ``At:`` lines while keeping the
+        Conditional title and numbers.
+    level : float
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``); drives
+        the printed interval header.
+    nose : bool
+        Whether ``nose`` dropped standard errors and everything derived from
+        them, leaving a single-column table.
+
+    See Also
+    --------
+    margins : Compute these rows.
+    MarginsTable : The multi-row wrapper.
+
+    Notes
+    -----
+    Mirrors Stata's ``margins`` (``[R] margins``; ``margins.sthlp``). Standard
+    errors use the delta method against the model's VCE, Stata's ``vce(delta)``
+    default. Every table detail was measured against captured StataNow 19.5
+    output: seven-decimal cells with trailing zeros dropped, ``level(90)``
+    moving only the interval header and bounds, and ``nose`` removing the
+    ``Model VCE:`` line and the Delta-method banner. ``to_dict()`` uses ``t``
+    as the statistic key because this object does not carry the t/z flag; use
+    ``str()`` when the printed label matters.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        row = margins(model, dydx="x1")  # Stata: margins, dydx(x1)
+        row.estimate, row.std_err, row.pvalue
+    """
 
     label: str
     estimate: float
@@ -219,7 +299,7 @@ class MarginsResults:
 
 
 class MarginsTable(list):
-    """A whole ``margins`` table: N rows rendered as ONE Stata table.
+    """A whole Stata ``margins`` table: N rows rendered as ONE table.
 
     Subclasses ``list`` on purpose. ``margins()`` has always returned a plain list when it
     produced several rows and a bare result when it produced one, and callers rely on that
@@ -230,6 +310,35 @@ class MarginsTable(list):
     A single-row call still returns a bare :class:`MarginsResult`, which is not a list; its
     ``__str__`` builds a one-row ``MarginsTable`` and renders that, so both shapes print the
     same table.
+
+    Attributes
+    ----------
+    (inherited from ``list``) : MarginsResults
+        One :class:`MarginsResults` per row, in table order. All table context
+        (title, N, VCE label, expression) is carried on each row; ``render()``
+        reads it from the first row.
+
+    See Also
+    --------
+    margins : Compute these rows.
+    MarginsResults : A single row.
+
+    Notes
+    -----
+    Mirrors Stata's ``margins`` (``[R] margins``). Rendering reproduces the
+    measured StataNow 19.5 layout: leading blank lines, a right-aligned
+    ``Number of obs = N`` on the title line, the ``Delta-method`` banner, and
+    values ending at fixed columns 25/36/45/53/66/78. ``to_dict()`` returns a
+    LIST (one dict per row), since collapsing a list object would hide all but
+    the last row.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        rows = margins(model, dydx=["x1", "x2"])  # Stata: margins, dydx(x1 x2)
+        rows.to_frame()
     """
 
     def __str__(self) -> str:
@@ -1372,28 +1481,197 @@ def margins(
     estimtolerance: float | None = None,
     noestimcheck: bool | None = None,
 ) -> list[MarginsResults] | MarginsResults:
-    """Compute marginal effects or predictive margins.
+    """Marginal effects or predictive margins; Stata ``margins``.
+
+    Average marginal effects (``, dydx()``), conditional effects at fixed
+    covariate values (``, at()``), effects by group (``, over()``), and adjusted
+    predictions (``margins`` with no ``dydx``). Standard errors use the delta
+    method against the model's VCE, Stata's ``vce(delta)`` default:
+    ``Var = G V G'`` with ``G`` the gradient of the averaged statistic. Stata's
+    four derivative forms are recognized; only ``dydx`` (the derivative of the
+    response) plus the three elasticity forms ``eyex``/``dyex``/``eydx`` are
+    implemented, and at most one may be requested at a time. Not implemented
+    (raising rather than approximating): ``contrast()``, ``pwcompare()``, and
+    ``expression()`` chains beyond a whitelist of elementary transforms.
 
     Parameters
     ----------
-    dydx:
-        Name(s) of the covariates to differentiate with respect to.  Omit to
-        get adjusted predictions (``margins`` without ``dydx()``).
-    at:
-        ``{"z": 1}`` fixes covariates at the given values before averaging.
-    over:
-        Column name (or index array) defining groups to report separately.
-    exog, param_names:
-        The design matrix and its column names.  If omitted, the estimator must
-        have stored them; otherwise a clear error is raised.
-    factor_vars:
-        Names that are factor (dummy) variables.  Stata reports the *discrete
-        change* for these (prediction at 1 minus prediction at 0) rather than a
-        derivative; passing them switches to that definition.
-    outcome:
+    result : fitted result
+        The fitted model. Must expose ``params``, ``cov_params()``, ``df_resid``
+        and either a retained ``design_matrix`` or explicit ``exog``/
+        ``param_names``.
+    dydx : str or sequence of str or None, optional
+        Stata's ``dydx(varlist)``: covariates to differentiate with respect to.
+        ``"*"`` means every non-constant covariate. Omit for adjusted
+        predictions (``margins`` without ``dydx``). A space-separated string is
+        split into covariates.
+    eyex : str or sequence of str or None, optional
+        Stata's ``eyex(varlist)``: elasticity ``d ln(response) / d ln(x)``.
+    dyex : str or sequence of str or None, optional
+        Stata's ``dyex(varlist)``: semi-elasticity ``d response / d ln(x)``.
+    eydx : str or sequence of str or None, optional
+        Stata's ``eydx(varlist)``: semi-elasticity ``d ln(response) / d x``.
+        Only one of ``dydx``/``eyex``/``dyex``/``eydx`` may be given.
+    at : mapping or None, optional
+        Stata's ``at()``: ``{"z": 1}`` fixes a covariate before averaging; a
+        sequence of values expands into one scenario per value, and several
+        sequences into their Cartesian product (``margins.sthlp:995-1005``).
+        Mutually exclusive with ``atmeans``.
+    atmeans : bool, default=False
+        Stata's ``atmeans``: fix every covariate at its SAMPLE MEAN (weighted
+        means when the fit carried weights) and report a conditional effect.
+    over : str or None, optional
+        Stata's ``over(varname)``: a column name (or label array) defining
+        groups to report separately.
+    exog : ndarray or None, optional
+        The design matrix. When omitted it is taken from
+        ``result.design_matrix``; a result that did not retain it raises
+        ``UnsupportedError``.
+    param_names : sequence of str or None, optional
+        Column names of ``exog``. When omitted taken from
+        ``result.design_matrix``; required when ``exog`` is given explicitly.
+    expression : str or None, optional
+        Stata's ``expression()``: a chain of whitelisted transforms around
+        ``predict()``, e.g. ``"exp(predict())"``; functions are
+        exp/log/sqrt/square/invlogit (source: ``_EXPRESSION_FUNCTIONS`` in
+        ``westata.postestimation.margins``). Applied per observation before
+        averaging (measured: ``exp(predict(xb))`` reports ``mean(exp(eta_i))``,
+        not ``exp(mean(eta_i))``).
+    vce : {'delta', 'unconditional'} or None, optional
+        Stata's ``vce()`` method. ``'delta'`` (the default) is the standard
+        delta method; ``'unconditional'`` additionally allows for covariate
+        sampling variation and is refused unless the fit used robust /
+        semirobust / linearized SEs (Stata's ``r(322)``). Enum source: the
+        inline literal check in ``westata.postestimation.margins.margins``
+        (there is no named module constant for this pair).
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``).
+        Stata accepts 10–99.99 inclusive; normalized via
+        ``westata._level.normalize_level``.
+    df : float or None, optional
+        Denominator degrees of freedom for t-based inference; defaults to
+        ``result.df_resid``.
+    predict_kind : str or None, optional
+        Prediction type to differentiate, e.g. ``"xb"``, ``"pr"``, ``"n"`` or
+        ``"e"``; ``"default"`` (Stata's ``e(marginsok)`` keyword) resolves to
+        the model's default. The set of valid types is model-specific: see
+        ``westata.postestimation.predict.SUPPORTED_TYPES`` and the per-model
+        defaults in ``westata.postestimation.predict.DEFAULT_PREDICT``. When
+        ``None``, the model's default is used.
+    factor_vars : sequence of str or None, optional
+        Names of factor (dummy) variables. Stata reports the *discrete change*
+        (prediction at 1 minus prediction at 0) for these, not a derivative;
+        naming them switches to that definition.
+    outcome : int or None, optional
         Ordered models only: the category whose probability ``predict, pr``
-        refers to (Stata's ``predict, pr outcome(#k)``).  ``None`` is Stata's
+        refers to (Stata's ``predict, pr outcome(#k)``). ``None`` is Stata's
         default, category 1.
+    asbalanced : bool, default=False
+        Stata's ``asbalanced``: replace the observed factor distribution with a
+        balanced one. For a derivative this changes only the FACTOR part
+        (``eta_i = b0 + b_x x_i + mean(level coefficients)``); the fully
+        balanced design is a different object and is not used here.
+    within : str or sequence or None, optional
+        Stata's ``within(varlist)``: group by the joint values of nested
+        variables. Variables must be model covariates (Stata raises ``r(111)``
+        otherwise). One variable equals ``over``; several express nesting that
+        ``over`` cannot.
+    subpop : str or array_like or None, optional
+        Stata's ``subpop()``: restrict the observations averaged over while the
+        model and its VCE stay full-sample. Zero or missing excludes.
+    nose : bool, default=False
+        Stata's ``nose``: suppress standard errors and everything derived from
+        them, leaving a single-column table with no ``Model VCE:`` line or
+        Delta-method banner.
+    noesample : bool, default=False
+        Stata's ``noesample``: report over the WHOLE dataset using the
+        estimation sample's coefficients. Refused with ``UnsupportedError``
+        because this package retains only the estimation sample.
+    noatlegend : bool, default=False
+        Stata's ``noatlegend``: drop the ``At:`` legend lines while keeping the
+        Conditional title and numbers.
+    noweights : bool, default=False
+        Stata's ``noweights``: report ``Number of obs`` as the plain row count
+        rather than the fweight-expanded ``e(N)``.
+    chainrule : bool or None, optional
+        Stata's ``chainrule``. Refused with ``UnsupportedError`` when set: this
+        package's gradient is analytic or a Richardson-extrapolated central
+        difference, so there is no two-stage chain rule to select.
+    nochainrule : bool or None, optional
+        Stata's ``nochainrule``. Refused with ``UnsupportedError`` for the same
+        reason as ``chainrule``.
+    estimtolerance : float or None, optional
+        Stata's ``estimtolerance(#)``: tolerance for estimability checks.
+        Refused with ``UnsupportedError`` when set; no estimability check is
+        performed.
+    noestimcheck : bool or None, optional
+        Stata's ``noestimcheck``. Refused with ``UnsupportedError`` for the
+        same reason as ``estimtolerance``.
+
+    Returns
+    -------
+    MarginsResults or MarginsTable
+        A single row for one margin, or a ``MarginsTable`` (a ``list`` of
+        ``MarginsResults``) for several rows / ``at()`` scenarios / groups.
+        Rows carry ``estimate``, ``std_err``, ``statistic``, ``pvalue``,
+        ``ci_lower``, ``ci_upper`` and table context; ``to_dict()`` maps to
+        Stata's ``r(table)`` rows.
+
+    Raises
+    ------
+    UnsupportedError
+        A named design/weight was not retained (``exog``/``param_names``
+        absent), or an inapplicable option was set (``noesample``,
+        ``chainrule``, ``nochainrule``, ``estimtolerance``, ``noestimcheck``).
+    ConsistencyError
+        ``vce('unconditional')`` after a non-robust fit (Stata's ``r(322)``),
+        or a bad ``subpop``/``within`` selection.
+    ValueError
+        ``dydx`` names an unknown column, two derivative forms were requested,
+        ``at`` and ``atmeans`` were combined, an elasticity divides by a zero
+        or negative fitted value, or ``level`` is outside [10, 99.99].
+    KeyError
+        A named ``at()``/``dydx``/``over`` column is not in the design/data.
+
+    See Also
+    --------
+    MarginsResults : A single margin row.
+    MarginsTable : The multi-row table.
+    westata.postestimation.contrast.contrast : ANOVA-style contrasts of factor
+        levels.
+
+    Notes
+    -----
+    Mirrors Stata's ``margins`` (``[R] margins``; ``margins.sthlp``), with the
+    delta-method VCE as the default. Extensive values were MEASURED against
+    captured StataNow 19.5 output and are reproduced here rather than guessed:
+
+    * ``atmeans`` is exact (logit on grilic: ``s`` is -.0135868 at the means
+      vs -.0135532 averaged); means are WEIGHTED under ``fweight`` (child
+      .0495229, not .3333333 on the collapsed titanic rows).
+    * ``asbalanced`` for a derivative matches every printed digit on a 600-obs
+      logit (predict .5173702, dydx(x) .1276616, eyex(x) -.0580203).
+    * ``subpop`` moves the point estimate AND standard error while the
+      covariance stays full-sample (dydx(x) .07947726/se .02825673 plain vs
+      .08001633/se .02857069 with ``subpop(sub)``).
+    * Frequency weights are expanded BEFORE means are taken (titanic
+      ``dydx(child)`` .1164165, ``atmeans`` .1476849, both matching Stata).
+    * ``vce(unconditional)`` differs from delta only in the fifth digit for a
+      nonlinear mean (logit .0191224 vs .0191230) and is bit-identical for a
+      linear mean; ``level`` is constrained to Stata's [10, 99.99].
+    * Prediction defaults are per model (``pr`` for logit/probit, ``n`` for
+      count, ``xb`` for tobit and linear models) per ``e(marginsok)``; using
+      ``xb`` for logit would turn an average marginal effect into a plain
+      coefficient.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        avg = margins(model, dydx="x1")             # Stata: margins, dydx(x1)
+        cond = margins(model, dydx="x1", at={"x2": 1})  # Stata: margins, dydx(x1) at(x2=1)
+        avg.estimate, cond.estimate
     """
 
     # `vce(unconditional)` IS ACCEPTED, WITH STATS'S OWN PRECONDITION. MEASURED on StataNow 19.5: Stata

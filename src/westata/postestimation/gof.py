@@ -44,15 +44,39 @@ __all__ = ["GofResults", "estat_gof"]
 class GofResults:
     """Stata's ``estat gof`` output for a Poisson fit.
 
+    Returned by :func:`estat_gof` after ``poisson`` (``poisgof.ado``).
+
     Attributes
     ----------
-    deviance, deviance_pvalue:
-        The likelihood-ratio (deviance) goodness-of-fit statistic and its
-        upper-tail chi-square p-value.
-    pearson, pearson_pvalue:
-        The Pearson statistic and its p-value.
-    df:
+    deviance : float
+        Likelihood-ratio deviance statistic (``r(chi2_d)``).
+    deviance_pvalue : float
+        Upper-tail chi-square p-value of the deviance (``r(p_d)``).
+    pearson : float
+        Pearson statistic ``sum (y-mu)^2/mu`` (``r(chi2_p)``).
+    pearson_pvalue : float
+        Upper-tail chi-square p-value of Pearson's statistic (``r(p_p)``).
+    df : float
         ``e(N) - e(df_m) - 1``, shared by both tests.
+
+    See Also
+    --------
+    estat_gof : Compute this result.
+    LfitResults : The logit/probit Pearson goodness-of-fit result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat gof`` after ``poisson`` (``poisgof.ado``);
+    the formulas and table layout were transcribed from that ado. Stata has no
+    ``estat gof`` after other estimators in this context.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Poisson.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_gof(model)          # Stata: estat gof
+        res.deviance, res.pearson
     """
 
     __slots__ = (
@@ -126,12 +150,40 @@ class LfitResults:
 
     Attributes
     ----------
-    chi2, pvalue:
-        The Pearson statistic and its upper-tail chi-square p-value.
-    df:
-        ``m - k``.
-    patterns:
-        ``m``, the number of distinct covariate patterns.
+    chi2 : float
+        Pearson statistic over covariate patterns (``r(chi2)``).
+    pvalue : float
+        Upper-tail chi-square p-value (``r(p)``).
+    df : float
+        ``m - k`` (``r(df)``).
+    patterns : int
+        ``m``, the number of distinct covariate patterns (``r(m)``); under
+        ``group()`` this is the number of quantile classes actually used.
+    depvar : str
+        Response name printed in the ``Variable:`` line.
+    model_label : {'logistic', 'probit'}
+        Model kind printed in the table title (``lfit.ado:117-119``).
+    n_obs : int
+        Observation count the test was built on (``r(N)``).
+
+    See Also
+    --------
+    estat_gof : Compute this result.
+    GofResults : The Poisson deviance/Pearson goodness-of-fit result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat gof`` after ``logit``/``probit``, dispatched
+    through ``lfit.ado``. Formulas and table layout were transcribed from that
+    ado; this is a different test from the Poisson ``poisgof.ado`` deviance.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_gof(model, group=10)  # Stata: estat gof, group(10)
+        res.chi2, res.df
     """
 
     __slots__ = ("chi2", "pvalue", "df", "patterns", "depvar", "model_label", "n_obs")
@@ -423,26 +475,63 @@ def estat_gof(
 ) -> "GofResult | LfitResult":
     """Stata's ``estat gof`` after ``poisson``.
 
+    After ``poisson`` computes the deviance and Pearson statistics via
+    ``poisgof.ado``; after ``logit``/``probit`` Stata dispatches ``gof`` to
+    ``lfit.ado`` (a Pearson test over covariate patterns, or the
+    Hosmer-Lemeshow test with ``group()``). Option mapping: Stata's ``,
+    pearson`` is implicit here, ``, group(#)`` becomes ``group=``; ``y=``/``mu=``
+    let the response and fitted mean be supplied explicitly.
+
     Parameters
     ----------
-    result:
-        A fitted :class:`~westata.estimators.discrete.Poisson` result.
-    y, mu:
-        The response and the fitted mean.  ``mu`` defaults to
-        ``result.fittedvalues``; ``y`` defaults to ``mu + result.resid`` (which
-        is exact for these fits).  Pass them explicitly when the result does not
-        retain a usable residual.
+    result : fitted discrete result
+        A ``poisson``, ``logit`` or ``probit`` fit.
+    y : array-like or None, optional
+        Response counts. ``None`` uses ``mu + result.resid`` (Poisson branch).
+    mu : array-like or None, optional
+        Fitted mean. ``None`` uses ``result.fittedvalues`` (Poisson branch).
+    group : int or None, optional
+        Number of quantile classes for the Hosmer-Lemeshow test after
+        ``logit``/``probit`` (Stata's ``, group(#)``). Not valid after
+        ``poisson``.
 
     Returns
     -------
-    GofResult
-        ``str(...)`` prints Stata's two-block table; ``.to_dict()`` returns the
-        ``r()`` names.
+    GofResults or LfitResults
+        ``GofResults`` (Poisson) carries ``deviance``/``deviance_pvalue``,
+        ``pearson``/``pearson_pvalue`` and ``df``; ``LfitResults`` (logit/probit)
+        carries ``chi2``/``pvalue``, ``df``, ``patterns``, ``depvar``,
+        ``model_label`` and ``n_obs``. ``str(...)`` prints Stata's table and
+        ``to_dict()`` returns the ``r()`` names.
 
     Raises
     ------
     NotImplementedError
-        For any non-Poisson result, because Stata has no such command there.
+        For a non-Poisson/non-logit/non-probit result, because Stata has no
+        such command there.
+    ValueError
+        For ``group()`` after ``poisson``, misaligned ``y``/``mu``, a
+        non-positive fitted mean, or ``group < 2``.
+
+    See Also
+    --------
+    estat_ic : Information criteria.
+
+    Notes
+    -----
+    Stata's ``estat gof`` exists only via each command's own estat program:
+    ``poisson`` -> ``poisgof.ado`` (deviance), ``logit``/``probit`` ->
+    ``lfit.ado`` (Pearson over covariate patterns). ``nbreg`` offers no
+    ``estat gof``. Values were transcribed from those ados; no Stata-match
+    claim beyond the documented formulas is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Poisson.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_gof(model)          # Stata: estat gof
+        res.deviance, res.pearson
     """
 
     # ``logit_estat.ado:17-19`` dispatches ``gof`` to ``lfit``, which is a Pearson

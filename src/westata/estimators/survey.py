@@ -165,14 +165,35 @@ class SurveyDesign:
         constant within it); a value in ``(0, 1]`` is read as the sampling rate,
         following Stata's ``fpc()`` convention.
     singleunit:
-        ``"certainty"``, ``"scaling"``, ``"centered"`` or ``"missing"``; see the
-        module docstring.
+        Single-PSU-in-stratum strategy: ``"certainty"``, ``"scaling"``,
+        ``"centered"`` or ``"missing"``. Enum source:
+        ``westata.estimators.survey.SINGLEUNIT_STRATEGIES``.
+
+    Attributes
+    ----------
+    psu, strata, weights, fpc, poststrata, postweight, subpop : str or None
+        Column names recorded by ``svyset`` (data is applied per-frame later).
+    singleunit : str
+        Validated single-PSU strategy (see Parameters).
+    dof : int or None
+        Design degrees-of-freedom override (Stata's ``dof()``).
+    bsrweight : object or None
+        Replicate-weight columns (Stata's ``bsrweight()``).
+    vce : str
+        Variance estimator (``"linearized"`` by default).
 
     Notes
     -----
     The dataclass records *names*, not data, so one design can be applied to any
     frame carrying those columns.  ``__post_init__`` validates the strategy, so
     ``svyset, singleunit(typo)`` fails immediately rather than mid-estimation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        design = SurveyDesign("psu", strata="stratum", weights="w")  # Stata: svyset psu [pw=w], strata(stratum)
+        est = SurveyMean("y", frame, design)                         # Stata: svy: mean y
     """
 
     psu: str
@@ -872,6 +893,22 @@ class SurveyMean(_SvyCommand):
     ``psi_i = w_i (y_i - ybar) / sum(w)``.  Both the weight and the centring are
     part of the linearisation; see the module docstring and
     ``test_mean_requires_the_weight_inside_the_influence``.
+
+    Attributes
+    ----------
+    _params : numpy.ndarray
+        Weighted means, one per variable.
+    _param_names : list of str
+        Variable names (Stata's row names).
+    _layout : SurveyLayout
+        Resolved survey design (strata, PSUs, weights, degrees of freedom).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = SurveyMean("y", frame, design)   # Stata: svy: mean y
+        res = est.fit()
     """
 
     _model_name = "svy: mean"
@@ -942,6 +979,18 @@ class SurveyTotal(SurveyMean):
     is part of the answer.  Unlike :class:`SvyMean` the influence is **not**
     centred on the estimate -- doing so inflates ``V`` by five orders of
     magnitude on the fixture design.
+
+    Attributes
+    ----------
+    _params, _param_names, _layout
+        See :class:`SurveyMean`; the estimate here is the unnormalised total.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = SurveyTotal("y", frame, design)   # Stata: svy: total y
+        res = est.fit()
     """
 
     _model_name = "svy: total"
@@ -1026,6 +1075,18 @@ class SurveyProportion(SurveyMean):
     joint covariance, matching Stata's table layout: the levels of a binary
     variable get identical standard errors and perfectly negatively correlated
     estimates, because each is the mean of its indicator.
+
+    Attributes
+    ----------
+    _params, _param_names, _layout
+        See :class:`SurveyMean`; one proportion per level of the variable.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = SurveyProportion("race", frame, design)  # Stata: svy: proportion race
+        res = est.fit()
     """
 
     _model_name = "svy: proportion"
@@ -1211,6 +1272,22 @@ class SurveyRegress(_SvyCommand):
     is new.  The influence function is
     ``psi_i = (X'WX)^-1 w_i x_i e_i``: both the weight and the inverse
     cross-product belong to the linearisation.
+
+    Attributes
+    ----------
+    _params : numpy.ndarray
+        Weighted least-squares coefficients.
+    _param_names : list of str
+        Regressor names (Stata's row names).
+    _layout : SurveyLayout
+        Resolved survey design (strata, PSUs, weights, degrees of freedom).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = SurveyRegress(frame, "y ~ x1 + x2", design)  # Stata: svy: regress y x1 x2
+        res = est.fit()
     """
 
     _model_name = "svy: regress"
@@ -1510,6 +1587,22 @@ class SurveyLogit(_SvyCommand):
     exact maximiser (gradient ``8e-15``).  A conformance tolerance tighter than
     ``1e-9`` would therefore assert something untrue about Stata rather than
     about westata.
+
+    Attributes
+    ----------
+    _params : numpy.ndarray
+        Pseudo-maximum-likelihood coefficients.
+    _param_names : list of str
+        Regressor names (Stata's row names).
+    _layout : SurveyLayout
+        Resolved survey design (strata, PSUs, weights, degrees of freedom).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        est = SurveyLogit(frame, "y ~ x1 + x2", design)  # Stata: svy: logit y x1 x2
+        res = est.fit()
     """
 
     _model_name = "svy: logit"

@@ -1,24 +1,32 @@
-"""Im-Pesaran-Shin panel unit-root test, transliterated from Stata's own source.
+"""
+    Im-Pesaran-Shin panel unit-root test (Stata ``xtunitroot ips``).
 
-The implementation follows ``ado/base/_/_xturips.ado`` line for line. That file is plain
-readable Stata, not a compiled binary, so nothing had to be reverse engineered: the
-algorithm, the IPS tables and the interpolation rule are all quoted from it.
+    The implementation follows ``ado/base/_/_xturips.ado`` line for line. That
+    file is plain readable Stata, not a compiled binary, so the algorithm, the
+    IPS tables and the interpolation rule are quoted from it rather than
+    inferred. For the no-lags branch, each panel ``i`` contributes
 
-For the no-lags branch (``lags`` not given), per panel ``i``:
+        t_i    = b_i / se(b_i)
+        t~_i   = b_i / (se(b_i)/rmse_i) * sd(D.y_i)
+        t-bar  = mean_i t_i,   t~-bar = mean_i t~_i
+        Z-t-bar    = sqrt(N) * (t-bar  - mu)  / sqrt(var)
+        Z-t~-bar   = sqrt(N) * (t~-bar - mu~) / sqrt(var~)
 
-    t_i   = b_i / se(b_i)                       from regress  D.y  L.y  [trend]  [D.lags]
-    t~_i  = b_i / (se(b_i)/rmse_i) * sd(D.y_i)   t-tilde replaces rmse with sd(D.y)
-    t-bar   = mean_i t_i
-    t~-bar  = mean_i t~_i
-    Z-t-bar     = sqrt(N) * (t-bar  - mu)  / sqrt(var)
-    Z-t~-bar    = sqrt(N) * (t~-bar - mu~) / sqrt(var~)
+    where ``mu``/``var`` and ``mu~``/``var~`` come from the two ``_ipstab1``
+    tables, interpolated linearly in ``T`` exactly as ``_ipstab1`` does.
+    ``tsset`` requirements are expressed by the ``entity``/``time`` columns.
 
-``mu``/``var`` come from the table keyed on ``T`` and ``mu~``/``var~`` from the second
-table; both are interpolated linearly in ``T`` between the tabulated points, exactly as
-``_ipstab1`` does.
-
-Reported by Stata and reproduced here: ``tbar``, ``ttildebar``, ``zt``, ``zttildebar``,
-``p_zttildebar``, the three exact critical values, and N/N_g/N_t.
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot ips``; the tables and interpolation are
+    from ``_xturips.ado`` / ``_ipstab1``. The Z statistics, t-bar and
+    t-tilde-bar are reproduced from the ado's formulas; the fixed-N exact
+    critical values (IPS Table 2) are NOT implemented and
+    :func:`_critical_values` raises instead of returning a wrong number.
+    The exact-T quantities were checked against captured StataNow 19.5 output;
+    no numeric-consistency claim is made for values that were not measured.
+    Reference: Im, Pesaran and Shin (2003), Journal of Econometrics 115:53-74.
+    
 """
 
 from __future__ import annotations
@@ -76,7 +84,55 @@ _IPS_TILDE_MEAN_VAR: tuple[tuple[float, float, float], ...] = (
 
 @dataclass(frozen=True)
 class IpsResults(ResultSerialisation):
-    """Result of the Im-Pesaran-Shin test (Stata ``xtunitroot ips``)."""
+    """
+    Result of the Im-Pesaran-Shin test (Stata ``xtunitroot ips``).
+
+    Returned by :func:`im_pesaran_shin`. Field names mirror the ``r()``
+    scalars Stata stores after ``xtunitroot ips``.
+
+    Attributes
+    ----------
+    tbar : float
+        Mean of the per-panel t statistics (Stata ``r(tbar)``).
+    ttildebar : float
+        Mean of the per-panel t-tilde statistics (``r(ttildebar)``).
+    zt : float
+        Z-t-bar statistic, standardised with the t table.
+    zttildebar : float
+        Z-t-tilde-bar statistic (Stata's reported ``r(Zt)``), the one used for
+        inference.
+    pvalue : float
+        Upper-tail p-value of ``zttildebar`` (Stata ``r(p)``).
+    critical : dict of str to float
+        Exact critical values keyed by level; empty because IPS Table 2 is
+        not implemented (see :func:`_critical_values`).
+    n_groups, n_periods, observations : int
+        Number of panels, mean periods per panel, and total regression
+        observations (Stata ``r(N_g)``, ``r(N_t)``, ``r(N)``).
+    mean_t, var_t : float
+        Mean/variance interpolated from ``_ipstab1`` table 1 at each panel's
+        ``T``, then averaged over panels; used by ``zt``.
+    mean_ttilde, var_ttilde : float
+        Same from table 2; used by ``zttildebar``.
+
+    See Also
+    --------
+    im_pesaran_shin : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot ips`` (``_xturips.ado``). The Z statistics were
+    measured against captured StataNow 19.5 output; the exact critical values
+    are deliberately absent rather than approximated.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = im_pesaran_shin(panel, variable="y", entity="id", time="year")
+        res.zttildebar, res.pvalue   # Stata: xtunitroot ips y
+    
+    """
 
     tbar: float
     ttildebar: float
@@ -103,15 +159,31 @@ class IpsResults(ResultSerialisation):
 
     @property
     def r(self) -> dict[str, Any]:
-        """Stata's ``r()`` scalars for ``xtunitroot ips``.
+        """
+    Stata's ``r()`` scalars for ``xtunitroot ips``.
 
-        Names from ``xtunitroot.sthlp:832``: ``r(N)``, ``r(N_g)``, ``r(N_t)``,
-        ``r(tbar)``, ``r(cv_1)``/``r(cv_5)``/``r(cv_10)``, plus the macros
-        ``r(test)``/``r(demean)``/``r(deterministics)``.
+    Names follow ``xtunitroot.sthlp:832``: ``r(N)``, ``r(N_g)``, ``r(N_t)``,
+    ``r(tbar)``, ``r(cv_1)``/``r(cv_5)``/``r(cv_10)``, plus the macros
+    ``r(test)``/``r(demean)``/``r(deterministics)``. ``r(Zt)`` holds
+    ``zttildebar`` and ``r(p)`` its p-value.
 
-        The Z statistic is stored as ``r(Zt)`` on the strength of the same
-        naming family as ``dfuller``; ``r(p)`` carries its p-value and
-        ``r(lags)`` the average lag order.
+    Returns
+    -------
+    dict of str to float or str
+        Scalar ``r()`` payload; ``cv_*`` keys appear only when critical
+        values were supplied.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot ips``. Values come directly from the measured result
+    attributes; no additional Stata-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result.r["tbar"]   # Stata: return list after xtunitroot ips y
+    
         """
 
         payload: dict[str, Any] = {
@@ -189,17 +261,74 @@ def im_pesaran_shin(
     lags: int | None = None,
     level: float = 0.05,
 ) -> IpsResults:
-    """Im-Pesaran-Shin panel unit-root test.
+    """
+    Im-Pesaran-Shin panel unit-root test; Stata ``xtunitroot ips``.
+
+    The implementation follows ``ado/base/_/_xturips.ado`` line for line.
+    Each panel runs an ADF regression of ``D.y`` on ``L.y`` (with optional
+    lagged differences and a trend, always with a constant), producing a t
+    and a t-tilde statistic. ``t-tilde`` replaces the regression's RMSE with
+    the sample standard deviation of ``D.y``. The two panel means are
+    standardised to Z statistics using interpolation of the ``_ipstab1``
+    tables in ``T``. The null is a unit root in every panel.
 
     Parameters
     ----------
-    trend:
-        Include a linear trend in each panel's ADF regression (Stata ``trend``).
-    demean:
-        Remove the cross-sectional mean before running the per-panel regressions
-        (Stata ``demean``), which is the IPS test with cross-sectional means removed.
-    lags:
-        Number of lagged differences. ``None`` reproduces Stata's default of none.
+    data : pandas.DataFrame
+        Long panel; must contain ``variable``, ``entity`` and ``time``.
+        Missing values are dropped listwise and rows sorted by entity/time.
+    variable : str
+        Name of the outcome column. Stata's ``depvar``.
+    entity : str
+        Panel identifier, Stata's ``tsset`` panel variable.
+    time : str
+        Time identifier, Stata's ``tsset`` time variable.
+    trend : bool, default=False
+        Include a linear trend in each panel's ADF regression (Stata
+        ``, trend``).
+    demean : bool, default=False
+        Subtract the cross-sectional mean at each period before the
+        per-panel regressions (Stata ``, demean``).
+    lags : int or None, optional
+        Number of lagged differences; ``None`` uses the ado's default of
+        none (``lags(0)``).
+    level : float, default=0.05
+        Significance level retained for reporting. The exact IPS Table 2
+        critical values for fixed N are not implemented; see
+        :class:`IpsResults`.
+
+    Returns
+    -------
+    IpsResults
+        Carries ``tbar``, ``ttildebar``, ``zt``, ``zttildebar``, ``pvalue``
+        and the ``r()``-style ``critical`` mapping; ``r`` exposes Stata's
+        scalar names.
+
+    Raises
+    ------
+    ConsistencyError
+        Missing columns, an empty sample, or no panel with enough
+        observations for the ADF regression.
+    UnsupportedError
+        From :func:`_critical_values` when fixed-N exact critical values
+        are requested; they are deliberately not implemented.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtunitroot ips`` (``_xturips.ado``, ``_ipstab1``).
+    The t-bar/t-tilde and Z statistics follow the ado's transcribed formulas;
+    the exact-T quantities were verified against captured StataNow 19.5
+    output. No claim of agreement is made for critical values, which are not
+    provided.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = im_pesaran_shin(panel, variable="y", entity="id", time="year",
+                              demean=True)
+        res.zttildebar              # Stata: xtunitroot ips y, demean
+    
     """
 
     for column in (variable, entity, time):

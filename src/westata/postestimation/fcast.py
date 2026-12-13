@@ -91,11 +91,60 @@ def _normal_quantile(level: float) -> float:
 
 @dataclass
 class FcastResults:
-    """What ``fcast compute`` produces: point forecasts plus their inference.
+    """Result of Stata's ``fcast compute``: point forecasts plus inference.
 
-    ``values`` is ``(steps, neqs)`` in the model's own variable order, and each companion
-    array has the same shape.  ``prefix`` is the name prefix Stata's subcommand takes, so a
-    caller can turn the object into the four variables Stata would have written.
+    Returned by :func:`westata.postestimation.var_fcast.fcast_compute` and
+    :func:`westata.postestimation.vec_fcast.vec_fcast_compute`. ``prefix`` is
+    Stata's positional name prefix, so the object can be turned into the
+    four variables Stata writes.
+
+    Attributes
+    ----------
+    names : list of str
+        Endogenous variable names, in the model's own order.
+    prefix : str
+        Stata's ``fcast compute`` name prefix.
+    values : ndarray
+        Point forecasts, shape ``(steps, neqs)``.
+    standard_errors : ndarray
+        Forecast standard errors, shape ``(steps, neqs)``; NaN when
+        ``nose=True`` suppressed them.
+    lower, upper : ndarray
+        Confidence bounds, shape ``(steps, neqs)``; NaN under ``nose=True``.
+    level : float
+        Confidence level as a fraction (``0.95`` = Stata's ``level(95)``).
+    steps : int
+        Forecast horizon.
+    dynamic_from : int or None
+        First dynamic (in-sample-replaced) step, or ``None``.
+    differences : ndarray or None
+        First-differenced forecasts (after ``vec`` with ``differences``),
+        else ``None``.
+    parameter_term_included : bool
+        Whether SEs include the delta-method parameter term. Stata's
+        compiled ``_varfstd`` hides its internals, so these carry a
+        measured residual; ``False`` under ``nose=True``.
+
+    See Also
+    --------
+    fcast_compute : Compute VAR forecasts.
+    fcast_graph : Plot them (``fcast graph``).
+
+    Notes
+    -----
+    Mirrors the variables Stata's ``fcast compute`` writes:
+    ``prefix_varname`` and the ``_se``/``_lb``/``_ub`` suffixes (not
+    ``_lo``/``_hi``). Bounds are ``forecast +/- invnormal(1-alpha/2) * se``;
+    point forecasts were measured to 1e-11 against StataNow 19.5, while the
+    SE parameter term reproduces to about 0.5% -- a recorded residual, not
+    an exact-match claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = fcast_compute(fit, "f_", steps=4)  # Stata: fcast compute f_, step(4)
+        result.to_frame()
     """
 
     names: list[str]
@@ -114,7 +163,27 @@ class FcastResults:
     parameter_term_included: bool = True
 
     def to_frame(self) -> pd.DataFrame:
-        """The four variables Stata writes, as a frame with Stata's column names."""
+        """Return Stata's forecast variables as a DataFrame.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``prefix_varname``, ``_se``, ``_lb``, ``_ub`` for each
+            endogenous name, plus ``prefix + 'd' + varname`` when
+            differenced forecasts are present.
+
+        Notes
+        -----
+        Mirrors the variable names Stata's ``fcast compute`` writes; the
+        differenced name has no separator (``f_da``, not ``f_d_a``).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            frame = result.to_frame()  # Stata: f_ y1, f_y1_se, f_y1_lb, f_y1_ub
+            frame.head()
+        """
 
         columns: dict[str, np.ndarray] = {}
         for position, name in enumerate(self.names):
@@ -129,26 +198,85 @@ class FcastResults:
         return pd.DataFrame(columns)
 
     def as_stata_variables(self) -> dict[str, np.ndarray]:
-        """The same content keyed by Stata's variable names, without a frame wrapper."""
+        """Return the forecast arrays keyed by Stata's variable names.
+
+        Returns
+        -------
+        dict of str to ndarray
+            Same columns as :meth:`to_frame` as plain NumPy arrays.
+
+        Notes
+        -----
+        Mirrors Stata's ``fcast compute`` variable naming; see
+        :meth:`to_frame`.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            variables = result.as_stata_variables()  # Stata: f_y1, f_y1_se, ...
+            variables["f_y1"]
+        """
 
         frame = self.to_frame()
         return {column: frame[column].to_numpy() for column in frame.columns}
 
     def plot(self, **kwargs: Any) -> Any:
-        """Stata's ``fcast graph``; see :func:`westata.postestimation.fcast_graph.fcast_graph`."""
+        """Plot the forecasts -- Stata's ``fcast graph``.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Forwarded to
+            :func:`westata.postestimation.fcast_graph.fcast_graph`.
+
+        Returns
+        -------
+        Any
+            The matplotlib ``Figure`` (or ``Axes`` when ``ax`` is given).
+
+        See Also
+        --------
+        fcast_graph : The underlying plotting function.
+
+        Notes
+        -----
+        Mirrors Stata's ``fcast graph``; layout was measured against
+        StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            figure = result.plot()  # Stata: fcast graph f_y1 f_y2
+        """
 
         from westata.postestimation.fcast_graph import fcast_graph
 
         return fcast_graph(self, **kwargs)
 
     def summary(self) -> str:
-        """A readable report of the forecasts.
+        """A readable report of the forecasts (our own, not a Stata table).
 
-        Stata's ``fcast compute`` writes variables and prints nothing, so this is our own report;
-        its header names what is being forecast, matching the figure title. It used to read
-        "Dynamic forecasts, prefix 'f_', 10 step(s), 95% bounds", which restated the request
-        arguments -- the internal prefix and the horizon -- instead of saying what the numbers
-        are.
+        Stata's ``fcast compute`` writes variables and prints nothing; this
+        report names what is being forecast in its header, matching the
+        figure title, rather than restating the prefix and horizon.
+
+        Returns
+        -------
+        str
+            Multi-line report of each variable's forecast, SE and bounds.
+
+        Notes
+        -----
+        (no Stata equivalent): Stata's ``fcast compute`` is silent; this is
+        an additive convenience. Values shown are those of ``fcast compute``.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            print(result.summary())  # Stata: (no equivalent; list f_y1 f_y1_se ...)
         """
 
         header = (

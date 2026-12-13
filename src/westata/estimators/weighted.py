@@ -234,12 +234,68 @@ def weighted_binary(
     cov_type: str = "robust",
     groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ML for a binary logit or probit; return (params, covariance).
+    """Weighted ML for a binary logit or probit (Stata ``logit``/``probit`` with weights).
 
-    ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`): a frequency
-    weight uses ``w**1`` with the sum-of-weights factor, an importance or sampling weight uses
-    ``w**2`` with the row-count factor. Stata's ``logit y x [fw=w], vce(robust)`` and
-    ``logit y x [iw=w], vce(robust)`` really do differ (0.077588 vs 0.146307 on the same data).
+    Fits the weighted likelihood and returns the sandwich covariance Stata
+    reports for the requested ``vce()``.  ``weight_type`` selects the meat
+    exponent (see :func:`_weighted_covariance`): a frequency weight uses ``w**1``
+    with the sum-of-weights factor, an importance or sampling weight uses
+    ``w**2`` with the row-count factor.  Stata's ``logit y x [fw=w], vce(robust)``
+    and ``logit y x [iw=w], vce(robust)`` really do differ (0.077588 vs 0.146307
+    on the same data).
+
+    Parameters
+    ----------
+    y : ndarray
+        Binary response, 0/1, length ``n``.
+    design : ndarray
+        ``n x k`` design matrix (constant included when wanted).
+    weights : ndarray
+        Non-negative weights, one per row.
+    link : {'logit', 'probit'}
+        Stata command: ``logit`` or ``probit``.  Enum source: the accepted
+        literals in this function's body (``link == 'logit'`` / ``'probit'``).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
+        Stata weight prefix; sets the meat exponent.  Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
+    cov_type : {'robust', 'cluster', 'nonrobust', 'oim', 'iid'}, default='robust'
+        Stata ``vce()``: ``robust`` (default), ``cluster`` (needs ``groups``),
+        or the plain inverse-information VCE (``nonrobust``/``oim``/``iid``).
+        Enum source: the accepted literals in :func:`_weighted_covariance`.
+    groups : ndarray, optional
+        Cluster labels, one per row, required for ``cov_type='cluster'``
+        (Stata ``vce(cluster g)``).
+
+    Returns
+    -------
+    tuple of (ndarray, ndarray)
+        ``(params, covariance)``: length-``k`` coefficient vector and its
+        ``k x k`` covariance matrix.
+
+    Raises
+    ------
+    ConsistencyError
+        Unsupported ``link``, or clustered VCE without valid ``groups``.
+
+    See Also
+    --------
+    weighted_count : Weighted Poisson ML.
+    weighted_negative_binomial : Weighted NB1/NB2 ML.
+
+    Notes
+    -----
+    Mirrors Stata's ``logit``/``probit`` with ``[fw]``/``[aw]``/``[pw]``/``[iw]``
+    and ``vce(robust)``/``vce(cluster)``.  The probit per-observation score uses
+    ``y*phi/Phi - (1-y)*phi/(1-Phi)`` (not ``(y-mu)*phi/(mu(1-mu))``), and the
+    pweight factor is ``n/(n-1)``; both were measured against StataNow 19.5
+    (logit/probit coefficients and SEs agree to the printed digits).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        beta, V = weighted_binary(y, X, w, link="logit", weight_type="fweight")
+        # Stata: logit y x [fw=w], vce(robust)
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -504,11 +560,58 @@ def weighted_multinomial(
     cov_type: str = "robust",
     groups: "np.ndarray | None" = None,
 ) -> "tuple[np.ndarray, np.ndarray]":
-    """Weighted ML for mlogit; return (theta, covariance) with theta laid out outcome-major.
+    """Weighted ML for multinomial logit (Stata ``mlogit`` with weights).
 
-    ``weight_type`` selects the meat exponent, exactly as in :func:`_weighted_covariance`: the
-    FACTOR is n/(n-1) for a pweight or an iweight (``w**2`` meat) and sum(w)/(sum(w)-1) for a
-    fweight (``w**1`` meat).
+    Returns ``(theta, covariance)`` with ``theta`` laid out outcome-major:
+    one block of ``k`` coefficients per non-base outcome.  ``weight_type``
+    selects the meat exponent, exactly as in :func:`_weighted_covariance`: the
+    factor is ``n/(n-1)`` for a pweight or iweight (``w**2`` meat) and
+    ``sum(w)/(sum(w)-1)`` for an fweight (``w**1`` meat).
+
+    Parameters
+    ----------
+    codes : ndarray
+        Integer outcome codes, length ``n`` (0..``n_outcomes-1``).
+    design : ndarray
+        ``n x k`` design matrix.
+    weights : ndarray
+        Non-negative weights, one per row.
+    n_outcomes : int
+        Number of outcome categories (Stata's ``mlogit`` base outcome is the
+        highest code).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
+        Stata weight prefix; sets the meat exponent.  Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
+    cov_type : {'robust', 'cluster', 'nonrobust', 'oim', 'iid'}, default='robust'
+        Stata ``vce()``.  Enum source: the accepted literals in
+        :func:`_weighted_covariance`.
+    groups : ndarray, optional
+        Cluster labels for ``cov_type='cluster'``.
+
+    Returns
+    -------
+    tuple of (ndarray, ndarray)
+        ``(theta, covariance)``: coefficients (outcome-major) and covariance.
+
+    Raises
+    ------
+    ConsistencyError
+        Clustered VCE without valid ``groups``.
+
+    Notes
+    -----
+    Mirrors Stata's ``mlogit`` with weights and ``vce(robust)``/``vce(cluster)``.
+    The weighted sandwich follows Stata's convention: an fweight uses ``w**1``
+    with a sum-of-weights factor and a pweight/iweight uses ``w**2`` with a
+    row-count factor; the clustered meat is the same for every weight type,
+    measured against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        theta, V = weighted_multinomial(codes, X, w, n_outcomes=3, weight_type="pweight")
+        # Stata: mlogit y x [pw=w], vce(robust)
     """
 
     codes = np.asarray(codes, dtype=int).reshape(-1)
@@ -558,22 +661,66 @@ def weighted_ordered(
     groups: "np.ndarray | None" = None,
     weight_type: str = "pweight",
 ) -> tuple["np.ndarray", "np.ndarray"]:
-    """Weighted ML for ologit/oprobit; return (params, covariance).
+    """Weighted ML for ordered logit/probit (Stata ``ologit``/``oprobit`` with weights).
 
-    ``weight_type`` selects the meat exponent, exactly as in :func:`_weighted_covariance`. MEASURED
-    on StataNow 19.5 with the 300-row fixture whose weights average 3 and whose grouping variable has
-    7 clusters:
+    Returns ``(params, covariance)`` where ``params`` holds the ``k`` slopes
+    followed by ``n_cuts`` ordered cut points.  ``weight_type`` selects the meat
+    exponent, exactly as in :func:`_weighted_covariance`.  ``cov_type`` selects
+    Stata's VCE: ``nonrobust`` is the plain inverse information (used for an
+    aweight, whose mean-one scaling makes ``e(V)`` equal
+    ``vce(fweight)``'s V times ``mean(w)``), ``robust`` is ``vce(robust)`` or a
+    pweight, and ``cluster`` is ``vce(cluster g)``, which carries only ``G/(G-1)``
+    and is the same for every weight type.
 
-        ologit ord x [fw=w], vce(robust)    se 0.1011628 / 0.0870822 / 0.0801830   w**1, 900/899
-        ologit ord x [iw=w], vce(robust)    se 0.1990739 / 0.1673357 / 0.1568674   w**2, n/(n-1)
-        ologit ord x [fw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718   w**1, G/(G-1)
-        ologit ord x [iw=w], vce(cluster g) se 0.0493975 / 0.1500786 / 0.1641718   same as fw
+    Parameters
+    ----------
+    y : ndarray
+        Numeric outcome values, length ``n``.
+    design : ndarray
+        ``n x k`` design matrix.
+    weights : ndarray
+        Non-negative weights, one per row.
+    codes : ndarray
+        Integer outcome category codes, length ``n``.
+    n_cuts : int
+        Number of cut points (categories minus one).
+    link : {'ologit', 'oprobit'}
+        Stata command: ``ologit`` or ``oprobit``.  Enum source: the accepted
+        literals checked in this function's body.
+    cov_type : {'robust', 'cluster', 'nonrobust', 'oim', 'iid'}, default='robust'
+        Stata ``vce()``.  Enum source: the accepted literals in
+        :func:`_weighted_covariance`.
+    groups : ndarray, optional
+        Cluster labels for ``cov_type='cluster'``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
+        Stata weight prefix; sets the meat exponent.  Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
 
-    ``cov_type`` selects Stata's VCE: ``"nonrobust"`` is the plain inverse information (used for an
-    aweight, whose mean-one scaling is what makes ``e(V)`` come out as ``vce(fweight)``'s V times
-    ``mean(w)`` -- MEASURED exactly 3.0 on a fixture whose weights average 3), ``"robust"`` is
-    ``vce(robust)`` or a pweight, and ``"cluster"`` is ``vce(cluster g)``, which carries only
-    ``G/(G-1)`` and is the same for every weight type.
+    Returns
+    -------
+    tuple of (ndarray, ndarray)
+        ``(params, covariance)``: slopes and cuts, and their covariance.
+
+    Raises
+    ------
+    ConsistencyError
+        Unsupported ``link`` or clustered VCE without valid ``groups``.
+
+    Notes
+    -----
+    Mirrors Stata's ``ologit``/``oprobit`` with weights and
+    ``vce(robust)``/``vce(cluster)``.  MEASURED on StataNow 19.5 (300-row
+    fixture, weights average 3, 7 clusters): ``ologit ord x [fw=w], vce(robust)``
+    gives SEs 0.1011628/0.0870822/0.0801830 (``w**1``, 900/899) and ``[iw=w]``
+    gives 0.1990739/0.1673357/0.1568674 (``w**2``, n/(n-1)); the clustered form
+    is identical for fweight and iweight (G/(G-1)).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        theta, V = weighted_ordered(y, X, w, codes, n_cuts=2, link="ologit")
+        # Stata: ologit ord x [pw=w], vce(robust)
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -630,17 +777,50 @@ def weighted_ordered_null(
     *,
     link: str,
 ) -> float:
-    """Weighted log-likelihood of the CUTS-ONLY ordered model (no slopes).
+    """Weighted log-likelihood of the cuts-only ordered model (Stata ``e(ll_0)``).
 
-    This is Stata's ``e(ll_0)`` on the weighted routes. MEASURED on StataNow 19.5 with the 300-row
-    fixture whose weights average 3:
+    Fits only the cut points, with a zero slope so the linear index is 0 for
+    every row.  This is Stata's ``e(ll_0)`` on the weighted routes: the null
+    model carries the SAME weights as the fitted one, including the mean-one
+    scaling an aweight gets.
 
-    * ``ologit ord x [fw=w]``  -> e(ll_0) = -971.5522089605761
-    * ``ologit ord x [aw=w]``  -> e(ll_0) = -323.850736320192  (exactly the fweight value / 3)
-    * ``ologit ord x``         -> e(ll_0) = -325.431998983407
+    Parameters
+    ----------
+    codes : ndarray
+        Integer outcome category codes, length ``n``.
+    n_cuts : int
+        Number of cut points (categories minus one).
+    weights : ndarray
+        Non-negative weights, one per row.
+    link : {'ologit', 'oprobit'}
+        Stata command: ``ologit`` or ``oprobit``.  Enum source: the accepted
+        literals checked in this function's body.
 
-    So the null model carries the SAME weights as the fitted one -- including the mean-one scaling an
-    aweight gets -- and only the cut points are estimated.
+    Returns
+    -------
+    float
+        The maximised weighted log-likelihood of the cuts-only model
+        (Stata ``e(ll_0)``).
+
+    Raises
+    ------
+    ConsistencyError
+        If ``link`` is not ``'ologit'`` or ``'oprobit'``.
+
+    Notes
+    -----
+    Mirrors the ``e(ll_0)`` recorded by Stata's ``ologit``/``oprobit`` with
+    weights.  MEASURED on StataNow 19.5 (300-row fixture, weights average 3):
+    ``ologit ord x [fw=w]`` gives ``e(ll_0) = -971.5522089605761``, ``[aw=w]``
+    gives ``-323.850736320192`` (exactly the fweight value / 3), and unweighted
+    ``ologit ord x`` gives ``-325.431998983407``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        ll0 = weighted_ordered_null(codes, n_cuts=2, w, link="ologit")
+        # Stata: ologit ord x [fw=w] -> e(ll_0)
     """
 
     codes = np.asarray(codes, dtype=int).reshape(-1)
@@ -675,11 +855,59 @@ def weighted_negative_binomial(
     cov_type: str = "robust",
     groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ML for NB2 (`dispersion="mean"`) or NB1 (`"constant"`); return (params, cov).
+    """Weighted ML for negative binomial NB2 or NB1 (Stata ``nbreg`` with weights).
 
-    ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`). The pweight FACTOR
-    is n/(n-1), MEASURED: with it the standard errors match Stata's printed values to every digit,
-    while 1 is 0.08% low and n/(n-4) is 0.25% high.
+    Fits NB2 when ``dispersion="mean"`` (Stata's default) or NB1 when
+    ``dispersion="constant"`` (Stata's ``dispersion(constant)``).  Returns the
+    coefficients (including ``lnalpha``/the log dispersion parameter) and the
+    sandwich covariance; ``weight_type`` selects the meat exponent (see
+    :func:`_weighted_covariance`).
+
+    Parameters
+    ----------
+    y : ndarray
+        Non-negative count response, length ``n``.
+    design : ndarray
+        ``n x k`` design matrix.
+    weights : ndarray
+        Non-negative weights, one per row.
+    dispersion : {'mean', 'constant'}
+        ``'mean'`` is NB2 (variance = ``mu + alpha*mu**2``, Stata's default);
+        ``'constant'`` is NB1 (variance = ``(1+alpha)*mu``).  Enum source: the
+        accepted literals checked in this function's body.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
+        Stata weight prefix; sets the meat exponent.  Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
+    cov_type : {'robust', 'cluster', 'nonrobust', 'oim', 'iid'}, default='robust'
+        Stata ``vce()``.  Enum source: the accepted literals in
+        :func:`_weighted_covariance`.
+    groups : ndarray, optional
+        Cluster labels for ``cov_type='cluster'``.
+
+    Returns
+    -------
+    tuple of (ndarray, ndarray)
+        ``(params, covariance)``: coefficients with the log-dispersion
+        parameter last, and their ``(k+1) x (k+1)`` covariance.
+
+    Raises
+    ------
+    ConsistencyError
+        Unsupported ``dispersion`` or clustered VCE without valid ``groups``.
+
+    Notes
+    -----
+    Mirrors Stata's ``nbreg`` with weights and ``vce(robust)``/``vce(cluster)``.
+    The pweight factor is ``n/(n-1)``: MEASURED on StataNow 19.5, with it the
+    standard errors match Stata's printed values to every digit, while using 1
+    is 0.08% low and ``n/(n-4)`` is 0.25% high.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        beta, V = weighted_negative_binomial(y, X, w, dispersion="mean", weight_type="pweight")
+        # Stata: nbreg y x [pw=w], vce(robust)
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -726,9 +954,52 @@ def weighted_count(
     cov_type: str = "robust",
     groups: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weighted ML for a Poisson model; return (params, covariance).
+    """Weighted ML for Poisson regression (Stata ``poisson`` with weights).
 
+    Fits the weighted Poisson likelihood and returns the sandwich covariance;
     ``weight_type`` selects the meat exponent (see :func:`_weighted_covariance`).
+
+    Parameters
+    ----------
+    y : ndarray
+        Non-negative count response, length ``n``.
+    design : ndarray
+        ``n x k`` design matrix (constant included when wanted).
+    weights : ndarray
+        Non-negative weights, one per row.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
+        Stata weight prefix; sets the meat exponent.  Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
+    cov_type : {'robust', 'cluster', 'nonrobust', 'oim', 'iid'}, default='robust'
+        Stata ``vce()``.  Enum source: the accepted literals in
+        :func:`_weighted_covariance`.
+    groups : ndarray, optional
+        Cluster labels for ``cov_type='cluster'``.
+
+    Returns
+    -------
+    tuple of (ndarray, ndarray)
+        ``(params, covariance)``: length-``k`` coefficients and covariance.
+
+    Raises
+    ------
+    ConsistencyError
+        Clustered VCE without valid ``groups``.
+
+    Notes
+    -----
+    Mirrors Stata's ``poisson`` with ``[fw]``/``[aw]``/``[pw]``/``[iw]`` and
+    ``vce(robust)``/``vce(cluster)``.  Coefficients and standard errors were
+    measured against captured StataNow 19.5 output (e.g. on the 69-row fixture
+    ``b = [0.00399092, 1.17373878]``, SE ``[0.01474968, 0.10088495]``, matching
+    Stata's printed digits).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        beta, V = weighted_count(y, X, w, weight_type="pweight")
+        # Stata: poisson y x [pw=w], vce(robust)
     """
 
     y = np.asarray(y, dtype=float).reshape(-1)

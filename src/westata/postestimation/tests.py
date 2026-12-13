@@ -40,22 +40,53 @@ def _space_after_marker(line: str) -> str:
 
 @dataclass(frozen=True)
 class WaldTest:
-    """One Wald test, rendered the way Stata prints it.
+    """One Wald test of linear hypotheses; Stata ``test``.
+
+    ``W = (Rb - r)' (R V R')^-1 (Rb - r)`` (``[R] test``, "Methods and
+    formulas"). If the model reports z statistics, ``W ~ chi2(q)``; if it
+    reports t statistics with ``d`` denominator df, ``F = W/q ~ F(q, d)``.
+    ``str(result)`` reproduces Stata's block: the numbered restrictions above
+    the statistic, then the ``F(...)``/``chi2(...)`` and probability lines.
 
     Attributes
     ----------
-    statistic:
+    statistic : float
         ``W`` for chi2 inference, ``W/q`` for F inference.
-    df:
-        Numerator degrees of freedom ``q``.
-    df_denom:
+    df : float
+        Numerator degrees of freedom ``q`` (number of restrictions).
+    df_denom : float or None
         Denominator degrees of freedom for the F form; ``None`` for chi2.
-    pvalue:
+    pvalue : float
         ``P > F`` or ``P > chi2``.
-    distribution:
-        ``"F"`` or ``"chi2"``.
-    constraint:
-        Human-readable description of ``Rb = r``.
+    distribution : {'F', 'chi2'}
+        The reference distribution, from the model's dist.
+    constraint : str
+        Numbered, human-readable description of ``Rb = r``; one restriction per
+        line (Stata's ``( 1)  x1 = 0`` form).
+
+    See Also
+    --------
+    run_wald_test : Compute this result.
+    westata.postestimation.lincom.LincomResults : A single linear combination
+        (Stata ``lincom``).
+
+    Notes
+    -----
+    Mirrors Stata's ``test`` (``[R] test``; ``regress_postestimation.sthlp:770-785``
+    for the ``r()`` names). The statistic travels under its own distribution's
+    name: ``r(F)``/``r(df)``/``r(df_r)``/``r(p)`` for F inference,
+    ``r(chi2)``/``r(df)``/``r(p)`` for chi2. Table indentation, padding and the
+    leading blank line were measured against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        result = run_wald_test(model.params, model.cov_params(), R, r,
+                               dist="t", df_resid=model.df_resid)
+        # Stata: test x1 = 0
+        result.statistic, result.pvalue
     """
 
     statistic: float
@@ -154,11 +185,44 @@ class WaldTest:
 def resolve_names(
     requested: Sequence[str], available: Sequence[str], *, wildcards: bool = True
 ) -> list[int]:
-    """Map coefficient references to column positions.
+    """Map coefficient references to column positions (Python helper for Stata ``test``).
 
     Stata accepts exact coefficient names plus ``*`` wildcards (``x*``).  A
     reference that matches nothing is an error rather than a silent no-op,
     because a test of an empty hypothesis would otherwise "pass".
+
+    Parameters
+    ----------
+    requested : sequence of str
+        Coefficient references, exact names or fnmatch patterns (``x*``).
+    available : sequence of str
+        The model's coefficient names. Exact matches are tried FIRST (a factor
+        column like ``C(foreign)[T.Foreign]`` contains brackets that must not
+        be read as a wildcard character class).
+    wildcards : bool, default=True
+        Whether ``*``/``?`` patterns are expanded.
+
+    Returns
+    -------
+    list of int
+        Matched column positions, de-duplicated but in first-appearance order
+        (Stata tests each coefficient once).
+
+    Raises
+    ------
+    KeyError
+        A reference matches no coefficient.
+
+    Notes
+    -----
+    Mirrors the coefficient-name matching Stata's ``test`` accepts, including
+    factor-variable names whose brackets are literal, not wildcards.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        resolve_names(["x1", "x*"], ["x1", "x2", "z"])  # -> [0, 1]
     """
 
     available = list(available)
@@ -197,7 +261,35 @@ def build_contrast(
     rows: Sequence[Mapping[int, float]],
     rhs: Sequence[float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Assemble ``R`` (q x k) and ``r`` (q,) from sparse row specs."""
+    """Assemble ``R`` (q x k) and ``r`` (q,) from sparse row specs (Python helper for Stata ``test``).
+
+    Parameters
+    ----------
+    n_params : int
+        Number of model parameters ``k``.
+    rows : sequence of mapping
+        One mapping per restriction: parameter position -> weight.
+    rhs : sequence of float or None, optional
+        Right-hand sides ``r``; ``None`` means all zeros.
+
+    Returns
+    -------
+    tuple of ndarray
+        ``(R, r)`` with shapes ``(q, k)`` and ``(q,)``.
+
+    Raises
+    ------
+    IndexError
+        A parameter position is out of range.
+    ValueError
+        ``rhs`` does not have one entry per restriction.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        R, r = build_contrast(3, [{0: 1, 1: -1}], rhs=[0])  # Stata: test x1 == x2
+    """
 
     q = len(rows)
     R = np.zeros((q, n_params), dtype=float)
@@ -222,10 +314,55 @@ def run_wald_test(
     df_resid: float,
     constraint: str = "",
 ) -> WaldTest:
-    """Compute the Wald statistic and its p-value.
+    """Compute the Wald statistic and p-value; Stata ``test``.
 
-    ``dist="z"`` selects chi2 inference, ``dist="t"`` selects the F form, as
-    described in ``[R] test``.
+    ``W = (Rb - r)' (R V R')^-1 (Rb - r)`` (``[R] test``, "Methods and
+    formulas"). ``dist="z"`` selects chi2 inference, ``dist="t"`` the F form
+    ``F = W/q`` with ``q`` restrictions. A singular middle matrix is inverted
+    with the pseudo-inverse rather than returning an arbitrary large number.
+
+    Parameters
+    ----------
+    params : array_like
+        Parameter vector ``b``.
+    cov : array_like
+        Parameter covariance ``V``.
+    R : array_like
+        Restriction matrix ``(q, k)``.
+    r : array_like
+        Right-hand-side vector ``(q,)``.
+    dist : {'t', 'z'}
+        ``"z"`` gives chi2 inference; ``"t"`` gives the F form. No default:
+        callers pass the model's distribution.
+    df_resid : float
+        Denominator degrees of freedom for the F form.
+    constraint : str, default=''
+        Human-readable description of ``Rb = r`` for the printed output.
+
+    Returns
+    -------
+    WaldTest
+        Carries ``statistic``, ``df``, ``df_denom``, ``pvalue`` and
+        ``distribution``; ``to_dict()`` maps to Stata's ``r()`` names.
+
+    Notes
+    -----
+    Mirrors Stata's ``test`` (``[R] test``). The statistic under the name of
+    its own distribution matches Stata's ``r()`` storage: ``r(F)`` after t-based
+    F inference, ``r(chi2)`` after z-based inference. The constrained estimates
+    ``b_c = b - V R' (R V R')^-1 (R b - r)`` and ``V_c = V - V R' (R V R')^-1 R V``
+    are the same quantities :mod:`westata.postestimation.lincom` uses.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        R, r = build_contrast(3, [{1: 1}], rhs=[0])
+        result = run_wald_test(model.params, model.cov_params(), R, r,
+                               dist="t", df_resid=model.df_resid,
+                               constraint="( 1)  x1 = 0")
+        # Stata: test x1 = 0
     """
 
     params = np.asarray(params, dtype=float).reshape(-1)
@@ -272,7 +409,35 @@ def describe_constraint(
     *,
     zero_rhs: bool = False,
 ) -> str:
-    """Render ``Rb = r`` the way Stata prints ``( 1) x1 = 0``."""
+    """Render ``Rb = r`` the way Stata prints ``( 1) x1 = 0`` (Python helper for ``test``).
+
+    Parameters
+    ----------
+    R : array_like
+        Restriction matrix ``(q, k)``.
+    r : array_like
+        Right-hand-side vector ``(q,)``.
+    names : sequence of str
+        Coefficient names for the terms in each restriction.
+    zero_rhs : bool, default=False
+        When true, a zero right-hand side is printed as ``= 0``; otherwise the
+        leading zero is dropped (Stata's ``k = .1``, not ``k = 0.1``).
+
+    Returns
+    -------
+    str
+        Numbered restrictions, one per line, in Stata's print form.
+
+    Notes
+    -----
+    Mirrors the constraint lines Stata prints above a ``test`` statistic.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        describe_constraint(R, r, ["x1", "x2"])  # -> "( 1)  x1 = 0"
+    """
 
     lines: list[str] = []
     for i in range(R.shape[0]):

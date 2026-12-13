@@ -62,7 +62,54 @@ __all__ = ["PanelSerialResults", "panel_serial"]
 
 @dataclass(frozen=True)
 class PanelSerialResults:
-    """``xtserial``: Wooldridge's test for first-order panel autocorrelation."""
+    """Stata's user-written ``xtserial``: Wooldridge's panel autocorrelation test.
+
+    Returned by :func:`panel_serial`. The first five fields mirror Stata's
+    ``r(corr)``/``r(F)``/``r(df)``/``r(df_r)``/``r(p)`` scalars.
+
+    Attributes
+    ----------
+    corr : float
+        ``r(corr)``: the lag coefficient of the differenced residual (about
+        -0.5 under the null, not 0).
+    f : float
+        ``r(F)``: the Wald statistic for ``corr == -0.5``.
+    df : int
+        ``r(df)``: 1 for this test.
+    df_r : int
+        ``r(df_r)``: number of panels minus one.
+    p : float
+        ``r(p)``: upper-tail p-value of F.
+    nobs : int
+        Observations in the first-differenced regression (Stata's displayed N).
+    n_panels : int
+        Panels contributing to the second-stage regression; ``df_r`` is this
+        minus one.
+    first_stage : result or None
+        The first-stage regression: ``D.y`` on the differenced regressors with
+        no constant, clustered on the panel (what ``, output`` prints). Kept as
+        a full fitted result unless ``keep_first_stage=False``.
+
+    See Also
+    --------
+    panel_serial : Compute this result.
+
+    Notes
+    -----
+    Corresponds to the user-written Stata command ``xtserial`` (Drukker's
+    ``xtserial.ado`` v1.1.0), not a base Stata command. Measured on StataNow 19.5
+    with ``xtset province t`` on ``lin_1992.dta``: ``F(1,27) = 12.511``,
+    ``Prob > F = 0.0015``, ``r(corr) = -0.192578492734578``. Lags follow
+    (panel, time), not row order, and the null is -0.5, not 0.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_serial(data, "y ~ x1", entity="province", time="t")
+        # Stata: xtserial y x1
+        res.f, res.p
+    """
 
     #: ``r(corr)``: the lag coefficient of the differenced residual (about -0.5 under H0).
     corr: float
@@ -181,11 +228,54 @@ def panel_serial(
     ``keep_first_stage=False`` to drop the reference when only the three-line test
     block is wanted.
 
+    Parameters
+    ----------
+    data : DataFrame
+        The panel data in long form, containing the response, regressors, panel
+        identifier and time identifier as columns.
+    formula : str
+        A ``"y ~ x1 + x2"`` specification for the differenced regression.
+    entity : str
+        The panel (entity) variable, as declared by ``xtset``.
+    time : str
+        The time (period) variable, as declared by ``xtset``.
+    keep_first_stage : bool, default=True
+        Keep the fitted first-stage differenced regression on
+        ``result.first_stage``; set False to drop it when only the three-line
+        test block is wanted.
+
+    Returns
+    -------
+    PanelSerialResults
+        Carries ``corr``, ``f``, ``df``, ``df_r`` and ``p`` (the Stata ``r()``
+        scalars), plus ``nobs``, ``n_panels`` and optionally ``first_stage``.
+
     Raises
     ------
     ConsistencyError
         When the panel/time columns are absent, the panel is not usable, or the second
         stage has too few panels for a Wald test.
+
+    See Also
+    --------
+    PanelSerialResults : The returned result.
+
+    Notes
+    -----
+    Mirrors the user-written Stata command ``xtserial`` (Drukker's
+    ``xtserial.ado`` v1.1.0), which takes a variable list rather than a formula.
+    On ``lin_1992.dta`` with ``xtset province t``, measured against StataNow
+    19.5, the output is ``F(1,27) = 12.511`` and ``Prob > F = 0.0015``; lags
+    follow (panel, time) and the null is -0.5. No claim of an unmeasured numeric
+    match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_serial(data, "y ~ x1", entity="province", time="t")
+        # Stata: xtserial y x1
+        res.f, res.p
     """
 
     response = formula.split("~", 1)[0].strip()

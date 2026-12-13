@@ -1108,6 +1108,61 @@ class _CountBase(_DiscreteBase):
         model-specific extra ``e()`` scalars, and restates ``df_model`` with
         Stata's ``e(df_m)`` (main-equation slopes only -- the inflation and
         dispersion parameters do not enter it).
+
+        Parameters
+        ----------
+        cov_type : str or None, optional
+            Stata ``vce()``; ``None`` uses the default observed-information
+            VCE, promoted to robust under pweights. ``'robust'`` is the ML
+            sandwich (not HC0/HC1). Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; count models accept
+            a family-specific subset.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords (e.g. cluster groups).
+        ssc : any, optional
+            Small-sample correction override; accepted for interface parity.
+        maxiter : int, default=500
+            Maximum optimiser iterations.
+        tol : float, default=1e-10
+            Convergence tolerance (adjusted for the Newton optimiser).
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        irr : bool, default=False
+            Report incidence-rate ratios (Stata ``irr``).
+        zip : bool, default=False
+            Add the Vuong test of the count model against a zero-inflated
+            alternative (Stata ``zip()`` option of ``nbreg``-family commands).
+        nolrtest : bool, default=False
+            Suppress the likelihood-ratio test against the Poisson/nested
+            model (Stata ``nolrtest``).
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Coefficients, ``bse``, ``e(df_m)`` (main-equation slopes only),
+            dispersion/inflation extras and the log-likelihood.
+
+        See Also
+        --------
+        ZeroInflatedPoisson : Stata ``zip``.
+        TruncatedNegativeBinomial : Stata ``tnbreg``.
+
+        Notes
+        -----
+        Mirrors the Stata count commands (``zip``, ``zinb``, ``ztp``,
+        ``tpoisson``, ``tnbreg``). A pweight fit is robust by construction
+        (Stata stores ``e(vce)=robust``). Stata's ``e(df_m)`` excludes the
+        inflation and dispersion parameters.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = ZeroInflatedPoisson.from_formula("y ~ x", data, inflate="z").fit(irr=True)
+            res.params  # Stata: zip y x, inflate(z) irr
         """
 
         if self._optimizer == "newton":
@@ -1628,6 +1683,44 @@ class ZeroInflatedPoisson(_ZeroInflatedBase):
     With ``inflate is None`` the model is the plain Poisson regression, fit by
     the same likelihood, so its coefficients agree with
     :class:`westata.estimators.discrete.Poisson` to optimiser tolerance.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Count-equation design matrix ``n x k`` (include a constant).
+    inflate_exog : array-like or None, optional
+        Inflation-equation design matrix; ``None`` means no mixture (plain
+        Poisson). Stata's ``inflate()`` option.
+    inflate_names : list of str or None, optional
+        Names for the inflation-equation columns.
+    param_names : list of str or None, optional
+        Names for the count-equation columns.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries both equations' ``params``,
+        ``bse``, the log-likelihood and Stata's ``zip`` ``e()`` scalars.
+
+    See Also
+    --------
+    ZeroInflatedNegativeBinomial : NB2 version (Stata ``zinb``).
+
+    Notes
+    -----
+    Mirrors Stata's ``zip`` (``[R] zip``). Newton from a Poisson start
+    reproduces Stata's coefficients. ``zip`` accepts no weights of any kind
+    (Stata raises r(198)); ``offset()``/``exposure()`` apply to the count
+    equation only. ``inflate_link='probit'`` swaps the inflation link only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ZeroInflatedPoisson.from_formula("y ~ x", data, inflate="z").fit()
+        res.params  # Stata: zip y x, inflate(z)
     """
 
     _stata_command = "zip"
@@ -1645,6 +1738,42 @@ class ZeroInflatedNegativeBinomial(_ZeroInflatedBase):
     ``alpha`` is estimated as ``/lnalpha``.  Quasi-Newton is used because the
     dispersion parameter makes the Newton step diverge from the Poisson start,
     the same reason ``nbreg`` uses ``bfgs`` here.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Count-equation design matrix ``n x k`` (include a constant).
+    inflate_exog : array-like or None, optional
+        Inflation-equation design matrix (Stata ``inflate()``).
+    inflate_names : list of str or None, optional
+        Names for the inflation-equation columns.
+    param_names : list of str or None, optional
+        Names for the count-equation columns.
+
+    Returns
+    -------
+    StataResults
+        Both equations' coefficients, the ``/lnalpha`` dispersion parameter
+        and Stata's ``zinb`` ``e()`` scalars.
+
+    See Also
+    --------
+    ZeroInflatedPoisson : Poisson version (Stata ``zip``).
+
+    Notes
+    -----
+    Mirrors Stata's ``zinb`` (``[R] zinb``), NB2 with ``alpha`` estimated as
+    ``/lnalpha``. Quasi-Newton (BFGS) is used for the same reason ``nbreg`` is;
+    ``zinb`` accepts no weights (Stata r(198)).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ZeroInflatedNegativeBinomial.from_formula("y ~ x", data, inflate="z").fit()
+        res.params  # Stata: zinb y x, inflate(z)
     """
 
     _stata_command = "zinb"
@@ -1878,6 +2007,40 @@ class TruncatedPoisson(_TruncatedBase):
 
     ``lower=1`` with no upper limit is the zero-truncated ``ztp``; any other
     limit is Stata's ``tpoisson``, and ``model_name`` follows suit.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant).
+    lower : float or None, default=1
+        Lower truncation limit (``ztp`` when 1, ``tpoisson`` otherwise).
+    upper : float or None, optional
+        Upper truncation limit; ``None`` means unbounded above.
+    param_names : list of str or None, optional
+        Names for the design columns.
+    dispersion : {'mean', 'constant'}, default='mean'
+        Accepted for interface parity (Poisson has no dispersion parameter).
+        Enum source: ``westata.estimators.counts`` (Stata tpoisson spelling).
+
+    Returns
+    -------
+    StataResults
+        Coefficients, standard errors and Stata's ``ztp``/``tpoisson`` ``e()``
+        scalars.
+
+    Notes
+    -----
+    Mirrors Stata's ``ztp``/``tpoisson``. ``fweight``, ``iweight`` and
+    ``pweight`` are accepted; ``aweight`` is refused by Stata (r(101)).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = TruncatedPoisson.from_formula("y ~ x", data, lower=1).fit()
+        res.params  # Stata: ztp y x
     """
 
     _family = "poisson"
@@ -1887,7 +2050,52 @@ class TruncatedPoisson(_TruncatedBase):
 
 
 class TruncatedNegativeBinomial(_TruncatedBase):
-    """Negative binomial truncated to ``[lower, upper]`` (Stata ``tnbreg``)."""
+    """Negative binomial truncated to ``[lower, upper]`` (Stata ``tnbreg``).
+
+    ``dispersion='mean'`` is NB2 (Stata's default, parameter ``/lnalpha``);
+    ``dispersion='constant'`` is NB1 (parameter ``/lndelta``).
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant).
+    lower : float or None, default=1
+        Lower truncation limit.
+    upper : float or None, optional
+        Upper truncation limit; ``None`` means unbounded above.
+    param_names : list of str or None, optional
+        Names for the design columns.
+    dispersion : {'mean', 'constant'}, default='mean'
+        ``'mean'`` selects NB2 (``Var = mu + alpha*mu^2``, ``/lnalpha``);
+        ``'constant'`` selects NB1 (``Var = mu*(1 + delta)``, ``/lndelta``).
+        Enum source: ``westata.estimators.counts`` (Stata ``dispersion()``
+        spelling; this command accepts only those two).
+
+    Returns
+    -------
+    StataResults
+        Coefficients, dispersion parameter and Stata's ``tnbreg`` ``e()``
+        scalars, obtained from :meth:`fit`.
+
+    See Also
+    --------
+    TruncatedPoisson : Truncated Poisson (Stata ``ztp``/``tpoisson``).
+
+    Notes
+    -----
+    Mirrors Stata's ``tnbreg``. Both dispersion spellings were measured on
+    StataNow 19.5 (``dispersion(constant)`` names ``lndelta`` and fits NB1).
+    ``fweight``, ``iweight`` and ``pweight`` are accepted; ``aweight`` is r(101).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = TruncatedNegativeBinomial.from_formula("y ~ x", data).fit()
+        res.params  # Stata: tnbreg y x
+    """
 
     _family = "nb"
     _base_command = "tnbreg"

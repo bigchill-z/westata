@@ -246,10 +246,45 @@ DEFAULT_PREDICT: dict[str, str] = {
 
 
 def default_predict_kind(model_name: str) -> str:
-    """The predict type Stata assumes for ``model_name`` when no option is given.
+    """Stata's assumed ``predict`` type for ``model_name`` (no Stata command of its own).
 
-    Falls back to ``"xb"``, which is also what ``supported_types`` reports first for every
+    This is a Python helper: it reads the shared default table
+    ``westata.postestimation.predict.DEFAULT_PREDICT`` (``model_name ->
+    predict type``), which Stata exposes implicitly by printing a message such
+    as "(option pr assumed; Pr(survive))" after a bare ``predict``. Falls back
+    to ``"xb"``, which is also what ``supported_types`` reports first for every
     model, so an unlisted estimator keeps the old behaviour.
+
+    Parameters
+    ----------
+    model_name : str
+        Stata command name carried on a result's ``model_name``.
+
+    Returns
+    -------
+    str
+        The default prediction type (``"xb"``, ``"pr"``, ``"n"``, ...).
+
+    See Also
+    --------
+    predict : Predict using this default when ``kind=None``.
+    supported_types : Types available for the model.
+
+    Notes
+    -----
+    Mirrors the defaults Stata assumes under bare ``predict``. ``DEFAULT_PREDICT``
+    is the single copy read by ``StataResults.predict``, :func:`predict` and
+    ``margins``, so the three entry points cannot drift. Verified against
+    captured StataNow 19.5: logit/probit assume ``pr``, count models ``n``,
+    linear and tobit models ``xb`` (tobit's ``e(marginsok)`` flags ``xb`` as the
+    default, not ``e(a,b)``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        default_predict_kind("logit")    # -> "pr"  (Stata: predict p -> pr assumed)
+        default_predict_kind("regress")  # -> "xb"
     """
 
     return DEFAULT_PREDICT.get(str(model_name), "xb")
@@ -356,12 +391,58 @@ def _normalised_model_key(model_name: str) -> "str | None":
 
 
 def supported_types(model_name: str) -> tuple[str, ...]:
-    """Return the predict types available for ``model_name``.
+    """Predict types available for ``model_name``; Stata's per-command ``predict`` options.
 
     THE LOOKUP NORMALISES, because the result's ``model_name`` is a DISPLAY STRING while the table is keyed on
     Stata's command word. ``Heckman selection model`` against the key ``heckman`` raised 'no prediction types
     registered' for EVERY type -- xb included -- even though all nine were in the table. A model whose
     display name is longer than its command cannot be looked up literally.
+
+    Enum source: ``westata.postestimation.predict.SUPPORTED_TYPES`` (a
+    ``model_name -> tuple of types`` mapping transcribed from the estimator ado
+    files). The returned candidates are the actual subset for that model; see
+    the module table for each command's values (e.g. ``regress`` offers ``xb``,
+    ``stdp``, ``stdf``, ``residuals``, ``score``, ``fitted`` and the influence
+    diagnostics; ``logit`` offers ``xb``/``stdp``/``pr``/``residuals``/``score``;
+    ``zip`` offers only ``xb``/``n``/``stdp``).
+
+    Parameters
+    ----------
+    model_name : str
+        A result's display name or Stata command word, e.g. ``"regress"``,
+        ``"xtreg, fe"``, ``"Heckman selection model"``.
+
+    Returns
+    -------
+    tuple of str
+        The prediction types this model accepts, in the table's order.
+
+    Raises
+    ------
+    UnsupportedError
+        No prediction types are registered for the model name.
+
+    See Also
+    --------
+    predict : Predict using one of these types.
+    default_predict_kind : The type Stata assumes when none is given.
+
+    Notes
+    -----
+    Mirrors the per-command ``predict`` options Stata documents in each
+    estimator's postestimation help (e.g. ``regress_postestimation.sthlp:152-153``,
+    ``logit_postestimation.sthlp:209``, ``poisson_postestimation.sthlp:105-106``).
+    The table is deliberately narrower than Stata's full vocabulary where this
+    package cannot compute a type (e.g. nbreg's plural ``scores`` is excluded
+    because it produces two variables).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        supported_types("logit")   # -> ('xb', 'stdp', 'pr', 'residuals', 'score')
+        supported_types("zip")     # -> ('xb', 'n', 'stdp')
+        # Stata: consult each estimator's predict postestimation help for its option list
     """
 
     key = str(model_name)
@@ -383,13 +464,37 @@ def supported_types(model_name: str) -> tuple[str, ...]:
 
 
 def model_predict_types(result: Any) -> tuple[str, ...] | None:
-    """Prediction types a *model* declares for itself, if it does.
+    """Prediction types a model declares for itself, if any (no Stata command).
 
     Zero-inflated and truncated count models cannot be served by the generic
     table above: their mean is a function of both equations, and the set of
     types Stata accepts differs per command.  Such a result publishes
     ``_predict_types`` (a sequence, or a callable returning one); when present
     it is authoritative and :data:`SUPPORTED_TYPES` is not consulted.
+
+    Parameters
+    ----------
+    result : fitted result
+        A result that may publish ``_predict_types`` as a sequence or callable.
+
+    Returns
+    -------
+    tuple of str or None
+        The model-declared types, or ``None`` when the result declares none (in
+        which case :data:`SUPPORTED_TYPES` governs).
+
+    Notes
+    -----
+    Mirrors the per-command variation in Stata's ``predict`` after
+    zero-inflated/truncated estimators, where no generic table can enumerate
+    the answers because the mean depends on both equations.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        declared = model_predict_types(zip_model)
+        declared  # -> ('xb', 'n', 'stdp') or None
     """
 
     declared = getattr(result, "_predict_types", None)
@@ -501,12 +606,46 @@ _IDENTITY_KINDS = frozenset({"xb", "fitted"})
 
 
 def prediction_family(result: Any, kind: str) -> str | None:
-    """Name the response-scale family of ``kind`` for this model, if known.
+    """Response-scale family of ``kind`` for this model, if known (no Stata command).
 
     Returns one of ``"identity"``, ``"logit"``, ``"probit"``, ``"exp"``, or
     ``None`` when the prediction has no closed form in the linear index (the
     censored/truncated expectations ``e``/``ystar``, whose derivative depends on
     the censoring limits).
+
+    Enum source: ``westata.postestimation.predict._PREDICT_FAMILY`` (a
+    ``model_name -> {kind: family}`` mapping), with ``xb``/``fitted`` treated as
+    ``"identity"`` via ``_IDENTITY_KINDS``. This is a Python helper used by
+    ``margins`` to pick an analytic delta-method gradient (families known in
+    closed form) versus an adaptive numeric derivative.
+
+    Parameters
+    ----------
+    result : fitted result
+        Provides ``model_name`` for the lookup.
+    kind : str
+        Prediction type whose family is requested (e.g. ``"pr"``, ``"n"``).
+
+    Returns
+    -------
+    {'identity', 'logit', 'probit', 'exp'} or None
+        The family of the response-scale function ``g(eta)``, or ``None`` if
+        no closed form is registered.
+
+    Notes
+    -----
+    The families correspond to Stata's prediction transforms: logit ``p(1-p)``,
+    probit ``Phi(eta)``, count ``exp(eta)``, linear identity. Ordered models are
+    deliberately absent: their ``pr`` is a cut-point difference with an extra
+    minus sign, so treating it as the plain logit family would report the wrong
+    sign (``margins`` handles them analytically instead).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        prediction_family(logit_model, "pr")   # -> "logit"
+        prediction_family(linear_model, "xb")  # -> "identity"
     """
 
     normalized = str(kind).strip()
@@ -517,7 +656,35 @@ def prediction_family(result: Any, kind: str) -> str | None:
 
 
 def family_slopes(family: str, eta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """``(g'(eta), g''(eta))`` for a family named by :func:`prediction_family`."""
+    """First two derivatives ``(g'(eta), g''(eta))`` of a prediction family (no Stata command).
+
+    The closed forms are: ``identity`` (g'=1, g''=0), ``logit``
+    (g'=p(1-p), g''=p(1-p)(1-2p)), ``probit`` (g'=phi, g''=-eta*phi), ``exp``
+    (g'=g''=exp(eta)). Used by ``margins`` for the analytic delta-method gradient.
+
+    Parameters
+    ----------
+    family : {'identity', 'logit', 'probit', 'exp'}
+        Family name as returned by :func:`prediction_family`.
+    eta : ndarray
+        Linear index at which to evaluate the derivatives.
+
+    Returns
+    -------
+    tuple of ndarray
+        ``(g'(eta), g''(eta))``, elementwise.
+
+    Raises
+    ------
+    ValueError
+        An unknown family name.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        first, second = family_slopes("logit", eta)
+    """
 
     from scipy import stats as _stats
 
@@ -543,12 +710,38 @@ _ORDERED_LINK: dict[str, str] = {"ologit": "logit", "oprobit": "probit"}
 
 
 def ordered_structure(result: Any) -> tuple[list[int], list[int], str] | None:
-    """``(slope positions, cut positions, link)`` for an ordered model.
+    """Structure ``(slope positions, cut positions, link)`` of an ordered model (no Stata command).
 
     Detected from the *parameter names* (``/cut1``, ``/cut2``, ...), which is
     what makes an ordered model ordered rather than by a model list: any result
     that reports cut points has the ordered structure, and one that does not
     cannot be predicted this way.
+
+    Parameters
+    ----------
+    result : fitted result
+        Provides ``param_names`` (cut points spelled ``/cut#``) and
+        ``model_name``.
+
+    Returns
+    -------
+    tuple or None
+        ``(slope_positions, cut_positions, link)`` where ``link`` is ``"logit"``
+        for ``ologit`` and ``"probit"`` for ``oprobit`` (source:
+        ``westata.postestimation.predict._ORDERED_LINK``); ``None`` when the
+        result has no cut points.
+
+    Notes
+    -----
+    Mirrors the cut-point structure Stata's ordered estimators (``ologit``/
+    ``oprobit``) store, which is what makes ``predict, pr`` a difference of two
+    cumulative distribution functions rather than a single link of ``xb``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        slopes, cuts, link = ordered_structure(ologit_model)
     """
 
     names = [str(name) for name in getattr(result, "param_names", []) or []]
@@ -652,7 +845,42 @@ def _ordered_pieces(
 def ordered_probability(
     result: Any, exog: np.ndarray, *, outcome: int | None = None
 ) -> np.ndarray:
-    """``P(y = outcome)`` for an ordered model (Stata ``predict, pr``)."""
+    """``P(y = outcome)`` for an ordered model; Stata ``predict, pr``.
+
+    Parameters
+    ----------
+    result : fitted ordered result
+        Must carry cut points (``/cut#`` in ``param_names``).
+    exog : ndarray
+        Design matrix at which to evaluate the category probability.
+    outcome : int or None, optional
+        Stata's ``outcome(#k)`` category; ``None`` means category 1 (Stata's
+        default for ``predict, pr``).
+
+    Returns
+    -------
+    ndarray
+        ``P(y = outcome)`` for each observation.
+
+    Raises
+    ------
+    UnsupportedError
+        The result has no cut points, so ``"pr"`` has no ordered definition.
+
+    Notes
+    -----
+    Mirrors Stata's ``predict, pr`` after ``ologit``/``oprobit``. Verified on
+    StataNow 19.5: ``ologit rep78 weight mpg`` then ``predict, pr`` equals
+    ``P(y=1)`` to 0.0e+00, and ``margins, dydx(weight)`` reproduces
+    ``predict(pr outcome(1))``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        p1 = ordered_probability(ologit_model, exog)         # Stata: predict p1, pr
+        p2 = ordered_probability(ologit_model, exog, outcome=2)  # Stata: predict p2, pr outcome(2)
+    """
 
     pieces = _ordered_pieces(result, exog, outcome=outcome)
     if pieces is None:
@@ -1885,32 +2113,113 @@ def predict(
     n: int | float | None = None,
     nooffset: bool = False,
 ) -> np.ndarray:
-    """Return a prediction of the requested ``kind`` for ``exog``.
+    """Return a prediction of the requested ``kind`` for ``exog``; Stata ``predict``.
+
+    Stata's ``predict`` suboptions are exposed as ``kind`` strings. The
+    supported set is MODEL-SPECIFIC; exactly which types a model accepts is
+    given by :func:`supported_types` (source:
+    ``westata.postestimation.predict.SUPPORTED_TYPES``, a ``model_name ->
+    tuple`` mapping read from the actual estimator ado files). The candidate
+    vocabulary across models is ``xb`` (linear prediction), ``stdp``/``stdf``
+    (standard error of the prediction / of the forecast), ``pr`` (predicted
+    probability), ``n``/``ir`` (predicted count / incidence rate), ``residuals``
+    (``y - fitted``), ``score``/``scores`` (equation-level scores), ``fitted``,
+    the panel components ``u``/``xbu``/``ue``, the tobit/intreg interval
+    statistics ``e``/``ystar``/``pr``, the sqreg ``stddp``, the selection-model
+    statistics ``psel``/``ycond``/``yexpected``/``mills``/``nshazard``, the
+    treatment statistics ``cte``/``yctrt``/``ycntrt``/``ptrt``/``xbtrt``, and
+    the influence diagnostics ``hat``/``leverage``/``rstandard``/``rstudent``/
+    ``cooksd``/``dfbeta``/``stdr``/``covratio``/``dfits``/``welsch``. Aliases:
+    ``lev``->``leverage``, ``p``->``pr``, ``resid``/``r``->``residuals``,
+    ``index``->``xb`` (on newey). Requesting a type a model does not offer
+    raises :class:`UnsupportedError`, naming the available types.
 
     Parameters
     ----------
-    exog:
-        Design matrix to predict at.  Pass the estimation sample for the usual
-        in-sample predictions, or new rows for out-of-sample work.
-    kind:
-        One of the types returned by :func:`supported_types`.  ``"stdp"`` and
-        ``"stdf"`` are the prediction standard errors (``[R] predict``): the
-        standard error of the linear prediction, and of the forecast, which adds
-        the residual variance.
-
-        When ``None`` the type follows Stata's per-model default
-        (:func:`default_predict_kind`): ``xb`` for linear models, ``pr`` for
-        logit/probit/ordinal, ``n`` for count models.  It used to default to ``xb``
-        everywhere, which made a bare ``res.predict()`` return log-odds on a logit --
-        neither Stata's meaning nor statsmodels'.
-    lower, upper:
-        Censoring limits, required by the ``tobit`` types ``e`` and ``ystar``.
-        When omitted, ``result.e["llopt"]``/``result.e["ulopt"]`` are used (the older
-        ``lower``/``upper`` spelling is still honoured as a fallback).
-    outcome:
+    result : fitted result
+        A fitted model. Its ``model_name`` selects the supported-type set;
+        zero-inflated/truncated count models may publish their own
+        ``_predict_types``/``_predict_dispatch`` hooks (model-side delegation).
+    exog : ndarray
+        Design matrix to predict at. Pass the estimation sample for in-sample
+        predictions, or new rows for out-of-sample work; one column per
+        regressor (auxiliary parameters such as ``/sigma`` are NOT columns).
+    kind : str or None, optional
+        One of the types returned by :func:`supported_types` for this model
+        (see the vocabulary above; full set:
+        ``westata.postestimation.predict.SUPPORTED_TYPES``). ``None`` follows
+        Stata's per-model default (:func:`default_predict_kind`; source:
+        ``westata.postestimation.predict.DEFAULT_PREDICT``): ``xb`` for linear
+        models, ``pr`` for logit/probit/ordinal, ``n`` for count models, ``xb``
+        for tobit.
+        Enum source: ``westata.postestimation.predict.SUPPORTED_TYPES``.
+    lower : float or None, optional
+        Lower censoring limit for the tobit/intreg interval types ``e``,
+        ``ystar`` and ``pr`` (Stata's ``e(a,b)``/``ystar(a,b)``/``pr(a,b)``).
+        Defaults to ``result.e["llopt"]`` (older ``lower`` spelling honoured).
+    upper : float or None, optional
+        Upper censoring limit for those interval types; defaults to
+        ``result.e["ulopt"]``.
+    outcome : int or None, optional
         Ordered models only: which category's probability ``pr`` returns
-        (Stata's ``predict, pr outcome(#k)``).  ``None`` means Stata's default,
+        (Stata's ``predict, pr outcome(#k)``). ``None`` means Stata's default,
         category 1.
+    n : int or float or None, optional
+        For count models' ``pr(n)``, the count at which to evaluate the point
+        mass ``Pr(y = n)``. With ``lower``/``upper`` instead, ``pr(a,b)`` gives
+        ``Pr(a < y < b)`` (strict bounds).
+    nooffset : bool, default=False
+        Stata's ``nooffset``: ignore an ``offset()``/``exposure()`` shift. The
+        default applies it (measured on a 200-row Poisson with exposure, mean
+        ``xb`` 0.3952524 vs 0.27522901 with ``nooffset``).
+
+    Returns
+    -------
+    ndarray
+        One value per observation for in-sample predictions. Exceptions:
+        ``score``/``scores`` may return an ``(n, k)`` array (one score per
+        equation stacked as columns), and ``dfbeta`` returns ``(n, k)``.
+
+    Raises
+    ------
+    UnsupportedError
+        The type is not registered for this model (``_unsupported_reason``
+        explains multi-variable ``scores`` where applicable), no prediction
+        types are registered, or a model-specific statistic lacks the required
+        equation design/layout.
+    ConsistencyError
+        The parameter covariance is non-finite / not positive semidefinite,
+        the offset length mismatches the design, or ``stdf`` has no usable
+        residual variance.
+    ValueError
+        ``pr(n)`` was requested without a count or interval, ``outcome(#)`` is
+        out of range, or ``exog`` has the wrong number of dimensions.
+
+    See Also
+    --------
+    supported_types : Prediction types available for a model name.
+    default_predict_kind : Stata's assumed type when ``kind`` is omitted.
+    westata.postestimation.margins.margins : Marginal effects built on predict.
+
+    Notes
+    -----
+    Mirrors Stata's ``predict`` (``[R] predict`` and each estimator's
+    postestimation help). Support is transcribed from the estimator ado files
+    (e.g. ``regress_postestimation.sthlp:193`` equates ``score`` and residuals
+    in linear regression; ``logit_p.ado`` registers singular ``score``;
+    ``nbreg``/``ologit`` document plural ``scores`` producing one variable per
+    equation). All numeric checks were measured against captured StataNow 19.5
+    output, e.g. the ``stdf^2 - stdp^2 = e(var_e)`` relation for tobit and the
+    panel ``u``/``xbu``/``ue`` decomposition. Influence diagnostics are
+    restricted to ``vce(ols)``, as Stata restricts them.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        p = predict(model, model.exog, kind="pr")     # Stata: predict p, pr
+        se = predict(model, model.exog, kind="stdp")  # Stata: predict se, stdp
     """
 
     model_name = str(getattr(result, "model_name", ""))

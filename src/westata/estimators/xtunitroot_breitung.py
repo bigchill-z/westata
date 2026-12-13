@@ -1,38 +1,31 @@
-"""Breitung (2000) panel unit-root test, transcribed from `_xturbreitung.ado`.
+"""
+    Breitung (2000) panel unit-root test (Stata ``xtunitroot breitung``).
 
-Audit 6.11 recorded that four of Stata's six panel unit-root tests are missing outright. `ht` was the first;
-this is the second.
+    Transcribed from ``_xturbreitung.ado``. The no-trend construction uses
 
-MEASURED on StataNow 19.5 (20 panels x 12 periods, random-walk DGP):
+        lagy   = L.y - y[lags+1]        (lag centred on the panel's first usable level)
+        dify   = D.y                    (residualised on lagged differences when lags > 0)
+        sig2   = sum(dify^2) / (T - lags - 2)
+        s10    = sum(lagy * dify) / sig2
+        s11    = sum(lagy^2) / sig2
+        lambda = sum_i(s10) / sqrt(sum_i(s11))
+        p      = Phi(lambda)
 
-    xtunitroot breitung y                lambda -0.1119   p 0.4554
-    xtunitroot breitung y, trend         lambda  1.0536   p 0.8540
-    xtunitroot breitung y, noconstant    lambda  0.6125   p 0.7299
+    Two details decide the number: the lag is measured as a deviation from
+    the panel's first usable level (a plain lag is level-dominated), and
+    ``sig2`` divides by ``T - lags - 2`` (the centring costs a degree of
+    freedom). The trend branch applies a different Helmert-style transform
+    and is written separately rather than parameterised.
 
-THE CONSTRUCTION (no-trend branch, `_xturbreitung.ado` lines 103-135 and 189-210):
-
-    lagy   = L.y - y[lags+1]        the lag, centred on the panel's own first usable level
-    dify   = D.y                    (residualised on lagged differences when lags > 0)
-    sig2   = sum(dify^2) / (T - lags - 2)      panel-specific
-    s10    = sum(lagy * dify) / sig2
-    s11    = sum(lagy^2) / sig2
-    lambda = sum_i(s10) / sqrt(sum_i(s11))
-    p      = Phi(lambda)
-
-TWO THINGS THAT ARE EASY TO GET WRONG AND ARE BOTH IN THE SOURCE EXPLICITLY:
-
-1. `lagy` IS NOT JUST `L.y`. Line 110 subtracts `y[lags+1]`, the panel's first usable level, so the lag is
-   measured as a deviation from that point. A plain lag produces a level-dominated statistic that drifts toward
-   the panel mean and the test stops discriminating.
-
-2. `sig2` DIVIDES BY `T - lags - 2`, not by `T - lags - 1`. The extra subtraction is the degree of freedom the
-   centring in (1) consumes -- the source's own comment about `lags'+2` observations corresponding to `u1[1]`
-   says the same thing.
-
-The p-value is `Phi(lambda)` with NO centring constant: Breitung's statistic is standard normal by construction
-once the Helmert-type transformation is applied. The `trend` branch replaces the differencing with a two-step
-Helmert-style transform (`u`, `du`, `fwdmeandu`), which is why the two branches are written separately rather than
-parameterised.
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot breitung`` (``_xturbreitung.ado``).
+    The no-trend and noconstant specifications reproduce StataNow 19.5 to
+    every printed digit (lambda -0.1119 / 0.6125, p 0.4554 / 0.7299 on the
+    20x12 fixture). The trend branch is KNOWN TO DIFFER: it gives 1.0779
+    against Stata's 1.0536 (2.3%); the gap is recorded as open, not tuned.
+    Reference: Breitung (2000), Econometric Reviews 19:201-228.
+    
 """
 
 from __future__ import annotations
@@ -47,7 +40,45 @@ from scipy import stats as _stats
 
 @dataclass(frozen=True)
 class BreitungResults:
-    """What ``xtunitroot breitung`` reports."""
+    """
+    Result of ``xtunitroot breitung`` (Stata's Breitung panel unit-root test).
+
+    Attributes
+    ----------
+    statistic : float
+        Breitung's lambda; Stata's ``z``-style normal statistic.  A real-valued
+        statistic, so its domain is the real line rather than a finite string
+        set.  Enum source: n/a (data field; no named constant).
+    pvalue : float
+        ``Phi(lambda)``, the one-sided normal p-value Stata prints.
+    panels, periods : int
+        Number of panels and mean usable periods (Stata ``r(N_g)``,
+        ``r(N_t)``); ``as_dict`` also exposes ``N = panels * periods``.
+    lags : int
+        Number of lagged differences used.
+    trend, noconstant : bool
+        Deterministic specification flags (Stata ``, trend`` /
+        ``, noconstant``).
+    test : str, default="breitung"
+        Test label, "breitung".
+
+    See Also
+    --------
+    breitung : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot breitung``. See :func:`breitung` for the measured
+    agreement (exact without trend, known 2.3% gap with trend).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = breitung(panel, "y", "id", "year")   # Stata: xtunitroot breitung y
+        res.statistic, res.pvalue
+    
+    """
 
     statistic: float
     pvalue: float
@@ -76,7 +107,29 @@ class BreitungResults:
     to_dict = as_dict
 
     def to_frame(self) -> Any:
-        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+        """
+    A one-row frame of the reported scalars.
+
+    Mirrors the other ``xtunitroot`` result objects' ``to_frame``; column
+    names come from :meth:`as_dict`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row of {\"test\", \"lambda\", \"statistic\", \"pvalue\", counts}.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot breitung``; values are the measured
+    result attributes, with no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: return list after xtunitroot breitung y
+    
+        """
 
         import pandas as pd
 
@@ -94,7 +147,61 @@ def breitung(
     noconstant: bool = False,
     lags: int = 0,
 ) -> BreitungResults:
-    """Run the Breitung panel unit-root test."""
+    """
+    Run the Breitung panel unit-root test (Stata ``xtunitroot breitung``).
+
+    Transcribed from ``_xturbreitung.ado``. Per panel the lag is centred on
+    the first usable level, the differences are optionally residualised on
+    lagged differences, and ``sig2 = sum(dify^2) / (T - lags - 2)``. The
+    cross-panel statistic is ``sum(s10) / sqrt(sum(s11))`` and its p-value is
+    ``Phi(lambda)``. ``trend=True`` applies the ado's separate Helmert-style
+    transform; ``noconstant=True`` omits the centring of the lag.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel containing ``variable``, ``entity`` and ``time``.
+    variable : str
+        Outcome column, Stata's ``depvar``.
+    entity : str
+        Panel identifier (``tsset`` panel variable).
+    time : str
+        Time identifier (``tsset`` time variable).
+    trend : bool, default=False
+        Use the Helmert trend transform (Stata ``, trend``).
+    noconstant : bool, default=False
+        Do not centre the lag on the panel's first level (Stata
+        ``, noconstant``).
+    lags : int, default=0
+        Lagged differences; Stata ``lags(#)``.
+
+    Returns
+    -------
+    BreitungResults
+        Carries ``statistic`` (lambda), ``pvalue``, panel/period counts and
+        the specification flags; ``as_dict``/``to_frame`` expose Stata's
+        ``r()``-style names.
+
+    Raises
+    ------
+    ValueError
+        No panel with three observations, a non-positive variance, or no
+        variation in the lagged series.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot breitung`` (``_xturbreitung.ado``). No-trend and
+    noconstant match captured StataNow 19.5 output to all printed digits;
+    the trend branch is known to differ by 2.3% and is recorded as open.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = breitung(panel, "y", "id", "year", lags=1)
+        res.statistic   # Stata: xtunitroot breitung y, lags(1)
+    
+    """
 
     frame = data[[entity, time, variable]].dropna().sort_values([entity, time])
     panels = [
@@ -237,7 +344,37 @@ def breitung(
     )
 
 class Breitung:
-    """Class form of :func:`breitung` (R2.7), matching the other ``xtunitroot`` sub-tests."""
+    """
+    Class form of :func:`breitung` (Stata ``xtunitroot breitung``).
+
+    Mirrors the other ``xtunitroot`` estimator classes: construct with
+    ``from_variables`` (or the array-style ``__init__``), then call ``fit``.
+
+    Attributes
+    ----------
+    data : pandas.DataFrame
+        The panel data in long form.
+    variable, entity, time : str
+        Names of the outcome, panel-identifier and time columns.
+    trend, noconstant : bool
+        Deterministic specification flags (Stata ``, trend`` /
+        ``, noconstant``).
+    lags : int
+        Number of lagged differences (Stata ``lags()``).
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot breitung``. See :func:`breitung` for
+    the measured agreement and the known trend-branch gap.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Breitung.from_variables(panel, "y", "id", "year").fit()
+        res.statistic   # Stata: xtunitroot breitung y
+
+    """
 
     def __init__(
         self,
@@ -290,6 +427,33 @@ class Breitung:
     def fit(self) -> BreitungResults:
         # THE INSTANCE'S OWN SETTINGS, not bare names: `trend`/`noconstant`/`lags` are attributes here, and
         # referring to them unqualified raised NameError on every fit.
+        """
+    Estimate the Breitung test with this instance's settings.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    BreitungResults
+        Result of :func:`breitung` using the stored ``trend``,
+        ``noconstant`` and ``lags``.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot breitung``. Uses the instance's own
+    attributes, not bare names (an earlier bug referenced undefined names
+    and raised ``NameError`` on every fit).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Breitung(panel, "y", "id", "year").fit()  # Stata: xtunitroot breitung y
+        res.pvalue
+    
+        """
         return breitung(
             self.data,
             self.variable,

@@ -769,29 +769,49 @@ def nlcom(
     eform: bool = False,
     df: float | None = None,
 ) -> LincomResults:
-    """Point estimate, standard error and interval for ``g(b)``.
+    """Point estimate, standard error and interval for ``g(b)``; Stata ``nlcom``.
 
     Parameters
     ----------
-    result:
+    result : estimation result
         Any estimation result exposing ``params``, ``param_names`` and
         ``cov_params()`` (every westata estimator does).
-    expression:
+    expression : str
         A function of the coefficients written with ``_b[name]``, e.g.
         ``"exp(_b[x1])"``, ``"_b[x1] / _b[x2]"`` or ``"_b[x1] + _b[x2]"``.
-    level:
+    level : float or None, optional
         Confidence level as a fraction (Stata's ``level(95)`` is ``0.95``).
-    eform:
+        Stata equivalent: ``level(#)``.
+    eform : bool, default=False
         Stata's ``eform`` option: report ``exp(g(b))`` and exponentiate the
         interval, exactly as :func:`run_lincom` does for ``lincom, eform``.
+    df : float or None, optional
+        Stata's ``df(#)``: denominator degrees of freedom, switching inference
+        to a ``t`` distribution with that df.  ``None`` (the default) uses the
+        model's own distribution (``t`` with ``e(df_r)``, or normal for a ``z``
+        model).
 
     Returns
     -------
-    LincomResult
+    LincomResults
         The same container ``lincom`` returns, so downstream code needs no
         special case.  Inference follows the model's distribution (``t`` with
         ``e(df_r)``, or the normal for a ``z`` model); see the module docstring
         for the known deviation from Stata's printed ``z``.
+
+    Notes
+    -----
+    Corresponds to Stata's ``nlcom``.  Inference follows the model's own
+    distribution, which may differ from Stata's printed ``z`` interval; see
+    the module docstring for that documented deviation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = nlcom(model, "exp(_b[x1])")          # Stata: nlcom exp(_b[x1])
+        res.estimate, res.ci_lower
     """
 
     # STATA REFUSES A LEVEL OUTSIDE [10, 99.99] AND THIS PATH WAS NOT CHECKING IT. MEASURED on
@@ -910,6 +930,42 @@ def testnl(
 ) -> Any:
     """Wald test of one or more nonlinear constraints (Stata ``testnl``).
 
+    Parameters
+    ----------
+    result : estimation result
+        Any estimation result exposing ``params``, ``param_names`` and
+        ``cov_params()`` (every westata estimator does).
+    expression : str
+        One constraint (``"exp(_b[x1]) = 2"``) or several separated by commas
+        or whitespace, tested jointly; a bare expression is tested against zero.
+    df : float or None, optional
+        Stata's ``df(#)``: supplies the denominator degrees of freedom and
+        SWITCHES the reference distribution to F (statistic unchanged).
+        ``None`` keeps ``chi2(q)``.  Stata equivalent: ``df(#)``.
+    mtest : {'bonferroni', 'holm', 'sidak', 'noadjust'} or None, optional
+        Stata's ``mtest()``: request per-constraint adjusted p-values in the
+        returned table's ``adjustp`` column. Enum source:
+        ``westata.postestimation.mtest.MTEST_METHODS``.
+
+    Returns
+    -------
+    WaldTest or dict
+        Without ``mtest``, a ``WaldTest`` (``.statistic``, ``.df``,
+        ``.pvalue``) testing the constraints jointly.  With ``mtest``, a dict
+        with ``"joint"`` (the joint ``WaldTest``), ``"rows"`` (per-constraint
+        tests) and ``"method"`` (the adjustment name).
+
+    Raises
+    ------
+    ValueError
+        For an unknown ``mtest`` method or an unparsable constraint.
+
+    See Also
+    --------
+    nlcom : Point estimate and interval for a nonlinear function of coefficients.
+
+    Notes
+    -----
     ``expression`` holds one constraint (``"exp(_b[x1]) = 2"``) or several
     separated by commas or whitespace, which are tested jointly.  A bare
     expression is tested against zero.  The reference distribution is
@@ -925,6 +981,14 @@ def testnl(
 
     The 2.62 is the same in all three; only the distribution and the p-value move. That is the difference between
     ``df(#)`` here and ``lrtest ..., df(#)``, which keeps chi2 and only re-labels the degrees of freedom.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = testnl(model, "_b[x1] = 0.5", df=10)  # Stata: testnl _b[x1] = .5, df(10)
+        res.statistic, res.pvalue
     """
 
     constraints = _split_constraints(expression)

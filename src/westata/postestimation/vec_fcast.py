@@ -87,10 +87,74 @@ def vec_fcast_compute(
     nose: bool = False,
     differences: bool = False,
 ) -> FcastResults:
-    """Stata's ``fcast compute`` after ``vec``.
+    """Stata's ``fcast compute`` after ``vec``: VECM dynamic forecasts.
 
-    Levels are produced by integrating the differenced recursion; ``differences=True`` also
-    stores them, under Stata's ``prefix``\\ ``d``\\ *varname* naming.
+    A VECM is parameterised as ``Delta y_t = alpha beta' y_{t-1} + sum_i
+    Gamma_i Delta y_{t-i} + det_coef + eps_t``. Forecasting in levels runs
+    that recursion on the differenced series and integrates it. Stata
+    writes the same four variables as after ``var``; ``differences=True``
+    additionally stores the first-differenced forecasts under Stata's
+    ``prefix`` + ``d`` + varname naming (e.g. ``g_da``, not ``g_a_d``).
+
+    Parameters
+    ----------
+    result : fitted VECM result
+        A fit exposing ``names``, ``lags``, ``alpha``, ``beta``, optional
+        ``gamma``/``det_coef``/``sigma_u`` and the level series in
+        ``endog``/``y``/``raw``.
+    prefix : str
+        Stata's positional name prefix for the forecast variables.
+    steps : int, default=1
+        Stata's ``step(#)``: number of forecast periods.
+    dynamic : int or None, optional
+        Reserved for parity with the VAR path; passed through to the result
+        as the dynamic start offset. ``None`` is the default.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata spells ``level(95)``).
+    nose : bool, default=False
+        Stata's ``nose``: skip standard errors and bounds.
+    differences : bool, default=False
+        Stata's ``differences``: also save first-differenced forecasts
+        (named ``prefix`` + ``d`` + varname, as Stata does).
+
+    Returns
+    -------
+    FcastResults
+        ``values`` holds the level forecast, ``standard_errors``/``lower``/
+        ``upper`` its inference, and ``differences`` the differenced path
+        when requested. ``to_frame()`` gives Stata's variable names.
+
+    Raises
+    ------
+    ConsistencyError
+        Non-positive ``steps``, no equation names, too few observations for
+        ``lags``, no observed series, or a ``det_coef`` whose layout does
+        not match the equation count.
+    UnsupportedError
+        A deterministic trend (would be silently omitted from forecasts).
+
+    See Also
+    --------
+    fcast_compute : The VAR path; dispatches here for a VECM.
+    vec_stable : Companion stability after fitting the VECM.
+
+    Notes
+    -----
+    Mirrors Stata's ``fcast compute`` after ``vec``. The level forecast
+    error is a sum of level-MA coefficients times innovations, not a sum
+    of raw ``Sigma``; the small-sample factor ``T/(T-1)`` was measured from
+    live output and removes the bulk of a constant 0.6734% residual,
+    leaving 0.3384%. Values agree only to that measured precision -- no
+    exact match is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VECM.from_formula(["dinf", "unem"], data, lags=2, rank=1).fit()
+        result = vec_fcast_compute(fit, "g_", steps=4, differences=True)
+        # Stata: fcast compute g_, step(4) differences
+        result.differences
     """
 
     horizon = int(steps)

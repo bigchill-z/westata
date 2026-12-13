@@ -14,6 +14,12 @@ just inside the band and just outside it are comparable. That is what makes a si
 interpretable when the design has an interval rather than a point.
 
 This mirrors ``rdmc``'s ``rv_norm = x - cvar`` step, one level up.
+
+Notes
+-----
+Stata correspondence: ``rdmulti/rdms.ado``; ``cutoff_variable`` maps to the ado's ``cvar()``.
+Numerical consistency: the transcriber reports the folding arithmetic from the ado; no
+separate Stata-number match is claimed here.
 """
 
 from __future__ import annotations
@@ -26,7 +32,40 @@ from westata.errors import ConsistencyError
 
 
 class RDMSResults:
-    """Outcome of ``rdms``: the folded estimate, its error, and the band that defined it."""
+    """Outcome of ``rdms``: the folded estimate, its error, and the band that defined it (Stata ``rdms``).
+
+    Attributes
+    ----------
+    estimate, standard_error : float
+        The folded RD point estimate and its standard error.
+    left_cutoff, right_cutoff : float
+        The two band boundaries defining the treatment range.
+    bandwidth : float
+        Bandwidth used for the folded local-polynomial fit.
+    nobs, nobs_effective : int
+        Total observations and observations inside the bandwidth.
+    order : int
+        Local-polynomial order.
+    kernel : str
+        Kernel used by the folded fit. Enum source: the kernel accepted by
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+
+    See Also
+    --------
+    rdms : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdms.ado``. Numerical consistency: field meanings echo the
+    ado's ``e()`` results; no per-number Stata-match claim is made in this class.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdms(y, x, (0.0, 1.0))   # Stata: rdms y x, cvar(cvar) with a two-cutoff band
+        res.estimate
+    """
 
     def __init__(
         self,
@@ -52,7 +91,7 @@ class RDMSResults:
         self.kernel = kernel
 
     def to_dict(self) -> dict:
-        """The estimate and the design that produced it."""
+        """The estimate and the design that produced it, as a plain dict (Stata ``rdms``)."""
 
         return {
             "estimate": self.estimate,
@@ -67,7 +106,7 @@ class RDMSResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """A single-row frame, for symmetry with the other result objects."""
+        """A single-row DataFrame, for symmetry with the other result objects (Stata ``rdms``)."""
 
         return pd.DataFrame([self.to_dict()])
 
@@ -103,6 +142,56 @@ def rdms(
     ``cutoff_variable`` is either the per-observation LEFT cutoff or a ``(left, right)`` pair of
     scalars. The running variable is folded onto the distance from the nearer boundary, which is what
     lets one coefficient describe a band.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome values.
+    running : array_like
+        Running variable.
+    cutoff_variable : array_like
+        Per-observation left cutoff column, or a ``(left, right)`` pair of scalars defining the
+        treatment band (Stata ``cvar()``).
+    order : int, default=1
+        Local-polynomial order for the folded fit.
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Kernel for the folded fit. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    conventional : bool, default=False
+        Report the conventional (``tau_cl``) estimate rather than the robust bias-corrected
+        (``tau_bc``) one (Stata ``conventional``).
+    bandwidth : float, optional
+        Bandwidth for the folded fit; ``None`` lets it be selected.
+    bias_bandwidth : float, optional
+        Bias bandwidth for the folded fit; ``None`` lets it be selected.
+
+    Returns
+    -------
+    RDMSResults
+        Carries ``estimate``, ``standard_error``, ``left_cutoff``/``right_cutoff``, ``bandwidth``
+        and observation counts for the folded fit.
+
+    Raises
+    ------
+    NotImplementedError
+        If per-observation parameter columns (``*_variable`` options) are requested; this
+        implementation accepts a single value per run only.
+
+    See Also
+    --------
+    rdmc : RD with multiple point cutoffs instead of a treatment band.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdms.ado``. Numerical consistency: the folded fit uses the
+    shared ``rdrobust`` core, whose measured agreement with Stata is stated in
+    :func:`westata.rdrobust`; no extra Stata-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdms(y, x, (0.0, 1.0))   # Stata: rdms y x, cvar(cvar)
+        res.estimate
     """
     # `conventional` is honoured below, where each band's rdrobust fit is read: rdms.ado 534-537 shows
     # b_bc = e(tau_bc) and b_cl = e(tau_cl), exactly like rdmc.
@@ -199,10 +288,40 @@ def rdms(
     )
 
 class RDMS:
-    """Class form of :func:`rdms` (R2.7).
+    """Class form of :func:`rdms` (Stata ``rdms``).
 
     A multi-cutoff design needs a THIRD column carrying each observation's cutoff, so this class takes
     ``cutoff_variable`` alongside the outcome and running variable.
+
+    Attributes
+    ----------
+    response, running : array-like
+        Outcome and running variables.
+    cutoff_variable : array-like
+        Per-observation cutoff (Stata ``cvar()``).
+    data : pandas.DataFrame or None
+        Frame that ``from_variables``/``from_formula`` read from.
+    order : int, default=1
+        Local-polynomial order.
+    kernel : str, default='triangular'
+        Kernel function (Stata ``kernel()``).
+    conventional : bool, default=False
+        Whether to use the conventional (bias-uncorrected) variance.
+    bandwidth, bias_bandwidth : float or None
+        Bandwidth and bias bandwidth of the folded fit; ``None`` lets ``rdms``
+        select them.
+
+    Notes
+    -----
+    Stata correspondence: ``rdmulti/rdms.ado``; see :func:`rdms` for the folding arithmetic and
+    numerical-consistency statement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDMS.from_variables("y", "x", "cvar", data).fit()   # Stata: rdms y x, cvar(cvar)
+        res.estimate
     """
 
     def __init__(
@@ -232,7 +351,7 @@ class RDMS:
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, cutoff: str, data, **options):
-        """Build from a frame and three column names (R3.2)."""
+        """Build a band-RD fit from a frame and three column names (Stata ``rdms``)."""
 
         return cls(
             response=data[outcome].to_numpy(dtype=float),
@@ -244,7 +363,7 @@ class RDMS:
 
     @classmethod
     def from_formula(cls, formula: str, data, cutoff: str, **options):
-        """Build from ``"y ~ x"`` plus the cutoff column name."""
+        """Build from ``"y ~ x"`` plus the cutoff column name (Stata ``rdms``)."""
 
         if "~" not in formula:
             raise ValueError("formula must look like 'outcome ~ running'")
@@ -252,7 +371,7 @@ class RDMS:
         return cls.from_variables(outcome, running, cutoff, data, **options)
 
     def fit(self):
-        """Run the estimator and return the results."""
+        """Run the estimator and return an :class:`RDMSResults` (Stata ``rdms``)."""
 
         return rdms(
             self._response,

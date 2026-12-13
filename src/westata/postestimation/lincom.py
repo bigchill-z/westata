@@ -56,7 +56,77 @@ def _lincom_g(value: float) -> str:
 
 @dataclass(frozen=True)
 class LincomResults:
-    """One linear combination, shaped like Stata's ``lincom`` output."""
+    """One linear combination of parameters; Stata ``lincom`` (or ``nlcom``).
+
+    Returned by :func:`run_lincom` and used by :mod:`contrast` and
+    :mod:`pairwise_compare` for each comparison row. ``str(result)`` reproduces
+    Stata's one-row coefficient table, including the ``( 1)`` constraint marker
+    and the ``Coefficient``/``Odds ratio`` column heading; ``to_dict()`` maps to
+    Stata's ``r()`` names.
+
+    Attributes
+    ----------
+    estimate : float
+        ``L b`` (or ``exp(L b)`` when ``eform=True``).
+    std_err : float
+        ``sqrt(L V L')``, on the original scale even under ``eform`` (Stata
+        reports the exponentiated estimate with the untransformed standard
+        error).
+    statistic : float
+        ``estimate / std_err``: t for a t-based fit, z for a z-based fit.
+    pvalue : float
+        Two-sided p-value from the model's reference distribution.
+    ci_lower, ci_upper : float
+        Confidence bounds at ``level``; exponentiated under ``eform``.
+    distribution : {'t', 'z'}
+        The model's reference distribution; drives the printed column labels.
+    df : float or None
+        Denominator degrees of freedom for the t form; ``None`` for a z-based
+        fit (Stata stores no ``r(df)`` there).
+    expression : str
+        The linear combination as written by the caller, e.g. ``"temp + price"``.
+    eform : bool
+        Whether the estimate and interval are exponentiated (Stata ``, eform``).
+    eform_label : str
+        Heading for an exponentiated view: ``"Odds ratio"`` by default, or the
+        label for ``or``/``hr``/``shr``/``irr``/``rr``; empty for the ordinary
+        coefficient table.
+    label : str
+        Row label (Stata ``(1)`` for ``lincom``, ``_nl_1`` for ``nlcom``).
+    response_name : str
+        Dependent-variable name for the leftmost table column; empty when not
+        supplied.
+    level : float
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``); drives
+        the printed interval heading.
+
+    See Also
+    --------
+    run_lincom : Compute this result.
+    westata.postestimation.contrast.contrast : ANOVA-style contrasts built from
+        linear combinations.
+
+    Notes
+    -----
+    Mirrors Stata's ``lincom`` (``[R] lincom``; ``lincom.sthlp:182-189`` for the
+    ``r()`` names). Because ``lincom`` and ``test`` share the same machinery,
+    the computation delegates to :mod:`westata.postestimation.tests`; the
+    difference is presentation (one row, plus optional exponentiated
+    ``eform``/``or``/``irr`` reporting). All table geometry and number formats
+    were measured against captured StataNow 19.5 output (eight significant
+    characters, leading zero dropped; ``level(90)`` moves only the interval
+    header and bounds).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = run_lincom(model.params, model.cov_params(), [1, -1], dist="t",
+                         df_resid=model.df_resid, expression="x1 - x2")
+        # Stata: lincom x1 - x2
+        res.estimate, res.std_err, res.pvalue
+    """
 
     estimate: float
     std_err: float
@@ -234,20 +304,78 @@ def run_lincom(
     label: str = "",
     response_name: str = "",
 ) -> LincomResults:
-    """Evaluate ``weights @ b`` with its standard error and interval.
+    """Evaluate ``weights @ b`` with its standard error and interval; Stata ``lincom``.
+
+    The point estimate is ``L b`` with variance ``L V L'``; the statistic is t
+    with ``df_resid`` degrees of freedom, or z when the model reports z
+    statistics (``[R] lincom``). ``lincom`` and ``test`` share the same
+    machinery; this is the presentation path (one row, optional exponentiation).
 
     Parameters
     ----------
-    weights:
-        Length-``k`` vector defining the linear combination.
-    dist:
-        ``"t"`` or ``"z"``: the reference distribution used by the model.
-    df_resid:
+    params : array_like
+        Length-``k`` parameter vector ``b``.
+    cov : array_like
+        ``(k, k)`` parameter covariance matrix ``V``.
+    weights : array_like
+        Length-``k`` vector ``L`` defining the linear combination ``L b``.
+    dist : {'t', 'z'}
+        The model's reference distribution: ``"t"`` gives t inference with
+        ``df_resid``, ``"z"`` gives z inference (chi-squared statistic).
+    df_resid : float
         Denominator degrees of freedom for the t form.
-    level:
-        Confidence level as a fraction (Stata's ``level(95)`` -> ``0.95``).
-    eform:
-        Report ``exp(L b)`` and transform the interval, as ``lincom, eform``.
+    expression : str, default=''
+        Human-readable description of the combination, used as the constraint
+        marker and stored on the result (e.g. ``"temp + price"``).
+    level : float, default=0.95
+        Confidence level as a fraction (Stata's ``level(95)`` -> ``0.95``);
+        must lie in (0, 1).
+    eform : bool, default=False
+        Stata's ``, eform``: report ``exp(L b)`` and exponentiate the interval.
+    label : str, default=''
+        Row label: Stata's ``(1)`` for ``lincom``, ``_nl_1`` for ``nlcom``.
+        Empty uses ``'(1)'``.
+    response_name : str, default=''
+        Dependent-variable name for the leftmost table column.
+
+    Returns
+    -------
+    LincomResults
+        Carries ``estimate``, ``std_err``, ``statistic``, ``pvalue``,
+        ``ci_lower``, ``ci_upper``; ``to_dict()`` maps to Stata's ``r()`` names
+        (``estimate``, ``se``, ``df``, ``t``/``z``, ``p``, ``lb``, ``ub``).
+
+    Raises
+    ------
+    ValueError
+        ``weights`` has a different length from ``params``, ``level`` is not in
+        (0, 1), or the combination has a negative variance (``V`` is not
+        positive semidefinite).
+
+    See Also
+    --------
+    LincomResults : The returned result object.
+    westata.postestimation.tests.run_wald_test : Joint Wald test of several
+        linear restrictions (Stata ``test``).
+
+    Notes
+    -----
+    Mirrors Stata's ``lincom`` (``[R] lincom``). The standard error is the
+    delta-method ``sqrt(L V L')``; under ``eform`` Stata exponentiates the
+    estimate and interval but keeps the untransformed standard error, which is
+    reproduced here. Number formats and table geometry were measured against
+    captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = run_lincom(model.params, model.cov_params(), [0, 1, -1],
+                         dist="t", df_resid=model.df_resid,
+                         expression="x1 - x2", level=0.9)
+        # Stata: lincom x1 - x2, level(90)
+        res.estimate, res.pvalue
     """
 
     params = np.asarray(params, dtype=float).reshape(-1)

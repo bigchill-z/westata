@@ -344,22 +344,57 @@ _XTREG_TITLES = {
 
 
 class PanelRegressFE:
-    """Fixed-effects panel regression (Stata ``xtreg, fe``).
+    """Fixed-effects panel regression; Stata ``xtreg, fe``.
+
+    Point estimates and covariances come from ``linearmodels.PanelOLS``; the
+    degrees of freedom and the ``e()`` scalars are recomputed here from Stata's
+    formulas (``[R] xtreg``). Constructor option mapping: Stata ``xtset``
+    supplies the panel dimensions (``entity=``/``time=``); ``[aw=...]`` maps to
+    ``weights=`` with ``weight_type="aweight"``. :meth:`fit` maps Stata
+    ``vce()`` to ``cov_type`` (``robust`` and ``HC1`` both resolve to the
+    panel-clustered VCE, i.e. ``vce(cluster panelvar)``; ``HC0`` is rejected),
+    ``vce(cluster clustvar)`` to ``cov_type="cluster"`` with ``cov_kwds``, and
+    the small-sample switches to ``ssc``.
 
     Parameters
     ----------
-    formula:
+    formula : str
         Two-sided formula in statsmodels/patsy syntax, for example
         ``"y ~ x1 + x2"``.  The constant is implied by patsy exactly as in
         :class:`westata.estimators.linear.OLS`, so ``e(b)`` includes
         ``Intercept`` even though the within transformation absorbs it.
         Drop it with ``"y ~ x1 + x2 - 1"`` to follow Stata's ``noconstant``.
-    data:
+    data : pandas.DataFrame
         Panel frame.  Either a long frame with the ``entity``/``time`` columns,
         or a frame already indexed by a two-level ``(entity, time)``
         ``MultiIndex`` (``entity``/``time`` must then name two of its levels).
-    entity, time:
-        Names of the panel dimensions.
+    entity : str
+        Name of the panel (cross-sectional) dimension; Stata's ``xtset`` panel
+        variable.
+    time : str
+        Name of the time dimension; Stata's ``xtset`` time variable.
+    weights : array-like or None, optional
+        Observation weights, aligned to ``data`` row order before listwise
+        deletion.  Stata's ``[aw=]``/``[fw=]``/``[pw=]``/``[iw=]``; the type
+        must be declared through ``weight_type``.  ``xtreg, fe`` accepts all
+        four; other family members narrow this (``re``/``be`` accept none,
+        ``mle`` accepts only ``iweight``).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Stata weight kind.  Enum source: ``westata.data.weights.WEIGHT_TYPES``;
+        this estimator accepts the full set, but subclasses narrow it.  A
+        non-``None`` ``weights`` requires a declared type (Stata never guesses,
+        ``[U] 20.24``).
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, fe"``; the banner and ``model_name`` source.
+
+    See Also
+    --------
+    PanelRegressRE : Random-effects ``xtreg, re``.
+    PanelRegressBE : Between ``xtreg, be``.
+    PanelRegressFD : First-differenced ``xtreg, fd``.
 
     Notes
     -----
@@ -435,6 +470,14 @@ class PanelRegressFE:
     (``rss/466``) directly above ``e(sigma_e) = 0.105893`` (``rss/439``).  Reusing the
     clustered denominator put ``sigma_e`` at 0.102779 and dragged ``rho`` with it --
     see the note at the ``_sigma_divisor`` assignment.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressFE.from_formula("y ~ x1 + x2", data, entity="id", time="t")
+        result = model.fit(cov_type="cluster", cov_kwds={"groups": data["id"]})
+        result.params, result.bse    # Stata: xtreg y x1 x2, fe vce(cluster id)
     """
 
     _stata_command = "xtreg, fe"
@@ -569,7 +612,7 @@ class PanelRegressFE:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "PanelRegressFE":
-        """Build a model from a formula and a panel frame.
+        """Build a model from a formula and a panel frame (Stata ``xtreg, fe``).
 
         A long frame carrying the ``entity``/``time`` columns is converted with
         ``set_index([entity, time])``; a frame that already carries the
@@ -585,6 +628,45 @@ class PanelRegressFE:
         accepted here because ``xtreg`` is the command ``PanelOLS`` documents itself as
         replacing: leaving them out forced callers onto ``FEOLS`` to get the same
         estimator.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the ``entity``/``time`` columns, or a frame
+            already indexed by the corresponding two-level ``MultiIndex``.
+        entity : str
+            Panel (cross-sectional) dimension; Stata's ``xtset`` panel variable.
+        time : str
+            Time dimension; Stata's ``xtset`` time variable.
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+        weights : array-like or None, optional
+            Observation weights (Stata ``[aw=]``/``[fw=]``/``[pw=]``/``[iw=]``);
+            requires ``weight_type``.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Enum source: ``westata.data.weights.WEIGHT_TYPES`` (full set accepted
+            here). Stata never guesses the weight type (``[U] 20.24``).
+
+        Returns
+        -------
+        PanelRegressFE
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtreg, fe``. Row alignment and ``e(N)`` follow the
+        retained (listwise-deleted) sample; see the class Notes for measured
+        agreement with captured StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelRegressFE.from_formula(
+                "y ~ x1", data, entity="id", time="t", subset=mask
+            )  # Stata: xtreg y x1 if mask, fe
         """
 
         if subset is not None:
@@ -618,24 +700,60 @@ class PanelRegressFE:
         iterate: int | None = None,
         tolerance: float | None = None,
     ) -> StataResults:
-        """Estimate the model and return a Stata-conformant result object.
+        """Estimate ``xtreg, fe`` and return a Stata-conformant result.
+
+        Stata option mapping: ``vce(robust)``/``vce(cluster)`` map to
+        ``cov_type`` (``robust`` and ``HC1`` both resolve to the clustered
+        ``vce(cluster panelvar)``; ``HC0`` is rejected), ``vce(cluster
+        clustvar)`` needs ``cov_kwds={"clusters": ...}``, and the small-sample
+        switches map to ``ssc``. ``iterate()``/``tolerance()`` are Stata's
+        (ignored) iterative-algorithm controls here.
 
         Parameters
         ----------
-        entity_effects, time_effects:
-            Which fixed effects to absorb.  ``False``/``False`` estimates the
-            pooled model (Stata's ``xtreg`` baseline, i.e. ``regress``).
-        cov_type:
-            ``None``/``"nonrobust"``, ``"HC1"`` or ``"cluster"``.
-        cov_kwds:
+        cov_type : {'nonrobust', 'robust', 'HC1', 'cluster'} or None, optional
+            Stata ``vce()``. Global source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``
+            = (nonrobust, HC0, HC1, HC2, HC3, cluster, HAC); this estimator accepts
+            ``None``/``nonrobust``, ``robust``, ``HC1`` and ``cluster`` only.
+            ``robust`` and ``HC1`` resolve to the clustered VCE
+            (``vce(cluster panelvar)``, ``[XT] xtreg``), never a heteroskedasticity-
+            only sandwich; ``HC0``/``HC2``/``HC3``/``HAC`` are rejected (see Notes).
+        cov_kwds : mapping or None, optional
             ``{"clusters": ...}`` (or ``{"groups": ...}``) is required for
-            ``cov_type="cluster"``.  Labels may be any 1-D array-like with one
+            ``cov_type="cluster"``; labels may be any 1-D array-like with one
             entry per observation in ``data`` row order, or a ``Series``.
-        ssc:
+        ssc : SSC or None, optional
             Stata small-sample settings (``SSC(adj=True, cluster_adj=True)``
             defaults).  ``adj=False`` turns off the observation-based
             correction (``debiased=False``); ``cluster_adj=False`` drops the
             ``G/(G-1)`` factor.  Both are the switches ``[R] regress`` exposes.
+        entity_effects : bool, default=True
+            Absorb the entity (panel) fixed effects. The default mirrors
+            ``xtreg, fe``.
+        time_effects : bool, default=False
+            Absorb time fixed effects as well.
+        wls : bool, default=False
+            Weighted-least-squares refinement of the effects; usable with
+            ``xtreg, fe [aw=...]``.
+        sa : bool, default=False
+            Small-sample adjustment switch for the covariance.
+        iterate : int or None, optional
+            Stata ``iterate()``; validated and recorded as ignored with a single
+            absorbed dimension (the within transform is exact).
+        tolerance : float or None, optional
+            Stata ``tolerance()``; validated and recorded as ignored here.
+        level : float or None, optional
+            Stata ``level()`` confidence level for intervals; a fraction in
+            ``(0, 1)`` or a percentage in ``(10, 99.99)``. Only the reported
+            interval changes.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and the ``e()`` scalars
+            (``e``: ``N``, ``df_r = G - 1`` under clustering, ``F``, ``r2_w``,
+            ``sigma_e``, ...), plus the within-transformed ``design_matrix``.
 
         Raises
         ------
@@ -647,6 +765,21 @@ class PanelRegressFE:
         ConsistencyError
             The panel is unusable as given (duplicate cells, missing columns,
             too few clusters, no residual degrees of freedom).
+
+        Notes
+        -----
+        Mirrors Stata's ``xtreg, fe``; the clustered covariance matches captured
+        StataNow 19.5 output (see the class Notes for measured agreement, including
+        the known ``e(df_m)``/``e(rank)`` deviation).  ``cov_type="robust"``/``"HC1"``
+        are Stata's panel-clustered ``vce(robust)``, not the heteroskedasticity-
+        only HC1 sandwich that ``areg``/``FEOLS`` use; ``HC0`` is rejected.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(cov_type="robust")  # Stata: xtreg y x1 x2, fe vce(robust)
+            result.params, result.bse, result.e["df_r"]
         """
 
         # `iterate()`/`tolerance()` ARE ACCEPTED, VALIDATED, AND RECORDED AS IGNORED. MEASURED on
@@ -2462,16 +2595,59 @@ class PanelRegressFE:
 
 
 class PanelRegressRE(PanelRegressFE):
+    """Random-effects GLS panel regression; Stata ``xtreg, re``.
+
+    Uses linearmodels' default Swamy-Arora variance-component estimator; the
+    optional ``small_sample`` refinement is deliberately left off so that the
+    estimator is exactly the documented default. Unlike ``xtreg, fe`` it
+    accepts no weights and reports a Wald chi-square (``z``) rather than an F.
+
+    Parameters
+    ----------
+    formula : str
+        Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+    data : pandas.DataFrame
+        Long panel frame with ``entity``/``time`` columns, or a frame indexed
+        by the corresponding two-level ``MultiIndex``.
+    entity : str
+        Panel dimension; Stata's ``xtset`` panel variable.
+    time : str
+        Time dimension; Stata's ``xtset`` time variable.
+    weights : array-like or None, optional
+        Not accepted: Stata refuses weights for ``xtreg, re`` (r101).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts none of them.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, re"``.
+
+    See Also
+    --------
+    PanelRegressFE : Fixed-effects ``xtreg, fe``.
+    PanelRegressMLE : Maximum-likelihood random effects ``xtreg, mle``.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtreg, re``. The GLS estimates and the model-based
+    covariance follow Stata's documented Swamy-Arora default; Stata stores no
+    ``e(r2)``/``e(ll)`` for this estimator, and westata omits them too. No
+    captured-Stata numerical claim is made beyond what is documented here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressRE.from_formula("y ~ x1", data, entity="id", time="t")
+        result = model.fit()  # Stata: xtreg y x1, re
+        result.params, result.e["theta"]
+    """
 
     #: True only for the random-effects estimator itself, NOT its `PanelRegressBE` subclass -- `cre`
     #: belongs to `xtreg, re` alone and an `isinstance` check cannot express that.
     _is_genuine_random_effects = True
-    """Random-effects GLS (Stata ``xtreg, re``).
-
-    Uses linearmodels' default Swamy-Arora variance-component estimator; the
-    optional ``small_sample`` refinement is deliberately left off so that the
-    estimator is exactly the documented default.
-    """
 
     _stata_command = "xtreg, re"
 
@@ -2546,11 +2722,69 @@ class PanelRegressRE(PanelRegressFE):
         cre: bool = False,
         nomeans: bool = False,
     ) -> StataResults:
-        """Estimate; ``wls`` is ``xtreg, be wls`` and belongs to the BETWEEN estimator only.
+        """Estimate ``xtreg, re`` (or the inheriting ``be``/``fd`` variants).
 
-        ``PanelRegressBE`` inherits this method, so the flag has to exist here; passing it to a
-        genuine random-effects fit is refused rather than ignored, because Stata's ``xtreg, re`` has
-        no ``wls`` option.
+        ``wls`` is ``xtreg, be wls`` and belongs to the BETWEEN estimator only.
+        ``PanelRegressBE`` inherits this method, so the flag has to exist here;
+        passing it to a genuine random-effects fit is refused rather than
+        ignored, because Stata's ``xtreg, re`` has no ``wls`` option.
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'robust', 'HC1', 'cluster'} or None, optional
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            ``None``/``nonrobust``, ``robust`` and ``HC1`` (both resolving to the
+            panel-clustered ``vce(cluster panelvar)``) and ``cluster``. ``HC0``
+            is rejected; see the class Notes.
+        cov_kwds : mapping or None, optional
+            ``{"clusters": ...}`` (or ``{"groups": ...}``) for
+            ``cov_type="cluster"``.
+        ssc : SSC or None, optional
+            Stata small-sample settings (``adj``/``cluster_adj`` switches).
+        entity_effects : bool, default=False
+            Absorb entity fixed effects (not used by ``re``).
+        time_effects : bool, default=False
+            Absorb time fixed effects (not used by ``re``).
+        wls : bool, default=False
+            ``xtreg, be wls`` only; refused for a genuine random-effects fit.
+        sa : bool, default=False
+            Small-sample adjustment switch for the covariance.
+        cre : bool, default=False
+            Correlated random-effects (Mundlak) terms; ``xtreg, re`` only.
+        nomeans : bool, default=False
+            Suppress the group-mean reporting of ``cre``; ``xtreg, re`` only.
+        level : float or None, optional
+            Stata ``level()`` confidence level for intervals; a fraction in
+            ``(0, 1)`` or a percentage in ``(10, 99.99)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``theta``, ``sigma_u``, ``rho``, Wald chi-square, ...), plus
+            the estimation ``design_matrix``.
+
+        Raises
+        ------
+        UnsupportedError
+            ``wls``/``cre``/``nomeans`` passed to an estimator that does not
+            offer them, or an unsupported ``cov_type``.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtreg, re`` (and, through inheritance, ``xtreg,
+        be``/``fd``). The Swamy-Arora variance decomposition follows Stata's
+        documented default; numerical agreement against captured StataNow 19.5
+        output is documented in ``tests/test_panel.py`` rather than claimed here.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(cre=True)  # Stata: xtreg y x1, re vce(oim) cre
+            result.params, result.e["sigma_u"]
         """
 
         # `cre` IS A RANDOM-EFFECTS ESTIMATOR and `nomeans` is one of its reporting options, so
@@ -3303,6 +3537,48 @@ class PanelRegressMLE(PanelRegressRE):
 
     Standard errors come from the inverse of the observed information, which is what Stata
     reports; the reference values agree to about 1e-6.
+
+    Parameters
+    ----------
+    formula : str
+        Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+    data : pandas.DataFrame
+        Long panel frame with ``entity``/``time`` columns, or a frame indexed
+        by the corresponding two-level ``MultiIndex``.
+    entity : str
+        Panel dimension; Stata's ``xtset`` panel variable.
+    time : str
+        Time dimension; Stata's ``xtset`` time variable.
+    weights : array-like or None, optional
+        Only ``iweight`` is accepted (Stata r101 otherwise), and it must be
+        constant within panel (r199).
+    weight_type : {'iweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts only ``iweight``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, mle"``.
+
+    See Also
+    --------
+    PanelRegressRE : GLS random effects ``xtreg, re``.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtreg, mle``. Fitted with statsmodels' ``MixedLM`` (full ML,
+    not REML); the reference values agree to about 1e-6 as documented above.
+    Stata offers only ``vce(oim)`` (equal to the default) here; the robust VCE
+    Stata accepts is not implemented.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressMLE.from_formula("y ~ x1", data, entity="id", time="t")
+        result = model.fit()  # Stata: xtreg y x1, mle
+        result.params, result.e["sigma_u"]
     """
 
     _stata_command = "xtreg, mle"
@@ -3330,7 +3606,59 @@ class PanelRegressMLE(PanelRegressRE):
         entity_effects: bool = False,
         time_effects: bool = False,
     ) -> StataResults:
-        """Maximum-likelihood random effects (no robust VCE in Stata either)."""
+        """Maximum-likelihood random effects; Stata ``xtreg, mle``.
+
+        Stata option mapping: only ``vce(oim)`` (equal to the default) is
+        recognised for this estimator; asking for it by name maps to
+        ``cov_type="oim"``.
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'oim'} or None, optional
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            only ``None``/``nonrobust``/``unadjusted``/``oim``. Stata does accept
+            ``vce(robust)`` here (a different number), but this implementation
+            has no robust sandwich and refuses it rather than mislabeling the
+            OIM standard error.
+        cov_kwds : mapping or None, optional
+            Unused; accepted for signature compatibility with the other panel
+            estimators.
+        ssc : SSC or None, optional
+            Unused; accepted for signature compatibility.
+        entity_effects : bool, default=False
+            Refused: ``xtreg, mle`` has no fixed effects.
+        time_effects : bool, default=False
+            Refused: ``xtreg, mle`` has no fixed effects.
+        level : float or None, optional
+            Stata ``level()`` confidence level for intervals; a fraction in
+            ``(0, 1)`` or a percentage in ``(10, 99.99)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``ll``, ``sigma_u``, ``sigma_e``, ``rho``).
+
+        Raises
+        ------
+        ConsistencyError
+            A robust/clustered ``cov_type`` or any fixed effect was requested.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtreg, mle``; fitted with statsmodels' ``MixedLM`` by
+        full maximum likelihood, with reference values agreeing to about 1e-6
+        (see the class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(cov_type="oim")  # Stata: xtreg y x1, mle vce(oim)
+            result.params, result.e["ll"]
+        """
 
         # This method overrides the base class's fit entirely, so the base class's weight validation never
         # runs. Stata accepts IWEIGHTS here and nothing else (measured: fweight and aweight raise r(101),
@@ -3598,15 +3926,57 @@ class PanelRegressMLE(PanelRegressRE):
 
 
 class PanelRegressBE(PanelRegressRE):
+    """Between estimator on entity means; Stata ``xtreg, be``.
+
+    The regression runs on one row per entity, so ``e(N)`` is the number of
+    group means actually consumed and ``df_r = n_entities - K``. Like
+    ``xtreg, re`` it accepts no weights.
+
+    Parameters
+    ----------
+    formula : str
+        Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+    data : pandas.DataFrame
+        Long panel frame with ``entity``/``time`` columns, or a frame indexed
+        by the corresponding two-level ``MultiIndex``.
+    entity : str
+        Panel dimension; Stata's ``xtset`` panel variable.
+    time : str
+        Time dimension; Stata's ``xtset`` time variable.
+    weights : array-like or None, optional
+        Not accepted: Stata refuses weights for ``xtreg, be`` (r101).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts none of them.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, be"``.
+
+    See Also
+    --------
+    PanelRegressRE : Random-effects ``xtreg, re`` (parent class).
+    PanelRegressFD : First-differenced ``xtreg, fd``.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtreg, be``. The regression runs on entity means, so
+    ``df_r = n_entities - K`` and ``wls`` maps to Stata's ``xtreg, be wls``
+    (measured to reproduce StataNow 19.5 output; see ``_extra_fit_kwargs``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressBE.from_formula("y ~ x1", data, entity="id", time="t")
+        result = model.fit(wls=True)  # Stata: xtreg y x1, be wls
+        result.params, result.e["N"]
+    """
 
     #: `xtreg, be` has no `cre`/`nomeans` in Stata, so it must NOT inherit the random-effects reading of
     #: those options even though it subclasses `PanelRegressRE`.
     _is_genuine_random_effects = False
-    """Between estimator on entity means (Stata ``xtreg, be``).
-
-    The regression runs on one row per entity, so ``e(N)`` is the number of
-    group means actually consumed and ``df_r = n_entities - K``.
-    """
 
     _stata_command = "xtreg, be"
 
@@ -3699,12 +4069,55 @@ class PanelRegressBE(PanelRegressRE):
 
 
 class PanelRegressFD(PanelRegressRE):
-    """First-difference estimator (Stata ``xtreg, fd``).
+    """First-difference panel estimator; Stata ``xtreg, fd``.
 
     Periods are differenced (``t`` against ``t - 1``, so a missing period is not
     bridged) and the model is fitted without a constant; the patsy intercept is
     therefore removed before the design matrix reaches linearmodels, which
-    rejects constants in first-difference regressions.
+    rejects constants in first-difference regressions. Like ``xtreg, re`` it
+    accepts no weights.
+
+    Parameters
+    ----------
+    formula : str
+        Two-sided patsy formula, e.g. ``"y ~ x1 + x2"``.
+    data : pandas.DataFrame
+        Long panel frame with ``entity``/``time`` columns, or a frame indexed
+        by the corresponding two-level ``MultiIndex``.
+    entity : str
+        Panel dimension; Stata's ``xtset`` panel variable.
+    time : str
+        Time dimension; Stata's ``xtset`` time variable.
+    weights : array-like or None, optional
+        Not accepted: Stata refuses weights for ``xtreg, fd`` (r101).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts none of them.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtreg, fd"``.
+
+    See Also
+    --------
+    PanelRegressRE : Random-effects ``xtreg, re`` (parent class).
+    PanelRegressBE : Between ``xtreg, be``.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtreg, fd``: adjacent periods are differenced on the
+    complete period grid (a missing period breaks the pair), and ``df_r =
+    N_differences - K``. Differencing removes the entity effect, so no
+    ``sigma_u``/``rho``/``theta`` is reported.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelRegressFD.from_formula("y ~ x1", data, entity="id", time="t")
+        result = model.fit()  # Stata: xtreg y x1, fd
+        result.params, result.e["N"]
     """
 
     _stata_command = "xtreg, fd"

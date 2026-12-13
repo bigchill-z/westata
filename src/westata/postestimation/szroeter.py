@@ -41,16 +41,37 @@ from scipy import stats as scipy_stats
 class SzroeterResults:
     """One row of ``estat szroeter``.
 
+    Returned by :func:`estat_szroeter` for a single variable.
+
     Attributes
     ----------
-    variable:
+    variable : str
         The regressor or variable tested.
-    statistic:
+    statistic : float
         ``Q``, chi-square with one degree of freedom.
-    pvalue:
+    pvalue : float
         Upper-tail probability.
-    adjusted_pvalue:
-        The multiple-testing adjusted value, when ``mtest`` was requested.
+    adjusted_pvalue : float or None
+        The multiple-testing adjusted value when ``mtest`` was requested;
+        ``None`` for a single-variable test with ``noadjust``.
+
+    See Also
+    --------
+    SzroeterTable : The multi-variable form.
+    estat_szroeter : Compute this result.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``estat szroeter`` (``szroeter.ado``);
+    the closed-form statistic was transcribed from that ado and measured
+    against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_szroeter(model, variables=["x1"])  # Stata: estat szroeter x1
+        res.statistic, res.pvalue
     """
 
     variable: str
@@ -97,7 +118,39 @@ class SzroeterResults:
 
 @dataclass
 class SzroeterTable:
-    """The multi-variable form: one row per variable plus the adjustment method."""
+    """The multi-variable form: one row per variable plus the adjustment method.
+
+    Returned by :func:`estat_szroeter` when more than one variable is tested
+    (Stata's ``r(mtest)`` matrix).
+
+    Attributes
+    ----------
+    rows : list of SzroeterResults
+        One row per tested variable, each with ``variable``, ``statistic``,
+        ``pvalue`` and ``adjusted_pvalue``.
+    method : {'bonferroni', 'holm', 'sidak', 'noadjust'}
+        The multiple-testing adjustment applied. Enum source:
+        ``westata.postestimation.mtest.MTEST_METHODS`` (``'noadjust'`` is
+        Stata's default, which performs the tests but adjusts nothing).
+
+    See Also
+    --------
+    SzroeterResults : One tested variable.
+    estat_szroeter : Compute this result.
+
+    Notes
+    -----
+    Corresponds to the ``r(mtest)`` matrix of Stata's ``estat szroeter``
+    (``szroeter.ado``). Adjusted p-values are marked with a star in ``str()``,
+    as measured on StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_szroeter(model, rhs=True, mtest="bonferroni")
+        res.to_frame()  # Stata: estat szroeter, rhs mtest(bonferroni)
+    """
 
     rows: list[SzroeterResults]
     method: str = "noadjust"
@@ -238,17 +291,36 @@ def estat_szroeter(
 ) -> SzroeterResults | SzroeterTable:
     """Stata's ``estat szroeter``.
 
+    Szroeter's rank test regresses the squared residuals on each variable's
+    RANK (``szroeter.ado:158-178``): ``Q`` measures how far the
+    residual-squared-weighted mean rank sits from the unweighted mean. The
+    null is constant variance; the alternative is variance monotone in the
+    variable. ``rhs=`` is Stata's ``, rhs`` and ``mtest=`` is its ``mtest()``.
+
     Parameters
     ----------
-    variables:
+    result : fitted linear result
+        A ``regress``/``areg`` fit with retained estimation data and residuals;
+        weighted and clustered fits are refused (``szroeter.ado:13-21``).
+    variables : sequence of str or None, optional
         Variables to test.  Either this or ``rhs`` must be given
         (``sthlp:509-510``).
-    rhs:
+    rhs : bool, default=False
         Test the regression's own explanatory variables (``sthlp:528-530``).
-    mtest:
-        Multiple-testing adjustment: ``bonferroni``, ``holm``, ``sidak`` or
-        ``noadjust`` (``sthlp:533-540``).  Stata always performs multiple testing but
-        adjusts nothing by default.
+    mtest : {'bonferroni', 'holm', 'sidak', 'noadjust'} or None, optional
+        Multiple-testing adjustment (Stata's ``mtest()``, ``sthlp:533-540``).
+        Enum source: ``westata.postestimation.mtest.MTEST_METHODS``; this
+        function accepts the full set plus ``'none'`` as an alias for
+        ``'noadjust'``, and ``None`` (the default) applies no adjustment. Stata
+        always performs multiple testing but adjusts nothing by default.
+
+    Returns
+    -------
+    SzroeterResults or SzroeterTable
+        A single :class:`SzroeterResults` (``variable``, ``statistic``,
+        ``pvalue``, ``adjusted_pvalue``) when one variable is tested, else a
+        :class:`SzroeterTable` (``rows``, ``method``) with the ``r(mtest)``
+        matrix. ``to_dict()`` gives Stata's ``r()`` names.
 
     Raises
     ------
@@ -256,13 +328,27 @@ def estat_szroeter(
         When the fit is not a linear regression, is weighted, or clustered --
         ``szroeter.ado:13-21`` refuses all three.
     ValueError
-        When neither ``variables`` nor ``rhs`` is given.
+        When neither ``variables`` nor ``rhs`` is given, or ``mtest`` receives
+        a name outside the enum (or a flag instead of a name).
+
+    See Also
+    --------
+    estat_hettest : Breusch-Pagan / Cook-Weisberg heteroskedasticity test.
+    estat_imtest : Cameron & Trivedi's information-matrix test.
 
     Notes
     -----
     ``szroeter.ado:13-21``: "szroeter is only possible after regress", "does not allow
     weights", "does not allow cluster()".  Refusing here matches Stata rather than
     silently computing a statistic whose reference distribution does not apply.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_szroeter(model, rhs=True, mtest="bonferroni")
+        res.to_frame()  # Stata: estat szroeter, rhs mtest(bonferroni)
     """
 
     model_name = str(getattr(result, "model_name", "") or "").strip().lower()

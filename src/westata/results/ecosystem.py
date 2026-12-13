@@ -98,11 +98,70 @@ def _contrast(
 
 
 class ContrastResults:
-    """A statsmodels-shaped contrast result.
+    """A statsmodels-shaped result for a linear hypothesis test.
+
+    This is what ``res.t_test(...)`` / ``res.f_test(...)`` return, mirroring
+    statsmodels' contrast results and the Restriction/Wald output of Stata's
+    ``test`` and ``testparm`` commands. Both the F and t spellings of every
+    statistic are exposed so downstream code reads whichever alias it expects.
 
     ``fvalue``/``tvalue`` and ``f_pvalue``/``pvalue`` are all present because downstream code
     reads whichever one suits its test, and a missing alias raises AttributeError at the call
     site rather than at ours.
+
+    Attributes
+    ----------
+    statistic : float
+        The test statistic: F for a joint contrast, or t when ``use_t`` is
+        true. Stata's ``test`` reports the corresponding F or t.
+    pvalue : float
+        p-value of the statistic, also available as ``f_pvalue``.
+    df_num : float
+        Numerator degrees of freedom (the number of restrictions), also
+        available as ``q``.
+    df_resid : float
+        Residual degrees of freedom of the underlying fit, also available as
+        ``df_denom``.
+    use_t : bool
+        Whether the statistic follows a t rather than an F distribution.
+    hypotheses : list[str]
+        The individual restrictions, split on top-level commas as Stata's
+        ``test`` syntax does.
+    estimate : float
+        Point estimate of the contrast (a single restriction).
+    standard_error : float
+        Standard error of the contrast estimate.
+    param_names : list[str]
+        Coefficient names of the fitted model, in parameter order.
+    distribution : str
+        Inference distribution of the parent result (``"t"`` or ``"z"``).
+    fvalue : float
+        F statistic; for a single restriction this is ``t^2``.
+    tvalue : float
+        t statistic; for a joint contrast this is ``sqrt(F)``.
+    f_pvalue : float
+        Alias of ``pvalue``.
+    q : float
+        Alias of ``df_num``.
+    df_denom : float
+        Alias of ``df_resid``.
+
+    See Also
+    --------
+    build_contrast : Construct a ``ContrastResults`` from a fitted result.
+    conf_int : Confidence interval for a single restriction.
+
+    Notes
+    -----
+    ``conf_int`` is defined only for a single restriction; a joint set has no
+    scalar interval and raises ``ValueError``, rather than returning a
+    misleading number.
+
+    Examples
+    --------
+    >>> contrast = ws.build_contrast(result, "x1 = 0")
+    >>> contrast.fvalue, contrast.pvalue
+    # Stata: test x1 = 0
     """
 
     def __init__(

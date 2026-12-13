@@ -948,6 +948,51 @@ class _DiscreteBase:
         offset: Any = None,
         baseoutcome: Any = None,
     ) -> "_DiscreteT":
+        """Build a discrete-choice model from a patsy formula (Stata syntax).
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``; a constant is added.
+        data : pandas.DataFrame
+            Estimation data; the full frame survives ``subset`` for Stata's
+            ``estat classification, all``.
+        subset : any, optional
+            Row selector restricting fitting only (Stata ``if``/``in``).
+        freq_weights : str or None, optional
+            Name of a frequency, importance or analytic weight column
+            (Stata ``[fw]``/``[iw]``/``[aw]``).
+        weight_type : {'fweight', 'iweight', 'aweight'} or None, optional
+            Kind of ``freq_weights``. Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; the supported subset
+            depends on the model (e.g. ordered models accept fweight).
+        pweight : str or None, optional
+            Name of a sampling-weight column (Stata ``[pw]``).
+        exposure : any, optional
+            Log-exposure variable (Stata ``exposure()``).
+        offset : any, optional
+            Known linear-index offset (Stata ``offset()``).
+        baseoutcome : any, optional
+            Base outcome for ``mlogit`` (Stata ``base()``).
+
+        Returns
+        -------
+        _DiscreteT
+            A model ready for :meth:`fit`.
+
+        Notes
+        -----
+        Mirrors the Stata discrete-command syntax. ``subset`` restricts
+        fitting only, matching Stata's ``if``: ``estat classification`` and
+        ``, all`` differ as measured on StataNow 19.5 (66.539924 vs 66.296296).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Logit.from_formula("y ~ x1 + x2", data)
+            model.fit()  # Stata: logit y x1 x2
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -1386,27 +1431,78 @@ class _DiscreteBase:
     ) -> StataResults:
         """Estimate by maximum likelihood.
 
+        Stata option mapping: ``vce(robust)`` resolves to a dedicated ML
+        sandwich reported as ``ML_ROBUST`` (scaled by ``n/(n-1)``), NOT HC0/HC1;
+        ``vce(oim)`` aliases the default ``nonrobust``; ``eform`` maps ``, eform``
+        and ``nolrtest`` suppresses the likelihood-ratio test.
+
         Parameters
         ----------
-        cov_type:
+        cov_type : {'nonrobust', 'robust', 'HC0', 'HC1', 'cluster', 'opg'} or None, optional
             ``"nonrobust"`` (default), ``"robust"`` (Stata ``vce(robust)``),
             ``"cluster"`` (Stata ``vce(cluster g)``, needs
             ``cov_kwds={"groups": ...}``), or the statsmodels-compatible
-            ``"HC0"``/``"HC1"``.
-        strict:
+            ``"HC0"``/``"HC1"``. ``"oim"`` is an alias of ``"nonrobust"``.
+            ``"robust"`` is the ML sandwich (``ML_ROBUST``), not HC0/HC1.
+            Enum source: ``westata.estimators.discrete._SUPPORTED_COV``;
+            these are the values this family accepts (a narrower set than
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``).
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords; for ``cov_type='cluster'`` supply ``groups``.
+        ssc : any, optional
+            Small-sample correction override; accepted for interface parity.
+        maxiter : int, default=500
+            Maximum optimiser iterations.
+        tol : float, default=1e-10
+            Convergence tolerance.
+        strict : bool, default=False
             Raise :class:`ConvergenceError` instead of only warning when the
             optimiser fails to converge.
-        level:
+        level : float or None, optional
             Confidence level as a FRACTION (0.95 default), Stata's ``level(#)``. It changes
             only the reported interval; the point estimates and standard errors do not move.
             Per R3.3 it is ``0.95``/``0.99`` where Stata writes ``level(95)``/``level(99)``.
-        constraints:
+        constraints : any, optional
             Stata's ``constraints()``: expression(s) such as ``["price = 0"]`` or
             ``["a = b", "c = 2"]``. The model is RE-ESTIMATED subject to them, which is what Stata
             does -- it is not a post-hoc Wald test. MEASURED: `logit foreign price,
             constraints(price = 0)` reproduces the intercept-only logit to every printed digit
             (b -0.8602012652, se 0.2543330782, ll -45.0332095570), and stores a zero covariance
             row/column for the constrained coefficient, exactly as Stata prints ``0  (omitted)``.
+        eform : bool, default=False
+            Report exponentiated coefficients (Stata ``eform``).
+        nolrtest : bool, default=False
+            Suppress the likelihood-ratio test against the intercept-only model.
+
+        Returns
+        -------
+        StataResults
+            Coefficients, ``bse``, log-likelihood and Stata ``e()`` scalars;
+            ``cov_type`` reports the ML label (``ML_ROBUST`` for robust fits).
+
+        Raises
+        ------
+        ConvergenceError
+            On non-convergence when ``strict=True``.
+
+        See Also
+        --------
+        from_formula : Build the model from a patsy formula.
+
+        Notes
+        -----
+        Mirrors the Stata discrete ML commands (``logit``, ``probit``,
+        ``poisson``, ``nbreg``, ``ologit``, ``mlogit``). ``vce(robust)`` is a
+        dedicated ML sandwich, not HC0/HC1; ``vce(oim)`` was measured to give
+        the same b/bse as the default. Coefficient-match values above were
+        measured against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Logit.from_formula("y ~ x", data).fit(cov_type="robust")
+            res.params  # Stata: logit y x, vce(robust)
         """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
@@ -2450,6 +2546,53 @@ class Logit(_DiscreteBase):
 
         X = np.column_stack([np.ones(len(frame)), frame[["s", "expr", "tenure"]]])
         ws.Logit(y, X, param_names=["_cons", "s", "expr", "tenure"])
+
+    Parameters
+    ----------
+    endog : array-like
+        Binary response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k``; NO intercept is added -- pass a column of
+        ones yourself, or use ``from_formula`` which adds one.
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset entered with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, the log-
+        likelihood and Stata's ``logit`` ``e()`` scalars.
+
+    Raises
+    ------
+    ValueError
+        If ``param_names`` does not match ``exog``'s column count.
+
+    See Also
+    --------
+    from_formula : Construct with a patsy formula (adds the intercept).
+
+    Notes
+    -----
+    Mirrors Stata's ``logit``. ``cov_type='robust'`` resolves to a dedicated
+    ML sandwich (reported as ``ML_ROBUST``), scaled by ``n/(n-1)`` -- not HC0
+    or HC1. Measured on grilic.dta: the array interface without a constant
+    gives coefficients that disagree with Stata (the default VCE labels and
+    margin follow ``tests/test_ml_vce_oim_alias.py``; ``vce(oim)`` is an alias
+    of the default).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res.params  # Stata: logit y x1 x2
     """
 
     _stata_command = "logit"
@@ -2468,6 +2611,43 @@ class Probit(_DiscreteBase):
 
     NO INTERCEPT IS ADDED -- see :class:`Logit` for why the array interface treats the design
     matrix as complete and what to pass instead.
+
+    Parameters
+    ----------
+    endog : array-like
+        Binary response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Probit coefficients, standard errors and Stata ``e()`` scalars.
+
+    See Also
+    --------
+    Logit : Logistic alternative (Stata ``logit``).
+
+    Notes
+    -----
+    Mirrors Stata's ``probit``. ``cov_type='robust'`` is the dedicated ML
+    sandwich (``ML_ROBUST``), not HC0/HC1; ``vce(oim)`` aliases the default.
+    No specific coefficient-match claim is made beyond the shared family tests.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Probit.from_formula("y ~ x1", data).fit()
+        res.params  # Stata: probit y x1
     """
 
     _stata_command = "probit"
@@ -2486,6 +2666,43 @@ class Poisson(_DiscreteBase):
 
     NO INTERCEPT IS ADDED -- see :class:`Logit` for why the array interface treats the design
     matrix as complete and what to pass instead.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Poisson coefficients, standard errors and Stata ``e()`` scalars.
+
+    See Also
+    --------
+    NegativeBinomial : NB2 alternative for overdispersed counts (Stata ``nbreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``poisson``. ``cov_type='robust'`` is the dedicated ML
+    sandwich (``ML_ROBUST``), not HC0/HC1; ``vce(oim)`` aliases the default.
+    ``e(N)`` and VCE under weights follow Stata's ML conventions.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Poisson.from_formula("y ~ x1", data).fit()
+        res.params  # Stata: poisson y x1
     """
 
     _stata_command = "poisson"
@@ -2841,6 +3058,46 @@ class NegativeBinomialNB1(_DiscreteBase):
 
     Verified on the sweep's own data against a live Stata: coefficients 5.8e-10, ``delta`` 6.0e-10,
     log-likelihood 2.3e-14.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``); accepted for NB1 as measured.
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Coefficients, the ``/lndelta`` dispersion parameter and Stata ``nbreg,
+        dispersion(constant)`` ``e()`` scalars.
+
+    See Also
+    --------
+    NegativeBinomial : NB2 alternative (Stata ``nbreg`` default).
+
+    Notes
+    -----
+    Mirrors Stata's ``nbreg, dispersion(constant)`` (``nbreg_al.ado``). The
+    likelihood uses ``m = mu / delta`` in the gamma terms, not ``mu``.
+    Verified against live Stata: coefficients 5.8e-10, delta 6.0e-10,
+    log-likelihood 2.3e-14. ``cov_type='robust'`` is the ML sandwich
+    (``ML_ROBUST``), not HC0/HC1.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = NegativeBinomialNB1.from_formula("y ~ x", data).fit()
+        res.params  # Stata: nbreg y x, dispersion(constant)
     """
 
     _stata_command = "nbreg"
@@ -3065,6 +3322,44 @@ class NegativeBinomial(_DiscreteBase):
     used rather than Newton: the alpha parameter makes the Newton step diverge
     when started from the Poisson fit, which is statsmodels' own
     ``NegativeBinomial.fit`` default for this reason.
+
+    Parameters
+    ----------
+    endog : array-like
+        Count response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Coefficients, the ``/lnalpha`` dispersion parameter and Stata ``nbreg``
+        ``e()`` scalars.
+
+    See Also
+    --------
+    NegativeBinomialNB1 : NB1 alternative (Stata ``dispersion(constant)``).
+
+    Notes
+    -----
+    Mirrors Stata's ``nbreg`` (NB2, ``Var = mu + alpha*mu^2``). BFGS is used
+    because the Newton step diverges from a Poisson start. ``cov_type='robust'``
+    is the dedicated ML sandwich (``ML_ROBUST``), not HC0/HC1.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = NegativeBinomial.from_formula("y ~ x", data).fit()
+        res.params  # Stata: nbreg y x
     """
 
     #: statsmodels estimates ALPHA, so the reported dispersion is its log; the resampling path has to
@@ -4310,7 +4605,45 @@ class _Ordered(_DiscreteBase):
 
 
 class OrderedLogit(_Ordered):
-    """Ordered logistic regression (Stata ``ologit``)."""
+    """Ordered logistic regression (Stata ``ologit``).
+
+    Parameters
+    ----------
+    endog : array-like
+        Ordered categorical response.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Coefficients, cut points and Stata ``ologit`` ``e()`` scalars.
+
+    See Also
+    --------
+    OrderedProbit : Ordered probit alternative (Stata ``oprobit``).
+
+    Notes
+    -----
+    Mirrors Stata's ``ologit``. The cut points are stored as ancillary
+    parameters; ``cov_type='robust'`` is the ML sandwich (``ML_ROBUST``),
+    not HC0/HC1. ``vce(oim)`` aliases the default.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = OrderedLogit.from_formula("y ~ x", data).fit()
+        res.params  # Stata: ologit y x
+    """
 
     _stata_command = "ologit"
     _supports_freq_weights = True
@@ -4318,7 +4651,44 @@ class OrderedLogit(_Ordered):
 
 
 class OrderedProbit(_Ordered):
-    """Ordered probit regression (Stata ``oprobit``)."""
+    """Ordered probit regression (Stata ``oprobit``).
+
+    Parameters
+    ----------
+    endog : array-like
+        Ordered categorical response.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Coefficients, cut points and Stata ``oprobit`` ``e()`` scalars.
+
+    See Also
+    --------
+    OrderedLogit : Ordered logit alternative (Stata ``ologit``).
+
+    Notes
+    -----
+    Mirrors Stata's ``oprobit``. ``cov_type='robust'`` is the ML sandwich
+    (``ML_ROBUST``), not HC0/HC1; ``vce(oim)`` aliases the default.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = OrderedProbit.from_formula("y ~ x", data).fit()
+        res.params  # Stata: oprobit y x
+    """
 
     _stata_command = "oprobit"
     _supports_freq_weights = True
@@ -4339,6 +4709,46 @@ class MultinomialLogit(_DiscreteBase):
 
         1:land 1:mci 1:_cons | 2:land 2:mci 2:_cons | 3:land 3:mci 3:_cons
            0     0      0    | .00001555 -1.3655805 1.1794885 | ...
+
+    Parameters
+    ----------
+    endog : array-like
+        Unordered categorical response.
+    exog : array-like
+        Design matrix ``n x k`` (no intercept added; use ``from_formula``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+    freq_weights : array-like or None, optional
+        Frequency weights (Stata ``[fw]``).
+    exposure : array-like or None, optional
+        Log-exposure offset with coefficient fixed at 1.
+    offset : array-like or None, optional
+        Known offset in the linear index.
+
+    Returns
+    -------
+    StataResults
+        Coefficients for every outcome level (including zero rows for the base
+        outcome) and Stata ``mlogit`` ``e()`` scalars.
+
+    See Also
+    --------
+    OrderedLogit : Ordered alternative (Stata ``ologit``).
+
+    Notes
+    -----
+    Mirrors Stata's ``mlogit``. The base outcome's coefficients are
+    normalised to zero but Stata PRINTS them, so the parameter vector has
+    ``levels * predictors`` entries. Verified on a live ``mlogit y land mci,
+    base(1)`` (``e(ll) = -491.487956370835``); ``cov_type='robust'`` is the ML
+    sandwich (``ML_ROBUST``), not HC0/HC1.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = MultinomialLogit.from_formula("y ~ x", data).fit(baseoutcome=1)
+        res.params  # Stata: mlogit y x, base(1)
     """
 
     _stata_command = "mlogit"
@@ -4865,4 +5275,3 @@ class MultinomialLogit(_DiscreteBase):
         if design.size == 0:
             return False
         return bool(np.all(design == design[0, :], axis=0).any())
-

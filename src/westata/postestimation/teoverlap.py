@@ -67,7 +67,47 @@ def _describe(values: np.ndarray) -> dict[str, float]:
 
 @dataclass
 class OverlapTable:
-    """The data behind ``teoverlap``: the propensity score split by treatment arm."""
+    """Propensity-score summary by treatment arm; Stata ``teoverlap``.
+
+    Returned by :func:`teoverlap` when ``plot=False``. Holds the per-arm
+    descriptive statistics Stata reports plus the raw arrays behind them.
+
+    Attributes
+    ----------
+    control_level : float
+        Treatment value identifying the control arm.
+    treated_level : float
+        Treatment value identifying the treated arm (Stata's ``ptlevel()``).
+    control, treated : dict of str to float
+        Per-arm statistics: ``n``, ``mean``, ``sd``, ``min``, ``p25``, ``p50``,
+        ``p75``, ``max`` (Stata's ``summarize, detail`` percentiles).
+    values : ndarray
+        The full propensity-score vector.
+    treatment : ndarray
+        The full treatment vector.
+
+    See Also
+    --------
+    teoverlap : Produce this table (or the plot) from a score and treatment.
+    OverlapTable.to_frame : One row per arm, one column per statistic.
+    OverlapTable.to_dict : Stata's ``{"control", "treated"}`` vocabulary.
+
+    Notes
+    -----
+    Corresponds to the numeric table behind Stata's ``teoverlap``. Percentiles
+    use Stata's own rule (the observation whose cumulative share first reaches
+    the quantile), not NumPy's linear interpolation. MEASURED against
+    ``summarize, detail`` on nsw_dw.dta; numbers reproduced to the printed
+    digits against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        table = teoverlap(score, treat, plot=False)
+        print(table)          # Stata: teoverlap
+        table.to_frame()
+    """
 
     control_level: float
     treated_level: float
@@ -158,19 +198,53 @@ def teoverlap(
 
     Parameters
     ----------
-    propensity_score:
+    propensity_score : Any
         The fitted score, e.g. ``result.propensity_score``.
-    treatment:
-        The 0/1 treatment indicator.
-    ptlevel:
-        Which arm to highlight (Stata's ``ptlevel()``).
-    plot:
-        When True (default) return ``(figure, axes)``; when False return the :class:`OverlapTable`
-        so the numbers can be read without a graphics backend.
+    treatment : Any
+        The treatment indicator (exactly two levels).
+    ptlevel : Any, default=1
+        Which treated level to highlight (Stata's ``ptlevel()``). This is a
+        TREATMENT LEVEL, not a percentile: ``ptlevel(1)`` runs and
+        ``ptlevel(0.5)`` exits r(198).
+    control : Any, optional
+        Value identifying the control arm; the lowest observed level when
+        ``None``.
+    title : str, optional
+        x-axis label for the density plot; defaults to ``"propensity score"``.
+    plot : bool, default=True
+        When ``True`` return ``(figure, axes)``; when ``False`` return the
+        :class:`OverlapTable` so the numbers can be read without a graphics
+        backend.
 
     Returns
     -------
     OverlapTable or (figure, axes)
+        The per-arm summary when ``plot=False``, otherwise the matplotlib
+        figure and axes with a ``kdensity`` curve per arm.
+
+    Raises
+    ------
+    ConsistencyError
+        ``propensity_score`` and ``treatment`` differ in length, or the
+        treatment does not have exactly two levels.
+
+    See Also
+    --------
+    OverlapTable : The numeric result when ``plot=False``.
+
+    Notes
+    -----
+    Mirrors Stata's ``teoverlap``. ``ptlevel()`` names the treatment level to
+    draw, not which probability to plot. Numeric values (per-arm N, mean, sd,
+    quartiles) were measured against captured StataNow 19.5 output on
+    nsw_dw.dta.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fig, ax = teoverlap(result.propensity_score, result.treatment)
+        table = teoverlap(score, treat, plot=False)   # Stata: teoverlap
     """
 
     score = np.asarray(propensity_score, dtype=float).reshape(-1)
@@ -363,10 +437,65 @@ def tebalance_box(
     title: str | None = None,
     plot: bool = True,
 ):
-    """Stata's ``tebalance box [varlist]``: "Balance plot" with Raw and Matched panels.
+    """``tebalance box [varlist]`` balance plot; Stata ``tebalance box``.
 
-    Without ``variable`` the plotted series is the propensity score, which is what Stata does when no
-    varlist is named. Each panel holds a control box and a treated box.
+    Two panels (Raw, Matched), each a control box and a treated box. Without
+    ``variable`` the plotted series is the propensity score, as Stata does
+    when no varlist is named. The Raw panel is unweighted; the Matched panel
+    applies the control-side match weights.
+
+    Parameters
+    ----------
+    treatment : Any
+        Treatment indicator (0/1), or a :class:`westata.PsmatchResults` from
+        which the arm, score and weights are reused.
+    covariates : Any, optional
+        Covariate matrix (one column per covariate), or reuse from the result.
+    match_weights : Any, optional
+        Control-side matching weights; when given, ``variable`` must name a
+        covariate (the propensity score needs a result that carries it).
+    names : sequence of str, optional
+        Labels for the covariate columns; reused from the result when omitted.
+    variable : Any, optional
+        Which covariate to plot; ``None`` plots the propensity score.
+    title : str, optional
+        Figure suptitle; defaults to ``"Balance plot"``.
+    plot : bool, default=True
+        When ``True`` return ``(figure, axes)``; when ``False`` return a dict
+        ``{"label", "panels"}`` with the Raw/Matched series.
+
+    Returns
+    -------
+    tuple or dict
+        ``(figure, axes)`` when ``plot=True``, otherwise the panel data dict.
+
+    Raises
+    ------
+    ConsistencyError
+        ``variable`` is missing where required, is not among ``names``, or the
+        series/weights lengths disagree with ``treatment``.
+
+    See Also
+    --------
+    tebalance_density : Kernel-density version of this balance plot.
+    teoverlap : Propensity-score distribution by arm.
+
+    Notes
+    -----
+    Corresponds to Stata's ``tebalance box [varlist]``, which announces
+    "refitting the model using the generate() option". Both panels share one
+    y scale, as in the reference figure. Quartiles are weighted for the
+    Matched panel; values beyond the 1.5-IQR fences are drawn as points.
+    MEASURED against captured StataNow 19.5 output on nsw_dw.dta.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fig, axes = tebalance_box(result)
+        data = tebalance_box(result, variable="education", plot=False)
+        fig, axes = tebalance_box(treat, X, match_weights=w, variable="age")
+        # Stata: tebalance box education
     """
 
     if match_weights is not None:
@@ -429,10 +558,64 @@ def tebalance_density(
     title: str | None = None,
     plot: bool = True,
 ):
-    """Stata's ``tebalance density [varlist]``: "Balance plot" with Raw and Matched panels.
+    """``tebalance density [varlist]`` balance plot; Stata ``tebalance density``.
 
-    Both panels share the y axis (Density) and the x axis (the plotted series' name), as the
-    reference figure does.
+    Two panels (Raw, Matched), each a control and a treated Gaussian kernel
+    density. Both panels share the y axis (Density) and the x axis (the
+    plotted series' name), as in the reference figure. The Raw panel is
+    unweighted; the Matched panel applies the control-side match weights.
+
+    Parameters
+    ----------
+    treatment : Any
+        Treatment indicator (0/1), or a :class:`westata.PsmatchResults` from
+        which the arm, score and weights are reused.
+    covariates : Any, optional
+        Covariate matrix (one column per covariate), or reuse from the result.
+    match_weights : Any, optional
+        Control-side matching weights; when given, ``variable`` must name a
+        covariate.
+    names : sequence of str, optional
+        Labels for the covariate columns; reused from the result when omitted.
+    variable : Any, optional
+        Which covariate to plot; ``None`` plots the propensity score.
+    title : str, optional
+        Figure suptitle; defaults to ``"Balance plot"``.
+    plot : bool, default=True
+        When ``True`` return ``(figure, axes)``; when ``False`` return a dict
+        ``{"label", "panels"}`` with the Raw/Matched series.
+
+    Returns
+    -------
+    tuple or dict
+        ``(figure, axes)`` when ``plot=True``, otherwise the panel data dict.
+
+    Raises
+    ------
+    ConsistencyError
+        ``variable`` is missing where required, is not among ``names``, or the
+        series/weights lengths disagree with ``treatment``.
+
+    See Also
+    --------
+    tebalance_box : Box-plot version of this balance plot.
+    teoverlap : Propensity-score distribution by arm.
+
+    Notes
+    -----
+    Corresponds to Stata's ``tebalance density [varlist]``, which announces
+    "refitting the model using the generate() option". Densities use a
+    Gaussian kernel (Stata's ``kdensity`` default), weighted for the Matched
+    panel; both panels share one x and y range. MEASURED against captured
+    StataNow 19.5 output on nsw_dw.dta.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fig, axes = tebalance_density(result, variable="education")
+        data = tebalance_density(treat, X, match_weights=w, plot=False)
+        # Stata: tebalance density education
     """
 
     if match_weights is not None:

@@ -1,66 +1,30 @@
-"""Hadri (2000) panel stationarity test, transcribed from `_xturhadri.ado`.
+"""
+    Hadri (2000) panel stationarity test (Stata ``xtunitroot hadri``).
 
-STATUS: EXACT. `plain` reproduces Stata's z 17.6864 and p 2.669e-70; `robust` reproduces 11.8886.
+    Transcribed from ``_xturhadri.ado``. Unlike the other ``xtunitroot``
+    sub-tests, the null is STATIONARITY: a small p-value means the panel has
+    a unit root. Per panel the residual from a constant/trend regression is
+    cumulated; ``runsumsq`` is read at the last observation, and
 
-THE FIRST VERSION WAS WRONG BY 4.17x, AND THE REASON IS WORTH KEEPING. I had read the source's two
-null-moment branches as no-trend -> (1/15, 11/6300) and trend -> (1/6, 1/45). Measured from Stata's own
-`return list` on the reference fixture, NO-trend uses `r(mu) = .1666667` (= 1/6) and `r(var) = .0222222`
-(= 1/45) -- the pair I had assigned to the trend case.
+        LM = sum(runsumsq) / (N * T^2) / sigma2
+        Z  = sqrt(N) * (LM - mu) / sqrt(var),  p = Phi(-Z)
 
-WHAT MADE THE DIAGNOSIS POSSIBLE: every per-panel piece was already exact. Replicating the source's own
-stepwise code in Stata showed `esq` summing to 473.583 and `runsumsq` to 4688.25, both matching this module's
-intermediates to the digit. With the construction verified, the only place left for a 4.17x error was a
-constant -- and `r(mu)`/`r(var)` are printed by the command itself.
+    with ``mu, var`` the specification-dependent null moments (measured from
+    Stata's own ``r(mu)``/``r(var)``: ``1/6, 1/45``). ``robust`` does NOT
+    replace ``sigma2`` with a pooled HAC estimator: it per-panelises the
+    ratio ``runsumsq_i / esq_i`` (ado lines 131-141). The separate
+    ``kernel()`` option selects the HAC branch and is only exposed for
+    ``bartlett`` and ``parzen``.
 
-THE SECOND DEFECT: `robust` IS NOT A HAC REPLACEMENT FOR sigma2. Transcribed from lines 131-141, it
-PER-PANELISES the ratio -- `esq_i = sum(e_it^2)/(T-1-trend)` per panel, then
-`LM = sum(runsumsq_i / esq_i) / (N T^2)` with no shared variance. My first version applied a Bartlett-weighted
-HAC to the pooled residuals, a different statistic, giving 6.0069 against Stata's 11.8886. The `hac_kernel`
-path is the one that does HAC, and it is a separate option this module does not expose.
-test backwards, and `as_dict()` states the null explicitly for that reason.
-
-Audit 6.11 recorded that four of Stata's six panel unit-root tests are missing outright. `ht` and `breitung` are
-done; this is the third, and it is the one whose NULL HYPOTHESIS RUNS THE OTHER WAY.
-
-    every other `xtunitroot` sub-test:  H0 = unit root        reject -> the panel is stationary
-    `xtunitroot hadri`:                 H0 = STATIONARITY     reject -> the panel has a unit root
-
-MEASURED on StataNow 19.5 (20 panels x 12 periods, a random-walk DGP -- i.e. the null is FALSE):
-
-    xtunitroot hadri y            z 17.6864   p 0.0000
-    xtunitroot hadri y, robust    z 11.8886   p 0.0000
-    xtunitroot hadri y, noconstant   option noconstant not allowed   r(198)
-
-and the huge z is exactly what a unit-root panel should produce under a stationarity null.
-
-THE CONSTRUCTION (`_xturhadri.ado` lines 100-129 and 197-205):
-
-    per panel:  regress y on a constant (and a trend if `trend`), keep the residual e_it
-    runsum   = cumulative sum of e_it
-    runsumsq = cumulative sum of runsum^2, read at the panel's LAST observation
-    sigma2   = sum(e_it^2) / (N * (T - 1 - trend))
-    LM       = sum(runsumsq) / (N * T^2) / sigma2
-    mu, var  = (1/15, 11/6300) without trend, (1/6, 1/45) with trend
-    Z        = sqrt(N) * (LM - mu) / sqrt(var)
-    p        = Phi(-Z)
-
-THREE THINGS THAT ARE EASY TO GET WRONG:
-
-1. THE SIGN OF THE P-VALUE. It is `Phi(-Z)`, not `Phi(Z)`. Getting this backwards produces a test that rejects
-   stationarity for stationary panels and passes unit-root panels -- and since `Z` is still large in the right
-   direction, every printed number would look plausible.
-
-2. `sigma2` DIVIDES BY `T - 1 - trend`, so the trend specification costs one more degree of freedom. Using `T - 1`
-   for both inflates the statistic under `trend`.
-
-3. `mu` AND `var` ARE SPECIFICATION-DEPENDENT, not universal constants. The (1/15, 11/6300) pair is the no-trend
-   case only; `trend` uses (1/6, 1/45).
-
-`robust` REPLACES `sigma2` WITH A HAC ESTIMATOR over the residuals (lines 131-160) rather than the plain average of
-squares. It is implemented as the `robust=` flag and reproduces Stata's 11.8886.
-
-`noconstant` IS REFUSED BY STATS ITSELF (r(198)), so there is no such option here -- the constant is what the
-residual is taken from.
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot hadri`` (``_xturhadri.ado``). Both
+    ``plain`` (z 17.6864) and ``robust`` (z 11.8886) reproduce captured
+    StataNow 19.5 output on the 20x12 fixture. ``kernel(quadraticspectral)``
+    reaches 1.3638 in Stata but is refused here rather than approximated;
+    ``noconstant`` is refused by Stata itself (r(198)). Reference: Hadri
+    (2000), Econometric Reviews 19:209-238.
+    
 """
 
 from __future__ import annotations
@@ -77,9 +41,50 @@ from westata.errors import UnsupportedError
 
 @dataclass(frozen=True)
 class HadriResults:
-    """What ``xtunitroot hadri`` reports.
+    """
+    What ``xtunitroot hadri`` reports.
 
-    NOTE THE DIRECTION: the null is STATIONARITY. A small p-value means the panel HAS a unit root.
+    NOTE THE DIRECTION: the null is STATIONARITY; a small p-value means the
+    panel HAS a unit root.
+
+    Attributes
+    ----------
+    statistic : float
+        Hadri's z (Stata's ``z`` in :meth:`as_dict`).  A real-valued test
+        statistic, so its domain is the real line rather than a finite string
+        set.  Enum source: n/a (data field; no named constant).
+    pvalue : float
+        ``Phi(-Z)``, the p-value against the stationarity null.
+    lm : float
+        LM statistic from the cumulated residuals.
+    null_mean, null_variance : float
+        Null moments; measured as ``1/6`` and ``1/45`` from Stata's
+        ``r(mu)``/``r(var)`` for this specification.
+    panels, periods : int
+        Panel count and common period count (``r(N_g)``, ``r(N_t)``);
+        ``as_dict`` exposes ``N = panels * periods`` and the literal
+        ``null = "stationarity"``.
+    trend, robust : bool
+        Stata's ``, trend`` and ``, robust`` flags.
+    test : str, default="hadri"
+        Test label.
+
+    See Also
+    --------
+    hadri : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot hadri``. See :func:`hadri` for the measured
+    agreement of the plain and robust branches.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = hadri(panel, "y", "id", "year")   # Stata: xtunitroot hadri y
+        res.statistic, res.pvalue
+    
     """
 
     statistic: float
@@ -116,7 +121,28 @@ class HadriResults:
     to_dict = as_dict
 
     def to_frame(self) -> Any:
-        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+        """
+    A one-row frame of the reported scalars.
+
+    Mirrors the other ``xtunitroot`` result objects; columns come from
+    :meth:`as_dict`, which states the null explicitly.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row with {\"z\", \"pvalue\", \"lm\", counts, null label}.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot hadri``; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: return list after xtunitroot hadri y
+    
+        """
         import pandas as pd
 
         return pd.DataFrame([self.as_dict()])
@@ -134,7 +160,77 @@ def hadri(
     hac_lags: int | None = None,
     kernel: str | None = None,
 ) -> HadriResults:
-    """Run the Hadri panel STATIONARITY test (null: no unit root)."""
+    """
+    Run the Hadri panel STATIONARITY test (Stata ``xtunitroot hadri``).
+
+    Transcribed from ``_xturhadri.ado``. Per panel the residual of a
+    constant (optionally trend) regression is cumulated, the last
+    ``runsumsq`` is averaged and normalised by ``sigma2`` to form ``LM``;
+    ``Z = sqrt(N) * (LM - mu) / sqrt(var)`` and ``p = Phi(-Z)``. The null is
+    stationarity, so the p-value is the upper tail in the opposite direction
+    from the other ``xtunitroot`` tests.
+
+    ``robust=True`` uses the ado's per-panel ``runsumsq_i / esq_i`` ratio,
+    not a pooled HAC replacement for ``sigma2``. ``kernel`` selects the
+    separate HAC branch: ``"bartlett"`` and ``"parzen"`` are implemented,
+    ``"quadraticspectral"`` is refused rather than guessed at. ``noconstant``
+    has no equivalent here because Stata itself refuses it (r(198)).
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long, strongly balanced panel containing ``variable``, ``entity``
+        and ``time``.
+    variable : str
+        Outcome column, Stata's ``depvar``.
+    entity : str
+        Panel identifier (``tsset`` panel variable).
+    time : str
+        Time identifier (``tsset`` time variable).
+    trend : bool, default=False
+        Include a linear trend in the per-panel regression (Stata
+        ``, trend``).
+    robust : bool, default=False
+        Use the ado's per-panel-variance ``robust`` statistic (Stata
+        ``, robust``).
+    hac_lags : int or None, optional
+        Bandwidth for the ``kernel`` HAC branch; ``None`` uses the ado's
+        default of 1. Must be at least 1 when given.
+    kernel : {'bartlett', 'parzen'} or None, optional
+        Select the HAC branch of ``_xturhadri.ado``. ``None`` uses the plain
+        or robust statistic; ``'quadraticspectral'`` is not implemented
+        (Stata reaches 1.3638 while this reading of the ado gives 2.51).
+        There is no module-level constant table; the accepted set is the two
+        kernels stated here and checked in the function body.
+
+    Returns
+    -------
+    HadriResults
+        Carries ``statistic`` (Z), ``pvalue``, ``lm``, ``null_mean``/
+        ``null_variance`` and the specification flags.
+
+    Raises
+    ------
+    ValueError
+        Unbalanced panel, too-short panel, zero variance, or ``hac_lags < 1``.
+    UnsupportedError
+        An unsupported ``kernel`` value.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot hadri`` (``_xturhadri.ado``). Plain (z 17.6864) and
+    robust (z 11.8886) match captured StataNow 19.5 output on the 20x12
+    fixture; bartlett/parzen kernels were measured on a second fixture
+    (z 1.2999 / 1.2162). No claim is made for ``quadraticspectral``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = hadri(panel, "y", "id", "year", robust=True)
+        res.statistic   # Stata: xtunitroot hadri y, robust
+    
+    """
 
     frame = data[[entity, time, variable]].dropna().sort_values([entity, time])
     panels = [
@@ -278,11 +374,42 @@ def hadri(
     )
 
 class Hadri:
-    """Class form of :func:`hadri` (R2.7).
+    """
+    Class form of :func:`hadri` (Stata ``xtunitroot hadri``).
 
-    The other ``xtunitroot`` sub-tests all expose ``<Class>.from_variables(...).fit()`` alongside the plain function;
-    ``hadri`` was added as a function only, which the API-conventions checker flags as an inconsistency rather than a
-    style preference.
+    Added for parity with the other ``xtunitroot`` sub-tests: construct with
+    ``from_variables`` (or the array-style ``__init__``), then call ``fit``.
+    The class forwards ``kernel`` so it can reproduce anything the function
+    can.
+
+    Attributes
+    ----------
+    data : pandas.DataFrame
+        The panel data in long form.
+    variable, entity, time : str
+        Names of the outcome, panel-identifier and time columns.
+    trend, robust : bool
+        Stata's ``, trend`` and ``, robust`` flags.
+    hac_lags : int or None
+        HAC lag specification for the robust branch (Stata ``hac_lags()``).
+    kernel : {'bartlett', 'parzen'}
+        Kernel used by the robust HAC estimator (Stata ``kernel()``); a real
+        enum of the two supported Stata kernels.  Enum source: the two
+        supported Stata ``kernel()`` values, validated in :func:`hadri`; there
+        is no named module-level constant.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot hadri``. See :func:`hadri` for the
+    measured agreement and the direction of the null.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Hadri.from_variables(panel, "y", "id", "year").fit()
+        res.statistic   # Stata: xtunitroot hadri y
+
     """
 
     def __init__(
@@ -358,6 +485,31 @@ class Hadri:
         )
 
     def fit(self) -> HadriResults:
+        """
+    Run the Hadri stationarity test with this instance's settings.
+
+    Parameters
+    ----------
+    level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    HadriResults
+        Z statistic, p-value and LM statistic; the null is stationarity.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot hadri``; plain and robust match captured StataNow
+    19.5 output (see :func:`hadri`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Hadri.from_variables(panel, "y", "id", "year").fit()  # Stata: xtunitroot hadri y
+        res.statistic
+    
+        """
         return hadri(
             self.data,
             self.variable,

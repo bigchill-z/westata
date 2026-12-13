@@ -62,18 +62,46 @@ __all__ = ["OverIdResults", "estat_overid"]
 
 
 class OverIdResults:
-    """The overidentification test.
+    """Stata's overidentification test (``estat overid``).
+
+    Returned by :func:`estat_overid`. The fields mirror Stata's ``r(chi2)``/
+    ``r(df)``/``r(p)`` and the Basmann scalars.
 
     Attributes
     ----------
-    statistic, df, pvalue:
-        The reported chi-square statistic, its degrees of freedom (the number of
-        overidentifying restrictions) and the upper-tail p-value.
-    basmann, basmann_pvalue:
-        Basmann's finite-sample variant, ``Sargan*(N-k)/(N-Sargan)``.  ``None``
+    statistic : float
+        The reported chi-square statistic: Sargan's statistic (2SLS/LIML) or
+        Hansen's J (GMM). This is a computed value, not a categorical field;
+        there is no named constant. Enum source: n/a (computed chi-square
+        statistic, validated inline in overid).
+    df : float
+        Degrees of freedom: the number of overidentifying restrictions.
+    pvalue : float
+        Upper-tail probability of the chi-square statistic.
+    basmann : float or None
+        Basmann's finite-sample variant, ``Sargan*(N-k)/(N-Sargan)``. ``None``
         for GMM, where Hansen's J is reported instead.
-    test:
+    basmann_pvalue : float or None
+        Upper-tail p-value of Basmann's statistic; ``None`` for GMM.
+    test : str
         ``"Sargan"`` (2SLS/LIML) or ``"Hansen J"`` (GMM).
+
+    See Also
+    --------
+    estat_overid : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat overid`` (``ivregress_estat.ado``'s
+    ``OverID2sls``). The rendered table follows captured StataNow 19.5 output;
+    no claim of an unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_overid(iv_fit)   # Stata: estat overid
+        res.statistic, res.pvalue
     """
 
     __slots__ = (
@@ -320,18 +348,33 @@ def estat_overid(
 
     Parameters
     ----------
-    lags:
-        HAC truncation for the prewhitening step.  Stata's ``OverID2sls``
+    result : fitted IV result
+        A fitted 2SLS/LIML/GMM result carrying its residuals and structure.
+    lags : int, optional
+        HAC truncation for the prewhitening step. Stata's ``OverID2sls``
         (``ivregress_estat.ado:84-95``) defaults this to **1** for a HAC VCE and
         rejects a negative value; ``lags()`` is only meaningful with HAC, which
         the ado enforces with "lags() only valid with models with HAC VCEs".
         ``None`` selects Stata's default: 1 under HAC, 0 otherwise.
-    forcenonrobust:
+    forcenonrobust : bool, default=False
         Stata's ``forcenonrobust`` option
-        (``ivregress_postestimation.sthlp:443-451``): perform the Sargan and Basmann
-        tests after 2SLS or LIML even though a robust VCE was used.  Both assume
-        independent, identically distributed normal errors, which is why a robust VCE
-        replaces them with Wooldridge's score test by default.
+        (``ivregress_postestimation.sthlp:443-451``): perform the Sargan and
+        Basmann tests after 2SLS or LIML even though a robust VCE was used. Both
+        assume independent, identically distributed normal errors, which is why
+        a robust VCE replaces them with Wooldridge's score test by default.
+    forceweights : bool, default=False
+        Compute the Sargan/score statistic after a weighted (e.g. pweighted)
+        fit. Stata refuses a weighted fit by default; measured on StataNow 19.5,
+        plain ``estat overid`` after ``[pw=wt]`` fails with "not available after
+        estimation with pweight" while ``estat overid, forceweights`` reports
+        ``Score chi2(1) = .144342 (p = 0.7040)``.
+
+    Returns
+    -------
+    OverIdResults
+        Carries ``statistic``, ``df`` and ``pvalue`` (the ``r(chi2)``/``r(df)``/
+        ``r(p)`` scalars), ``basmann``/``basmann_pvalue`` (finite-sample variant;
+        ``None`` for GMM) and ``test`` (``"Sargan"`` or ``"Hansen J"``).
 
     Raises
     ------
@@ -340,7 +383,26 @@ def estat_overid(
     ValueError
         When the model is exactly identified, when the VCE is clustered
         (``ivregress_estat.ado:290-296`` offers no test there), when ``lags`` is
-        negative, or when ``lags`` is given for a non-HAC VCE.
+        negative, when ``lags`` is given for a non-HAC VCE, or when the fit is
+        weighted without ``forceweights``.
+
+    See Also
+    --------
+    OverIdResults : The returned result.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat overid`` (``ivregress_estat.ado`` and ``ovtest.ado``).
+    Case-specific values (including the ``forceweights`` example above) were
+    measured against captured StataNow 19.5 output; no claim of an unmeasured
+    numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_overid(iv_fit)   # Stata: estat overid
+        res.statistic, res.pvalue
     """
 
     # ``estat overid`` REFUSES A WEIGHTED FIT UNLESS ``forceweights`` IS GIVEN. MEASURED on StataNow 19.5:

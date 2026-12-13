@@ -272,18 +272,59 @@ def _two_place_exponent(text: str) -> str:
 
 
 class SummarizeResults:
-    """The ``estat summarize`` table.
+    """The ``estat summarize`` table: estimation-sample descriptives.
+
+    Returned by :func:`estat_summarize`. ``str()`` reproduces Stata's
+    ``Estimation sample <command>`` block, including the header, the
+    ``Number of obs`` line, the ``Variable | Mean Std. dev. Min Max`` columns,
+    optional variable labels, equation groups, and the cluster block.
 
     Attributes
     ----------
-    table:
+    table : DataFrame
         DataFrame indexed by variable with columns ``Obs``, ``Mean``,
         ``Std. Dev.``, ``Min``, ``Max``.
-    n_obs:
+    n_obs : float
         The estimation-sample size (``e(N)``).
-    clusters:
+    clusters : dict or None
         Optional mapping describing the cluster structure: ``{"name", "n",
         "min", "avg", "max"}``.
+    noheader : bool
+        Whether the ``Number of obs`` header was suppressed (Stata
+        ``, noheader``); column headings stay.
+    labels : dict or None
+        Variable name -> label mapping for the ``Label`` column (Stata
+        ``, labels``); unlabelled variables show an empty cell.
+    command : str
+        The Stata command named in the header (e.g. ``"regress"``, ``"areg"``
+        for an absorbed fit), set by the producing function.
+    equation_groups : dict or None
+        Variable name -> equation mapping (Stata ``, equation``); groups rows
+        under ``depvar``/``_`` headings with rules between groups.
+
+    See Also
+    --------
+    estat_summarize : Compute this result.
+    westata.postestimation.summary_stats.summarize : The plain ``summarize``
+        command over data (not restricted to the estimation sample).
+
+    Notes
+    -----
+    Mirrors Stata's ``estat summarize`` (``estat_summarize.sthlp``;
+    ``estat_summ.ado``). Stata restricts to the estimation sample and shows no
+    ``Obs`` column (every row shares ``e(N)``); ``pweight`` is treated as
+    ``aweight`` and only ``fweight`` changes ``Obs`` (``estat_summ.ado:206-233``).
+    Table geometry and the leading blank line were measured against captured
+    StataNow 19.5 output. The ``equation`` grouping and ``areg`` header name
+    were also measured (``FEOLS``/``reghdfe`` -> ``areg`` in the heading).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_summarize(model)  # Stata: estat summarize
+        res.table, res.n_obs
     """
 
     #: ``command`` is the estimator name for the header line ("Estimation sample regress").
@@ -572,27 +613,101 @@ def estat_summarize(
     labels: Mapping[str, str] | None = None,
     equation: bool = False,
 ) -> SummarizeResults:
-    """Stata's ``estat summarize``.
+    """Summarize the estimation sample; Stata ``estat summarize``.
+
+    Stata's ``estat summarize`` "summarizes the variables used by the command
+    and automatically restricts the sample to the estimation sample; it also
+    summarizes the weight variable and cluster structure, if specified"
+    (``estat_summ.ado``). Column headings are fixed by ``estat_summ.ado:706-710``.
+    The weight variable itself is summarized UNWEIGHTED; all other variables use
+    the estimation weights unless ``noweights``. Option mapping: Stata
+    ``estat summarize, noweights noheader labels equation`` becomes
+    ``noweights=True, noheader=True, labels=<mapping>, equation=True``.
 
     Parameters
     ----------
-    data:
-        The estimation-sample frame.  Defaults to ``result.model_data``; it must
-        be supplied when the estimator did not retain one.
-    variables:
-        Variables to summarize.  Defaults to the response plus the reported
-        regressors.
-    weights, weight_type:
-        Optional weights, with the Stata type.  ``fweight`` inflates ``Obs``;
-        ``aweight``/``pweight``/``iweight`` do not (``estat_summ.ado:222-233``).
-    cluster, cluster_name:
-        Optional cluster labels; adds the ``Obs per cluster`` block.
+    result : fitted result
+        The estimation result; provides ``model_data`` (or a retained design
+        matrix / ``depvar``), ``nobs`` (``e(N)``) and any weight specification.
+    data : DataFrame or None, optional
+        The estimation-sample frame. Defaults to ``result.model_data``; must be
+        supplied when the estimator did not retain one.
+    variables : sequence of str or None, optional
+        Variables to summarize. Defaults to the response plus the reported
+        regressors (resolved from the design matrix / equation names).
+    weights : array_like or None, optional
+        Explicit observation weights; one entry per row. When omitted, the
+        estimation weights from ``result.weight_spec`` are adopted, as Stata
+        does. Must be supplied together with ``weight_type``.
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+        Stata's weight type. ``fweight`` inflates ``Obs`` to ``sum(w)`` and is
+        literal replication; ``aweight``/``pweight``/``iweight`` do not change
+        ``Obs`` (``estat_summ.ado:222-233``), and analytic weights are
+        normalized to sum to N before the variance is formed. ``pweight`` is
+        treated as ``aweight`` for the mean/SD. Enum source:
+        ``westata.data.weights.WEIGHT_TYPES``.
+    cluster : array_like or None, optional
+        Cluster labels; one entry per row. Adds the ``Group variable`` /
+        ``Obs per group`` block (``estat_summ.ado:680-690``).
+    cluster_name : str, default=''
+        Name shown for the cluster variable; defaults to ``"cluster"``.
+    noweights : bool, default=False
+        Stata's ``, noweights``: ignore the estimation weights entirely
+        (``estat_summarize.sthlp:35``).
+    noheader : bool, default=False
+        Stata's ``, noheader``: suppress the ``Number of obs`` header line; the
+        column headings are part of the table and stay.
+    labels : mapping or None, optional
+        Stata's ``, labels``: variable name -> label mapping for a ``Label``
+        column appended after the statistics. Unlabelled variables show an
+        empty cell.
+    equation : bool, default=False
+        Stata's ``, equation``: group rows by equation, with a rule between
+        groups (``estat_summarize.sthlp:87``).
+
+    Returns
+    -------
+    SummarizeResults
+        Carries ``table`` (Obs/Mean/Std. Dev./Min/Max per variable), ``n_obs``,
+        and the optional ``clusters``; ``str()`` renders Stata's table and
+        ``to_frame()``/``to_dict()`` expose the numbers.
 
     Raises
     ------
     ValueError
-        When the estimation data cannot be resolved, or a named variable is
-        absent.
+        The estimation data cannot be resolved, ``weights`` was given without
+        ``weight_type``, a named variable is absent, weights/cluster labels do
+        not match the row count, or no model variable could be mapped to the
+        data.
+    TypeError
+        ``labels`` is not a mapping of variable name to label.
+
+    See Also
+    --------
+    SummarizeResults : The returned table.
+    westata.postestimation.summary_stats.summarize : Plain ``summarize`` over
+        data.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat summarize`` (``estat_summarize.sthlp``;
+    ``estat_summ.ado``). Weight rules are from ``estat_summ.ado:206-233``:
+    ``pweight`` is treated as ``aweight`` and only ``fweight`` changes ``Obs``.
+    The weight variable is summarized unweighted (``estat_summarize.sthlp:96-99``).
+    Measured against captured StataNow 19.5 output: table geometry (69-character
+    lines), the leading blank line, ``equation`` grouping (response under
+    ``depvar``, regressors under ``_``), and the ``areg`` header for an absorbed
+    fit. Analytic-weight SDs are computed from normalized weights; Stata-level
+    conformance for weighted *descriptives* was not swept, so no exact-match
+    claim is made there.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_summarize(model, equation=True)  # Stata: estat summarize, equation
+        res.table
     """
 
     frame, chosen = _estimation_frame(result, data, variables)

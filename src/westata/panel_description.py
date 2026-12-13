@@ -137,7 +137,32 @@ def _cell(text: str, end: int, used: int) -> str:
 # ---------------------------------------------------------------- xtset
 @dataclass(frozen=True)
 class PanelSetResults(ResultSerialisation):
-    """``xtset``: confirm the panel structure and summarise it."""
+    """``xtset``: confirm the panel structure and summarise it.
+
+    Attributes
+    ----------
+    entity : str
+        Panel (cross-sectional) variable name.
+    time : str
+        Time variable name.
+    balance : {'strongly balanced', 'balanced', 'unbalanced'}
+        Stata's balance classification of the panel.
+    first_time, last_time : object or None
+        Earliest/latest time values Stata reports.
+    delta : float or None
+        Spacing between consecutive time values, if regular.
+    gapped : bool
+        True when an entity has a hole inside its own time range.
+    entities, periods, nobs : int
+        Number of entities, distinct periods and observations.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_set(df, "id", "year")   # Stata: xtset id year
+        print(res)                          # Stata's xtset summary
+    """
 
     entity: str
     time: str
@@ -167,6 +192,27 @@ def panel_set(data: pd.DataFrame, entity: str, time: str) -> PanelSetResults:
 
     Validates that the pair identifies the observations, then reports the balance, the time range and
     the spacing -- the three things Stata prints and every ``xt`` estimator relies on.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Panel data in long form.
+    entity : str
+        Panel variable (Stata's ``panelvar``).
+    time : str
+        Time variable (Stata's ``timevar``).
+
+    Returns
+    -------
+    PanelSetResults
+        Balance, time range, delta and entity/period counts.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_set(df, "id", "year")   # Stata: xtset id year
+        res.balance, res.delta
     """
 
     subset = _panel_frame(data, entity, time)
@@ -232,7 +278,34 @@ _QUANTILE_COLUMNS = (
 
 @dataclass(frozen=True)
 class PanelDesResults(ResultSerialisation):
-    """``xtdes``: the panel's shape, its T distribution and its observation patterns."""
+    """``xtdes``: the panel's shape, its T distribution and its observation patterns.
+
+    Attributes
+    ----------
+    entity, time : str
+        Panel and time variable names.
+    entities, periods, nobs : int
+        Number of entities, periods and observations (Stata's ``n``, ``T``, ``N``).
+    first_entity, second_entity, last_entity : object or None
+        First few and last entity labels Stata prints.
+    first_time, second_time, last_time : object or None
+        First few and last time labels.
+    delta : float or None
+        Time spacing (Stata's ``Delta()``).
+    span : int
+        Number of periods in the panel (Stata's ``Span()``).
+    size_quantiles : dict of str to float
+        Quantiles of the per-entity T distribution.
+    patterns : list of (str, int)
+        Observation patterns (``1``/``.`` strings) and their entity counts.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_describe(df, "id", "year")  # Stata: xtdes
+        print(res)                              # Stata's xtdes table
+    """
 
     entity: str
     time: str
@@ -316,7 +389,29 @@ class PanelDesResults(ResultSerialisation):
 
 
 def panel_describe(data: pd.DataFrame, entity: str, time: str) -> PanelDesResults:
-    """Stata's ``xtdes``: describe the shape of a panel."""
+    """Stata's ``xtdes``: describe the shape of a panel.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Panel data in long form.
+    entity : str
+        Panel variable name.
+    time : str
+        Time variable name.
+
+    Returns
+    -------
+    PanelDesResults
+        T-distribution quantiles and per-entity observation patterns.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_describe(df, "id", "year")  # Stata: xtdes
+        res.patterns[:3]
+    """
 
     subset = _panel_frame(data, entity, time)
     sizes = _sizes(subset, entity)
@@ -357,7 +452,25 @@ def panel_describe(data: pd.DataFrame, entity: str, time: str) -> PanelDesResult
 # ---------------------------------------------------------------- xtsum
 @dataclass(frozen=True)
 class PanelSumResults(ResultSerialisation):
-    """``xtsum``: overall / between / within decomposition of the listed variables."""
+    """``xtsum``: overall / between / within decomposition of the listed variables.
+
+    Attributes
+    ----------
+    entity, time : str
+        Panel and time variable names.
+    variables : list of (name, overall, between, within)
+        One entry per variable; each block is a dict with ``mean``, ``sd``,
+        ``min`` and ``max`` (Stata's xtsum columns).
+    nobs, entities, periods : int
+        Observation, entity and period counts (Stata's ``N``, ``n``, ``T``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_summarize(df, ["y", "x"], entity="id", time="year")  # Stata: xtsum y x
+        print(res)
+    """
 
     entity: str
     time: str
@@ -462,6 +575,29 @@ def panel_summarize(
     ``overall`` uses every observation; ``between`` uses the per-entity means (``n`` of them);
     ``within`` uses deviations from those means, rescaled so its standard deviation is comparable
     (Stata multiplies by ``sqrt(T/(T-1))``).
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Panel data in long form.
+    variables : sequence of str
+        Variables to decompose (Stata's ``varlist``).
+    entity : str, keyword-only
+        Panel variable name.
+    time : str, keyword-only
+        Time variable name.
+
+    Returns
+    -------
+    PanelSumResults
+        Overall/between/within means, standard deviations, minima and maxima.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = panel_summarize(df, ["y", "x"], entity="id", time="year")  # Stata: xtsum y x
+        res.variables[0][1]["mean"]
     """
 
     subset = _panel_frame(data, entity, time)
@@ -526,4 +662,3 @@ def panel_summarize(
         entities=int(sizes.size),
         periods=periods,
     )
-

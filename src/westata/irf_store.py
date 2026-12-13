@@ -45,6 +45,36 @@ class IrfStore:
 
     Stata accumulates a result set per ``irf create NAME`` until the file is cleared; drawing then
     iterates over every name unless ``irf()`` narrows it. This class does the same in memory.
+
+    Attributes
+    ----------
+    entries : list[tuple[str, Any]]
+        ``(name, analysis)`` pairs in insertion order, which is the order
+        Stata's IRF file lists them. A repeated name replaces the earlier
+        entry, matching ``irf create ..., replace``.
+    names : tuple[str, ...]
+        The stored names in insertion order (read-only property).
+
+    See Also
+    --------
+    add : Register a result under a name (``irf create``).
+    clear : Empty the store (``irf clear``).
+    plot : Draw the stored IRFs (``irf graph``).
+
+    Notes
+    -----
+    With no ``irf=`` selector every stored name is drawn, reproducing Stata's
+    default; a name narrows the selection just as ``irf(irfnames)`` does.
+
+    Examples
+    --------
+    >>> import westata as ws
+    >>> store = ws.IrfStore()
+    >>> store.add(result, "iu").add(other_result, "iu3")
+    >>> store.names
+    ('iu', 'iu3')
+    >>> ws.irf_graph(store, statistic="oirf", impulse="unem", response="dinf")
+    # Stata: irf create iu, set(macro) replace
     """
 
     #: ``(name, analysis)`` pairs in insertion order, which is the order Stata lists them.

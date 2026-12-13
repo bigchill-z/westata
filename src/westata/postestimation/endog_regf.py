@@ -58,15 +58,49 @@ __all__ = ["RegFResults", "endog_regf_test"]
 
 
 class RegFResults:
-    """Stata's ``regF`` endogeneity test.
+    """Stata's ``regF`` endogeneity test, reported by ``estat endogenous``.
+
+    Returned by :func:`endog_regf_test` (or by ``estat_endogenous`` after a
+    clustered VCE). The fields mirror Stata's ``r(regF)``, ``r(regFdf_n)``,
+    ``r(regFdf_d)`` and ``r(p_regF)``.
 
     Attributes
     ----------
-    statistic, df_num, df_denom, pvalue:
-        The F statistic, its two degrees of freedom and the upper-tail p-value.
-    test:
+    statistic : float
+        The F statistic from the augmented-regression Wald test. This is a
+        computed value, not a categorical field; there is no named constant.
+        Enum source: n/a (computed F statistic, validated inline in endog_regf).
+    df_num : float
+        Numerator degrees of freedom: the number of endogenous regressors tested
+        (``r(regFdf_n)``).
+    df_denom : float
+        Denominator degrees of freedom of the augmented fit (``r(regFdf_d)``);
+        ``G - 1`` under a clustered VCE.
+    pvalue : float
+        Upper-tail probability of the F statistic (``r(p_regF)``).
+    test : str
         Always ``"regF"``; present so callers can branch on the same attribute
         the score results expose.
+
+    See Also
+    --------
+    endog_regf_test : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat endogenous`` regression-based (``regF``)
+    branch, transcribed from ``ivregress_estat.ado:1285-1325``. Under a clustered
+    VCE it is the only endogeneity test Stata reports. The computation follows
+    the ado and was checked against StataNow 19.5 output; no claim of an
+    unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = endog_regf_test(iv_structure, y, cov_type="cluster",
+                              cluster_labels=clusters)  # Stata: estat endogenous (regF)
+        res.statistic, res.pvalue
     """
 
     __slots__ = ("statistic", "df_num", "df_denom", "pvalue", "test")
@@ -117,29 +151,64 @@ def endog_regf_test(
     cluster_labels: Sequence[Any] | None = None,
     tested: Sequence[str] | None = None,
 ) -> RegFResults:
-    """Run ``regF``: the augmented-regression F test for endogeneity.
+    """Stata's ``regF``: the augmented-regression F test for endogeneity.
+
+    The augmented model regresses the dependent variable on the exogenous
+    regressors, the actual endogenous regressors and their instrument-projected
+    fits; the reported F tests whether the fitted block carries no explanatory
+    power. This is the branch ``estat endogenous`` uses under a robust, cluster
+    or HAC VCE (the unadjusted VCE gets Durbin-Wu instead).
 
     Parameters
     ----------
-    structure:
+    structure : dict
         The ``iv_structure`` dict (``exog``/``endog``/``instruments`` + names).
-    response:
+    response : ndarray
         The dependent variable on the estimation sample.
-    cov_type:
-        The VCE to use inside the augmented fit.  ``regF`` is reported for
-        ``robust``, ``cluster`` and ``HAC``; an unadjusted VCE gets Durbin-Wu
-        instead, so this is only called for the others.
-    cluster_labels:
+    cov_type : {'nonrobust', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster', 'HAC'}, default='nonrobust'
+        The VCE to use inside the augmented fit. ``regF`` is reported for
+        ``robust`` (canonicalised to ``HC1``), ``cluster`` and ``HAC``; an
+        unadjusted VCE gets Durbin-Wu instead, so this is only called for the
+        others. Also accepts case-insensitive ``'hac'``/``'robust'`` aliases,
+        which map to ``'HAC'``/``'HC1'``. Enum source:
+        ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+    cluster_labels : sequence of obj, optional
         Required when ``cov_type`` is clustered.
-    tested:
-        Endogenous regressors to test.  Stata requires the full set under a
+    tested : sequence of str, optional
+        Endogenous regressors to test. Stata requires the full set under a
         robust/cluster/HAC VCE (``ivregress_estat.ado:1070-1076``).
+
+    Returns
+    -------
+    RegFResults
+        Carries ``statistic`` (F), ``df_num``, ``df_denom`` and ``pvalue`` (the
+        ``r(regF)``/``r(regFdf_n)``/``r(regFdf_d)``/``r(p_regF)`` scalars), plus
+        ``test == "regF"``.
 
     Raises
     ------
     ValueError
         When there is no endogenous regressor, when ``tested`` is not the full
         set, or when a clustered VCE arrives without labels.
+
+    See Also
+    --------
+    estat_endogenous : Dispatch to the appropriate endogeneity test.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat endogenous`` regression-based (``regF``)
+    branch (``ivregress_estat.ado:1285-1325``). The construction follows the ado;
+    the statistic was checked against StataNow 19.5 output and no claim of an
+    unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = endog_regf_test(iv_structure, y, cov_type="cluster",
+                              cluster_labels=clusters)  # Stata: estat endogenous (regF)
+        res.statistic, res.pvalue
     """
 
     exog = np.asarray(structure["exog"], dtype=float)

@@ -82,17 +82,51 @@ def _six_g(value: float) -> str:
 
 
 class EndogenousResults:
-    """Durbin and Wu endogeneity tests.
+    """Durbin and Wu endogeneity tests (Stata's ``estat endogenous``, unadjusted).
+
+    Returned by :func:`estat_endogenous` after an unadjusted VCE. The fields
+    mirror Stata's ``r(durbin)``/``r(p_durbin)``/``r(wu)``/``r(p_wu)``/
+    ``r(wudf_r)`` scalars.
 
     Attributes
     ----------
-    durbin, durbin_pvalue:
-        Durbin's chi-square statistic and its p-value, with ``df`` equal to the
+    durbin : float
+        Durbin's chi-square statistic (``r(durbin)``), with ``df`` equal to the
         number of tested endogenous regressors.
-    wu, wu_pvalue, wu_df, wu_df_denom:
-        Wu's F statistic, its two degrees of freedom and the p-value.
-    tested:
+    durbin_pvalue : float
+        Upper-tail p-value of Durbin's statistic (``r(p_durbin)``).
+    wu : float
+        Wu's F statistic (``r(wu)``).
+    wu_pvalue : float
+        Upper-tail p-value of Wu's F (``r(p_wu)``).
+    wu_df : float
+        Numerator degrees of freedom of Wu's F: the number of tested endogenous
+        regressors.
+    wu_df_denom : float
+        Denominator degrees of freedom of Wu's F (``r(wudf_r)``).
+    tested : list of str
         Names of the endogenous regressors the test covers.
+    test : str
+        Always ``"Durbin-Wu-Hausman"``; present so callers can branch on the same
+        attribute the sibling result types expose.
+
+    See Also
+    --------
+    estat_endogenous : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat endogenous`` Durbin/Wu-Hausman branch,
+    transcribed from ``ivregress_estat.ado``'s ``Endog2sls``. The rendered
+    table was checked against captured StataNow 19.5 output; no claim of an
+    unmeasured numeric match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_endogenous(iv_fit)   # Stata: estat endogenous
+        res.durbin, res.wu, res.wu_pvalue
     """
 
     __slots__ = (
@@ -234,18 +268,56 @@ def estat_endogenous(
 
     Parameters
     ----------
-    lags:
-        HAC truncation for ``acwool``.  ``ivregress_estat.ado:1055-1063`` defaults
+    result : fitted IV result
+        A fitted 2SLS or GMM result carrying ``iv_structure``, residuals and
+        fitted values.
+    lags : int, optional
+        HAC truncation for ``acwool``. ``ivregress_estat.ado:1055-1063`` defaults
         it to 1 under a HAC VCE and rejects a non-positive value; ``lags`` is only
         valid with HAC.
+    forcenonrobust : bool, default=False
+        Force the unadjusted Durbin-Wu pair after a robust or HAC VCE (Stata's
+        ``forcenonrobust`` option). Measured on StataNow 19.5: after
+        ``vce(robust)`` plain ``estat endogenous`` prints nothing while
+        ``estat endogenous, forcenonrobust`` prints Durbin ``.212343`` and
+        Wu-Hausman ``.210331``. Under a nonrobust fit the option is a no-op.
+
+    Returns
+    -------
+    EndogenousResults or RegFResults or EndogScoreResults
+        ``EndogenousResults`` (``durbin``, ``durbin_pvalue``, ``wu``,
+        ``wu_pvalue``, ``wu_df``, ``wu_df_denom``, ``tested``) for an unadjusted
+        VCE; ``RegFResults`` after a clustered VCE; ``EndogScoreResults``
+        (``statistic``, ``df``, ``pvalue``, ``test``, ``lags``) after a robust or
+        HAC VCE. Each result also carries a ``test`` label.
 
     Raises
     ------
     NotImplementedError
-        For a non-IV result.
+        For a non-IV result, or after LIML/GMM (Stata reports a C statistic or
+        refuses, not Durbin-Wu).
     ValueError
         When the model has no endogenous regressor, when ``lags`` is given
         without a HAC VCE, or after a clustered VCE.
+
+    See Also
+    --------
+    EndogenousResults : The unadjusted Durbin-Wu result.
+    endog_regf_test : The clustered-VCE ``regF`` result.
+    endog_score_test : The robust/HAC score results.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat endogenous`` (``ivregress_estat.ado``). The VCE
+    decides which test is reported; case-specific numbers were checked against
+    captured StataNow 19.5 output and no claim of an unmeasured match is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_endogenous(iv_fit)   # Stata: estat endogenous
+        res.test
     """
 
     structure = _require_iv(result)

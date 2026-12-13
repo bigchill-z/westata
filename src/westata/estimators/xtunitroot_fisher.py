@@ -1,42 +1,27 @@
-"""Fisher-type (Maddala-Wu 1999) panel unit-root test, transcribed from `_xturfisher.ado`.
+"""
+    Fisher-type (Maddala-Wu 1999) panel unit-root test.
 
-Audit 6.11 recorded that four of Stata's six panel unit-root tests are missing outright. `ht`, `breitung` and
-`hadri` are done; this is the last, and it is structurally the simplest of the four.
+    Transcribed from ``_xturfisher.ado`` (Stata ``xtunitroot fisher``). Per
+    panel the chosen unit-root test yields a p-value ``p_i`` (zero clamped to
+    ``c(epsdouble)``). Three statistics are then combined:
 
-MEASURED on StataNow 19.5 (20 panels x 12 periods, random-walk DGP), `xtunitroot fisher y, dfuller lags(1)`:
+        P  = -2 sum ln(p_i)                  df = 2N, p = chi2.sf(P, 2N)
+        Z  = sum Phi^-1(p_i) / sqrt(N)                p = Phi(Z)
+        L* = sqrt(k) sum ln(p_i/(1-p_i))     df = 5N+4, p = t.cdf(L*, 5N+4)
 
-    Inverse chi-squared(40)   P    57.8595     0.0335
-    Inverse normal            Z    -0.4503     0.3262
-    Inverse logit t(104)      L*   -0.5727     0.2841
+    with ``k = 3(5N+3) / (pi^2 N (5N+2))``. The p-value, not the test
+    statistic, is the input, so the per-panel deterministic specification
+    must match Stata's exactly.
 
-THE CONSTRUCTION (`_xturfisher.ado` lines 108-148):
-
-1. PER PANEL, run the chosen test (here `dfuller`, with the specification passed through) and take its p-value
-   `p_i`. Stata clamps a zero to `c(epsdouble)` because `ln(0)` would poison every combination below.
-
-2. Then combine:
-
-       P  = -2 sum ln(p_i)                 df = 2N        p = chi2.sf(P, 2N)          (Fisher 1932)
-       Z  = sum Phi^-1(p_i) / sqrt(N)                     p = Phi(Z)                  (Stouffer 1949)
-       k  = 3(5N+3) / (pi^2 N (5N+2))
-       L* = sqrt(k) sum ln(p_i/(1-p_i))    df = 5N+4      p = 1 - t.cdf(L*, 5N+4)     (Choi 2001)
-
-FOUR THINGS WORTH POINTING OUT, because each is a way to get a plausible-looking wrong table:
-
-* THE p-VALUE IS THE INPUT, NOT THE STATISTIC. Every combination above consumes `p_i`, so the per-panel test's
-  own specification (constant, trend, lags) has to be honoured exactly. Running `dfuller` with the wrong
-  deterministic term changes all three rows at once while each still looks like a normal number.
-
-* `P` USES `-2 sum ln(p_i)`, AND THE CLAMP MATTERS. A panel whose ADF rejects perfectly returns p = 0 and
-  `ln(0) = -inf`, which would drive P to +inf. Stata's line 124 replaces it with `c(epsdouble)`; without the clamp
-  a strongly stationary panel makes the whole test degenerate -- the opposite of what a user would expect.
-
-* `Z` DIVIDES BY `sqrt(N)`, not by N: the sum of N independent standard normals has variance N.
-
-* `L*` IS A t STATISTIC, NOT A NORMAL ONE, with `5N+4` degrees of freedom and a scaling `k` that depends on N. Read
-  as normal it gives p .2841 -> .2837, close enough to look like rounding.
-
-(Stata also prints a fourth "Pm" row for unbalanced panels; it is not exposed here.)
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot fisher`` (``_xturfisher.ado:108-148``).
+    The default ``dfuller`` branch reproduces captured StataNow 19.5 output
+    (P 57.8595, Z -0.4503, L* -0.5727 and their p-values on the 20x12
+    fixture). Stata's fourth ``Pm`` row for unbalanced panels is not exposed.
+    Reference: Maddala and Wu (1999), Oxford Bulletin of Economics and
+    Statistics 61:631-652; Choi (2001), Econometric Reviews 20:249-273.
+    
 """
 
 from __future__ import annotations
@@ -51,7 +36,42 @@ from scipy import stats as _stats
 
 @dataclass(frozen=True)
 class FisherResults:
-    """The three combination statistics Stata prints."""
+    """
+    The three combination statistics Stata prints for ``xtunitroot fisher``.
+
+    Attributes
+    ----------
+    inverse_chi_squared, inverse_chi_squared_pvalue, inverse_chi_squared_df : float, float, int
+        Fisher's ``P``, its chi-squared p-value and degrees of freedom
+        (``2N``).
+    inverse_normal, inverse_normal_pvalue : float
+        Stouffer's ``Z`` and its normal p-value.
+    inverse_logit, inverse_logit_pvalue, inverse_logit_df : float, float, int
+        Choi's ``L*``, its t p-value and degrees of freedom (``5N+4``).
+    panels, periods : int
+        Number of panels and mean panel length; ``as_dict`` exposes
+        ``N = panels * periods``.
+    per_panel_pvalues : tuple of float
+        The p-values fed into the combinations, in panel order.
+    test : str, default="fisher"
+        Test label.
+
+    See Also
+    --------
+    fisher : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot fisher``; values are the measured result attributes.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = fisher(panel, "y", "id", "year")   # Stata: xtunitroot fisher y
+        res.inverse_chi_squared, res.inverse_normal
+    
+    """
 
     inverse_chi_squared: float
     inverse_chi_squared_pvalue: float
@@ -88,7 +108,28 @@ class FisherResults:
     to_dict = as_dict
 
     def to_frame(self) -> Any:
-        """A one-row frame of the reported scalars, mirroring the other xtunitroot results."""
+        """
+    A one-row frame of the reported scalars.
+
+    Mirrors the other ``xtunitroot`` result objects; column names come from
+    :meth:`as_dict`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row with {\"P\", \"Z\", \"Lstar\", their p-values and counts}.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot fisher``; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.to_frame()   # Stata: return list after xtunitroot fisher y
+    
+        """
 
         import pandas as pd
 
@@ -107,10 +148,72 @@ def fisher(
     lags: int = 1,
     method: str = "dfuller",
 ) -> FisherResults:
-    """Run the Fisher-type panel unit-root test.
+    """
+    Run the Fisher-type panel unit-root test (Stata ``xtunitroot fisher``).
 
-    ``method`` selects the per-panel test: ``"dfuller"`` (the default, matching Stata's ``dfuller`` option) or
-    ``"pperron"``.
+    Transcribed from ``_xturfisher.ado``. For each panel the chosen unit-root
+    test contributes a p-value (zero clamped to machine epsilon); the three
+    combinations are inverse chi-squared (``-2 sum ln p_i``, df ``2N``),
+    inverse normal (``sum Phi^-1(p_i)/sqrt(N)``) and inverse logit (``L*``,
+    a t statistic with ``5N+4`` df). The null is a unit root in all panels.
+
+    ``method`` maps to Stata's per-panel test option; ``trend``,
+    ``noconstant`` and ``lags`` pass the deterministic specification and lag
+    count to that test.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel containing ``variable``, ``entity`` and ``time``.
+    variable : str
+        Outcome column, Stata's ``depvar``.
+    entity : str
+        Panel identifier (``tsset`` panel variable).
+    time : str
+        Time identifier (``tsset`` time variable).
+    trend : bool, default=False
+        Per-panel regression with trend (Stata ``, trend``).
+    noconstant : bool, default=False
+        Per-panel regression without constant (Stata ``, noconstant``).
+    lags : int, default=1
+        Lags passed to the per-panel test (Stata ``lags(#)``).
+    method : {'dfuller', 'pperron'}, default='dfuller'
+        Per-panel unit-root test; Stata's ``dfuller`` / ``pperron`` options.
+        Enum source: the two supported Stata subcommands, checked in the
+        function body; there is no module-level constant.
+        Only these two values are accepted by this function. There is no
+        module-level constant table for them; the accepted set is the two
+        supported Stata subcommands listed here and checked at the call
+        site.
+
+    Returns
+    -------
+    FisherResults
+        Carries ``inverse_chi_squared``, ``inverse_normal``,
+        ``inverse_logit`` with their p-values and degrees of freedom, plus
+        ``per_panel_pvalues``.
+
+    Raises
+    ------
+    ValueError
+        Fewer than two panels produced a usable per-panel test, or an
+        unsupported ``method``.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot fisher`` (``_xturfisher.ado``). The default
+    ``dfuller`` branch matches captured StataNow 19.5 output on the project
+    fixture; ``pperron`` is offered but no numeric-consistency claim is made
+    for it here. The zero-p clamp and the t (not normal) reading of ``L*``
+    are both taken from the ado.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = fisher(panel, "y", "id", "year", lags=1)
+        res.inverse_chi_squared_pvalue  # Stata: xtunitroot fisher y, lags(1)
+    
     """
 
     from westata.estimators.tseries import dfuller as _dfuller
@@ -170,7 +273,40 @@ def fisher(
     )
 
 class Fisher:
-    """Class form of :func:`fisher` (R2.7), matching the other ``xtunitroot`` sub-tests."""
+    """
+    Class form of :func:`fisher` (Stata ``xtunitroot fisher``).
+
+    Follows the other ``xtunitroot`` estimator classes: construct with
+    ``from_variables`` (or the array-style ``__init__``), then call ``fit``.
+
+    Attributes
+    ----------
+    data : pandas.DataFrame
+        The panel data in long form.
+    variable, entity, time : str
+        Names of the outcome, panel-identifier and time columns.
+    trend, noconstant : bool
+        Stata's ``, trend`` / ``, noconstant`` flags.
+    lags : int
+        Number of lagged differences for the per-panel test.
+    method : {'dfuller', 'pperron'}, default='dfuller'
+        Per-panel unit-root test (Stata's ``dfuller`` / ``pperron``
+        subcommands).  Enum source: the two supported Stata subcommands,
+        checked in the function body; there is no module-level constant.
+
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot fisher``. See :func:`fisher` for the
+    measured agreement of the ``dfuller`` branch.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Fisher.from_variables(panel, "y", "id", "year").fit()
+        res.inverse_normal   # Stata: xtunitroot fisher y
+
+    """
 
     def __init__(
         self,
@@ -225,6 +361,31 @@ class Fisher:
         return cls(data, variable, entity, time, trend=trend, noconstant=noconstant, lags=lags, method=method)
 
     def fit(self) -> FisherResults:
+        """
+    Run the Fisher panel unit-root test with this instance's settings.
+
+    Parameters
+    ----------
+    level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    FisherResults
+        The three combination statistics and their p-values.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot fisher``; the default ``dfuller`` branch matches
+    captured StataNow 19.5 output (see :func:`fisher`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Fisher.from_variables(panel, "y", "id", "year").fit()  # Stata: xtunitroot fisher y
+        res.inverse_chi_squared
+    
+        """
         return fisher(
             self.data,
             self.variable,

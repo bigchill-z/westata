@@ -321,19 +321,52 @@ def _arima_fixed_parameters(constraints: Any, model: Any) -> "dict[str, float]":
 class ARIMA:
     """ARIMA / SARIMA model (Stata ``arima``).
 
+    Fits a univariate ARIMA(p, d, q) (optionally seasonal) model by maximum
+    likelihood via statsmodels, with the Stata-facing conventions for the
+    constant, the VCE and the reported ``e()`` block reproduced here.  Use
+    :meth:`fit` to estimate.
+
     Parameters
     ----------
-    endog:
-        Univariate series.
-    order:
-        ``(p, d, q)``.
-    seasonal_order:
-        ``(P, D, Q, s)``; ``(0, 0, 0, 0)`` disables seasonality.
-    trend:
-        ``"c"`` for a constant, ``"n"`` for none, ``"t"`` for a linear trend,
-        ``"ct"`` for both.  Stata's default has no constant, so ``"n"`` is the
-        default here to match (pass ``"c"`` explicitly for ``arima ..., arima``
-        with a constant).
+    endog : array_like
+        Univariate time series.
+    order : tuple of int, default=(1, 0, 0)
+        ``(p, d, q)``: autoregressive order, differencing, moving-average order
+        (Stata's ``arima(#p,#d,#q)``).
+    seasonal_order : tuple of int, default=(0, 0, 0, 0)
+        ``(P, D, Q, s)``; ``(0, 0, 0, 0)`` disables seasonality (Stata's
+        ``sarima()``).
+    trend : {'c', 'n', 't', 'ct'} or None, optional
+        Deterministic term: ``"c"`` constant, ``"n"`` none, ``"t"`` trend,
+        ``"ct"`` both.  ``None`` follows statsmodels' rule (a constant when
+        ``d = 0``, none when differenced).  Enum source: the accepted literals
+        checked in :meth:`fit`.
+    exog : array_like, optional
+        Exogenous regressors for the mean equation (Stata's ``arima y x``).
+
+    Attributes
+    ----------
+    The :class:`~westata.results.base.StataResults` returned by :meth:`fit`
+    carries ``params``, ``bse``, ``pvalues`` and the Stata ``e()`` block
+    (``ll``, ``aic``, ``sigma2``, ``vce``).
+
+    See Also
+    --------
+    fit : Estimate the model.
+
+    Notes
+    -----
+    Mirrors Stata's ``arima`` (``[TS] arima``).  A known, pinned deviation:
+    statsmodels' default includes a constant, and this package's ``trend=None``
+    follows Stata's differencing-aware rule rather than a fixed default; tests
+    record which name sets match.  VCEs and statistics (e.g. ``vce(opg)``
+    default, bse 0.05799733) are measured against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ARIMA(y, order=(1, 0, 0), trend="c").fit()   # Stata: arima y, arima(1,0,0)
     """
 
     _stata_command = "arima"
@@ -752,6 +785,82 @@ class ARIMA:
         p0: float | None = None,
         state0: float | None = None,
     ) -> StataResults:
+        """Fit an ARIMA model and return a Stata-conformant result (``arima``).
+
+        Stata command: ``arima depvar [, arima(#p,#d,#q) sarima(...) vce() condition robust]``.
+        Option mapping: ``cov_type=`` is Stata's ``vce()``; ``condition=True`` is
+        ``arima ..., condition``; ``constraints=`` is Stata's ``constraints()``;
+        ``maxiter=``/``strict=`` control the optimiser; ``diffuse=``, ``p0=`` and
+        ``state0=`` are the Kalman-filter initial-state options.
+
+        Parameters
+        ----------
+        cov_type : {'opg', 'oim', 'robust', 'nonrobust'} or None, optional
+            Stata ``vce()``: ``None``/``'nonrobust'`` both select ``'opg'``,
+            Stata's default.  ``'oim'`` is the observed-information matrix and
+            ``'robust'`` is Stata's robust VCE.  Enum source: the accepted values
+            in this function's ``_VCE_ALIASES`` table (subset of
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``).
+        cov_kwds : mapping, optional
+            Accepted for signature uniformity (R2.1); unused by ``arima``.
+        ssc : Any, optional
+            Accepted for signature uniformity; unused (ARIMA uses z statistics).
+        maxiter : int, default=500
+            Optimiser iteration ceiling.
+        strict : bool, default=False
+            Whether to fail on convergence warnings.
+        constraints : Any, optional
+            Linear constraints on the parameters (Stata ``constraints()``).
+        diffuse : bool, default=False
+            Use a diffuse prior for the initial state (Stata's ``diffuse``).
+        condition : bool, default=False
+            Conditional ML for a pure AR model (Stata's ``condition``; implies
+            presample values at the stationary mean).
+        p0 : float or None, optional
+            Initial-state prior variance (Stata's ``p0()``).
+        state0 : float or None, optional
+            Initial-state mean (Stata's ``state0()``).
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Carries ``params``, ``bse``, ``pvalues`` (z-based, ``dist='z'``) and
+            the Stata ``e()`` block with ``ll``, ``aic``, ``sigma2`` and ``vce``.
+
+        Raises
+        ------
+        ValueError
+            Unsupported ``cov_type``, or an incompatible option combination
+            (``condition`` with ``diffuse``/``p0``/``state0``).
+        UnsupportedError
+            ``condition`` requested for a model with differencing or an MA term.
+        ConsistencyError
+            The input series contains missing values.
+
+        See Also
+        --------
+        ARIMA : The model constructor and its parameters.
+
+        Notes
+        -----
+        Mirrors Stata's ``arima`` (``[TS] arima``).  ``vce(opg)`` is the default
+        and ``condition`` uses the stationary mean as the presample (Hamilton
+        1994, p.132); measured against StataNow 19.5, the conditional AR(1) fit
+        agrees to 3e-5 on mu, AR and sigma2 and ``vce(oim)``/``vce(robust)``
+        match the reported SEs.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = ARIMA(y, order=(1, 0, 0), trend="c").fit(cov_type="oim")
+            res.params, res.bse   # Stata: arima y, arima(1,0,0) vce(oim)
+        """
+
         from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
 
         # `arima ..., vce(opg|oim|robust)` -- and `opg` is Stata's DEFAULT. MEASURED on StataNow 19.5
@@ -1326,16 +1435,54 @@ def _year_start_day(year: int) -> int:
 class VAR:
     """Vector autoregression (Stata ``var``).
 
+    Fits a VAR of fixed lag order via statsmodels, with Stata's conventions for
+    the residual covariance, lag-order selection and Granger causality.  Use
+    :meth:`select_order` to choose the lag order and :meth:`fit` to estimate.
+
     Parameters
     ----------
-    endog:
+    endog : array_like
         Multiple series, shaped ``(n_obs, n_variables)``.
-    lags:
-        Fixed lag order, or ``None`` to select by information criterion in
-        :meth:`select_order`.
-    trend:
-        ``"c"`` (constant), ``"n"`` (none), ``"ct"``, ``"ctt"``.  Stata's
-        default is a constant.
+    lags : int or None, default=1
+        Fixed lag order (Stata's ``lags(#)``), or ``None`` to select by an
+        information criterion in :meth:`select_order`.
+    trend : {'c', 'n', 'ct', 'ctt'}, default='c'
+        Deterministic terms: constant, none, trend, quadratic trend.  Stata's
+        default is a constant (``'c'``).  Enum source: the accepted literals
+        documented in Stata's ``var`` (``[TS] var``).
+    names : sequence of str, optional
+        Variable names; defaults to column positions.
+    time : array_like, optional
+        Time index for the observations.
+    exog : array_like, optional
+        Exogenous variables in each equation.
+    exog_names : sequence of str, optional
+        Names for ``exog``.
+
+    Attributes
+    ----------
+    The :class:`VARResults` returned by :meth:`fit` carries ``params``, ``bse``,
+    ``pvalues`` (z-based), ``sigma_u`` (ML residual covariance) and
+    ``granger_causality`` (matching Stata's ``vargranger``).
+
+    See Also
+    --------
+    select_order : Sequential LR/AIC/BIC/FPE/HQIC lag-order criteria.
+    fit : Estimate the VAR.
+
+    Notes
+    -----
+    Mirrors Stata's ``var`` (``[TS] var``).  Stata reports the ML residual
+    covariance (each equation divides its RSS by ``T``) and z statistics;
+    ``fit(ml=True``) matches Stata by default, while ``ml=False`` reproduces
+    Stata's ``dfk`` (verified to 4.7e-15 on StataNow 19.5 output).  ``vargranger``
+    statistics are reproduced by ``VARResults.granger_causality``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = VAR(y, lags=2).fit()   # Stata: var y1 y2, lags(2)
     """
 
     _stata_command = "var"
@@ -1664,31 +1811,68 @@ class VAR:
         ml: bool = True,
         constraints: Any = None,
     ) -> "VARResults":
-        """Fit the VAR (Stata ``var``).
+        """Fit a VAR and return a Stata-conformant result (Stata ``var``).
+
+        Stata command: ``var depvars [, lags(#) vce(unadjusted|robust) dfk small level()]``.
+        Option mapping: ``cov_type=`` is Stata's ``vce()``; ``ml=False`` is
+        Stata's ``dfk``; ``ssc`` is accepted only for signature uniformity.
 
         Parameters
         ----------
-        cov_type:
-            Stata's ``vce()``: ``"unadjusted"`` (default) or ``"robust"``
-            (White's heteroskedasticity-consistent covariance). Anything else
-            raises. ``cov_kwds`` and ``ssc`` are accepted for signature
-            uniformity (R2.1) but VAR does not support them; passing a
-            non-default value raises instead of being silently ignored.
-        cov_kwds:
-            Not supported by Stata's ``var`` -- it has no cluster or HAC vce.
-            Passing a non-empty mapping raises ``UnsupportedError``.
-        ssc:
-            Not supported: ``ml`` already selects the small-sample convention
-            (``ml=True`` = Stata's ML, ``ml=False`` = ``dfk``). Passing a
-            non-default value raises ``UnsupportedError``.
-        ml:
+        cov_type : {'unadjusted', 'robust'} or None, optional
+            Stata's ``vce()``: ``None``/``'unadjusted'`` (default) or ``'robust'``
+            (White's heteroskedasticity-consistent covariance).  Anything else
+            raises.  Enum source: the accepted literals in this method.
+        cov_kwds : mapping, optional
+            Not supported by Stata's ``var`` (no cluster or HAC VCE).  Passing a
+            non-empty mapping raises ``UnsupportedError``.
+        ssc : Any, optional
+            Not supported: ``ml`` already selects the small-sample convention;
+            a non-default value raises ``UnsupportedError``.
+        ml : bool, default=True
             Report the **maximum-likelihood** residual covariance, which is
-            what Stata's ``var`` stores in ``e(Sigma)``/``e(V)``: each equation
-            divides its RSS by ``T``.  The default is ``True`` so westata's
-            ``bse``/``e(Sigma)``/Granger chi2 match Stata out of the box.
-            ``ml=False`` divides by ``T - k_eq`` instead, which reproduces
-            Stata's ``var ..., dfk`` option (verified to 4.7e-15 against
-            StataNow 19.5) and coincides with statsmodels' default.
+            what Stata's ``var`` stores in ``e(Sigma)``/``e(V)`` (each equation
+            divides its RSS by ``T``).  ``ml=False`` divides by ``T - k_eq``,
+            reproducing Stata's ``dfk`` (verified to 4.7e-15 on StataNow 19.5).
+        constraints : Any, optional
+            Restrictions on the VAR coefficients (Stata's ``constraints()``).
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        VARResults
+            Carries ``params``, ``bse``, ``pvalues`` (z-based), ``sigma_u``
+            (ML residual covariance) and ``granger_causality`` (matching
+            Stata's ``vargranger``).
+
+        Raises
+        ------
+        ConsistencyError
+            No lag order was given (Stata also requires the caller to choose).
+        UnsupportedError
+            Non-empty ``cov_kwds``, a non-default ``ssc``, or any unsupported VCE.
+
+        See Also
+        --------
+        VAR : The model constructor and lag-order selection.
+
+        Notes
+        -----
+        Mirrors Stata's ``var`` (``[TS] var``).  Stata reports z statistics and
+        the ML residual covariance (RSS divided by ``T``), which ``ml=True``
+        reproduces by default; ``ml=False`` is Stata's ``dfk``.  Coefficients,
+        ``e(Sigma)`` and ``vargranger`` chi2 statistics were measured against
+        captured StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = VAR(y, lags=2).fit(cov_type="robust")
+            res.params, res.sigma_u   # Stata: var y1 y2, lags(2), vce(robust)
         """
 
         if self._lags is None:
@@ -1907,15 +2091,52 @@ class _RestrictedVarResults:
 
 @dataclass
 class VARResults:
-    """Wrapper over a fitted VAR with Stata-flavoured accessors.
+    """Fitted VAR result with Stata-flavoured accessors (Stata ``var``).
 
-    Stata's ``var`` normalises the residual covariance by **T per equation**,
-    not by ``T - k_eq`` where ``k_eq`` is that equation's regressor count.  The
-    two differ by the factor ``(T - k_eq)/T`` -- 0.98997 for a bivariate VAR(1)
-    on 299 usable observations (``k_eq = 3``) -- which is exactly the gap the
-    retest measured on ``bse``, ``e(Sigma)`` and ``vargranger``.  Every
-    Stata-facing accessor here applies that factor; ``raw_result`` remains
-    available for the statsmodels convention.
+    Returned by :meth:`VAR.fit`.  Stata's ``var`` normalises the residual
+    covariance by **T per equation**, not by ``T - k_eq`` where ``k_eq`` is that
+    equation's regressor count.  The two differ by the factor ``(T - k_eq)/T``
+    -- 0.98997 for a bivariate VAR(1) on 299 usable observations (``k_eq = 3``)
+    -- which is exactly the gap the retest measured on ``bse``, ``e(Sigma)`` and
+    ``vargranger``.  Every Stata-facing accessor here applies that factor;
+    ``raw_result`` remains available for the statsmodels convention.
+
+    Attributes
+    ----------
+    params : ndarray
+        Coefficient estimates (Stata's ``e(b)``).
+    bse : ndarray
+        Standard errors on Stata's ML residual covariance.
+    pvalues : ndarray
+        z-based p-values (Stata's ``var`` reports z statistics).
+    nobs : int
+        Estimation-sample size ``T`` (Stata's ``e(N)``).
+    sigma_u : ndarray
+        Residual covariance as Stata reports it (``e(Sigma)``).
+    cov_type : {'unadjusted', 'robust'}
+        The requested ``vce()``. Enum source: n/a (inline literal checked in
+        ``VAR.fit``; no named constant).
+    ml : bool
+        Whether the ML (``True``, Stata's default) or ``dfk`` convention is used.
+    granger_causality : callable
+        Wald chi2 matching Stata's ``vargranger``.
+
+    See Also
+    --------
+    VAR : The model and its ``fit`` method.
+
+    Notes
+    -----
+    Mirrors Stata's ``var`` (``[TS] var``).  Every Stata-facing accessor applies
+    the ``(T - k_eq)/T`` ML factor; measured against captured StataNow 19.5 on
+    ``bse``, ``e(Sigma)`` and ``vargranger`` (agreement to 4.7e-15 for ``dfk``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = VAR(y, lags=2).fit()
+        res.bse, res.sigma_u   # Stata: var y1 y2, lags(2)
     """
 
     _result: Any
@@ -4033,10 +4254,52 @@ def _vecm_deterministic_code(specification: Any) -> str:
 class VECM:
     """Vector error-correction model (Stata ``vec``).
 
+    Fits a VECM with a given cointegrating rank via statsmodels, using Stata's
+    conventions for lag order (``lags(#)`` counts VAR lags) and deterministic
+    terms.  Use :meth:`fit` to estimate; :meth:`johansen` computes the rank.
+
     Parameters
     ----------
-    coint_rank:
-        Cointegrating rank, from :meth:`johansen` or ``vecrank``.
+    endog : array_like
+        Multiple series, shaped ``(n_obs, n_variables)``.
+    coint_rank : int, default=1
+        Cointegrating rank, from :meth:`johansen` or Stata's ``vecrank``.
+    lags : int, default=1
+        VAR lag order (Stata's ``lags(#)``); the VECM carries ``lags - 1``
+        lagged differences.
+    deterministic : str, default='co'
+        Deterministic specification: statsmodels codes such as ``'co'``
+        (unrestricted constant in the model, Stata's default), ``'ci'``,
+        ``'colo'``, ``'coli'``, ``'n'``.  Enum source: the codes mapped in
+        :func:`_vecm_deterministic_code`.
+    names : sequence of str, optional
+        Variable names.
+    bconstraints : Any, optional
+        Restrictions pinning a cointegrating coefficient (Stata's ``bconstraints()``).
+
+    Attributes
+    ----------
+    The :class:`VECMResults` returned by :meth:`fit` carries ``params``,
+    ``bse``, ``pvalues`` and the Stata ``e()`` block (``alpha``, ``beta``, rank).
+
+    See Also
+    --------
+    johansen : Johansen trace/max-eigen cointegration rank test (Stata ``vecrank``).
+    fit : Estimate the VECM.
+
+    Notes
+    -----
+    Mirrors Stata's ``vec`` (``[TS] vec``).  Stata's ``lags(#)`` counts VAR
+    lags, so the VECM carries one fewer lagged difference; ``[TS] vec`` defaults
+    to an unrestricted constant (``'co'``).  Alpha, beta and their standard
+    errors were measured against captured StataNow 19.5 output (e.g. applying
+    the lag mapping moves alpha from 0.19 away to 3.6e-13).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = VECM(y, coint_rank=1, lags=2).fit()   # Stata: vec y1 y2, rank(1) lags(2)
     """
 
     _stata_command = "vec"
@@ -4187,29 +4450,57 @@ class VECM:
         )
 
     def fit(self, cov_type: str | None = None) -> Any:
-        """Fit the VECM (Stata ``vec``).
+        """Fit a VECM and return a Stata-conformant result (Stata ``vec``).
 
-        Two conventions differ from statsmodels and both are applied here:
+        Stata command: ``vec depvars, rank(#) lags(#) trend() level()``.
+        Option mapping: ``cov_type=`` is accepted for signature uniformity;
+        ``lags``/``rank``/``trend`` come from the constructor; ``level=`` is
+        Stata's ``level()``.  Unknown options now raise ``TypeError`` rather than
+        being silently dropped (as a trailing ``**_`` used to do).
 
-        *lag order*  Stata's ``lags(#)`` counts VAR lags, so the VECM carries one fewer
-        lagged difference: ``k_ar_diff = # - 1``. The same mapping was established for
-        ``johansen`` and, applied here, moves alpha from 0.19 away to 3.6e-13.
+        Parameters
+        ----------
+        cov_type : str or None, optional
+            Accepted for signature uniformity (R2.1); the VECM uses the backend
+            covariance.  Any value is accepted and recorded on the result.
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
 
-        *deterministic terms*  ``[TS] vec`` states the default is "an unrestricted
-        constant in model", which statsmodels calls ``co``. The previous default, ``ci``,
-        puts the constant inside the cointegrating relation -- a different model.
+        Returns
+        -------
+        VECMResults
+            Carries ``params``, ``bse``, ``pvalues`` and the Stata ``e()`` block
+            with ``alpha``, ``beta`` and the cointegrating rank.
 
-        All five ``trend()`` settings are supported and each maps to the statsmodels code that
-        fits the SAME model -- see :func:`_vecm_deterministic_code`, where the mapping and the
-        measured log likelihoods are recorded. Two of them are not what the names suggest:
-        ``trend(trend)`` is ``"colo"`` and ``trend(rtrend)`` is ``"coli"``.
+        Raises
+        ------
+        TypeError
+            If an unknown keyword option is passed (e.g. ``fit(bogus=1)``).
 
-        The reported drift still differs from Stata's printed ``_cons`` (see the registry
-        entry); alpha and its standard errors are the comparable quantities.
+        See Also
+        --------
+        VECM : The model constructor (``rank``, ``lags``, ``deterministic``).
 
-        This used to end in ``**_``, so ``fit(maxiter=50)`` or ``fit(bogus=1)`` was
-        accepted and silently dropped (R2.6).  Unknown options now raise ``TypeError``,
-        which is what a caller needs: a typo must not look like a successful fit.
+        Notes
+        -----
+        Mirrors Stata's ``vec`` (``[TS] vec``).  Two conventions differ from
+        statsmodels and are applied here: Stata's ``lags(#)`` counts VAR lags,
+        so ``k_ar_diff = # - 1`` (moving alpha from 0.19 away to 3.6e-13); and
+        ``[TS] vec`` defaults to an unrestricted constant (statsmodels ``'co'``).
+        All five ``trend()`` settings map to the same model as Stata (see
+        :func:`_vecm_deterministic_code`); ``trend(trend)`` is ``"colo"`` and
+        ``trend(rtrend)`` is ``"coli"``.  Alpha, beta and standard errors were
+        measured against captured StataNow 19.5 output; the reported drift
+        differs from Stata's printed ``_cons`` (a documented deviation).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = VECM(y, coint_rank=1, lags=2).fit()
+            res.params, res.e["rank"]   # Stata: vec y1 y2, rank(1) lags(2)
         """
 
         from statsmodels.tsa.vector_ar.vecm import VECM as _SMVECM
@@ -4461,15 +4752,52 @@ def _vecm_equation_constant(fitted: Any, equation: int) -> tuple[float, float]:
 
 @dataclass
 class VECMResults:
-    """Wrapper over a fitted VECM with Stata-flavoured accessors.
+    """Fitted VECM result with Stata-flavoured accessors (Stata ``vec``).
 
-    ``VECM.fit`` used to return statsmodels' object directly, so a ``vec`` fit had NO
-    ``e()`` at all -- while ``VARResults`` (its sibling) carried the full Stata surface.
-    Any postestimation code written generically over ``e()`` therefore worked for ``var``
-    and failed for ``vec``.
+    Returned by :meth:`VECM.fit`.  Stata's ``vec`` names things in terms of the
+    VECM representation: ``beta`` is the cointegrating vector, ``alpha`` the
+    adjustment speeds, and ``k_ce`` the rank.  This wrapper supplies the Stata
+    ``e()`` surface that ``VARResults`` has for ``var`` (it used to return the
+    raw statsmodels object, so generic postestimation over ``e()`` failed).
 
-    Stata's ``vec`` names things in terms of the VECM representation: ``beta`` is the
-    cointegrating vector, ``alpha`` the adjustment speeds, and ``k_ce`` the rank.
+    Attributes
+    ----------
+    raw : Any
+        The underlying statsmodels fitted VECM.
+    params : ndarray
+        Coefficient estimates (Stata's ``e(b)``).
+    bse, pvalues : ndarray
+        Standard errors and p-values on the VCE.
+    nobs : int
+        Estimation-sample size (Stata's ``e(N)``).
+    names : list of str
+        Endogenous series names.
+    lags : int
+        VAR lag order (Stata's ``lags()``).
+    coint_rank : int
+        Cointegrating rank (Stata's ``rank()`` / ``e(k_ce)``).
+    deterministic : str
+        Deterministic specification code.
+    e : dict
+        Stata's ``e()`` block with ``alpha``, ``beta`` and ``rank``.
+
+    See Also
+    --------
+    VECM : The model and its ``fit`` method.
+
+    Notes
+    -----
+    Mirrors Stata's ``vec`` (``[TS] vec``).  ``fcast`` reproduces Stata's
+    ``fcast compute`` from a ``vec`` fit; alpha, beta and standard errors were
+    measured against captured StataNow 19.5 output (a documented deviation is
+    the reported drift versus Stata's printed ``_cons``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = VECM(y, coint_rank=1, lags=2).fit()
+        res.e["rank"], res.raw   # Stata: vec y1 y2, rank(1) lags(2)
     """
 
     raw: Any
@@ -5562,7 +5890,52 @@ class VECMResults:
 
 @dataclass
 class JohansenResults:
-    """Johansen trace / max-eigenvalue statistics with critical values."""
+    """Johansen trace / max-eigen statistics with critical values (Stata ``vecrank``).
+
+    Returned by :meth:`VECM.johansen`.  Holds the trace and max-eigenvalue
+    statistics, their critical values and eigenvectors for each candidate
+    cointegrating rank; ``e`` exposes Stata's ``vecrank`` ``e()`` block.
+
+    Attributes
+    ----------
+    trace : ndarray
+        Trace statistic for each candidate rank (Stata's ``e(trace)``).
+    trace_critical : ndarray
+        Trace critical values, one per rank.
+    maxeig : ndarray
+        Max-eigenvalue statistic per rank (Stata's ``e(max)``).
+    maxeig_critical : ndarray
+        Max-eigenvalue critical values, one per rank.
+    eigenvectors : ndarray
+        Johansen eigenvectors (cointegrating vectors).
+    diagnostics : Any, optional
+        Vector-valued ``e()`` entries (``lambda``, ``ll``, ``k_rank``, ``aic``,
+        ``sbic``, ``hqic``); empty when not supplied.
+    context : Any, optional
+        Scalar context: ``N``, ``neqs``, ``n_lags``, ``tmin``, ``tmax``.
+    e : property
+        Stata's ``vecrank`` ``e()`` block, including the rank choices
+        ``k_ce95``/``k_ce99``/``k_cesbic``/``k_cehqic``.
+
+    See Also
+    --------
+    VECM.johansen : Compute these statistics (Stata's ``vecrank``).
+
+    Notes
+    -----
+    Mirrors Stata's ``vecrank`` (``[TS] vecrank``).  The rank choices follow
+    ``vecrank``'s rule (walk ranks upward while the statistic is below its
+    critical value; information criteria are minimised).  Trace and max-eigen
+    statistics and critical values were measured against captured StataNow 19.5
+    output, including the information-criterion penalty count.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        j = VECM(y).johansen()   # Stata: vecrank y1 y2
+        j.trace, j.e["k_ce95"]
+    """
 
     trace: np.ndarray
     trace_critical: np.ndarray
@@ -5875,21 +6248,45 @@ def _fit_garch_free_beta(
 class GARCH:
     """GARCH / EGARCH volatility model (Stata ``arch``).
 
+    Fits an ``arch``-family volatility model with Stata's default standard errors
+    (OPG) and a presample recursion matching ``e(archi)``.  Use :meth:`fit` to
+    estimate.  The default path runs on Stata's own recursion for a
+    constant-mean GARCH(p,o,q) with normal innovations.
+
     Parameters
     ----------
-    endog:
+    endog : array_like
         Returns series.
-    p, q:
-        ARCH and GARCH orders.
-    o:
-        Asymmetry order (``o=1`` gives GJR-GARCH).
-    vol:
-        ``"GARCH"`` or ``"EGARCH"``.
-    dist:
-        Innovation distribution: ``"normal"`` or ``"t"``.
-    mean:
-        Mean equation; ``"Constant"`` matches Stata's default ``arch ...,
+    p, q : int, default=1
+        ARCH and GARCH orders (Stata's ``arch(#)``/``garch(#)``).
+    o : int, default=0
+        Asymmetry order (``o=1`` gives GJR-GARCH, Stata's ``tarch(1)``).
+    vol : {'GARCH', 'EGARCH'}, default='GARCH'
+        Volatility model.  Enum source: the accepted literals in :meth:`fit`.
+    dist : {'normal', 't'}, default='normal'
+        Innovation distribution (Stata's ``dist(normal|t)``).
+    mean : str, default='Constant'
+        Mean equation; ``'Constant'`` matches Stata's default ``arch ...,
         arch(1) garch(1)``.
+    noconstant : bool, default=False
+        Suppress the mean constant (Stata's ``noconstant``).
+    tarch, abarch, atarch, narch, narchk, parch, pgarch, aarch, nparch, saarch : int or None, optional
+        Orders for the corresponding ``arch``-family asymmetry/volatility terms
+        (Stata's ``tarch()``, ``abarch()``, etc.).  ``None`` means absent.
+    archm : bool, default=False
+        Include the ARCH-in-mean term (Stata's ``archm``).
+    archmlags : int, default=1
+        Number of ARCH-in-mean lags (Stata's ``archmlags()``).
+
+    Attributes
+    ----------
+    The :class:`~westata.results.base.StataResults` returned by :meth:`fit`
+    carries ``params`` (omega, alpha, beta for GARCH(1,1)), ``bse`` and the
+    Stata ``e()`` block with ``ll`` and ``archi``.
+
+    See Also
+    --------
+    fit : Estimate the model.
 
     Notes
     -----
@@ -5935,6 +6332,13 @@ class GARCH:
     callers who want it, and EGARCH, ``t``/GED innovations, a non-constant mean and
     ``tarch`` asymmetry still use it because Stata's recursion for those has not been
     verified against a capture.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = GARCH(y, p=1, q=1).fit()   # Stata: arch y, arch(1) garch(1)
+        res.params, res.bse
     """
 
     _stata_command = "arch"
@@ -6832,18 +7236,74 @@ class GARCH:
         constraints: "Mapping[str, float] | None" = None,
         condobs: int | None = None,
     ) -> StataResults:
-        """Estimate the model (Stata ``arch``).
+        """Estimate the volatility model and return a Stata result (Stata ``arch``).
+
+        Stata command: ``arch depvar [, arch() garch() earch() vce() constraints() level()]``.
+        Option mapping: ``cov_type=`` is Stata's ``vce()`` / ``vcetype()``;
+        ``constraints=`` is Stata's ``constraints()``; ``level=`` is Stata's
+        ``level()``; ``presample=`` selects Stata's ``e(archi)`` recursion over
+        the ``arch`` package's backcast.
 
         Parameters
         ----------
-        cov_type:
-            ``"opg"`` (default, Stata's ``e(vcetype)``), ``"robust"``
-            (Bollerslev-Wooldridge, the ``arch`` package's default) or
-            ``"classic"`` (inverse Hessian).
-        presample:
-            ``"stata"`` (default) iterates ``h_0 = mean(demeaned residual^2)``
-            to a fixed point, matching ``e(archi)``; ``"arch"`` keeps the
-            package's exponentially weighted backcast.
+        strict : bool, default=False
+            Whether to fail on convergence warnings.
+        maxiter : int, default=1000
+            Optimiser iteration ceiling.
+        cov_type : {'opg', 'bhhh', 'robust', 'oim', 'classic', 'nonrobust', 'hessian'}, default='opg'
+            Stata VCE: ``'opg'``/``'bhhh'`` (default, Stata's ``e(vcetype)``,
+            BHHH/OPG), ``'robust'`` (Bollerslev-Wooldridge, the ``arch``
+            package's default), ``'oim'``/``'classic'``/``'nonrobust'``/
+            ``'hessian'`` (inverse observed information).  Enum source:
+            :data:`GARCH._COV_TYPES`.
+        presample : {'stata', 'arch'}, default='stata'
+            ``'stata'`` iterates ``h_0 = mean(demeaned residual^2)`` to a fixed
+            point, matching ``e(archi)``; ``'arch'`` keeps the package's
+            exponentially weighted backcast.  Enum source: the accepted
+            literals in this method.
+        max_presample_iter : int, default=5
+            Iteration ceiling for the Stata presample fixed point.
+        constraints : mapping of str to float or None, optional
+            Pin named parameters to fixed values (Stata's ``constraints()``).
+        condobs : int or None, optional
+            Number of conditioning observations used for the variance recursion.
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Carries ``params``, ``bse``, ``pvalues`` (z-based, ``dist='z'``) and
+            the Stata ``e()`` block with ``ll`` and ``archi``.
+
+        Raises
+        ------
+        ValueError
+            Unsupported ``cov_type`` or ``presample``.
+        UnsupportedError
+            If the optional ``arch`` dependency is not installed.
+
+        See Also
+        --------
+        GARCH : The model constructor and its parameters.
+
+        Notes
+        -----
+        Mirrors Stata's ``arch`` (``[TS] arch``).  The default ``cov_type='opg'``
+        and ``presample='stata'`` reproduce Stata's BHHH SEs and ``e(archi)``
+        recursion; measured against StataNow 19.5 at full precision, ``e(ll)``
+        agrees to 3.8e-10 and parameters to 1.9e-5 on the 600-observation
+        reference GARCH(1,1) series (see the class docstring for the details and
+        the documented deviations for EGARCH/t/non-constant-mean paths).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = GARCH(y, p=1, q=1).fit(cov_type="opg")
+            res.params, res.bse   # Stata: arch y, arch(1) garch(1), vce(opg)
         """
 
         try:
@@ -7657,7 +8117,53 @@ def _dfuller_header(
 
 @dataclass
 class UnitRootResults(ResultSerialisation):
-    """One unit-root test outcome, shaped like Stata's test output."""
+    """One unit-root test outcome, shaped like Stata's test output.
+
+    Returned by :func:`unitroot` (and its Stata-named aliases :func:`dfuller`
+    and :func:`pperron`).  Holds the test statistic, its p-value and the
+    printed critical values; ``r`` exposes Stata's ``r()`` scalars.
+
+    Attributes
+    ----------
+    test : str
+        Stata's descriptive test name (``"Augmented Dickey-Fuller"``,
+        ``"Phillips-Perron"`` or ``"KPSS"``).
+    statistic : float
+        The test statistic (Stata's ``r(Zt)``).
+    pvalue : float
+        The p-value (Stata's ``r(p)``; ``pperron`` spells it ``r(pval)``).
+    lags : int
+        Lag order / Newey-West truncation actually used.
+    observations : int
+        Number of observations used (Stata's ``r(N)``).
+    critical : mapping of str to float
+        Critical values keyed ``'1%'``/``'5%'``/``'10%'`` (Stata's
+        ``r(cv_1)`` etc.).
+    null : str
+        The null hypothesis (``"unit root (nonstationary)"`` for ADF/PP,
+        ``"stationary"`` for KPSS).
+    regression : {'n', 'c', 'ct', 'ctt'}
+        Deterministic terms included; the Stata H0 line depends on it.
+
+    See Also
+    --------
+    unitroot : Compute a unit-root test.
+    dfuller, pperron : Stata-named aliases.
+
+    Notes
+    -----
+    Mirrors Stata's ``dfuller``/``pperron``/``kpss`` output (``[TS] dfuller``).
+    For ADF the statistic and MacKinnon p-value match Stata to ~1e-13, while
+    the printed critical values come from ``dfuller.ado``'s six-point table
+    interpolated linearly in N (measured against captured StataNow 19.5).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = unitroot(y, test="adf")   # Stata: dfuller y
+        res.statistic, res.pvalue, res.critical
+    """
 
     test: str
     statistic: float
@@ -7959,27 +8465,63 @@ def unitroot(
 ) -> UnitRootResults:
     """Unit-root test (Stata ``dfuller`` / ``pperron`` / ``kpss``).
 
+    Runs a single unit-root test and returns its statistic, p-value and the
+    critical values Stata prints.  ``test=`` selects the command; ``regression=``
+    is Stata's deterministic-term option; ``maxlag=`` is Stata's ``lags()`` or
+    the Newey-West truncation.
+
     Parameters
     ----------
-    test:
-        ``"adf"`` (``dfuller``), ``"pp"`` (``pperron``) or ``"kpss"``.
-    regression:
-        Deterministic terms: ``"c"``, ``"n"``, ``"ct"``, ``"ctt"``.
-    autolag:
-        Lag selection for ``"adf"``. ``None`` (the default) means "use exactly
-        ``maxlag`` lags", which is Stata's behaviour: ``dfuller`` uses ``lags(0)``
-        unless asked otherwise. A criterion name selects the lag the statsmodels
-        way, which is a DIFFERENT test from Stata's default -- on macro_swatson's
-        ``inf`` column, AIC selection reported -2.571 against Stata's -3.718.
+    endog : array_like
+        Univariate series (missing values are dropped).
+    test : {'adf', 'pp', 'kpss'}, default='adf'
+        ``'adf'`` (Stata ``dfuller``), ``'pp'`` (``pperron``) or ``'kpss'``.
+        Enum source: the accepted literals checked in this function.
+    regression : {'c', 'n', 'ct', 'ctt'}, default='c'
+        Deterministic terms (Stata's ``trend``/``noconstant`` options).
+        Enum source: Stata's documented ``dfuller`` regression cases.
+    maxlag : int or None, optional
+        Lag order (ADF) or Newey-West truncation (PP).  ``None`` gives Stata's
+        defaults: zero lags for ADF and ``floor(4*(n/100)^(2/9))`` for PP.
+    autolag : str or None, optional
+        Lag selection for ``'adf'``.  ``None`` (default) uses exactly ``maxlag``
+        lags (Stata's behaviour).  A criterion name selects lags the statsmodels
+        way -- a DIFFERENT test from Stata's default (on macro_swatson's ``inf``,
+        AIC selection reported -2.571 against Stata's -3.718).
+
+    Returns
+    -------
+    UnitRootResults
+        Carries ``test``, ``statistic``, ``pvalue``, ``lags``, ``observations``,
+        ``critical`` (``'1%'``/``'5%'``/``'10%'``), ``null`` and ``regression``;
+        ``result.r`` gives Stata's ``r()`` scalars.
+
+    Raises
+    ------
+    ValueError
+        Unknown ``test`` or invalid ``regression``.
+    UnsupportedError
+        If ``test='pp'`` and the optional ``arch`` dependency is not installed.
+
+    See Also
+    --------
+    dfuller, pperron : Stata-named aliases with option mapping.
 
     Notes
     -----
-    For ``"adf"`` the *statistic* and the MacKinnon p-value are the same test
-    Stata runs and agree to ~1e-13, but the printed **critical values** are not
-    MacKinnon response-surface values: ``dfuller.ado`` interpolates a six-point
-    table linearly in N.  This function returns that table's values, so a user
-    comparing the printed band sees the same numbers Stata prints.  The p-value
-    is unaffected and remains the MacKinnon one.
+    Mirrors Stata's ``dfuller``/``pperron``/``kpss`` (``[TS] dfuller``).  For
+    ``'adf'`` the statistic and MacKinnon p-value agree to ~1e-13, but the
+    printed critical values are not MacKinnon response-surface values:
+    ``dfuller.ado`` interpolates a six-point table linearly in N, which this
+    function reproduces so the printed band matches Stata; the p-value remains
+    the MacKinnon one.  PP uses Stata's Newey-West rule (agreement 1.1e-4).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = unitroot(y, test="adf", regression="ct")
+        res.statistic, res.pvalue   # Stata: dfuller y, trend
     """
 
     series = _as_series(endog).dropna().to_numpy()
@@ -8085,23 +8627,70 @@ def dfuller(
     drift: bool = False,
     regress: bool = False,
 ) -> UnitRootResults:
-    """Augmented Dickey-Fuller test, spelled the way Stata spells it.
+    """Augmented Dickey-Fuller test, spelled the way Stata spells it (``dfuller``).
 
-    A thin alias: ``dfuller(y, trend=True)`` is ``unitroot(y, test="adf", regression="ct")``.
-    It exists because ``unitroot`` is not the name a Stata user reaches for, and the option
+    A thin alias: ``dfuller(y, trend=True)`` is
+    ``unitroot(y, test="adf", regression="ct")``.  It exists because
+    ``unitroot`` is not the name a Stata user reaches for, and the option
     mapping is not guessable:
 
         no option     ->  regression="c"
         , trend       ->  regression="ct"
         , noconstant  ->  regression="n"
 
-    Measured against a live Stata on nelson_plosser.dta, where the numbers already matched:
+    Parameters
+    ----------
+    endog : array_like
+        Univariate series under test.
+    trend : bool, default=False
+        Stata's ``trend``: include a linear trend (``regression="ct"``).
+    lags : int or None, optional
+        Stata's ``lags()``; maps to ``maxlag``.  ``None`` gives Stata's default
+        of zero lags.
+    autolag : str or None, optional
+        Lag-selection criterion for ``'adf'``; ``None`` uses exactly ``lags``.
+    regression : {'c', 'n', 'ct'} or None, optional
+        Deterministic terms; overrides ``trend``.  ``None`` derives it from
+        ``trend``.  Enum source: Stata's ``dfuller`` regression cases.
+    drift : bool, default=False
+        Stata's ``drift``: the constant-only case (``regression="c"``) with its
+        drift-specific critical-value table.
+    regress : bool, default=False
+        Stata's ``regress``: also attach the OLS table of the Dickey-Fuller
+        regression for the renderer.
 
-        dfuller lrgnp, trend    Z(t) -2.026     unitroot(..., regression="ct")  -2.0262
-        dfuller d.lrgnp         Z(t) -5.322     unitroot(..., regression="c")   -5.3216
+    Returns
+    -------
+    UnitRootResults
+        Carries ``statistic`` (Stata's ``r(Zt)``), ``pvalue``, ``critical``,
+        ``lags``, ``observations`` and optionally the ``regress`` table; see
+        :func:`unitroot`.
 
-    ``lags=`` maps to ``maxlag``; Stata's default is zero lags, which is what ``None`` gives.
-    Passing ``regression=`` overrides ``trend``.
+    Raises
+    ------
+    ValueError
+        If ``drift`` conflicts with ``regression``, or ``regress`` has too few
+        observations.
+
+    See Also
+    --------
+    unitroot : The underlying test.
+    pperron : Phillips-Perron with the same option mapping.
+
+    Notes
+    -----
+    Mirrors Stata's ``dfuller`` (``[TS] dfuller``).  Measured on
+    nelson_plosser.dta: ``dfuller lrgnp, trend`` gives Z(t) -2.026 against
+    ``unitroot(..., regression="ct")`` -2.0262, and ``dfuller d.lrgnp`` gives
+    -5.322 against -5.3216.  ``drift`` shares the Z(t) with ``regression="c"``
+    but selects Stata's drift-specific critical values.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = dfuller(y, trend=True, lags=1, regress=True)
+        res.statistic, res.critical   # Stata: dfuller y, trend lags(1) reg
     """
 
     # `drift` IS STATS SPELLING FOR THE CONSTANT-ONLY CASE, which this function calls regression="c".
@@ -8202,10 +8791,57 @@ def pperron(
     autolag: str | None = None,
     regression: str | None = None,
 ) -> UnitRootResults:
-    """Phillips-Perron test, spelled the way Stata spells it.
+    """Phillips-Perron test, spelled the way Stata spells it (``pperron``).
 
-    ``pperron(y, trend=True)`` is ``unitroot(y, test="pp", regression="ct")``; the option mapping
-    is the same as :func:`dfuller`.
+    ``pperron(y, trend=True)`` is ``unitroot(y, test="pp", regression="ct")``;
+    the option mapping is the same as :func:`dfuller`.
+
+    Parameters
+    ----------
+    endog : array_like
+        Univariate series under test.
+    trend : bool, default=False
+        Stata's ``trend``: include a linear trend (``regression="ct"``).
+    lags : int or None, optional
+        Newey-West truncation (Stata's printed ``Newey-West lags = k``).
+        ``None`` uses Stata's rule ``floor(4*(n/100)^(2/9))``.
+    autolag : str or None, optional
+        Accepted for symmetry with :func:`dfuller`; the PP test uses ``lags``.
+    regression : {'c', 'n', 'ct'} or None, optional
+        Deterministic terms; overrides ``trend``.  Enum source: Stata's
+        ``pperron`` regression cases.
+
+    Returns
+    -------
+    UnitRootResults
+        Carries ``statistic`` (Stata's ``r(Zt)``), ``pvalue`` (Stata's
+        ``r(pval)``), ``critical``, ``lags`` and ``observations`` (Stata's
+        ``r(N)``); see :func:`unitroot`.
+
+    Raises
+    ------
+    UnsupportedError
+        If the optional ``arch`` dependency is not installed.
+
+    See Also
+    --------
+    unitroot : The underlying test.
+    dfuller : Augmented Dickey-Fuller with the same option mapping.
+
+    Notes
+    -----
+    Mirrors Stata's ``pperron`` (``[TS] pperron``).  Stata's Newey-West
+    truncation rule is applied; on a 300-observation series this gives
+    agreement to 1.1e-4 (Stata's three-decimal display), and ``pperron.ado``
+    uses the same ``GetCrit`` table as ``dfuller.ado`` for Z(t) (critical values
+    -3.45608/-2.87804/-2.57 at N = 299, measured on StataNow 19.5).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = pperron(y, trend=True)
+        res.statistic, res.pvalue   # Stata: pperron y, trend
     """
 
     if regression is None:
@@ -8291,18 +8927,47 @@ def _vec_number(value: float, digits: int = 6) -> str:
 
 
 def render_dfuller(result: Any, *, variable: str, regression: str = "c") -> str:
-    """``dfuller``'s printed table, reproduced line for line.
+    """Render Stata's ``dfuller`` printed table line for line.
 
-    The report scored the ADF cases 0.00 on LINE agreement although every number matched --
-    Z(t) -3.706, critical values -4.018 / -3.441 / -3.141, MacKinnon p 0.0220. The cause was
-    that this package printed a list and Stata prints a table, so a line-wise comparison had
-    nothing to align. This renders the table.
+    Stata command: ``dfuller var [, trend lags() regress]``.  ``variable`` is
+    the series name Stata prints on the ``Variable:`` line and ``regression``
+    selects the H0 line (``'c'``: without drift; ``'ct'``: with or without
+    drift).  Two details a plausible-looking implementation gets wrong: the
+    header uses an EN DASH between "Dickey" and "Fuller", not a hyphen; and the
+    statistic row starts with one space (" Z(t)") with numbers right-aligned so
+    the row ends at column 62.
 
-    Two details a plausible-looking implementation gets wrong:
+    Parameters
+    ----------
+    result : UnitRootResults
+        The test result from :func:`dfuller`/:func:`unitroot` (with ``statistic``,
+        ``pvalue``, ``critical``, ``lags``, ``observations``; an optional
+        ``_regression_table`` from ``dfuller(..., regress=True)`` is appended).
+    variable : str
+        Series name for the ``Variable:`` line (Stata's ``var``).
+    regression : {'c', 'n', 'ct', 'ctt'}, default='c'
+        Deterministic terms; selects the H0 line.  Enum source: Stata's
+        ``dfuller`` regression cases.
 
-    * the header uses an EN DASH between "Dickey" and "Fuller", not a hyphen
-    * the statistic row starts with one space (" Z(t)") and the numbers are right-aligned so the
-      row ends at column 62
+    Returns
+    -------
+    str
+        The ``dfuller`` output table as Stata prints it.
+
+    Notes
+    -----
+    Reproduces Stata's ``dfuller`` table (``[TS] dfuller``) line for line:
+    measured on nelson_plosser, Z(t) -3.706, critical values -4.018/-3.441/
+    -3.141 and MacKinnon p 0.0220; the previous list-based rendering scored 0.00
+    on LINE agreement although every number matched.  Critical values are the
+    ``dfuller.ado`` table interpolated in N.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        print(render_dfuller(dfuller(y, trend=True), variable="y", regression="ct"))
+        # Stata: dfuller y, trend
     """
 
     en_dash = "\u2013"

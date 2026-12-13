@@ -229,32 +229,104 @@ def _coeflegend_label(row_name: str, legend_by_label: dict[str, str]) -> "str | 
 class StataResults:
     """Estimation results with a statsmodels-compatible API.
 
+    This is the object every westata estimator returns. It exposes the
+    statsmodels coefficient surface (``params``/``bse``/``tvalues``/
+    ``pvalues``/``conf_int``/``cov_params``/...) and adds Stata's ``e()``
+    post-estimation scalars through :attr:`e`. The layout mirrors what Stata
+    stores in ``e()`` after a command such as ``regress``.
+
     Parameters
     ----------
-    params:
+    params : numpy.ndarray
         Point estimates, length ``k``.
-    param_names:
+    param_names : list[str]
         Variable names, length ``k``; used as the index of every coefficient
         Series.
-    cov:
+    cov : numpy.ndarray
         Covariance matrix (``k x k``) already including all requested
         small-sample corrections.
-    resid, fittedvalues:
+    resid, fittedvalues : numpy.ndarray
         Observation-level residuals and fitted values, length ``nobs``.
-    nobs, df_resid, df_model:
-        Sample size and degrees of freedom.  ``df_resid`` is the reference
-        distribution's degrees of freedom (for clustered VCE it is ``G - 1``,
-        not necessarily ``nobs - k``).
-    dist:
+    nobs : int
+        Sample size.
+    df_resid, df_model : float
+        Degrees of freedom. ``df_resid`` is the reference distribution's
+        degrees of freedom (for clustered VCE it is ``G - 1``, not necessarily
+        ``nobs - k``).
+    dist : {'t', 'z'}, default='t'
         ``"t"`` for coefficient t tests / t confidence intervals, ``"z"`` for
         normal tests (logit, probit, Poisson, ...).
-    model_name:
+    model_name : str, default=""
         Label shown in summaries (``"OLS"``, ``"Logit"``, ...).
-    cov_type:
-        Covariance estimator label recorded for display and auditing.
-    e:
-        Optional Stata ``e()`` scalars.  They are merged over the computed
+    cov_type : {'nonrobust', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster', 'HAC'}, default='nonrobust'
+        Covariance estimator label recorded for display and auditing, matching
+        Stata's ``e(vcetype)`` spelling. Enum source:
+        ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+    e : Mapping[str, Any] or None, default=None
+        Optional Stata ``e()`` scalars. They are merged over the computed
         defaults ``N``, ``df_m`` and ``df_r`` (an explicit ``e()`` value wins).
+    design_matrix : tuple[numpy.ndarray, list[str]] or None, default=None
+        The retained estimation design ``(X, names)`` used by postestimation.
+    model_data : pandas.DataFrame or None, default=None
+        Estimation-sample covariates, needed to resolve ``margins(over=...)``
+        group labels given as column names.
+    level : float or None, default=None
+        Confidence level for printed intervals, as a fraction (0.95 for
+        Stata's ``level(95)``); a percentage such as 95 is also accepted.
+
+    Attributes
+    ----------
+    params : pandas.Series
+        Point estimates indexed by :attr:`param_names`.
+    bse : pandas.Series
+        Standard errors (square root of the covariance diagonal).
+    tvalues : pandas.Series
+        ``params / bse``; Stata's ``z`` for ML fits is available as
+        :attr:`zvalues`, numerically identical.
+    zvalues : pandas.Series
+        Normal statistic, matching Stata's ``z`` for maximum-likelihood fits.
+    pvalues : pandas.Series
+        Two-sided p-values for each coefficient.
+    param_names : list[str]
+        Variable names in coefficient order.
+    e : westata.results.stata_return.EReturn
+        Stata ``e()`` scalars, with both item and attribute access.
+    nobs : int
+        Sample size (Stata's ``e(N)``).
+    df_model : float
+        Model degrees of freedom (Stata's ``e(df_m)``).
+    df_resid : float
+        Residual degrees of freedom (Stata's ``e(df_r)`` when stored).
+    cov_type : str
+        The covariance estimator label, uppercased as Stata reports it.
+    model_name : str
+        Label shown in summaries.
+    design_matrix : tuple[numpy.ndarray, list[str]] or None
+        Retained estimation design; ``None`` when not supplied.
+    model_data : pandas.DataFrame or None
+        Estimation-sample covariates; ``None`` when not supplied.
+    stata_params : pandas.Series
+        Coefficients in Stata's ``e(b)`` order, with the constant last.
+    stata_cov_params : numpy.ndarray
+        Covariance matrix in Stata's ``e(V)`` order.
+
+    See Also
+    --------
+    westata.results.stata_return.EReturn : The ``e()`` scalar container.
+    cov_params : Return the covariance matrix of the estimates.
+
+    Notes
+    -----
+    The container renders what it is given: degrees of freedom, the inference
+    distribution and the ``e()`` scalars are decided by the estimator (the
+    Stata-conformance layer), not here.
+
+    Examples
+    --------
+    >>> import westata as ws
+    >>> res = ws.ols("y", "x1 x2", data=df).fit()
+    >>> res.params, res.e["N"]
+    # Stata: regress y x1 x2
     """
 
     def __getattr__(self, name: str) -> Any:

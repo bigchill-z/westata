@@ -162,7 +162,37 @@ def _stem_plot(
 
 @dataclass(frozen=True)
 class AcTable:
-    """Autocorrelations with Bartlett bands -- Stata's ``ac``."""
+    """Autocorrelations with Bartlett confidence bands -- Stata's ``ac``.
+
+    Holds the ordinary autocorrelations of a series together with the upper
+    and lower bounds of the confidence band. Convert to a frame with
+    :meth:`to_frame` or draw the correlogram with :meth:`plot`.
+
+    Attributes
+    ----------
+    lags : numpy.ndarray
+        Integer lag indices ``1..lags``, matching Stata's whole-lag axis.
+    values : numpy.ndarray
+        Autocorrelation at each lag, ``rho_k``; the mean is removed and the
+        zero-lag sum of squared deviations is the denominator.
+    lower : numpy.ndarray
+        Lower confidence bound at each lag, from Bartlett's formula.
+    upper : numpy.ndarray
+        Upper confidence bound at each lag, from Bartlett's formula.
+    level : float, default=0.95
+        Confidence level as a FRACTION (0.95); Stata spells this ``level(95)``.
+
+    See Also
+    --------
+    ac_table : Build an ``AcTable`` from data.
+    PacTable : Partial-autocorrelation counterpart (Stata's ``pac``).
+
+    Examples
+    --------
+    >>> series = ws.ac_table(data, column="gdp", lags=12, level=0.95)
+    >>> series.to_frame().head()
+    # Stata: ac gdp, lags(12) level(95)
+    """
 
     lags: np.ndarray
     values: np.ndarray
@@ -171,6 +201,13 @@ class AcTable:
     level: float = 0.95
 
     def to_frame(self) -> pd.DataFrame:
+        """Return the lags, correlations and band as a DataFrame.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``lag``, ``ac``, ``lower`` and ``upper``.
+        """
         return pd.DataFrame(
             {"lag": self.lags, "ac": self.values, "lower": self.lower, "upper": self.upper}
         )
@@ -184,7 +221,27 @@ class AcTable:
         grid: bool = True,
         band: bool = True,
     ) -> Any:
-        """Draw the autocorrelation correlogram."""
+        """Draw the autocorrelation correlogram (Stata's ``ac`` graph).
+
+        Parameters
+        ----------
+        ax : Any, default=None
+            Existing matplotlib axis to draw on; a new figure is made when
+            omitted.
+        figsize : tuple[float, float] or None, default=None
+            Size of a newly created figure.
+        title : str or None, default=None
+            Plot title; defaults to "Autocorrelations of the series".
+        grid : bool, default=True
+            Draw a light grid.
+        band : bool, default=True
+            Shade the Bartlett confidence band.
+
+        Returns
+        -------
+        Any
+            The matplotlib ``Figure`` containing the stem plot.
+        """
 
         figure, axis = _draw(ax=ax, figsize=figsize)
         _stem_plot(axis, self.lags, self.values, self.lower, self.upper, band=band)
@@ -198,9 +255,46 @@ class AcTable:
 
 @dataclass(frozen=True)
 class PacTable(AcTable):
-    """Partial autocorrelations with ``1/sqrt(n)`` bands -- Stata's ``pac``."""
+    """Partial autocorrelations with constant ``1/sqrt(n)`` bands -- Stata's ``pac``.
+
+    Subclasses :class:`AcTable`; the partial autocorrelations are the last
+    coefficient of an OLS regression of the series on a constant and its first
+    ``k`` lags (NOT the Yule-Walker recursion). The band is the constant
+    ``1/sqrt(n)`` that Stata's ``pac`` help specifies.
+
+    Attributes
+    ----------
+    lags : numpy.ndarray
+        Integer lag indices ``1..lags``.
+    values : numpy.ndarray
+        Partial autocorrelation at each lag.
+    lower : numpy.ndarray
+        Lower bound of the constant ``1/sqrt(n)`` band at each lag.
+    upper : numpy.ndarray
+        Upper bound of the constant ``1/sqrt(n)`` band at each lag.
+    level : float, default=0.95
+        Confidence level as a FRACTION (0.95); Stata spells this ``level(95)``.
+
+    See Also
+    --------
+    pac_table : Build a ``PacTable`` from data.
+    AcTable : Ordinary autocorrelation counterpart (Stata's ``ac``).
+
+    Examples
+    --------
+    >>> series = ws.pac_table(data, column="gdp", lags=12)
+    >>> series.to_frame().head()
+    # Stata: pac gdp, lags(12) level(95)
+    """
 
     def to_frame(self) -> pd.DataFrame:
+        """Return the lags, partial correlations and band as a DataFrame.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``lag``, ``pac``, ``lower`` and ``upper``.
+        """
         return pd.DataFrame(
             {"lag": self.lags, "pac": self.values, "lower": self.lower, "upper": self.upper}
         )
@@ -214,7 +308,27 @@ class PacTable(AcTable):
         grid: bool = True,
         band: bool = True,
     ) -> Any:
-        """Draw the partial-autocorrelation correlogram."""
+        """Draw the partial-autocorrelation correlogram (Stata's ``pac`` graph).
+
+        Parameters
+        ----------
+        ax : Any, default=None
+            Existing matplotlib axis to draw on; a new figure is made when
+            omitted.
+        figsize : tuple[float, float] or None, default=None
+            Size of a newly created figure.
+        title : str or None, default=None
+            Plot title; defaults to "Partial autocorrelations of the series".
+        grid : bool, default=True
+            Draw a light grid.
+        band : bool, default=True
+            Shade the constant ``1/sqrt(n)`` confidence band.
+
+        Returns
+        -------
+        Any
+            The matplotlib ``Figure`` containing the stem plot.
+        """
 
         figure, axis = _draw(ax=ax, figsize=figsize)
         _stem_plot(axis, self.lags, self.values, self.lower, self.upper, band=band)
@@ -236,9 +350,49 @@ def _default_lags(values: np.ndarray, nlags: int | None) -> int:
 
 def ac_table(data: Any, *, column: str | None = None, lags: int | None = None,
              level: float = 0.95) -> AcTable:
-    """``ac``: autocorrelations with Bartlett confidence bands.
+    """Compute autocorrelations with Bartlett bands -- Stata's ``ac``.
 
-    ``level`` is a FRACTION (0.95), per the package convention; Stata spells it ``level(95)``.
+    Parameters
+    ----------
+    data : Any
+        A pandas Series, a one-dimensional array, or a DataFrame plus a
+        ``column`` name. Non-finite observations are dropped.
+    column : str or None, default=None
+        Column to use when ``data`` is a DataFrame; optional for a
+        single-column frame.
+    lags : int or None, default=None
+        Number of lags to report. Defaults to Stata's
+        ``min(floor(n/2) - 2, 40)``.
+    level : float, default=0.95
+        Confidence level as a FRACTION (0.95), per the package convention;
+        Stata spells the same request ``level(95)``.
+
+    Returns
+    -------
+    AcTable
+        Autocorrelations and Bartlett confidence bounds, ready to plot.
+
+    Raises
+    ------
+    westata.errors.ConsistencyError
+        If the series is constant, too short, or the named column is missing.
+
+    See Also
+    --------
+    pac_table : Partial autocorrelations (Stata's ``pac``).
+    AcTable : The returned container.
+
+    Notes
+    -----
+    The Bartlett band uses ``se(k) = sqrt((1 + 2 * sum_{j<k} rho_j^2) / n)``,
+    matching the confidence band Stata's ``ac`` draws.
+
+    Examples
+    --------
+    >>> import westata as ws
+    >>> result = ws.ac_table(df, column="gdp", lags=12, level=0.95)
+    >>> result.plot()
+    # Stata: ac gdp, lags(12) level(95)
     """
 
     values = _as_series(data, column)
@@ -270,7 +424,52 @@ def ac_table(data: Any, *, column: str | None = None, lags: int | None = None,
 
 def pac_table(data: Any, *, column: str | None = None, lags: int | None = None,
               level: float = 0.95) -> PacTable:
-    """``pac``: partial autocorrelations with a constant ``1/sqrt(n)`` band."""
+    """Compute partial autocorrelations with a constant band -- Stata's ``pac``.
+
+    Parameters
+    ----------
+    data : Any
+        A pandas Series, a one-dimensional array, or a DataFrame plus a
+        ``column`` name. Non-finite observations are dropped.
+    column : str or None, default=None
+        Column to use when ``data`` is a DataFrame; optional for a
+        single-column frame.
+    lags : int or None, default=None
+        Number of lags to report. Defaults to Stata's
+        ``min(floor(n/2) - 2, 40)``.
+    level : float, default=0.95
+        Confidence level as a FRACTION (0.95); Stata spells it ``level(95)``.
+
+    Returns
+    -------
+    PacTable
+        Partial autocorrelations and their ``1/sqrt(n)`` confidence bounds.
+
+    Raises
+    ------
+    westata.errors.ConsistencyError
+        If there are too few observations for the requested lags, or the
+        named column is missing.
+
+    See Also
+    --------
+    ac_table : Ordinary autocorrelations (Stata's ``ac``).
+    PacTable : The returned container.
+
+    Notes
+    -----
+    Each partial autocorrelation is the last coefficient of an OLS regression
+    of the series on a constant and its first ``k`` lags, not the Yule-Walker
+    recursion. The band is the constant ``1/sqrt(n)``, as Stata's ``pac`` help
+    specifies.
+
+    Examples
+    --------
+    >>> import westata as ws
+    >>> result = ws.pac_table(df, column="gdp", lags=12)
+    >>> result.plot()
+    # Stata: pac gdp, lags(12) level(95)
+    """
 
     values = _as_series(data, column)
     nlags = _default_lags(values, lags)

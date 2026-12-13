@@ -61,23 +61,87 @@ def etable(
     caption: str = "",
     label: str = "",
 ) -> pd.DataFrame:
-    """Build a coefficient table from one or more fitted models.
+    """Build a publication-ready coefficient table from one or more fitted models.
+
+    Mirrors Stata's ``esttab`` / ``estout``: coefficients with significance
+    stars, standard errors in parentheses beneath each one, and a footer block
+    of fit statistics. The result is a ``pandas.DataFrame`` that can be written
+    onward; Stata writes such tables straight to a file with
+    ``esttab ... using filename``.
 
     Parameters
     ----------
-    results:
-        Fitted westata results (any estimator).
-    model_names:
-        Column headers; defaults to ``(1)``, ``(2)``, ...
-    se:
-        Put standard errors in parentheses beneath each coefficient.
-    stars:
-        Append significance stars to coefficients.
-    stats:
-        ``(e_key, label)`` pairs for the bottom block.  Defaults to
-        ``Observations`` and ``R-squared``.
-    keep, drop:
-        Restrict which coefficients appear, by name.
+    results : Sequence[Any]
+        Fitted westata results (any estimator), one per model column.
+    model_names : Sequence[str] or None, default=None
+        Column headers; defaults to ``(1)``, ``(2)``, ... like Stata's
+        ``esttab`` numbering. Must match the number of results.
+    digits : int, default=3
+        Decimal places for coefficients and fit statistics.
+    se : bool, default=True
+        Put standard errors in parentheses beneath each coefficient, as in
+        ``esttab, se``.
+    stars : bool, default=True
+        Append significance stars (``*`` p<0.05, ``**`` p<0.01,
+        ``***`` p<0.001) to coefficients, matching Stata's default.
+    stats : Sequence[tuple[str, str]] or None, default=None
+        ``(e_key, label)`` pairs for the bottom statistics block. Defaults to
+        ``Observations`` (``e(N)``) and ``R-squared`` (``e(r2)``).
+    stats_digits : int, default=3
+        Decimal places for non-integer statistics in that footer block.
+    keep : Sequence[str] or None, default=None
+        If given, only coefficients with these names appear, in first-model
+        order.
+    drop : Sequence[str] or None, default=None
+        If given, coefficients with these names are omitted.
+    show_param_names : bool, default=True
+        Whether to print the parameter name in each row label; when False the
+        coefficient labels are blank.
+    file : Any, default=None
+        Optional output path. When set, the table is also written using the
+        format implied by the extension (``.csv``, ``.tsv``, ``.tex``, ``.md``,
+        ``.html``), mirroring ``esttab ... using filename``; the DataFrame is
+        still returned.
+    caption : str, default=""
+        Table caption, used only by the ``.tex`` / ``.md`` renderers via
+        ``file``.
+    label : str, default=""
+        LaTeX label key, used only by the ``.tex`` renderer via ``file``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per coefficient (plus a following standard-error row when
+        ``se=True``) and one row per footer statistic, with one column per
+        model.
+
+    Raises
+    ------
+    ValueError
+        If ``results`` is empty, ``model_names`` does not match the results,
+        or ``file`` has an unrecognised extension.
+    KeyError
+        If a ``keep`` name is absent from every model.
+
+    See Also
+    --------
+    to_markdown : Render this table as Markdown.
+    to_latex : Render this table as a LaTeX ``tabular``.
+    westata.results.esttab.render_esttab : Stata's ``esttab`` text layout.
+
+    Notes
+    -----
+    Column order follows first appearance across models, which is how Stata
+    stacks stored estimates; missing ``e()`` values render as empty cells
+    rather than misleading zeros.
+
+    Examples
+    --------
+    >>> import westata as ws
+    >>> m1 = ws.ols("y", "x1", data=df).fit()
+    >>> m2 = ws.ols("y", "x1 x2", data=df).fit()
+    >>> tab = ws.etable([m1, m2], model_names=["(1)", "(2)"], se=True)
+    # Stata: esttab m1 m2, se r2 mtitle
     """
 
     results = list(results)
@@ -195,7 +259,28 @@ def etable(
 
 
 def to_markdown(table: pd.DataFrame, *, caption: str = "") -> str:
-    """Render an :func:`etable` result as a Markdown table."""
+    """Render an :func:`etable` result as a Markdown table.
+
+    This is the in-memory counterpart of Stata's ``esttab ... using out.md``:
+    it turns the DataFrame returned by :func:`etable` into a Markdown string.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        The table returned by :func:`etable`, with one column per model.
+    caption : str, default=""
+        Optional bold caption line printed above the table.
+
+    Returns
+    -------
+    str
+        The Markdown table, with a leading blank column for the row labels.
+
+    Examples
+    --------
+    >>> md = ws.to_markdown(tab, caption="Regression results")
+    # Stata: esttab m1 m2 using results.md, se r2
+    """
 
     lines: list[str] = []
     if caption:
@@ -218,7 +303,32 @@ def to_latex(
     label: str = "",
     notes: str = "",
 ) -> str:
-    """Render an :func:`etable` result as a LaTeX ``tabular``."""
+    """Render an :func:`etable` result as a LaTeX ``tabular``.
+
+    Mirrors Stata's ``esttab ... using out.tex``: a floating table environment
+    with an optional caption, label and footnote.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        The table returned by :func:`etable`, with one column per model.
+    caption : str, default=""
+        Caption text for the LaTeX table; omitted when empty.
+    label : str, default=""
+        LaTeX label key for cross-referencing; omitted when empty.
+    notes : str, default=""
+        Footnote text placed beneath the ``tabular`` in a small-font box.
+
+    Returns
+    -------
+    str
+        A complete LaTeX ``table`` environment as a string.
+
+    Examples
+    --------
+    >>> tex = ws.to_latex(tab, caption="Results", label="tab:reg", notes="SE in parentheses")
+    # Stata: esttab m1 m2 using results.tex, se r2
+    """
 
     n_columns = len(table.columns)
     body: list[str] = []

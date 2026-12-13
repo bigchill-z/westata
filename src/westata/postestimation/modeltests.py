@@ -69,20 +69,68 @@ __all__ = ["HausmanResults", "LRTestResults", "hausman", "lrtest"]
 
 @dataclass(frozen=True)
 class LRTestResults:
-    """Likelihood-ratio test between a restricted and an unrestricted model.
+    """Likelihood-ratio test result; Stata ``lrtest``.
+
+    Returned by :func:`lrtest`. The fields mirror the ``r()`` scalars Stata
+    reports (``r(chi2)``, ``r(df)``, ``r(p)``) plus the two log-likelihoods, kept
+    so the number can be audited without re-fitting either model.
+    ``str(result)`` reproduces Stata's ``Likelihood-ratio test`` block, including
+    the ``Assumption: ... nested within ...`` line and, when ``show_stats`` is
+    set, an appended ``estat ic`` comparison of the two models.
 
     Attributes
     ----------
-    statistic:
-        ``LR = 2 (lnL_unrestricted - lnL_restricted)``.
-    df:
+    statistic : float
+        ``LR = 2 (lnL_unrestricted - lnL_restricted)``. May be negative for a
+        non-nested pair; reported, never clamped, as Stata prints it.
+    df : float
         ``k_unrestricted - k_restricted``; always positive, because two models
-        with equal parameter counts are refused (Stata ``r(498)``).
-    pvalue:
+        with equal parameter counts are refused (Stata ``r(498)``). Overridden
+        by the ``df`` argument to :func:`lrtest` when one was supplied.
+    pvalue : float
         ``P > chi2(df)``; exactly 1.0 for a negative statistic, as Stata prints.
-    ll_unrestricted, ll_restricted:
-        The log-likelihoods that produced the statistic, kept so the number can
-        be audited without re-fitting either model.
+    ll_unrestricted, ll_restricted : float
+        The log-likelihoods that produced the statistic. Kept for audit; they
+        are NOT ``r()`` scalars (Stata stores them in ``e()`` of the two fits).
+    restricted_name, unrestricted_name : str
+        Names used on the ``Assumption:`` line; empty means Stata's active
+        estimate ``.``.
+    df_override : float or None
+        The ``df(#)`` override recorded on the result, or ``None`` when absent.
+    show_stats : bool
+        Whether ``str()`` appends the ``estat ic`` table (Stata ``, stats``).
+    k_unrestricted, k_restricted : float
+        Parameter counts used by the ``stats`` block; ``nan`` when unavailable.
+    ll_null_unrestricted : float
+        ``e(ll_0)`` of the unrestricted fit for the ``stats`` block; ``nan``
+        when unavailable.
+    nobs : float
+        Observation count for the ``stats`` block's ``N`` column; ``nan`` when
+        unavailable.
+
+    See Also
+    --------
+    lrtest : Compute this result.
+    hausman : Specification test comparing two estimators on one sample.
+
+    Notes
+    -----
+    Mirrors Stata's ``lrtest`` (``[R] lrtest``; ``lrtest.sthlp``). Measured
+    against captured StataNow 19.5 output: ``df(#)`` overrides only the printed
+    degrees of freedom and the recomputed p-value, leaving ``LR chi2`` unchanged
+    (``lrtest big, df(5)`` keeps ``LR chi2 = 19.71`` while p moves 0.0000 to
+    0.0014). The ``stats`` block reproduces the two-row ``estat ic`` table Stata
+    prints under ``lrtest ..., stats``, with its geometry captured from that
+    output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        small = Regress.from_formula("y ~ x1", data).fit()
+        big = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = lrtest(big, small, show_stats=True)  # Stata: lrtest big, stats
+        res.statistic, res.df, res.pvalue
     """
 
     statistic: float
@@ -208,18 +256,71 @@ class LRTestResults:
 
 @dataclass(frozen=True)
 class HausmanResults:
-    """Hausman specification test.
+    """Hausman specification test result; Stata ``hausman``.
+
+    Returned by :func:`hausman`. The fields mirror the ``r()`` scalars Stata
+    reports (``r(chi2)``, ``r(df)``, ``r(p)``). ``str(result)`` reproduces
+    Stata's coefficient table and summary block, including the rank note, the
+    footnote naming each estimator's command, and the
+    ``(V_b-V_B is not positive definite)`` marker where applicable.
 
     Attributes
     ----------
-    statistic:
-        ``(b_c - b_e)' [V_c - V_e]^-1 (b_c - b_e)``.
-    df:
-        Number of coefficients actually compared (constants excluded).
-    pvalue:
+    statistic : float
+        ``(b_c - b_e)' [V_c - V_e]^-1 (b_c - b_e)``. A genuinely negative value
+        is reported (Stata prints it); only round-off-scale negatives are
+        floored to zero.
+    df : float
+        Degrees of freedom: the rank of the generalised inverse, which can be
+        smaller than the number of coefficients tested (Stata's ``r(df)``);
+        ``df(#)`` overrides it at call time.
+    pvalue : float
         ``P > chi2(df)``.
-    excluded:
-        Parameters that are not present in both models, so could not be compared.
+    excluded : list of str
+        Parameters not present in both models, so not comparable.
+    names : list of str
+        Compared coefficients in Stata's print order; empty when the caller did
+        not supply both estimates, in which case only the summary is printed.
+    consistent, efficient : ndarray or None
+        The two coefficient vectors on the shared, comparable parameters;
+        ``None`` when unavailable.
+    standard_errors : ndarray or None
+        ``sqrt(diag(V_c - V_e))`` for the compared coefficients, used in the
+        printed table.
+    consistent_label, efficient_label : str
+        Column headings for the two estimates (Stata's store names).
+    consistent_command, efficient_command : str
+        The producing Stata commands for the footnotes; empty when unknown.
+    tested_count : int or None
+        Number of coefficients tested. When greater than ``df``, Stata opens
+        with a five-line ``Note:`` naming both; ``None`` suppresses it.
+    not_positive_definite : bool
+        Whether ``V_c - V_e`` had a non-positive eigenvalue (generalised
+        inverse used); drives the trailing Stata marker.
+
+    See Also
+    --------
+    hausman : Compute this result.
+    lrtest : Nested-model likelihood-ratio test.
+
+    Notes
+    -----
+    Mirrors Stata's ``hausman`` (``[R] hausman``; ``hausman.ado``). The default
+    excludes the constant, as Stata does; ``constant=True`` reproduces
+    ``hausman ..., constant``. Measured against captured StataNow 19.5 output:
+    on a 40-entity x 8-period panel the default reports ``chi2(2) =
+    .9525460961317572`` and ``constant`` reports ``chi2(3) =
+    .952546096131752``; a negative-statistic case prints ``chi2(2) =
+    -2.35424271822838`` with ``r(p) = 1``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fe = Xtreg.from_formula("y ~ x", data, model="fe").fit()
+        re = Xtreg.from_formula("y ~ x", data, model="re").fit()
+        res = hausman(fe, re)  # Stata: hausman fe re
+        res.statistic, res.df, res.pvalue
     """
 
     statistic: float
@@ -500,37 +601,81 @@ def lrtest(
     df: float | None = None,
     show_stats: bool = False,
 ) -> LRTestResults:
-    """Likelihood-ratio test that ``restricted`` is adequate (``[R] lrtest``).
+    """Likelihood-ratio test that ``restricted`` is adequate; Stata ``lrtest``.
+
+    ``LR = 2 (lnL_unrestricted - lnL_restricted)``, compared against
+    ``chi2(k_unrestricted - k_restricted)`` (``[R] lrtest``). Stata checks only
+    the parameter *counts*; coefficient names are compared here too, but a
+    mismatch warns rather than refuses, because Stata computes the statistic
+    anyway (usually negative for a non-nested pair). Arguments may be given in
+    either order; like Stata, the model with more parameters is treated as
+    unrestricted. Option mapping: Stata ``lrtest A B, df(#)`` / ``, stats``
+    become ``df=#`` / ``show_stats=True``.
 
     Parameters
     ----------
-    unrestricted:
-        The model with the larger parameter set.
-    restricted:
-        The model with fewer parameters.  Stata only checks the parameter
-        *counts*; the coefficient names are compared here too, but a mismatch is
-        reported as a warning rather than a refusal, because Stata computes the
-        statistic anyway (and the LR is then usually negative, which is exactly
-        what a non-nested pair deserves).
+    unrestricted : fitted result
+        One of the two models; the one with the larger parameter set is used as
+        unrestricted regardless of argument order. Must report a finite
+        log-likelihood (``llf`` or ``e(ll)``).
+    restricted : fitted result
+        The other model, fit on the same observations (Stata requires the same
+        sample). Must report a finite log-likelihood.
+    df : float or None, optional
+        Stata's ``df(#)``: override the reported numerator degrees of freedom
+        WITHOUT changing the statistic; the p-value is recomputed against the
+        override. Exists for models whose df cannot be read off the coefficient
+        counts. ``None`` uses ``k_unrestricted - k_restricted``.
+    show_stats : bool, default=False
+        Stata's ``, stats``: append an ``estat ic`` table comparing the two
+        models (N, ll(null), ll(model), df, AIC, BIC) to the printed result.
+
+    Returns
+    -------
+    LRTestResults
+        Carries ``statistic``, ``df``, ``pvalue``, ``ll_unrestricted`` and
+        ``ll_restricted``; ``to_dict()`` maps to Stata's ``r(chi2)``, ``r(df)``,
+        ``r(p)``.
 
     Raises
     ------
     ConsistencyError
         The models were fit on different samples, the two parameter counts are
         equal (Stata ``r(498)``: ``df(unrestricted) = df(restricted)``), or a
-        log-likelihood is unavailable.
+        log-likelihood is missing or non-finite.
 
     Warns
     -----
     RuntimeWarning
-        ``unrestricted`` has a lower log-likelihood than ``restricted``, which
-        cannot happen for a genuinely nested pair.  The statistic is still
-        computed (and is negative) rather than silently reported as 0, matching
-        Stata's ``LR chi2(1) = -2.6835`` output.
+        ``unrestricted`` has a lower log-likelihood than ``restricted`` (a
+        non-nested pair). The statistic is computed and reported negative,
+        matching Stata's ``LR chi2(1) = -2.6835`` output.
     RuntimeWarning
-        ``restricted`` estimates a coefficient ``unrestricted`` does not, so the
-        pair is not nested even though the counts differ.  Stata would compute
-        the (negative) statistic regardless; so does this, with a warning.
+        ``restricted`` estimates a coefficient ``unrestricted`` does not: the
+        pair is not nested even though counts differ. Stata computes the
+        (negative) statistic regardless; so does this, with a warning.
+
+    See Also
+    --------
+    hausman : Compare an efficient and a consistent estimator on one sample.
+
+    Notes
+    -----
+    Mirrors Stata's ``lrtest`` (``[R] lrtest``; ``lrtest.sthlp``). A zero-df pair
+    is refused as Stata's ``r(498)`` rather than reported as ``p = 1``. A
+    negative LR is reported and warned about, never clamped, as Stata prints
+    ``LR chi2(1) = -2.6835, Prob > chi2 = 1.0000`` on a non-nested pair.
+    All printed geometry and the ``df(5)`` behaviour were measured against
+    captured StataNow 19.5 output (see ``LRTestResults``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        small = Regress.from_formula("y ~ x1", data).fit()
+        big = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = lrtest(big, small, df=5, show_stats=True)  # Stata: lrtest big, df(5) stats
+        res.statistic, res.df, res.pvalue
     """
 
     if int(unrestricted.nobs) != int(restricted.nobs):
@@ -871,63 +1016,116 @@ def hausman(
     df_override: int | None = None,
     equations: str | Sequence[Any] | None = None,
 ) -> HausmanResults:
-    """Hausman test of the efficient estimator's consistency (``[R] hausman``).
+    """Hausman test of the efficient estimator's consistency; Stata ``hausman``.
+
+    ``H = (b_c - b_e)' [V_c - V_e]^-1 (b_c - b_e)``, compared against
+    ``chi2(df)`` where ``df`` is the rank Stata's generalised inverse reports
+    (``[R] hausman``; ``hausman.ado``). The constant is excluded by default, as
+    in Stata, because a within-transformed and a GLS intercept estimate
+    different population quantities. Option mapping: Stata ``hausman C E,
+    constant sigmamore sigmaless alleqs df(#)`` becomes ``constant=True``,
+    ``sigmamore=True``, ``sigmaless=True``, ``alleqs=True``, ``df=#``.
+    ``skipeqs()``/``equations()`` apply only to multi-equation fits; this
+    implementation compares single-equation estimates, so ``skipeqs()`` is
+    recorded as inapplicable and ``equations()`` is refused (see Notes).
 
     Parameters
     ----------
-    consistent:
+    consistent : fitted result
         Consistent under both hypotheses but inefficient, e.g. ``xtreg, fe``.
-    efficient:
+        Must expose ``params``, ``cov_params()``, ``param_names`` and ``nobs``.
+    efficient : fitted result
         Efficient under the null but inconsistent under the alternative, e.g.
-        ``xtreg, re``.
-    sigmamore: bool, default False
-        Stata's ``hausman ..., sigmamore``: rescale the CONSISTENT estimator's
-        covariance by ``(s2_efficient / s2_consistent) ** 2`` before differencing,
-        where ``s2`` is ``e(sigma)`` and falls back to ``e(rmse)`` when that is
-        missing. Use it when the two estimators are fit on the same sample but
-        the robust VCEs are not directly comparable.
-    sigmaless: bool, default False
+        ``xtreg, re``; same interface as ``consistent``, fit on the same sample.
+    constant : bool, default=False
+        Include the intercept in the comparison (Stata's ``, constant``).
+        Stata's default (``False``) excludes it. Measured on a 40-entity x
+        8-period panel: default ``chi2(2) = .9525460961317572``;
+        ``constant=True`` gives ``chi2(3) = .952546096131752``.
+    sigmamore : bool, default=False
+        Stata's ``, sigmamore``: rescale the CONSISTENT estimator's covariance
+        by ``(s2_efficient / s2_consistent) ** 2`` before differencing, where
+        ``s2`` is ``e(sigma)`` falling back to ``e(rmse)`` (``hausman.ado:113-117``).
+        Use when both estimators use the same sample but their robust VCEs are
+        not directly comparable.
+    sigmaless : bool, default=False
         The mirror: rescale the EFFICIENT estimator's covariance by
-        ``(s2_consistent / s2_efficient) ** 2``.
-    constant:
-        Include the intercept in the comparison (Stata's ``hausman ...,
-        constant``).  The default ``False`` is Stata's default and excludes it,
-        because a within-transformed intercept and a GLS intercept estimate
-        different population quantities.  Verified on StataNow 19.5 with a
-        40-entity x 8-period panel: default ``chi2(2) = .9525460961317572``;
-        ``constant`` reports ``chi2(3) = .952546096131752`` over the same
-        quadratic form extended by the constant.
+        ``(s2_consistent / s2_efficient) ** 2``. Mutually exclusive in effect
+        with ``sigmamore``.
+    skipeqs : sequence of str or None, optional
+        Stata's ``skipeqs(eqlist)``: names whole EQUATIONS to skip, relevant
+        only for multi-equation fits (e.g. after ``suest``). Both operands here
+        are single-equation, so a non-empty request raises ValueError.
+    alleqs : bool, default=False
+        Stata's ``, alleqs``: use all equations. Accepted as a no-op for
+        single-equation fits, which is exactly what Stata does here (measured:
+        the same two rows and ``chi2 = 166.70`` as the plain form).
+    df : int or None, optional
+        Stata's ``df(#)``: override the reported degrees of freedom WITHOUT
+        touching the statistic. Must be at least 1. Measured: default
+        ``chi2(2)``/p .7917 versus ``, df(5)``/p .9933 on the same statistic.
+    df_override : int or None, optional
+        Accepted for signature compatibility with older callers; the operative
+        override is ``df``. When supplied without ``df`` it has no effect on
+        the reported result.
+    equations : str or sequence or None, optional
+        Stata's ``equations(#c:#e)``: pair the #c-th equation of the consistent
+        fit with the #e-th of the efficient one. Refused with ValueError: the
+        only fits it would apply to (``suest`` results) always carry a robust
+        VCE, which ``hausman`` refuses in Stata too (``r(198)``). Equation
+        matching by NAME is what this implementation does.
+
+    Returns
+    -------
+    HausmanResults
+        Carries ``statistic``, ``df``, ``pvalue``, ``excluded`` and the fields
+        behind Stata's coefficient table; ``to_dict()`` maps to ``r(chi2)``,
+        ``r(df)``, ``r(p)``.
 
     Raises
     ------
     ConsistencyError
         The models were fit on different samples, or share no comparable
         coefficient (with ``constant=True`` the constant alone is not enough:
-        a Hausman test of the intercept across parameterisations is undefined).
+        a Hausman test of the intercept across parameterisations is undefined),
+        or ``sigmamore``/``sigmaless`` need ``e(sigma)``/``e(rmse)`` on both fits
+        (Stata: "Estimators do not save e(sigma) or e(rmse)").
+    ValueError
+        ``equations()`` was supplied, a non-empty ``skipeqs()`` was given for
+        single-equation fits, or ``df < 1``.
 
     Warns
     -----
     RuntimeWarning
-        ``V_consistent - V_efficient`` is not positive definite.  Stata then
-        inverts with a generalised inverse and still reports, so this does the
-        same with ``numpy.linalg.pinv``.
+        ``V_consistent - V_efficient`` is not positive definite. Stata inverts
+        with a generalised inverse and still reports; this uses
+        ``numpy.linalg.pinv`` with Stata's own rank tolerance
+        (``hausman.ado:606-628``) and does the same.
+
+    See Also
+    --------
+    lrtest : Nested-model likelihood-ratio test.
 
     Notes
     -----
-    **A NEGATIVE STATISTIC IS REPORTED, not floored.**  When ``V_c - V_e`` has a
-    negative eigenvalue the quadratic form can come out negative; Stata prints
-    that number (measured on a 40-entity x 8-period panel: ``chi2(2) =
-    -2.35424271822838`` with ``r(p) = 1``) and warns that the asymptotic
-    assumptions fail.  This function now does the same.
+    Mirrors Stata's ``hausman`` (``[R] hausman``; ``hausman.ado``). A genuinely
+    negative statistic is REPORTED, not floored: Stata prints ``chi2(2) =
+    -2.35424271822838`` with ``r(p) = 1`` and warns the asymptotic assumptions
+    fail. Only round-off-scale negatives (``1e-10`` times the product of the
+    absolute values) are floored to zero. Stata's reported ``df`` is the rank
+    of the differenced matrix's generalised inverse, not the coefficient count
+    (``sigmamore`` on grilic gives ``chi2(1) = 3.8437945826`` against Stata's
+    3.8437945825639, p .0499304001 against .0499304000722989). All figures were
+    measured against captured StataNow 19.5 output.
 
-    ONLY ROUND-OFF IS CLEARED.  A pseudo-inverse routinely produces a quadratic
-    form around ``-1e-18`` from pure floating-point noise, and reporting that as
-    a statistic would be worse than reporting zero -- so a negative value is
-    floored to ``0`` only when it is at round-off scale relative to the pieces
-    that formed it (``1e-10`` times the product of the absolute values).  An
-    earlier version floored unconditionally, which silently turned Stata's real
-    ``-2.354`` into ``0``: a number Stata never prints.  ``df``, ``p`` and the
-    warning match Stata either way.
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fe = Xtreg.from_formula("y ~ x", data, model="fe").fit()
+        re = Xtreg.from_formula("y ~ x", data, model="re").fit()
+        res = hausman(fe, re, sigmamore=True)  # Stata: hausman fe re, sigmamore
+        res.statistic, res.df, res.pvalue
     """
 
     # `equations()` IS REFUSED RATHER THAN SILENTLY IGNORED, and the reason is measured.

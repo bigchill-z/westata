@@ -263,19 +263,69 @@ def _wald_f(params: np.ndarray, cov: np.ndarray, tested: Sequence[int]) -> float
 class Regress:
     """Ordinary least squares (Stata ``regress``).
 
+    Fits ``y = X b + e`` by weighted least squares and delegates the covariance
+    matrix to :func:`westata.vce.dispatch.compute_cov`, so every Stata
+    small-sample correction lives in one place.  The reported quantities
+    (``e(r2)``, ``e(F)``, ``e(rmse)`` and the ``e(vce)``/``e(vcetype)`` labels)
+    follow ``regress.ado`` and ``[R] regress``; use :meth:`from_formula` for a
+    patsy formula (which adds the constant and handles missing values the way
+    Stata does).
+
     Parameters
     ----------
-    endog:
-        Dependent variable, length ``n``.
-    exog:
-        Design matrix, ``n x k``.  An intercept must be included explicitly,
-        matching statsmodels semantics.
-    weights:
-        Optional Stata-weighted observation weights.
-    weight_type:
-        One of ``"fweight"``, ``"aweight"``, ``"pweight"``, ``"iweight"``.
+    endog : array_like
+        Dependent variable, length ``n`` (Stata's ``depvar``).
+    exog : array_like
+        Design matrix, ``n x k``.  An intercept must be included explicitly
+        (a column named ``Intercept``), matching statsmodels semantics; Stata's
+        ``regress`` adds a constant unless ``noconstant`` is requested, so use
+        :meth:`from_formula` for that convenience.
+    weights : array_like, optional
+        Stata observation weights, one per row (Stata ``[fweight=w]`` etc.).
+    weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
         Required whenever ``weights`` is given; Stata never guesses the type.
-        See :mod:`westata.data.weights` and Stata ``[U] 20.24``.
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``.  ``pweight`` implies
+        ``vce(robust)`` (Stata ``[U] 20.24``).
+    param_names : sequence of str, optional
+        Names for the ``k`` columns of ``exog``; defaults to ``x0, x1, ...``.
+
+    Attributes
+    ----------
+    The following are fields of the :class:`~westata.results.base.StataResults`
+    returned by :meth:`fit` (this fitter itself keeps only private state).
+    params : ndarray
+        Estimated coefficients, in ``exog`` column order.
+    bse : ndarray
+        Standard errors from the requested covariance estimator.
+    pvalues : ndarray
+        Two-sided t/F p-values for each coefficient.
+    e : dict
+        Stata's ``e()`` block, including ``N``, ``r2``, ``F``, ``rmse``, ``vce``,
+        ``df_m``/``df_r``; ``pvalues``/``bse`` mirror the coefficient table.
+    resid, fittedvalues : ndarray
+        Residuals and fitted values on the estimation sample.
+
+    See Also
+    --------
+    fit : Estimate the model and return the result object.
+    from_formula : Build a model from a patsy formula.
+
+    Notes
+    -----
+    Mirrors Stata's ``regress`` (``regress.ado`` / ``[R] regress``).  Degenerate
+    designs are handled as Stata handles them: collinear columns are zeroed and
+    reported as "omitted" rather than refused.  All reported statistics and
+    ``e()`` scalars were measured against captured StataNow 19.5 output (e.g.
+    ``e(r2)``, ``e(F)`` and weighted VCEs agree to the printed digits); see
+    ``tests/conformance`` fixtures.  ``e(aic)``/``e(bic)`` are westata
+    conveniences on the Gaussian-deviance scale, not Stata values.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("mpg ~ weight + foreign", auto).fit()
+        model.params, model.bse, model.e["r2"]   # Stata: regress mpg weight foreign
     """
 
     def __init__(
@@ -348,26 +398,75 @@ class Regress:
         weight_type: str | None = None,
         subset: Any = None,
     ) -> "Regress":
-        """Build a model from a patsy-style formula, e.g. ``"y ~ x + C(g)"``.
+        """Build a model from a patsy-style formula (Stata ``regress``).
 
-        **Rows with missing values are dropped.** A formula can only be evaluated on
-        complete cases, so observations with a missing value in ANY variable the formula
-        touches are removed before estimation -- the same thing Stata's estimation commands
-        do, and the same thing ``statsmodels.formula.api`` does through its ``dropna``
-        handling.
+        Stata command: ``regress depvar indepvars [if] [in] [weight]``.  The
+        formula's left-hand side is the ``depvar``; the right-hand side names
+        the ``indepvars`` (``C(g)``/factor syntax maps to Stata's ``i.g``).
+        Option mapping: ``data=`` is the estimation frame; ``weights="col"``
+        reads the weight column from that frame (Stata ``[weight=col]``);
+        ``subset=`` restricts the sample (Stata ``if``/``in``); ``weight_type=``
+        supplies Stata's weight prefix.
 
-        ``weights`` follows that sample. Two forms are accepted:
+        Rows with missing values in ANY variable the formula touches are
+        dropped before estimation -- exactly Stata's listwise deletion.  The
+        retained rows keep their original index labels so a residual can be
+        matched back to its observation (Stata's ``e(sample)``).  ``weights``
+        follows that sample: a column name is read from ``data`` and a vector
+        aligned with ``data`` is sliced by the rows the formula kept.
 
-        * **a column name** -- ``weights="timepwt48"`` -- the natural statsmodels spelling.
-          The weights are read from the same frame, so they cannot disagree with it about
-          which rows are in the sample.
-        * **a vector aligned with ``data``** -- it is sliced by the rows the formula kept,
-          so a 722-element vector stays correct when the formula drops 47 rows.
+        Parameters
+        ----------
+        formula : str
+            Patsy formula, e.g. ``"mpg ~ weight + C(foreign)"``.
+        data : pandas.DataFrame
+            Frame holding the response, regressors and (optionally) weights.
+        weights : str or array_like, optional
+            A column name of ``data`` or a vector with one entry per row; it is
+            sliced to the estimation sample automatically.
+        weight_type : {'fweight', 'aweight', 'pweight', 'iweight'} or None, optional
+            Stata weight type; required if ``weights`` is given.  Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``.
+        subset : array_like of bool, optional
+            Rows of ``data`` to retain (Stata ``if``/``in``).
 
-        Before this, a vector had to be pre-sliced by hand or the call failed with
-        "weights have 722 entries but the data have 675 rows" -- a message that reads like
-        malformed data when the data are fine. See
-        ``replication/papers/ad2013/WESTATA_GAPS.md`` §1.
+        Returns
+        -------
+        Regress
+            A model whose :meth:`fit` produces a
+            :class:`~westata.results.base.StataResults` with ``params``/``bse``/
+            ``pvalues`` and the ``e()`` block.
+
+        Raises
+        ------
+        TypeError
+            If ``data`` is not a :class:`pandas.DataFrame`.
+        WeightError
+            If ``weights`` is a name absent from ``data``, a misaligned vector,
+            or supplied without a valid ``weight_type``.
+        UnsupportedError
+            If the left-hand side of ``formula`` is not a plain column name.
+
+        See Also
+        --------
+        fit : Estimate the constructed model.
+
+        Notes
+        -----
+        Mirrors Stata's ``regress`` listwise deletion and ``e(sample)``
+        behaviour (``regress.ado`` / ``[R] regress``).  The retained row labels
+        are preserved so ``predict``/``estat`` output can be aligned with the
+        original observations, as Stata's ``e(sample)`` does.  Coefficient and
+        weight handling are measured against captured StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Regress.from_formula(
+                "mpg ~ weight + foreign", auto, weights="w", weight_type="aweight"
+            )
+            model.fit()   # Stata: regress mpg weight foreign [aw=w]
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -450,17 +549,87 @@ class Regress:
         tsscons: bool = False,
         mse1: bool = False,
     ) -> StataResults:
-        """Estimate the model and return a Stata-conformant result object.
+        """Estimate an OLS model and return a Stata-conformant result (``regress``).
+
+        Stata command: ``regress depvar indepvars [, vce() level() beta tsscons]``.
+        Option mapping: ``cov_type=`` is Stata's ``vce()``; ``ssc=`` carries the
+        small-sample corrections; ``level=`` is Stata's ``level()``;
+        ``beta_requested=True`` is Stata's ``beta``; ``tsscons=True`` is Stata's
+        ``tsscons``; ``mse1=True`` is Stata's ``mse1``; ``cov_kwds`` supplies
+        ``vce(cluster id)`` labels (``{'groups': labels}``) and resampling
+        options.
 
         Parameters
         ----------
-        cov_type:
-            ``None`` selects the Stata default for this model: ``"nonrobust"``
-            for unweighted/aweighted/fweighted/iweighted OLS, ``"HC1"`` when the
-            model carries ``pweight`` (Stata: ``[pw=w]`` implies ``vce(robust)``).
-            Passing ``"nonrobust"`` explicitly for a pweighted model raises
-            :class:`ConsistencyError` because Stata cannot express that
-            combination either.
+        cov_type : {'nonrobust', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster', 'HAC', 'robust', 'bootstrap', 'jackknife'} or None, optional
+            Stata ``vce()``.  ``None`` selects Stata's default: ``"nonrobust"``
+            (``vce(ols)``) for unweighted/aw/fw/iw OLS, ``"HC1"`` when the model
+            carries ``pweight`` (Stata ``[pw=w]`` implies ``vce(robust)``).
+            ``'robust'`` is an alias resolved to ``HC1`` for ``regress``
+            (Stata ``vce(robust)``); ``'bootstrap'``/``'jackknife'`` substitute a
+            resampled covariance.  Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES`` (plus the two resampling
+            spellings).  Passing ``"nonrobust"`` for a pweighted model raises
+            :class:`ConsistencyError`, as Stata cannot express it.
+        cov_kwds : mapping, optional
+            Estimator keywords: ``{'groups': labels}`` (aliases ``'clusters'``
+            and ``'cluster'``) for ``vce(cluster id)``; ``reps``/``seed`` for
+            ``vce(bootstrap)``; ``maxlags`` for ``vce(hac)``.
+        ssc : SSC or None, optional
+            Stata small-sample settings; ``None`` uses Stata's defaults
+            (``SSC(adj=True, cluster_adj=True)``).
+        level : float or None, optional
+            Confidence level for the table (Stata ``level()``); ``None`` uses
+            Stata's default of 95.
+        beta_requested : bool, default=False
+            Stata's ``beta``: also attach standardised coefficients on
+            ``result.beta``/``result.beta_names``; ``e(b)`` is unchanged.
+        tsscons : bool, default=False
+            Stata's ``tsscons``: force the centred total sum of squares for a
+            ``noconstant`` model (it has no effect with a constant).
+        mse1 : bool, default=False
+            Stata's ``mse1``: fix the mean square error (hence ``e(rmse)``) at 1.
+
+        Returns
+        -------
+        StataResults
+            Carries ``params``, ``bse``, ``pvalues``, ``conf_int()``, ``resid``,
+            ``fittedvalues``, ``cov_type`` and the Stata ``e()`` block with
+            ``N``, ``r2``, ``r2_a``, ``F``, ``rmse``, ``df_m``/``df_r``, ``vce``/
+            ``vcetype``, and ``rank`` (``N_clust`` for clustered fits).
+
+        Raises
+        ------
+        ConsistencyError
+            No observations remain after listwise deletion, the model is not
+            identified, or a nonrobust VCE is requested for a pweighted fit
+            (Stata ``r(2000)``/``r(459)`` equivalents).
+        UnsupportedError
+            ``vce(bootstrap/jackknife)`` with collinear regressors or without an
+            estimation frame.
+        WeightError
+            Weights were supplied without a valid ``weight_type``.
+
+        See Also
+        --------
+        Regress : The model constructor and its parameters.
+        from_formula : Build the model from a patsy formula.
+
+        Notes
+        -----
+        Mirrors Stata's ``regress`` (``regress.ado`` / ``[R] regress``).  The
+        reported covariance is built by :func:`westata.vce.dispatch.compute_cov`
+        so every small-sample correction lives in one place; results (including
+        ``e(r2)``, ``e(F)``, ``e(rmse)`` and robust/clustered VCEs) are measured
+        against captured StataNow 19.5 output.  Collinear columns are omitted
+        rather than refused, as Stata does.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Regress.from_formula("mpg ~ weight + foreign", auto).fit(cov_type="HC1")
+            res.params, res.bse, res.e["r2"]   # Stata: regress mpg weight foreign, vce(robust)
         """
 
         X, y = self._X, self._y

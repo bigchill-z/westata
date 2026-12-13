@@ -44,45 +44,78 @@ def fcast_graph(
     ax: Any = None,
     title: str | None = None,
 ) -> Any:
-    """Graph dynamic forecasts, their confidence bands and optionally the observed values.
+    """Stata's ``fcast graph``: plot ``fcast compute`` forecasts.
+
+    One panel per forecasted variable, as Stata's ``graph combine`` produces.
+    Stata's ``noci`` suppresses the bands (here ``confidence_bands=False``),
+    ``observed`` overlays the actual series, and ``differences`` graphs the
+    first-differenced forecasts, which implies ``noci`` and is available
+    only after ``vec``. ``FcastResults.plot()`` forwards here, so there is
+    no separate plot call to remember.
 
     Parameters
     ----------
-    result:
-        The :class:`~westata.postestimation.fcast.FcastResult` from ``fcast_compute``.
-    variables:
-        Which forecasted variables to draw; ``None`` means every one. Stata takes this as the
+    result : FcastResults
+        The result from ``fcast_compute``.
+    variables : sequence of str or None, optional
+        Which forecasted variables to draw; ``None`` means all. Stata's
         positional ``forecast_varlist``.
-    confidence_bands:
-        Whether to draw the confidence bands. Stata spells the off switch ``noci``; this package
-        names the positive side, as ``irf_graph`` does.
-    observed:
-        ``observed``: an array of observed values to overlay, aligned so that row 0 is the
-        first forecast period, OR the number of pre-forecast observations to append from a
-        frame. When omitted, no observed series is drawn -- Stata's default.
-    differences:
-        ``differences``: draw the first-differenced forecasts instead. Refused when the
-        result has none, because a ``var`` fit cannot produce them.
-    same_y:
-        Share one y range across every panel. ON by default, matching Stata and this package's
-        ``irf_graph``: with independent scales one panel may read -.04..04 while the next reads
-        0..08, so equal-sized movements look unequal and the panels cannot be compared by eye.
-        Pass ``same_y=False`` for independent scales.
-    grid:
-        Light grid in each panel. ON by default, as in every other plot in this package;
-        ``fcast_graph`` was the one entry point that drew without one.
-    figsize:
-        Figure size. Defaults to a row sized to the number of panels.
-    save:
+    confidence_bands : bool, default=True
+        Draw the confidence bands. ``False`` is Stata's ``noci``.
+    observed : array-like or None, optional
+        Observed values to overlay, aligned so row 0 is the first forecast
+        period, shaped ``(rows, neqs)``. ``None`` draws none (Stata's default).
+    differences : bool, default=False
+        Stata's ``differences``: draw first-differenced forecasts. Refused
+        when the result has none (a ``var`` fit); implies ``noci``.
+    same_y : bool, default=True
+        Share one y range across every panel, as Stata does. With
+        independent scales equal-sized movements look unequal; pass
+        ``False`` for independent scales.
+    grid : bool, default=True
+        Light grid in each panel. On by default, as in every other plot here.
+    figsize : tuple of float or None, optional
+        Figure size; defaults to a row sized to the number of panels.
+    save : str or None, optional
         Write the figure to this path before returning it.
-    ax:
-        Draw into this ``Axes`` (one variable only), instead of building a figure.
-    title:
+    ax : matplotlib axis or None, optional
+        Draw into this axis (one variable only) instead of building a figure.
+    title : str or None, optional
         Override the figure title.
 
     Returns
     -------
-    The matplotlib ``Figure``, or the ``Axes`` when ``ax=`` was supplied.
+    matplotlib.figure.Figure or matplotlib.axes.Axes
+        The figure, or the axis when ``ax`` was supplied.
+
+    Raises
+    ------
+    ConsistencyError
+        Unknown variable, ``differences`` with no differenced forecasts,
+        ``ax`` with more than one variable, or an ``observed`` array whose
+        column count does not match the result.
+    ImportError
+        When ``matplotlib`` is not installed.
+
+    See Also
+    --------
+    fcast_compute : Produce the forecasts this plots.
+    irf_graph : The analogous IRF plotting entry point.
+
+    Notes
+    -----
+    Mirrors Stata's ``fcast graph`` (``fcast_graph.sthlp``): options and
+    ``differences``-implies-``noci`` follow the help file; panel layout is
+    measured against StataNow 19.5 output. No exact figure equality is
+    claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = fcast_compute(fit, "f_", steps=10)
+        figure = fcast_graph(result, variables=["y1", "y2"], observed=obs)
+        # Stata: fcast graph f_y1 f_y2, observed
     """
 
     try:

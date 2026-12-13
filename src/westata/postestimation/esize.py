@@ -39,20 +39,43 @@ from scipy.optimize import brentq
 
 @dataclass
 class EffectSizeResults:
-    """One effect-size estimate and its confidence interval.
+    """One effect-size estimate from Stata's ``estat esize``, with its interval.
 
     Attributes
     ----------
-    kind:
-        ``"eta2"``, ``"epsilon2"`` or ``"omega2"``.
-    estimate:
-        The point estimate.
-    ci_lower, ci_upper:
+    kind : {'eta2', 'epsilon2', 'omega2'}
+        Which effect size is reported: ``"eta2"`` (= R-squared),
+        ``"epsilon2"`` or ``"omega2"`` (both adjusted R-squared). Enum source:
+        n/a (no named constant; validated by construction in ``estat_esize``
+        in ``westata.postestimation.esize``).
+    estimate : float
+        The point estimate (Stata's ``r(eta2)``/``r(epsilon2)``/``r(omega2)``).
+    ci_lower, ci_upper : float or None
         Confidence bounds for the eta-squared form, from the noncentral F
         (``sthlp:610-612``).  ``None`` for epsilon/omega, where the help file documents no
         interval.
-    level:
+    level : float
         Confidence level as a FRACTION (``0.95``), never a percentage (R3.3).
+
+    See Also
+    --------
+    estat_esize : Compute this result after a ``regress`` or ``anova`` fit.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat esize`` (``esize.ado``).  Eta-squared equals
+    R-squared; epsilon/omega are adjusted forms that differ only in the
+    denominator.  The eta-squared CI uses the noncentral F (Smithson 2001) as
+    in Stata; the arithmetic was transcribed from the sources the help cites
+    and was not independently measured against Stata output here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_esize(model)                   # Stata: estat esize
+        res.kind, res.estimate
     """
 
     kind: str
@@ -156,21 +179,37 @@ def estat_esize(
 ) -> EffectSizeResults:
     """Stata's ``estat esize``.
 
+    By default reports eta-squared (= R-squared); ``epsilon``/``omega`` give
+    the adjusted forms.  Confidence intervals for eta-squared use the
+    noncentral F, as in Stata (``regress_postestimation.sthlp:599-614``).
+
     Parameters
     ----------
-    epsilon:
+    result : fitted linear result
+        A fitted ``regress`` or ``anova`` result (Stata restricts the command
+        to those estimators, ``sthlp:599-601``).
+    epsilon : bool, default=False
         Report epsilon-squared (``sthlp:620-622``).
-    omega:
+    omega : bool, default=False
         Report omega-squared (``sthlp:624-626``).  Mutually exclusive with ``epsilon``
         (``esize.ado:14``: ``opts_exclusive "`epsilon' `omega'"``).
-    level:
+    level : float or None, optional
         Confidence level as a FRACTION (``0.95``), never a percentage (R3.3).
+        Stata equivalent: ``level(#)``.
 
         This used to default to ``95.0``.  Every other ``level`` in the package is a
         fraction (``margins``, ``nlcom``, ``lincom_as_stata``, ``contrast``), so a
         caller who passed ``level=0.95`` here got ``(100 - 0.95) / 2 = 49.5%``
         intervals -- a plausible-looking number, silently wrong.  Verified: the old
         expression printed ``[49.5% Conf. Interval]``.
+
+    Returns
+    -------
+    EffectSizeResults
+        ``.kind`` is ``'eta2'``/``'epsilon2'``/``'omega2'``, ``.estimate`` the
+        point value (Stata's ``r()`` scalar), ``.ci_lower``/``.ci_upper`` the
+        noncentral-F bounds (``None`` for epsilon/omega), and ``.level`` the
+        confidence level as a fraction.
 
     Raises
     ------
@@ -179,12 +218,24 @@ def estat_esize(
     ValueError
         When both ``epsilon`` and ``omega`` are requested.
 
+    See Also
+    --------
+    EffectSizeResults : The returned result object.
+
     Notes
     -----
     ``regress`` stores ``e(mss)`` and ``e(rss)`` but NOT ``e(tss)``, so the total is
     reconstructed as their sum.  That is an identity for a model with a constant; a
     ``noconstant`` fit has no such decomposition, which is why Stata's own total is not
     consulted here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_esize(model, omega=True)       # Stata: estat esize, omega
+        res.estimate, res.ci_lower
     """
 
     # STATA REFUSES A LEVEL OUTSIDE [10, 99.99]. MEASURED on StataNow 19.5: level(9.99) and

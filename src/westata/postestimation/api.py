@@ -319,17 +319,57 @@ def test_as_stata(
     mtest: str | None = None,
     df: int | None = None,
 ) -> WaldTest | dict[str, Any]:
-    """Wald test of one or more linear hypotheses.
+    """Wald test of one or more linear hypotheses; Stata ``test``.
 
     Parameters
     ----------
-    *specs:
+    result : estimation result
+        Any estimation result exposing ``params``, ``param_names`` and
+        ``cov_params()`` (every westata estimator does).
+    *specs : str
         Each argument is a Stata-style hypothesis.  A bare coefficient list
         (``"x1 x2"``) tests that all are zero; an equality chain (``"x1 = x2"``)
         tests that difference.  Multiple specs are tested jointly.
-    coef:
+    coef : bool, default=False
         Stata's ``coef`` option: also return the constrained estimates
         ``b_c = b - V R'(RVR')^-1(Rb - r)`` and ``V_c = V - VR'(RVR')^-1 RV``.
+    mtest : {'bonferroni', 'holm', 'sidak', 'noadjust'} or None, optional
+        Stata's ``mtest()``: request per-restriction adjusted p-values.
+        Enum source: ``westata.postestimation.mtest.MTEST_METHODS``.
+    df : int or None, optional
+        Stata's ``df(#)``: denominator degrees of freedom; supplied with
+        ``coef`` it switches inference to F.  ``None`` keeps the model's own
+        distribution.  Stata equivalent: ``df(#)``.
+
+    Returns
+    -------
+    WaldTest or dict
+        Without ``mtest``, a ``WaldTest`` (``.statistic``, ``.df``,
+        ``.pvalue``, and ``.constrained_params``/``.constrained_cov`` with
+        ``coef=True``).  With ``mtest``, a dict with ``"joint"``, ``"rows"``
+        (per-restriction tests) and ``"method"`` (the adjustment name).
+
+    Raises
+    ------
+    ValueError
+        When no hypothesis is given, an unknown ``mtest`` method is used, or
+        a restriction cannot be parsed.
+
+    Notes
+    -----
+    Mirrors Stata's ``test``.  Multiple restrictions may be comma-separated
+    within one string (``"x1 = 0, x2 = 0"``) or passed separately, as Stata
+    accepts both.  ``df(#)`` switches the reference distribution to F; figures
+    were transcribed from Stata's documented behavior, not independently
+    measured here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = test_as_stata(model, "x1 = 0", "x2 = 0")  # Stata: test x1 = 0, x2 = 0
+        res.statistic, res.pvalue
     """
 
     if not specs:
@@ -482,12 +522,62 @@ def lincom_as_stata(
 ) -> Any:
     """Evaluate one linear combination (Stata ``lincom``).
 
-    Stata moves a bare constant to the right-hand side of the printed
-    constraint and leaves the variance untouched, so
-    ``lincom 2*weight - 3*foreign + 10`` reports ``14.9369115`` with the same
-    ``se = 3.2272271`` as ``lincom 2*weight - 3*foreign`` reports for
-    ``4.9369115``.  The constant is added to the estimate and never enters
-    :math:`L V L'`.
+    Parameters
+    ----------
+    result : estimation result
+        Any estimation result exposing ``params``, ``param_names`` and
+        ``cov_params()`` (every westata estimator does).
+    expression : str
+        A linear combination of coefficients, e.g. ``"2*x1 - 3*x2 + 10"``.
+        A bare constant is moved to the right-hand side of the printed
+        constraint and added to the estimate, never entering :math:`L V L'`.
+    level : float or None, optional
+        Confidence level for the reported interval; a fraction in (0, 1) or a
+        Stata-style percentage in (1, 100). Enum source: n/a (validated by
+        ``westata._level.normalize_level``). Stata equivalent: ``level(#)``.
+    eform : bool, default=False
+        Report the exponentiated combination and interval, as Stata's
+        ``lincom, eform``.
+    ratio_label : {'eform', 'or', 'irr', 'rr', 'hr', 'shr'} or None, optional
+        Header word for the exponentiated result (Stata's ``or``/``irr``/
+        ``rr``/``hr``/``shr`` options), which implies ``eform=True``.
+        Enum source: n/a (no named constant; validated inline via
+        ``_RATIO_LABELS`` in ``westata.postestimation.api``).
+
+    Returns
+    -------
+    LincomResults
+        ``.estimate`` is the combination (or its exponent when
+        ``eform``/``ratio_label`` is used), ``.se`` its standard error,
+        ``.ci_lower``/``.ci_upper`` the confidence bounds at ``level``, and
+        ``.eform`` records whether exponentiation was applied -- the same
+        container ``lincom`` returns.
+
+    Raises
+    ------
+    ValueError
+        When ``level`` is outside [10, 99.99] (as Stata refuses), when
+        ``expression`` contains ``=``, or when ``ratio_label`` is unknown.
+
+    See Also
+    --------
+    test_as_stata : Wald test of linear hypotheses (Stata ``test``).
+
+    Notes
+    -----
+    Mirrors Stata's ``lincom``.  A bare constant shifts the estimate but not
+    the variance; the Stata ``level()`` bound [10, 99.99] is enforced via the
+    shared normalizer.  Example figures were measured on StataNow 19.5
+    (``lincom 2*weight - 3*foreign + 10`` gave 14.9369115 with
+    ``se = 3.2272271``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = lincom_as_stata(model, "x1 + x2", eform=True)  # Stata: lincom x1 + x2, eform
+        res.estimate, res.ci_lower
     """
 
     # STATA REFUSES A LEVEL OUTSIDE [10, 99.99] AND THIS PATH WAS NOT CHECKING IT. MEASURED on

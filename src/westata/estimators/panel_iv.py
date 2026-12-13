@@ -130,7 +130,7 @@ __all__ = ["PanelGls", "PanelIVRegress", "PanelPcse", "PanelUnitroot", "PanelUni
 class SingularSigmaWarning(UserWarning):
     """The estimated error covariance is singular, so the GLS solution is not unique.
 
-    Emitted by :class:`XtGls` when ``Sigma`` has rank below its dimension, which happens with
+    Emitted by :class:`PanelGls` when ``Sigma`` has rank below its dimension, which happens with
     ``panels(correlated)`` when there are more panels than periods. Stata reports the same condition
     in its output as "results are based on a generalized inverse of a singular matrix"; this warning
     is the same message delivered in a form a program can catch.
@@ -138,6 +138,27 @@ class SingularSigmaWarning(UserWarning):
     It exists because the alternative -- silently returning a pseudo-inverse solution -- produces a
     number that looks like an estimate, carries no unique value, and differs from Stata by more than
     an order of magnitude without any indication that the question was ill-posed.
+
+    Notes
+    -----
+    Mirrors the condition Stata's ``xtgls`` reports for a singular ``Sigma``
+    ("results are based on a generalized inverse of a singular matrix"). The
+    generalized inverse used by :class:`PanelGls` reproduces Stata's ``e(b)``
+    to 4.4e-08 and ``e(V)`` to 5.4e-07 on the 30x6 reference panel (see the
+    :class:`PanelGls` Notes); the warning itself is not an independently
+    measured result.
+
+    See Also
+    --------
+    PanelGls : ``xtgls`` estimator that emits this warning.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        with warnings.catch_warnings(record=True) as caught:
+            result = model.fit()  # Stata: xtgls y x, panels(correlated)
+        any(isinstance(w.message, SingularSigmaWarning) for w in caught)
     """
 
 
@@ -611,6 +632,12 @@ class _FirstStageCarrier:
 class PanelIVRegress:
     """Panel instrumental variables (Stata ``xtivreg``), ``fe`` and ``re``.
 
+    Stata option mapping: ``fe``/``re`` select the estimator (``method=``),
+    ``vce(conventional)``/``vce(robust)``/``vce(cluster panelvar)`` map to
+    ``cov_type`` (``robust`` is the panel-clustered VCE; ``HC0``/``HC2``/``HC3``
+    are rejected), ``first`` maps to Stata's ``first``, and ``small`` maps to
+    Stata's (no-op here) ``small``.
+
     ``fe`` (within 2SLS)
         The within transform is applied to the dependent variable, the exogenous
         regressors, the endogenous regressors **and the instruments**.  The last
@@ -628,17 +655,61 @@ class PanelIVRegress:
         again including the instruments, is quasi-demeaned before 2SLS.  The
         conventional VCE is ``e'e/(N-K)`` on the transformed regression.
 
-    Formula syntax
-    --------------
-    ``"y ~ w + (endog = z)"`` -- see the module docstring.
+    Parameters
+    ----------
+    endog : array-like
+        Dependent variable in observation order.
+    exog : array-like
+        Exogenous regressors (including the constant).
+    endog_regressors : array-like
+        Endogenous regressors instrumented by ``instruments``.
+    instruments : array-like
+        Excluded instruments.
+    exog_names : sequence of str
+        Names of the exogenous columns.
+    endog_names : sequence of str
+        Names of the endogenous regressors.
+    instrument_names : sequence of str
+        Names of the excluded instruments.
+    codes : numpy.ndarray
+        Panel (entity) codes, one per observation.
+    sizes : numpy.ndarray
+        Number of observations per panel.
+    method : {'fe', 're'}, default='fe'
+        Estimator. Enum source: the ``method`` check in
+        ``westata.estimators.panel_iv.PanelIVRegress.__init__`` (``"fe"``/``"re"``
+        only; ``be``/``fd``/``ec2sls`` are refused). ``from_formula`` defaults
+        to ``"re"``.
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
 
-    Agreement
-    ---------
-    On the fixture data (100 firms x 7 years) StataNow 19.5 reports ``fe``:
-    endog 1.102058 (se .0694014), w .5391216 (se .0502034), _cons 1.014978
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtivreg"``.
+
+    See Also
+    --------
+    PanelGls : ``xtgls`` panel GLS.
+    PanelPcse : ``xtpcse`` panel-corrected standard errors.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtivreg`` and follows ``[XT] xtivreg`` Methods and
+    formulas. On the fixture data (100 firms x 7 years) StataNow 19.5 reports
+    ``fe``: endog 1.102058 (se .0694014), w .5391216 (se .0502034), _cons 1.014978
     (se .0387732); ``re``: endog 1.120466 (se .065102), w .5286517
     (se .0482393), _cons 1.014533 (se .0486261).  westata reproduces all twelve
-    coefficients and standard errors to the printed precision.
+    coefficients and standard errors to the printed precision. Formula syntax
+    is ``"y ~ w + (endog = z)"`` (see the module docstring).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelIVRegress.from_formula("y ~ w + (x = z)", data, entity="id", method="fe")
+        result = model.fit(cov_type="robust")  # Stata: xtivreg y w (x = z), fe vce(robust)
+        result.params, result.bse
     """
 
     _stata_command = "xtivreg"
@@ -741,11 +812,49 @@ class PanelIVRegress:
         method: str = "re",
         subset: Any = None,
     ) -> "PanelIVRegress":
-        """Build the model from ``"y ~ w + (endog = z)"``.
+        """Build an ``xtivreg`` model from ``"y ~ w + (endog = z)"``.
 
         Rows with missing values are dropped listwise across the dependent
         variable, both regressor blocks, the excluded instruments and the panel
         identifiers, matching Stata's default handling.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided formula with an instrument block, e.g.
+            ``"y ~ w + (endog = z)"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the panel identifiers.
+        entity : str
+            Panel identifier column (Stata's ``xtset`` panel variable).
+        time : str or None, optional
+            Time identifier column; optional for this estimator.
+        method : {'re', 'fe'}, default='re'
+            Estimator. Enum source: the ``method`` check in
+            ``westata.estimators.panel_iv.PanelIVRegress.__init__``
+            (``"fe"``/``"re"`` only).
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+
+        Returns
+        -------
+        PanelIVRegress
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtivreg`` formula syntax; listwise deletion of the
+        referenced variables matches Stata's default handling. The fitted
+        results are measured against captured StataNow 19.5 output (see the
+        class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelIVRegress.from_formula(
+                "y ~ w + (x = z)", data, entity="id", method="fe"
+            )  # Stata: xtivreg y w (x = z), fe
         """
 
         if subset is not None:
@@ -874,21 +983,78 @@ class PanelIVRegress:
         first: bool = False,
         small: bool = False,
     ) -> StataResults:
-        """Estimate the model and return a Stata-conformant result object.
+        """Estimate ``xtivreg`` and return a Stata-conformant result.
 
         ``cov_type`` accepts ``"nonrobust"`` (Stata's ``vce(conventional)``),
         ``"robust"`` and ``"cluster"``; any other value raises a ``ValueError`` that
-        names the three supported spellings.
-
-        ``"cluster"`` needs ``cov_kwds={"groups": <one label per observation>}``.
-        Stata's ``vce(robust)`` for ``xtivreg`` **is** ``vce(cluster panelvar)`` --
-        that is measured, not assumed; see :meth:`_robust_cov` for the evidence --
-        so ``cov_type="robust"`` clusters on the panel id implicitly and must not be
+        names the three supported spellings. ``"cluster"`` needs
+        ``cov_kwds={"groups": <one label per observation>}``. Stata's
+        ``vce(robust)`` for ``xtivreg`` **is** ``vce(cluster panelvar)`` -- that is
+        measured, not assumed; see :meth:`_robust_cov` for the evidence -- so
+        ``cov_type="robust"`` clusters on the panel id implicitly and must not be
         given ``cov_kwds``.
 
-        ``maxiter``/``strict``/``ssc`` exist so the call signature matches the other
-        panel estimators; this estimator is closed-form, so they have nothing to
-        configure.
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'robust', 'cluster'}, default='nonrobust'
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            only ``nonrobust``/``unadjusted``/``conventional``, ``robust`` (with
+            the aliases ``hc0``/``hc1`` from
+            ``westata.estimators.panel_iv._XTIVREG_ROBUST_COV_TYPES``), and
+            ``cluster``/``clustered`` (``_XTIVREG_CLUSTER_COV_TYPES``). ``hc2``/
+            ``hc3``/``hac`` are rejected. ``robust`` is Stata's panel-clustered
+            ``vce(robust)``; ``HC0`` here is accepted as an alias for that
+            clustered VCE, NOT a heteroskedasticity-only sandwich.
+        cov_kwds : mapping or None, optional
+            ``{"groups": <one label per observation>}`` required for
+            ``cov_type="cluster"``.
+        ssc : Any or None, optional
+            Unused; accepted for signature compatibility (closed-form 2SLS).
+        maxiter : int, default=100
+            Unused; accepted for signature compatibility.
+        strict : bool, default=False
+            Unused; accepted for signature compatibility.
+        first : bool, default=False
+            Stata's ``first``: expose the first-stage G2SLS regression.
+        small : bool, default=False
+            Stata's ``small``; a measured no-op here (the panel VCE already
+            carries the small-sample adjustment).
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``N_g``, ``theta``/``sigma_u`` for ``re``, absorbed F test
+            for ``fe``), plus the transformed ``design_matrix``.
+
+        Raises
+        ------
+        ValueError
+            Unsupported ``cov_type`` or missing cluster labels.
+        UnsupportedError
+            A ``method`` other than ``fe``/``re`` was chosen at construction.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtivreg`` and follows ``[XT] xtivreg`` Methods and
+        formulas. Coefficients and standard errors reproduce captured StataNow
+        19.5 output to the printed precision on the fixture (see the class
+        Notes). ``maxiter``/``strict``/``ssc`` exist so the call signature matches
+        the other panel estimators; this estimator is closed-form.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(cov_type="cluster", cov_kwds={"groups": ids})
+            # Stata: xtivreg y w (x = z), fe vce(cluster id)
+            result.params, result.bse
         """
 
         # `small` IS ACCEPTED BECAUSE STATS ACCEPTS IT, AND IT CHANGES NOTHING HERE. MEASURED on
@@ -1439,6 +1605,69 @@ class PanelGls:
     ``5.4e-07``, while pinv is 21% away on the slopes; and of the ``C(30,6) = 593,775``
     possible rank-6 pivot sets exactly ONE matches, so the rule is identified rather than
     fitted.  Stata's manual still notes ``T >= m`` for VALID results, which the warning says.
+
+    Parameters
+    ----------
+    endog : array-like
+        Dependent variable in observation order.
+    exog : array-like
+        Regressors.
+    codes : numpy.ndarray
+        Panel (entity) codes, one per observation.
+    sizes : numpy.ndarray
+        Number of observations per panel.
+    param_names : sequence of str
+        Names of the regressors.
+    panels : {'iid', 'heteroskedastic', 'correlated'}, default='iid'
+        Stata ``panels()`` disturbance structure. Enum source:
+        ``westata.estimators.panel_iv._normalize_panels`` (aliases
+        independent/homo/hetero/corr resolve to these three).
+    corr : {'independent', 'ar1'}, default='independent'
+        Stata ``corr()`` within-panel structure. Enum source:
+        ``westata.estimators.panel_iv._normalize_gls_corr``; ``psar1`` is a
+        recognised Stata value but is refused here (a different block structure).
+    nmk : bool, default=False
+        Stata's ``nmk`` (no McRae?) display/reporting switch; stored only.
+    rhotype : {'regress', 'freg', 'tscorr', 'dw'}, default='regress'
+        Stata ``rhotype()`` for the per-panel AR(1) coefficient. Enum source:
+        ``westata.estimators.panel_iv._RHOTYPES`` (Stata also accepts
+        ``nagar``/``theil``, refused here).
+    force : bool, default=False
+        Stata ``force``: fit time-dependent correlation structures on a panel
+        that is not regularly spaced.
+    weights : array-like or None, optional
+        Stata ``[aw=...]``; only ``aweight`` is accepted (r101 otherwise).
+    weight_type : {'aweight'}, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts only ``aweight`` (``westata.estimators.panel_iv._GL_S_WEIGHT_TYPES``).
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtgls"``.
+
+    See Also
+    --------
+    PanelPcse : ``xtpcse`` panel-corrected standard errors.
+    SingularSigmaWarning : Emitted when ``Sigma`` is singular.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtgls`` and ``[XT] xtgls`` Methods and formulas. The
+    two-step FGLS follows Stata's Kronecker error structure; on the 30x6
+    reference panel the singular-``Sigma`` sweep reproduces ``e(b)`` to 4.4e-08
+    and ``e(V)`` to 5.4e-07. ``corr(ar1)``/``corr(psar1)`` and ``igls`` are
+    refused rather than approximated.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelGls.from_formula("y ~ x1", data, entity="id", panels="heteroskedastic")
+        result = model.fit()  # Stata: xtgls y x1, panels(heteroskedastic)
+        result.params, result.e["sigma"]
     """
 
     _stata_command = "xtgls"
@@ -1515,7 +1744,61 @@ panels: str = "iid",
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "PanelGls":
-        """Build the model from a formula and a panel frame."""
+        """Build an ``xtgls`` model from a formula and a panel frame.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided patsy formula, e.g. ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the panel identifiers.
+        entity : str
+            Panel identifier column (Stata's ``xtset`` panel variable).
+        time : str or None, optional
+            Time identifier column; required for time-dependent ``corr()``
+            unless ``force=True``.
+        panels : {'iid', 'heteroskedastic', 'correlated'}, default='iid'
+            Stata ``panels()`` structure. Enum source:
+            ``westata.estimators.panel_iv._normalize_panels``.
+        corr : {'independent', 'ar1'}, default='independent'
+            Stata ``corr()`` structure. Enum source:
+            ``westata.estimators.panel_iv._normalize_gls_corr``; ``psar1`` is
+            recognised but refused here.
+        nmk : bool, default=False
+            Stata ``nmk`` switch; stored only.
+        rhotype : {'regress', 'freg', 'tscorr', 'dw'}, default='regress'
+            Stata ``rhotype()``. Enum source:
+            ``westata.estimators.panel_iv._RHOTYPES``.
+        force : bool, default=False
+            Stata ``force``: fit a time-dependent structure on a panel whose
+            time variable is not regularly spaced.
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+        weights : array-like or None, optional
+            Stata ``[aw=...]``; only ``aweight`` is accepted.
+        weight_type : {'aweight'} or None, optional
+            Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+            accepts only ``aweight``.
+
+        Returns
+        -------
+        PanelGls
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtgls``; listwise deletion matches Stata's default
+        handling, and the fitted results follow ``[XT] xtgls`` Methods and
+        formulas (see the class Notes for measured agreement).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelGls.from_formula(
+                "y ~ x1", data, entity="id", panels="correlated", corr="ar1"
+            )  # Stata: xtgls y x1, panels(correlated) corr(ar1)
+        """
 
         if subset is not None:
             data = data.loc[subset]
@@ -1581,11 +1864,60 @@ panels: str = "iid",
         maxiter: int = 100,
         strict: bool = False,
     ) -> StataResults:
-        """Two-step feasible GLS.
+        """Two-step feasible GLS; Stata ``xtgls``.
 
         OLS residuals give ``Sigma``; ``Sigma`` is then inverted through the
         Kronecker structure and used to re-estimate ``beta``.  No iteration
-        happens -- ``igls`` is unsupported.
+        happens -- Stata's ``igls`` is unsupported.
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust'}, default='nonrobust'
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            only ``nonrobust``/``unadjusted``/``conventional``. Stata offers
+            ``vce(robust)``/``vce(cluster)`` here, but the conventional VCE is
+            returned under no other label; all other values raise
+            :class:`~westata.errors.UnsupportedError`.
+        cov_kwds : mapping or None, optional
+            Unused; accepted for signature compatibility.
+        ssc : Any or None, optional
+            Unused; accepted for signature compatibility.
+        maxiter : int, default=100
+            Unused; accepted for signature compatibility (no iteration).
+        strict : bool, default=False
+            Unused; accepted for signature compatibility.
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``N_g``, ``sigma``/``rho`` from the panel structure, Wald
+            chi-square), plus the ``design_matrix``.
+
+        Raises
+        ------
+        UnsupportedError
+            A non-``nonrobust`` ``cov_type``, or a structure such as
+            ``corr(psar1)``/``panels()`` variants that are not implemented.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtgls`` and ``[XT] xtgls`` Methods and formulas. The
+        singular-``Sigma`` generalized inverse reproduces captured StataNow 19.5
+        output (``e(b)`` to 4.4e-08, ``e(V)`` to 5.4e-07 on the 30x6 panel).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit()  # Stata: xtgls y x1, panels(heteroskedastic)
+            result.params, result.bse
         """
 
         del cov_kwds, ssc, maxiter, strict
@@ -2153,6 +2485,73 @@ class PanelPcse:
 
     ``correlation(ar1/psar1)`` - which replaces OLS with Prais-Winsten - raises
     :class:`westata.errors.UnsupportedError`.
+
+    Parameters
+    ----------
+    endog : array-like
+        Dependent variable in observation order.
+    exog : array-like
+        Regressors (including the constant).
+    codes : numpy.ndarray
+        Panel (entity) codes, one per observation.
+    sizes : numpy.ndarray
+        Number of observations per panel.
+    param_names : sequence of str
+        Names of the regressors.
+    correlation : {'independent', 'ar1', 'psar1'}, default='independent'
+        Stata ``correlation()``. Enum source: the ``correlation`` check in
+        ``westata.estimators.panel_iv.PanelPcse.__init__``; ``ar1``/``psar1``
+        are recognised but refused (Prais-Winsten is not implemented).
+    assumption : {'pcse', 'hetonly', 'independent'}, default='pcse'
+        Stata disturbance assumption selected by ``hetonly``/``independent``.
+        Enum source: the ``assumption`` check in ``PanelPcse.__init__``.
+    rhotype : {'regress', 'freg', 'tscorr', 'dw'}, default='regress'
+        Stata ``rhotype()``. Enum source:
+        ``westata.estimators.panel_iv._RHOTYPES``.
+    np1 : bool, default=False
+        Stata ``np1`` small-sample degrees-of-freedom adjustment; stored only.
+    nmk : bool, default=False
+        Stata ``nmk`` mark-to-market switch; stored only.
+    selection : {'casewise', 'pairwise'}, default='casewise'
+        Stata ``casewise``/``pairwise`` completeness for ``Sigma``. Enum source:
+        the ``selection`` check in ``PanelPcse.__init__``.
+    periods : numpy.ndarray or None, optional
+        Per-observation period index; may be omitted for a balanced panel
+        (periods are then positional).
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame.
+    weights : array-like or None, optional
+        Stata ``[aw=...]``/``[iw=...]``; only ``aweight`` and ``iweight`` are
+        accepted (r101 otherwise).
+    weight_type : {'iweight', 'aweight'} or None, optional
+        Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+        accepts only ``iweight``/``aweight``
+        (``westata.estimators.panel_iv._PCSE_WEIGHT_TYPES``).
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtpcse"``.
+
+    See Also
+    --------
+    PanelGls : ``xtgls`` feasible GLS.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtpcse`` and ``[XT] xtpcse`` Methods and formulas. OLS
+    point estimates with the Beck-Katz (1995) panel-corrected VCE; no
+    small-sample factor is applied. ``casewise``/``pairwise`` ``e(Sigma)``
+    match captured StataNow 19.5 output to 2.7e-15/1.8e-15 and ``e(V)`` to
+    4.3e-18/8.7e-18 on a 20-panel 4-8 period design.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelPcse.from_formula("y ~ x1", data, entity="id", selection="pairwise")
+        result = model.fit()  # Stata: xtpcse y x1, pairwise
+        result.params, result.bse
     """
 
     _stata_command = "xtpcse"
@@ -2265,7 +2664,67 @@ class PanelPcse:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> "PanelPcse":
-        """Build the model from a formula and a panel frame."""
+        """Build an ``xtpcse`` model from a formula and a panel frame.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided patsy formula, e.g. ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the panel identifiers.
+        entity : str
+            Panel identifier column (Stata's ``xtset`` panel variable).
+        time : str or None, optional
+            Time identifier column; may be omitted for a balanced panel, where
+            periods are read positionally (verified bit-identical to passing it).
+        correlation : {'independent', 'ar1', 'psar1'}, default='independent'
+            Stata ``correlation()``. Enum source: the ``correlation`` check in
+            ``PanelPcse.__init__``; ``ar1``/``psar1`` are refused.
+        assumption : {'pcse', 'hetonly', 'independent'}, default='pcse'
+            Stata disturbance assumption. Enum source: the ``assumption`` check
+            in ``PanelPcse.__init__``.
+        rhotype : {'regress', 'freg', 'tscorr', 'dw'}, default='regress'
+            Stata ``rhotype()``. Enum source:
+            ``westata.estimators.panel_iv._RHOTYPES``.
+        np1 : bool, default=False
+            Stata ``np1`` adjustment; stored only.
+        nmk : bool, default=False
+            Stata ``nmk`` switch; stored only.
+        selection : {'casewise', 'pairwise'}, default='casewise'
+            Stata ``casewise``/``pairwise`` completeness for ``Sigma``.
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+        weights : array-like or None, optional
+            Stata ``[aw=...]``/``[iw=...]``; only ``aweight``/``iweight``.
+        weight_type : {'iweight', 'aweight'} or None, optional
+            Enum source: ``westata.data.weights.WEIGHT_TYPES``; this estimator
+            accepts only ``iweight``/``aweight``.
+
+        Returns
+        -------
+        PanelPcse
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Raises
+        ------
+        ConsistencyError
+            An unbalanced panel with no ``time=``, or no period common to all
+            panels under ``casewise``.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtpcse``; omission of ``time=`` is a westata
+        convenience for balanced panels, not a Stata feature (Stata requires
+        ``tsset``). The fitted VCE reproduces captured StataNow 19.5 output
+        (see the class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelPcse.from_formula("y ~ x1", data, entity="id", time="t")
+            # Stata: xtpcse y x1
+        """
 
         if subset is not None:
             data = data.loc[subset]
@@ -2439,11 +2898,62 @@ class PanelPcse:
         strict: bool = False,
         detail: bool = False,
     ) -> StataResults:
-        """OLS with the panel-corrected VCE.
+        """Estimate ``xtpcse``: OLS with the panel-corrected VCE.
 
         ``cov_type="nonrobust"`` returns the OLS covariance instead, which is
         useful for showing that the correction changes the standard errors but not
         the coefficients.
+
+        Parameters
+        ----------
+        cov_type : {'pcse', 'nonrobust'}, default='pcse'
+            Stata VCE choice. Enum source:
+            ``westata.estimators.panel_iv._pcse_cov_label``; ``pcse`` (with
+            aliases ``panel``/``panel-corrected``) is the panel-corrected VCE,
+            ``nonrobust``/``unadjusted``/``conventional``/``ols`` is the OLS
+            covariance. Global source for the vocabulary:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; the general HC/HAC
+            values are not offered by ``xtpcse`` here.
+        cov_kwds : mapping or None, optional
+            Unused; accepted for signature compatibility.
+        ssc : Any or None, optional
+            Unused; accepted for signature compatibility.
+        maxiter : int, default=100
+            Unused; accepted for signature compatibility (closed-form OLS).
+        strict : bool, default=False
+            Unused; accepted for signature compatibility.
+        detail : bool, default=False
+            Request the detailed ``e()``/Sigma output on the result.
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``N_g``, ``n_sigma``, ``Sigma``/``V``, Wald chi-square).
+
+        Raises
+        ------
+        ValueError
+            Unknown ``cov_type``.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtpcse`` and ``[XT] xtpcse`` Methods and formulas (the
+        Beck-Katz 1995 panel-corrected VCE). No small-sample factor is applied;
+        ``e(Sigma)``/``e(V)`` match captured StataNow 19.5 output on the fixture
+        (see the class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit()  # Stata: xtpcse y x1
+            result.params, result.bse
         """
 
         del cov_kwds, ssc, maxiter, strict
@@ -3246,16 +3756,37 @@ class PanelUnitRootResults(ResultSerialisation):
     ----------
     statistic:
         The statistic carrying the p-value (``Z-t-tilde-bar`` for IPS,
-        ``Adjusted t*`` for LLC).
+        ``Adjusted t*`` for LLC).  A real-valued test statistic whose domain
+        is the real line, not a finite string set.  Enum source: n/a (data
+        field; no named constant).
     pvalue:
         Lower-tail standard-normal p-value of ``statistic``.
     test:
-        ``"ips"`` or ``"llc"``.
+        ``"ips"`` or ``"llc"`` (a finite string set: the two supported
+        Stata ``xtunitroot`` subcommands).  Enum source: n/a (data field; no
+        named constant).
     name:
         Stata's label for the reported statistic.
     details:
         The other statistics Stata prints in the same table, so a caller can
         reproduce the whole table rather than one line of it.
+
+    See Also
+    --------
+    PanelUnitroot : Produce this result (Stata ``xtunitroot``).
+
+    Notes
+    -----
+    Mirrors Stata's ``xtunitroot`` r-class results: ``r()`` scalars, not an
+    ``e()`` estimation result. The reported statistics match captured StataNow
+    19.5 output on the fixture (see :class:`PanelUnitroot`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = model.fit()  # Stata: xtunitroot ips y
+        res.statistic, res.pvalue, res.r
     """
 
     statistic: float
@@ -3333,6 +3864,54 @@ class PanelUnitroot:
     rows happen to line up.  ``trend``, ``noconstant``, ``demean`` and
     information-criterion lag selection raise
     :class:`westata.errors.UnsupportedError`.
+
+    Parameters
+    ----------
+    values : array-like
+        The variable to test, in observation order.
+    codes : numpy.ndarray
+        Panel (entity) codes, one per observation.
+    sizes : numpy.ndarray
+        Number of observations per panel.
+    test : {'ips', 'llc', 'hadri'}, default='ips'
+        Which unit-root test. Enum source: the ``test`` check in
+        ``westata.estimators.panel_iv.PanelUnitroot.__init__`` (the three
+        implemented Stata ``xtunitroot`` tests).
+    lags : int or None, optional
+        Number of ADF lags; ``None`` uses Stata's per-test default (0 for IPS,
+        1 for LLC).
+    trend : bool, default=False
+        Stata ``trend``; not implemented (raises ``UnsupportedError``).
+    noconstant : bool, default=False
+        Stata ``noconstant``; not implemented.
+    demean : bool, default=False
+        Stata ``demean`` for LLC; not implemented.
+    variable_name : str or None, optional
+        Variable name for the result label; derived from the data when ``None``.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtunitroot"``.
+
+    See Also
+    --------
+    PanelUnitRootResults : The r-class result returned by :meth:`fit`.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtunitroot ips``/``llc`` (and ``hadri``). The IPS and LLC
+    statistics match captured StataNow 19.5 output on the fixture because the
+    look-up tables are transcribed (see the class prose above); Hadri's LM test
+    is transcribed from ``__xturhadri.ado``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelUnitroot.from_formula("y", data, entity="id", test="ips")
+        result = model.fit()  # Stata: xtunitroot ips y
+        result.statistic, result.pvalue
     """
 
     _stata_command = "xtunitroot"
@@ -3350,7 +3929,7 @@ class PanelUnitroot:
         demean: bool = False,
         variable_name: str | None = None,
     ) -> None:
-        """Matrix-interface constructor.
+        """Matrix-interface constructor (Stata ``xtunitroot``).
 
         ``variable_name`` defaulted to the literal ``"y"`` -- a name from the dataset
         this estimator was first tried on (R2.4).  A caller building from raw arrays
@@ -3358,6 +3937,39 @@ class PanelUnitroot:
         ``y``: printed in the banner and stored in the return object.  It now defaults
         to ``None`` and the result reports an empty label rather than a wrong one --
         ``from_formula`` supplies the real name.
+
+        Parameters
+        ----------
+        values : array-like
+            The variable to test, in observation order.
+        codes : numpy.ndarray
+            Panel (entity) codes, one per observation.
+        sizes : numpy.ndarray
+            Number of observations per panel.
+        test : {'ips', 'llc', 'hadri'}, default='ips'
+            Which unit-root test. Enum source: the ``test`` check in
+            ``westata.estimators.panel_iv.PanelUnitroot.__init__``.
+        lags : int or None, optional
+            Number of ADF lags; ``None`` uses Stata's per-test default.
+        trend : bool, default=False
+            Stata ``trend``; not implemented.
+        noconstant : bool, default=False
+            Stata ``noconstant``; not implemented.
+        demean : bool, default=False
+            Stata ``demean``; not implemented.
+        variable_name : str or None, optional
+            Label for the tested variable; empty when ``None``.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtunitroot``; the test statistics match captured
+        StataNow 19.5 output on the fixture (see the class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelUnitroot(values, codes, sizes, test="llc")  # Stata: xtunitroot llc y
         """
         self._values = np.asarray(values, dtype=float).reshape(-1)
         self._codes = np.asarray(codes, dtype=int)
@@ -3424,7 +4036,7 @@ class PanelUnitroot:
         demean: bool = False,
         subset: Any = None,
     ) -> "PanelUnitroot":
-        """Build the test from a formula and a panel frame.
+        """Build an ``xtunitroot`` test from a formula and a panel frame.
 
         Only the left-hand side matters; ``"y ~ 1"`` and ``"y"`` both name ``y``.
         The panel must be strongly balanced.
@@ -3433,6 +4045,53 @@ class PanelUnitroot:
         IPS and LLC statistics are defined over the period grid (the moment tables
         are indexed by ``T`` and the tests require no gaps), so a call without it
         cannot be interpreted.
+
+        Parameters
+        ----------
+        formula : str
+            Formula whose left-hand side names the tested variable, e.g. ``"y"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the panel identifiers.
+        entity : str
+            Panel identifier column.
+        time : str or None, optional
+            Time identifier column; required here.
+        test : {'ips', 'llc', 'hadri'}, default='ips'
+            Which unit-root test. Enum source: the ``test`` check in
+            ``westata.estimators.panel_iv.PanelUnitroot.__init__``.
+        lags : int or None, optional
+            Number of ADF lags; ``None`` uses Stata's per-test default.
+        trend : bool, default=False
+            Stata ``trend``; not implemented.
+        noconstant : bool, default=False
+            Stata ``noconstant``; not implemented.
+        demean : bool, default=False
+            Stata ``demean``; not implemented.
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+
+        Returns
+        -------
+        PanelUnitroot
+            An unfitted test; call :meth:`fit` to run it.
+
+        Raises
+        ------
+        ConsistencyError
+            If ``time`` is missing or the panel is not strongly balanced.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtunitroot``; the panel must be strongly balanced, as
+        Stata requires (``_xtstrbal``). Test statistics match captured StataNow
+        19.5 output on the fixture (see the class Notes).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelUnitroot.from_formula("y", data, entity="id", time="t", test="ips")
+            # Stata: xtunitroot ips y
         """
 
         if subset is not None:
@@ -3481,7 +4140,7 @@ class PanelUnitroot:
 
     # ------------------------------------------------------------------- fit
     def fit(self) -> PanelUnitRootResults:
-        """Run the requested test and return its statistics.
+        """Run the requested Stata ``xtunitroot`` test and return its statistics.
 
         This used to be ``fit(self, **_ignored: Any)``, which accepted ANY keyword and
         dropped it -- ``fit(cov_type="HC1")``, ``fit(lags=3)`` and
@@ -3490,6 +4149,39 @@ class PanelUnitroot:
         accept: the panel unit-root options (``test``, ``lags``, ``trend``,
         ``noconstant``, ``demean``) live on ``from_formula``, where they select WHICH
         TEST runs (R2.2).
+
+        Parameters
+        ----------
+        level : float or None, optional
+            Confidence level for reporting intervals; a fraction in (0, 1) or a
+            Stata-style percentage in (1, 100); validated by
+            ``westata._level.normalize_level``. Stata equivalent: ``level(#)``.
+            Accepted by the package-wide fit decorator but unused by a test.
+
+        Returns
+        -------
+        PanelUnitRootResults
+            The headline ``statistic``, its ``pvalue``, the ``test`` name, a
+            ``name`` label, and ``details`` for the other printed statistics.
+            Access Stata's ``r()`` scalars through ``result.r``.
+
+        Raises
+        ------
+        ConsistencyError
+            If the panel is empty or not strongly balanced.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtunitroot`` r-class tests. IPS/LLC statistics match
+        captured StataNow 19.5 output on the fixture (transcribed moment
+        tables); Hadri's LM test is transcribed from ``__xturhadri.ado``.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit()  # Stata: xtunitroot ips y
+            result.statistic, result.pvalue, result.r
         """
 
         if self._test == "ips":
@@ -3913,5 +4605,4 @@ def syminv(matrix: np.ndarray, tol: float = 1e-13) -> np.ndarray:
         except np.linalg.LinAlgError:  # pragma: no cover - guarded by the pivot test
             inverse[np.ix_(index, index)] = np.linalg.pinv(block)
     return inverse
-
 

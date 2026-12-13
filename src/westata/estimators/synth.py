@@ -1,37 +1,34 @@
-"""Synthetic control estimation (Stata ``synth``), B-grade / evidence E2.
+"""
+    Synthetic control estimation (Stata ``synth``), evidence E2.
 
-``synth`` constructs a weighted combination of control units that matches the
-treated unit on pre-intervention predictors, then uses it as the counterfactual.
-This module implements the DEFAULT (regression-based V) path.  The published
-Abadie-Diamond-Hainmueller algorithm and the two Stata Mata kernels that were
-thought to be opaque were recovered exactly in P0 (2026-11-09) by black-box
-identification against live StataNow 19.5; see
-``scripts/verify_synth_mata_formulas.py`` and
-``docs/superpowers/specs/2026-11-09-synth-b-design.md``.
+    ``synth`` constructs a weighted combination of control units that matches
+    the treated unit on pre-intervention predictors, then uses it as the
+    counterfactual. This module implements the default (regression-based V)
+    path. The Abadie-Diamond-Hainmueller algorithm and the Stata Mata kernels
+    were recovered by black-box identification against live StataNow 19.5;
+    see ``scripts/verify_synth_mata_formulas.py`` and
+    ``docs/superpowers/specs/2026-11-09-synth-b-design.md``.
 
-What IS reproduced
-------------------
-* Data preparation: predictor means over ``xperiod`` ignoring missing values;
-  outcome paths over ``mspeperiod`` / ``resultsperiod``.
-* ``normalize()`` == sample SD (ddof=1) of ``[treated | controls]``, per predictor.
-* ``regsval()`` == diag of the sum of SQUARED per-period multivariate
-  cross-sectional OLS coefficients (with a per-period intercept), normalised.
-* The inner constrained QP ``min 0.5 W'HW + c'W`` with ``sum(W)=1``, ``0<=W<=1``.
-* All six Stata ``e()`` matrices, including the 3-decimal ``roundmat()`` of W.
+    Reproduced: predictor means over ``xperiod`` ignoring missing values;
+    outcome paths over ``mspeperiod``/``resultsperiod``; ``normalize()`` as
+    the sample SD (ddof=1) of ``[treated | controls]``; ``regsval()`` as the
+    diagonal of the sum of squared per-period multivariate cross-sectional
+    OLS coefficients, normalised; the inner QP ``min 0.5 W'HW + c'W`` with
+    ``sum(W)=1``, ``0<=W<=1``; and all six Stata ``e()`` matrices, including
+    the 3-decimal ``roundmat()`` of W.
 
-What is NOT claimed (E2, by design)
------------------------------------
-``synthopt.plugin`` is a C++ interior-point QP solver with a 0.005 constraint
-margin; ``H = Xco' V Xco`` has rank <= K << J, so the QP optimum is NOT unique
-and the plugin stops off the optimal face.  scipy's SLSQP solves it to tighter
-optimality: the reported W agrees with Stata to 3 decimals in every measured
-case, but RMSPE (computed from the exact W) differs by up to 5.6e-4.  E3 /
-bit-for-bit reproduction is therefore excluded; the measured bound is recorded
-in ``tests/conformance/registry.yml``.
-
-Deliberately refused (``UnsupportedError``): ``nested`` / ``allopt`` (Stata's
-closed-source ``ml`` optimiser), ``synth2``, figures, ``keep()``, placebo and
-any inferential quantity (Stata's synth has no ``e(V)``).
+    Notes
+    -----
+    Stata correspondence: ``synth depvar predictors, unit() time() trunit()
+    trperiod()`` (``synth.ado`` v0.0.8). Evidence grade E2, not E3: the
+    reported W agrees with Stata to 3 decimals in every measured case, but
+    RMSPE (computed from the exact W) differs by up to 5.6e-4 because Stata's
+    C++ interior-point QP stops on the optimal face while scipy's SLSQP
+    converges tighter. ``nested``/``allopt`` use Stata's closed-source ``ml``
+    optimiser and cannot be bit-identical; the bound is recorded in
+    ``tests/conformance/registry.yml``. No claim of exact agreement beyond
+    the measured 3-decimal W is made.
+    
 """
 
 from __future__ import annotations
@@ -75,12 +72,68 @@ NUMERICALLY_INACTIVE_QP = frozenset({"sigf", "margin", "bound"})
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class SynthResults(ResultSerialisation):
-    """Outcome of :func:`synth`.
+    """
+    Outcome of :func:`westata.synth` / :meth:`Synth.fit` (Stata ``synth``).
 
-    Field names mirror Stata's ``e()`` matrices verbatim.  Note ``V_matrix``
-    (there is no plain ``e(V)``).  ``synth`` has no coefficient vector, no
-    covariance matrix and no degrees of freedom; those statsmodels-style
-    attributes are deliberately ABSENT rather than fabricated.
+    Field names mirror Stata's ``e()`` matrices verbatim. Note ``V_matrix``
+    (there is no plain ``e(V)``). ``synth`` has no coefficient vector,
+    covariance matrix or degrees of freedom; statsmodels-style attributes are
+    deliberately absent rather than fabricated.
+
+    Attributes
+    ----------
+    V_matrix, W_weights, X_balance, RMSPE, Y_treated, Y_synthetic : arrays/float
+        The six Stata ``e()`` matrices: K x K predictor weights; J x 2
+        (unit number, weight); K x 2 (Treated, Synthetic) raw balance;
+        sqrt(SSE/T0) from the exact W; treated/synthetic outcome paths.
+    unit_names, predictor_names, time_index : tuple or array
+        Control-unit identifiers, predictor labels and T periods.
+    treated_unit, treatment_period, T0 : object, float, int
+        Treated unit, treatment time, number of pre-treatment (MSPE) periods.
+    W_exact : numpy.ndarray
+        Exact unrounded QP solution (diagnostics); the six ``e()`` matrices
+        use rounded weights where Stata does.
+    missing_warnings : tuple of str
+        Stata's ``-ignored for averaging`` warnings from ``missingchecker``.
+    method : {'regression', 'customV', 'nested', 'allopt'}, default='regression'
+        Which V path produced the result. Enum source: n/a (the four
+        literal values assigned in ``_synth_impl``; no module-level
+        constant table).
+    optimizer_settings : dict or None
+        Exposed optimiser settings (``margin``, ``maxiter``, ``sigf``,
+        ``bound`` plus any accepted ``ml`` options).
+    qp_solver : {'SLSQP', 'interior-point'}, default='SLSQP'
+        Which QP solver produced the weights; recorded so the applicable E2
+        bound can be audited (no module-level constant table).
+    unit_labels, unit_codes : tuple
+        Display labels and underlying codes for ``keep()``'s ``_Co_Number``.
+    numerically_inactive : tuple of str
+        Options accepted and recorded but not changing any number.
+    stata_predictor_names : tuple of str
+        Verbatim ``e(V_matrix)`` row/col labels, e.g. ``cigsale(1980(1)1988)``.
+    gap : property -> numpy.ndarray
+        Treatment effect path ``Y_treated - Y_synthetic``.
+    e : property -> dict
+        The six Stata ``e()`` matrices keyed by verbatim name.
+
+    See Also
+    --------
+    synth, Synth : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``synth``. The W matrices match Stata to 3 decimals on measured
+    fixtures; RMSPE differs by up to 5.6e-4 (E2). No inference is fabricated:
+    Stata's ``synth`` has no ``e(V)``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Synth.from_variables(data, unit="state", time="year", depvar="cigsale",
+                                   predictors=["lnincome"], trunit=3, trperiod=1988).fit()
+        res.W_weights   # Stata: synth cigsale lnincome, unit(state) time(year) ...
+    
     """
 
     V_matrix: np.ndarray          # K x K diagonal predictor weights
@@ -133,13 +186,50 @@ class SynthResults(ResultSerialisation):
 
     @property
     def gap(self) -> np.ndarray:
-        """Treatment effect path ``Y_treated - Y_synthetic``."""
+        """
+    Treatment effect path ``Y_treated - Y_synthetic`` (Stata ``synth``).
+
+    Returns
+    -------
+    numpy.ndarray
+        T x 1 difference of the treated and synthetic outcome paths.
+
+    Notes
+    -----
+    Mirrors ``synth``'s counterfactual gap; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.gap   # Stata: graph/keep of the synth gap
+    
+        """
 
         return self.Y_treated - self.Y_synthetic
 
     @property
     def e(self) -> dict[str, np.ndarray | float]:
-        """The six Stata ``e()`` matrices, keyed by their verbatim names."""
+        """
+    The six Stata ``e()`` matrices, keyed by their verbatim names.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray or float
+        Keys ``V_matrix``, ``W_weights``, ``X_balance``, ``RMSPE``,
+        ``Y_treated``, ``Y_synthetic``.
+
+    Notes
+    -----
+    Mirrors ``synth``'s ``e()`` surface; no plain ``e(V)`` exists.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.e["V_matrix"]   # Stata: matrix list e(V_matrix)
+    
+        """
 
         return {
             "V_matrix": self.V_matrix,
@@ -176,7 +266,31 @@ class SynthResults(ResultSerialisation):
         return "\n".join(lines)
 
     def summary(self, style: str = "stata") -> str:
-        """Render the report; ``style`` is accepted for statsmodels parity."""
+        """
+    Render the report; ``style`` is accepted for statsmodels parity.
+
+    Parameters
+    ----------
+    style : str, default='stata'
+        Accepted for interface parity; the report is Stata-style regardless.
+        There is no module-level style enum.
+
+    Returns
+    -------
+    str
+        Compact Stata-style summary with no fabricated inference.
+
+    Notes
+    -----
+    Mirrors ``synth``'s printed summary; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.summary()   # Stata: synth output table
+    
+        """
 
         return str(self)
 
@@ -730,14 +844,57 @@ def _build_matrices(
 # Public estimator
 # --------------------------------------------------------------------------- #
 class Synth:
-    """``synth depvar predictors, unit() time() trunit() trperiod()``.
+    """
+    ``synth depvar predictors, unit() time() trunit() trperiod()`` (Stata ``synth``).
 
-    Class form of :func:`westata.synth` (R2.7).  Stata passes every variable as an
-    option, so construction goes through :meth:`from_variables` rather than
-    ``from_formula`` (R3.2).
+    Class form of :func:`westata.synth` (R2.7). Stata passes every variable
+    as an option, so construction goes through :meth:`from_variables` rather
+    than ``from_formula`` (R3.2). ``fit()`` takes no ``cov_type``: ``synth``
+    reports permutation-style inference from the placebo distribution, not a
+    ``vce()`` switch (R1.5).
 
-    ``fit()`` takes no ``cov_type``: ``synth`` reports permutation-style inference from
-    the placebo distribution, not a ``vce()`` switch (R1.5).
+    Attributes
+    ----------
+    unit, time : str
+        Panel-unit and time column names (Stata ``unit()``/``time()``).
+    depvar, predictors : str, list of str
+        Outcome variable and predictor list.
+    trunit, trperiod : object, float
+        Treated unit and treatment period (``trunit()``/``trperiod()``).
+    counit : list or None
+        Donor pool; ``None`` uses every other unit.
+    xperiod, mspeperiod, resultsperiod : sequence or None
+        Predictor-, MSPE- and results-period windows.
+    customV : sequence or None
+        Optional predictor-weight matrix (``customV()``).
+    nested, allopt : bool
+        Optimizer-path switches forwarded to ``synth``.
+    margin, maxiter, sigf, bound : float, int, int, float
+        Optimizer settings (``margin()``/``maxiter()``/``sigf()``/``bound()``).
+    technique, search : str or None
+        Stata ``ml`` optimizer technique / search options.
+    iterate, nrtolerance, nonrtolerance, difficult : optional
+        Additional Stata ``ml`` convergence controls.
+    unitnames : str or None
+        Optional unit-label variable.
+    keep, replace, figure, placebo : optional
+        Output/plot/placebo switches mirrored from ``synth``.
+    model_name : str
+        ``'synth'``.
+
+    Notes
+    -----
+    Stata correspondence: ``synth`` (``synth.ado``). See the module docstring
+    for the E2 evidence bound and the measured 3-decimal W agreement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Synth.from_variables(data, unit="state", time="year", depvar="cigsale",
+                                 predictors=["lnincome"], trunit=3, trperiod=1988)
+        m.fit()   # Stata: synth cigsale lnincome, unit(state) time(year) trunit(3) trperiod(1988)
+    
     """
 
     model_name = "synth"
@@ -841,7 +998,89 @@ class Synth:
         figure: bool = False,
         placebo: bool = False,
     ) -> "Synth":
-        """Build from a frame and column names -- Stata's ``synth`` syntax."""
+        """
+    Build a ``synth`` estimator from a frame and column names.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel with ``unit``, ``time``, ``depvar`` and predictor columns.
+    unit : str
+    time : str
+    depvar : str
+        Panel-unit, time and outcome column names (Stata ``unit()``,
+        ``time()`` and depvar).
+    predictors : sequence of str
+        Predictor columns; each may use Stata's ``var(period)`` syntax.
+    trunit : object
+        Treated unit identifier (Stata ``trunit()``).
+    trperiod : float
+        Treatment period (Stata ``trperiod()``).
+    counit : sequence of object or None, optional
+        Donor pool; ``None`` uses all other units (Stata ``counit()``).
+    xperiod : sequence of float or None, optional
+    mspeperiod : sequence of float or None, optional
+    resultsperiod : sequence of float or None, optional
+        Predictor-averaging, MSPE and results period lists (Stata options).
+    customV : sequence of float or None, optional
+        User-supplied predictor weights (Stata ``customV()``).
+    unitnames : str or None, optional
+        String column of display labels constant within unit (Stata
+        ``unitnames()``).
+    margin : float, int, int, float
+    maxiter : float, int, int, float
+    sigf : float, int, int, float
+    bound : float, int, int, float
+        QP-plugin settings from ``synth.ado`` (defaults 0.005, 1000, 12, 10).
+        Recorded; they cannot change numbers in our solvers except through
+        the interior-point trajectory (see module docstring).
+    nested : bool, default=False
+    allopt : bool, default=False
+        Algorithm-equivalent outer V search (Stata ``nested``/``allopt``).
+        E2 by construction, not bit-identical to Stata's ``ml``.
+    technique : optional
+    iterate : optional
+    nrtolerance : optional
+    nonrtolerance : optional
+    difficult : optional
+    search : optional
+    trace : optional
+        Stata ``ml`` options accepted and validated; only meaningful with
+        ``nested``/``allopt`` (recorded, not faked).
+    keep : str or None, optional
+        Path for Stata's 5-column ``keep()`` results dataset.
+    replace : bool, default=False
+        Stata ``replace`` for ``keep()``.
+    figure : bool, default=False
+    placebo : bool, default=False
+        Graphics and placebo machinery are deliberately refused as out of
+        scope (graphics and ``synth2`` behaviour).
+
+    Returns
+    -------
+    Synth
+        Constructed estimator.
+
+    Raises
+    ------
+    ConsistencyError, ValueError, TypeError
+        Missing columns/periods, too few controls, malformed predictors, or
+        invalid optimiser settings (matching Stata's refusals where known).
+
+    Notes
+    -----
+    Mirrors Stata's ``synth`` syntax; see :class:`Synth` and the module
+    docstring for the E2 evidence bound.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Synth.from_variables(data, unit="state", time="year", depvar="y",
+                                 predictors=["x"], trunit=1, trperiod=2000)
+        m.fit()   # Stata: synth y x, unit(state) time(year) trunit(1) trperiod(2000)
+    
+        """
 
         frame = data
         columns = [depvar, *list(predictors)]
@@ -882,7 +1121,32 @@ class Synth:
         )
 
     def fit(self) -> SynthResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """
+    Estimate the synthetic control. No ``cov_type`` — see the class docstring.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    SynthResults
+        The six ``e()`` matrices, exact W and the recorded optimiser settings.
+
+    Notes
+    -----
+    Mirrors ``synth``; the QP uses SLSQP or the measured interior-point
+    trajectory depending on the V concentration, with the E2 bound recorded.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Synth.from_variables(data, unit="u", time="t", depvar="y",
+                                   predictors=["x"], trunit=1, trperiod=2000).fit()
+        res.RMSPE   # Stata: synth y x, ... -> e(RMSPE)
+    
+        """
 
         return _synth_impl(
             self._data,
@@ -960,7 +1224,87 @@ def synth(
     placebo: bool = False,
     **unsupported: Any,
 ) -> SynthResults:
-    """Fit Stata's ``synth`` -- thin wrapper over :class:`westata.Synth`."""
+    """
+    Fit Stata's ``synth`` — deprecated thin wrapper over :class:`Synth`.
+
+    ``synth depvar predictors, unit() time() trunit() trperiod()``. Emits a
+    ``DeprecationWarning``; use ``Synth.from_variables`` instead.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel with the named columns.
+    unit : str
+    time : str
+    depvar : str
+        Panel-unit, time and outcome column names.
+    predictors : sequence of str
+        Predictor columns, optionally with ``var(period)`` syntax.
+    trunit : object
+        Treated unit identifier.
+    trperiod : float
+        Treatment period.
+    counit : optional
+    xperiod : optional
+    mspeperiod : optional
+    resultsperiod : optional
+    customV : optional
+    unitnames : optional
+        Donor pool, period lists, custom V and display-label options as in
+        :meth:`Synth.from_variables`.
+    margin : float, int, int, float
+    maxiter : float, int, int, float
+    sigf : float, int, int, float
+    bound : float, int, int, float
+        QP-plugin settings from ``synth.ado``; see the class method.
+    nested : bool, default=False
+    allopt : bool, default=False
+        Algorithm-equivalent outer V search (E2).
+    technique : optional
+    iterate : optional
+    nrtolerance : optional
+    nonrtolerance : optional
+    difficult : optional
+    search : optional
+    trace : optional
+        Stata ``ml`` options; validated and recorded.
+    keep : str or None, optional
+        Path for the ``keep()`` results dataset.
+    replace : bool, default=False
+        Replace an existing ``keep()`` file (Stata ``replace``).
+    figure : bool, default=False
+    placebo : bool, default=False
+        Deliberately refused: graphics and ``synth2`` placebo machinery.
+    **unsupported
+        Rejected with ``UnsupportedError`` so a typo cannot silently change
+        the fit.
+
+    Returns
+    -------
+    SynthResults
+        Carries the six ``e()`` matrices, ``W_exact`` and diagnostics.
+
+    Raises
+    ------
+    UnsupportedError
+        Graphics/placebo requests or unknown options.
+    ConsistencyError, ValueError, TypeError
+        Invalid data or settings, as in :meth:`Synth.from_variables`.
+
+    Notes
+    -----
+    Mirrors ``synth`` (``synth.ado``); measured E2 agreement (W to 3
+    decimals, RMSPE gap up to 5.6e-4). Deprecated wrapper — no new claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = synth(data, unit="state", time="year", depvar="y",
+                    predictors=["x"], trunit=1, trperiod=2000)
+        res.X_balance   # Stata: synth y x, unit(state) time(year) trunit(1) trperiod(2000)
+    
+    """
     import warnings as _warnings
     _warnings.warn(
         "westata.synth() is deprecated (R-N5): use Synth.from_variables() instead. "
@@ -1047,17 +1391,43 @@ def _synth_impl(
     placebo: bool = False,
     **unsupported: Any,
 ) -> SynthResults:
-    """Fit a synthetic control (Stata ``synth``), extended feature set.
+    """
+    Fit a synthetic control (Stata ``synth``), extended feature set.
 
-    Implements Stata's default path plus ``unitnames()``, per-predictor
-    ``var(period)`` windows, ``keep()``, the four optimiser settings and an
-    algorithm-equivalent ``nested`` / ``allopt`` outer V search.  Graphics and
-    ``synth2``'s placebo/LOO remain out of scope.
+    Parameters mirror :meth:`Synth.from_variables`; see that method for the
+    full parameter descriptions. Implements Stata's default path plus
+    ``unitnames()``, per-predictor ``var(period)`` windows, ``keep()``, the
+    four optimiser settings and an algorithm-equivalent ``nested``/``allopt``
+    outer V search. Graphics and ``synth2``'s placebo/LOO are out of scope.
 
-    Evidence grading is per quantity and MEASURED, never assumed: see
-    ``tests/conformance/registry.yml``.  ``nested``/``allopt`` and RMSPE cannot
-    be bit-identical to Stata (closed-source ``ml`` optimiser + rank-deficient
-    QP + non-deterministic C++ plugin); they are E2 by construction.
+    Returns
+    -------
+    SynthResults
+        The fitted synthetic control and diagnostics.
+
+    Raises
+    ------
+    UnsupportedError
+        For ``figure``, ``placebo`` or unknown ``**unsupported`` options.
+    ValueError, TypeError, ConsistencyError
+        Invalid settings, data or specification (as in the public wrapper).
+
+    Notes
+    -----
+    Mirrors ``synth`` (``synth.ado``). Evidence is graded per quantity and
+    MEASURED, never assumed: ``nested``/``allopt`` and RMSPE cannot be
+    bit-identical to Stata (closed-source ``ml`` + rank-deficient QP + C++
+    plugin) and are E2 by construction; see
+    ``tests/conformance/registry.yml``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _synth_impl(data, unit="u", time="t", depvar="y", predictors=["x"],
+                          trunit=1, trperiod=2000)
+        res.method   # Stata: synth y x, unit(u) time(t) trunit(1) trperiod(2000)
+    
     """
 
     if figure:

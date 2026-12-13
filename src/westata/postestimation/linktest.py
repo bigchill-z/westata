@@ -35,16 +35,41 @@ from scipy import stats as scipy_stats
 class LinkTestResults:
     """Pregibon's link test.
 
+    Returned by :func:`linktest` (``linktest.ado``).
+
     Attributes
     ----------
-    t_statistic:
-        ``b[_hatsq] / se[_hatsq]`` from the refitted model (``linktest.ado:131``).
-    df:
-        Residual degrees of freedom of the refit (``linktest.ado:132``).
-    pvalue:
-        Two-sided ``P > |t|``.
-    hat_coefficient, hatsq_coefficient:
-        The two added coefficients.
+    t_statistic : float
+        ``b[_hatsq] / se[_hatsq]`` from the refitted model (``r(t)``).
+    df : float
+        Residual degrees of freedom of the refit (``r(df)``).
+    pvalue : float
+        Two-sided ``P > |t|``; a convenience not returned by Stata.
+    hat_coefficient : float
+        Coefficient on the added linear index ``_hat``.
+    hatsq_coefficient : float
+        Coefficient on the added squared index ``_hatsq``; significance
+        indicates a specification error.
+
+    See Also
+    --------
+    linktest : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``linktest`` (``linktest.ado``), which refits the
+    same model with the linear prediction and its square added. The p-value is
+    two-sided against a t distribution using the REFIT's residual degrees of
+    freedom (``linktest.ado:132``); no Stata-match claim beyond the transcribed
+    ado is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = linktest(model)           # Stata: linktest
+        res.t_statistic, res.pvalue
     """
 
     t_statistic: float
@@ -142,10 +167,23 @@ def _refit(result: Any, frame: pd.DataFrame, response: str, added: list[str]) ->
 def linktest(result: Any) -> LinkTestResults:
     """Stata's ``linktest``.
 
+    Pregibon's link test refits the same model with the linear index ``_hat``
+    and its square ``_hatsq`` added, and reports the t statistic of the squared
+    term (``linktest.ado``). A significant ``_hatsq`` indicates a
+    mis-specified functional form.
+
     Parameters
     ----------
-    result:
-        A fitted result whose linear index is a single ``xb``.
+    result : fitted result
+        A fit whose linear index is a single ``xb`` and that retained its
+        estimation data and response name.
+
+    Returns
+    -------
+    LinkTestResults
+        ``t_statistic``, ``df``, ``pvalue``, ``hat_coefficient`` and
+        ``hatsq_coefficient``. ``to_dict()`` gives ``r(t)``/``r(df)`` (plus a
+        convenience ``p``).
 
     Raises
     ------
@@ -156,10 +194,24 @@ def linktest(result: Any) -> LinkTestResults:
         When the estimation data was not retained, or the refit cannot produce a
         ``_hatsq`` coefficient.
 
+    See Also
+    --------
+    estat_ovtest : Ramsey RESET test for omitted variables.
+
     Notes
     -----
-    The test is two-sided against a t distribution with the REFIT's residual degrees of
-    freedom -- ``linktest.ado:132`` reads ``e(df_r)`` after the refit, not before.
+    Mirrors Stata's ``linktest`` (``linktest.ado``), which is readable source.
+    The p-value is two-sided against a t distribution using the REFIT's residual
+    degrees of freedom (``linktest.ado:132``). Estimators with no single ``xb``
+    (``xt*``, ``iv*``, ``sureg``, ...) are refused as Stata refuses them.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = linktest(model)           # Stata: linktest
+        res.pvalue
     """
 
     model_name = str(getattr(result, "model_name", "") or "").strip().lower()

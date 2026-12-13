@@ -219,23 +219,73 @@ def treatment_balance_summarize(
     exact: tuple[str, ...] = (),
     normalize_counts: bool = False,
 ) -> BalanceSummary:
-    """Balance table comparing raw and matched means/variances.
+    """Covariate balance table; Stata ``tebalance summarize``.
 
-    Two calling forms:
+    Compares raw and matched means/variances via standardized differences
+    ``(m1 - m0) / sqrt((v1 + v0)/2)`` and variance ratios ``v1 / v0`` (m0/v0
+    control, m1/v1 treated). Two calling forms: with a fitted
+    :class:`westata.PsmatchResults`, weights are reused from
+    ``result.match_weights``; in the explicit form they are passed directly.
 
-    ``treatment_balance_summarize(result, covariates=X, names=cov)``
-        ``result`` is a :class:`westata.PsmatchResults` that was fitted with ``generate=``. The
-        match weights come from ``result.match_weights``, so the reuse arithmetic does not have to
-        be repeated by hand::
+    Parameters
+    ----------
+    treatment : Any
+        Treatment indicator (0/1), or a :class:`westata.PsmatchResults` fitted
+        with ``generate=``. In the result form the weights and covariates are
+        reused from the fit, so the reuse arithmetic need not be repeated.
+    covariates : Any, optional
+        Covariate matrix (one column per covariate). May be omitted when
+        ``treatment`` is a result that remembers its covariates.
+    match_weights : Any, optional
+        Control-side matching weights, one per observation: zero for controls
+        never used and for all treated rows. Reused from the result when
+        omitted there; required only for the explicit form.
+    names : list of str, optional
+        Labels for the covariate columns. Defaults to Stata-style names when
+        the result carries them.
+    exact : tuple of str, default=()
+        Covariates whose MATCHED columns reproduce Stata to the printed
+        digits; recorded on the returned summary's ``exact_covariates``.
+    normalize_counts : bool, default=False
+        Reporting convention. ``False`` for matching weights (raw weighted
+        sums, one unit per treated observation split among nearest controls);
+        ``True`` for IPW/ATET weights, which Stata rescales so both sides sum
+        to N/2.
 
-            res = ws.teffects_psmatch(y, d, X, estimand="atet", nneighbor=4, generate="match")
-            ws.tebalance_summarize(res, covariates=X, names=cov)
+    Returns
+    -------
+    BalanceSummary
+        The whole table: per-covariate :class:`BalanceRow` values plus raw and
+        matched observation counts and the treated/control split. ``str()``
+        renders Stata's ``tebalance summarize`` output to the printed digits.
 
-    ``treatment_balance_summarize(treatment, covariates, match_weights=w)``
-        The explicit form. ``match_weights`` holds the control-side matching weights (one per
-        observation: zero for controls never used and for all treated rows).
+    Raises
+    ------
+    ValueError
+        A result was passed without covariates it can reuse.
 
-    ``names`` labels the columns.
+    See Also
+    --------
+    BalanceSummary : The full summary returned.
+    BalanceRow : One covariate's line.
+    westata.teffects_psmatch : Fit the matching model that produces weights.
+
+    Notes
+    -----
+    Corresponds to Stata's ``tebalance summarize`` after ``teffects psmatch``.
+    Matching weights sum to the number of treated observations while spreading
+    over more distinct donors; ``normalize_counts`` selects Stata's IPW
+    reporting convention. All 32 reference cells (``nsw_dw.dta``) reproduce to
+    every printed digit, measured against captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = ws.teffects_psmatch(y, d, X, estimand="atet", nneighbor=4,
+                                  generate="match")
+        summary = ws.tebalance_summarize(res, covariates=X, names=cov)
+        print(summary)   # Stata: tebalance summarize
     """
 
     if hasattr(treatment, "match_weights"):

@@ -45,7 +45,38 @@ __all__ = ["VarWleResults", "var_wle"]
 
 @dataclass(frozen=True)
 class VarWleRow:
-    """One (equation, lag) cell of the ``varwle`` table."""
+    """One (equation, lag) cell of Stata's ``varwle`` table.
+
+    Attributes
+    ----------
+    equation : str
+        Equation name, or ``"All"`` for the pooled-across-equations row.
+    lag : int
+        Lag order whose coefficients are tested.
+    chi2 : float
+        Wald chi-square that this lag's coefficients are jointly zero.
+    df : int
+        Degrees of freedom (number of coefficients tested).
+    pvalue : float
+        Upper-tail chi-square p-value.
+
+    See Also
+    --------
+    VarWleResults : Table of rows.
+
+    Notes
+    -----
+    Corresponds to one cell of Stata's ``varwle`` output. Values were
+    measured against captured StataNow 19.5 output (see :func:`var_wle`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        row = VarWleRow(equation="All", lag=1, chi2=796.2418, df=4, pvalue=0.0)
+        # Stata: "All" row, lag 1 of `varwle` after `var dinf unem, lags(1/2)`
+        row.chi2
+    """
 
     equation: str
     lag: int
@@ -56,7 +87,39 @@ class VarWleRow:
 
 @dataclass(frozen=True)
 class VarWleResults(ResultSerialisation):
-    """``varwle``: Wald tests that each lag's coefficients are jointly zero."""
+    """Stata's ``varwle`` table of Wald lag-exclusion tests.
+
+    Returned by :func:`var_wle`. Each lag yields one row per equation and an
+    ``All`` row pooling that lag across all equations.
+
+    Attributes
+    ----------
+    rows : tuple of VarWleRow
+        One entry per (equation, lag) pair plus an ``All`` row per lag, each
+        with ``equation``, ``lag``, ``chi2``, ``df`` and ``pvalue``.
+    equations : tuple of str
+        Equation names in model order, used to group the printed blocks.
+
+    See Also
+    --------
+    var_wle : Build this result from a fitted VAR.
+    var_granger : Granger-causality Wald tests after a VAR.
+
+    Notes
+    -----
+    Mirrors Stata's ``varwle``. Statistics are built from ``e(V)``, Stata's
+    ML-scale covariance, not the backend's unbiased one. Reference values
+    were measured from captured StataNow 19.5 output after
+    ``var dinf unem, lags(1/2)``: ``All`` lag 1 chi2=796.2418 (df 4), lag 2
+    chi2=187.9991. Values agree at the reported digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = var_wle(fit)  # Stata: varwle
+        result.by_equation()["All"][0].chi2
+    """
 
     rows: tuple[VarWleRow, ...]
     equations: tuple[str, ...]
@@ -125,11 +188,57 @@ def _chi2_cell(value: float) -> str:
 
 
 def var_wle(result: Any) -> VarWleResults:
-    """Wald lag-exclusion tests, as ``varwle``.
+    """Stata's ``varwle``: Wald tests that each lag's coefficients are jointly zero.
 
-    ``result`` must be a fitted VAR exposing the Stata-ordered parameter vector and its
-    covariance (``stata_params`` / ``stata_cov_params``). Using the backend's own ordering
-    would silently test the wrong coefficients.
+    Transcribed from ``varwle.ado:70-100``. For each lag the ado builds a
+    Stata ``test`` of all endogenous variables at that lag in each equation
+    and then across all equations together, producing one row per equation
+    plus an ``All`` row. Because it is a ``test`` on a ``var``, the Wald
+    statistic uses ``e(V)`` (the ML-scale covariance), not the backend's
+    unbiased covariance.
+
+    Parameters
+    ----------
+    result : fitted VAR result
+        A fit exposing the Stata-ordered parameter vector and covariance
+        (``stata_params`` / ``stata_cov_params``), the equation names
+        (``names``) and the lag count (``lags``). Using the backend's own
+        ordering would silently test the wrong coefficients.
+
+    Returns
+    -------
+    VarWleResults
+        ``rows`` holds the chi-square, ``df`` and ``pvalue`` for each
+        (equation, lag) cell plus the ``All`` row per lag;
+        ``by_equation()`` groups them as Stata prints them.
+
+    Raises
+    ------
+    ConsistencyError
+        When the Stata-ordered parameters/covariance, equation names or lags
+        are absent, the covariance has the wrong shape, parameters do not
+        divide evenly across equations, or the VAR has no lags.
+
+    See Also
+    --------
+    var_granger : Granger-causality Wald tests after a VAR.
+    var_lmar : Residual-autocorrelation tests after a VAR.
+
+    Notes
+    -----
+    Mirrors Stata's ``varwle`` (``varwle.ado``). Measured against captured
+    StataNow 19.5 output after ``var dinf unem, lags(1/2)`` on
+    ``macro_swatson.dta``: dinf lag 1=72.72164, unem lag 1=741.8916,
+    ``All`` lag 1=796.2418 and lag 2=187.9991, all at the printed digits.
+    No stronger equality is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VAR.from_formula(["dinf", "unem"], data, lags=2).fit()
+        result = var_wle(fit)  # Stata: varwle
+        result.rows[0].chi2
     """
 
     names = [str(name) for name in getattr(result, "stata_param_names", [])]

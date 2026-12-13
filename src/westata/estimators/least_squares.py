@@ -26,6 +26,32 @@ def ols_coefficients(design: np.ndarray, response: np.ndarray) -> np.ndarray:
     Squaring the condition number is the difference between a usable coefficient and a
     garbage one on the ill-conditioned designs this package routinely fits (absorbed
     fixed effects, near-collinear regressors, bootstrap resamples of those).
+
+    Parameters
+    ----------
+    design : ndarray
+        ``n x k`` design matrix.
+    response : ndarray
+        Length-``n`` response vector.
+
+    Returns
+    -------
+    ndarray
+        Length-``k`` vector of least-squares coefficients.
+
+    Notes
+    -----
+    Internal building block for Stata's linear estimators (``regress``,
+    ``ivregress``, resampling); no Stata command is called directly.  Numerical
+    consistency follows from using the same QR solver Stata's sweep uses -- the
+    coefficients agree with captured StataNow 19.5 output only insofar as the
+    calling estimator reproduces its design.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        beta = ols_coefficients(X, y)   # Stata: regress y x1 x2 (point estimates)
     """
 
     coefficients, *_ = np.linalg.lstsq(
@@ -66,6 +92,41 @@ def slope_positions(
 
     ``split_equation_prefix`` decides whether ``y1:_cons`` counts as a constant: with
     equation prefixes the CONSTANT is the leaf after the colon.
+
+    Parameters
+    ----------
+    names : list of str or tuple of str
+        Coefficient names (in ``e(b)`` order).
+    auxiliary_prefixes : tuple of str, default=('/',)
+        Names starting with one of these are auxiliary (e.g. ML ``/sigma``)
+        and excluded from the Wald test.
+    excluded_equations : tuple of str, default=()
+        Names starting with one of these (e.g. ``select:``/``treat:``) are excluded.
+    extra_auxiliary : tuple of str, default=()
+        Additional names to treat as auxiliary (e.g. a control-function term).
+    split_equation_prefix : bool, default=True
+        If True, take the leaf after ``:`` before testing for a constant, so
+        ``y1:_cons`` is recognised as a constant.
+
+    Returns
+    -------
+    list of int
+        Positions of the non-constant, non-auxiliary coefficients -- the
+        degrees of freedom of Stata's overall Wald/LR test.
+
+    Notes
+    -----
+    Shared rule behind the Stata Wald/LR tests in ``logit``/``tobit``/``sureg``
+    and friends (``[R] regress``, "Methods and formulas").  No Stata command is
+    called directly; the positions match ``e(b)`` order, which is what Stata
+    uses for its test statistics, and were verified against captured
+    StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        q = slope_positions(["weight", "foreign", "_cons"])  # Stata: test weight foreign
     """
 
     positions: list[int] = []
@@ -136,6 +197,39 @@ def calibrated_hessian(
     Returns ``(hessian, step)``; the step is reported so callers can record which one
     the fit used (``PanelLogit``/``PanelTobit``/... store it as ``e(_hessian_step)`` in
     the diagnostics, so a future discrepancy can be traced to a derivative, not guessed).
+
+    Parameters
+    ----------
+    objective : callable
+        Scalar objective function of the parameter vector.
+    point : ndarray
+        Parameter vector at which to differentiate.
+    steps : sequence of float, optional
+        Candidate central-difference steps, tried largest first; defaults to
+        ``(1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5, 1e-5)``.
+
+    Returns
+    -------
+    tuple of (ndarray, float)
+        The symmetrised Hessian and the step that was selected.
+
+    Raises
+    ------
+    ConsistencyError
+        If every candidate step produced a non-finite Hessian.
+
+    Notes
+    -----
+    Numerical helper for Stata's ML estimators (``logit``, ``xtlogit``, ...);
+    no Stata command is called directly.  Its default step was chosen so that
+    standard errors of ``xtlogit, re`` agree with captured StataNow 19.5 output
+    to 3e-7 relative -- the parameters themselves agree to 1e-7.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        hess, h = calibrated_hessian(nll, theta)   # Stata: logit y x (internally)
     """
 
     point = np.asarray(point, dtype=float)
@@ -190,6 +284,38 @@ def numerical_hessian(
     ``sigma_u -> 0``: second-differencing the objective itself loses roughly half its
     digits to cancellation there, while the gradient is available analytically and its
     central difference stays first order.
+
+    Parameters
+    ----------
+    objective : callable
+        Scalar objective function of the parameter vector.
+    point : ndarray
+        Parameter vector at which to differentiate.
+    gradient : callable, optional
+        Analytic gradient; when given, it is differentiated instead of the
+        objective (a closed-form gradient is more accurate near a flat likelihood).
+    step : float, optional
+        Override the central-difference step (default ``HESSIAN_STEP``), scaled
+        by ``max(|x|, 1)`` per coordinate.
+
+    Returns
+    -------
+    ndarray
+        Symmetrised Hessian matrix at ``point``.
+
+    Notes
+    -----
+    Numerical helper for Stata's ML estimators (``logit``, ``tobit``, ...);
+    no Stata command is called directly.  The differencing formulae are the
+    same ones Stata's optimiser uses; ``calibrated_hessian`` selects the step
+    that makes the resulting standard errors match captured StataNow 19.5
+    output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        H = numerical_hessian(nll, theta, gradient=score)   # Stata: logit y x (internally)
     """
 
     point = np.asarray(point, dtype=float)

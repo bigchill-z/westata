@@ -28,11 +28,18 @@ gives 7.6896241 against Stata's 7.6896241, with 96 left and 69 right observation
 bandwidth.
 
 **What is NOT reproduced**: the standard error. The sandwich form, and its equivalence-kernel
-rewrite, both give 0.32163224 against Stata's 0.31709743 -- a 1.4% gap that is not a scaling
+rewrite, both give 0.32163224 against Stata's 0.31709743 -- a 1.4%% gap that is not a scaling
 factor (Stata/ours = 0.98581, not sqrt(n/(n-1)) or any simple adjustment). ``rdrobust`` uses a
 specific variance estimator whose exact weighting this port does not yet match, so
 ``se``/``z``/``p``/the confidence interval are reported as unavailable rather than filled in
 with a number that is nearly right.
+
+Notes
+-----
+Stata correspondence: the SSC command ``rdrobust`` (``rdrobust.ado``), whose numbers are
+available from the local StataNow installation. Numerical consistency: the point estimate and
+effective sample counts are measured exact (7.6896241 vs 7.6896241); the standard error is
+known to differ by about 1.4%% and is reported as unavailable, not claimed to match.
 """
 
 from __future__ import annotations
@@ -113,13 +120,13 @@ def _series_name(value: Any) -> str:
 
 @dataclass(frozen=True)
 class RDRobustResults(ResultSerialisation):
-    """``rdrobust``: sharp RD estimate at a cutoff.
+    """Result of Stata's ``rdrobust``: sharp RD estimate at a cutoff (Stata ``rdrobust``).
 
     ``se``/``z``/``pvalue``/``ci`` are FINITE but carry a measured residual:
     ``variance_matches_stata`` is ``False`` and records that. Measured on the reference fixture with
     ``bwselect(mserd)``, StataNow 19.5 gives ``tau_cl = 0.792567939838`` and
     ``se_tau_cl = 0.099614243828``; this implementation gives ``0.7889566423`` and ``0.086840892116``
-    -- 0.36% and 12.8% respectively. The 0.36% on the point estimate comes from the bandwidth
+    -- 0.36%% and 12.8%% respectively. The 0.36%% on the point estimate comes from the bandwidth
     (0.25826680128627 against Stata's 0.25826680128621), which is now exact.
 
     Do NOT read the ``border.dta`` result below as saying the estimate is always exact: there the
@@ -139,7 +146,7 @@ class RDRobustResults(ResultSerialisation):
 
         V_cl_l = [[496.94559, 225.18263], [225.18263, 167.66193]]
         V_cl_r = [[4303.6294, -1188.4335], [-1188.4335, 336.15059]]
-        sqrt((V_cl_l + V_cl_r)[1,1]) = 69.2861818   == Stata se_tau_cl 69.2861819408
+        sqrt((V_cl_l + V_r)[1,1]) = 69.2861818   == Stata se_tau_cl 69.2861819408
 
     i.e. ``se = sqrt((V_l + V_r)[deriv, deriv])`` in zero-based terms -- the Mata code's
     ``[deriv+1, deriv+1]``. What is NOT recovered is how V_l/V_r are built from the
@@ -152,6 +159,71 @@ class RDRobustResults(ResultSerialisation):
 
     Reporting any of those would be the plausible-but-wrong number this project refuses, so
     the inferential fields stay NaN and the test suite asserts that they do.
+
+    Attributes
+    ----------
+    tau : float
+        ``e(tau_cl)``, the conventional point estimate -- the number Stata's main table prints.
+    tau_bc : float or None
+        ``e(tau_bc)``, the CCT bias-corrected point estimate; ``None`` when it cannot be formed.
+        Measured exact at p=0,1,2 against Stata.
+    se, z, pvalue, ci_lower, ci_upper : float
+        ``e(se_tau_cl)``, its z statistic, two-sided p-value and confidence interval. FINITE
+        but NOT matched: ``variance_matches_stata`` records the measured residual.
+    se_tau_rb, pv_rb, ci_l_rb, ci_r_rb : float
+        ``e(se_tau_rb)``, ``e(pv_rb)``, ``e(ci_l_rb)``/``e(ci_r_rb)``: the ROBUST column (bias-
+        corrected estimate with its own variance). Measured to 14 digits against Stata for
+        ``vce(nn 1)`` (0.17079130274407) and ``vce(hc0)`` (0.15392099628788).
+    variance_matches_stata : bool
+        ``False``: the conventional-column variance is a known non-match (see the discussion above).
+    bandwidth, bias_bandwidth : float
+        Selected estimate and bias bandwidths (``e(h)``/``e(b)``).
+    bandwidth_left, bandwidth_right, bias_bandwidth_left, bias_bandwidth_right : float
+        Per-side bandwidths; they differ under ``bwselect='msetwo'``, otherwise both equal the
+        shared value.
+    cutoff : float
+        The cutoff value ``c()``.
+    nobs, nobs_left, nobs_right : int
+        Total observations and counts on each side.
+    nobs_effective_left, nobs_effective_right : int
+        Effective observations inside each bandwidth.
+    nobs_covariates : float
+        Number of covariates in the adjustment, 0 without ``covs()``.
+    coef_covs : Any or None
+        ``e(coef_covs)``, joint covariate coefficient; ``None`` without covariates.
+    order, bias_order : int
+        Estimation order ``p`` and bias order ``q``.
+    kernel : str
+        Kernel label printed by Stata. Enum source: the kernel accepted by
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+    vce : str
+        Variance estimator name. Enum source: the ``vce`` check in
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+    bwselect : str
+        Selected bandwidth rule. Enum source: ``westata.estimators.rdrobust.ALL_BWSELECTORS``.
+    show_all, show_detail : bool
+        Display flags for Stata's ``all`` and ``detail`` output layouts.
+    outcome_name, running_name : str
+        Variable names for the printed summary.
+
+    See Also
+    --------
+    rdrobust : Compute this result (deprecated function wrapper).
+    RDRobust : Class form of the estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust`` (SSC, ``rdrobust.ado``), fields mirroring its ``e()``
+    returns. Numerical consistency: ``tau_cl`` matched exactly on the fixture; the conventional
+    SE is a measured 12.8%% non-match and flagged via ``variance_matches_stata=False``; the robust
+    SE is measured to 14 digits.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDRobust.from_variables("y", "x", data, bwselect="mserd").fit()
+        res.tau, res.variance_matches_stata   # Stata: rdrobust y x, bwselect(mserd)
     """
 
     tau: float
@@ -235,12 +307,12 @@ class RDRobustResults(ResultSerialisation):
 
     @property
     def vce_method(self) -> str:
-        """Stata's ``VCE method`` cell: the ``vce()`` name uppercased."""
+        """Stata's ``VCE method`` cell: the ``vce()`` name uppercased (Stata ``rdrobust``)."""
         return str(getattr(self, "vce", "nn")).upper()
 
     @property
     def bw_type(self) -> str:
-        """Stata's ``BW type`` cell -- the selector name."""
+        """Stata's ``BW type`` cell -- the selector name (Stata ``rdrobust``)."""
         return str(getattr(self, "bwselect", "mserd"))
 
     def __str__(self) -> str:
@@ -484,7 +556,7 @@ class RDRobustResults(ResultSerialisation):
         return "\n".join(lines)
 
     def to_dict(self) -> dict[str, Any]:
-        """Every reported number, as plain Python values.
+        """Every reported number, as plain Python values (Stata ``rdrobust``).
 
         ``summary()``/``__str__`` are for reading; this is for code. Nested values (coefficients on
         covariates, for instance) are converted to lists so the result is JSON-serialisable.
@@ -507,7 +579,7 @@ class RDRobustResults(ResultSerialisation):
         return out
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per result, one column per reported quantity."""
+        """One row per result, one column per reported quantity (Stata ``rdrobust``)."""
 
         return pd.DataFrame([self.to_dict()])
 
@@ -1472,13 +1544,90 @@ def _side_variance_robust(
 
 
 class RDRobust:
-    """``rdrobust depvar running`` -- local-polynomial RD estimate.
+    """``rdrobust depvar running`` -- local-polynomial RD estimate (Stata ``rdrobust``).
 
-    Class form of :func:`westata.rdrobust` (R2.7).  Stata's command takes two variable
+    Class form of :func:`westata.rdrobust` (R2.7). Stata's command takes two variable
     names plus options, so construction goes through :meth:`from_variables` (R3.2).
 
     ``fit()`` takes no ``cov_type``: ``rdrobust`` has a fixed robust bias-corrected
     variance, not a ``vce()`` switch (R1.5).
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome variable (``depvar``).
+    running : array_like
+        Running variable; the cutoff is subtracted internally.
+    cutoff : float, default=0.0
+        Stata ``c()``, the RD cutoff.
+    bandwidth : float, optional
+        Stata ``h()``; ``None`` selects it via ``rdbwselect``.
+    bias_bandwidth : float, optional
+        Stata ``b()``; ``None`` uses the selector's bias bandwidth.
+    order : int, default=1
+        Local-polynomial order ``p`` (Stata ``p()``).
+    bias_order : int, default=0
+        Bias order ``q`` (Stata ``q()``); 0 means ``p + 1``.
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    covs : array_like, optional
+        Covariates (Stata ``covs()``); rows with missing values are dropped.
+    weights : array_like, optional
+        Estimation weights (Stata ``weights()``).
+    vce : {'nn', 'hc0', 'hc1', 'hc2', 'hc3'}, default='nn'
+        Variance estimator (Stata ``vce()``); ``'nn'`` is Stata's default, with
+        ``nnmatch`` neighbours. Enum source: the ``vce`` check in
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+    nnmatch : int, default=3
+        Number of nearest neighbours for ``vce='nn'`` (Stata ``vce(nn k)``).
+    deriv : int, default=0
+        Derivative reported at the cutoff; only 0 and 1 are supported (Stata ``deriv()``).
+    scalepar : float, default=1.0
+        Scaling applied to the response before fitting (Stata ``scalepar()``).
+    rho : float, optional
+        Bandwidth ratio ``h/b``; given ``rho`` forces ``b = h / rho`` (Stata ``rho()``).
+    bwselect : {'mserd', 'msetwo', 'msesum', 'msecomb1', 'msecomb2', 'cerrd', 'certwo', 'cersum', 'cercomb1', 'cercomb2'} or None, optional
+        Bandwidth selector (Stata ``bwselect()``); ``None`` uses ``mserd``. Enum source: ``westata.estimators.rdrobust.ALL_BWSELECTORS`` (the ten values documented at the ``bwselect()`` check near line 1633).
+    outcome_name : str, optional
+        Variable names for the printed summary.
+    running_name : str, optional
+        Variable names for the printed summary.
+    all_output : bool, default=False
+        Show Stata's ``all`` three-row table layout.
+    detail_output : bool, default=False
+        Show Stata's ``detail`` two-row layout with split interval columns.
+
+    Returns
+    -------
+    RDRobustResults
+        From :meth:`fit`; see that class for the reported attributes.
+
+    Raises
+    ------
+    UnsupportedError
+        If ``deriv`` is not 0/1, ``bwselect`` is not one of the ten selectors, or an
+        unsupported ``kernel``/``vce`` is requested.
+    ValueError
+        If fewer than 10 usable observations remain, or a bandwidth is non-positive.
+
+    See Also
+    --------
+    rdrobust : Deprecated function wrapper over this estimator.
+    RDFuzzy : Fuzzy RD built from two sharp fits.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust depvar running`` (SSC ``rdrobust.ado``); option names map
+    one-to-one to the constructor arguments above. Numerical consistency: see
+    :class:`RDRobustResults` for the measured exact point estimate and known SE non-match;
+    no new claim is made at construction time.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDRobust.from_variables("y", "x", data, bwselect="mserd").fit()
+        res.tau   # Stata: rdrobust y x, bwselect(mserd)
     """
 
     model_name = "rdrobust"
@@ -1556,7 +1705,61 @@ class RDRobust:
         vce: str = "nn",
         nnmatch: int = 3,
     ) -> "RDRobust":
-        """Build from a frame and column names."""
+        """Build from a frame and column names (Stata ``rdrobust depvar running``).
+
+        Parameters
+        ----------
+        outcome : str
+            Name of the outcome column (``depvar``).
+        running : str
+            Name of the running-variable column.
+        data : pandas.DataFrame
+            Frame holding both columns (and any requested covariates/weights).
+        cutoff : float, default=0.0
+            Stata ``c()``.
+        bandwidth : float, optional
+            Stata ``h()``/``b()``; ``None`` selects them.
+        bias_bandwidth : float, optional
+            Stata ``h()``/``b()``; ``None`` selects them.
+        order : int
+            Local-polynomial and bias orders (``p()``/``q()``).
+        bias_order : int
+            Local-polynomial and bias orders (``p()``/``q()``).
+        kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+            Stata ``kernel()``. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+        covariates : sequence of str, optional
+            Covariate column names (Stata ``covs()``).
+        weights : str or array_like, optional
+            A column name or an array of weights (Stata ``weights()``).
+        vce : {'nn', 'hc0', 'hc1', 'hc2', 'hc3'}, default='nn'
+            Variance estimator (Stata ``vce()``). Enum source: the ``vce`` check in
+            ``westata.estimators.rdrobust._rdrobust_impl``.
+        nnmatch : int, default=3
+            Neighbours for ``vce='nn'``.
+
+        Returns
+        -------
+        RDRobust
+            An estimator ready for :meth:`fit`.
+
+        Raises
+        ------
+        ConsistencyError
+            If a named outcome, running or weight column is absent from ``data``.
+
+        Notes
+        -----
+        Stata correspondence: ``rdrobust depvar running``; column names map to Stata variable names.
+        Numerical consistency: no computation happens here; see :class:`RDRobustResults` for the
+        estimator's measured agreement with Stata.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = RDRobust.from_variables("y", "x", data, bwselect="mserd")
+            model.fit()   # Stata: rdrobust y x, bwselect(mserd)
+        """
 
         frame = data
         missing = [name for name in [outcome, running] if name not in frame.columns]
@@ -1588,7 +1791,7 @@ class RDRobust:
         )
 
     def fit(self, *, level: float | None = None) -> RDRobustResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring.
+        """Estimate the sharp RD effect and return an :class:`RDRobustResults` (Stata ``rdrobust``).
 
         ``deriv``, ``scalepar`` and ``rho`` ARE APPLIED HERE rather than inside the estimation core, because each is a
         POST-PROCESSING step on a fit the core already knows how to produce. MEASURED on StataNow 19.5 (400 rows):
@@ -1603,6 +1806,38 @@ class RDRobust:
         changes the BIAS bandwidth. ``deriv(1)`` reports the first DERIVATIVE at the cutoff (tau 2.7888315 with its own
         bandwidths) and is refused here rather than approximated: it needs a different local-polynomial order, not a
         rescaling of this one.
+
+        Parameters
+        ----------
+        level : float, optional
+            Confidence level as a fraction (0.95 == 95%%); ``None`` uses Stata's default.
+
+        Returns
+        -------
+        RDRobustResults
+            Carries ``tau``, ``tau_bc``, ``bandwidth``/``bias_bandwidth``, effective sample
+            counts and the inferential fields (see the result class for domains).
+
+        Raises
+        ------
+        UnsupportedError
+            If ``deriv`` is not 0/1 or a stored selector/kernel/vce is unsupported.
+        ValueError
+            If the bandwidth or observation count is invalid.
+
+        Notes
+        -----
+        Stata correspondence: ``rdrobust`` with the options stored on this object; the post-processing
+        measurements above are from StataNow 19.5. Numerical consistency: ``tau_cl`` reproduced
+        exactly on the reference fixture; the conventional SE is a measured non-match (see
+        :class:`RDRobustResults`).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = model.fit(level=0.95)   # Stata: rdrobust y x, level(95)
+            res.tau
         """
 
         # `rho` IS ACCEPTED AND SILENTLY IGNORED, WHICH IS THE SAME DEFECT `bias_bandwidth` HAD.
@@ -1678,7 +1913,51 @@ class RDRobust:
 
 @dataclass(frozen=True)
 class RDFuzzyResults:
-    """A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from."""
+    """A fuzzy RD fit: the Wald ratio plus the two sharp fits it was built from (Stata ``rdrobust ..., fuzzy()``).
+
+    Attributes
+    ----------
+    tau : float
+        The fuzzy Wald ratio ``tau_y / tau_treatment``, measured at a COMMON bandwidth.
+    se, pvalue, ci_lower, ci_upper : float
+        Delta-method standard error, two-sided normal p-value and confidence interval. The
+        covariance between the two sharp fits is treated as zero (``covariance_treated_as_zero``),
+        so the SE is an approximation.
+    first_stage, first_stage_se : float
+        Treatment jump and its SE (``e(tau_cl)`` of the treatment fit).
+    reduced_form, reduced_form_se : float
+        Outcome jump and its SE (``e(tau_cl)`` of the outcome fit).
+    bandwidth : float
+        Common bandwidth of both fits.
+    nobs, nobs_effective_left, nobs_effective_right : int
+        Observation and effective-sample counts.
+    cutoff : float
+        The cutoff value.
+    level : float
+        Confidence level as a fraction (0.95 == 95%%).
+    kernel : str
+        Kernel label. Enum source: the kernel accepted by
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+    covariance_treated_as_zero : bool
+        Always ``True`` here: the two fits are computed independently.
+
+    See Also
+    --------
+    rd_fuzzy : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust y x, fuzzy(tr)`` (SSC command). Numerical consistency:
+    measured on StataNow 19.5 (500 observations), the ratio at the common bandwidth reproduces
+    Stata's 0.78915; the SE is documented as an approximation because the covariance is set to zero.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rd_fuzzy(y, x, tr)   # Stata: rdrobust y x, fuzzy(tr)
+        res.tau, res.first_stage
+    """
 
     tau: float
     se: float
@@ -1720,7 +1999,7 @@ class RDFuzzyResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per result, one column per reported quantity."""
+        """One row per result, one column per reported quantity (Stata ``rdrobust ..., fuzzy()``)."""
 
         return pd.DataFrame([self.to_dict()])
 
@@ -1740,7 +2019,7 @@ def rd_fuzzy(
     weights: Any = None,
     level: float | None = None,
 ) -> "RDFuzzyResults":
-    """Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth.
+    """Fuzzy regression discontinuity: the Wald ratio of two sharp fits at ONE bandwidth (Stata ``rdrobust ..., fuzzy()``).
 
     MEASURED on StataNow 19.5 (500 observations, imperfect compliance, cutoff 0):
 
@@ -1755,6 +2034,63 @@ def rd_fuzzy(
 
     THE STANDARD ERROR TREATS THE COVARIANCE AS ZERO, because the two fits are computed independently here. That
     makes it an approximation; stating it is better than reporting a number whose smallness a reader cannot see.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome variable.
+    running : array_like
+        Running variable.
+    treatment : array_like
+        Treatment/compliance variable (Stata ``fuzzy()``).
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    bandwidth : float, optional
+        Common bandwidth for both fits; ``None`` selects one.
+    bias_bandwidth : float, optional
+        Common bias bandwidth.
+    order : int, default=1
+        Local-polynomial order ``p``.
+    bias_order : int, default=0
+        Bias order ``q``; 0 means ``p + 1``.
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    covs : array_like, optional
+        Covariates (Stata ``covs()``).
+    weights : array_like, optional
+        Estimation weights.
+    level : float, optional
+        Confidence level as a fraction (0.95 == 95%); ``None`` uses the default.
+
+    Returns
+    -------
+    RDFuzzyResults
+        Carries ``tau``, ``se``, ``ci_lower``/``ci_upper``, ``first_stage`` and
+        ``reduced_form``; ``covariance_treated_as_zero`` is always ``True``.
+
+    Raises
+    ------
+    ValueError
+        If the first stage has a zero or numerically negligible discontinuity, so the
+        Wald ratio is undefined.
+
+    See Also
+    --------
+    RDFuzzy : Class form of this command.
+    rdrobust : The underlying sharp estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust y x, fuzzy(tr)`` (SSC ``rdrobust.ado``). Numerical
+    consistency: the fuzzy point estimate is measured to match Stata (0.78915) when both fits use
+    the fuzzy-selected bandwidth; the SE is an explicitly documented approximation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rd_fuzzy(y, x, tr)   # Stata: rdrobust y x, fuzzy(tr)
+        res.tau
     """
 
     import numpy as np
@@ -1847,7 +2183,65 @@ def rdrobust(
     level: float | None = None,
     scalepar: float = 1.0,
 ) -> RDRobustResults:
-    """Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.Rdrobust`."""
+    """Fit Stata's ``rdrobust`` -- thin wrapper over :class:`westata.RDRobust` (deprecated).
+
+    This function is deprecated (R-N5): use ``RDRobust.from_variables(...).fit()`` instead. It will
+    be removed in the next release.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome variable (``depvar``).
+    running : array_like
+        Running variable.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    bandwidth : float, optional
+        Stata ``h()``/``b()``; ``None`` selects them.
+    bias_bandwidth : float, optional
+        Stata ``h()``/``b()``; ``None`` selects them.
+    order : int
+        Local-polynomial and bias orders (``p()``/``q()``).
+    bias_order : int
+        Local-polynomial and bias orders (``p()``/``q()``).
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    covs : array_like, optional
+        Covariates (Stata ``covs()``). Note: ``weights`` is accepted by the class but not
+        forwarded by this deprecated wrapper.
+    weights : array_like, optional
+        Estimation weights; accepted for signature compatibility but not forwarded here.
+    level : float, optional
+        Confidence level as a fraction (0.95 == 95%).
+    scalepar : float, default=1.0
+        Scaling applied to the response (Stata ``scalepar()``).
+
+    Returns
+    -------
+    RDRobustResults
+        Same result as :class:`RDRobust`; see it for attribute domains.
+
+    Raises
+    ------
+    DeprecationWarning
+        Always emitted on call, directing callers to ``RDRobust``.
+
+    See Also
+    --------
+    RDRobust : The supported class form of this estimator.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust depvar running`` (SSC command). Numerical consistency:
+    identical to :class:`RDRobust`; the wrapper adds no arithmetic.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdrobust(y, x, bwselect="mserd")   # Stata: rdrobust y x, bwselect(mserd)
+        res.tau
+    """
     import warnings as _warnings
     _warnings.warn(
         "westata.rdrobust() is deprecated (R-N5): use RDRobust.from_variables() instead. "
@@ -1895,7 +2289,7 @@ def _rdrobust_impl(
     level: float | None = None,
     scalepar: float = 1.0,
 ) -> RDRobustResults:
-    """Sharp RD estimate at ``cutoff``.
+    """Sharp RD estimate at ``cutoff`` -- the core behind Stata's ``rdrobust``.
 
     ``bandwidth=None`` delegates to :func:`westata.rdbwselect` with ``bwselect="mserd"`` -- Stata's
     default selector -- and takes the larger of the two side-specific values as the common bandwidth
@@ -1908,6 +2302,75 @@ def _rdrobust_impl(
     remains only as a fallback when rdbwselect cannot produce a finite value.
 
     Pass a number to override the selection entirely.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable; must have equal finite lengths after cleaning.
+    running : array_like
+        Outcome and running variable; must have equal finite lengths after cleaning.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    bandwidth : float, optional
+        Stata ``h()``/``b()``; ``None`` selects via ``rdbwselect``.
+    bias_bandwidth : float, optional
+        Stata ``h()``/``b()``; ``None`` selects via ``rdbwselect``.
+    rho : float, optional
+        Stata ``rho()``: forces ``b = h / rho``.
+    order : int
+        Estimation and bias orders (``p()``/``q()``).
+    bias_order : int
+        Estimation and bias orders (``p()``/``q()``).
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: the kernel check in ``westata.estimators.rdrobust._rdrobust_impl``.
+    covs : array_like, optional
+        Covariates and weights (Stata ``covs()``/``weights()``).
+    weights : array_like, optional
+        Covariates and weights (Stata ``covs()``/``weights()``).
+    vce : {'nn', 'hc0', 'hc1', 'hc2', 'hc3'}, default='nn'
+        Variance estimator (Stata ``vce()``). Enum source: the ``vce`` check in
+        ``westata.estimators.rdrobust._rdrobust_impl``.
+    nnmatch : int, default=3
+        Neighbours for ``vce='nn'``.
+    bwselect : {'mserd', 'msetwo', 'msesum', 'msecomb1', 'msecomb2', 'cerrd', 'certwo', 'cersum', 'cercomb1', 'cercomb2'}, default='mserd'
+        Bandwidth selector (Stata ``bwselect()``). Enum source: ``westata.estimators.rdrobust.ALL_BWSELECTORS`` (the ten values documented at the ``bwselect()`` check near line 1633).
+    bandwidth_left : float, optional
+        Per-side overrides used by ``bwselect='msetwo'``.
+    bandwidth_right : float, optional
+        Per-side overrides used by ``bwselect='msetwo'``.
+    bias_bandwidth_left : float, optional
+        Per-side overrides used by ``bwselect='msetwo'``.
+    bias_bandwidth_right : float, optional
+        Per-side overrides used by ``bwselect='msetwo'``.
+    level : float, optional
+        Confidence level as a fraction.
+    scalepar : float, default=1.0
+        Scaling applied to the response (Stata ``scalepar()``).
+
+    Returns
+    -------
+    RDRobustResults
+        The sharp RD estimate and selected bandwidths (see that class for attribute domains).
+
+    Raises
+    ------
+    ConsistencyError, ValueError, UnsupportedError
+        Mismatched array lengths, fewer than 10 usable observations, non-positive
+        bandwidths, or unsupported ``kernel``/``vce``/``bwselect``/``deriv`` values.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust`` (SSC ``rdrobust.ado``); selector delegated to
+    ``rdbwselect``. Numerical consistency: selected ``h`` measured exact to 1e-13 against
+    StataNow 19.5 and feeding Stata's exact ``h`` reproduces ``tau`` to 1e-14; see
+    :class:`RDRobustResults` for the known SE non-match.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _rdrobust_impl(y, x, bwselect="mserd")   # Stata: rdrobust y x
+        res.tau
     """
 
     # Stata declares q(real 0); 0 means "use p+1". Resolve once so the result reports what ran.
@@ -2346,10 +2809,39 @@ def _rdrobust_impl(
     )
 
 class RDFuzzy:
-    """Class form of :func:`rd_fuzzy` (R2.7).
+    """Class form of :func:`rd_fuzzy` (Stata ``rdrobust ..., fuzzy()``).
 
     The plain function returns :class:`RDFuzzyResults`; the other RD entry points expose a class with
     ``from_variables(...).fit()``, so this mirrors them rather than leaving fuzzy as the only function-only command.
+
+    Attributes
+    ----------
+    response, running, treatment : array-like
+        Outcome, running variable and (binary) treatment indicator.
+    cutoff : float, default=0.0
+        Cutoff ``c()``.
+    bandwidth, bias_bandwidth : float or None
+        Bandwidth and bias bandwidth; ``None`` lets ``rdrobust`` select them.
+    order, bias_order : int, default=1 and 0
+        Local-polynomial order ``p`` and bias order ``q``.
+    kernel : str, default='triangular'
+        Kernel function (Stata ``kernel()``).
+    covs, weights : array-like or None
+        Covariates and weights.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level()``).
+
+    Notes
+    -----
+    Stata correspondence: ``rdrobust y x, fuzzy(tr)`` (SSC command); see :func:`rd_fuzzy` for the
+    numerical-consistency statement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDFuzzy.from_variables("y", "x", "tr", data).fit()   # Stata: rdrobust y x, fuzzy(tr)
+        res.tau
     """
 
     def __init__(
@@ -2397,7 +2889,7 @@ class RDFuzzy:
         kernel: str = "triangular",
         level: float = 0.95,
     ) -> "RDFuzzy":
-        """Build from a frame and column names."""
+        """Build a fuzzy RD fit from a frame and three column names (Stata ``rdrobust ..., fuzzy()``)."""
 
         return cls(
             data[response].to_numpy(dtype=float),

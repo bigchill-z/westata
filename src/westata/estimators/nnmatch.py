@@ -1,49 +1,32 @@
-"""``teffects nnmatch``: the function form, and the retired second class.
+"""
+    ``teffects nnmatch``: the function form, and the retired second class.
 
-STATUS AFTER CONSOLIDATION (0.7.12).  There used to be TWO public implementations of
-``teffects nnmatch``: ``NearestNeighbourMatching`` in
-:mod:`westata.estimators.treatreg_effects` and this module.  They had different
-constructors, different result types and, for a while, different numbers.  There is now
-ONE: :class:`~westata.estimators.treatreg_effects.NearestNeighbourMatching`, which
-reproduces Stata's standard errors to machine precision for both the ATE and the ATET at
-nneighbor(1) and nneighbor(3).
+    After consolidation there is ONE public implementation —
+    :class:`westata.NearestNeighbourMatching` in ``treatreg_effects`` — which
+    reproduces Stata's standard errors to machine precision for ATE and ATET
+    at nneighbor(1) and (3). :class:`TreatmentEffectsNnmatch` here is a
+    deprecated forwarder removed in 0.8; :func:`treatment_effects_nnmatch`
+    and :class:`NnmatchResults` are not deprecated and keep the ``caliper``
+    plumbing for callers that use it.
 
-``TreatmentEffectsNnmatch`` in this module is kept as a DEPRECATED forwarder to that class
-and is removed in 0.8.  :func:`treatment_effects_nnmatch` and :class:`NnmatchResults` are
-NOT deprecated: the function form still owns the ``caliper`` plumbing for callers that use
-it, and its behaviour is unchanged.
+    The tie rule decides the point estimate: Stata matches on Mahalanobis
+    distance ||x_i - x_j||^2 with the inverse sample covariate covariance
+    and, when several controls sit at the same minimum distance, uses ALL of
+    them and averages. With the first-tie-only rule the nsw_dw ATET is
+    2277.0212; using all ties gives 2453.0763, Stata's value. ``caliper()``
+    is an absolute distance cap; a treated unit with no match inside it
+    raises rather than silently borrowing a distant control (Stata's
+    "no matches").
 
-The notes below describe how the numbers were established; they still hold.
-
-The report's C15-03 recorded this as "NNMATCH has no caliper parameter", implying the
-estimator existed and only one option was missing. It did not exist at all -- there was no
-nnmatch implementation -- so the option could not have been added in isolation.
-
-Reference from a live ``teffects nnmatch (re78 <8 covariates>) (treat), atet`` on nsw_dw.dta:
-
-    nneighbor(1) : ATET = 2453.0763
-    nneighbor(4) : ATET = 2060.4859
-
-THE TIE RULE, which is what makes the first number reproducible. Stata matches on the
-Mahalanobis distance ||x_i - x_j||^2 with the inverse of the sample covariate covariance
-(``metric = mahalanobis`` per ``e(metric)``), and when several controls sit at the SAME minimum
-distance it uses ALL of them and averages:
-
-    n(1), first tied control only   : 2277.0212
-    n(1), all tied controls         : 2453.0763   <- Stata
-
-47 of the 185 treated units have ties here, so the difference is not a rounding detail. This is
-the same rule found in ``teffects_psmatch`` (round 52); the two estimators differ in their
-distance metric, not in how they break ties.
-
-NOTE ON A REPORTED NUMBER: the gap report lists "ATET 2277.021" against Stata's 2639.865 for
-``teffects psmatch``. 2277.0212 is exactly the value produced by Mahalanobis matching WITH the
-first-tie-only rule -- i.e. an nnmatch computation, not a broken psmatch. The two cases in the
-report had been cross-wired.
-
-``caliper()`` is implemented as an absolute distance cap; matches beyond it are dropped and a
-treated unit with no control inside the caliper raises rather than silently borrowing a distant
-one, which is what Stata reports as "no matches".
+    Notes
+    -----
+    Stata correspondence: ``teffects nnmatch`` (builtin estimator; behaviour
+    reconstructed from live StataNow 19.5 output and the project's reference
+    scripts). The AI-robust variance was confirmed exact by inverting
+    Stata's ``e(V)``: ``{self + 2 same-arm neighbours}`` at ``ddof=1``
+    reproduces it to 2.0e-16..4.8e-16 for ATE/ATET at nneighbor(1)/(3). No
+    claim of agreement for specifications that were not measured.
+    
 """
 
 from __future__ import annotations
@@ -64,7 +47,55 @@ __all__ = ["NnmatchResults", "treatment_effects_nnmatch"]
 
 @dataclass(frozen=True)
 class NnmatchResults(ResultSerialisation):
-    """``teffects nnmatch``: ATET from Mahalanobis nearest-neighbour matching."""
+    """
+    ``teffects nnmatch``: result of Mahalanobis nearest-neighbour matching.
+
+    Returned by :func:`treatment_effects_nnmatch` (not by the deprecated
+    class). Field names follow Stata's ``teffects nnmatch`` output.
+
+    Attributes
+    ----------
+    ate : float
+        The selected estimand: ATE by default, ATET when requested.
+    atet : float
+        Always the average over the treated, even when ``estimand='ate'``;
+        measured on StataNow 19.5 (ATE 2.16753379 vs ATET 2.06749004).
+    estimand : {'ate', 'atet'}, default='ate'
+        Which value ``ate`` holds. No module-level enum constant; the set is
+        checked in ``_teffects_nnmatch_impl``.
+    nobs, treated, controls : int
+        Sample size, treated and control counts.
+    nneighbor : int
+        Requested number of neighbours (Stata ``nneighbor()``).
+    matches_min, matches_max : int
+        Matched-set sizes after ties (Stata's ``min``/``max`` header).
+    metric : str, default='mahalanobis'
+        Distance metric (``e(metric)``); ``mahalanobis`` is the default.
+    caliper : float
+        Absolute distance cap; ``inf`` means no cap (Stata default).
+    se, z, pvalue, ci_lower, ci_upper : float
+        AI-robust standard error, z statistic, two-sided p-value and 95%
+        interval.
+    statistic : property -> float
+        Stata's name for the reported point estimate (``ate``).
+
+    See Also
+    --------
+    treatment_effects_nnmatch : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``; the AI-robust variance was confirmed to
+    machine precision against StataNow 19.5 on measured fixtures.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = treatment_effects_nnmatch(y, t, X, estimand="atet")
+        res.statistic, res.se   # Stata: teffects nnmatch (y x) (t), atet
+    
+    """
 
     ate: float
     nobs: int
@@ -92,38 +123,74 @@ class NnmatchResults(ResultSerialisation):
 
     @property
     def statistic(self) -> float:
-        """Stata's name for the reported point estimate."""
+        """
+    Stata's name for the reported point estimate.
+
+    Returns
+    -------
+    float
+        The ``ate`` field (the selected estimand).
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``'s coefficient row; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.statistic   # Stata: e(b) of teffects nnmatch
+    
+        """
 
         return self.ate
 
 
 class TreatmentEffectsNnmatch:
-    """DEPRECATED alias of :class:`westata.NearestNeighbourMatching`; removed in 0.8.
+    """
+    DEPRECATED alias of :class:`westata.NearestNeighbourMatching`; removed in 0.8.
 
-    TWO PUBLIC CLASSES SHIPPED FOR ONE STATA COMMAND.  ``NearestNeighbourMatching`` (in
-    ``treatreg_effects``) and this class were separate implementations of
-    ``teffects nnmatch`` with different constructors, different result types and, for a
-    while, different numbers: this one returned the ATE when asked for the ATET (its
-    ``estimand`` was accepted, then dropped by ``from_variables``) while the other carried
-    a standard error 7e-02 away from Stata's.
+    There used to be two public implementations of ``teffects nnmatch`` with
+    different constructors, result types and numbers. This name now forwards
+    construction and ``fit()`` to the single implementation, so ``estimand``
+    is honoured, ``metric`` is available, and the numbers are Stata's to
+    machine precision (measured ATE 1.6e-15/2.4e-15, ATET 3.7e-15/1.7e-15 at
+    nneighbor 1 and 3). ``fit()`` returns
+    :class:`westata.TreatmentEffectResults` (``.estimate``/``.std_err``)
+    instead of :class:`NnmatchResults`; use :func:`treatment_effects_nnmatch`
+    for the unchanged function form.
 
-    There is now ONE implementation.  This name forwards construction and ``fit()`` to
-    :class:`~westata.estimators.treatreg_effects.NearestNeighbourMatching`, so ``estimand``
-    is honoured, ``metric`` is available, and the numbers are Stata's to machine precision
-    (measured: ATE 1.6e-15 / 2.4e-15, ATET 3.7e-15 / 1.7e-15 at nneighbor 1 and 3).
+    Attributes
+    ----------
+    response, treatment, covariates : array-like
+        Outcome, binary treatment indicator and covariate matrix.
+    nneighbor : int, default=1
+        Number of matched controls (Stata ``nneighbor()``).
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``); ``None`` is no cap.
+    tie_tolerance : float, default=1e-10
+        Distance within which controls count as tied.
+    weights, weight_type : array-like or None, str or None
+        Observation weights and their Stata type (``fweight``/``aweight``/...).
+    estimand : str, default='ate'
+        Which effect to report: {'ate', 'atet'} (Stata ``ate``/``atet``).
+        Enum source: n/a (checked in the forwarded ``NearestNeighbourMatching``
+        implementation; no module-level constant).
+    model_name : str
+        Fixed to ``'teffects_nnmatch'``.
 
-    WHAT CHANGED FOR CALLERS.  ``fit()`` returns
-    :class:`~westata.estimators.treatreg_effects.TreatmentEffectResults`:
+    Notes
+    -----
+    Stata correspondence: ``teffects nnmatch``. The forwarding implementation
+    reproduces Stata's SEs to machine precision on measured fixtures.
 
-        .ate / .atet      ->  .estimate   (plus .estimand telling you which it is)
-        .se               ->  .std_err
-        .z, .pvalue       ->  unchanged
-        .ci_lower/.ci_upper -> unchanged
-        .matches_min/.matches_max -> recorded in .estimator as min=/max=
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-    ``NnmatchResults`` itself is unchanged and still returned by
-    :func:`treatment_effects_nnmatch`, which also keeps the ``fweight`` path
-    (``weights``/``weight_type``).  ``metric`` is now available here as well.
+        m = TreatmentEffectsNnmatch(y, t, X, estimand="atet")
+        m.fit()   # Stata: teffects nnmatch (y x) (t), atet
+    
     """
 
     model_name = "teffects_nnmatch"
@@ -176,11 +243,50 @@ class TreatmentEffectsNnmatch:
         estimand: str = "ate",
         metric: str = "mahalanobis",
     ) -> "TreatmentEffectsNnmatch":
-        """Build from a frame and column names, FORWARDING every option.
+        """
+    Build from a frame and column names, forwarding every option (deprecated alias).
 
-        ``estimand`` used to reach this signature and stop there -- the value was accepted,
-        never validated and never passed to the constructor, so asking for the ATET returned
-        the ATE.  That is why this method now delegates instead of re-implementing.
+    ``estimand`` used to stop at this signature and be dropped — asking for
+    the ATET returned the ATE. This method now delegates instead of
+    re-implementing.
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Column names of the outcome and binary treatment.
+    data : pandas.DataFrame
+        Estimation frame.
+    covariates : sequence of str or None, optional
+        Covariate columns.
+    nneighbor : int, default=1
+        Number of neighbours (Stata ``nneighbor()``).
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``); ``None`` is no cap.
+    tie_tolerance : float, default=1e-10
+        Absolute distance within which controls count as tied.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report. No module-level enum constant; checked in the
+        forwarded implementation.
+    metric : str, default='mahalanobis'
+        Distance metric; only meaningful on the consolidated implementation.
+
+    Returns
+    -------
+    TreatmentEffectsNnmatch
+        Constructed deprecated forwarder.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``; see :class:`TreatmentEffectsNnmatch`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = TreatmentEffectsNnmatch.from_variables("y", "t", data, covariates=["x"])
+        m.fit()   # Stata: teffects nnmatch (y x) (t)
+    
         """
 
         missing = [name for name in [outcome, treatment] if name not in data.columns]
@@ -206,7 +312,33 @@ class TreatmentEffectsNnmatch:
         return built
 
     def fit(self, *, level: float | None = None) -> Any:
-        """Fit through the single implementation that exists."""
+        """
+    Fit through the single implementation that exists (deprecated alias).
+
+    Parameters
+    ----------
+    level : float or None, optional
+        Confidence level as a fraction; ``None`` uses 0.95 (Stata
+        ``level(#)``).
+
+    Returns
+    -------
+    westata.TreatmentEffectResults
+        The consolidated result with ``.estimate``/``.std_err``.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``; emits a ``DeprecationWarning`` and no longer
+    returns :class:`NnmatchResults`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = TreatmentEffectsNnmatch(y, t, X).fit()
+        res.estimate   # Stata: teffects nnmatch (y x) (t)
+    
+        """
 
         warnings.warn(
             "TreatmentEffectsNnmatch is deprecated and will be removed in 0.8; use "
@@ -256,7 +388,45 @@ def treatment_effects_nnmatch(
     caliper: float | None = None,
     tie_tolerance: float = 1e-10,
     estimand: str = "ate",) -> NnmatchResults:
-    """Fit Stata's ``teffects nnmatch`` -- thin wrapper over :class:`TeffectsNnmatch`."""
+    """
+    Fit Stata's ``teffects nnmatch`` — thin wrapper over the consolidated class.
+
+    Parameters
+    ----------
+    response : array-like
+    treatment : array-like
+    covariates : array-like
+        Outcome, 0/1 treatment and ``(n, k)`` covariate matrix.
+    nneighbor : int, default=1
+        Number of neighbours (Stata ``nneighbor()``).
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``); ``None`` means no cap.
+    tie_tolerance : float, default=1e-10
+        Absolute distance within which controls count as tied.
+    estimand : {'ate', 'atet'}, default='ate'
+        Which effect to report; both are computed. No module-level enum
+        constant; the set is checked in ``_teffects_nnmatch_impl``.
+
+    Returns
+    -------
+    NnmatchResults
+        Carries ``ate``/``atet``, match counts, caliper and AI-robust
+        inference.
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``. Mahalanobis distance with all tied controls
+    reproduces the measured nsw_dw ATET (2453.0763); the caliper cap reproduces
+    Stata's "no matches" refusal.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = treatment_effects_nnmatch(y, t, X, nneighbor=1, estimand="atet")
+        res.atet   # Stata: teffects nnmatch (y x) (t), atet
+    
+    """
 
     return _teffects_nnmatch_impl(
         response,
@@ -279,10 +449,45 @@ def _teffects_nnmatch_impl(
     estimand: str = "ate",
     tie_tolerance: float = 1e-10,
 ) -> NnmatchResults:
-    """ATET by Mahalanobis-distance nearest-neighbour matching.
+    """
+    ATET/ATE by Mahalanobis-distance nearest-neighbour matching (implementation).
 
-    ``caliper`` caps the distance a match may have; ``None`` means no cap (Stata's default).
-    ``tie_tolerance`` is the absolute distance within which two controls count as equally near.
+    ``caliper`` caps the distance a match may have; ``None`` means no cap
+    (Stata's default). ``tie_tolerance`` is the absolute distance within
+    which two controls count as equally near. All controls at the k-th
+    smallest distance are matches — the tie rule that turns 2277.0212 into
+    Stata's 2453.0763. The AI-robust variance uses the Abadie-Imbens reuse
+    term with a conditional variance from ``{self + 2 same-arm neighbours}``
+    at ``ddof=1``, independent of ``nneighbor``.
+
+    Parameters mirror :func:`treatment_effects_nnmatch`; see that function
+    for descriptions.
+
+    Returns
+    -------
+    NnmatchResults
+        The selected estimand, both effects and inference.
+
+    Raises
+    ------
+    ConsistencyError, ValueError
+        Shape disagreement, treatment not 0/1, ``nneighbor < 1``, a
+        non-positive caliper, too few controls, or no control inside the
+        caliper (Stata's "no matches").
+
+    Notes
+    -----
+    Mirrors ``teffects nnmatch``. The variance construction was confirmed
+    exact by inverting Stata's ``e(V)`` on measured fixtures (relative
+    error 2.0e-16..4.8e-16 for ATE/ATET at nneighbor 1 and 3).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _teffects_nnmatch_impl(y, t, X, estimand="atet")
+        res.se   # Stata: teffects nnmatch (y x) (t), atet
+    
     """
 
     y = np.asarray(response, dtype=float).reshape(-1)

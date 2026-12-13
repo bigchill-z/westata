@@ -30,24 +30,67 @@ __all__ = ["PraisResults", "prais", "prais_winsten"]
 
 
 class Prais:
-    """``prais depvar indepvars, [corc]`` -- Prais-Winsten / Cochrane-Orcutt AR(1).
+    """Prais-Winsten / Cochrane-Orcutt AR(1) regression; Stata ``prais``.
 
-    The class form of :func:`westata.prais`, so an estimation command can be used the same
-    way as every other one in the package (R2.7)::
+    Class form of the ``prais`` estimation command, mirroring Stata's
+    ``prais depvar indepvars [, corc]``. The estimator iterates: fit by OLS,
+    take the AR(1) coefficient ``rho`` from the residuals, transform the data
+    by the Prais-Winsten rule (the first observation is scaled by
+    ``sqrt(1 - rho^2)`` rather than dropped), re-fit, and repeat until ``rho``
+    stops moving. ``corc=True`` selects the Cochrane-Orcutt variant, which
+    drops the first transformed observation instead -- a different estimator,
+    not a cosmetic switch.
 
-        ws.Prais.from_formula("y ~ x", data).fit()
-        ws.Prais(data, "y ~ x").fit()          # same construction, function order kept
-        ws.prais(data, "y ~ x")                # the documented function, still supported
+    NOTE THE POSITIONAL ORDER. ``Prais(data, formula)`` keeps the function's
+    order, which is the reverse of every ``from_formula`` in the package.
+    This is deliberate: positional call sites pass ``ws.prais(frame, FORMULA)``,
+    and swapping the two would not raise but would try to parse the frame as a
+    formula. Use :meth:`from_formula` for the standard ``(formula, data)``
+    order. ``fit()`` accepts no ``cov_type``: Stata's ``prais`` has no
+    ``vce()`` option, and the AR(1)-transformed least squares is the estimator
+    itself.
 
-    NOTE THE POSITIONAL ORDER.  ``Prais(data, formula)`` keeps the FUNCTION's order, which
-    is the reverse of every ``from_formula`` in the package.  That is deliberate: 52 call
-    sites pass ``ws.prais(frame, FORMULA)`` positionally, and swapping the two would not
-    raise -- ``data`` and ``formula`` are both positional, so a swapped call would try to
-    parse the frame as a formula and fail with an error that names neither.  Use
-    :meth:`from_formula` for the standard ``(formula, data)`` order.
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Data in time order through its row order.
+    formula : str
+        statsmodels/patsy style specification such as ``"y ~ x1 + x2"``.
+    maxiter : int, default=100
+        Maximum number of iterations of the ``rho`` loop (Stata's default).
+    tolerance : float, default=1e-6
+        Convergence tolerance on the change in ``rho``.
+    corc : bool, default=False
+        Use the Cochrane-Orcutt transform (drop the first observation) instead
+        of Prais-Winsten (scale it). Stata's ``, corc`` option.
 
-    ``fit()`` takes NO ``cov_type``: Stata's ``prais`` has no ``vce()`` option, and the
-    AR(1)-transformed least squares is the estimator itself (R2.1, R1.5).
+    Returns
+    -------
+    PraisResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, ``tvalues``,
+        ``pvalues``, ``rho``, ``rho_trace``, ``dw_original``,
+        ``dw_transformed``, and the ``e()`` scalars.
+
+    See Also
+    --------
+    prais : Deprecated function wrapper with the same ``(data, formula)`` order.
+    prais_winsten : Low-level array interface returning ``(b, rho, iters, trace)``.
+
+    Notes
+    -----
+    Mirrors Stata's ``prais`` (``prais.ado``, ``_crcar1.ado``, ``prais_e.ado``).
+    Stata's ``prais`` has no ``vce()``; standard errors are the AR(1)-transformed
+    least-squares ones. Reference values on ``icecream.dta`` were measured
+    against StataNow 19.5 (``rho = .8002264``, ``DW transformed = 1.846795``,
+    ``R2 = 0.6234``), and the ``corc`` variant changes both coefficients and
+    ``rho`` (``prais y k l`` vs ``prais y k l, corc``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Prais.from_formula("y ~ x1 + x2", data).fit()  # Stata: prais y x1 x2
+        res.rho, res.params
     """
 
     model_name = "prais"
@@ -77,7 +120,33 @@ class Prais:
         tolerance: float = 1e-6,
         corc: bool = False,
     ) -> "Prais":
-        """Construct with the standard ``(formula, data, *, ...)`` order (R3.2)."""
+        """Construct a ``Prais`` model with the standard ``(formula, data)`` order.
+
+        Parameters
+        ----------
+        formula : str
+            statsmodels/patsy style specification such as ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Data in time order through its row order.
+        maxiter : int, default=100
+            Maximum iterations of the ``rho`` loop.
+        tolerance : float, default=1e-6
+            Convergence tolerance on the change in ``rho``.
+        corc : bool, default=False
+            Cochrane-Orcutt transform (drop first observation) instead of
+            Prais-Winsten. Stata's ``, corc``.
+
+        Returns
+        -------
+        Prais
+            A model ready for :meth:`fit`.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Prais.from_formula("y ~ x", data)  # Stata: prais y x
+        """
 
         return cls(
             data,
@@ -88,7 +157,32 @@ class Prais:
         )
 
     def fit(self) -> PraisResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """Estimate the AR(1) regression; no ``cov_type`` argument is accepted.
+
+        Returns
+        -------
+        PraisResults
+            Coefficients, standard errors, ``rho``, Durbin-Watson statistics,
+            and Stata ``e()`` scalars.
+
+        Raises
+        ------
+        ConvergenceError
+            If ``rho`` leaves ``(-1, 1)`` or does not converge within ``maxiter``
+            iterations (Stata's ``r(430)``).
+
+        Notes
+        -----
+        Stata's ``prais`` offers no ``vce()`` option; the transformed
+        least-squares estimator is the estimator itself. Values on
+        ``icecream.dta`` were measured against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Prais.from_formula("y ~ x", data).fit()  # Stata: prais y x
+        """
 
         return _prais_impl(
             self._data,
@@ -144,30 +238,68 @@ def prais_winsten(
     rho: float | None = None,
     corc: bool = False,
 ) -> tuple[np.ndarray, float, int, list[tuple[int, float]]]:
-    """Iterated Prais-Winsten / Cochrane-Orcutt estimate.
+    """Iterated Prais-Winsten / Cochrane-Orcutt AR(1) estimate on arrays.
 
-    Returns ``(coefficients, rho, iterations, trace)``. ``rho`` may be given to run a single pass
-    instead of iterating; the trace is then empty.
+    Low-level engine behind Stata's ``prais``. Returns
+    ``(coefficients, rho, iterations, trace)``. Supplying ``rho`` runs a single
+    pass instead of iterating, in which case ``trace`` is empty. ``trace`` is
+    the sequence Stata prints as its iteration log, as ``(iteration, rho)``
+    pairs with ``Iteration 0`` a literal zero; reproducing it needs the ado's
+    pass order (``prais.ado:172-217``): the residual of the previous fit gives
+    the ``rho`` that is printed, and the fit uses that ``rho`` on the next pass.
 
-    ``trace`` is the sequence Stata prints as its iteration log, as ``(iteration, rho)`` pairs with
-    ``Iteration 0`` a literal zero. Reproducing it needs the ado's PASS ORDER, not only its
-    arithmetic (``prais.ado:172-217``)::
+    Parameters
+    ----------
+    exog : numpy.ndarray
+        Design matrix, two-dimensional; the caller must include any constant
+        (no intercept is added).
+    endog : numpy.ndarray
+        Response, one-dimensional, in time order.
+    maxiter : int, default=100
+        Maximum number of iterations of the ``rho`` loop.
+    tolerance : float, default=1e-6
+        Convergence tolerance on the change in ``rho``.
+    rho : float or None, optional
+        If given, run exactly one pass at this fixed AR(1) coefficient and
+        return an empty trace (Stata has no direct equivalent; it always
+        estimates ``rho``).
+    corc : bool, default=False
+        Use the Cochrane-Orcutt transform (drop the first observation)
+        instead of Prais-Winsten (scale it). Stata's ``, corc`` option.
 
-        lastrho = 2 ; rho = 0
-        while abs(rho - lastrho) > tol {
-            lastrho = rho
-            resid = y - X b        <- residual of the PREVIOUS fit (plain OLS on pass 1)
-            rho   = crcar1(resid)  <- the value that gets printed
-            b     = fit AT rho     <- and the value the next pass fits with
-        }
+    Returns
+    -------
+    tuple of (numpy.ndarray, float, int, list of tuple)
+        ``(coefficients, rho, iterations, trace)``: fitted coefficients, the
+        estimated AR(1) coefficient, the number of passes, and the iteration
+        log as ``(iteration, rho)`` pairs.
 
-    ``rho`` is the loop variable and the fit input; the coefficients follow it. Re-seeding ``rho``
-    from the OLS estimate, or treating the fit and the estimate as one unit, produces
-    ``0.3895, 0.3975, ...`` where Stata has ``0.4008, 0.4009, ...``.
+    Raises
+    ------
+    ConsistencyError
+        If the design and response have incompatible shapes.
+    ConvergenceError
+        If ``|rho| >= 1`` (non-stationary) or ``rho`` does not converge
+        within ``maxiter`` passes; carries the last ``rho``. Stata's ``r(430)``.
 
-    Two further conditions are satisfied elsewhere: ``_rho_from_residuals`` is the slope of the
-    residual on its own lag with no constant (``_crcar1.ado:37-42``), and ``_transform_corc`` drops
-    the first row (``prais_e.ado:28-33``).
+    See Also
+    --------
+    Prais : Formula interface producing a :class:`PraisResults`.
+
+    Notes
+    -----
+    Mirrors Stata's ``prais`` iteration (``prais.ado``, ``_crcar1.ado``,
+    ``prais_e.ado``). ``_rho_from_residuals`` is the slope of the residual on
+    its own lag with no constant (``_crcar1.ado:37-42``) and the ``corc``
+    transform drops the first row (``prais_e.ado:28-33``). Re-seeding ``rho``
+    from the OLS estimate produces ``0.3895, 0.3975, ...`` where Stata has
+    ``0.4008, 0.4009, ...``; values were checked against StataNow 19.5.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        b, rho, iters, trace = prais_winsten(X, y, corc=False)  # Stata: prais y x1 x2
     """
 
     x = np.asarray(exog, dtype=float)
@@ -229,7 +361,55 @@ def prais_winsten(
 
 
 class PraisResults:
-    """Results of a Prais-Winsten AR(1) regression."""
+    """Results of a Prais-Winsten / Cochrane-Orcutt regression (Stata ``prais``).
+
+    Returned by :meth:`Prais.fit` and by the deprecated :func:`prais` wrapper.
+    Fields mirror what Stata's ``prais`` prints and stores in ``e()``.
+
+    Attributes
+    ----------
+    params : pandas.Series
+        Coefficient estimates, with ``_cons`` printed last in Stata tables.
+    bse, tvalues, pvalues : pandas.Series
+        Standard errors, t statistics and two-sided p-values.
+    rho : float
+        Estimated AR(1) coefficient (``e(rho)``).
+    rho_trace : tuple of float
+        The ``rho`` sequence of Stata's iteration log, ``Iteration 0`` first.
+    corc : bool
+        Whether the Cochrane-Orcutt transform produced the fit.
+    nobs, df_resid, df_model, df_total : int
+        Observation count and degrees of freedom (``corc`` fits on N-1 rows).
+    rsquared, rsquared_adj, rmse, fvalue : float
+        Fit statistics on the transformed scale, as Stata reports them.
+    dw_original, dw_transformed : float
+        Durbin-Watson statistics from the original OLS and transformed fit.
+    iterations : int
+        Number of iterations until ``rho`` converged.
+    llf : float
+        Always ``nan``: Stata's ``prais`` reports no log-likelihood.
+    e : dict
+        Stata ``e()`` scalars for ``prais`` (``N``, ``df_m``, ``rho``, ``dw``, ...).
+
+    See Also
+    --------
+    Prais : Estimator producing this result.
+
+    Notes
+    -----
+    Stata's ``prais`` stores the regression block plus ``e(rho)``, ``e(dw)``
+    and ``e(iterations)`` and no log-likelihood or information criteria;
+    requesting ``e(ll)`` raises ``KeyError`` rather than returning a fabricated
+    number. All displayed values on ``icecream.dta`` were measured against
+    StataNow 19.5 (e.g. ``rho = .8002264``, ``DW transformed = 1.846795``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Prais.from_formula("y ~ x", data).fit()  # Stata: prais y x
+        res.rho, res.dw_transformed
+    """
 
     __slots__ = (
         "_params",
@@ -280,16 +460,53 @@ class PraisResults:
     )
 
     def to_dict(self) -> dict[str, object]:
-        """Flat ``{name: value}`` of the scalar results (R4.1).
+        """Return a flat ``{name: value}`` of the scalar results.
 
-        ``params``/``bse``/``tvalues`` are per-coefficient, so they belong in
-        ``to_frame()`` rather than being collapsed into one dict cell.
+        Returns
+        -------
+        dict
+            Stata ``prais`` scalars (``rho``, ``nobs``, ``rsquared``,
+            ``rmse``, ``dw_original``, ``dw_transformed``, ...). Per-coefficient
+            quantities are in :meth:`to_frame` instead.
+
+        See Also
+        --------
+        to_frame : Per-coefficient table in Stata's column order.
+
+        Notes
+        -----
+        Mirrors the scalar block Stata's ``prais`` prints; values were measured
+        against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.to_dict()["rho"]  # Stata: e(rho)
         """
 
         return {name: getattr(self, name, None) for name in self._SERIALISED}
 
     def to_frame(self) -> pd.DataFrame:
-        """One row per coefficient, in Stata's column order (R4.1)."""
+        """Return one row per coefficient, in Stata's column order.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``params``, ``bse``, ``tvalues``, ``pvalues``, ``lower``,
+            ``upper`` (the 95% confidence bounds), indexed by coefficient name.
+
+        Notes
+        -----
+        Column order and the ``_cons``-last printing match Stata's ``prais``
+        output measured on StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.to_frame()  # Stata: the prais coefficient table
+        """
 
         return pd.DataFrame(
             {
@@ -320,13 +537,29 @@ class PraisResults:
         return pd.Series(self._pvalues, index=self._names, name="pvalues")
 
     def conf_int(self, alpha: float = 0.05) -> pd.DataFrame:
-        """Confidence intervals, in the statsmodels shape.
+        """Return confidence intervals in the statsmodels shape.
 
-        ``PraisResult`` carried the bounds privately (``_conf_int``) but exposed no public method,
-        so a caller porting statsmodels code had ``result.conf_int()`` fail with AttributeError --
-        the deviation the v3 report records at section 4, item (4). The column names are
-        ``lower``/``upper`` for the same reason: every other result class in this package uses
-        those names, and Stata's 95% interval is what the private array already holds.
+        Parameters
+        ----------
+        alpha : float, default=0.05
+            Significance level; 0.05 reproduces Stata's 95% interval. Other
+            levels are recomputed with the t quantile rather than rescaled.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``lower``/``upper`` indexed by coefficient name.
+
+        Notes
+        -----
+        Stata's ``prais`` table prints a 95% interval; that is what is stored.
+        The public method is provided for statsmodels-protocol parity.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.conf_int()  # Stata: the [95% conf. interval] column of prais
         """
 
         intervals = np.asarray(self._conf_int, dtype=float)
@@ -342,11 +575,24 @@ class PraisResults:
         return pd.DataFrame(intervals, index=self._names, columns=["lower", "upper"])
 
     def cov_params(self) -> pd.DataFrame:
-        """The coefficient covariance matrix, reconstructed from the reported standard errors.
+        """Return the coefficient covariance matrix reconstructed from standard errors.
 
-        Only the diagonal was stored, so the off-diagonals are NOT recoverable here. They are
-        reported as NaN rather than zero: a zero would claim the estimates are uncorrelated, which
-        is a different (and false) statement.
+        Returns
+        -------
+        pandas.DataFrame
+            Diagonal is ``bse**2``; off-diagonals are ``nan`` because Stata's
+            ``prais`` output does not carry them (they are not recoverable).
+
+        Notes
+        -----
+        Only Stata's reported standard errors are available; off-diagonals are
+        marked ``nan`` rather than zero to avoid claiming zero correlation.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.cov_params()  # Stata: not printed by prais; diagonal from reported se
         """
 
         size = len(self._names)
@@ -355,7 +601,30 @@ class PraisResults:
         return pd.DataFrame(matrix, index=self._names, columns=self._names)
 
     def summary(self, style: str = "stata") -> str:
-        """Render the table; ``style`` is accepted for protocol parity."""
+        """Render Stata's ``prais`` table.
+
+        Parameters
+        ----------
+        style : {'stata'}, default='stata'
+            Accepted for protocol parity; only Stata's rendering is produced.
+            Enum source: ``westata.results.summary._VALID_STYLES`` (this method
+            ignores the value and always renders Stata's table).
+
+        Returns
+        -------
+        str
+            The Stata-style regression table.
+
+        Notes
+        -----
+        Table layout follows StataNow 19.5 ``prais`` output byte for byte.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            print(res.summary())  # Stata: the prais output table
+        """
 
         return str(self)
 
@@ -373,23 +642,47 @@ class PraisResults:
 
     @property
     def df_model(self) -> int:
-        """Model degrees of freedom: the number of slopes (``e(df_m)``).
+        """Model degrees of freedom: the number of slopes (Stata's ``e(df_m)``).
 
-        ``ResultsProtocol`` requires it and the F line already used the private
-        ``_df_model``, so the value existed without a public name (R4.2).
+        Returns
+        -------
+        int
+            Number of non-constant regressors.
+
+        Notes
+        -----
+        Exposed for the ``ResultsProtocol``; matches Stata's ``prais`` F line.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.df_model  # Stata: e(df_m)
         """
 
         return int(self._df_model)
 
     @property
     def e(self) -> dict[str, object]:
-        """Stata's ``e()`` scalars for ``prais`` (R4.2).
+        """Return Stata's ``e()`` scalars for ``prais``.
 
-        ``prais`` stores the regression block and its AR(1) extras (``e(rho)``,
-        ``e(dw)``, ``e(iterations)``) and, unlike ``regress``, nothing else: there is
-        no ``e(ll)``, no ``e(aic)`` and no ``e(V)``-style matrix of its own.  Building
-        the mapping here keeps that honest -- a reader who asks for ``e(ll)`` gets
-        ``KeyError`` rather than a fabricated number.
+        Returns
+        -------
+        dict
+            The regression block plus ``rho``, ``dw``, ``dw_original`` and
+            ``iterations``. Unlike ``regress`` there is no ``e(ll)`` or ``e(aic)``.
+
+        Notes
+        -----
+        Stata's ``prais`` stores no log-likelihood or information criteria;
+        requesting ``e(ll)`` raises ``KeyError`` rather than returning a
+        fabricated number.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.e["rho"]  # Stata: e(rho)
         """
 
         return {
@@ -409,32 +702,87 @@ class PraisResults:
 
     @property
     def llf(self) -> float:
-        """Log-likelihood: NOT AVAILABLE for ``prais``.
+        """Log-likelihood: not available for Stata's ``prais``.
 
-        ``prais`` is a transformed least-squares fit, and Stata's ``prais`` reports no
-        log-likelihood, no ``e(ll)`` and no information criteria.  ``ResultsProtocol``
-        names the attribute, so it exists -- but it returns ``nan`` and the docstring
-        says why, instead of inventing a Gaussian likelihood for a model Stata never
-        computes one for (R1.5).
+        Returns
+        -------
+        float
+            Always ``nan``. ``prais`` is a transformed least-squares fit and
+            Stata reports no ``e(ll)`` or information criteria.
+
+        Notes
+        -----
+        The attribute exists for protocol parity but returns ``nan`` rather
+        than inventing a likelihood Stata never computes.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.llf  # Stata: unavailable (no e(ll) for prais)
         """
 
         return float("nan")
 
     @property
     def rho_trace(self) -> tuple[float, ...]:
-        """The rho sequence Stata prints as its iteration log, ``Iteration 0`` first."""
+        """Return the ``rho`` sequence Stata prints as its iteration log.
+
+        Returns
+        -------
+        tuple of float
+            ``Iteration 0`` first, then one value per pass.
+
+        Notes
+        -----
+        Reproduces Stata's ``prais`` iteration log (``prais.ado``).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.rho_trace  # Stata: the "Iteration k: rho = ..." log
+        """
 
         return tuple(self._rho_trace)
 
     @property
     def df_total(self) -> int:
-        """Total degrees of freedom: `N - 1`, or `N - 2` for `corc`."""
+        """Return total degrees of freedom: ``N - 1``, or ``N - 2`` for ``corc``.
+
+        Returns
+        -------
+        int
+            Total degrees of freedom on the fitted scale.
+
+        Notes
+        -----
+        ``prais, corc`` fits on N-1 rows, so Stata reports N-2 total df.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.df_total  # Stata: Total df in the prais ANOVA table
+        """
 
         return self._df_total
 
     @property
     def corc(self) -> bool:
-        """Whether the Cochrane-Orcutt transform produced this fit."""
+        """Return whether the Cochrane-Orcutt transform produced this fit.
+
+        Returns
+        -------
+        bool
+            ``True`` for Stata's ``prais, corc``, ``False`` for Prais-Winsten.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res.corc  # Stata: whether , corc was specified
+        """
 
         return self._corc
 
@@ -489,7 +837,7 @@ class PraisResults:
         return text
 
     def __str__(self) -> str:
-        """Stata's ``prais`` table, captured byte for byte in round 168.
+        """Return Stata's ``prais`` table, captured byte for byte.
 
         Column offsets, all measured from a live run on icecream.dta (78-wide rows):
 
@@ -504,6 +852,22 @@ class PraisResults:
         THE CONSTANT IS PRINTED AS ``_cons``, not "Intercept". Several earlier details were wrong
         together: a leading zero on every number, a 13-wide label column instead of 12, and the
         p-value column colliding with the lower interval bound.
+
+        Returns
+        -------
+        str
+            The Stata-style ``prais`` regression table.
+
+        Notes
+        -----
+        Layout, including the ``_cons``-last row and the original/transformed
+        Durbin-Watson lines, was measured against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            str(res)  # Stata: the prais output table
         """
 
         width = 78
@@ -703,10 +1067,52 @@ def prais(
     tolerance: float = 1e-6,
     corc: bool = False,
 ) -> PraisResults:
-    """Fit a Prais-Winsten AR(1) regression, as Stata's ``prais``.
+    """Fit a Prais-Winsten AR(1) regression; Stata ``prais`` (deprecated wrapper).
 
-    Thin wrapper over :class:`westata.Prais` -- the class is the implementation; this
-    function keeps the documented ``(data, formula, *, ...)`` call working (R2.7).
+    Thin, deprecated wrapper over :class:`Prais`, kept so the documented
+    ``(data, formula, *, ...)`` positional call keeps working. Prefer
+    ``Prais.from_formula(formula, data)``. Stata's ``, corc`` option maps to
+    ``corc=True``; the function takes no ``cov_type`` because Stata's ``prais``
+    has no ``vce()`` option.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Data in time order through its row order.
+    formula : str
+        statsmodels/patsy style specification such as ``"y ~ x1 + x2"``.
+    maxiter : int, default=100
+        Maximum iterations of the ``rho`` loop.
+    tolerance : float, default=1e-6
+        Convergence tolerance on the change in ``rho``.
+    corc : bool, default=False
+        Cochrane-Orcutt transform (drop first observation) instead of
+        Prais-Winsten. Stata's ``, corc``.
+
+    Returns
+    -------
+    PraisResults
+        Coefficients, ``rho``, Durbin-Watson statistics and Stata ``e()`` scalars.
+
+    Raises
+    ------
+    ConvergenceError
+        If ``rho`` leaves ``(-1, 1)`` or fails to converge (Stata's ``r(430)``).
+
+    See Also
+    --------
+    Prais.from_formula : Preferred, non-deprecated constructor.
+
+    Notes
+    -----
+    Mirrors Stata's ``prais`` (``prais.ado``). Values on ``icecream.dta`` were
+    measured against StataNow 19.5. This wrapper emits a ``DeprecationWarning``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = prais(data, "y ~ x", corc=False)  # Stata: prais y x
     """
     import warnings as _warnings
     _warnings.warn(

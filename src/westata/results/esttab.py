@@ -71,7 +71,63 @@ def render_esttab(
     stats: Sequence[tuple[str, Any]] | None = None,
     stats_digits: int = 3,
 ) -> str:
-    """Render ``results`` as Stata's ``esttab`` prints them."""
+    """Render fitted models as Stata's ``esttab`` prints them.
+
+    Produces the fixed-width text ``esttab`` writes: a ``(1) (2)`` numbering
+    row, an optional model-title row, the dependent-variable row, coefficient
+    blocks with significance stars and standard errors in parentheses, a
+    statistics footer, and the ``* p<0.05`` legend lines.
+
+    Parameters
+    ----------
+    results : Sequence[Any]
+        Fitted westata results, one per model column (at most two in this
+        renderer, matching ``_COLUMN_ENDS``).
+    model_names : Sequence[str] or None
+        Model titles for the ``mtitle`` row. When None no title row is
+        printed and columns fall back to ``m1``, ``m2``, ....
+    digits : int, default=3
+        Requested decimal precision; ``esttab`` prints three significant
+        figures below 1 and four at or above it.
+    se : bool, default=True
+        Print standard-error rows in parentheses, as in ``esttab, se``.
+    stars : bool, default=True
+        Append significance stars (``*`` 5%, ``**`` 1%, ``***`` 0.1%) and the
+        matching footnote legend.
+    stats : Sequence[tuple[str, Any]] or None, default=None
+        ``(shown_label, source)`` pairs for the footer block; defaults to
+        ``("N", "nobs")``. Source names such as ``r2`` / ``R-sq``, ``r2_a``
+        and ``nobs`` are resolved against each result.
+    stats_digits : int, default=3
+        Decimal places for non-``N`` statistics in the footer.
+
+    Returns
+    -------
+    str
+        The rendered table as a single string, one line per printed row.
+
+    Raises
+    ------
+    ValueError
+        If there are no models, the number of names disagrees with the number
+        of models, or more than two models are supplied.
+
+    See Also
+    --------
+    etable_as_stata : Same table via the :func:`westata.report.etable` path.
+    westata.report.etable : Build the coefficient table as a DataFrame.
+
+    Notes
+    -----
+    The constant is always printed last, after the other regressors, matching
+    Stata even though patsy places the intercept first.
+
+    Examples
+    --------
+    >>> text = ws.render_esttab([m1, m2], model_names=["m1", "m2"], se=True, stars=True)
+    >>> print(text)
+    # Stata: esttab m1 m2, se r2 mtitle
+    """
 
     models = list(results)
     if not models:
@@ -324,6 +380,38 @@ def etable_as_stata(
     ``etable`` returns a DataFrame because that is more useful to a program; this returns the
     TEXT Stata prints, which is what a comparison needs. Both are kept: neither is a
     substitute for the other.
+
+    Parameters
+    ----------
+    results : Sequence[Any]
+        Fitted westata results, one per model column.
+    model_names : Sequence[str] or None, default=None
+        Model titles for the ``mtitle`` row; None omits that row.
+    digits : int, default=3
+        Requested decimal precision for the printed numbers.
+    se : bool, default=True
+        Print standard-error rows in parentheses, as in ``esttab, se``.
+    stars : bool, default=True
+        Append significance stars and the footnote legend.
+    stats : Sequence[tuple[str, str]] or None, default=None
+        ``(shown_label, source)`` pairs for the footer block; defaults to
+        ``("N", "nobs")``.
+
+    Returns
+    -------
+    str
+        The ``esttab``-style text for these models.
+
+    See Also
+    --------
+    render_esttab : The underlying renderer that builds the text.
+    westata.report.etable : The DataFrame-producing counterpart.
+
+    Examples
+    --------
+    >>> text = ws.etable_as_stata([m1, m2], model_names=["m1", "m2"])
+    >>> print(text)
+    # Stata: esttab m1 m2, se r2 mtitle
     """
 
     return render_esttab(

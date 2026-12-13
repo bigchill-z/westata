@@ -1,4 +1,4 @@
-"""Rewrite the selector core so each family runs its own full chain.
+"""Rewrite the selector core so each family runs its own full chain (Stata ``rdbwselect``).
 
 The ado runs THREE independent chains:
 
@@ -7,6 +7,12 @@ The ado runs THREE independent chains:
     mserd   pooled pilot (-) -> pooled b    -> pooled h
 
 then combines. My earlier version shared one chain across all three, which is why mserd was off.
+
+Notes
+-----
+Stata correspondence: ``rdbwselect.ado`` (rdrobust package). Numerical consistency: this
+rewritten core is the one used by :func:`westata.rdrobust`'s bandwidth selection, whose ``h``
+is measured exact to 1e-13 against StataNow 19.5 on the reference fixture.
 """
 
 from __future__ import annotations
@@ -63,6 +69,79 @@ def rdbwselect(
     """Stata's ``rdbwselect``: CCT bandwidth selectors for RD local-polynomial estimation.
 
     Three chains run independently (see the module docstring), then the ten selectors are read off.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable; rows missing either are dropped.
+    running : array_like
+        Outcome and running variable; rows missing either are dropped.
+    cutoff : float, default=0.0
+        Stata ``c()``, the cutoff.
+    order : int, default=1
+        Local-polynomial order ``p`` (Stata ``p()``).
+    bias_order : int, default=0
+        Bias order ``q`` (Stata ``q()``); 0 means ``p + 1``.
+    deriv : int, default=0
+        Derivative order for the estimated coefficient (Stata ``deriv()``).
+    kernel : {'triangular', 'uniform', 'epanechnikov'}, default='triangular'
+        Stata ``kernel()``. Enum source: ``westata.estimators.rdbwselect.KERNEL_ALIASES`` (aliases ``tri``/``uni``/``epa`` accepted).
+    bwselect : {'mserd', 'msetwo', 'msesum', 'msecomb1', 'msecomb2', 'cerrd', 'certwo', 'cersum', 'cercomb1', 'cercomb2'}, default='mserd'
+        Selector to use (Stata ``bwselect()``). Enum source: ``westata.estimators.rdbwselect.ALL_SELECTORS`` (the same ten values as ``rdrobust``).
+    scaleregul : float, default=1.0
+        Regularisation multiplier added on top of ``C[2]^2`` (Stata ``scaleregul()``).
+    matches : int, default=3
+        Nearest neighbours for the variance pilot (Stata ``matches()``).
+    stdvars : bool, default=True
+        Standardise the running variable and outcome by their SDs (Stata ``stdvars(on)``).
+    covs : array_like, optional
+        Covariates (Stata ``covs()``).
+    covs_drop : {'off', 'invsym', 'pinv'}, default='pinv'
+        How to invert a singular covariate Gram matrix (Stata ``covs_drop()``). Enum source:
+        the ``covs_drop`` check in ``westata.estimators.rdplot``.
+    precision : str, default='double'
+        Numeric precision label (Stata ``precision()``); informational here.
+    fuzzy : array_like, optional
+        Treatment/compliance variable for a fuzzy bandwidth.
+    weights : array_like, optional
+        Estimation weights.
+    all_selectors : bool, default=False
+        Compute all ten selectors regardless of ``bwselect`` (Stata ``all``).
+    bwrestrict : bool, default=True
+        Clamp each bandwidth to the observed range on its side (Stata ``bwrestrict(on)``).
+    masspoints : {'adjust', 'off'}, default='adjust'
+        Mass-point handling (Stata ``masspoints()``). Only the documented values are
+        meaningful; other strings are ignored by this implementation.
+
+    Returns
+    -------
+    RDBWSelectResults
+        Carries ``bandwidth``/``bias_bandwidth`` for the selected method and the full
+        ``h``/``b`` dictionaries for all ten selectors.
+
+    Raises
+    ------
+    ValueError
+        If ``bwselect`` is not one of the ten selectors and ``all_selectors`` is false,
+        or an unknown ``kernel`` is requested.
+
+    See Also
+    --------
+    RDBWSelect : Class form of this command.
+    rdrobust : The estimator that consumes these bandwidths.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado``. Numerical consistency: the selected ``h`` from
+    this core is measured exact to 1e-13 against StataNow 19.5 (0.25826680128627466 vs
+    0.2582668012862126). Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``, whose source is the ``vce`` check in ``westata.estimators.rdrobust._rdrobust_impl``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdbwselect(y, x, bwselect="mserd")   # Stata: rdbwselect y x, bwselect(mserd)
+        res.bandwidth
     """
 
     y = np.asarray(response, dtype=float).reshape(-1)
@@ -333,10 +412,52 @@ def rdbwselect(
     )
 
 class RDBWSelect:
-    """Class form of :func:`rdbwselect`, for the e()-returning estimation commands (R2.7).
+    """Class form of :func:`rdbwselect`, for the e()-returning estimation commands (Stata ``rdbwselect``).
 
     ``from_variables`` takes COLUMN NAMES plus a frame, matching the rest of the package (R3.2); the
     module-level :func:`rdbwselect` stays as a thin wrapper over ``fit()``.
+
+    Attributes
+    ----------
+    response, running : array-like
+        Outcome and running variables supplied to the selector.
+    data : pandas.DataFrame or None
+        Frame that the column-name constructors read from.
+    cutoff : float, default=0.0
+        Cutoff ``c()`` (Stata ``c()``).
+    order, bias_order : int, default=1 and 0
+        Local-polynomial order ``p`` and bias order ``q``.
+    deriv : int, default=0
+        Derivative order of the estimand.
+    kernel : str, default='triangular'
+        Kernel function (Stata ``kernel()``).
+    bwselect : str, default='mserd'
+        Bandwidth selector (Stata ``bwselect()``). One of {'mserd', 'msetwo',
+        'msesum', 'msecomb1', 'msecomb2', 'cerrd', 'certwo', 'cersum',
+        'cercomb1', 'cercomb2'}. Enum source:
+        ``westata.estimators.rdbwselect.ALL_SELECTORS``.
+    scaleregul : float, default=1.0
+        Scaling factor on the regularization term.
+    matches : int, default=3
+        Number of nearest neighbours used by the matching selector.
+    stdvars : bool, default=True
+        Whether to standardize the variables before selection.
+    covs, fuzzy, weights : array-like or None
+        Covariates, fuzzy variable and weights passed to the selector.
+    all_selectors : bool, default=False
+        Whether to compute all ten selectors (Stata ``all``).
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado``; see :func:`rdbwselect` for the numerical-consistency
+    statement. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``, whose source is the ``vce`` check in ``westata.estimators.rdrobust._rdrobust_impl``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDBWSelect.from_variables("y", "x", data, bwselect="mserd").fit()   # Stata: rdbwselect y x
+        res.bandwidth
     """
 
     def __init__(
@@ -382,7 +503,7 @@ class RDBWSelect:
     def from_variables(
         cls, outcome: str, running: str, data, **options
     ) -> "RDBWSelect":
-        """Build from a frame and two column names."""
+        """Build a selector from a frame and two column names (Stata ``rdbwselect``)."""
 
         return cls(
             response=data[outcome].to_numpy(dtype=float),
@@ -393,7 +514,7 @@ class RDBWSelect:
 
     @classmethod
     def from_formula(cls, formula: str, data, **options) -> "RDBWSelect":
-        """Build from ``"y ~ x"``, the package's formula convention (R3.2)."""
+        """Build from ``"y ~ x"``, the package's formula convention (Stata ``rdbwselect``)."""
 
         if "~" not in formula:
             raise ValueError("formula must look like 'outcome ~ running'")
@@ -401,7 +522,7 @@ class RDBWSelect:
         return cls.from_variables(outcome, running, data, **options)
 
     def fit(self) -> RDBWSelectResults:
-        """Run the selector and return the results."""
+        """Run the selector and return an :class:`westata.RDBWSelectResults` (Stata ``rdbwselect``)."""
 
         return rdbwselect(
             self._response,

@@ -13,6 +13,12 @@ ORDER STATISTICS of the running variable. That is why the reported bounds are od
 TWO CRITERIA, both reported per window:
     balance p-value    the covariate balance test (this is the one that selects the window)
     binomial p-value   whether the treated share inside the window matches its global share
+
+Notes
+-----
+Stata correspondence: ``rdlocrand/rdwinselect.ado``. Numerical consistency: the window
+sequence is defined by order statistics as in the ado; the module transcribes the ado's walk
+and balance tests and makes no separate digit-match claim against Stata output.
 """
 
 from __future__ import annotations
@@ -79,7 +85,47 @@ def _balance_pvalue(
 
 
 class RDWinSelectResults:
-    """Outcome of ``rdwinselect``: the per-window table and the recommended window."""
+    """Outcome of ``rdwinselect``: the per-window table and the recommended window (Stata ``rdwinselect``).
+
+    Attributes
+    ----------
+    cutoff : float
+        The cutoff ``c()``.
+    windows : list of (float, float)
+        Candidate ``(left, right)`` windows, defined by order statistics.
+    balance_pvalues, binomial_pvalues : list of float
+        Per-window balance-test and binomial-test p-values.
+    counts_left, counts_right : list of int
+        Observation counts per side at each window.
+    recommended : int or None
+        Index into ``windows`` of the selected window; ``None`` when no window passed the test.
+    window_left, window_right : float
+        Bounds of the recommended window (properties); ``nan`` when ``recommended`` is ``None``.
+    level : float
+        Balance p-value threshold (default 0.15) used for selection.
+    reps : int
+        Number of permutations for the balance test.
+    statistic : str
+        Balance-test statistic. Enum source: the ``statistic`` check in
+        ``westata.estimators.rdwinselect`` (``'diffmeans'``).
+
+    See Also
+    --------
+    rdwinselect : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdwinselect.ado``; fields mirror its per-window ``r()`` table.
+    Numerical consistency: the window sequence is built from order statistics as in the ado;
+    no separate digit-match claim is made here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdwinselect(x, seed=1)   # Stata: rdwinselect x, seed(1)
+        res.window_left, res.window_right
+    """
 
     def __init__(
         self,
@@ -115,7 +161,7 @@ class RDWinSelectResults:
         return self.windows[self.recommended][1] if self.recommended is not None else float("nan")
 
     def to_dict(self) -> dict:
-        """The recommended window plus the whole table."""
+        """The recommended window plus the whole per-window table (Stata ``rdwinselect``)."""
 
         return {
             "cutoff": self.cutoff,
@@ -133,7 +179,7 @@ class RDWinSelectResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per candidate window."""
+        """One row per candidate window, as a DataFrame (Stata ``rdwinselect``)."""
 
         return pd.DataFrame(
             {
@@ -202,6 +248,71 @@ def rdwinselect(
     ``obsmin`` and ``obsstep`` control the sequence of windows by observation count, mirroring
     Stata's ``obsmin()`` and ``obsstep()``. ``covariates=None`` tests the running variable itself,
     which is what Stata does when no covariates are named.
+
+    Parameters
+    ----------
+    running : array_like
+        Running variable.
+    covariates : array_like, optional
+        Covariates to balance-test; ``None`` tests the running variable itself.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    obsmin : int, default=10
+        Minimum observations per side (Stata ``obsmin()``).
+    obsstep : int, default=5
+        Observations added per step (Stata ``obsstep()``).
+    windows : int, default=10
+        Number of windows (Stata ``windows()``).
+    level : float, default=0.15
+        Balance p-value threshold for selecting the window (Stata ``level()``).
+    reps : int, default=1000
+        Permutations per balance test (Stata ``reps()``).
+    statistic : {'diffmeans', 'ksmirnov', 'ranksum'}, default='diffmeans'
+        Balance-test statistic (Stata ``statistic()``). Enum source: the ``statistic``
+        check in ``westata.estimators.rdwinselect``.
+    wasymmetric : bool, default=False
+        Allow asymmetric windows (Stata ``wasymmetric``).
+    wmasspoints : bool, default=False
+        Walk by mass points instead of observation counts (Stata ``wmasspoints``).
+    nwindows : int, default=10
+        Stata ``nwindows()`` alias for ``windows``.
+    dropmissing : bool, default=False
+        Warn about dropped missing covariate values (Stata ``dropmissing``).
+    order : int, default=0
+        Polynomial order; ``> 0`` automatically selects the approximate p-value.
+    approximate : bool, default=False
+        Use the large-sample approximate p-value (Stata ``approximate``).
+    seed : int, optional
+        Seed for the permutation generator.
+
+    Returns
+    -------
+    RDWinSelectResults
+        Carries the per-window ``balance_pvalues``/``binomial_pvalues`` table and the
+        ``recommended`` index (``window_left``/``window_right`` properties give its bounds).
+
+    Raises
+    ------
+    ValueError
+        If ``order`` is negative, or ``obsmin``/``obsstep`` are combined with ``wmasspoints``.
+
+    See Also
+    --------
+    rdrandinf : The randomization test whose window this selects.
+
+    Notes
+    -----
+    Stata correspondence: ``rdlocrand/rdwinselect.ado``; windows are built by observation-count
+    order statistics, so bounds are odd-looking numbers rather than round grid values.
+    Numerical consistency: the module transcribes the ado's balance walk; the ``dropmissing``
+    option is measured to make no numeric difference (ado lines 54-59 are display-only). Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; these commands expose no ``cov_type`` argument.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdwinselect(x, covariates=W, reps=1000, seed=1)   # Stata: rdwinselect x, reps(1000)
+        res.window_left, res.window_right
     """
 
     # `nwindows` is Stata's spelling of the same quantity as `windows` (rdwinselect.ado line 19); accept

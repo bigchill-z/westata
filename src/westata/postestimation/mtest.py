@@ -64,15 +64,16 @@ def adjust_pvalues(pvalues: Sequence[float], method: str) -> np.ndarray:
 
     Parameters
     ----------
-    pvalues:
+    pvalues : sequence of float
         Raw p-values, one per test.
-    method:
-        ``"bonferroni"``, ``"holm"``, ``"sidak"`` or ``"noadjust"``.
+    method : {'bonferroni', 'holm', 'sidak', 'noadjust'}
+        The Stata ``_mtest`` adjustment. Enum source:
+        ``westata.postestimation.mtest.MTEST_METHODS``.
 
     Returns
     -------
     numpy.ndarray
-        Adjusted p-values in the SAME order as the input.
+        Adjusted p-values (float) in the SAME order as the input.
 
     Raises
     ------
@@ -83,6 +84,13 @@ def adjust_pvalues(pvalues: Sequence[float], method: str) -> np.ndarray:
     -----
     ``noadjust`` returns the raw values, which is what ``_mtest.ado:212`` does
     when no method is requested.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        adjusted = adjust_pvalues([0.01, 0.04, 0.03], "bonferroni")
+        # Stata: estat hettest, mtest(bonferroni)
     """
 
     key = str(method).strip().lower()
@@ -125,15 +133,36 @@ def adjust_pvalues(pvalues: Sequence[float], method: str) -> np.ndarray:
 
 
 class MTestResults:
-    """The per-variable heteroskedasticity tests and their adjusted p-values.
+    """Per-variable heteroskedasticity tests from Stata's ``estat hettest, mtest()``.
 
     Attributes
     ----------
-    table:
+    table : pandas.DataFrame
         DataFrame indexed by variable with columns ``chi2``, ``df``, ``p`` and,
         when an adjustment was applied, ``adjustp``.
-    method:
-        The adjustment method used, or ``"noadjust"``.
+    method : {'bonferroni', 'holm', 'sidak', 'noadjust'}
+        The adjustment method used, or ``"noadjust"``. Enum source:
+        ``westata.postestimation.mtest.MTEST_METHODS``.
+
+    See Also
+    --------
+    adjust_pvalues : Adjust a family of p-values with Stata's ``_mtest`` methods.
+    estat_hettest : Return this object when ``mtest`` is requested.
+
+    Notes
+    -----
+    Produced by Stata's ``estat hettest, mtest()`` (``hettest.ado`` /
+    ``_mtest.ado``); ``to_frame()`` gives the per-variable table.  The
+    adjustment formulas were transcribed from the ado, not independently
+    measured against Stata here.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_hettest(model, rhs=True, mtest="holm")  # Stata: estat hettest, rhs mtest(holm)
+        res.table
     """
 
     __slots__ = ("table", "method")

@@ -1,65 +1,35 @@
-"""Propensity-score matching: Stata's ``teffects psmatch`` (ATET).
+"""
+    Propensity-score matching (Stata ``teffects psmatch``).
 
-``teffects`` is builtin with no readable ado source, so the estimator was reconstructed from
-what Stata's ``generate(m)`` option exposes -- and then checked digit for digit against its
-printed ATET.
+    ``teffects`` is builtin with no readable ado source, so the estimator was
+    reconstructed from what Stata's ``generate(m)`` option exposes and then
+    checked digit-for-digit against its printed ATET. On nsw_dw.dta (n=445),
+    ``teffects psmatch (re78) (treat ...), atet`` gives ATET 2639.865 with
+    AI-robust SE 714.7758; with ``nn(4)``, ATET 2330.108.
 
-Reference, from a live ``teffects psmatch (re78) (treat <8 covariates>), atet`` on
-nsw_dw.dta (n = 445)::
+    The detail that decides both rows: distances are measured on the
+    estimated PROPENSITY SCORE (``teffects_psmatch.sthlp:253``) and ALL
+    controls tied at the minimum distance are used, not just one. Stata's
+    ``generate(m)`` created eight m1..m8 variables for a requested
+    ``nneighbor(1)``; using only the single nearest control gave 2569.745,
+    while taking every tied control reproduces 2639.865 exactly (the header's
+    ``max = 8`` is that count). Verified from Stata's exported scores and
+    westata's Logit predictions (2.75e-8 apart), with tie tolerances 1e-8 to
+    1e-6 giving the same ATETs.
 
-    Treatment-effects estimation                   Number of obs      =        445
-    Estimator      : propensity-score matching     Matches: requested =          1
-    Outcome model  : matching                                     min =          1
-    Treatment model: logit                                        max =          8
-    ------------------------------------------------------------------------------
-                 |              AI robust
-            re78 | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
-    -------------+----------------------------------------------------------------
-    ATET         |
-           treat |
-       (1 vs 0)  |   2639.865   714.7758     3.69   0.000      1238.93    4040.799
-
-and with ``nn(4)``: ATET 2330.108, SE 680.0515.
-
-THE DETAIL THAT DECIDES BOTH ROWS: distances are measured on the estimated PROPENSITY SCORE
-(``teffects_psmatch.sthlp:253``), and ALL controls tied at the minimum distance are used,
-not just one. Stata's ``generate(m)`` created EIGHT variables m1..m8 for a requested
-``nneighbor(1)`` -- the help says "The number of variables generated may be more than
-nneighbor() because of tied distances". Using only the single nearest control gave 2569.745;
-taking every tied control reproduces 2639.865 exactly. The header's "max = 8" is that count.
-
-That is why the report's C15-01/C15-02 recorded a 13.7% gap: the earlier implementation
-picked exactly one (or exactly four) neighbours and ignored ties.
-
-Verified from Stata's own exported propensity scores AND from westata's Logit predictions
-(differ by 2.75e-8 in the fifth observation), with tie tolerances from 1e-8 to 1e-6 all
-giving the same two ATETs. The logit coefficients themselves agree with Stata to 1e-7, so
-none of this is a model discrepancy.
-
-NOT reproduced: the Abadie-Imbens AI-robust standard error. It is NOT "an estimator with no closed
-form" -- Abadie and Imbens (2006, 2011, 2012) give an explicit one, and
-``teffects_psmatch.sthlp:210-233`` points at the formula and notes that ``vce(robust)`` uses TWO
-matches by default.
-
-THERE IS NO CHEAPER FALLBACK (round 158 checked this, correcting an earlier claim that ``vce(iid)``
-was rejected outright). ``atet`` WITH ``vce(iid)`` does run, and reports SE 811.5662 against the
-robust 714.7758 -- but it is not simpler:
-
-  * ``vce(iid)`` does not accept ``nn()`` (nn(2) and nn(3) both fail with r(198));
-  * treating its variance as "sample variance of the per-treated effects / n_t" gives 626.7777,
-    which is 1.2948 times too small (variance ratio 1.6766);
-  * that ratio is neither n/n_t (2.405) nor (n-1)/(n_t-1) (2.413), so the iid variance ALSO
-    carries a first-order inference-function correction for the estimated propensity score.
-
-Both routes therefore need the same complete Abadie-Imbens influence function. There is no
-"do the simple iid version first" step.
-
-Implementing it is real but substantial work: the matching sets, the covariate distance matrix, a
-local-linear estimate of sigma^2, and a four-term variance decomposition, all against the published
-formula. The point estimate is exact now, so ``se``/``z``/``p``/the interval stay NaN rather than
-carrying a plausible guess -- the same call made for rdrobust's bandwidth selector and
-teffects_ra. A previous version of this paragraph said "not a closed form", which understated the
-problem: the formula is known, it is the implementation that is not written.
+    Notes
+    -----
+    Stata correspondence: ``teffects psmatch`` (builtin estimator; behaviour
+    reconstructed from ``teffects_psmatch.sthlp`` and live StataNow 19.5
+    output). The point estimates are exact on nsw_dw for ate/atet/atc and all
+    three treatment models; the Abadie-Imbens robust variance is implemented
+    and matches Stata's printed numbers after the ``K_j^2 - K'_j`` fix and
+    the first-stage correction (ATET 2639.864555, variance 510904.48 on
+    nsw_dw). Probit variance is +0.0086% high and is NOT claimed; hetprobit
+    variance is not implemented (pass ``variance=False`` for its exact point
+    estimate). Methodological reference: Abadie & Imbens (2006, 2011, 2012,
+    2016).
+    
 """
 
 from __future__ import annotations
@@ -79,7 +49,76 @@ __all__ = ["PsmatchResults", "treatment_effects_psmatch"]
 
 @dataclass(frozen=True)
 class PsmatchResults:
-    """``teffects psmatch``: ATET from propensity-score nearest-neighbour matching."""
+    """
+    Result of ``teffects psmatch`` (Stata's propensity-score matching ATET).
+
+    Returned by :func:`treatment_effects_psmatch` / :meth:`TreatmentEffectsPsmatch.fit`.
+
+    Attributes
+    ----------
+    ate, atet, atc : float
+        The selected estimand (``ate`` field), the average over the treated,
+        and the average over the controls (Stata ``atc``).
+    estimand : {'ate', 'atet', 'atc'}, default='ate'
+        Which value ``ate`` holds. No module-level enum constant; the set is
+        validated in the implementation.
+    nobs, treated, controls : int
+        Sample size and arm counts.
+    nneighbor, matches_min, matches_max : int
+        Requested neighbours and matched-set sizes after ties (Stata header
+        ``requested``/``min``/``max``).
+    outcome, treatment_model : str
+        Outcome column and treatment model label (Stata's header).
+    caliper, pstolerance : float
+        Absolute distance cap (``nan`` when none) and overlap boundary.
+    se, z, pvalue, ci_lower, ci_upper : float
+        AI-robust SE, z, two-sided p-value and interval; NaN when
+        ``noci``/``nopvalues`` or when the design cannot be matched.
+    level : float, default=0.95
+        Confidence level used for the interval (Stata ``level()``).
+    noci, nopvalues : bool
+        Display switches that clear the interval / p-value only.
+    variance_matches_stata : bool, default=True
+        Whether the reported variance reproduces Stata's default branch.
+    osample, overlap_violations : array-like or None
+        Boolean marker of observations outside the overlap region; the
+        second name is a deprecated alias.
+    caliper_notice : str
+        Stata's caliper-shortfall warning; empty when nothing is short.
+    matched_ids : array-like or None
+        Stata ``generate(stub)`` output: ``(nobs, max_matches)`` 1-based
+        matched observation numbers, 0 for unused slots.
+    treatment, covariates, covariate_names : array-like or None
+        Inputs retained for postestimation.
+    propensity_score : array-like or None
+        Fitted propensity score (Stata ``predict, ps tlevel(1)``).
+    robust_variance : float
+        Abadie-Imbens AI-robust variance with its own match count.
+    match_weights : property -> numpy.ndarray
+        Control-side weights for ``tebalance summarize``.
+    statistic : property -> float
+        Stata's name for the reported point estimate (``ate``).
+
+    See Also
+    --------
+    treatment_effects_psmatch, TreatmentEffectsPsmatch : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``teffects psmatch``. On nsw_dw the default ATET and AI-robust
+    variance match StataNow 19.5 to its printed digits; match weights were
+    checked against ``tebalance summarize`` (control weights sum to the
+    treated count). Probit variance is a known +0.0086% gap and is flagged,
+    not claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = treatment_effects_psmatch(y, t, X, estimand="atet")
+        res.atet, res.se   # Stata: teffects psmatch (y) (t x), atet
+    
+    """
 
     ate: float
     nobs: int
@@ -147,16 +186,31 @@ class PsmatchResults:
 
     @property
     def match_weights(self) -> np.ndarray:
-        """Control-side matching weights, the input ``tebalance_summarize`` expects.
+        """
+    Control-side matching weights (input ``tebalance summarize`` expects).
 
-        MEASURED against Stata's ``tebalance summarize`` on nsw_dw (``atet nn(4)``): the treated side
-        carries weight 1 and each matched control accumulates ``1 / |matching set|``, so the control
-        weights sum to exactly ``N_treated`` (185 there) while spreading over more distinct donors
-        (227). A plain "was this control used" indicator gives the wrong control count and the wrong
-        matched columns.
+    Measured against Stata on nsw_dw (``atet nn(4)``): the treated side
+    carries weight 1 and each matched control accumulates ``1 / |matching
+    set|``, so control weights sum exactly to ``N_treated`` (185) while
+    spreading over more donors (227). A used/unused indicator gives the wrong
+    control count. Returns zeros when ``generate`` was not requested (the
+    match sets are what the weights are built from).
 
-        Returns zeros when ``generate`` was not requested, since the match sets are what the weights
-        are built from.
+    Returns
+    -------
+    numpy.ndarray
+        Observation weights of length ``nobs``.
+
+    Notes
+    -----
+    Mirrors ``tebalance summarize``; measured against StataNow 19.5 on nsw_dw.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.match_weights   # Stata: tebalance summarize after psmatch
+    
         """
 
         weights = np.zeros(self.nobs, dtype=float)
@@ -181,20 +235,49 @@ class PsmatchResults:
         title: str | None = None,
         **kwargs: Any,
     ):
-        """Stata's postestimation plots, behind the package's usual ``result.plot()``.
+        """
+    Stata's postestimation plots behind ``result.plot()``.
 
-        ``what="overlap"``          -> ``teoverlap`` (the propensity score by arm)
-        ``what="balance"``          -> ``tebalance box`` or ``tebalance density`` via ``kind=``
+    ``what='overlap'`` -> ``teoverlap`` (propensity score by arm);
+    ``what='balance'`` -> ``tebalance box`` or ``tebalance density`` via
+    ``kind``. Without ``variable`` the balance plots show the PROPENSITY
+    SCORE, as Stata does with no varlist.
 
-        Without ``variable`` the balance plots show the PROPENSITY SCORE, which is what Stata does
-        when ``tebalance`` is given no varlist. Returns ``(figure, axes)``.
+    Parameters
+    ----------
+    what : {'overlap', 'balance'}, default='balance'
+        Which Stata postestimation graph to draw. No module-level enum
+        constant; the set is checked in the method.
+    kind : {'box', 'density'}, default='box'
+        Balance-plot type; ``boxplot``/``kdensity`` are accepted aliases.
+    variable : object or None, optional
+        Variable for the balance plot; ``None`` uses the propensity score.
+    title : str or None, optional
+        Graph title.
+    **kwargs
+        Forwarded to the underlying plotting command.
 
-        Examples
-        --------
-        >>> res.plot(what="overlap")                                  # teoverlap, ptlevel(1)
-        >>> res.plot(what="balance", kind="box")                       # tebalance box
-        >>> res.plot(what="balance", kind="density")                   # tebalance density
-        >>> res.plot(what="balance", kind="box", variable="education") # tebalance box education
+    Returns
+    -------
+    tuple
+        ``(figure, axes)``.
+
+    Raises
+    ------
+    ConsistencyError
+        An unsupported ``what`` or ``kind``.
+
+    Notes
+    -----
+    Stata correspondence: ``teoverlap`` / ``tebalance box|density``. These
+    are postestimation helpers; no numeric-consistency claim for a graph.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.plot(what="balance", kind="box")   # Stata: tebalance box
+    
         """
 
         from westata.postestimation.teoverlap import (
@@ -231,7 +314,25 @@ class PsmatchResults:
 
     @property
     def statistic(self) -> float:
-        """Alias Stata uses for the ATET point estimate."""
+        """
+    Alias Stata uses for the ATET point estimate.
+
+    Returns
+    -------
+    float
+        The ``ate`` field (the selected estimand's value).
+
+    Notes
+    -----
+    Mirrors ``teffects psmatch``'s coefficient row; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.statistic   # Stata: e(b) after teffects psmatch
+    
+        """
 
         return self.ate
 
@@ -244,13 +345,32 @@ class PsmatchResults:
         }
 
     def __str__(self) -> str:
-        """Stata's full table, with the AI-robust columns left blank.
+        """
+    Stata's full table, with the AI-robust columns left blank.
 
-        Measured from the live run above: every table line is 78 characters, the right-hand
-        header block starts at column 51, and the ATET row's value fields end at fixed
-        columns. The standard-error columns are printed as ``.`` because the AI-robust
-        variance is not reproduced -- printing a nearly-right number there would hide a
-        genuine gap.
+    Measured from a live run: every table line is 78 characters, the
+    right-hand header block starts at column 51, and the ATET row's value
+    fields end at fixed columns. When ``caliper_notice`` is set the table is
+    withheld, because printing an estimate next to Stata's warning would
+    invite using a number the tool itself flagged.
+
+    Returns
+    -------
+    str
+        The Stata-shaped output table or the caliper-shortfall notice.
+
+    Notes
+    -----
+    Mirrors ``teffects psmatch``'s printed table, including thousands
+    separators and per-column decimal places (measured on nsw_dw and the
+    16177-row cps fixture). No new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        print(res)   # Stata: teffects psmatch output table
+    
         """
 
         # Geometry measured from the live table: every line is 78 characters, the right-hand
@@ -341,12 +461,44 @@ class PsmatchResults:
         return "\n".join(lines)
 
     def predict(self, what: str = "ps", *, tlevel: Any = None) -> np.ndarray:
-        """Return a prediction, mirroring Stata's ``predict newvar, statistic [tlevel(#)]``.
+        """
+    Return a prediction, mirroring Stata's ``predict newvar, statistic [tlevel(#)]``.
 
-        MEASURED on nsw_dw: Stata's ``predict pscore, ps tlevel(1)`` gives mean .4157303,
-        sd .0959605, min .1948272, which this reproduces exactly. ``tlevel()`` names which treatment
-        level's probability to report; only the treated level is meaningful here, so any other value
-        raises instead of silently mislabelling the series.
+    Measured on nsw_dw: Stata's ``predict pscore, ps tlevel(1)`` gives mean
+    .4157303, sd .0959605, min .1948272, reproduced exactly. Only the treated
+    level is meaningful, so any other ``tlevel`` raises instead of
+    mislabelling the series.
+
+    Parameters
+    ----------
+    what : {'ps', 'pscore', 'propensity'}, default='ps'
+        Statistic to predict; only the propensity score is supported. No
+        module-level enum constant; checked in the method.
+    tlevel : object or None, optional
+        Treatment level whose probability to report; must be 1 (the treated
+        level) or ``None``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The propensity score.
+
+    Raises
+    ------
+    ConsistencyError
+        A statistic other than ``ps`` or a ``tlevel`` other than 1.
+
+    Notes
+    -----
+    Mirrors ``predict ... ps tlevel(1)``; measured equal to Stata's exported
+    propensity scores on nsw_dw.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.predict("ps", tlevel=1)   # Stata: predict pscore, ps tlevel(1)
+    
         """
 
         name = str(what).strip().lower()
@@ -369,13 +521,53 @@ class PsmatchResults:
 
 
 class TreatmentEffectsPsmatch:
-    """``teffects psmatch (depvar) (treatment) (covariates)`` -- propensity matching.
+    """
+    ``teffects psmatch (depvar) (treatment) (covariates)`` — propensity matching.
 
-    Class form of :func:`westata.teffects_psmatch` (R2.7).  Stata writes this subcommand
-    with a VARIABLE LIST, so construction goes through :meth:`from_variables` rather than
-    ``from_formula`` (R3.2).
+    Class form of :func:`westata.teffects_psmatch` (R2.7). Stata writes the
+    subcommand with a VARIABLE LIST, so construction goes through
+    :meth:`from_variables` rather than ``from_formula`` (R3.2). ``fit()``
+    takes no ``cov_type`` because ``teffects`` has no ``vce()`` switch here.
 
-    ``fit()`` takes no ``cov_type``: ``teffects`` has no ``vce()`` option.
+    Attributes
+    ----------
+    response, treatment, covariates : object
+        Outcome, treatment and covariate inputs.
+    nneighbor : int
+        Number of matches for the point estimate (``nn()``).
+    estimand : {'ate', 'atet'}
+        Which effect to report. Enum source: n/a (checked inline
+        against the two literal values; no named constant).
+    vce : {'robust', 'iid'}, default='robust'
+        Variance estimator (Stata ``vce()``). Enum source: n/a
+        (checked inline against ``robust``/``iid``; no named constant).
+    nn_variance : int
+        Match count inside ``vce(robust, nn(#))``.
+    psm_adjustment : bool
+        Abadie--Imbens first-stage correction switch.
+    treatment_model : str
+        Propensity model (``logit``/``probit``); Stata's first stage.
+    caliper : float or None
+        Maximum allowed match distance (``caliper()``).
+    level : float
+        Confidence level for reporting intervals; Stata ``level()``.
+    noci, nopvalues : bool
+        Suppress confidence intervals / p-values.
+    model_name : str
+        ``'teffects_psmatch'``.
+
+    Notes
+    -----
+    Stata correspondence: ``teffects psmatch``. See the module docstring for
+    the measured point-estimate and variance agreement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = TreatmentEffectsPsmatch.from_variables("y", "t", data, covariates=["x"], estimand="atet")
+        m.fit()   # Stata: teffects psmatch (y) (t x), atet
+    
     """
 
     model_name = "teffects_psmatch"
@@ -475,7 +667,84 @@ class TreatmentEffectsPsmatch:
         variance: bool = True,
         hetprobit_covariates: Any = None,
     ) -> "TreatmentEffectsPsmatch":
-        """Build from a frame and column names."""
+        """
+    Build from a frame and column names (Stata ``teffects psmatch`` syntax).
+
+    Parameters
+    ----------
+    outcome : str
+    treatment : str
+        Outcome and treatment column names.
+    data : pandas.DataFrame
+        Estimation frame.
+    covariates : sequence of str or None, optional
+        Covariates of the treatment model; ``None`` uses none.
+    nneighbor : int, default=1
+        Number of neighbours for the point estimate (Stata ``nn()``).
+    tie_tolerance : float, default=1e-9
+        Absolute distance within which controls count as tied.
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``).
+    treatment_model : {'logit', 'probit', 'hetprobit'}, default='logit'
+        Treatment model (Stata ``tmodel()``); all three point estimates were
+        measured, hetprobit variance is not implemented. No module-level
+        enum constant; checked in the implementation.
+    fweight : str or None, optional
+        Column name of frequency weights (Stata ``[fw=]``); constructor takes
+        the values, this method takes the name.
+    nn_variance : int, default=2
+        Match count inside ``vce(robust, nn(#))``, separate from
+        ``nneighbor`` (Stata's default is 2).
+    estimand : {'ate', 'atet', 'atc'}, default='ate'
+        Which effect to report; both/all are computed.
+    psm_adjustment : bool, default=True
+        Apply the Abadie-Imbens first-stage correction to the robust
+        variance. ``True`` is Stata's default (``psmatch`` prints the
+        corrected numbers); ``False`` selects ``nocorrection``.
+    covariate_names : sequence or None, optional
+        Labels for the covariate matrix.
+    vce : {'robust', 'iid'}, default='robust'
+        Variance type (Stata ``vce()``); both were measured exact on nsw_dw.
+        No module-level enum constant; checked in the implementation.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level()``).
+    noci : bool, default=False
+    nopvalues : bool, default=False
+        Stata display switches clearing the interval / p-value.
+    pstolerance : float, default=1e-5
+        Overlap boundary (Stata ``pstolerance()``).
+    generate : str or None, optional
+        Stata ``generate(stub)`` for matched IDs.
+    control : object or None, optional
+    tlevel : object or None, optional
+        Stata ``control()`` / ``tlevel()`` treatment levels; ``tlevel``
+        cannot combine with ``estimand='ate'`` (Stata r(184)).
+    variance : bool, default=True
+        Compute the AI-robust variance; set False for hetprobit point
+        estimates.
+    hetprobit_covariates : sequence or None, optional
+        Regressors of the hetprobit variance equation (Stata
+        ``hetprobit()``).
+
+    Returns
+    -------
+    TreatmentEffectsPsmatch
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``teffects psmatch``; every argument is forwarded so the
+    documented entry point is not a subset of the constructor (an earlier
+    omission silently dropped ``estimand='atet'`` and ``nn_variance``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = TreatmentEffectsPsmatch.from_variables("y", "t", data, covariates=["x"], estimand="atet")
+        m.fit()   # Stata: teffects psmatch (y) (t x), atet
+    
+        """
 
         frame = data
         missing = [name for name in [outcome, treatment] if name not in frame.columns]
@@ -521,11 +790,34 @@ class TreatmentEffectsPsmatch:
         )
 
     def fit(self) -> PsmatchResults:
-        """Estimate.  No ``cov_type`` -- see the class docstring.
+        """
+    Estimate. No ``cov_type`` — see the class docstring.
 
-        FREQUENCY WEIGHTS EXPAND THE SAMPLE. MEASURED on StataNow 19.5 (300 rows, 30% carrying weight 2):
-        `teffects psmatch (y) (t x), ate` gives .46835226 at N 300 and `[fw=w]` gives .45986913 at N 395. `[pw=w]` is
-        REFUSED by Stata here (r(101) pweights not allowed), so only fweight is accepted.
+    Frequency weights expand the sample (measured on StataNow 19.5: 300 rows
+    with 30% weight 2 gives ``ate`` .45986913 at N 395 vs .46835226 at N
+    300); Stata refuses pweights here (r(101)), so only fweight is accepted.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    PsmatchResults
+        Point estimate, POmeans, AI-robust inference and match diagnostics.
+
+    Notes
+    -----
+    Mirrors ``teffects psmatch``; all-tied controls and the first-stage
+    correction reproduce Stata's nsw_dw numbers.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = TreatmentEffectsPsmatch.from_variables("y", "t", data, covariates=["x"]).fit()
+        res.ate   # Stata: teffects psmatch (y) (t x)
+    
         """
 
         if self.fweight is None:
@@ -617,76 +909,85 @@ def treatment_effects_psmatch(
     vce: str = "robust",
     covariate_names: Any = None,
 ) -> PsmatchResults:
-    """Fit Stata's ``teffects psmatch`` -- thin wrapper over :class:`TeffectsPsmatch`.
+    """
+    Fit Stata's ``teffects psmatch`` — thin wrapper over :class:`TreatmentEffectsPsmatch`.
 
     Parameters
     ----------
-    estimand:
-        ``"ate"`` (default), ``"atet"`` or ``"atc"``. All three reproduce Stata on nsw_dw in both
-        variance branches (see ``variance_matches_stata``).
-    control, tlevel:
-        Stata's ``control()`` / ``tlevel()``. The treatment array may carry ANY two distinct numeric
-        levels; by default the lower level is the control. ``tlevel`` may not be combined with
-        ``estimand="ate"`` (Stata raises r(184)).
-    level:
-        Confidence level for the reported interval, as a FRACTION (default 0.95). Uses the
-        normal quantile ``qnorm((1 + level)/2)``, as Stata's ``level()`` does.
-    noci, nopvalues:
-        Stata's display switches. ``noci`` clears ``ci_lower``/``ci_upper``, ``nopvalues`` clears
-        ``pvalue``; each leaves the other intact.
-    pstolerance:
-        Stata's overlap boundary (default ``1e-5``). Observations beyond it are flagged in
-        ``overlap_violations``. Which tail is checked depends on the estimand, measured on nsw_dw:
-        ``ate`` flags ``p < tol`` or ``p > 1-tol``; ``atc`` flags only ``p < tol``; ``atet`` flags
-        only ``p > 1-tol``.
-    generate:
-        Stata's ``generate(stub)``. When given, ``matched_ids`` holds a ``(nobs, max_matches)``
-        integer array of 1-based matched observation numbers, 0 in unused slots. On nsw_dw every
-        treated row's first entry is a control at the minimum score distance (185/185, matching
-        Stata's ``_m1``).
-    tmodel:
-        The treatment model: ``"logit"`` (default), ``"probit"`` or ``"hetprobit"``.
+    response : array-like
+    treatment : array-like
+    covariates : array-like
+        Outcome, treatment and ``(n, k)`` covariate matrix.
+    nneighbor : int, default=1
+        Neighbours for the point estimate (Stata ``nn()``).
+    tie_tolerance : float, default=1e-9
+        Absolute distance within which controls count as tied.
+    outcome : str, default=''
+        Outcome variable name for the printed table.
+    caliper : float or None, optional
+        Absolute distance cap (Stata ``caliper()``).
+    estimand : {'ate', 'atet', 'atc'}, default='ate'
+        Which effect to report; all are computed. No module-level enum
+        constant; validated in the implementation.
+    psm_adjustment : bool, default=True
+        Abadie-Imbens first-stage correction (Stata's default; ``False`` is
+        ``nocorrection``).
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level()``).
+    noci : bool, default=False
+    nopvalues : bool, default=False
+        Clear the interval / p-value only.
+    control : object or None, optional
+    tlevel : object or None, optional
+        Stata ``control()`` / ``tlevel()``; ``tlevel`` is invalid with
+        ``estimand='ate'`` (r(184)).
+    pstolerance : float, default=1e-5
+        Overlap boundary (Stata ``pstolerance()``).
+    generate : str or None, optional
+        Stata ``generate(stub)`` matched IDs.
+    fweights : array-like or None, optional
+        Integer frequency weights (Stata ``[fw=]``); pweights are refused.
+    tmodel : {'logit', 'probit', 'hetprobit'}, default='logit'
+        Treatment model; hetprobit variance is not implemented. No
+        module-level enum constant.
+    nn_variance : int, default=2
+        Match count for ``vce(robust, nn(#))``, independent of ``nneighbor``.
+    variance : bool, default=True
+        Compute the AI-robust variance.
+    hetprobit_covariates : sequence or None, optional
+        Regressors of the hetprobit variance equation.
+    vce : {'robust', 'iid'}, default='robust'
+        Variance type; both measured exact. Enum source: the two Stata
+        forms accepted in the function body; there is no module-level constant.
+    covariate_names : sequence or None, optional
+        Labels for the covariate matrix.
 
-        VERIFIED RANGE:
+    Returns
+    -------
+    PsmatchResults
+        Carries ``ate``/``atet``/``atc``, match diagnostics and AI-robust
+        inference.
 
-        * ``logit``  -- exact in both variance branches;
-        * ``probit`` -- the POINT estimate is exact (2616.757819 against Stata's 2616.757819 on
-          nsw_dw). The VARIANCE is +0.0086% high (497327.97 against 497285.21) and is NOT claimed.
-          That is 4.8x closer than the previous +0.041%, obtained by giving the probit its correct
-          pair -- the score derivative F' = phi and the information weight F'^2/(F(1-F)) =
-          phi^2/(p(1-p)) -- instead of reusing the logit's p(1-p) for both. A separate defect was
-          also fixed: eta was being recovered as log(p/(1-p)), which is the LOGIT link and differs
-          from Phi^-1(p) by up to 0.578 on nsw_dw (distorting phi by 49%). The residual 0.0086% is
-          structural, not numerical -- fit tolerance from 1e-8 to 1e-14 does not move it;
-        * ``hetprobit`` -- the POINT estimate is exact for all three estimands (measured
-          1017.673199 / 1096.977494 / 961.245143 for ate/atet/atc), but the VARIANCE is not
-          implemented and raises. Pass ``variance=False`` to obtain the point estimate.
-    vce:
-        ``"robust"`` (default) or ``"iid"``. Both reproduce Stata on nsw_dw for all three estimands:
+    Raises
+    ------
+    ValueError, UnsupportedError, ConsistencyError
+        Invalid level/VCE, non-integer fweights, or unavailable variance.
 
-        * ``robust`` -- exact in both branches (``nocorrection`` and the default);
-        * ``iid``    -- exact to 1e-15. The estimator is
-          ``sigma2 = (1/(2*N_focal)) sum_i mean_{j in J_i}(pair_ij - coef)^2``, with the match-set
-          mean taken INSIDE each observation before averaging, and no first-stage correction.
-    hetprobit_covariates:
-        Stata's ``hetprobit(varlist)``: the regressors of the VARIANCE equation, which are not
-        necessarily the mean equation's. With ``hetprobit(age education)`` on nsw_dw the atet is
-        1096.977494, matching Stata; putting all eight covariates in the variance equation gives
-        1587.02 instead.
-    nn_variance:
-        Stata's ``nn(#)`` inside ``vce(robust, nn(#))`` -- the match count used for the variance,
-        independent of ``nneighbor``. Default 2, as Stata. It does not apply to ``vce(iid)``, which
-        rejects ``nn()``.
-    psm_adjustment:
-        Apply the Abadie and Imbens (2016) first-stage correction to the robust variance, i.e.
-        ``sigma2_adj = sigma2 - c' I^-1 c + (d delta/d gamma)' I^-1 (d delta/d gamma)``.
+    Notes
+    -----
+    Mirrors ``teffects psmatch``. Point estimates are exact on nsw_dw for all
+    three estimands and treatment models; robust variance matches after the
+    ``K_j^2 - K'_j`` fix and first-stage correction. Probit variance +0.0086%
+    is not claimed.
 
-        ``False`` (default) returns Stata's ``vce(robust, nn(#)) nocorrection`` branch; ``True``
-        returns the default ``AI robust`` numbers that ``teffects psmatch`` prints.
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-        Both are exact against StataNow 19.5 on nsw_dw and on the seed-200 fixture; see
-        ``variance_matches_stata``.
-        """
+        res = treatment_effects_psmatch(y, t, X, estimand="atet", nneighbor=4)
+        res.atet   # Stata: teffects psmatch (y) (t x), atet nn(4)
+    
+    """
 
     if not 0.0 < float(level) < 1.0:
         raise ValueError(f"level must lie strictly between 0 and 1, got {level!r}")
@@ -752,16 +1053,32 @@ def treatment_effects_psmatch(
 
 
 def _tie_slack(threshold: float, tolerance: float) -> float:
-    """Absolute slack for a tie comparison, scaled to the threshold's magnitude.
+    """
+    Absolute slack for a tie comparison, scaled to the threshold's magnitude.
 
-    A propensity-score gap can be as small as 1e-6, so a fixed 1e-9 is a 1e-3 RELATIVE tolerance
-    there while being 1e-9 on scores near 1. MEASURED on nsw_dw + cps_controls (15998 rows): the
-    absolute form widened exactly one 4-neighbour set -- its 4th gap was 3.991269140753e-04 and the
-    next distinct one 3.991274621516e-04, 5.5e-10 apart, which an absolute 1e-9 swallowed -- and
-    moved the ATET from Stata's 1488.1977387411 to 1485.2414874874.
+    Parameters
+    ----------
+    threshold : float
+        The k-th nearest distance (match threshold).
+    tolerance : float
+        Relative tie tolerance supplied by the caller.
 
-    There is deliberately NO floor at 1: a floor reintroduces the absolute behaviour for thresholds
-    below 1, which is precisely where the scores live here.
+    Returns
+    -------
+    float
+        Absolute slack for comparing distances to ``threshold``.
+
+    Notes
+    -----
+    Stata correspondence: ``teffects psmatch`` tie handling; measured tie
+    tolerances 1e-8..1e-6 give identical ATETs on nsw_dw.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        slack = _tie_slack(0.5, 1e-9)   # Stata: tied-distance matching
+    
     """
 
     return float(tolerance) * abs(float(threshold))
@@ -793,42 +1110,40 @@ def _teffects_psmatch_impl(
     vce: str = "robust",
     covariate_names: Any = None,
 ) -> PsmatchResults:
-    """Average treatment effect by propensity-score matching (``teffects psmatch``).
+    """
+    Average treatment effect by propensity-score matching (implementation).
 
-    ``estimand`` is Stata's ``ate`` (the default) or ``atet`` (its ``atet`` option). BOTH are
-    computed and both are stored on the result; ``ate`` holds whichever was selected, which is how
-    the printed row is read. MEASURED on StataNow 19.5: on the same data the two differ materially
-    (ATE 2.16854318 against ATET 2.07016393), so calling the matched-treated difference an "ATE"
-    reported a number Stata prints under a different name.
+    Parameters mirror :func:`treatment_effects_psmatch`; see that function
+    and :meth:`TreatmentEffectsPsmatch.from_variables` for full descriptions.
+    Distances are on the propensity score and all controls tied at the
+    minimum are matched. The AI-robust variance uses its own match count
+    (``nn_variance``, Stata default 2) and, when enabled, the Abadie-Imbens
+    first-stage correction.
 
-    ``covariates`` is an ``(n, k)`` array. The propensity score comes from a logit of
-    ``treatment`` on those covariates with an intercept, which is what Stata's treatment
-    model does by default (verified: the logit coefficients agree to 1e-7).
+    Returns
+    -------
+    PsmatchResults
+        Point estimate, POmeans, inference and diagnostics.
 
-    ``nneighbor`` is Stata's ``nn()``; ties at the k-th smallest distance are ALL included,
-    so the realised number of matches can exceed it.
+    Raises
+    ------
+    ValueError, UnsupportedError, ConsistencyError
+        Invalid level/VCE, non-integer fweights, or unavailable variance.
 
-    ``tie_tolerance`` is the absolute propensity-score difference still counted as a tie. It
-    must be TIGHT. The old 1e-6 default lumped two controls 0.0011575908 and 0.00115824
-    apart -- a difference of 6e-7 -- into one tie for treated unit 2, which reported four
-    matches where Stata uses three. Measured across nn(1) to nn(5) on nsw_dw::
+    Notes
+    -----
+    Mirrors ``teffects psmatch``. Point estimate and default robust variance
+    reproduce StataNow 19.5 on nsw_dw (ATET 2639.864555, variance 510904.48);
+    ``vce(iid)`` is exact to 1e-15, probit variance is +0.0086% high and not
+    claimed, and hetprobit variance is not implemented.
 
-        tolerance   matches Stata
-        1e-6        4 of 5      (nn(3) gives 2412.8207 against 2397.636)
-        1e-9        5 of 5
-        1e-12       5 of 5
-        0           5 of 5
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-    1e-9 separates distinct distances while still absorbing the logit's own numerical noise,
-    which is far below that scale.
-
-    ``caliper`` is Stata's ``caliper(#)``: a control further than # in propensity-score
-    distance is ineligible, and a treated unit with nothing inside the caliper is dropped
-    from the estimate (Stata reports those as "no matches"). ``None`` means no cap, which is
-    the default.
-
-    The AI-robust standard error is NOT computed (see the module docstring), so the
-    inferential fields stay NaN.
+        res = _teffects_psmatch_impl(y, t, X, estimand="atet", vce="robust")
+        res.atet   # Stata: teffects psmatch (y) (t x), atet
+    
     """
 
     from westata.estimators.discrete import Logit

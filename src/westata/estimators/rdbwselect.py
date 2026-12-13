@@ -15,6 +15,13 @@ THE STRUCTURE, which is three nested bandwidths:
 Each ``rdrobust_bw`` call returns ``(V, B, R, rate)``; the selectors then combine them as
 ``(V / (B**2 + scale*R))**rate``. ``mserd`` uses a common ``h``; ``msetwo`` allows one per side;
 ``msesum`` sums ``V`` and ``B`` across sides; the ``comb`` variants take the minimum.
+
+Notes
+-----
+Stata correspondence: ``rdbwselect.ado`` (rdrobust package) and the ``rdrobust_functions.do``
+Mata routines. Numerical consistency: the selected ``h`` from the core is measured exact
+against StataNow 19.5 (0.25826680128627466 vs 0.2582668012862126, 1e-13); this module supplies
+the constants and pilot fits that make that possible.
 """
 
 from __future__ import annotations
@@ -297,7 +304,46 @@ def _pilot_fit(
 
 
 class RDBWSelectResults:
-    """Outcome of ``rdbwselect``: the ten selectors, each with an ``h`` and a ``b``."""
+    """Outcome of ``rdbwselect``: the ten selectors, each with an ``h`` and a ``b`` (Stata ``rdbwselect``).
+
+    Attributes
+    ----------
+    selector : str
+        The selector selected for ``bandwidth``/``bias_bandwidth``. One of {'mserd', 'msetwo', 'msesum', 'msecomb1', 'msecomb2', 'cerrd', 'certwo', 'cersum', 'cercomb1', 'cercomb2'}. Enum source: ``westata.estimators.rdbwselect.ALL_SELECTORS`` (the same ten values as ``rdrobust``).
+    h : dict of str to (float, float)
+        Estimated bandwidth ``(left, right)`` per selector.
+    b : dict of str to (float, float)
+        Bias bandwidth ``(left, right)`` per selector.
+    cutoff : float
+        The cutoff value ``c()``.
+    nobs, nobs_left, nobs_right : int
+        Total observation count and per-side counts.
+    order, bias_order : int
+        Estimation order ``p`` and bias order ``q``.
+    kernel : str
+        Kernel name. Enum source: ``westata.estimators.rdbwselect.KERNEL_ALIASES``.
+    fuzzy : bool
+        Whether a fuzzy bandwidth was computed.
+    covariate_adjusted : bool
+        Whether covariates were included in the selector.
+
+    See Also
+    --------
+    rdbwselect : The selector function producing this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdbwselect.ado``; fields mirror its ``e()`` results. Numerical
+    consistency: the core selector's ``h`` is measured to 1e-13 against StataNow 19.5 on the
+    reference fixture; see :func:`westata.rdbwselect`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdbwselect(y, x, bwselect="mserd")   # Stata: rdbwselect y x, bwselect(mserd)
+        res.bandwidth, res.bias_bandwidth
+    """
 
     def __init__(
         self,
@@ -331,13 +377,13 @@ class RDBWSelectResults:
     # ---------------------------------------------------------------- the chosen bandwidth
     @property
     def bandwidth(self) -> tuple[float, float]:
-        """The ``(left, right)`` bandwidth of the selected method."""
+        """The ``(left, right)`` bandwidth of the selected method (Stata ``e(h_l)``/``e(h_r)``)."""
 
         return self.h[self.selector]
 
     @property
     def bias_bandwidth(self) -> tuple[float, float]:
-        """The ``(left, right)`` bias bandwidth of the selected method."""
+        """The ``(left, right)`` bias bandwidth of the selected method (Stata ``e(b_l)``/``e(b_r)``)."""
 
         return self.b[self.selector]
 
@@ -373,7 +419,7 @@ class RDBWSelectResults:
         return "\n".join(lines)
 
     def to_dict(self) -> dict:
-        """Every selector's ``h`` and ``b``, keyed ``h_<method>_l`` / ``h_<method>_r`` etc."""
+        """Every selector's ``h`` and ``b``, keyed ``h_<method>_l`` / ``h_<method>_r`` etc. (Stata ``rdbwselect``)."""
 
         out: dict[str, float] = {
             "selector": self.selector,
@@ -391,7 +437,7 @@ class RDBWSelectResults:
         return out
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per selector, with the ``h`` and ``b`` for each side."""
+        """One row per selector, with the ``h`` and ``b`` for each side (Stata ``rdbwselect``)."""
 
         rows = []
         for name in self.h:

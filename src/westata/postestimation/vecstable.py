@@ -39,7 +39,41 @@ __all__ = ["VecStableResults", "vec_stable"]
 
 @dataclass(frozen=True)
 class VecStableResults:
-    """``vecstable``: eigenvalues of a VECM's companion matrix."""
+    """Stata's ``vecstable``: eigenvalues of a VECM's companion matrix.
+
+    Returned by :func:`vec_stable`. The VECM companion always imposes ``K -
+    r`` unit-modulus roots, so ``stable`` allows moduli at 1 and flags only
+    roots strictly outside the unit circle.
+
+    Attributes
+    ----------
+    eigenvalues : tuple of complex
+        Companion eigenvalues in descending order of modulus. Includes the
+        imposed unit roots.
+    modulus : tuple of float
+        Absolute values of ``eigenvalues`` in the same order; ``stable`` is
+        true when all are at most 1 (up to tolerance).
+
+    See Also
+    --------
+    vec_stable : Build this result from a fitted VECM.
+    VarStableResults : Companion eigenvalues for a VAR (``varstable``).
+
+    Notes
+    -----
+    Mirrors Stata's ``vecstable`` (``vecstable.ado`` forwarding to
+    ``varstable_w2, vec``). Reference eigenvalues after
+    ``vec dinf unem, lags(2) rank(1)`` on ``macro_swatson.dta`` were measured
+    from StataNow 19.5 (1, -.2233155 +/- .6276579i modulus .666201,
+    .6305164); values agree at the printed digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = vec_stable(fit)  # Stata: vecstable
+        result.stable, result.modulus[0]
+    """
 
     eigenvalues: tuple[complex, ...]
     modulus: tuple[float, ...]
@@ -67,32 +101,52 @@ class VecStableResults:
         unit_circle: bool = True,
         **scatter_kwds: Any,
     ) -> Any:
-        """Draw the eigenvalues in the complex plane -- Stata's ``vecstable, graph``.
+        """Draw VECM companion eigenvalues -- Stata's ``vecstable, graph``.
 
-        Each eigenvalue is one point, real part on x and imaginary part on y, with the unit circle
-        behind it. A VECM always puts ``K - r`` moduli exactly on the circle (the unit roots the
-        specification imposes), so those points sit on the boundary rather than inside it. A root
-        strictly OUTSIDE the circle means the short-run dynamics are explosive.
-
-        This mirrors ``varstable``'s figure, which is the same construction for a VAR: Stata draws
-        both with `_vec_grcroots.ado`, so the two entry points share one look rather than each
-        inventing its own.
+        Each eigenvalue is one point in the complex plane with the unit
+        circle behind it. A VECM puts ``K - r`` moduli exactly on the circle
+        (the imposed unit roots); a root strictly outside means explosive
+        short-run dynamics. Stata draws both ``vecstable`` and ``varstable``
+        with ``_vec_grcroots.ado``, so the two figures share one look.
 
         Parameters
         ----------
-        ax:
+        ax : matplotlib axis or None, optional
             Draw into this ``Axes`` instead of building a figure.
-        figsize:
-            Size of the figure this method builds.
-        title:
-            Override the default title.
-        grid:
+        figsize : tuple of float or None, optional
+            Size of the figure built when ``ax`` is omitted.
+        title : str or None, optional
+            Override the default ``"Eigenvalues of the companion matrix"``.
+        grid : bool, default=False
             Light grid behind the points.
-        unit_circle:
-            Draw the reference circle. Off leaves only the points.
-        **scatter_kwds:
-            Forwarded to ``Axes.scatter``. ``color`` follows this package's house blue when it is
-            not given, so the figure matches the other plots.
+        unit_circle : bool, default=True
+            Draw the reference circle. ``False`` leaves only the points.
+        **scatter_kwds : Any
+            Forwarded to ``Axes.scatter``; ``color`` defaults to the
+            package's house blue so the figure matches other plots.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            The figure with eigenvalues in the complex plane.
+
+        See Also
+        --------
+        vec_stable : Produce the eigenvalue result this plots.
+        VarStableResults.plot : The VAR counterpart.
+
+        Notes
+        -----
+        Mirrors Stata's ``vecstable, graph`` (``_vec_grcroots.ado``). Layout
+        was measured against StataNow 19.5 output; no claim of exact figure
+        equality is made.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = vec_stable(fit)  # Stata: vecstable, graph
+            figure = result.plot(unit_circle=True, grid=True)
         """
 
         from westata.plotting import apply_style, make_figure
@@ -257,10 +311,51 @@ def _format_complex(value: complex) -> str:
 
 
 def vec_stable(result: Any) -> VecStableResults:
-    """Eigenvalues of the VECM's companion matrix, as ``vecstable``.
+    """Stata's ``vecstable``: eigenvalues of a VECM's companion matrix.
 
-    ``result`` must be a fitted VECM exposing ``alpha``, ``beta`` and ``gamma``, with
-    ``neqs`` equations and at least one lag order.
+    Builds the companion ``bigAP`` from the VECM's short-run matrices
+    ``alpha``, ``beta`` and ``gamma``, not from a fitted VAR's ``coefs``.
+    Using the VAR coefficients would return the wrong object: .82182 /
+    .797022 / .668533 instead of Stata's 1 / .666201 / .666201 / .630516.
+
+    Parameters
+    ----------
+    result : fitted VECM result
+        A fit exposing ``alpha``, ``beta``, ``gamma`` and ``neqs``, with at
+        least one short-run block.
+
+    Returns
+    -------
+    VecStableResults
+        ``eigenvalues`` and ``modulus`` in descending modulus order;
+        ``stable`` is true when all moduli are at most 1 (unit roots allowed).
+
+    Raises
+    ------
+    ConsistencyError
+        When ``alpha``/``beta``/``gamma``/``neqs`` are absent, their shapes
+        disagree, or there are no short-run blocks.
+
+    See Also
+    --------
+    var_stable : Companion eigenvalues for a VAR (``varstable``).
+    vec_rank : Cointegration rank selection (``vecrank``).
+
+    Notes
+    -----
+    Mirrors Stata's ``vecstable`` (``vecstable.ado`` forwarding to
+    ``varstable_w2, vec`` at ``varstable_w.ado:95-150``). After
+    ``vec dinf unem, lags(2) rank(1)`` on ``macro_swatson.dta`` the measured
+    StataNow 19.5 eigenvalues are 1, -.2233155 +/- .6276579i (modulus
+    .666201) and .6305164; values agree at the printed digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VECM.from_formula(["dinf", "unem"], data, lags=2, rank=1).fit()
+        result = vec_stable(fit)  # Stata: vecstable
+        result.eigenvalues[0]
     """
 
     alpha = getattr(result, "alpha", None)

@@ -47,7 +47,50 @@ class _Row:
 
 @dataclass(frozen=True)
 class VarGrangerResults(ResultSerialisation):
-    """The ``vargranger`` table."""
+    """Stata's ``vargranger`` table of Granger causality Wald tests.
+
+    Returned by :func:`var_granger`. For each equation the table lists one row
+    per excluded endogenous variable in the VAR's own order, followed by an
+    ``ALL`` row that re-tests them jointly. In Stata's own output the first
+    argument to ``granger_causality`` names the EQUATION, even though the
+    underlying parameter is called ``causing``; swapping them silently
+    exchanges plausible-looking chi-square values.
+
+    Attributes
+    ----------
+    rows : list of _Row
+        One entry per (equation, excluded) pair plus the ``ALL`` row, in Stata
+        print order. Each carries ``equation``, ``excluded``, ``chi2``, ``df``
+        and ``pvalue``.
+    equations : tuple of str
+        The VAR's equation names, in model order.
+    separator : int or None
+        Stata's ``separator(#)``: draw a rule every ``#`` rows. ``None`` keeps
+        the default, a rule only between equation groups.
+
+    See Also
+    --------
+    var_granger : Build this result from a fitted VAR.
+    var_wle : Wald lag-exclusion tests after a VAR.
+
+    Notes
+    -----
+    Mirrors Stata's ``vargranger`` after ``var``/``svar``/``ivsvar``/``xtvar``.
+    Table geometry (70-character rows, bars at columns 2, 41 and 69), the
+    ``granger_causality`` argument order and the ``separator(#)`` behaviour were
+    measured against captured StataNow 19.5 output on ``macro_swatson.dta``
+    (``var dinf unem, lags(1/2)``): chi2(2)=48.123 for ``dinf`` excluding
+    ``unem`` and 9.009 for the reverse. Values agree at the reported digits;
+    no claim of exact equality beyond them is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VAR.from_formula(["dinf", "unem"], data, lags=2).fit()
+        table = var_granger(fit, separator=1)  # Stata: vargranger, separator(1)
+        table.rows[0].chi2
+    """
 
     rows: list[_Row]
     equations: tuple[str, ...]
@@ -163,18 +206,62 @@ def _stata_chi2(value: float) -> str:
 
 
 def var_granger(fitted: Any, *, separator: int | None = None) -> VarGrangerResults:
-    """Build the ``vargranger`` table for a fitted ``VARResults``.
+    """Build Stata's ``vargranger`` Wald-test table for a fitted VAR.
 
-    Stata's ``vargranger`` refuses anything but a var/svar/ivsvar/xtvar estimate::
+    Stata's ``vargranger`` works only after ``var``, ``svar``, ``ivsvar`` or
+    ``xtvar``; a VECM is refused with the message reproduced here rather than
+    surfacing an unrelated ``AttributeError``. For each equation, one row is
+    produced per excluded variable in the VAR's own order, followed by an
+    ``ALL`` row re-testing them jointly. ``separator=`` maps to Stata's
+    ``vargranger, separator(#)``: a rule every ``#`` rows instead of only
+    between equation blocks.
 
-        vargranger only works with estimates from var, svar, ivsvar,or xtvar
+    Parameters
+    ----------
+    fitted : fitted VAR-like result
+        A fit exposing ``names`` and ``granger_causality``. A VECM, which has
+        no ``granger_causality``, is refused as Stata refuses ``vargranger``
+        after ``vec``.
+    separator : int or None, optional
+        Stata's ``separator(#)``. Draw a rule every ``#`` data rows; ``None``
+        (default) draws one only between equation groups.
 
-    A VECM is not among them. Passing one must say so rather than surface an AttributeError from
-    the missing ``granger_causality``, which names neither the test nor the reason.
+    Returns
+    -------
+    VarGrangerResults
+        ``rows`` holds the Wald chi-square, ``df`` and ``pvalue`` for each
+        (equation, excluded) pair plus the ``ALL`` row; ``equations`` lists
+        the VAR's equation names.
 
-    ``separator=`` reproduces Stata's ``vargranger, separator(#)``: a rule every ``#`` rows instead
-    of only between equation blocks. MEASURED on StataNow 19.5 (``var y1 y2, lags(2)``): the default
-    puts one rule between the two equations' rows, and ``separator(1)`` puts one between every pair.
+    Raises
+    ------
+    UnsupportedError
+        When ``fitted`` has no ``granger_causality`` (e.g. a VECM). Stata
+        reports ``vargranger only works with estimates from var, svar, ivsvar
+        or xtvar``.
+
+    See Also
+    --------
+    var_wle : Wald lag-exclusion tests after a VAR.
+    vec_lmar : Residual-autocorrelation tests after a VECM.
+
+    Notes
+    -----
+    Mirrors Stata's ``vargranger``. The ``granger_causality(a, b)`` argument
+    order follows Stata's ``Equation``/``Excluded`` columns even though the
+    parameter is named ``causing``; on ``macro_swatson.dta`` the row
+    ``Equation=dinf / Excluded=unem`` is chi2(2)=48.123 and the reverse is
+    9.009, so swapping them is silent. Geometry and ``separator(1)`` were
+    measured against captured StataNow 19.5 output; numerical values agree
+    at the reported digits.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VAR.from_formula(["dinf", "unem"], data, lags=2).fit()
+        result = var_granger(fit, separator=1)  # Stata: vargranger, separator(1)
+        result.rows[0].chi2
     """
 
     if not hasattr(fitted, "granger_causality"):

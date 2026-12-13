@@ -1,30 +1,28 @@
-"""``synth2``: Stata's synthetic-control wrapper, NON-GRAPHICS feature set.
+"""
+    ``synth2``: Stata's synthetic-control wrapper, non-graphics feature set.
 
-``synth2`` (v2.1.0, Yan & Chen) is a WRAPPER around ``synth``: it contains no
-optimizer of its own.  All estimation is delegated to :func:`westata.synth`
-(``synth2.ado:157/269/417/516``).  What it adds is post-processing,
-permutation inference and robustness analysis:
+    ``synth2`` (v2.1.0, Yan & Chen) is a WRAPPER around ``synth``: it contains
+    no optimiser of its own. All estimation is delegated to
+    :func:`westata.synth` (``synth2.ado:157/269/417/516``). What it adds is
+    post-processing, permutation inference and robustness analysis: fit
+    statistics ``e(rmse)/e(r2)/e(att)``, a 6-column covariate balance table
+    ``e(bal)``, non-zero unit weights ``e(U_wt)`` and V diagonal ``e(V_wt)``,
+    in-space placebo (fake units) with MSPE and pointwise p-values, in-time
+    placebo (fake treatment times, no inference), and leave-one-out
+    robustness over positive-weight donors with min/max envelopes.
 
-* fit statistics ``e(rmse)/e(r2)/e(att)`` (``synth2.ado:636-672, 753``)
-* a 6-column covariate balance table ``e(bal)`` (``:174-183``)
-* non-zero unit weights ``e(U_wt)`` and the V diagonal ``e(V_wt)``
-* in-space placebo (fake treatment units) -> ``e(mspe)`` + pointwise
-  two/right/left p-values ``e(pval)`` (``:409-459``, Mata ``:935-960``)
-* in-time placebo (fake treatment times) -> re-estimated trajectories,
-  NO inference (``:502-552``)
-* leave-one-out robustness over positive-weight donors -> per-period
-  min/max envelopes (``:261-299``)
+    Graphics, ``savegraph()``/``show()``/``graphlist``/``e(graph)`` and the
+    Stata ``frame()``/``symbol()`` result-dataset mechanism are deliberately
+    not ported; results are exposed as attributes of :class:`Synth2Results`.
 
-Deliberately NOT ported (graphics, per the approved design):
-``figure``/``nofigure``/``savegraph()``/``show()``/``graphlist``/``e(graph)``,
-and the Stata ``frame()``/``symbol()`` result-dataset mechanism (all results
-are exposed as attributes of :class:`Synth2Result` instead).
-
-Evidence grade: E2 by quantity.  The underlying ``synth`` is itself E2
-(rank-deficient QP), and placebo/LOO re-run it many times, so differences
-accumulate.  The FORMULAS below are transcribed verbatim from readable ado
-source; each quantity's measured gap is recorded in
-``tests/conformance/registry.yml``.
+    Notes
+    -----
+    Stata correspondence: ``synth2`` (``synth2.ado``). Evidence grade E2 by
+    quantity: the underlying ``synth`` is itself E2 (rank-deficient QP) and
+    placebo/LOO re-run it many times, so differences accumulate. Formulas are
+    transcribed verbatim from the ado; each measured gap is recorded in
+    ``tests/conformance/registry.yml``. No bit-for-bit match is claimed.
+    
 """
 
 from __future__ import annotations
@@ -51,12 +49,68 @@ _STATA_MISSING = 8.98846567431158e307
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Synth2Results(ResultSerialisation):
-    """Outcome of :func:`synth2`.
+    """
+    Outcome of :func:`synth2` / :meth:`Synth2.fit` (Stata ``synth2``).
 
-    Field names mirror Stata's ``e()`` verbatim.  Note ``synth2`` calls
+    Field names mirror Stata's ``e()`` verbatim. ``synth2`` calls
     ``ereturn clear`` (``synth2.ado:330``) and therefore does NOT expose
-    ``synth``'s ``e(Y_synthetic)``/``e(V_matrix)`` etc. -- only its own
-    surface below, plus ``synth_result`` for callers who need the raw fit.
+    ``synth``'s ``e(Y_synthetic)``/``e(V_matrix)`` etc. — only its own surface
+    below, plus ``synth_result`` for callers needing the raw fit.
+
+    Attributes
+    ----------
+    N, T, T0, T1, K, J : int
+        Observations, total/pre/post periods, covariates, and units
+        (``e(N)``, ``e(T)``, ``e(T0)``, ``e(T1)``, ``e(K)``, ``e(J)``).
+    rmse, r2, att : float
+        Root mean squared error, R-squared, and post-period average treatment
+        effect on the treated (``e(rmse)``, ``e(r2)``, ``e(att)``).
+    bal : numpy.ndarray
+        K x 6 covariate balance table (``e(bal)``): Vweight, Treated,
+        Synthetic, BiasSyntheticControl, AverageControl, BiasAverageControl.
+    U_wt, V_wt : numpy.ndarray
+        Non-zero unit weights ``(n_pos) x 1`` and K x K diagonal predictor
+        weights (``e(U_wt)``, ``e(V_wt)``).
+    mspe, pval : numpy.ndarray or None
+        In-space placebo MSPE table ``(1+P) x 4`` and pointwise p-values
+        ``T1 x 4``; ``None`` unless in-space placebo was requested.
+    Y_treated, Y_synthetic, time_index : numpy.ndarray or None
+        Outcome paths and their time index.
+    placebo_probability, placebo_removed, mspe_names, time_placebo : optional
+        In-space placebo probability, removed fake units, names, and the
+        in-time placebo trajectories keyed by fake treatment time.
+    loo_min, loo_max, loo_effect_min, loo_effect_max : numpy.ndarray or None
+        Leave-one-out min/max envelopes for the synthetic path and effect.
+    loo_n_runs, loo_units : int, tuple
+        Number of LOO re-estimations and donors excluded.
+    synth_result : SynthResults or None
+        The underlying ``synth`` fit.
+    method : str, default='regression'
+        V path inherited from ``synth``. Enum source: n/a (the four
+        literal values ``regression``/``customV``/``nested``/``allopt``;
+        no module-level constant table).
+    numerically_inactive : tuple of str
+        Options recorded but not changing any number.
+    gap : property -> numpy.ndarray
+        Treatment effect path ``Y_treated - Y_synthetic``.
+
+    See Also
+    --------
+    synth2, Synth2 : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``synth2``; E2 by quantity (see module docstring). No fabricated
+    inference or graphical output is stored.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Synth2.from_variables(data, unit="state", time="year", depvar="y",
+                                    predictors=["x"], trunit=3, trperiod=1988).fit()
+        res.rmse, res.att   # Stata: synth2 y x, ... -> e(rmse)/e(att)
+    
     """
 
     # e() scalars (synth2.ado:350-358)
@@ -103,13 +157,56 @@ class Synth2Results(ResultSerialisation):
 
     @property
     def gap(self) -> np.ndarray:
-        """Treatment effect path ``Y_treated - Y_synthetic``."""
+        """
+    Treatment effect path ``Y_treated - Y_synthetic`` (Stata ``synth2``).
+
+    Returns
+    -------
+    numpy.ndarray
+        Treatment effect path; raises ``AttributeError`` when trajectories
+        were not stored.
+
+    Notes
+    -----
+    Mirrors ``synth2``'s gap; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.gap   # Stata: synth2 gap after synth2
+    
+        """
         if self.Y_treated is None or self.Y_synthetic is None:
             raise AttributeError("trajectories not available")
         return self.Y_treated - self.Y_synthetic
 
     def summary(self, style: str = "stata") -> str:
-        """A compact Stata-style summary (no fabricated inference)."""
+        """
+    A compact Stata-style summary (no fabricated inference).
+
+    Parameters
+    ----------
+    style : str, default='stata'
+        Accepted for interface parity; the report is Stata-style regardless.
+        No module-level style enum.
+
+    Returns
+    -------
+    str
+        Stata-style table of fit statistics and optional placebo/LOO rows.
+
+    Notes
+    -----
+    Mirrors ``synth2``'s printed output; no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res.summary()   # Stata: synth2 output table
+    
+        """
         lines = [
             "synth2 -- Synthetic Control with Robustness Tests",
             "-" * 60,
@@ -247,13 +344,54 @@ def _parse_placebo(spec: str, trperiod: float, all_periods: list[float],
 # Public estimator
 # --------------------------------------------------------------------------- #
 class Synth2:
-    """``synth2`` -- synthetic control with the placebo / leave-one-out machinery.
+    """
+    ``synth2`` — synthetic control with placebo/leave-one-out machinery (Stata).
 
-    Class form of :func:`westata.synth2` (R2.7).  Stata passes the variables as options,
-    so construction goes through :meth:`from_variables` (R3.2).
+    Class form of :func:`westata.synth2` (R2.7). Stata passes the variables as
+    options, so construction goes through :meth:`from_variables` (R3.2).
+    ``fit()`` takes no ``cov_type``: ``synth2`` reports placebo-based
+    inference, not a ``vce()`` switch (R1.5).
 
-    ``fit()`` takes no ``cov_type``: ``synth2`` reports placebo-based inference, not a
-    ``vce()`` switch (R1.5).
+    Attributes
+    ----------
+    unit, time : str
+        Panel-unit and time column names.
+    depvar, predictors : str, list of str
+        Outcome variable and predictor list.
+    trunit, trperiod : object, float
+        Treated unit and treatment period.
+    counit, ctrlunit : sequence or None
+        Donor / control-unit restrictions.
+    preperiod, postperiod, xperiod, mspeperiod : sequence or None
+        Time windows for fitting and evaluation.
+    customV : sequence or None
+        Optional predictor-weight matrix.
+    placebo : str or None
+        Placebo type (``placebo()``); ``None`` disables it.
+    loo : bool
+        Leave-one-out estimation switch.
+    nested, allopt : bool
+        Optimizer-path switches forwarded to ``synth``.
+    margin, maxiter, sigf, bound : float, int, int, float
+        Optimizer settings.
+    figure, nofigure, savegraph, symbol, frame, show : optional
+        Plot-control options mirrored from ``synth2``.
+    model_name : str
+        ``'synth2'``.
+
+    Notes
+    -----
+    Stata correspondence: ``synth2`` (``synth2.ado``). See the module
+    docstring for the E2 evidence grading and transcribed formulas.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Synth2.from_variables(data, unit="state", time="year", depvar="y",
+                                  predictors=["x"], trunit=3, trperiod=1988, loo=True)
+        m.fit()   # Stata: synth2 y x, unit(state) time(year) trunit(3) trperiod(1988) loo
+    
     """
 
     model_name = "synth2"
@@ -351,7 +489,73 @@ class Synth2:
         frame: str | None = None,
         show: int | None = None,
     ) -> "Synth2":
-        """Build from a frame and column names -- Stata's ``synth2`` syntax."""
+        """
+    Build a ``synth2`` estimator from a frame and column names.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel with the named columns.
+    unit : str
+    time : str
+    depvar : str
+        Panel-unit, time and outcome column names.
+    predictors : sequence of str
+        Predictor columns (Stata's varlist).
+    trunit : object
+        Treated unit (Stata ``trunit()``).
+    trperiod : float
+        Treatment period (Stata ``trperiod()``).
+    counit : sequence of object or None, optional
+    ctrlunit : sequence of object or None, optional
+        Donor pool; the two Stata spellings cannot both be given.
+    preperiod : sequence of float or None, optional
+    postperiod : sequence of float or None, optional
+    xperiod : sequence of float or None, optional
+    mspeperiod : sequence of float or None, optional
+        Period lists (Stata options); ``postperiod``'s first element must be
+        ``trperiod``.
+    customV : sequence of float or None, optional
+        User-supplied predictor weights; not forwarded to placebo re-fits.
+    nested : bool, default=False
+    allopt : bool, default=False
+        Algorithm-equivalent outer V search inherited from ``synth`` (E2).
+    margin : float, int, int, float
+    maxiter : float, int, int, float
+    sigf : float, int, int, float
+    bound : float, int, int, float
+        QP-plugin settings (defaults 0.005, 1000, 12, 10); recorded.
+    placebo : str or None, optional
+        Stata ``placebo(unit period() cut())`` sub-options as one string;
+        ``show`` is graphics-only and refused.
+    loo : bool, default=False
+        Leave-one-out robustness over positive-weight donors (Stata ``loo``).
+    figure : graphics-only
+    nofigure : graphics-only
+    savegraph : graphics-only
+    symbol : graphics-only
+    frame : graphics-only
+    show : graphics-only
+        Accepted so the error is explicit; all refused as out of scope.
+
+    Returns
+    -------
+    Synth2
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors Stata's ``synth2`` syntax; see :class:`Synth2` for the E2 grading.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Synth2.from_variables(data, unit="u", time="t", depvar="y", predictors=["x"],
+                                  trunit=1, trperiod=2000, placebo="unit")
+        m.fit()   # Stata: synth2 y x, unit(u) time(t) trunit(1) trperiod(2000) placebo(unit)
+    
+        """
 
         table = data
         columns = [depvar, *list(predictors)]
@@ -390,7 +594,33 @@ class Synth2:
         )
 
     def fit(self) -> Synth2Results:
-        """Estimate.  No ``cov_type`` -- see the class docstring."""
+        """
+    Estimate. No ``cov_type`` — see the class docstring.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    Synth2Results
+        Fit statistics, balance table, weights and optional placebo/LOO
+        results.
+
+    Notes
+    -----
+    Mirrors ``synth2``. Frequency weights expand the sample as measured;
+    pweights are refused by Stata here. See the module docstring for E2.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Synth2.from_variables(data, unit="u", time="t", depvar="y",
+                                    predictors=["x"], trunit=1, trperiod=2000).fit()
+        res.bal   # Stata: synth2 ... -> e(bal)
+    
+        """
 
         return _synth2_impl(
             self._data,
@@ -458,7 +688,103 @@ def synth2(
     **unsupported: Any,
 ) -> Synth2Results:
 
-    """Fit Stata's ``synth2`` -- thin wrapper over :class:`westata.Synth2`."""
+    """
+    Fit Stata's ``synth2`` — deprecated thin wrapper over :class:`Synth2`.
+
+    ``synth2 depvar predictors, unit() time() trunit() trperiod()`` with the
+    placebo/leave-one-out machinery. Emits a ``DeprecationWarning``; use
+    ``Synth2.from_variables`` instead.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel with the named columns.
+    unit : str
+        Panel-unit column (Stata ``unit()``).
+    time : str
+        Time column (Stata ``time()``).
+    depvar : str
+        Outcome column (Stata's depvar).
+    predictors : sequence of str
+        Predictor columns (Stata's varlist).
+    trunit : object
+        Treated unit (Stata ``trunit()``).
+    trperiod : float
+        Treatment period (Stata ``trperiod()``).
+    counit : sequence of object or None, optional
+        Donor pool, one Stata spelling (``counit()``).
+    ctrlunit : sequence of object or None, optional
+        Donor pool, the other Stata spelling (``ctrlunit()``); cannot be
+        combined with ``counit``.
+    preperiod : sequence of float or None, optional
+        Pre-treatment periods (Stata ``preperiod()``).
+    postperiod : sequence of float or None, optional
+        Post-treatment periods, first equal to ``trperiod`` (Stata
+        ``postperiod()``).
+    xperiod : sequence of float or None, optional
+        Predictor-averaging periods (Stata ``xperiod()``).
+    mspeperiod : sequence of float or None, optional
+        MSPE periods (Stata ``mspeperiod()``).
+    customV : sequence of float or None, optional
+        User-supplied predictor weights (Stata ``customV()``).
+    nested : bool, default=False
+        Algorithm-equivalent outer V search (Stata ``nested``; E2).
+    allopt : bool, default=False
+        Multi-start outer V search (Stata ``allopt``; E2).
+    margin : float, default=0.005
+        QP-plugin convergence margin from ``synth.ado``.
+    maxiter : int, default=1000
+        QP/plugin iteration cap.
+    sigf : int, default=12
+        QP-plugin significance setting.
+    bound : float, default=10
+        QP-plugin bound setting.
+    placebo : str or None, optional
+        Stata ``placebo(unit period() cut())`` sub-options; ``show`` is
+        graphics-only and refused.
+    loo : bool, default=False
+        Leave-one-out robustness over positive-weight donors (Stata ``loo``).
+    figure : bool, default=False
+        Graphics-only; refused as out of scope.
+    nofigure : bool, default=False
+        Graphics-only; refused as out of scope.
+    savegraph : str or None, optional
+        Graphics-only; refused as out of scope.
+    symbol : int, default=1
+        Graphics/frame-only; any value other than 1 is refused.
+    frame : str or None, optional
+        Graphics/frame-only; refused as out of scope.
+    show : int or None, optional
+        Graphics-only; refused as out of scope.
+    **unsupported
+        Rejected with ``UnsupportedError`` so a typo cannot silently change
+        the fit.
+
+    Returns
+    -------
+    Synth2Results
+        The ``synth2`` result surface.
+
+    Raises
+    ------
+    UnsupportedError
+        Graphics/frame options, unsupported placebo sub-options or unknown
+        keywords.
+
+    Notes
+    -----
+    Mirrors ``synth2`` (``synth2.ado``). E2 by quantity; deprecated wrapper —
+    no new numeric claim.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = synth2(data, unit="u", time="t", depvar="y", predictors=["x"],
+                     trunit=1, trperiod=2000)
+        res.att   # Stata: synth2 y x, unit(u) time(t) trunit(1) trperiod(2000)
+    
+    """
     import warnings as _warnings
     _warnings.warn(
         "westata.synth2() is deprecated (R-N5): use Synth2.from_variables() instead. "
@@ -534,11 +860,41 @@ def _synth2_impl(
     show: int | None = None,
     **unsupported: Any,
 ) -> Synth2Results:
-    """Fit Stata ``synth2``'s NON-GRAPHICS feature set.
+    """
+    Fit Stata ``synth2``'s non-graphics feature set.
 
-    All optimisation is delegated to :func:`westata.synth`.  See the module
-    docstring and ``docs/superpowers/specs/2026-11-11-synth2-design.md`` for
-    the per-quantity evidence grading and the exact ado formulas.
+    Parameters mirror :meth:`Synth2.from_variables`; see that method for
+    full descriptions. All optimisation is delegated to
+    :func:`westata.synth`; see the module docstring and
+    ``docs/superpowers/specs/2026-11-11-synth2-design.md`` for the
+    per-quantity evidence grading and the exact ado formulas.
+
+    Returns
+    -------
+    Synth2Results
+        The ``synth2`` result surface with optional placebo/LOO tables.
+
+    Raises
+    ------
+    UnsupportedError
+        Graphics/frame/symbol options or unknown ``**unsupported`` keywords.
+    ValueError, TypeError, ConsistencyError
+        Invalid panel data or period specifications.
+
+    Notes
+    -----
+    Mirrors ``synth2`` (``synth2.ado``); E2 per quantity, no bit-for-bit
+    claim. Graphics-only options are compared with ``is True`` so
+    ``True == 1`` cannot silently let a graphics flag through.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = _synth2_impl(data, unit="u", time="t", depvar="y", predictors=["x"],
+                           trunit=1, trperiod=2000, loo=True)
+        res.loo_n_runs   # Stata: synth2 y x, ... loo
+    
     """
 
     # --- refuse graphics / frame / symbol (explicit, not silent) ----------

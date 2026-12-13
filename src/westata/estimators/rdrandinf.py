@@ -23,6 +23,12 @@ TWO ASSIGNMENT MECHANISMS, and they are not interchangeable:
 SEEDING: Stata's ``permute`` draws from its own generator, so the p-value is a Monte Carlo quantity.
 This module takes a seed and reproduces the PROCEDURE, not Stata's exact random stream. The tests
 therefore check the observed statistic and the p-value's location, not its last digit.
+
+Notes
+-----
+Stata correspondence: ``rdlocrand/rdrandinf.ado`` and ``rdrandinf_model.ado``. Numerical
+consistency: the observed statistic and p-value location are checked against StataNow 19.5;
+the permutation stream is NOT reproduced digit-for-digit (documented seeding statement above).
 """
 
 from __future__ import annotations
@@ -83,7 +89,58 @@ def _weighted_mean(values: np.ndarray, weights: np.ndarray, mask: np.ndarray) ->
 
 
 class RDRandInfResults:
-    """Outcome of ``rdrandinf``: the observed statistic, the permutation p-value, and the window."""
+    """Outcome of ``rdrandinf``: the observed statistic, the permutation p-value, and the window (Stata ``rdrandinf``).
+
+    Attributes
+    ----------
+    cutoff : float
+        The cutoff ``c()``.
+    window_left, window_right : float
+        The local-randomization window bounds ``wl()``/``wr()``.
+    statistic_name : str
+        Statistic used. Enum source: the ``statistic`` check in
+        ``westata.estimators.rdrandinf`` (``'diffmeans'``, ``'ksmirnov'``, ``'ranksum'``,
+        or a fuzzy ``'ar'``/``'tsls'`` label).
+    observed_statistic : float
+        The statistic computed on the observed treatment assignment.
+    randomization_pvalue : float or None
+        Finite-sample permutation p-value; ``None`` for ``order > 0`` (large-sample path).
+    permutation_interval : (float, float) or None
+        Interval of permuted statistics, when computed.
+    asymptotic_pvalue, asymptotic_se : float or None
+        Large-sample normal p-value and HC2 standard error, populated for ``order > 0``;
+        ``None`` for the exact (``order=0``) test.
+    nobs, nobs_left, nobs_right : int
+        Observation counts inside the window and per side.
+    reps : int
+        Number of permutations.
+    kernel : str
+        Kernel applied to the window. Enum source: the kernel check in
+        ``westata.estimators.rdrandinf._kernel_weights``.
+    order : int
+        Polynomial order used in the large-sample path (0 == exact test).
+    nulltau : float
+        The null effect ``nulltau()`` being tested.
+    assignment : str
+        Assignment mechanism (fixed margins or Bernoulli).
+
+    See Also
+    --------
+    rdrandinf : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdrandinf.ado``; attributes mirror its ``r()`` returns. Numerical
+    consistency: the observed statistic and p-value location are checked against StataNow 19.5;
+    the exact random stream is not reproduced (see module note).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdrandinf(y, x, reps=1000, seed=1)   # Stata: rdrandinf y x, reps(1000) seed(1)
+        res.randomization_pvalue
+    """
 
     def __init__(
         self,
@@ -125,7 +182,7 @@ class RDRandInfResults:
         self.assignment = assignment
 
     def to_dict(self) -> dict:
-        """Everything the summary shows, as plain values."""
+        """Everything the summary shows, as plain values (Stata ``rdrandinf``)."""
 
         return {
             "cutoff": self.cutoff,
@@ -147,7 +204,7 @@ class RDRandInfResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per reported quantity."""
+        """One row per reported quantity, as a DataFrame (Stata ``rdrandinf``)."""
 
         return pd.DataFrame(
             [{"quantity": key, "value": value} for key, value in self.to_dict().items()]
@@ -221,6 +278,88 @@ def rdrandinf(
     null: it is imposed on the compliance variable rather than the treatment indicator
     (ado 417-422), so with ``nulltau`` the statistic shifts by ``nulltau`` times the compliance-rate gap
     instead of by ``nulltau``. ``statistic`` cannot be combined with ``fuzzy`` (ado 350-353).
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable.
+    running : array_like
+        Outcome and running variable.
+    cutoff : float, default=0.0
+        Stata ``c()``, the cutoff.
+    window : (float, float), optional
+        Stata ``wl()``/``wr()``; ``None`` uses the full range.
+    order : int, default=0
+        Polynomial order for the large-sample path; 0 uses the exact permutation test.
+    kernel : {'uniform', 'triangular', 'epanechnikov'}, default='uniform'
+        Kernel for weighting (Stata ``kernel()``). Enum source: the kernel check in
+        ``westata.estimators.rdrandinf._kernel_weights``.
+    reps : int, default=1000
+        Number of permutations (Stata ``reps()``).
+    statistic : {'diffmeans', 'ksmirnov', 'ranksum'}, default='diffmeans'
+        Test statistic (Stata ``statistic()``). Enum source: the ``statistic`` check in
+        ``westata.estimators.rdrandinf``.
+    nulltau : float, default=0.0
+        Null effect under test (Stata ``nulltau()``).
+    bernoulli : float, optional
+        Treatment probability for independent Bernoulli assignment; ``None`` keeps fixed margins.
+    evall : float, optional
+        Evaluation points for the polynomial; must be supplied together and lie inside the window.
+    evalr : float, optional
+        Evaluation points for the polynomial; must be supplied together and lie inside the window.
+    covariates : array_like, optional
+        Covariates for the large-sample adjustment.
+    interfci : float, default=0.0
+        Stata ``interfci()``: proportion of the interval to report; only valid with
+        ``statistic`` in ``diffmeans``/``ksmirnov``/``ranksum``.
+    wasymmetric : bool, default=False
+        Allow an asymmetric window (Stata ``wasymmetric``).
+    nwindows : int, default=10
+        Stata ``nwindows()`` alias for the number of windows.
+    dropmissing : bool, default=False
+        Warn about dropped missing covariate values (Stata ``dropmissing``).
+    approximate : bool, default=False
+        Use the large-sample approximate p-value (Stata ``approximate``).
+    firststage : optional
+        Reserved for a fuzzy first stage; raises ``NotImplementedError`` without ``fuzzy``.
+    fuzzy : array_like or tuple, optional
+        Compliance vector (optionally ``(compliance, statistic)``) for a fuzzy RD design;
+        statistic is ``'ar'``/``'itt'`` (default) or ``'tsls'``. Cannot be combined with
+        a non-default ``statistic``.
+    seed : int, optional
+        Seed for the permutation generator; reproduces the procedure, not Stata's stream.
+
+    Returns
+    -------
+    RDRandInfResults
+        Carries ``observed_statistic``, ``randomization_pvalue`` (or the large-sample
+        ``asymptotic_pvalue``/``asymptotic_se``), the window and sample counts.
+
+    Raises
+    ------
+    ValueError
+        If ``evall``/``evalr`` are given separately or outside the window, ``interfci`` is
+        outside ``[0, 1]`` or used with an incompatible statistic, or ``fuzzy`` is malformed.
+    NotImplementedError
+        If ``firststage`` is supplied without ``fuzzy``.
+
+    See Also
+    --------
+    rdwinselect : Select the randomization window.
+    rdrbounds : Bound the p-value under imperfect assignment.
+
+    Notes
+    -----
+    Stata correspondence: ``rdlocrand/rdrandinf.ado`` and ``rdrandinf_model.ado``.
+    Numerical consistency: observed statistic and p-value location checked against StataNow 19.5;
+    the exact permutation stream is not reproduced -- the p-value is Monte Carlo and seed-dependent. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; these commands expose no ``cov_type`` argument.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdrandinf(y, x, reps=1000, seed=1)   # Stata: rdrandinf y x, reps(1000) seed(1)
+        res.randomization_pvalue
     """
 
     # `nwindows` is Stata's spelling of the same quantity as `windows` (rdwinselect.ado line 19); accept

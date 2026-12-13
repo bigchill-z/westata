@@ -130,16 +130,48 @@ def _format_entry(value: float, width: int) -> str:
 class VceMatrix:
     """A printed variance-covariance (or correlation) matrix.
 
+    Returned by :func:`estat_vce`. Stata prints the lower triangle; ``values``
+    holds the full symmetric matrix.
+
     Attributes
     ----------
-    names:
+    names : list of str
         Row/column labels in Stata's spelling.
-    values:
-        The full symmetric matrix as a ``pandas.DataFrame`` (indexed by
-        ``names``).  This is the machine-readable surface; ``str()`` renders the
-        lower triangle the way Stata prints it.
-    kind:
-        ``"covariance"`` or ``"correlation"``.
+    values : pandas.DataFrame
+        Full symmetric matrix indexed and columned by ``names``; the
+        machine-readable surface. ``str()``/``render()`` print the lower triangle.
+    kind : {'covariance', 'correlation'}
+        Which matrix is held (no named constant; data field). Enum source: n/a
+        (value domain inline; this is a plain string field set by
+        :func:`estat_vce` from its ``correlation`` option).
+    model_label : str
+        Estimator name used in the printed title; empty when not supplied.
+    response_label : str
+        Dependent-variable name heading the column block for discrete models;
+        empty otherwise.
+    group : {'', 'block', 'diag'}
+        Stata's ``estat vce, block``/``, diag`` grouping: ``'block'`` prints
+        every equation panel including cross blocks, ``'diag'`` only the
+        same-equation panels, ``''`` the ungrouped table.
+
+    See Also
+    --------
+    estat_vce : Compute this result.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat vce`` (and ``, correlation``/``, block``/
+    ``, diag``). Cell formatting (``%9.0g``) and the table layout were measured
+    against StataNow 19.5; correlation matrices blank the diagonal to zero as
+    Stata does.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        mat = estat_vce(model)                       # Stata: estat vce
+        corr = estat_vce(model, correlation=True)    # Stata: estat vce, correlation
+        str(mat), corr.to_frame()
     """
 
     __slots__ = ("names", "values", "kind", "model_label", "response_label", "group")
@@ -444,21 +476,71 @@ def estat_vce(
 ) -> VceMatrix:
     """Stata's ``estat vce`` / ``estat vce, correlation``.
 
+    Renders the coefficient covariance matrix ``V`` (or the correlation matrix
+    ``D^-1/2 V D^-1/2``) in Stata's lower-triangle layout. Stata's options map
+    as ``, correlation`` -> ``correlation=True``, ``, equation()`` ->
+    ``equation=``, ``, block``/``, diag`` -> ``block=``/``diag=``.
+
     Parameters
     ----------
-    result:
+    result : fitted result
         Any fitted westata result exposing ``param_names`` and
         ``cov_params()``.
-    correlation:
+    correlation : bool, default=False
         When true, print the coefficient correlation matrix instead of the
         covariance matrix.  The diagonal is blanked to ``0`` exactly as Stata
         does.
+    equation : str or sequence or None, optional
+        Stata's ``equation()``: an equation list, ``"eqlist1 \\ eqlist2"`` for a
+        row/column submatrix, or ``"*"`` for all equations. Selects a
+        submatrix; never recomputes it. A non-square row/column split is
+        refused.
+    block : bool, default=False
+        Print the matrix grouped into equation panels including cross blocks
+        (Stata's ``, block``).
+    diag : bool, default=False
+        Print only the same-equation panels (Stata's ``, diag``); takes
+        precedence over ``block``.
+    format : str or None, optional
+        Accepted for Stata-option compatibility; the cell format is fixed to
+        Stata's ``%9.0g`` rendering.
 
     Returns
     -------
     VceMatrix
-        Call ``str(...)`` for the printed table, or ``.to_frame()`` for the full
-        symmetric matrix.
+        ``names``, ``values`` (full DataFrame), ``kind`` and ``group``;
+        ``str(...)``/``render()`` give the printed lower triangle and
+        ``to_frame()`` the full symmetric matrix.
+
+    Raises
+    ------
+    TypeError
+        When the result exposes neither ``param_names`` nor
+        ``stata_param_names``.
+    ConsistencyError
+        When ``equation()`` names an unknown equation or selects no
+        coefficients.
+    UnsupportedError
+        For a non-square row/column equation split.
+
+    See Also
+    --------
+    estat_vif : Variance inflation factors.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat vce``. Stata prints zeros on the correlation
+    matrix's diagonal (``, correlation``) and the lower triangle only;
+    ``block``/``diag`` captions and cell formatting were measured against
+    StataNow 19.5 after ``sureg``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        mat = estat_vce(model)                       # Stata: estat vce
+        str(mat)
     """
 
     # `VARResults` AND `VECMResults` DO NOT CARRY `param_names`; they expose `stata_param_names`,

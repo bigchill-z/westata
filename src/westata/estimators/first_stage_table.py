@@ -67,15 +67,56 @@ def first_stage_table(
     depvar: str,
     cov_type: str = "nonrobust",
 ) -> str:
-    """Render one first-stage equation as Stata's ``, first`` block.
+    """Render one first-stage equation as Stata's ``ivregress ..., first`` block.
 
-    ``design`` already contains the constant; ``names`` labels its columns.
+    Stata command: ``ivregress 2sls depvar [exog] (endog = instruments), first``.
+    ``design`` already contains the constant; ``names`` labels its columns and
+    ``depvar`` is the endogenous regressor being instrumented (the first-stage
+    dependent variable).  ``cov_type`` is Stata's ``vce()`` of the MAIN
+    equation: ``, first`` refits each first-stage equation with the same VCE, so
+    ``, r first`` reports robust standard errors here.
 
-    ``cov_type`` MUST match the main equation's VCE. Stata's ``, first`` refits each first-stage
-    equation with the SAME `vce()` as the 2SLS estimator, so ``, r first`` reports ROBUST standard
-    errors here -- measured on grilic, coefficient `s` has SE .216865 non-robust and .2327755 with
-    ``, r``. Ignoring the option silently printed the non-robust SE under a table that gave no
-    indication either way.
+    Parameters
+    ----------
+    design : ndarray
+        ``n x k`` first-stage design matrix (included exogenous variables plus
+        all excluded instruments, constant included).
+    response : ndarray
+        Length-``n`` first-stage dependent variable (one endogenous regressor).
+    names : sequence of str
+        Labels for the columns of ``design`` (Stata's ``e(b)`` names).
+    depvar : str
+        Name of the endogenous regressor, used in the table's left column.
+    cov_type : {'nonrobust', 'HC0', 'HC1', 'r', 'robust'}, default='nonrobust'
+        The main equation's VCE; robust spellings (``hc0``/``hc1``/``r``/
+        ``robust``) produce robust first-stage standard errors.  Enum source:
+        this function's accepted literals plus
+        ``westata.vce.dispatch.SUPPORTED_COV_TYPES``.
+
+    Returns
+    -------
+    str
+        The formatted ``First-stage regressions`` block for one equation.
+
+    Raises
+    ------
+    ValueError
+        If the design is empty or singular beyond a pseudo-inverse.
+
+    Notes
+    -----
+    Reproduces Stata's ``ivregress ..., first`` table (``[R] ivregress``).
+    ``cov_type`` MUST match the main equation's VCE: measured on grilic, the
+    coefficient ``s`` has SE .216865 non-robust and .2327755 with ``, r``.
+    Ignoring the option silently printed the non-robust SE under a table that
+    gave no indication either way.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        block = first_stage_table(X, endog[:, 0], names, "tenure", cov_type="robust")
+        # Stata: ivregress 2sls lnw s expr (tenure = rns smsa), r first
     """
 
     x = np.asarray(design, dtype=float)
@@ -275,27 +316,52 @@ def first_stage_table(
 
 
 def render_first_stage(result: Any) -> str:
-    """The ``, first`` BLOCK: the fitted coefficients of each first-stage equation.
+    """Render Stata's ``ivregress ..., first`` table from a fitted IV result.
 
-    THIS IS NOT ``estat firststage``. Stata has two different things here and they are easy to
-    confuse:
+    Stata command: ``ivregress 2sls ..., first``.  This is the full first-stage
+    REGRESSION TABLE (coefficients, SEs, t, p, intervals for every regressor and
+    instrument, one block per endogenous regressor), NOT ``estat firststage``,
+    which is a diagnostic summary (R-sq, partial R-sq, instrument F, Stock-Yogo)
+    with no coefficients.  Reads ``result.iv_structure``, which
+    :meth:`westata.estimators.iv.IV2SLS.fit` attaches.  The main equation's VCE
+    applies to every first-stage refit, so ``, r first`` reports robust SEs.
 
-        ivregress 2sls ..., first     the full first-stage REGRESSION TABLE -- coefficients,
-                                      standard errors, t, p, interval, for every regressor and
-                                      instrument. One block per endogenous regressor.
-                                      -> ``result.first_stage()`` / ``summary(first=True)``
+    Parameters
+    ----------
+    result : fitted IV result
+        A result carrying ``iv_structure`` (from an IV estimator); optionally
+        ``cov_type`` for the VCE of the first-stage refits.
 
-        estat firststage              a SUMMARY: R-sq, adjusted R-sq, partial R-sq, the
-                                      instrument F and its p, plus the Stock-Yogo critical-value
-                                      panel. No coefficients at all.
-                                      -> ``ws.estat_firststage(result)``
+    Returns
+    -------
+    str
+        The concatenated first-stage regression blocks, one per endogenous
+        regressor, as Stata prints them.
 
-    Calling ``first_stage()`` when ``estat firststage`` was meant produces a table with a completely
-    different shape, which reads as a mismatch rather than a wrong entry point. Both are implemented;
-    measured on grilic, ``estat_firststage`` reproduces Stata's 22 lines exactly.
+    Raises
+    ------
+    AttributeError
+        If ``result`` carries no ``iv_structure`` (not produced by an IV
+        estimator).
 
-    Reads ``result.iv_structure``, which ``IV2SLS.fit`` attaches so the auxiliary regressions can be
-    rebuilt.
+    See Also
+    --------
+    first_stage_table : Render a single first-stage equation.
+
+    Notes
+    -----
+    Mirrors Stata's ``ivregress ..., first`` (``[R] ivregress``).  The
+    ``, first`` table is distinct from ``estat firststage``; measured on grilic,
+    ``estat_firststage`` reproduces Stata's 22 lines exactly and the first-stage
+    coefficients/SEs match the ``, first`` output (including robust SEs when
+    ``vce(robust)`` was used for the main fit).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        text = render_first_stage(res)   # Stata: ivregress 2sls y x (endog = z), first
+        print(text)
     """
 
     structure = getattr(result, "iv_structure", None)

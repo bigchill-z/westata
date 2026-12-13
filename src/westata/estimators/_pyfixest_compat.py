@@ -67,12 +67,45 @@ def _component(model: Any, name: str) -> Any | None:
 
 
 def absorbed_regressor_names(model: Any) -> list[str]:
-    """Names of regressors dropped for collinearity with the absorbed effects.
+    """Names of regressors dropped for collinearity with absorbed effects (no Stata equivalent).
 
-    0.60: ``fit._collin_vars`` (``[]`` or a Series/list of names).
-    0.70: ``fit.collinearity.dropped_coef_names`` (a tuple).
+    Reads the collinear-dropped regressor names out of a fitted PyFixest model
+    through one version-tolerant door, trying the typed 0.70 component first
+    and falling back to the 0.60 private attribute.  westata uses this when it
+    renders a Stata-style high-dimensional fixed-effects result (``reghdfe``),
+    where Stata shows a "omitted because of collinearity" note for these names.
 
-    Always returns a list of ``str``; an empty list means nothing was dropped.
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        A model fitted under PyFixest 0.60 or 0.70. 0.60 publishes
+        ``fit._collin_vars`` (a list/Series of names); 0.70 publishes
+        ``fit.collinearity.dropped_coef_names`` (a tuple).
+
+    Returns
+    -------
+    list of str
+        The dropped regressor names; an empty list means nothing was dropped.
+        Both source shapes are normalised to a list of ``str``.
+
+    See Also
+    --------
+    fixed_effect_level_counts : Level counts for the absorbed effects.
+
+    Notes
+    -----
+    Stata correspondence: none directly. This helper supports westata's
+    ``reghdfe``-style reporting, which mirrors Stata's collinearity note for
+    absorbed fixed effects. No numerical comparison against Stata applies:
+    the helper only normalises state already stored on the fitted model, and
+    the mapping was verified against PyFixest 0.60.0 and 0.70.0 side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        names = absorbed_regressor_names(fit)   # Stata: (reghdfe collinearity note)
+        names  # e.g. ["x1"] or []
     """
 
     collinearity = _component(model, "collinearity")
@@ -88,7 +121,40 @@ def absorbed_regressor_names(model: Any) -> list[str]:
 
 
 def variance_covariance(model: Any) -> np.ndarray:
-    """The (small-sample-adjusted) coefficient covariance matrix."""
+    """Coefficient covariance matrix of a fitted PyFixest model (no Stata equivalent).
+
+    Returns the small-sample-adjusted variance-covariance matrix ``e(V)``,
+    trying the typed 0.70 component before the 0.60 private attribute.
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._vcov``; 0.70 publishes
+        ``fit.variance_covariance.vcov``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The coefficient covariance matrix as a float array.
+
+    See Also
+    --------
+    residual_df : Reference distribution degrees of freedom paired with this matrix.
+
+    Notes
+    -----
+    Stata correspondence: this matrix is what westata reports as Stata's
+    ``e(V)``. No independent numerical comparison is made here: the helper
+    reads the covariance already computed by PyFixest; the 0.60/0.70 mapping
+    was verified side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        V = variance_covariance(fit)   # Stata: e(V) after reghdfe
+        V.shape
+    """
 
     component = _component(model, "variance_covariance")
     if component is not None:
@@ -99,10 +165,40 @@ def variance_covariance(model: Any) -> np.ndarray:
 
 
 def residual_df(model: Any) -> float:
-    """``df_t``: the residual degrees of freedom the reference distribution uses.
+    """Reference-distribution residual degrees of freedom ``df_t`` (no Stata equivalent).
 
-    Under clustering PyFixest reports ``G - 1`` here, which is why westata keeps it
-    separate from ``nobs - rank``; both quantities are needed and they differ.
+    Under clustering PyFixest reports ``G - 1`` here, which is why westata
+    keeps it separate from ``nobs - rank``; both quantities are needed and
+    they differ.
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._df_t``; 0.70 publishes
+        ``fit.variance_covariance.df_t``.
+
+    Returns
+    -------
+    float
+        The residual degrees of freedom used by the reference distribution
+        (``G - 1`` under clustering).
+
+    See Also
+    --------
+    parameter_count : The counted parameter total ``df_k``.
+
+    Notes
+    -----
+    Stata correspondence: this is the ``df_r`` that Stata reports under
+    ``vce(cluster)`` (``G - 1``). No numerical comparison is made here: the
+    helper only reads PyFixest's own value; the 0.60/0.70 mapping was verified
+    side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        df_t = residual_df(fit)   # Stata: e(df_r) with vce(cluster)
     """
 
     component = _component(model, "variance_covariance")
@@ -114,7 +210,36 @@ def residual_df(model: Any) -> float:
 
 
 def parameter_count(model: Any) -> float | None:
-    """``df_k``: the counted parameter total, or ``None`` when unavailable."""
+    """Counted parameter total ``df_k`` of a PyFixest fit (no Stata equivalent).
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._df_k``; 0.70 publishes
+        ``fit.variance_covariance.df_k``.
+
+    Returns
+    -------
+    float or None
+        The counted parameter total, or ``None`` when neither source is
+        available (callers keep their "information not recorded" behaviour).
+
+    See Also
+    --------
+    residual_df : The reference-distribution degrees of freedom ``df_t``.
+
+    Notes
+    -----
+    Stata correspondence: none directly; this value relates to Stata's
+    ``e(rank)``. No numerical comparison is made here: the helper reads
+    PyFixest's own count, with the 0.60/0.70 mapping verified side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        k = parameter_count(fit)   # Stata: (related to e(rank))
+    """
 
     component = _component(model, "variance_covariance")
     if component is not None:
@@ -126,18 +251,45 @@ def parameter_count(model: Any) -> float | None:
 
 
 def fixed_effect_level_counts(model: Any) -> dict[str, int] | None:
-    """Absorbed fixed-effect level counts, keyed by effect name.
+    """Absorbed fixed-effect level counts, keyed by effect name (no Stata equivalent).
 
-    Normalises two very different 0.60/0.70 shapes into one dict:
+    Normalises two very different 0.60/0.70 shapes into one dict. A value is
+    never invented from an unnamed count: guessing an attribution would be
+    worse than reporting "unknown".
 
-    * 0.60 ``_k_fe`` -- a ``Series`` indexed ``__fixed_effect__(firm)``.  The
-      ``__fixed_effect__(...)`` wrapper is stripped so callers can look a column
-      up directly.
-    * 0.70 ``fixef_counts.n_levels_by_fe`` -- a ``tuple`` of counts with no
-      names, paired positionally with ``model.fixef`` (a ``+``-joined string).
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._k_fe`` -- a ``Series`` indexed
+        ``__fixed_effect__(firm)`` (the wrapper is stripped so callers can
+        look a column up directly). 0.70 publishes
+        ``fit.fixef_counts.n_levels_by_fe`` -- a tuple of counts paired
+        positionally with ``model.fixef`` (a ``+``-joined string).
 
-    Returns ``None`` when neither shape is available, so callers keep their
-    previous "information not recorded" behaviour instead of inventing numbers.
+    Returns
+    -------
+    dict of str to int, or None
+        Effect-name to level-count mapping, or ``None`` when neither source
+        shape is available, so callers keep their previous "information not
+        recorded" behaviour.
+
+    See Also
+    --------
+    absorbed_regressor_names : Regressor names dropped for collinearity.
+
+    Notes
+    -----
+    Stata correspondence: none directly; these are the absorbed-group counts
+    behind a ``reghdfe``-style result. No numerical comparison against Stata
+    applies: the helper normalises PyFixest's own state, with the two shapes
+    verified against PyFixest 0.60.0 and 0.70.0 side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        counts = fixed_effect_level_counts(fit)   # Stata: (reghdfe absorbed groups)
+        counts  # e.g. {"firm": 100, "year": 20}
     """
 
     counts = _component(model, "fixef_counts")
@@ -171,12 +323,41 @@ def fixed_effect_level_counts(model: Any) -> dict[str, int] | None:
 
 
 def dropped_row_index(model: Any) -> Any | None:
-    """Positions of the rows PyFixest dropped (missing values and singletons).
+    """Positions of rows PyFixest dropped: missing values and singletons (no Stata equivalent).
 
-    This is the authoritative description of the estimation sample: re-deriving
-    it by filtering on "level has more than one row" loses rows, because
-    singleton removal interacts across absorbed dimensions and is applied
-    iteratively.
+    This is the authoritative description of the estimation sample:
+    re-deriving it by filtering on "level has more than one row" loses rows,
+    because singleton removal interacts across absorbed dimensions and is
+    applied iteratively.
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._na_index``; 0.70 publishes
+        ``fit.sample_info.dropped_row_index``.
+
+    Returns
+    -------
+    array-like or None
+        Positions of the dropped rows, or ``None`` when the model publishes
+        neither source.
+
+    See Also
+    --------
+    estimation_frame : The retained estimation sample.
+
+    Notes
+    -----
+    Stata correspondence: this is the complement of Stata's ``e(sample)``
+    for a ``reghdfe``-style fit. No numerical comparison applies: the helper
+    reads PyFixest's own dropped-row record, with the 0.60/0.70 mapping
+    verified side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        dropped = dropped_row_index(fit)   # Stata: rows outside e(sample)
     """
 
     sample_info = _component(model, "sample_info")
@@ -188,21 +369,76 @@ def dropped_row_index(model: Any) -> Any | None:
 
 
 def estimation_frame(model: Any) -> pd.DataFrame:
-    """PyFixest's own frame for the estimation sample (``fit._data`` in both)."""
+    """PyFixest's own frame for the estimation sample (no Stata equivalent).
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        A model whose estimation frame is ``fit._data`` in both 0.60 and 0.70.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The estimation-sample frame, or an empty DataFrame when the model
+        does not expose one.
+
+    See Also
+    --------
+    dropped_row_index : Rows excluded from this sample.
+
+    Notes
+    -----
+    Stata correspondence: the frame whose rows correspond to Stata's
+    ``e(sample)``. No numerical comparison applies: the helper returns
+    PyFixest's own stored frame.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        frame = estimation_frame(fit)   # Stata: data in e(sample)
+        frame.shape
+    """
 
     frame = getattr(model, "_data", None)
     return frame if isinstance(frame, pd.DataFrame) else pd.DataFrame()
 
 
 def within_design(model: Any) -> np.ndarray:
-    """The within-transformed (fixed effects removed) design matrix.
-
-    0.60: ``fit._X`` -- an ``ndarray`` of the demeaned regressors.
-    0.70: ``fit.within_data.design``.
+    """Within-transformed (fixed-effects-removed) design matrix (no Stata equivalent).
 
     Callers use this to PROVE the fixed effects were absorbed (one column per
     reported coefficient), so it must be the demeaned design and not the raw
     model matrix; substituting the latter would make that check vacuous.
+
+    Parameters
+    ----------
+    model : fitted PyFixest model
+        0.60 publishes ``fit._X`` -- an ``ndarray`` of demeaned regressors;
+        0.70 publishes ``fit.within_data.design``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The demeaned design matrix as a float array.
+
+    See Also
+    --------
+    absorbed_regressor_names : Names absorbed into the fixed effects.
+
+    Notes
+    -----
+    Stata correspondence: the within transform behind Stata's
+    ``reghdfe``/``xtreg, fe`` estimation. No numerical comparison applies:
+    the helper returns PyFixest's own demeaned design, with the 0.60/0.70
+    mapping verified side by side.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        X_within = within_design(fit)   # Stata: demeaned X after reghdfe
+        X_within.shape
     """
 
     within = getattr(model, "within_data", None)

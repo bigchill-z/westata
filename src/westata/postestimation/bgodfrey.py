@@ -60,7 +60,37 @@ __all__ = ["BgTestResults", "BgTestRow", "estat_bgodfrey"]
 
 @dataclass(frozen=True)
 class BgTestRow:
-    """One lag order of the Breusch-Godfrey table."""
+    """One lag order of the Breusch-Godfrey table.
+
+    Attributes
+    ----------
+    lags : int
+        Lag order ``p``.
+    chi2 : float
+        The LM statistic, ``e(N)*e(r2)`` of the auxiliary regression.
+    df : int
+        Degrees of freedom, equal to ``lags``.
+    pvalue : float
+        Upper-tail probability: chi-square with ``df`` by default, or F with
+        ``(df, n-k-p)`` under ``small``.
+
+    See Also
+    --------
+    BgTestResults : The full table of rows.
+    estat_bgodfrey : Compute this result.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``estat bgodfrey`` (``bgodfrey.ado``).
+    Values were measured against StataNow 19.5; see :func:`estat_bgodfrey`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_bgodfrey(model, lags=1)  # Stata: estat bgodfrey, lags(1)
+        res.rows[0].chi2
+    """
 
     lags: int
     chi2: float
@@ -70,7 +100,47 @@ class BgTestRow:
 
 @dataclass(frozen=True)
 class BgTestResults:
-    """``estat bgodfrey``: Breusch-Godfrey LM test for autocorrelation."""
+    """Breusch-Godfrey LM test for autocorrelation; Stata ``estat bgodfrey``.
+
+    Returned by :func:`estat_bgodfrey`. The fields mirror what Stata prints and
+    returns in ``r()``.
+
+    Attributes
+    ----------
+    rows : tuple of BgTestRow
+        One row per requested lag order, each with ``lags``, ``chi2``, ``df``
+        and ``pvalue``.
+    nobs : int
+        Estimation sample size ``e(N)``.
+    n_gaps : int
+        ``r(N_gaps)``: periods inside the sample's span with no observation;
+        zero for a contiguous series.
+    small : bool
+        Whether the statistic is reported as an F (``small`` option) rather
+        than a chi-square.
+    n_params : int
+        Regressors in the original model including the constant; used for the
+        F test's denominator degrees of freedom.
+
+    See Also
+    --------
+    BgTestRow : One lag order.
+    estat_bgodfrey : Compute this result.
+    wntestq : Ljung-Box portmanteau Q test.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat bgodfrey`` (``bgodfrey.ado``). Reference
+    values on icecream.dta (chi2 4.237/4.487/4.775/5.099 at lags 1-4) were
+    measured against StataNow 19.5; see :func:`estat_bgodfrey`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_bgodfrey(model, lags=(1, 2))  # Stata: estat bgodfrey, lags(1/2)
+        res.to_frame()
+    """
 
     rows: tuple[BgTestRow, ...]
     nobs: int
@@ -223,51 +293,73 @@ def estat_bgodfrey(
     delta: float = 1.0,
     small: bool = False,
 ) -> BgTestResults:
-    """Breusch-Godfrey LM test, as ``estat bgodfrey, lags(...)``.
+    """Breusch-Godfrey LM test for autocorrelation; Stata ``estat bgodfrey``.
 
-    ``result`` must be an OLS-style fit carrying residuals and the estimation design; Stata
-    refuses the test after ``regress, robust`` and so does this -- including
-    ``vce(cluster)``, which Stata treats as robust.
-
-    ``nomiss0`` keeps the leading missing values of the lagged residuals MISSING instead of
-    replacing them with zero, which shortens the auxiliary regression by ``p`` rows.
-    ``bgodfrey.ado:180-184`` is the whole difference::
-
-        if "`dm'"=="" {
-            foreach i of local reslist {
-                qui replace `i' = 0 if `i' >= . & `touse'
-            }
-        }
-
-    The option is called ``dm`` inside the ado -- "Davidson-MacKinnon method is now
-    miss0" -- so an empty macro means the default (replace with zero) and a set one means
-    keep them missing. Measured on a 200-row series, default against ``nomiss0``:
-
-        lag 1: chi2 187.976  ->  191.674
-        lag 2: chi2 188.371  ->  191.009
+    Regresses the residuals on their own lags and the original regressors,
+    reporting ``e(N)*e(r2)`` per lag order (``bgodfrey.ado:163-196``). The
+    leading missing values of the lagged residuals are ZERO-FILLED by default;
+    ``nomiss0`` keeps them missing. Stata's options map as ``, lags(#)`` ->
+    ``lags=``, ``, nomiss0`` -> ``nomiss0=True``, ``, small`` -> ``small=True``,
+    with ``time=``/``delta=`` standing in for ``tsset``. Robust and clustered
+    VCEs are refused, as Stata refuses them.
 
     Parameters
     ----------
-    time:
-        Stands in for ``tsset``. Either the NAME of a column in the fit's estimation frame
-        or the period values themselves, one per estimation row. When given, the lags are
-        taken on the time axis: a period that is absent from the sample produces a MISSING
-        lag instead of silently pairing the rows on either side. Omitting it lags by row
-        order, which is only correct when the rows are already a contiguous period
-        sequence. Measured on icecream.dta with ``time == 5`` dropped, Stata's
-        4.220 / 4.476 / 4.787 / 5.048 against 3.286 / 3.363 / 3.403 / 5.084 by row order.
-    delta:
-        The lag step, ``tsset``'s ``Delta:``. One unless the data declare otherwise; an
-        explicit ``tsset t, delta(2)`` is the only case that differs. Must be a positive
-        integer, which is ``tsset``'s own rule (r(451) for fractional periods).
+    result : fitted linear result
+        An OLS-style fit carrying ``resid`` and ``design_matrix``.
+    lags : int or sequence of int, default=1
+        Lag order(s) to test (Stata's ``lags()``); each must be at least 1 and
+        smaller than the sample size.
+    nomiss0 : bool, default=False
+        Keep the leading missing lagged residuals MISSING instead of
+        zero-filling them (``bgodfrey.ado:180-184``'s ``dm`` macro), which drops
+        ``p`` rows from the auxiliary regression.
+    time : str, sequence of period values, or None, optional
+        Stands in for ``tsset``: a column name in the estimation frame or the
+        period values, one per row. When given, lags follow the TIME axis and a
+        missing period yields a missing lag; when omitted, lags follow row order.
+    delta : float, default=1.0
+        The lag step (``tsset``'s ``Delta:``); a positive integer per Stata's
+        rule (r(451) for fractional periods).
+    small : bool, default=False
+        Report an F with ``(p, n-k-p)`` degrees of freedom instead of a
+        chi-square (Stata's ``, small``).
+
+    Returns
+    -------
+    BgTestResults
+        ``rows`` of :class:`BgTestRow` (``lags``, ``chi2``, ``df``, ``pvalue``),
+        plus ``nobs``, ``n_gaps``, ``small`` and ``n_params``. ``to_frame()``
+        gives the printed table.
 
     Raises
     ------
     ConsistencyError
-        After a robust or clustered VCE, on a panel spanning several units, or when
-        ``time`` cannot be resolved against the estimation sample.
+        After a robust or clustered VCE, on a panel spanning several units,
+        after a non-``regress`` fit, or when ``time`` cannot be resolved.
     ValueError
         For a bad lag order or a non-integer ``delta``.
+
+    See Also
+    --------
+    estat_dwatson : Durbin-Watson d statistic.
+    wntestq : Ljung-Box portmanteau Q test.
+
+    Notes
+    -----
+    Mirrors Stata's ``estat bgodfrey`` (``bgodfrey.ado``) and is restricted to
+    ``regress`` (r(321) otherwise). All values were measured against StataNow
+    19.5: on icecream.dta the default gives chi2 4.237/4.487/4.775/5.099 at
+    lags 1-4, ``nomiss0`` gives 4.704/5.111/5.053/5.679, and dropping ``time==5``
+    gives 4.220/4.476/4.787/5.048.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_bgodfrey(model, lags=(1, 2))  # Stata: estat bgodfrey, lags(1/2)
+        res.to_frame()
     """
 
     if isinstance(lags, int):

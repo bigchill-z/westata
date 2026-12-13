@@ -1,41 +1,31 @@
-"""Levin-Lin-Chu panel unit-root test, transliterated from Stata's own source.
+"""
+    Levin-Lin-Chu panel unit-root test (Stata ``xtunitroot llc``).
 
-Follows ``ado/base/_/_xturllc.ado``. As with IPS, the file is plain readable Stata, so
-the three-step procedure, the finite-sample adjustment tables and the HAC bandwidth rule
-are all quoted rather than inferred.
+    Follows ``ado/base/_/_xturllc.ado``. As with IPS, the source is plain
+    readable Stata, so the three-step procedure, the finite-sample adjustment
+    tables and the HAC bandwidth rule are quoted rather than inferred:
 
-The procedure
--------------
-Per panel ``i``, on ``T_i`` periods:
+    1. an auxiliary ADF regression of ``D.y`` on ``L.y`` (plus lagged
+       differences and deterministic terms) per panel;
+    2. two orthogonalising regressions that strip the deterministic part
+       from ``D.y`` (residual ``e``) and ``L.y`` (residual ``nu``);
+    3. scale ``e``/``nu`` by the regression's ``mrssdf``, pool across panels,
+       and regress ``e`` on ``nu`` without a constant to obtain ``td``.
 
-1. Auxiliary ADF regression of ``D.y`` on ``L.y`` (plus lagged differences, plus a trend),
-   obtaining ``delta_i`` (the coefficient on ``L.y``) and ``p_i`` lags.
+    The long-run variance of ``D.y`` uses a Bartlett-kernel HAC estimator
+    with ``int(3.21 * T^(1/3))`` lags by default, giving ``s_i``. ``td`` is
+    corrected to ``tds`` with the ``_get_adj`` finite-sample tables keyed on
+    the average panel regression length and the deterministic specification.
 
-2. Two "orthogonalising" regressions that strip the deterministic part:
-       ``D.y`` on [lagged ``D.y``, trend]  -> residual ``e_it``
-       ``L.y`` on [lagged ``D.y``, trend]  -> residual ``nu_it``
-
-3. Regress ``e`` on ``nu`` with no constant, take ``rss``, and set
-       ``mrssdf = rss / (T_i - p_i - 1)``
-   then standardise ``e`` and ``nu`` by ``sqrt(mrssdf)``.
-
-The long-run variance of ``D.y`` comes from a Bartlett-kernel HAC estimator with
-``int(3.21 * T^(1/3))`` lags by default, giving ``s_i = sqrt(sigma_i^2 / mrssdf)``.
-
-Pooled statistics
------------------
-A single common AR parameter is then estimated from the stacked standardised series::
-
-    nu_hat = regress e on nu, noconstant        (over all standardised observations)
-    nu_se  = se(nu_hat) * sqrt((n-1)/n)
-    td     = nu_hat / nu_se
-    tds    = (td - sqrt(N)*sbar/Var_ep * nu_se * muadj) / sadj
-
-where ``sbar`` is the mean of ``s_i``, ``Var_ep`` the residual variance of that last
-regression, and ``muadj``/``sadj`` come from the finite-sample adjustment tables keyed on
-the AVERAGE T and the deterministic specification.
-
-``tds`` is the adjusted statistic; ``p_tds = Phi(tds)`` is the p-value Stata prints.
+    Notes
+    -----
+    Stata correspondence: ``xtunitroot llc`` (``_xturllc.ado``). The
+    transcribed formulas and adjustment tables were checked against captured
+    StataNow 19.5 output on the project fixtures (e.g. ``nu_se`` matches
+    Stata's printed digits and ``sbar`` to 6.7e-16 against Stata's exported
+    weights). No agreement is claimed beyond the measured quantities.
+    Reference: Levin, Lin and Chu (2002), Journal of Econometrics 108:1-24.
+    
 """
 
 from __future__ import annotations
@@ -105,7 +95,56 @@ _ADJUSTMENT: dict[int, tuple[tuple[float, float, float], ...]] = {
 
 @dataclass(frozen=True)
 class LlcResults(ResultSerialisation):
-    """Result of the Levin-Lin-Chu test (Stata ``xtunitroot llc``)."""
+    """
+    Result of the Levin-Lin-Chu test (Stata ``xtunitroot llc``).
+
+    Returned by :func:`levin_lin_chu`. Field names follow Stata's ``r()``
+    and the ado's own identifiers.
+
+    Attributes
+    ----------
+    tds : float
+        Finite-sample-adjusted t statistic (Stata's reported adjusted t*).
+    td : float
+        Unadjusted pooled t statistic from regressing standardised ``e`` on
+        standardised ``nu``.
+    ttilde : float
+        Mean of the per-panel auxiliary ADF t statistics.
+    sbar : float
+        Mean of the per-panel ratio ``sqrt(sigma_i^2 / mrssdf)``.
+    nu_hat, nu_se : float
+        Pooled AR coefficient and its standard error.
+    var_ep : float
+        Residual variance of the pooled standardisation regression.
+    mu_adj, sig_adj : float
+        Interpolated finite-sample mean/sigma adjustments (``_get_adj``).
+    pvalue_tds : float
+        Normal p-value of ``tds`` (Stata's printed p-value).
+    pvalue_td : float or None
+        Normal p-value of ``td``; only defined for model 1 (no constant).
+    n_groups, n_periods, observations : int
+        Panels, mean raw periods per panel, total regression observations.
+    adf_lags, hac_lags : int
+        ADF lags used (default 1) and Bartlett bandwidth used.
+
+    See Also
+    --------
+    levin_lin_chu : Compute this result.
+
+    Notes
+    -----
+    Mirrors ``xtunitroot llc`` (``_xturllc.ado``). Measured quantities agree
+    with captured StataNow 19.5 output; no claim is made for unreported
+    quantities.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = levin_lin_chu(panel, variable="y", entity="id", time="year")
+        res.tds, res.pvalue_tds      # Stata: xtunitroot llc y
+    
+    """
 
     tds: float
     td: float
@@ -189,11 +228,77 @@ def levin_lin_chu(
     lags: int | None = None,
     hac_lags: int | None = None,
 ) -> LlcResults:
-    """Levin-Lin-Chu panel unit-root test.
+    """
+    Levin-Lin-Chu panel unit-root test; Stata ``xtunitroot llc``.
 
-    ``constant`` and ``trend`` choose the deterministic specification, matching Stata's
-    ``noconstant`` and ``trend`` options: neither gives model 1, constant only model 2 (the
-    default), both model 3.
+    The procedure is transcribed from ``_xturllc.ado``: an auxiliary ADF
+    regression per panel, two orthogonalising regressions that remove the
+    deterministic part, scaling by ``sqrt(mrssdf)``, and a pooled
+    no-constant regression of standardised ``e`` on standardised ``nu``.
+    Per-panel long-run variances use a Bartlett kernel with
+    ``int(3.21 * T^(1/3))`` lags by default. The pooled ``td`` statistic is
+    adjusted to ``tds`` using the ``_get_adj`` tables keyed on the mean panel
+    regression length and the deterministic model. The null is a unit root.
+
+    Option mapping: ``constant=False`` / ``trend=True`` are Stata's
+    ``noconstant`` / ``trend``; ``demean`` is Stata's ``demean``; ``lags`` is
+    the ADF lag count (the ado's default is 1, unlike IPS); ``hac_lags``
+    overrides the Bartlett bandwidth.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Long panel containing ``variable``, ``entity`` and ``time``; rows
+        are dropped listwise and sorted.
+    variable : str
+        Outcome column, Stata's ``depvar``.
+    entity : str
+        Panel identifier (``tsset`` panel variable).
+    time : str
+        Time identifier (``tsset`` time variable).
+    trend : bool, default=False
+        Include a linear trend (Stata ``, trend``); with ``constant=True``
+        this selects model 3.
+    constant : bool, default=True
+        Include a constant (Stata's default; ``False`` is ``, noconstant``
+        and selects model 1).
+    demean : bool, default=False
+        Subtract cross-sectional period means before estimation (Stata
+        ``, demean``).
+    lags : int or None, optional
+        ADF lagged differences; ``None`` uses the ado's default of 1.
+    hac_lags : int or None, optional
+        Bartlett HAC bandwidth; ``None`` uses ``int(3.21 * T^(1/3))`` with
+        the panel's raw period count.
+
+    Returns
+    -------
+    LlcResults
+        Carries ``td``, ``tds``, ``sbar``, ``nu_hat``/``nu_se``,
+        ``mu_adj``/``sig_adj``, ``pvalue_tds`` and panel counts.
+
+    Raises
+    ------
+    ConsistencyError
+        Missing columns, an empty sample, or no panel with enough
+        observations for the procedure.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtunitroot llc`` (``_xturllc.ado``). Formulas and
+    adjustment tables were transcribed; measured quantities (e.g. ``nu_se``,
+    ``sbar``) agree with captured StataNow 19.5 output. The ``sqrt((N-1)/N)``
+    finite-sample factor present in another ado branch is deliberately not
+    applied here because the measured branch does not use it.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = levin_lin_chu(panel, variable="y", entity="id", time="year",
+                            trend=True)
+        res.tds                      # Stata: xtunitroot llc y, trend
+    
     """
 
     for column in (variable, entity, time):

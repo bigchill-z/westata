@@ -106,7 +106,7 @@ def _standardized_shape(result: Any) -> str | None:
 
 
 def standardized_coefficients(result: Any) -> Any:
-    """``e(beta)``: coefficients from regressing the standardized response on standardized X.
+    """``e(beta)``: standardized coefficients; Stata ``ereturn list`` matrix.
 
     Equivalent identities, both verified on grilic.dta: standardising the data and refitting gives
     the same numbers as scaling each coefficient by ``sd(x_k)/sd(y)``, because in a regression with
@@ -117,6 +117,44 @@ def standardized_coefficients(result: Any) -> Any:
     regressors" and quoted .77974961 for ``expr``. That was a mis-computation on my part, not a
     property of the formula: the correct scaling gives .18441586, exactly Stata's value, and the
     two routes agree to 8 decimals on every coefficient.
+
+    Parameters
+    ----------
+    result : fitted result
+        A fit exposing ``params`` (indexed by name) and a ``model`` with
+        ``exog``/``endog`` (the fitted design matrix and response). The
+        intercept is excluded from the returned series.
+
+    Returns
+    -------
+    pandas.Series
+        Standardized coefficients, indexed by regressor name and named
+        ``"beta"``. Empty when the model has no regressors.
+
+    Raises
+    ------
+    Error
+        When the result does not expose the fitted design matrix and response
+        needed for ``e(beta)`` (the implementation raises ``ConsistencyError``).
+
+    See Also
+    --------
+    format_ereturn_list : Render the full ``ereturn list`` block.
+
+    Notes
+    -----
+    Mirrors Stata's ``e(beta)`` matrix as listed by ``ereturn list`` after an
+    OLS-style fit. Verified on grilic.dta: both routes agree to 8 decimals on
+    every coefficient (.55469752 / .18441586 / .1487096), matching Stata.
+    Standardisation uses sample standard deviations (``ddof=1``).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("lnw ~ s + expr", data).fit()
+        beta = standardized_coefficients(model)  # Stata: e(beta) in ereturn list
+        beta["expr"]  # ~ .18441586 on grilic.dta
     """
 
     import pandas as pd
@@ -154,7 +192,7 @@ def standardized_coefficients(result: Any) -> Any:
 
 
 def format_ereturn_list(result: Any) -> str:
-    """Render ``ereturn list`` for a fitted result object.
+    """Render ``ereturn list`` for a fitted result object; Stata ``ereturn list``.
 
     ``result`` must expose ``e`` (a mapping). Matrices are discovered through
     ``cov_params()`` (reported as ``e(V)``) and the parameter vector (``e(b)``); a result that
@@ -167,6 +205,39 @@ def format_ereturn_list(result: Any) -> str:
     what the method produces -- so the method is authoritative and this wrapper follows it. The
     older body is kept below only for results that are not StataResults (a duck-typed object with
     just ``e`` and ``params``).
+
+    Parameters
+    ----------
+    result : fitted result
+        A result exposing ``e`` (a mapping), ``params`` and ``cov_params()``;
+        when it has an ``ereturn_list`` method that renderer is authoritative.
+
+    Returns
+    -------
+    str
+        Stata's four blocks (``scalars:``, ``macros:``, ``matrices:``,
+        ``functions:``), each ending with a blank line, in that fixed order.
+
+    See Also
+    --------
+    standardized_coefficients : The ``e(beta)`` matrix.
+
+    Notes
+    -----
+    Mirrors Stata's ``ereturn list``. Four measured details: blocks appear in
+    fixed order (scalars, macros, matrices, functions) regardless of storage
+    order; scalar lines right-align ``e(name)`` in 22 characters with two spaces
+    before ``=``; scalar values use ``%18.0g``-style display (up to 16
+    significant digits, no leading zero); macro lines use `` : "<value>"``.
+    The output starts with a blank line, as a live ``ereturn list`` does.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        text = format_ereturn_list(model)  # Stata: ereturn list
+        print(text)
     """
 
     renderer = getattr(result, "ereturn_list", None)

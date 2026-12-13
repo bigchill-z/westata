@@ -1,69 +1,42 @@
-"""Resampling inference: jackknife, bootstrap and permutation.
+"""
+    Resampling inference: jackknife, bootstrap and permutation.
 
-==================  ==============
-westata              Stata
-==================  ==============
-``Jackknife``        ``jackknife``
-``Bootstrap``        ``bootstrap``
-``Permute``          ``permute``
-==================  ==============
+    ==================  ==============
+    westata              Stata
+    ==================  ==============
+    ``Jackknife``        ``jackknife``
+    ``Bootstrap``        ``bootstrap``
+    ``Permute``          ``permute``
+    ==================  ==============
 
-Determinism, and why it sets the acceptance standard
-----------------------------------------------------
-The jackknife involves no random numbers at all, so it can be matched exactly and is
-held to that standard. The bootstrap and the permutation test draw random replicates.
-Whether they can be reproduced depends on TWO separate questions, and conflating them is
-a standing source of wrong conclusions:
+    Determinism sets the acceptance standard. The jackknife uses no random
+    numbers and is matched exactly. The bootstrap uses Stata's MT19937-64
+    stream and mirrors ``bsampl_w.ado`` (including its tie-break stream), so
+    replicates are reproducible: 100 replicates x 2 coefficients were
+    measured against Stata at 1.41e-15. The permutation test uses the same
+    generator but Stata's per-replicate uniform consumption varies with the
+    data, so it keeps a distribution-level standard (the generator, not a
+    "Stata uses KISS" note, was the real issue).
 
-  1. the GENERATOR -- Stata >= 14 draws from MT19937-64, a published algorithm that
-     :mod:`westata.random.stata_rng` implements; and
-  2. the CONSUMPTION MODEL -- how many draws one replicate takes and in what order.
+    Stata stores each jackknife replicate at single precision, so its
+    published SE carries a ~1e-6 relative error that double-precision
+    arithmetic does not have. Established with exact rational arithmetic on
+    the integer-valued ``auto.dta``: westata matches the exact answer to
+    1.15e-15, and rounding the exact replicates through float32 reproduces
+    Stata to 2.2e-16. The gap is storage, not formula — copying float32
+    would import the error rather than fix it.
 
-The bootstrap answers both and is therefore reproducible REPLICATE FOR REPLICATE:
-``_bsampl_w`` mirrors bsampl_w.ado (including its second tie-break stream), and 100
-replicates x 2 coefficients were measured against Stata at 1.41e-15. The permutation test
-does NOT yet: measured on StataNow 19.5 (130 rows, nobspermute 30), one ``permute``
-replicate consumes about 35.4 uniforms and the count varies with the data, not the 29 a
-single Fisher-Yates pass would take. So it keeps a DISTRIBUTION-level standard, and the
-reason is the consumption model, not "Stata uses KISS" -- an earlier note that was simply
-false about the generator.
-
-Jackknife formula
------------------
-``[R] jackknife`` gives two estimators. The default is the pseudovalue form::
-
-    theta*_j = theta_(j) + N { theta_hat - theta_(j) }
-    V = 1/(N(N-1)) * sum_j (theta*_j - mean(theta*)) (theta*_j - mean(theta*))'
-
-and the ``mse`` option uses the simpler::
-
-    V = (N-1)/N * sum_j (theta_(j) - theta_hat) (theta_(j) - theta_hat)'
-
-Both are implemented. The default is what Stata reports unless ``mse`` is asked for.
-
-Why the jackknife standard error differs in the sixth digit: STATA'S STORAGE, not our maths
--------------------------------------------------------------------------------------------
-Stata stores each replicate at SINGLE precision before forming the VCE, so its published
-jackknife SE carries a ~1e-6 relative error that double-precision arithmetic does not have.
-Established with exact rational arithmetic: ``auto.dta`` is all integers, so all 74
-leave-one-out OLS fits were solved with ``fractions.Fraction`` to get a truth value
-independent of both implementations.
-
-    quantity              exact rational     westata       Stata
-    jackknife SE(weight)  5.94884416e-04   5.94884416e-04  5.94884535e-04
-    jackknife SE(_cons)   2.02203366e+00   2.02203366e+00  2.02203469e+00
-    jackknife SE(mean)    0.6725510870      0.6725510871   0.6725541686
-
-westata hits the truth to 1.15e-15; Stata is off by 5.11e-07 / 4.58e-06; and rounding the
-EXACT replicates through float32 reproduces Stata to 2.2e-16, which identifies the gap as
-storage rather than formula. The earlier explanation recorded here -- "Stata uses a
-Sherman-Morrison update instead of refitting" -- was measured and refuted: the analytic
-update and a direct refit differ by only 7.1e-14 in double precision, three orders of
-magnitude too little to explain 5e-07.
-
-CONSEQUENCE FOR ACCEPTANCE: do NOT copy the float32 rounding to "match" Stata. That would
-replace our exact answer with Stata's rounding error and call the error correct. The
-difference is recorded, attributed, and westata stays in double precision.
+    Notes
+    -----
+    Stata correspondence: ``jackknife``, ``bootstrap``, ``permute`` and
+    ``estat bootstrap``. The jackknife and bootstrap were verified
+    replicate-for-replicate against captured StataNow 19.5 output; the
+    permutation test's p-value is distribution-level only (Monte Carlo p
+    ``c/n``, no Phipson-Smyth +1 correction, measured against ``permute``).
+    Strata bootstrap is a known open gap: the unstratified path is bit-exact,
+    but the stratified SE is about half Stata's adjustment and is recorded
+    rather than tuned.
+    
 """
 
 from __future__ import annotations
@@ -98,20 +71,39 @@ def _ols(design: np.ndarray, response: np.ndarray) -> np.ndarray:
 
 
 def _bsampl_w(size: int, generator: Mt19937_64) -> np.ndarray:
-    """Stata's ``bsampl_w``: integer frequency weights, one per observation.
+    """
+    Stata's ``bsampl_w``: integer frequency weights, one per observation.
 
-    Mirrors bsampl_w.ado exactly, including the second uniform stream used as a tie-break:
+    Mirrors ``bsampl_w.ado`` exactly, including the second uniform stream
+    used as a tie-break: draws ``r = int(uniform()*_N + 1)``, sorts ``r w``,
+    builds a running count per target with ``w = cond(r==r[_n-1], w[_n-1]+1, 1)``,
+    and keeps one row per drawn target weighted by its multiplicity. Drawing
+    indices alone reproduces which targets were hit but not the weights,
+    which showed up as a 1.5% error in a bootstrap standard error.
 
-        r = int(uniform()*_N + 1)
-        w = uniform()
-        sort r w
-        w = cond(r==r[_n-1], w[_n-1]+1, 1)
-        w = 0 if !(w[_n+1]==1 | _n==_N)
+    Parameters
+    ----------
+    size : int
+        Number of observations.
+    generator : Mt19937_64
+        Stata RNG stream; consumes two uniforms per observation.
 
-    The last two lines turn the draws into a running count per target and keep one row per
-    drawn target, weighted by its multiplicity. Drawing indices alone is not enough: it
-    reproduces which targets were hit but not the weights, and that difference showed up as a
-    1.5% error in a bootstrap standard error.
+    Returns
+    -------
+    numpy.ndarray
+        Frequency weights of length ``size``, one per original observation.
+
+    Notes
+    -----
+    Mirrors Stata's ``bsampl_w.ado``; the replicate stream was measured
+    against StataNow 19.5 to 1.41e-15.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        w = _bsampl_w(50, generator)   # Stata: bsampl_w inside bootstrap
+    
     """
 
     targets = np.fromiter(
@@ -151,16 +143,41 @@ def _within_coefficients(
     weights: np.ndarray,
     codes: np.ndarray | None,
 ) -> np.ndarray:
-    """Weighted within-group (fixed-effects) coefficients -- the ``areg`` estimate.
+    """
+    Weighted within-group (fixed-effects) coefficients — the ``areg`` estimate.
 
-    Fitting one dummy per absorbed group is the definition; the FWL theorem says the same
-    coefficients come out of demeaning both y and X by each group's WEIGHTED mean and then
-    running plain OLS. Demeaning is used here because a bootstrap replicate supplies
-    frequency weights, and refitting a 130-column dummy design 200 times would be far
-    slower for an identical answer.
+    Fitting one dummy per absorbed group is the definition; the FWL theorem
+    gives the same coefficients by demeaning ``y`` and ``X`` by each group's
+    weighted mean and running plain OLS. Demeaning is used because a
+    bootstrap replicate supplies frequency weights and refitting a
+    130-column dummy design 200 times would be far slower for an identical
+    answer. A group with zero total weight contributes nothing.
 
-    A group whose total weight is zero contributes nothing and is left as-is (its
-    deviation is zero either way).
+    Parameters
+    ----------
+    design : numpy.ndarray
+    response : numpy.ndarray
+    weights : numpy.ndarray
+        Design matrix, response and replicate frequency weights.
+    codes : numpy.ndarray or None
+        Absorbed-group codes; ``None`` raises ``UnsupportedError``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Within-group coefficient vector.
+
+    Notes
+    -----
+    Stata correspondence: ``areg y x, absorb(g)``. The within transform is
+    the FWL-equivalent of the dummy design, not an approximation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        b = _within_coefficients(X, y, w, codes)  # Stata: areg, absorb()
+    
     """
 
     W = np.asarray(weights, dtype=float)
@@ -193,11 +210,38 @@ def _within_coefficients(
 
 
 def _stata_shuffle(generator: Mt19937_64, values: np.ndarray) -> np.ndarray:
-    """A permutation from the Stata stream (Fisher-Yates).
+    """
+    A permutation from the Stata stream (Fisher-Yates).
 
-    Stata's own shuffle order is not documented, so the permutation test remains a magnitude
-    comparison; the DISTRIBUTION now comes from the correct generator, which is the part that
-    affects the p-value's meaning.
+    Stata's own shuffle order is not documented, so the permutation test
+    remains a magnitude comparison; the distribution now comes from the
+    correct MT19937-64 generator, which is what affects the p-value's
+    meaning.
+
+    Parameters
+    ----------
+    generator : Mt19937_64
+        Stata RNG stream.
+    values : numpy.ndarray
+        Values to shuffle.
+
+    Returns
+    -------
+    numpy.ndarray
+        A permuted copy of ``values``.
+
+    Notes
+    -----
+    Stata correspondence: ``permute``. The shuffle order is not claimed to
+    match Stata replicate-for-replicate; the generator was corrected and the
+    gap attributed to consumption model.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        shuffled = _stata_shuffle(generator, column)  # Stata: permute
+    
     """
 
     output = values.copy()
@@ -208,7 +252,38 @@ def _stata_shuffle(generator: Mt19937_64, values: np.ndarray) -> np.ndarray:
 
 
 class _ResampleBase:
-    """Shared assembly for the resampling estimators."""
+    """
+    Shared assembly for the resampling estimators (Stata resampling commands).
+
+    Holds the estimation frame, response, design and parameter names, and
+    implements the weighted/row-sampled estimate and stored-result paths
+    used by :class:`Jackknife`, :class:`Bootstrap` and :class:`Permute`.
+
+    Attributes
+    ----------
+    _estimator : {'regress', 'areg', 'mean'}
+        The underlying statistic being resampled. There is no module-level
+        enum constant; the set is the three values accepted by the
+        ``from_formula`` constructors and checked in ``_estimate*``.
+    _expressions : ParsedExpressionList or None
+        Optional ``exp_list`` path (Stata's ``bootstrap r(mean), ...:``).
+    _absorb_codes : numpy.ndarray or None
+        Absorbed-group codes for ``estimator='areg'``.
+
+    Notes
+    -----
+    Stata correspondence: shared machinery for ``jackknife``/``bootstrap``/
+    ``permute``. See the module docstring for the measured agreement of each
+    path.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        # Constructed by the public classes, not used directly.
+        # Stata: jackknife / bootstrap / permute
+    
+    """
 
     _stata_command = ""
 
@@ -486,7 +561,43 @@ class _ResampleBase:
 
 
 class Jackknife(_ResampleBase):
-    """Delete-one jackknife (Stata ``jackknife``)."""
+    """
+    Delete-one jackknife (Stata ``jackknife``).
+
+    Refits the estimator on every leave-one-out sample. By default Stata's
+    pseudovalue form is used: ``theta*_j = theta_(j) + N(theta_hat - theta_(j))``
+    and ``V = sum (theta*_j - mean)^2 / (N(N-1))``; ``mse=True`` selects the
+    simpler ``(N-1)/N * sum (theta_(j) - theta_hat)^2``. ``e(df_r)`` is
+    ``N - 1``, matching Stata's one degree of freedom per replication.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"jackknife"``, the Stata command name stored in ``e(vce)``.
+    _estimator : {'regress', 'mean', 'areg'}
+        Statistic being resampled (Stata's command after the colon). No
+        module-level enum constant; the set is checked in ``from_formula``.
+
+    See Also
+    --------
+    Bootstrap, Permute : Other resampling commands; estat_bootstrap : Bootstrap intervals.
+
+    Notes
+    -----
+    Mirrors ``jackknife``. The arithmetic matches the exact rational answer
+    to 1.15e-15; Stata's published SE differs near the seventh digit because
+    it stores replicates at single precision (established with exact
+    rational arithmetic on ``auto.dta``). This package deliberately keeps
+    double precision rather than importing Stata's rounding error.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Jackknife.from_formula("mpg ~ weight", auto).fit()
+        res.bse   # Stata: jackknife: regress mpg weight
+    
+    """
 
     _stata_command = "jackknife"
 
@@ -500,6 +611,42 @@ class Jackknife(_ResampleBase):
         subset: Any = None,
         absorb: Any = None,
     ) -> "Jackknife":
+        """
+    Construct a jackknife from a formula (Stata ``jackknife ...: command``).
+
+    Parameters
+    ----------
+    formula : str
+        Patsy formula; for ``estimator='mean'`` only the LHS names the column.
+    data : pandas.DataFrame
+        Estimation frame.
+    estimator : {'regress', 'mean', 'areg'}, default='regress'
+        Statistic to resample (Stata's command after the colon). No
+        module-level enum constant; the set is checked here. ``areg``
+        requires ``absorb``.
+    subset : object or None, optional
+        Stata ``if/in``: boolean mask applied before estimation.
+    absorb : str or sequence of str or None, optional
+        Absorbed group variable(s) for ``estimator='areg'`` (Stata
+        ``absorb()``).
+
+    Returns
+    -------
+    Jackknife
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``jackknife``; see :class:`Jackknife` for the measured agreement.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Jackknife.from_formula("mpg ~ weight", auto, subset=auto.foreign == 0)
+        m.fit()   # Stata: jackknife if foreign==0: regress mpg weight
+    
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -562,6 +709,36 @@ class Jackknife(_ResampleBase):
         return model
 
     def fit(self, *, mse: bool = False) -> StataResults:
+        """
+    Estimate the jackknife variance and result.
+
+    Parameters
+    ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+    mse : bool, default=False
+        Use Stata's ``mse`` form instead of the default pseudovalue form.
+
+    Returns
+    -------
+    StataResults
+        Carries the observed statistic, jackknife covariance, ``df_r=N-1``
+        and ``e()`` scalars including the chosen ``note`` and the recorded
+        ``expected_gap`` (Stata's float32 storage attribution).
+
+    Notes
+    -----
+    Mirrors ``jackknife``. Every leave-one-out estimate is a genuine refit,
+    not an analytic update; the Stata sixth-digit gap is attributed to
+    single-precision storage and is not copied.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Jackknife.from_formula("mpg ~ weight", auto).fit(mse=True)
+        res.bse   # Stata: jackknife, mse: regress mpg weight
+    
+        """
         n = self._y.size
         rows = np.arange(n)
 
@@ -620,7 +797,48 @@ class Jackknife(_ResampleBase):
 
 
 class Bootstrap(_ResampleBase):
-    """Nonparametric bootstrap (Stata ``bootstrap``)."""
+    """
+    Nonparametric bootstrap (Stata ``bootstrap``).
+
+    Draws ``reps`` replicate frequency weights with Stata's MT19937-64 via
+    ``_bsampl_w`` and refits the estimator with those weights (Stata passes
+    them as ``wvar()`` rather than resampling rows and refitting — the same
+    estimator for linear statistics, but aligned arithmetic). The reported
+    covariance is the replicate sample covariance with a normal (``z``)
+    reference distribution, matching Stata's "Normal-based" table. Replicates
+    are kept for :func:`estat_bootstrap`.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"bootstrap"``, the Stata command name stored in ``e(vce)``.
+    _estimator : {'regress', 'mean', 'areg'}
+        Statistic being resampled (Stata's command after the colon). No
+        module-level enum constant; the set is checked in ``from_formula``.
+    _reps : int
+        Number of replicates (Stata ``reps(#)``).
+    _seed : int or None
+        MT19937-64 seed (Stata ``seed(#)``).
+
+    See Also
+    --------
+    Jackknife, Permute : Other resampling commands; estat_bootstrap : Bootstrap intervals.
+
+    Notes
+    -----
+    Mirrors ``bootstrap``. Unstratified replicates match Stata to 1.41e-15;
+    the stratified standard error is a known open gap (about half Stata's
+    adjustment) and is recorded, not tuned. Stata's generator is used, not
+    numpy's.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Bootstrap.from_formula("mpg ~ weight", auto, reps=100, seed=1).fit()
+        res.bse   # Stata: bootstrap, reps(100) seed(1): regress mpg weight
+    
+    """
 
     _stata_command = "bootstrap"
 
@@ -637,6 +855,51 @@ class Bootstrap(_ResampleBase):
         absorb: Any = None,
         strata: Any = None,
     ) -> "Bootstrap":
+        """
+    Construct a bootstrap from a formula (Stata ``bootstrap ...: command``).
+
+    Parameters
+    ----------
+    formula : str
+        Patsy formula; for ``estimator='mean'`` only the LHS names the column.
+    data : pandas.DataFrame
+        Estimation frame.
+    estimator : {'regress', 'mean', 'areg'}, default='regress'
+        Statistic to resample (Stata's command after the colon). No
+        module-level enum constant; the set is checked here. ``areg``
+        requires ``absorb``.
+    reps : int, default=200
+        Number of replicates (Stata ``reps(#)``).
+    seed : int or None, optional
+        Seed for the MT19937-64 stream (Stata ``seed(#)``); ``None`` uses a
+        fixed default so results are reproducible.
+    subset : object or None, optional
+        Stata ``if/in`` mask applied before estimation.
+    absorb : str or sequence of str or None, optional
+        Absorbed group variable(s) for ``estimator='areg'``.
+    strata : str or None, optional
+        Stratum variable (Stata ``strata()``): draws are made within each
+        stratum. Requires at least two levels.
+
+    Returns
+    -------
+    Bootstrap
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``bootstrap``. Strata were measured to change the SE by 26% in
+    Stata; the unstratified path is bit-exact, the stratified path is an
+    acknowledged open gap.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Bootstrap.from_formula("mpg ~ weight", auto, reps=50, seed=1, strata="foreign")
+        m.fit()   # Stata: bootstrap, strata(foreign): regress mpg weight
+    
+        """
         if int(reps) <= 0:
             raise ValueError(f"bootstrap: reps must be positive, got {reps!r}")
         normalized = str(estimator).strip().lower()
@@ -735,12 +998,49 @@ class Bootstrap(_ResampleBase):
         reps: int = 200,
         seed: int | None = None,
     ) -> 'Bootstrap':
-        """Bootstrap an arbitrary `exp_list` over a replicate's stored results.
+        """
+    Bootstrap an arbitrary ``exp_list`` over a replicate's stored results.
 
-        This is the path Stata's `bootstrap r(mean), ...: summarize y` takes: the command is
-        fitted on each replicate and the expression is evaluated over what it stored. The
-        grammar is `[U] exp_list`; construction is delegated to the parser so an invalid
-        expression fails before any resampling happens.
+    This is Stata's ``bootstrap r(mean), ...: summarize y`` path: the command
+    is fitted on each replicate and the expression is evaluated over what it
+    stored. The grammar is ``[U] exp_list``; construction is delegated to the
+    parser so an invalid expression fails before any resampling happens.
+
+    Parameters
+    ----------
+    expressions : str
+        Stata ``exp_list``, e.g. ``"r(mean)"``; parsed eagerly and validated
+        against a fit of the original sample.
+    data : pandas.DataFrame
+        Estimation frame.
+    formula : str
+        Patsy formula defining the estimation sample and response.
+    estimator : {'regress', 'mean'}, default='regress'
+        Underlying command; only these two are supported on this path. No
+        module-level enum constant; the set is checked here.
+    reps : int, default=200
+        Number of replicates.
+    seed : int or None, optional
+        MT19937-64 seed; ``None`` uses the default.
+
+    Returns
+    -------
+    Bootstrap
+        Constructed estimator whose ``fit`` reports the expression values.
+
+    Notes
+    -----
+    Mirrors ``bootstrap``'s ``exp_list`` support; stored results come from
+    one of the command's ``r()``/``e()``/``b``/``se`` tables, matching
+    Stata's ``StoredResults`` contract.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Bootstrap.from_expressions("r(mean)", data, formula="y ~ 1", estimator="mean")
+        m.fit()   # Stata: bootstrap r(mean), reps(50): summarize y
+    
         """
 
         if int(reps) <= 0:
@@ -766,6 +1066,33 @@ class Bootstrap(_ResampleBase):
         return model
 
     def fit(self) -> StataResults:
+        """
+    Fit the bootstrap and return the normal-based result.
+
+        Parameters
+        ----------
+            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    StataResults
+        Observed statistic, replicate covariance, ``dist='z'`` and ``e()``
+        scalars (``reps``, ``seed``, ``note``). The replicate matrix is kept
+        on the model for :func:`estat_bootstrap`.
+
+    Notes
+    -----
+    Mirrors ``bootstrap``. Stata's MT19937-64 stream is used; the
+    unstratified path was measured replicate-for-replicate at 1.41e-15.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Bootstrap.from_formula("mpg ~ weight", auto, reps=100, seed=1).fit()
+        res.params   # Stata: bootstrap, reps(100) seed(1): regress mpg weight
+    
+        """
         n = self._y.size
         rows = np.arange(n)
         observed = self._estimate(rows)
@@ -830,14 +1157,36 @@ class Bootstrap(_ResampleBase):
 
 
 def itertool_permutations(counts: "Sequence[int]") -> Any:
-    """Yield each DISTINCT arrangement of a multiset with the given multiplicities.
+    """
+    Yield each DISTINCT arrangement of a multiset with the given multiplicities.
 
-    Used by ``permute ..., enumerate``: Stata reports ``n = C(8,4) = 70`` for a column with four 1s and four 2s, i.e.
-    every DISTINCT assignment once, not the 8! orderings nor the sampled draws. ``itertools.permutations`` on the
-    expanded row indices would repeat each arrangement 4!*4! = 576 times, so the multiset walk is what reproduces the
-    count.
+    Used by ``permute ..., enumerate``: Stata reports ``n = C(8,4) = 70`` for
+    a column with four 1s and four 2s — every distinct assignment once, not
+    the 8! orderings or sampled draws. ``itertools.permutations`` on expanded
+    row indices would repeat each arrangement ``4!*4! = 576`` times.
 
-    Yields numpy arrays of length ``sum(counts)`` holding the level INDEX of each observation.
+    Parameters
+    ----------
+    counts : sequence of int
+        Multiplicity of each distinct level.
+
+    Returns
+    -------
+    generator of numpy.ndarray
+        Arrays of length ``sum(counts)`` holding each observation's level
+        index.
+
+    Notes
+    -----
+    Mirrors ``permute ..., enumerate``'s distinct-assignment count; measured
+    on StataNow 19.5 (n=70 on the 4x4 binary fixture).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        list(itertool_permutations([4, 4]))   # Stata: permute x ..., enumerate (n=70)
+    
     """
 
     labels: list[int] = []
@@ -861,11 +1210,46 @@ def itertool_permutations(counts: "Sequence[int]") -> Any:
 
 
 class Permute(_ResampleBase):
-    """Permutation test (Stata ``permute``).
+    """
+    Permutation test (Stata ``permute``).
 
-    The treatment variable's values are shuffled ``reps`` times and the statistic
-    recomputed; the p-value is the share of permuted statistics at least as extreme as
-    the observed one.
+    The treatment variable's values are shuffled ``reps`` times and the
+    statistic recomputed; the p-value is the share of permuted statistics at
+    least as extreme as the observed one (``c/n``, Stata's convention).
+    ``enumerate`` replaces sampling with every distinct assignment;
+    ``standardize`` reports ``(T - mean)/sd`` on the permutation scale;
+    ``strata`` permutes within strata.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"permute"``, the Stata command name stored in ``e(vce)``.
+    _permuted_column : int
+        Index of the permuted regressor in the design.
+    _reps : int
+        Number of permutations (Stata ``reps(#)``), or the enumerated count.
+    _seed : int or None
+        MT19937-64 seed (Stata ``rseed(#)``).
+
+    See Also
+    --------
+    Jackknife, Bootstrap : Other resampling commands.
+
+    Notes
+    -----
+    Mirrors ``permute``. The Monte Carlo p uses ``c/n``, not
+    ``(c+1)/(reps+1)`` — measured against ``permute`` (c=0 of 200 gives
+    p .0000). The exact ``enumerate`` path uses the same rule (n=70 on the
+    4x4 fixture). The shuffle uses Stata's generator but its consumption
+    model is not replicated, so only the distribution is comparable.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Permute.from_formula("y ~ x", data, permute="x", reps=200, seed=1).fit()
+        res.e["pvalue_permuted"]   # Stata: permute x _b[x], reps(200): regress y x
+    
     """
 
     _stata_command = "permute"
@@ -888,6 +1272,52 @@ class Permute(_ResampleBase):
         enumerate: bool = False,
         standardize: bool = False,
     ) -> "Permute":
+        """
+    Construct a permutation test from a formula (Stata ``permute ...: regress``).
+
+    Parameters
+    ----------
+    formula : str
+        Patsy formula; the permuted variable must be one of its regressors.
+    data : pandas.DataFrame
+        Estimation frame.
+    permute : str
+        Name of the regressor whose values are shuffled (Stata's ``permute``
+        varname).
+    reps : int, default=200
+        Number of permutations (Stata ``reps(#)``).
+    seed : int or None, optional
+        MT19937-64 seed (Stata ``rseed(#)``); ``None`` uses a fixed default.
+    subset : object or None, optional
+        Stata ``if/in`` mask applied before estimation.
+    strata : str or None, optional
+        Stratum variable (Stata ``strata()``): permutation stays within each
+        stratum; at least two levels required.
+    enumerate : bool, default=False
+        Enumerate every distinct assignment instead of sampling (Stata
+        ``enumerate``).
+    standardize : bool, default=False
+        Report ``(T - mean)/sd`` on the permutation distribution (Stata
+        ``standardize``).
+
+    Returns
+    -------
+    Permute
+        Constructed estimator.
+
+    Notes
+    -----
+    Mirrors ``permute``. See :class:`Permute` for the measured p-value rule
+    and the distribution-level standard.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m = Permute.from_formula("y ~ x", data, permute="x", reps=100, seed=7)
+        m.fit()   # Stata: permute x _b[x], reps(100) rseed(7): regress y x
+    
+        """
         if int(reps) <= 0:
             raise ValueError(f"permute: reps must be positive, got {reps!r}")
         if subset is not None:
@@ -931,6 +1361,41 @@ class Permute(_ResampleBase):
         return model
 
     def fit(self) -> StataResults:
+        """
+    Fit the permutation test and return the Monte Carlo p-value.
+
+    Shuffles the permuted column ``reps`` times (within strata when given),
+    recomputes the statistic, and forms one-sided lower/upper p-values as
+    ``c/reps`` (Stata's convention, no +1 correction). ``enumerate`` replaces
+    sampling with every distinct assignment; ``standardize`` reports
+    ``(T - mean)/sd`` on the permutation distribution.
+
+    Parameters
+    ----------
+    level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+
+    Returns
+    -------
+    StataResults
+        Observed statistic, analytic OLS covariance, ``e()`` scalars
+        (``pvalue_permuted``, ``reps``, ``seed``, ``permuted``,
+        ``standardized_permuted``).
+
+    Notes
+    -----
+    Mirrors ``permute``. The Monte Carlo p uses ``c/n`` — measured against
+    StataNow 19.5 (c=0 of 200 gives p .0000) — and the exact ``enumerate``
+    path uses the same rule (n=70 on the 4x4 fixture). Only the distribution
+    is comparable to Stata; the shuffle consumption model is not replicated.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Permute.from_formula("y ~ x", data, permute="x", reps=100, seed=7).fit()
+        res.e["pvalue_permuted"]   # Stata: permute x _b[x], reps(100) rseed(7): regress y x
+    
+        """
         n = self._y.size
         observed = self._estimate(np.arange(n))
         target = self._permuted_column
@@ -1064,27 +1529,58 @@ def estat_bootstrap(
     level: float = 0.95,
     include_bca: bool = False,
 ) -> dict[str, Any]:
-    """``estat bootstrap, all``: the four interval types Stata prints for a bootstrap result.
+    """
+    ``estat bootstrap, all``: the four interval types Stata prints.
 
-    Stata reports a Normal-based interval in the estimation table and offers Percentile, Bias-corrected and BCa through
-    ``estat bootstrap, all``. MEASURED on StataNow 19.5 (200 rows, 50 reps, seed 1, ``bootstrap: regress y x``):
+    Stata reports a Normal-based interval in the estimation table and offers
+    Percentile, Bias-corrected and BCa through ``estat bootstrap, all``.
+    Measured on StataNow 19.5 (200 rows, 50 reps, seed 1): plain and ``bca``
+    both report the same SE and Normal interval; ``estat bootstrap, all``
+    adds the BCa interval. So ``include_bca`` adds an interval TYPE, not a
+    variance switch. When requested, the acceleration is computed by the
+    delete-one jackknife Stata uses (``a = sum(mean - theta_i)^3 /
+    (6 * (sum (mean - theta_i)^2)^1.5)``), which costs O(n) refits.
 
-        plain and `bca` both report se .06314203 and interval [.4271537, .6746659] -- the NORMAL one
-        `estat bootstrap, all` adds the BCa interval [.4332325, .6533967]
+    Parameters
+    ----------
+    model : Bootstrap
+        A fitted-or-fittable ``Bootstrap`` holding the replicate matrix.
+    fitted : StataResults or None, optional
+        Precomputed fit; ``model.fit()`` is called when ``None``.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(#)``).
+    include_bca : bool, default=False
+        Compute the jackknife acceleration and BCa interval (opt-in because
+        it is O(n) refits).
 
-    So ``bca`` is an INTERVAL TYPE, not a variance switch, which is why the estimation table looks identical either
-    way. ``include_bca`` computes the acceleration by the jackknife Stata uses:
+    Returns
+    -------
+    dict of str to object
+        ``level``, ``reps`` and one ``rows`` entry per coefficient with
+        ``normal_lower/upper``, ``percentile_lower/upper``,
+        ``bc_lower/upper``, ``z0`` and optionally ``bca_lower/upper`` and
+        ``acceleration``.
 
-        a = sum_i (mean(theta_dot) - theta_dot_i)^3 / (6 * (sum_i (mean - theta_dot_i)^2)^(3/2))
+    Raises
+    ------
+    ConsistencyError
+        The model has no stored replicates; call ``fit()`` first.
 
-    where ``theta_dot_i`` is the estimate with observation ``i`` deleted. That is O(n) refits and therefore opt-in.
+    Notes
+    -----
+    Mirrors ``estat bootstrap`` (``estat bootstrap.ado``). The Normal,
+    Percentile and Bias-corrected intervals were measured against StataNow
+    19.5; BCa uses the same jackknife acceleration and was measured to add
+    only the fourth interval row.
 
-    The bias correction is the usual ``z0 = Phi^-1(#{theta*_b < theta_hat} / B)``; the adjusted levels are
+    Examples
+    --------
+    Pseudocode (not executed)::
 
-        alpha_1 = Phi(z0 + (z0 + z_alpha) / (1 - a (z0 + z_alpha)))
-        alpha_2 = Phi(z0 + (z0 - z_alpha) / (1 - a (z0 - z_alpha)))
-
-    and without ``include_bca`` the acceleration term is zero, which collapses the two to the bias-corrected levels.
+        m = Bootstrap.from_formula("y ~ x", data, reps=50, seed=1).fit()
+        intervals = estat_bootstrap(m, include_bca=True)
+        intervals["rows"][0]["bca_lower"]   # Stata: estat bootstrap, all
+    
     """
 
     if fitted is None:

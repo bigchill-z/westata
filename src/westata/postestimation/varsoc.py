@@ -43,7 +43,44 @@ __all__ = ["VarSocResults", "var_select_order"]
 
 @dataclass(frozen=True)
 class VarSocRow:
-    """One lag order of the ``varsoc`` table."""
+    """One lag order of Stata's ``varsoc`` table.
+
+    Attributes
+    ----------
+    lag : int
+        Lag order evaluated.
+    ll : float
+        Log-likelihood at this order.
+    lr : float
+        Sequential likelihood-ratio statistic versus the previous order.
+    lr_df : int
+        Degrees of freedom for the LR test.
+    lr_pvalue : float
+        Upper-tail chi-square p-value for the LR test.
+    fpe : float
+        Final prediction error.
+    aic, hqic, sbic : float
+        Akaike, Hannan-Quinn and Schwarz information criteria.
+
+    See Also
+    --------
+    VarSocResults : Table of rows.
+
+    Notes
+    -----
+    Corresponds to one row of Stata's ``varsoc`` output. Values were measured
+    against captured StataNow 19.5 output; see :func:`var_select_order`.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        row = VarSocRow(lag=2, ll=1213.86, lr=144.93, lr_df=4,
+                        lr_pvalue=0.0, fpe=1.2e-9, aic=-14.8625,
+                        hqic=-14.7851, sbic=-14.6719)
+        # Stata: row "2" of `varsoc dinf unem, maxlag(4)`
+        row.aic
+    """
 
     lag: int
     ll: float
@@ -58,7 +95,50 @@ class VarSocRow:
 
 @dataclass(frozen=True)
 class VarSocResults:
-    """``varsoc``: lag-order selection criteria for a VAR."""
+    """Stata's ``varsoc`` lag-order selection table for a VAR.
+
+    Returned by :func:`var_select_order`. All candidate lag orders are
+    evaluated on the same ``n - maxlag`` estimation sample, which is the
+    detail that makes every criterion reproduce Stata.
+
+    Attributes
+    ----------
+    rows : tuple of VarSocRow
+        One entry per evaluated lag order with ``ll``, ``lr``, ``lr_df``,
+        ``lr_pvalue``, ``fpe``, ``aic``, ``hqic`` and ``sbic``.
+    nobs : int
+        Number of observations in the common estimation sample.
+    equations : int
+        Number of endogenous equations.
+    sample_start, sample_end : int
+        First and last observation numbers of that sample.
+    names : tuple of str
+        Endogenous series names, used in Stata's ``Endogenous:`` footnote.
+    exog_names : tuple of str
+        ``exog(varlist)`` names, in footnote order.
+    constant : bool
+        Whether an intercept was fitted; ``False`` for ``noconstant``.
+
+    See Also
+    --------
+    var_select_order : Build this result.
+    VarSocRow : One lag order.
+
+    Notes
+    -----
+    Mirrors Stata's ``varsoc``. Criteria use the ML residual covariance
+    (divide by T), and the sample is fixed at ``n - maxlag`` for every row.
+    Reference values on ``macro_swatson.dta`` (``varsoc dinf unem,
+    maxlag(4)``) were measured from StataNow 19.5 and reproduce exactly at
+    the printed digits; no stronger claim is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = var_select_order(data, maxlag=4)  # Stata: varsoc y1 y2, maxlag(4)
+        result.optimal, result.to_frame()
+    """
 
     rows: tuple[VarSocRow, ...]
     nobs: int
@@ -335,21 +415,75 @@ def var_select_order(
     exog: Any = None,
     constant: bool = True,
 ) -> VarSocResults:
-    """Lag-order selection, as Stata's ``varsoc``.
+    """Stata's ``varsoc``: VAR lag-order selection criteria.
 
-    ``data`` holds the endogenous series in time order (rows) by equation (columns). Missing
-    rows must already be dropped. ``trend="c"`` fits a constant, which is Stata's default.
+    Every candidate order is evaluated on the same ``n - maxlag`` sample left
+    after fitting the longest lag. With ``Sigma`` the ML residual covariance
+    (divide by T, not T-k), ``k`` regressors per equation and ``K`` equations,
+    AIC/HQIC/SBIC and FPE follow Stata's formulas. Stata's accepted options
+    were probed: ``maxlag()``, ``exog()``, ``sep()`` and ``constant``;
+    ``noforsc``, ``dots`` and ``dfk`` are rejected by Stata with ``r(198)``
+    and are deliberately absent here. ``sep()`` only spaces output, so it is
+    not modelled.
 
-    ``exog`` is Stata's ``exog(varlist)``: variables entered in every equation at every lag order.
-    The list goes into each design matrix next to the lags and is named in the ``Exogenous:``
-    footnote, exactly as Stata prints it.
+    Parameters
+    ----------
+    data : ndarray or DataFrame
+        Endogenous series in time order (rows) by equation (columns). Missing
+        rows must already be dropped. Endogenous names come from the
+        DataFrame columns when available.
+    maxlag : int, default=4
+        Stata's ``maxlag(#)``: largest lag order to evaluate. Must be at
+        least 1 and smaller than the observation count minus one.
+    trend : str, default='c'
+        Retained for signature compatibility with the ``var`` estimator:
+        ``'c'`` is Stata's default constant specification. This function
+        does not read it -- the intercept is controlled solely by
+        ``constant`` (Stata's ``noconstant``) -- so any string is accepted
+        without effect.
+    names : list of str or None, optional
+        Endogenous series names for the ``Endogenous:`` footnote. When
+        ``None``, DataFrame column names are used.
+    exog : array-like, optional
+        Stata's ``exog(varlist)``: variables entered in every equation at
+        every lag order, also listed in the ``Exogenous:`` footnote.
+    constant : bool, default=True
+        Fit an intercept. ``False`` is Stata's ``noconstant``; with no
+        exogenous regressors the lag-0 row is then omitted, as in Stata.
 
-    ``constant=False`` drops the intercept, Stata's ``noconstant``.
+    Returns
+    -------
+    VarSocResults
+        ``rows`` holds the LL, LR, FPE, AIC, HQIC and SBIC per lag;
+        ``optimal`` returns the lag minimising all four criteria if they
+        agree; ``to_frame()`` gives the bordered table as a DataFrame.
 
-    THE FULL OPTION LIST WAS PROBED, not taken from memory. Stata 19.5 accepts ``maxlag()``,
-    ``exog()``, ``sep()`` and ``constant``; it REJECTS ``noforsc``, ``dots`` and ``dfk`` with
-    ``r(198)``, so those are deliberately absent here rather than silently ignored. ``sep()`` only
-    spaces the printed block and has no effect on the numbers, so it is not modelled.
+    Raises
+    ------
+    ConsistencyError
+        Non-2D data, non-finite values, or an ``exog`` row-count mismatch.
+    ValueError
+        ``maxlag`` below 1, or too few observations for it.
+
+    See Also
+    --------
+    var_stable : VAR stability after choosing a lag order.
+    VecRankResults : Rank selection for a VECM.
+
+    Notes
+    -----
+    Mirrors Stata's ``varsoc``. Measured against captured StataNow 19.5
+    output on ``macro_swatson.dta`` (``varsoc dinf unem, maxlag(4)``, N=162):
+    lag 2 is selected by LR, FPE, AIC, HQIC and SBIC with LL=1213.86,
+    AIC=-14.8625. All criteria reproduce at the printed digits when every
+    order shares the ``n - maxlag`` sample; no stronger equality is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = var_select_order(data, maxlag=4, exog=x)  # Stata: varsoc y1 y2, maxlag(4) exog(x)
+        result.optimal
     """
 
     # The series names come from a DataFrame, so the Endogenous footnote can list them.

@@ -18,6 +18,12 @@ and the ``mv`` variants replace the ``^(1/3)`` rule with ``ceil(var_y / V * n / 
 
 ``k`` starts at 4 and drops to 3 then 2 when the Gram matrix is singular -- reproduced because the
 choice changes ``mu1_hat`` and therefore the bin count.
+
+Notes
+-----
+Stata correspondence: ``rdplot.ado`` (rdrobust package). Numerical consistency: all eight
+``binselect`` rules are measured to match Stata's chosen bin counts; the module documents
+that measurement in the package tests.
 """
 
 from __future__ import annotations
@@ -197,7 +203,59 @@ def _bin_counts(
 
 
 class RDPlotResults:
-    """Outcome of ``rdplot``: the chosen bin counts and the binned means that get drawn."""
+    """Outcome of ``rdplot``: the chosen bin counts and the binned means that get drawn (Stata ``rdplot``).
+
+    Attributes
+    ----------
+    bins_left, bins_right : int
+        Chosen number of bins on each side.
+    centers_left, centers_right : numpy.ndarray
+        Bin centers on each side.
+    means_left, means_right : numpy.ndarray
+        Binned outcome means.
+    counts_left, counts_right : numpy.ndarray
+        Observation counts per bin.
+    cutoff : float
+        The cutoff ``c()``.
+    binselect : str
+        Bin-selection rule; one of {'es', 'esmv', 'espr', 'esmvpr', 'qs', 'qsmv', 'qspr', 'qsmvpr'}. Enum source:
+        ``westata.estimators.rdplot.BINSELECT_METHODS``.
+    order : int
+        Polynomial order for the auxiliary fits.
+    nobs, nobs_left, nobs_right : int
+        Observation counts overall and per side.
+    fit_left, fit_right : tuple of numpy.ndarray or None
+        Fitted polynomial lines per side.
+    ci_left, ci_right : numpy.ndarray or None
+        Per-bin interval bounds when ``ci`` was requested.
+    ci_level : float
+        Confidence level for the intervals; 0 when none were requested.
+    diagnostics_left, diagnostics_right : dict or None
+        "Rel. to IMSE-optimal" diagnostics behind the bin rule.
+    support_left, support_right : tuple of float or None
+        Support used for each side's fit.
+    outcome_name, running_name : str
+        Variable names for the graph labels.
+    scale_left, scale_right : float
+        Multiplier applied to the chosen bin counts (Stata ``scale()``).
+
+    See Also
+    --------
+    rdplot : Compute this result.
+
+    Notes
+    -----
+    Stata correspondence: ``rdplot.ado``; attributes mirror its reported bin counts, binned
+    means and ``genvars()`` data. Numerical consistency: the ``binselect`` rules are measured
+    against Stata; see the module note.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdplot(y, x, binselect="esmv")   # Stata: rdplot y x, binselect(esmv)
+        res.bins_left, res.bins_right
+    """
 
     def __init__(
         self,
@@ -270,7 +328,7 @@ class RDPlotResults:
         self.scale_right = scale_right
 
     def to_dict(self) -> dict:
-        """The bin counts plus the binned means, as plain lists."""
+        """The bin counts plus the binned means, as plain lists (Stata ``rdplot``)."""
 
         return {
             "binselect": self.binselect,
@@ -288,7 +346,7 @@ class RDPlotResults:
         }
 
     def to_frame(self) -> "pd.DataFrame":
-        """One row per bin, tagged by side."""
+        """One row per bin, tagged by side (Stata ``rdplot``)."""
 
         rows = []
         for side, centers, means, counts in (
@@ -413,7 +471,7 @@ class RDPlotResults:
 
     @property
     def kernel_label(self) -> str:
-        """ado 828-830: Stata's display spelling of the kernel."""
+        """Stata's display spelling of the kernel, from ``rdplot.ado`` 828-830 (Stata ``rdplot``)."""
         label = str(getattr(self, "kernel", "uniform")).strip().lower()
         if label in ("epanechnikov", "epa"):
             return "Epanechnikov"
@@ -422,11 +480,7 @@ class RDPlotResults:
         return "Triangular"
 
     def _poly_bandwidth(self) -> tuple[float, float]:
-        """``BW poly. fit (h)``: the fitting bandwidth on each side.
-
-        ``rdplot`` fits over each side's FULL support, so the printed value is that side's span
-        (ado 841). It is 100.000 on the senate data, where margin runs -100..100.
-        """
+        """``BW poly. fit (h)``: the fitting bandwidth on each side (Stata ``rdplot``)."""
         left = self.support_left[1] - self.support_left[0] if self.support_left else float("nan")
         right = (
             self.support_right[1] - self.support_right[0] if self.support_right else float("nan")
@@ -434,7 +488,7 @@ class RDPlotResults:
         return left, right
 
     def _bin_length(self, *, median: bool) -> tuple[float, float]:
-        """Average or median bin length on each side, from the side support and bin count."""
+        """Average or median bin length on each side, from the side support (Stata ``rdplot``)."""
         out = []
         for support, count in (
             (self.support_left, self.bins_left),
@@ -449,7 +503,7 @@ class RDPlotResults:
     # ---------------------------------------------------------------- Stata's printed table
     @staticmethod
     def _col(text: str, column: int, value: str) -> str:
-        """Stata's ``_col(n)``: pad with spaces until ``n`` characters, then append ``value``."""
+        """Stata's ``_col(n)``: pad with spaces until ``n`` characters, then write (Stata ``rdplot``)."""
         if len(text) < column - 1:
             text += " " * (column - 1 - len(text))
         return text + value
@@ -459,25 +513,7 @@ class RDPlotResults:
         return value.rjust(width)
 
     def _table(self) -> str:
-        """Stata's two-panel output, reproduced at its measured column positions.
-
-        Positions read off a live ``rdplot`` run (1-based column numbers, as Stata's ``_col``
-        uses them):
-
-        ==============================  =======
-        element                          column
-        ==============================  =======
-        ``|`` separator                  22
-        ``Left of c``                    24
-        ``Right of c``                   35
-        ``Number of obs  =``             53
-        left figure (``%9.0f``/``%9.3f``) 23
-        right figure                     36
-        ``Kernel         =``             53
-        ==============================  =======
-
-        Separators are ``{hline 22}{c +}{hline 22}``: 22 dashes, a ``+``, 22 more.
-        """
+        """Stata's two-panel output, reproduced at its measured column layout (Stata ``rdplot``)."""
 
         rule = "-" * 22 + "+" + "-" * 22
 
@@ -578,11 +614,7 @@ class RDPlotResults:
         return "\n".join(lines)
 
     def __str__(self) -> str:
-        """The summary table Stata prints, then one line per bin.
-
-        The bin counts are the bins Stata BUILT (``J_star``), including an empty one if it exists --
-        that is why they can exceed the number of rows ``genvars()`` exports.
-        """
+        """The summary table Stata prints, then one line per bin (Stata ``rdplot``)."""
         lines = [self._table()]
         for side, centres, means, counts in (
             ("left", self.centers_left, self.means_left, self.counts_left),
@@ -641,6 +673,81 @@ def rdplot(
     ``plot=True`` (the default) the function draws the graph and attaches it as ``result.figure``;
     ``hide=True`` suppresses it, as ``rdplot, hide`` does. ``shade=True`` draws the intervals as a
     band instead of capped bars, which is Stata's ``shade``.
+
+    Parameters
+    ----------
+    response : array_like
+        Outcome and running variable; rows missing either are dropped.
+    running : array_like
+        Outcome and running variable; rows missing either are dropped.
+    cutoff : float, default=0.0
+        Stata ``c()``.
+    order : int, default=4
+        Polynomial order ``k`` for the auxiliary global fit.
+    bins : int or (int, int), optional
+        Stata ``nbins()``: fixed bin count per side, overriding ``binselect``.
+    binselect : {'es', 'esmv', 'espr', 'esmvpr', 'qs', 'qsmv', 'qspr', 'qsmvpr'}, default='esmv'
+        Data-driven bin-selection rule (Stata ``binselect()``). Enum source:
+        ``westata.estimators.rdplot.BINSELECT_METHODS``.
+    scale : float or (float, float), optional
+        Stata ``scale()``: multiplier applied to the chosen bin count AFTER selection.
+    support : (float, float), optional
+        Stata ``support()``, the evaluation range; observations outside are dropped.
+    kernel : {'uniform', 'triangular', 'epanechnikov'}, default='uniform'
+        Kernel used for the auxiliary fit (Stata ``kernel()``). Enum source: the kernel
+        accepted by :func:`westata.rdrobust`.
+    ci : float, optional
+        Stata ``ci(#)``: Student-t interval per bin at this confidence level.
+    covs : array_like, optional
+        Covariates for the binned means (Stata ``covs()``).
+    covs_eval : {'mean', 'at'}, default='mean'
+        Evaluate covariates at their mean or at the cutoff (Stata ``covs_eval()``).
+        Enum source: the ``covs_eval`` check in ``westata.estimators.rdplot``.
+    covs_drop : {'off', 'invsym', 'pinv'}, default='pinv'
+        How to drop/invert collinear covariates (Stata ``covs_drop()``). Enum source: the
+        ``covs_drop`` check in ``westata.estimators.rdplot``.
+    weights : array_like, optional
+        Estimation weights.
+    hide : bool, default=False
+        Suppress drawing the graph (Stata ``hide``).
+    shade : bool, default=False
+        Draw intervals as a shaded band instead of capped bars (Stata ``shade``).
+    plot : bool, default=True
+        Draw the graph and attach it as ``result.figure``.
+    outcome_name : str, optional
+        Variable names for the graph labels.
+
+    running_name : str, optional
+        Variable names for the graph labels.
+
+    Returns
+    -------
+    RDPlotResults
+        Carries ``bins_left``/``bins_right``, the per-side binned arrays, optional
+        ``figure``/``axis``, and the bin-selection diagnostics.
+
+    Raises
+    ------
+    ValueError
+        Fewer than 20 observations, unknown ``binselect``, ``covs_eval`` or ``covs_drop``.
+
+    See Also
+    --------
+    RDPlot : Class form of this command.
+    rdmcplot : Multi-cutoff binned plots built from ``rdplot``.
+
+    Notes
+    -----
+    Stata correspondence: ``rdplot.ado``; option names map one-to-one (``nbins()``/``ci()``/
+    ``binselect()`` etc.). Numerical consistency: all eight ``binselect`` rules are measured to
+    match Stata's chosen bin counts; ``scale()`` is applied after selection, as in the ado. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = rdplot(y, x, binselect="esmv")   # Stata: rdplot y x, binselect(esmv)
+        res.bins_left
     """
 
     if covs_eval not in {"mean", "at"}:
@@ -798,7 +905,33 @@ def rdplot(
     return result
 
 class RDPlot:
-    """Class form of :func:`rdplot`, for the e()-returning estimation commands (R2.7)."""
+    """Class form of :func:`rdplot`, for the e()-returning estimation commands (Stata ``rdplot``).
+
+    Attributes
+    ----------
+    response, running : array-like
+        Outcome and running variables (Stata ``rdplot y x``).
+    data : pandas.DataFrame or None
+        Frame that ``from_variables``/``from_formula`` read from.
+    outcome_name, running_name : str, default=''
+        Variable names for the graph labels.
+    options : dict
+        Plot options (``binselect``, ``bins``, ``ci``, ``cutoff``, ``scale``,
+        ``kernel``, ...) forwarded to :func:`rdplot`; see that function for the
+        full set.
+
+    Notes
+    -----
+    Stata correspondence: ``rdplot.ado``; see :func:`rdplot` for the bin-selection rules and
+    numerical-consistency statement. Global ``cov_type`` source: ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command has no ``cov_type`` argument -- its nearest switch is ``vce``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RDPlot.from_variables("y", "x", data, binselect="esmv").fit()   # Stata: rdplot y x
+        res.bins_left
+    """
 
     def __init__(self, response=None, running=None, *, data=None, outcome_name="", running_name="", **options) -> None:
         self._data = data
@@ -810,7 +943,7 @@ class RDPlot:
 
     @classmethod
     def from_variables(cls, outcome: str, running: str, data, **options):
-        """Build from a frame and two column names (R3.2)."""
+        """Build from a frame and two column names (Stata ``rdplot y x``)."""
 
         return cls(
             response=data[outcome].to_numpy(dtype=float),
@@ -823,7 +956,7 @@ class RDPlot:
 
     @classmethod
     def from_formula(cls, formula: str, data, **options):
-        """Build from ``"y ~ x"``."""
+        """Build from ``"y ~ x"`` (Stata ``rdplot y x``)."""
 
         if "~" not in formula:
             raise ValueError("formula must look like 'outcome ~ running'")
@@ -831,7 +964,7 @@ class RDPlot:
         return cls.from_variables(outcome, running, data, **options)
 
     def fit(self):
-        """Run the estimator and return the results."""
+        """Run the estimator and return an :class:`RDPlotResults` (Stata ``rdplot``)."""
 
         result = rdplot(
             self._response,

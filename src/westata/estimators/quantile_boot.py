@@ -51,7 +51,59 @@ def _check_sum(residuals: np.ndarray, quantile: float) -> float:
 
 
 class SimultaneousQuantileRegress:
-    """Simultaneous-quantile regression (Stata ``sqreg``)."""
+    """Simultaneous-quantile regression (Stata ``sqreg``).
+
+    Fits several quantiles at once and obtains their joint covariance by
+    bootstrapping, because single-quantile asymptotic theory gives no
+    cross-quantile covariance. Point estimates are the plain ``qreg`` (LAD)
+    fits; only the standard errors change. One row-index set is drawn per
+    replicate and every quantile is fitted on that same draw, which is what
+    makes the covariance simultaneous.
+
+    Parameters
+    ----------
+    endog : array-like
+        Response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k``; the caller must include any constant.
+    quantiles : sequence of float, default=(0.25, 0.5, 0.75)
+        Quantiles to estimate, each strictly in ``(0, 1)`` (Stata
+        ``quantiles()``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries stacked per-quantile ``params``,
+        a simultaneous ``cov_params``, and ``e`` scalars including ``seed``,
+        ``reps`` and ``r2_p_by_quantile``.
+
+    Raises
+    ------
+    ValueError
+        If ``quantiles`` is empty or any quantile is outside ``(0, 1)``.
+
+    See Also
+    --------
+    BootstrappedQuantileRegress : One-quantile special case (Stata ``bsqreg``).
+    QuantileRegress : Single-quantile point estimates (Stata ``qreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``sqreg`` (``[R] qreg``). The bootstrap reproduces
+    ``bsampl_w`` frequency weights and stores ``c(seed)`` so an unseeded fit
+    is reproducible; per-replicate row ordering is carried forward as the
+    ado does. Pseudo R-squared values were verified against a live
+    ``sqreg y x1, quantiles(.25 .5 .75)`` run on StataNow 19.5 (.0018/.0077/.0033).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = SimultaneousQuantileRegress.from_formula("y ~ x", data).fit(reps=200)
+        res.params  # Stata: sqreg y x, quantiles(.25 .5 .75)
+    """
 
     _stata_command = "sqreg"
 
@@ -93,6 +145,31 @@ class SimultaneousQuantileRegress:
         quantiles: Sequence[float] = (0.25, 0.5, 0.75),
         subset: Any = None,
     ) -> "SimultaneousQuantileRegress":
+        """Build an ``sqreg`` model from a formula.
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Estimation data.
+        quantiles : sequence of float, default=(0.25, 0.5, 0.75)
+            Quantiles to estimate (Stata ``quantiles()``).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+
+        Returns
+        -------
+        SimultaneousQuantileRegress
+            Model ready for :meth:`fit`.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = SimultaneousQuantileRegress.from_formula("y ~ x", data)
+            model.fit(reps=200)  # Stata: sqreg y x, quantiles(.25 .5 .75)
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -124,6 +201,55 @@ class SimultaneousQuantileRegress:
         seed: int | None = None,
         strict: bool = False,
     ) -> StataResults:
+        """Estimate the quantiles and their simultaneous bootstrap covariance.
+
+        Parameters
+        ----------
+        cov_type : str or None, optional
+            Accepted for interface parity; the VCE is always bootstrap
+            (Stata ``sqreg`` has no ``vce()`` option).
+        cov_kwds : mapping or None, optional
+            Additional covariance keywords (unused).
+        ssc : any, optional
+            Small-sample correction (unused; bootstrap covariance is fixed).
+        reps : int, default=200
+            Number of bootstrap replicates (Stata ``reps()``).
+        seed : int or None, optional
+            MT19937-64 seed (Stata ``set seed`` / ``c(seed)``); when ``None``
+            a seed is drawn and recorded in ``e(seed)`` for reproducibility.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Stacked per-quantile coefficients, simultaneous covariance, and
+            ``e`` scalars (``quantiles``, ``reps``, ``seed``,
+            ``r2_p_by_quantile``, ``vce='bootstrap'``).
+
+        Raises
+        ------
+        ValueError
+            If ``reps`` is not positive.
+        ConsistencyError
+            If the model is not identified (``n <= k``).
+
+        Notes
+        -----
+        Mirrors Stata's ``sqreg`` (``[R] qreg``). Point estimates are plain
+        ``qreg`` fits; only the bootstrap standard errors change. Pseudo
+        R-squared was verified against StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = SimultaneousQuantileRegress.from_formula("y ~ x", data).fit(reps=200, seed=1)
+            res.e["seed"], res.cov_params()  # Stata: sqreg y x, reps(200)
+        """
         if reps <= 0:
             raise ValueError(f"sqreg: reps must be positive, got {reps!r}")
 
@@ -330,8 +456,52 @@ class SimultaneousQuantileRegress:
 class BootstrappedQuantileRegress(SimultaneousQuantileRegress):
     """Bootstrapped quantile regression (Stata ``bsqreg``).
 
-    ``[R] qreg``: "bsqreg is equivalent to sqreg with one quantile."  Subclassing
-    keeps that equivalence structural instead of a comment.
+    ``[R] qreg`` states that ``bsqreg`` is equivalent to ``sqreg`` with one
+    quantile; subclassing :class:`SimultaneousQuantileRegress` keeps that
+    equivalence structural. The subclass fixes ``quantiles`` to a single
+    value and drops the ``q<tau>:`` name prefix that Stata does not print.
+
+    Parameters
+    ----------
+    endog : array-like
+        Response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant to match Stata).
+    quantile : float, default=0.5
+        Quantile to estimate, strictly in ``(0, 1)`` (Stata ``quantile()``);
+        ``0.5`` is median regression.
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries plain (unprefixed) ``params``,
+        bootstrap ``cov_params``, and ``e`` scalars including ``q`` and
+        ``seed``.
+
+    Raises
+    ------
+    ValueError
+        If ``quantile`` is outside ``(0, 1)``.
+
+    See Also
+    --------
+    SimultaneousQuantileRegress : Multi-quantile parent (Stata ``sqreg``).
+
+    Notes
+    -----
+    Stata's ``bsqreg`` is documented as equivalent to ``sqreg`` with one
+    quantile; inheriting the parent guarantees the same resampling scheme.
+    Banner text was measured against StataNow 19.5 (``bsqreg y x, quantile(.5)``
+    prints "Median regression, bootstrap(20) SEs").
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = BootstrappedQuantileRegress.from_formula("y ~ x", data).fit()
+        res.params  # Stata: bsqreg y x, quantile(.5)
     """
 
     _stata_command = "bsqreg"
@@ -378,6 +548,31 @@ class BootstrappedQuantileRegress(SimultaneousQuantileRegress):
         quantile: float = 0.5,
         subset: Any = None,
     ) -> "BootstrappedQuantileRegress":
+        """Build a ``bsqreg`` model from a formula.
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Estimation data.
+        quantile : float, default=0.5
+            Quantile to estimate (Stata ``quantile()``).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+
+        Returns
+        -------
+        BootstrappedQuantileRegress
+            Model ready for :meth:`fit`.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = BootstrappedQuantileRegress.from_formula("y ~ x", data)
+            model.fit(reps=20)  # Stata: bsqreg y x, quantile(.5)
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -404,6 +599,46 @@ class BootstrappedQuantileRegress(SimultaneousQuantileRegress):
         seed: int | None = None,
         strict: bool = False,
     ) -> StataResults:
+        """Estimate one quantile with bootstrap standard errors.
+
+        Parameters
+        ----------
+        cov_type : str or None, optional
+            Accepted for interface parity; the VCE is always bootstrap.
+        cov_kwds : mapping or None, optional
+            Additional covariance keywords (unused).
+        ssc : any, optional
+            Small-sample correction (unused).
+        reps : int, default=200
+            Number of bootstrap replicates (Stata ``reps()``).
+        seed : int or None, optional
+            MT19937-64 seed; recorded in ``e(seed)`` for reproducibility.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Coefficients with plain parameter names (as Stata prints them),
+            bootstrap covariance, and ``e`` scalars including ``q``.
+
+        Notes
+        -----
+        Equivalent to :class:`SimultaneousQuantileRegress` with one quantile
+        (``[R] qreg``: "bsqreg is equivalent to sqreg with one quantile").
+        The banner names the quantile and replicate count as measured on
+        StataNow 19.5 (e.g. "Median regression, bootstrap(20) SEs").
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = BootstrappedQuantileRegress.from_formula("y ~ x", data).fit(reps=20)
+            res.params  # Stata: bsqreg y x, quantile(.5) reps(20)
+        """
         result = super().fit(
             cov_type=cov_type,
             cov_kwds=cov_kwds,

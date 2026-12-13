@@ -36,20 +36,66 @@ import pandas as pd
 
 @dataclass
 class SuestResults:
-    """The stacked parameter vector and its simultaneous covariance matrix.
+    """Stacked parameter vector and simultaneous covariance; Stata ``suest``.
+
+    Returned by :func:`suest`. Stacks several fits' parameters into one vector
+    with a sandwich (robust) covariance appropriate even when the same or
+    overlapping observations feed every model (``suest.sthlp:84-88``). The
+    class exposes ``cov_params()``, ``test()`` and ``lincom()`` so the usual
+    post-estimation commands work on the stacked result, and ``str()`` renders
+    Stata's equation-grouped coefficient table.
 
     Attributes
     ----------
-    params:
-        All models' coefficients, concatenated in the order the models were given.
-    covariance:
-        The sandwich covariance, spanning every coefficient.
-    param_names:
-        Model-prefixed names, so a coefficient can be traced back to its equation.
-    models:
+    params : ndarray
+        All models' coefficients, concatenated in the order the models were
+        given.
+    covariance : ndarray
+        The simultaneous sandwich covariance, spanning every coefficient;
+        also reachable through ``cov_params()``.
+    param_names : list of str
+        Model-prefixed names (``"m1:x1"``), so a coefficient can be traced back
+        to its equation.
+    models : int
         How many fits were combined.
-    n_observations:
-        Size of the union of the estimation samples.
+    n_observations : int
+        Size of the shared estimation sample; also exposed as ``nobs`` for
+        :func:`westata.postestimation.modeltests.hausman`.
+    _df_resid : float
+        Residual degrees of freedom carried from the components, exposed as
+        ``df_resid`` (the smallest component's); used by ``test()``.
+    level : float
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``) for the
+        printed interval.
+    model_names : tuple of str
+        Per-model labels for the ``Simultaneous results for ...`` headline and
+        the equation groups.
+
+    See Also
+    --------
+    suest : Build this result from several fits.
+    westata.postestimation.modeltests.hausman : Specification test that accepts
+        a stacked result.
+
+    Notes
+    -----
+    Mirrors Stata's ``suest`` (``suest.sthlp``). The covariance is the sandwich
+    ``B (sum_i s_i s_i') B`` with the per-observation scores of every model
+    evaluated on the SAME row, which is what makes the cross-model blocks
+    informative. Stata applies a small-sample factor ``n/(n-1)``, reproduced
+    here; measured on StataNow 19.5 (300 rows, two regressions) all four
+    standard errors were low by exactly 1.001670 = ``sqrt(n/(n-1))``.
+    ``suest.sthlp:105-107`` advises fitting the components WITHOUT robust VCE,
+    since ``suest`` supplies its own.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m1 = Regress.from_formula("y1 ~ x", data).fit()
+        m2 = Regress.from_formula("y2 ~ x", data).fit()
+        res = suest([m1, m2], names=["m1", "m2"])  # Stata: suest m1 m2
+        res.test("m1:x = m2:x")                    # Stata: test m1:x = m2:x
     """
 
     params: np.ndarray
@@ -103,10 +149,32 @@ class SuestResults:
         return float(self._df_resid)
 
     def test(self, *specs: Any, **kwargs: Any) -> Any:
-        """Wald test across the stacked coefficients (``suest.sthlp:91-94``).
+        """Wald test across the stacked coefficients; Stata ``test`` after ``suest``.
 
         Hypotheses name coefficients with their model prefix, e.g.
         ``test "m1:x1 = m2:x2"``.
+
+        Parameters
+        ----------
+        *specs : Any
+            Restriction specifications forwarded to
+            :func:`westata.postestimation.api.test_as_stata`; coefficients are
+            named with their model prefix (``"m1:x1 = m2:x2"``).
+        **kwargs : Any
+            Additional options forwarded to ``test_as_stata``.
+
+        Returns
+        -------
+        Any
+            The Wald-test result (``WaldTest``), with ``statistic``, ``df`` and
+            ``pvalue``.
+
+        Notes
+        -----
+        ``suest.sthlp:91-94`` names ``test``, ``testnl``, ``lincom`` and
+        ``nlcom`` as the commands to run after ``suest``; all reach
+        ``cov_params()``, which is why this method delegates through the
+        standard API.
         """
 
         from westata.postestimation.api import test_as_stata
@@ -114,7 +182,21 @@ class SuestResults:
         return test_as_stata(self, *specs, **kwargs)
 
     def lincom(self, expression: str, **kwargs: Any) -> Any:
-        """Linear combination of the stacked coefficients (``sthlp:93-94``)."""
+        """Linear combination of the stacked coefficients; Stata ``lincom`` after ``suest``.
+
+        Parameters
+        ----------
+        expression : str
+            The linear combination, naming coefficients with their model
+            prefix (e.g. ``"m1:x1 - m2:x1"``).
+        **kwargs : Any
+            Additional options forwarded to ``lincom_as_stata``.
+
+        Returns
+        -------
+        LincomResults
+            The linear-combination result (``estimate``, ``std_err``, ``pvalue``).
+        """
 
         from westata.postestimation.api import lincom_as_stata
 
@@ -272,39 +354,82 @@ def suest(
     level: float = 0.95,
     eform: bool = False,
 ) -> SuestResults:
-    """Stata's ``suest`` -- stack several fits into one simultaneous covariance.
+    """Stack several fits into one simultaneous covariance; Stata ``suest``.
 
-    ``eform`` IS REFUSED, because Stata refuses it: MEASURED on StataNow 19.5, ``suest m1 m2, eform`` fails with
-    ``option eform not allowed`` (r(198)). Accepting it silently would be a difference the reference does not have.
+    ``suest`` combines estimation results -- parameters and (co)variance
+    matrices -- into one parameter vector and a sandwich/robust (co)variance
+    appropriate even on the same or overlapping data (``suest.sthlp:84-88``).
+    Each model must produce equation-level scores via ``predict, score``; in a
+    linear model that is the residual times the regressor
+    (``regress_postestimation.sthlp:193``). Option mapping: Stata
+    ``suest m1 m2, vce(cluster c)`` becomes ``cluster=c``; ``level(#)`` becomes
+    ``level=#``. ``eform`` is refused, as Stata refuses it.
 
     Parameters
     ----------
-    models:
-        Two or more fitted linear results, all on the SAME observations.
-    names:
-        Labels for each model; defaults to ``model1``, ``model2``, ...
-    cluster:
+    models : sequence of fitted results
+        Two or more fitted linear results, all on the SAME observations, each
+        retaining a design matrix and residuals (so scores can be built).
+    names : sequence of str or None, optional
+        Labels for each model; defaults to ``model1``, ``model2``, ... These
+        prefix the stacked coefficient names and form the headline.
+    cluster : array_like or None, optional
         Cluster labels, giving Stata's ``vce(cluster clustvar)`` form
-        (``suest.sthlp:108-109``).  Each observation's stacked score is summed within its
-        cluster before the outer product, so the covariance reflects within-cluster
-        dependence.
+        (``suest.sthlp:108-109``). Each observation's stacked score is summed
+        within its cluster before the outer product, so the covariance reflects
+        within-cluster dependence.
+    level : float, default=0.95
+        Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``) for the
+        printed intervals.
+    eform : bool, default=False
+        Stata's ``, eform``. Refused with ValueError: measured on StataNow 19.5,
+        ``suest m1 m2, eform`` fails with ``option eform not allowed`` (r(198)),
+        because a suest result stacks both mean and log-variance equations and
+        one exponential cannot apply to both.
+
+    Returns
+    -------
+    SuestResults
+        Carries ``params``, ``covariance``, ``param_names`` (model-prefixed),
+        ``models`` and ``n_observations``; exposes ``cov_params()``, ``test()``
+        and ``lincom()`` for the standard post-estimation commands.
 
     Raises
     ------
     NotImplementedError
-        When a model cannot produce scores -- a non-linear estimator whose score is not
-        the residual, or one without a design matrix.
+        A model cannot produce scores -- a non-linear estimator whose score is
+        not the residual, or one without a retained design matrix.
     ValueError
-        When fewer than two models are given, when their sample sizes differ, when a
-        block is singular, or when the cluster labels do not match the sample.
+        Fewer than two models were given, their sample sizes differ, a design
+        block is singular, cluster labels do not match the sample, or
+        ``eform=True``.
+
+    See Also
+    --------
+    SuestResults : The returned stacked result.
+    westata.postestimation.modeltests.hausman : Can compare two stacked results.
 
     Notes
     -----
-    ``suest.sthlp:105-107`` advises estimating the components WITHOUT
-    ``vce(robust)``/``vce(cluster)``: ``suest`` supplies the robust VCE itself, so a
-    robust component would be doubly corrected. The sandwich built here uses only the
-    residuals and the design, so it is robust regardless of what the components used --
-    which is exactly why the advice exists.
+    Mirrors Stata's ``suest`` (``suest.sthlp``). The sandwich is
+    ``B (sum_i s_i s_i') B`` with the two blocks of ``s_i`` evaluated on the
+    SAME observation, which is what makes the off-diagonal blocks informative;
+    clustered meat sums scores within cluster before squaring. Stata's
+    small-sample factor ``n/(n-1)`` is applied: measured on StataNow 19.5 (300
+    rows, two regressions) all four standard errors were low by exactly
+    1.001670 = ``sqrt(n/(n-1))`` without it. ``suest.sthlp:105-107`` advises
+    fitting components WITHOUT ``vce(robust)``/``vce(cluster)``; the sandwich
+    built here uses only residuals and design, so it is robust regardless.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        m1 = Regress.from_formula("y1 ~ x", data).fit()
+        m2 = Regress.from_formula("y2 ~ x", data).fit()
+        res = suest([m1, m2], names=["m1", "m2"], cluster=groups)
+        # Stata: suest m1 m2, vce(cluster g)
+        res.cov_params().shape, res.param_names
     """
 
     if eform:

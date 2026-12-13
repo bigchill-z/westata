@@ -277,31 +277,58 @@ def solve_lad(
     maxiter: int = 2000,
     tol: float = 1e-10,
 ) -> np.ndarray:
-    """Minimise ``sum w rho_tau(y - X b)`` by iteratively reweighted least squares.
+    """Minimise the check-function objective ``sum w rho_tau(y - X b)`` (LAD).
 
-    ``weights`` enters the objective directly, so an ``fweight`` of ``k`` does the
-    same thing to the estimate as repeating that observation ``k`` times --
-    which is exactly what ``qreg`` does (``qreg.ado:111-123`` passes the weight
-    expression straight through to ``_qreg``).
+    Core solver for Stata's ``qreg``: iteratively reweighted least squares with
+    weights ``tau/|u|`` above the fitted line and ``(1-tau)/|u|`` below it,
+    refined by an equivalent linear program. ``weights`` enters the objective
+    directly, so an ``fweight`` of ``k`` is equivalent to repeating the row
+    ``k`` times (``qreg.ado:111-123`` passes the weight straight to ``_qreg``).
 
-    The weights are ``tau / |u|`` above the line and ``(1 - tau) / |u|`` below it,
-    with a small floor so a zero residual does not divide by zero. The floor is a
-    function of the current scale rather than a fixed constant, so it shrinks as
-    the fit improves instead of pinning the step size.
+    Parameters
+    ----------
+    X : numpy.ndarray
+        Design matrix, two-dimensional.
+    y : numpy.ndarray
+        Response, one-dimensional.
+    quantile : float, default=0.5
+        Quantile ``tau`` in ``(0, 1)`` (Stata ``quantile()``); 0.5 is LAD.
+    weights : numpy.ndarray or None, optional
+        Finite, strictly positive observation weights (Stata ``fweight``).
+    maxiter : int, default=2000
+        Maximum IRLS iterations.
+    tol : float, default=1e-10
+        Convergence tolerance on the coefficient change.
 
-    With ``X`` a single constant column the minimiser is a sample quantile of
-    ``y``.  Which one is **not** unique: the objective is piecewise linear, and
-    whenever the solution lands between two order statistics a whole interval of
-    locations is optimal, so the returned value can differ from
-    ``numpy.quantile`` by up to one order-statistic gap.  That is a property of
-    the estimator, not a solver defect -- Stata's linear-programming solution has
-    the same freedom and warns "alternate solutions exist" when it matters.
+    Returns
+    -------
+    numpy.ndarray
+        Coefficient vector minimising the weighted check function.
 
-    Interpolation caveat: ``numpy.quantile`` interpolates *between* order
-    statistics by default, while a check-function minimiser is always an order
-    statistic (or an interval of them).  Tests must therefore compare with a
-    tolerance of about one spacing, or use a plain type-1 quantile, rather than
-    asserting equality.
+    Raises
+    ------
+    ValueError
+        If ``X``/``y`` shapes disagree, ``quantile`` is outside ``(0, 1)``, or
+        weights are non-finite/non-positive or the wrong length.
+
+    See Also
+    --------
+    QuantileRegress : Estimator built on this solver (Stata ``qreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``qreg`` check-function minimisation (``qreg.ado``).
+    With a constant-only ``X`` the solution is a sample quantile of ``y``, but
+    the minimiser is not unique when it falls between order statistics: the
+    result can differ from ``numpy.quantile`` (which interpolates) by up to one
+    order-statistic gap. That is a property of the estimator, not a solver
+    defect; Stata warns "alternate solutions exist" in the same situation.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        beta = solve_lad(X, y, quantile=0.5)  # Stata: qreg y x1 x2
     """
 
     X = np.asarray(X, dtype=float)
@@ -449,7 +476,54 @@ def _chamberlain_bandwidth(quantile: float, nobs: int, alpha: float) -> float:
 
 
 class QuantileRegress:
-    """Quantile regression (Stata ``qreg``)."""
+    """Quantile regression (Stata ``qreg``).
+
+    Minimises the check-function objective ``sum rho_tau(y - X b)`` by IRLS
+    refined with a linear program. The default (``quantile=0.5``) is median /
+    LAD regression. Standard errors are either the ``iid`` asymptotic form or
+    ``qreg``'s own robust sandwich ``tau(1-tau) J^-1 (X'X) J^-1`` -- not HC0/HC1.
+
+    Parameters
+    ----------
+    endog : array-like
+        Response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant to match Stata).
+    quantile : float, default=0.5
+        Quantile in ``(0, 1)`` (Stata ``quantile()``); 0.5 is median regression.
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, the check-function
+        scalars ``e(sum_adev)``/``e(sum_rdev)``, and the pseudo R-squared.
+
+    Raises
+    ------
+    ValueError
+        If ``quantile`` is outside ``(0, 1)``.
+
+    See Also
+    --------
+    solve_lad : Check-function minimiser used for the point estimates.
+    BootstrappedQuantileRegress : Bootstrap standard errors (Stata ``bsqreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``qreg`` (``[R] qreg``; ``qreg.ado``). ``e(N)`` is the
+    weighted count for ``fweight`` and the row count for ``iweight``/``pweight``
+    (``qreg.ado:137-139``). Pseudo R-squared and the check-function scalars were
+    checked against StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = QuantileRegress.from_formula("y ~ x1 + x2", data).fit()
+        res.params  # Stata: qreg y x1 x2
+    """
 
     _stata_command = "qreg"
 
@@ -497,6 +571,42 @@ class QuantileRegress:
         weights: str | None = None,
         weight_type: str | None = None,
     ) -> "QuantileRegress":
+        """Build a ``qreg`` model from a formula.
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``.
+        data : pandas.DataFrame
+            Estimation data.
+        quantile : float, default=0.5
+            Quantile in ``(0, 1)`` (Stata ``quantile()``).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+        weights : str or None, optional
+            Name of a weight column (Stata ``[fw]``/``[iw]``/``[pw]``).
+        weight_type : {'fweight', 'iweight', 'pweight'} or None, optional
+            Kind of ``weights``; ``aweight`` is refused with Stata's ``r(101)``.
+            Enum source: ``westata.data.weights.WEIGHT_TYPES``; this command
+            accepts only the subset ``fweight``, ``iweight``, ``pweight``.
+
+        Returns
+        -------
+        QuantileRegress
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        Weight subset is from ``qreg.ado:24``; ``aweight`` is rejected as in
+        Stata (``[U] 11.1.6`` aliases accepted for the three supported types).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = QuantileRegress.from_formula("y ~ x", data, quantile=0.5)
+            model.fit()  # Stata: qreg y x
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -536,6 +646,57 @@ class QuantileRegress:
         maxiter: int = 2000,
         strict: bool = False,
     ) -> StataResults:
+        """Estimate the quantile regression and its covariance.
+
+        Parameters
+        ----------
+        cov_type : {'iid', 'robust'} or None, optional
+            Stata ``vce()``; ``None`` uses Stata's default (``iid`` unweighted,
+            promoted to ``robust`` under pweights), while an explicit
+            ``'iid'`` with pweights is refused (``r(404)``). ``'robust'`` is
+            ``qreg``'s own ``tau(1-tau) J^-1 (X'X) J^-1`` sandwich, reported
+            as ``QREG_ROBUST`` -- not HC0/HC1. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command accepts
+            only the subset ``iid``, ``robust``.
+        cov_kwds : mapping or None, optional
+            Additional covariance keywords (unused).
+        ssc : any, optional
+            Small-sample correction (unused).
+        maxiter : int, default=2000
+            Maximum IRLS iterations of the LAD solver.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Coefficients, ``bse``, ``e(sum_adev)``/``e(sum_rdev)``, pseudo
+            R-squared, and ``e(N)`` (weighted for ``fweight``).
+
+        Raises
+        ------
+        ValueError
+            If ``cov_type`` is not ``iid``/``robust``.
+        ConsistencyError
+            If ``vce(iid)`` is requested with pweights or the model is not
+            identified (``n <= k``).
+
+        Notes
+        -----
+        Mirrors Stata's ``qreg`` (``[R] qreg``; ``qreg.ado``). The robust VCE is
+        ``qreg``-specific, not the least-squares HC0/HC1; check-function scalars
+        and pseudo R-squared were measured against StataNow 19.5.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = QuantileRegress.from_formula("y ~ x", data).fit(cov_type="robust")
+            res.params  # Stata: qreg y x, vce(robust)
+        """
         # ``None`` means "Stata's default", which is NOT the same as an explicit
         # ``vce(iid)``: under pweights the default is promoted to robust while an
         # explicit iid is r(404) (``qreg.ado:74-90``).  The parameter therefore has
@@ -885,7 +1046,53 @@ class QuantileRegress:
 
 
 class RobustRegress:
-    """Robust regression (Stata ``rreg``)."""
+    """Robust regression (Stata ``rreg``).
+
+    Stata's two-stage Huber-then-biweight M-estimator with tuning constant
+    ``tune`` (default 7, i.e. biweight tuning 4.685 and Huber 1.345). The
+    covariance is computed from the biweight iteration's own scale,
+    ``e(rmse)^2 (X'X)^-1``; Stata's ``rreg`` offers no ``vce()`` option.
+
+    Parameters
+    ----------
+    endog : array-like
+        Response, length ``n``.
+    exog : array-like
+        Design matrix ``n x k`` (include a constant to match Stata).
+    tune : float, default=7.0
+        Positive biweight tuning constant (Stata ``tune(#)``).
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, ``e(rmse)``
+        and the number of dropped observations.
+
+    Raises
+    ------
+    ValueError
+        If ``tune`` is not positive.
+
+    See Also
+    --------
+    QuantileRegress : Median regression (Stata ``qreg``).
+
+    Notes
+    -----
+    Mirrors Stata's ``rreg`` (``[R] rreg``). The iteration stops when the
+    largest weight change falls below ``5*tolerance`` (Huber) or ``tolerance``
+    (biweight), reproducing Stata's early stop; iterating to machine precision
+    lands ~2e-4 away in the coefficients. Values follow ``rreg.sthlp``.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = RobustRegress.from_formula("y ~ x1 + x2", data).fit()
+        res.params  # Stata: rreg y x1 x2
+    """
 
     _stata_command = "rreg"
 
@@ -922,6 +1129,36 @@ class RobustRegress:
         tune: float = 7.0,
         subset: Any = None,
     ) -> "RobustRegress":
+        """Build an ``rreg`` model from a formula.
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Estimation data.
+        tune : float, default=7.0
+            Positive biweight tuning constant (Stata ``tune(#)``).
+        subset : any, optional
+            Row selector (Stata ``if``/``in``).
+
+        Returns
+        -------
+        RobustRegress
+            Model ready for :meth:`fit`.
+
+        Notes
+        -----
+        ``rreg`` accepts no weights or ``vce()``; the estimator is defined by
+        the Huber/biweight iteration (``rreg.sthlp``).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = RobustRegress.from_formula("y ~ x", data, tune=7)
+            model.fit()  # Stata: rreg y x
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -953,13 +1190,54 @@ class RobustRegress:
     ) -> StataResults:
         """Estimate by ``[R] rreg``'s Huber-then-biweight iteration.
 
-        ``tolerance`` mirrors Stata's ``tolerance(#)`` option and defaults to
-        Stata's own default of ``0.01``: the loops stop when the largest change
-        in the *weights* falls below ``5*tolerance`` (Huber) or ``tolerance``
-        (biweight).  Reproducing that stopping rule is what puts the estimates
-        on Stata's numbers; iterating to machine precision instead lands on a
-        slightly different point (2e-4 away in the coefficients) because Stata
-        itself stops early.
+        Parameters
+        ----------
+        cov_type : str or None, optional
+            Accepted for interface parity and ignored: Stata's ``rreg`` has
+            no ``vce()`` option, and the covariance is always
+            ``e(rmse)^2 (X'X)^-1``.
+        cov_kwds : mapping or None, optional
+            Additional covariance keywords (unused).
+        ssc : any, optional
+            Small-sample correction (unused).
+        maxiter : int, default=1000
+            Maximum iterations of the Huber/biweight loops.
+        tolerance : float, default=0.01
+            Stata's ``tolerance(#)``: stop when the largest weight change is
+            below ``5*tolerance`` (Huber) or ``tolerance`` (biweight). Stata's
+            own default is 0.01; iterating to machine precision moves the
+            coefficients ~2e-4 away from Stata's early-stopped point.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``).
+
+        Returns
+        -------
+        StataResults
+            Robust coefficients, ``bse``, ``e(rmse)`` and the number of
+            observations dropped by the biweight screen.
+
+        Raises
+        ------
+        ValueError
+            If ``tolerance`` is not positive.
+        ConsistencyError
+            If the model is not identified (``n <= k``).
+
+        Notes
+        -----
+        Mirrors Stata's ``rreg`` (``[R] rreg``). The early stopping rule is
+        what reproduces Stata's numbers; tuning constants are Huber 1.345 and
+        biweight 4.685 (``[R] rreg`` Methods and formulas).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = RobustRegress.from_formula("y ~ x", data).fit(tolerance=0.01)
+            res.params  # Stata: rreg y x, tolerance(0.01)
         """
 
         n, k = self._X.shape

@@ -73,16 +73,52 @@ __all__ = ["ImTestResults", "estat_imtest"]
 class ImTestResults:
     """Cameron & Trivedi's IM-test decomposition, optionally White's test.
 
+    Returned by :func:`estat_imtest`. The fields mirror Stata's
+    ``r(chi2_h)``/``r(chi2_s)``/``r(chi2_k)`` and ``r(chi2_t)``.
+
     Attributes
     ----------
-    heteroskedasticity, skewness, kurtosis:
-        The three component chi-square statistics.
-    df_heteroskedasticity, df_skewness, df_kurtosis:
-        Their degrees of freedom.
-    total, df_total:
-        The sum of the three and its degrees of freedom.
-    white, white_df, white_pvalue:
-        White's original statistic, ``None`` unless requested.
+    heteroskedasticity : float
+        Heteroskedasticity component, ``e(N)*(1 - rss/uss)``.
+    skewness : float
+        Skewness component; its auxiliary regression uses the plain regressors.
+    kurtosis : float
+        Kurtosis component; its auxiliary regression uses a constant only.
+    df_heteroskedasticity : float
+        Degrees of freedom of the heteroskedasticity component.
+    df_skewness : float
+        Degrees of freedom of the skewness component.
+    df_kurtosis : float
+        Degrees of freedom of the kurtosis component; always 1.
+    total : float
+        ``heteroskedasticity + skewness + kurtosis`` (Stata's ``r(chi2_t)``).
+    df_total : float
+        Sum of the three component degrees of freedom.
+    white : float or None
+        White's original test statistic; ``None`` unless requested.
+    white_df : float or None
+        Degrees of freedom of White's test; ``None`` unless requested.
+    white_pvalue : float or None
+        Upper-tail chi-square p-value of White's test; ``None`` unless requested.
+
+    See Also
+    --------
+    estat_imtest : Compute this result.
+    estat_hettest : Breusch-Pagan / Cook-Weisberg heteroskedasticity test.
+
+    Notes
+    -----
+    Corresponds to Stata's ``estat imtest`` (``imtest.ado``). All statistics
+    were measured against captured StataNow 19.5 output; computations use double
+    precision, matching ``estat imtest, white double`` to machine precision and
+    the default (FLOAT) ``, white`` to about 1e-8.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = estat_imtest(model, white=True)  # Stata: estat imtest, white
+        res.total, res.df_total, res.white_pvalue
     """
 
     __slots__ = (
@@ -265,44 +301,62 @@ def estat_imtest(
     white: bool = False,
     design: Any = None,
 ) -> ImTestResults:
-    """Stata's ``estat imtest`` after ``regress``.
+    """Cameron & Trivedi's information-matrix test; Stata ``estat imtest``.
+
+    Computes the default heteroskedasticity/skewness/kurtosis decomposition of
+    ``imtest.ado``; ``white=True`` adds White's original test (Stata's
+    ``, white``). Option mapping: Stata ``, white`` becomes ``white=True``; the
+    auxiliary design can be supplied as ``design=`` rather than read from
+    ``result.design_matrix``. Weights and ``cluster()`` are refused, as
+    ``imtest.ado:18-25`` refuses them.
 
     Parameters
     ----------
-    result:
-        A fitted linear result carrying the residuals and ``e(rss)``/``e(N)``.
-    white:
+    result : fitted linear result
+        A ``regress`` fit carrying residuals and ``e(rss)``/``e(N)``.
+    white : bool, default=False
         Also compute White's original test (Stata's ``, white``).
-    design:
-        Optional design matrix including the constant.  Defaults to
+    design : (matrix, names) tuple or None, optional
+        Auxiliary design including the constant. ``None`` uses
         ``result.design_matrix``.
+
+    Returns
+    -------
+    ImTestResults
+        ``heteroskedasticity``, ``skewness``, ``kurtosis`` with their ``df_*``;
+        ``total``/``df_total``; and ``white``/``white_df``/``white_pvalue`` when
+        requested. ``to_dict()`` gives Stata's ``r()`` scalars.
 
     Raises
     ------
     NotImplementedError
-        For a model other than ``regress``.
+        For a model other than ``regress`` (``imtest.ado:13-17``).
     ValueError
         For weighted data, a clustered VCE, a model with no covariates, or when
         the design was not retained.
 
+    See Also
+    --------
+    estat_hettest : Breusch-Pagan / Cook-Weisberg heteroskedasticity test.
+
     Notes
     -----
-    Weights and ``cluster()`` are refused because ``imtest.ado:18-25`` refuses
-    them; there the statistic would be computed from the unweighted residual
-    geometry and mean something else.
+    Mirrors Stata's ``estat imtest`` (``imtest.ado``). Stata computes in FLOAT
+    by default (``imtest.ado:35``); this module computes in double precision,
+    agreeing with ``estat imtest, white double`` to machine precision and with
+    the default to about 1e-8 (measured on ``regress mpg weight foreign``:
+    ``9.794147910432786`` against ``9.794148277797737``). Degrees of freedom
+    follow the auxiliary design's RANK, as Stata's ``_regress`` does. Both
+    precision columns are recorded in
+    ``tests/conformance/stata_fixtures/imtest_auto.json``.
 
-    **Precision.** ``imtest.ado:35`` computes in FLOAT unless ``, double`` is
-    given, so Stata's DEFAULT ``r(chi2)`` differs from an exact computation in
-    roughly the 8th significant digit -- measured on ``regress mpg weight
-    foreign``: default ``9.794147910432786`` against ``, double``
-    ``9.794148277797737``.  This module always computes in double precision,
-    which means it agrees with ``estat imtest, white double`` to machine
-    precision and with the default only to ~1e-8.  That is deliberate: float32
-    accumulation is a property of Stata's storage type, not of the statistic,
-    and emulating it bit-for-bit would make the answer depend on rounding order.
-    The committed fixture records BOTH columns
-    (``tests/conformance/stata_fixtures/imtest_auto.json``) so the difference is
-    documented rather than argued about.
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Regress.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_imtest(model, white=True)  # Stata: estat imtest, white
+        res.total, res.white_pvalue
     """
 
     model_name = str(getattr(result, "model_name", "") or "").strip().lower()

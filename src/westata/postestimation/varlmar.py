@@ -44,7 +44,37 @@ __all__ = ["LmarResults", "LmarRow", "var_lmar", "vec_lmar"]
 
 @dataclass(frozen=True)
 class LmarRow:
-    """One lag order of the LM table."""
+    """One lag order of Stata's ``varlmar``/``veclmar`` LM table.
+
+    Attributes
+    ----------
+    lag : int
+        Lag order tested.
+    chi2 : float
+        LM chi-square statistic at that order.
+    df : int
+        Degrees of freedom, ``neqs * neqs``.
+    pvalue : float
+        Upper-tail chi-square p-value.
+
+    See Also
+    --------
+    LmarResults : Table of rows.
+
+    Notes
+    -----
+    Corresponds to a row of Stata's ``varlmar``/``veclmar`` output. Values
+    were measured against captured StataNow 19.5 output (see
+    :func:`var_lmar`); no unmeasured match is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        row = LmarRow(lag=1, chi2=7.3130, df=4, pvalue=0.12024)
+        # Stata: row "lag 1" of `varlmar, mlag(4)`
+        row.pvalue
+    """
 
     lag: int
     chi2: float
@@ -54,7 +84,37 @@ class LmarRow:
 
 @dataclass(frozen=True)
 class LmarResults:
-    """Lagrange-multiplier test for residual autocorrelation."""
+    """Stata's ``varlmar``/``veclmar`` Lagrange-multiplier table.
+
+    Returned by :func:`var_lmar` and :func:`vec_lmar`: one row per tested lag
+    order, under the null of no autocorrelation at that order.
+
+    Attributes
+    ----------
+    rows : tuple of LmarRow
+        One entry per lag order ``1..mlag``, each with ``lag``, ``chi2``,
+        ``df`` (``neqs * neqs``) and ``pvalue``.
+
+    See Also
+    --------
+    LmarRow : One lag order.
+    var_lmar : Produce this result after a VAR.
+    vec_lmar : Produce this result after a VECM.
+
+    Notes
+    -----
+    Mirrors Stata's ``varlmar``/``veclmar``. Statistics were measured against
+    captured StataNow 19.5 output; see the producing functions. The boxed
+    ``__str__`` rendering is byte-measured, not asserted equal beyond the
+    reported digits.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        result = var_lmar(fit, mlag=4)  # Stata: varlmar, mlag(4)
+        result.to_frame()
+    """
 
     rows: tuple[LmarRow, ...]
 
@@ -125,10 +185,57 @@ def _deterministic_block(trend: str, size: int) -> np.ndarray | None:
 
 
 def var_lmar(result: Any, *, mlag: int = 2) -> LmarResults:
-    """LM test for residual autocorrelation at each of lags ``1..mlag``.
+    """Stata's ``varlmar``: LM test for residual autocorrelation at lags ``1..mlag``.
 
-    ``result`` must be a fitted VAR (or a VECM, whose residuals are the same object) exposing
-    the residuals, the lag order and the original data.
+    Transcribed from ``varlmar.ado:120-170``. For each order ``j`` the test
+    rebuilds its lagged-residual regressors from THAT order only, with leading
+    missing residuals zero-filled, and compares the augmented residual
+    covariance determinant with the original model's ML determinant.
+    Accumulating lags 1..j instead gives a statistic that grows with the lag
+    order where Stata's shrinks.
+
+    Parameters
+    ----------
+    result : fitted VAR-like result
+        A fit exposing residuals (``resid``), lag order (``k_ar``/``lags``)
+        and the original endogenous data (``endog``). A VECM's residuals are
+        the same object and are accepted.
+    mlag : int, default=2
+        Stata's ``mlag(#)``: test each order from 1 through ``mlag``.
+
+    Returns
+    -------
+    LmarResults
+        ``rows`` holds one ``LmarRow`` per order with ``lag``, ``chi2``,
+        ``df`` and ``pvalue``; ``to_frame()`` gives the table.
+
+    Raises
+    ------
+    ConsistencyError
+        When residuals, data or lags are absent, or the (augmented) residual
+        covariance is singular. Stata reports a comparable ``r(...)`` for a
+        singular covariance.
+    ValueError
+        When ``mlag`` reaches or exceeds the sample size.
+
+    See Also
+    --------
+    vec_lmar : VECM residual autocorrelation test (``veclmar``).
+
+    Notes
+    -----
+    Mirrors Stata's ``varlmar`` (``varlmar.ado``). Measured against captured
+    StataNow 19.5 output on ``macro_swatson.dta`` after
+    ``var dinf unem, lags(1/2)``: lag 1 chi2=7.3130, lag 2 chi2=5.0645, both
+    df=4. Values agree at the reported digits; no further equality is claimed.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VAR.from_formula(["dinf", "unem"], data, lags=2).fit()
+        result = var_lmar(fit, mlag=4)  # Stata: varlmar, mlag(4)
+        result.rows[1].chi2
     """
 
     raw = getattr(result, "raw", None) or getattr(result, "_result", None) or result
@@ -200,24 +307,61 @@ def var_lmar(result: Any, *, mlag: int = 2) -> LmarResults:
 
 
 def vec_lmar(result: Any, *, mlag: int = 2) -> LmarResults:
-    """VECM residual autocorrelation test, as ``veclmar``.
+    """Stata's ``veclmar``: VECM residual autocorrelation test at lags ``1..mlag``.
 
-    ``veclmar.ado`` converts the VECM to its VAR form with ``_vec_postvar`` and forwards to
-    ``varlmar``. That conversion is NOT the identity: ``_vec_postvar.ado:70-71`` calls
-    ``_vecmkce``, which materialises the cointegrating term ``beta'Y_{t-1}`` as an extra
-    regressor. The equivalent VAR therefore has
+    ``veclmar.ado`` converts the VECM to its VAR form with ``_vec_postvar``
+    and forwards to ``varlmar``. That conversion materialises the
+    cointegrating term ``beta'Y_{t-1}`` as an extra regressor, so the
+    equivalent VAR is
 
         Delta Y_t = c + alpha (beta'Y_{t-1}) + Gamma Delta Y_{t-1} + e_t
 
-    with the error-correction term as a COLUMN, rather than the unrestricted VAR's own lags of
-    the levels. Using the unrestricted VAR regressors gave 14.8557 / 12.5931 against Stata's
-    8.8911 / 4.8537 -- wrong at both orders, and in the same way ``varlmar``'s accumulation bug
-    was wrong.
+    with the error-correction term as a column, not the unrestricted VAR's
+    own lags of the levels. Using unrestricted-VAR regressors instead gave
+    14.8557 / 12.5931 against Stata's 8.8911 / 4.8537 -- wrong at both orders.
 
-    Verified against ``vec dinf unem, lags(2) rank(1)`` then ``veclmar`` on macro_swatson.dta:
+    Parameters
+    ----------
+    result : fitted VECM result
+        A fit exposing residuals via ``raw``, the cointegrating matrix
+        ``beta`` and the original levels in ``endog``.
+    mlag : int, default=2
+        Stata's ``mlag(#)``: test each order from 1 through ``mlag``.
 
-        lag 1: chi2 8.8911  df 4  p 0.06388
-        lag 2: chi2 4.8537  df 4  p 0.30264
+    Returns
+    -------
+    LmarResults
+        ``rows`` holds one ``LmarRow`` per order with ``lag``, ``chi2``,
+        ``df`` (``neqs * neqs``) and ``pvalue``.
+
+    Raises
+    ------
+    ConsistencyError
+        When residuals, ``beta`` or data are absent, or the (augmented)
+        residual covariance is singular.
+    ValueError
+        When ``mlag`` reaches or exceeds the sample size.
+
+    See Also
+    --------
+    var_lmar : VAR residual autocorrelation test (``varlmar``).
+    vec_rank : Johansen cointegration rank test (``vecrank``).
+
+    Notes
+    -----
+    Mirrors Stata's ``veclmar`` (``veclmar.ado``), which converts through
+    ``_vec_postvar``/``_vecmkce``. Verified against captured StataNow 19.5
+    output after ``vec dinf unem, lags(2) rank(1)`` on ``macro_swatson.dta``:
+    lag 1 chi2=8.8911 (p=0.06388), lag 2 chi2=4.8537 (p=0.30264), both df=4.
+    Values agree at the reported digits only.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        fit = VECM.from_formula(["dinf", "unem"], data, lags=2, rank=1).fit()
+        result = vec_lmar(fit, mlag=2)  # Stata: veclmar, mlag(2)
+        result.rows[0].pvalue
     """
 
     residual = getattr(result, "raw", None)

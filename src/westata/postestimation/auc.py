@@ -40,15 +40,36 @@ _AUC_MODELS = ("logit", "probit")
 
 
 class AucResults:
-    """The ``estat auc`` output.
+    """Result of Stata's ``estat auc`` / ``lroc`` (area under the ROC curve).
 
     Attributes
     ----------
-    area:
-        The area under the ROC curve.  ``0.5`` means the model ranks no better than
-        chance; ``1.0`` is perfect separation.
-    n:
-        The number of observations the curve was built on.
+    area : float
+        Area under the ROC curve, as ``r(area)``.  ``0.5`` means the model ranks
+        no better than chance; ``1.0`` is perfect separation.  Equivalent to
+        the Mann-Whitney U statistic divided by the product of the two group
+        sizes (ties handled by average ranks).
+    n : int
+        Number of observations the curve was built on, as ``r(N)``.
+
+    See Also
+    --------
+    estat_auc : Compute this result after a ``logit`` or ``probit`` fit.
+
+    Notes
+    -----
+    Corresponds to Stata's ``lroc`` (which ``estat auc`` dispatches to with
+    ``nograph``).  The area is computed in the stable average-rank form rather
+    than sort-and-trapezoid, and was MEASURED against StataNow 19.5: ``lroc,
+    nograph`` gave 0.71339286, matching Stata exactly.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_auc(model)             # Stata: estat auc
+        res.area, res.n
     """
 
     __slots__ = ("area", "n")
@@ -75,29 +96,52 @@ def estat_auc(
     beta: Any = None,
     outcome: Any = None,
 ) -> AucResults:
-    """Area under the ROC curve for a binary-outcome fit.
+    """Area under the ROC curve after ``logit``/``probit``; Stata ``estat auc``.
+
+    ``estat auc`` dispatches to ``lroc, nograph`` (``logit_estat.ado:19-21``).
+    The area is the Mann-Whitney U statistic normalised by the group sizes;
+    ``all`` scores the pre-subset data and ``beta`` substitutes a coefficient
+    vector the way Stata's ``lroc y, beta(b)`` does.
 
     Parameters
     ----------
-    result:
-        A fitted ``logit``/``probit`` result.
-    all:
+    result : fitted binary-outcome result
+        A fitted ``logit``/``probit`` result (``e(cmd)`` in Stata terms).
+    all : bool, default=False
         Score every observation in the data rather than the estimation sample
-        (``lroc, all``).
-    beta:
-        Coefficients to score with instead of the fitted ones -- ``lroc y, beta(b)``.
-        A mapping from term name to value, or a sequence aligned with the result's
-        ``param_names``. ``lroc.sthlp:118-122`` requires the terms to be labelled, which is
-        what the mapping form expresses.
-    outcome:
-        The response, required with ``beta=`` the way Stata requires the dependent
-        variable to follow the command (``lroc y, beta(b)``). Defaults to the model's own.
+        (``lroc, all``).  Uses the pre-subset ``source_data``.
+    beta : mapping or sequence, optional
+        Coefficients to score with instead of the fitted ones -- Stata's
+        ``lroc y, beta(b)``.  A mapping from term name to value (matching
+        Stata's requirement that terms be labelled, ``lroc.sthlp:118-122``),
+        or a sequence aligned with ``result.param_names``.
+    outcome : array-like, optional
+        The response, required with ``beta=`` the way Stata requires the
+        dependent variable to follow the command (``lroc y, beta(b)``).
+        Defaults to the model's own response.
 
     Returns
     -------
-    AucResult
-        ``str(...)`` prints Stata's one-line note; ``.to_dict()`` gives ``r(area)`` /
-        ``r(N)``.
+    AucResults
+        ``.area`` is the ROC area (``r(area)``), ``.n`` the observation count
+        (``r(N)``).  ``str(...)`` prints Stata's one-line note; ``.to_dict()``
+        gives ``{"area", "N"}``.
+
+    Raises
+    ------
+    NotImplementedError
+        The result is not a ``logit``/``probit`` fit (Stata dispatches ``auc``
+        only for those estimators).
+    ValueError
+        ``beta`` cannot be interpreted as labelled coefficients or is the
+        wrong length.
+    ConsistencyError
+        ``all=True`` was requested but the pre-subset data or design matrix
+        was not retained.
+
+    See Also
+    --------
+    AucResults : The returned result object.
 
     Notes
     -----
@@ -106,6 +150,14 @@ def estat_auc(
     ``lroc, nograph`` 0.71339286; ``lroc y, beta(e(b))`` 0.71339286 (identical, as it must be);
     ``lroc y, beta(b2))`` with ``b2[x1] = 0.4`` 0.70866071. So the supplied vector genuinely replaces
     the fitted one rather than being ignored.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = Logit.from_formula("y ~ x1 + x2", data).fit()
+        res = estat_auc(model, all=True)   # Stata: lroc, all nograph
+        res.area
     """
 
     model_name = str(getattr(result, "model_name", "") or "").strip().lower()

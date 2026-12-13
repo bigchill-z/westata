@@ -140,18 +140,72 @@ def _apply_tobit_eform(result: "Any") -> None:
 
 
 class Tobit:
-    """Tobit regression with lower and/or upper censoring (Stata ``tobit``).
+    """Tobit censored regression with lower and/or upper censoring; Stata ``tobit``.
+
+    The latent model is ``y* = x b + e``, ``e ~ N(0, sigma^2)``, with the
+    observed outcome left-censored at ``a`` (``lower``), right-censored at
+    ``b`` (``upper``), or uncensored in between. The log-likelihood sums the
+    normal density over uncensored rows and ``Phi((a - xb)/sigma)`` /
+    ``1 - Phi((b - xb)/sigma)`` over censored rows, with ``sigma`` estimated
+    (not profiled away). Stata's ``var(e.y) = sigma^2`` is reported as the
+    ``/sigma`` parameter, and ``e(sigma)`` holds its estimate. Standard errors
+    use the analytic observed-information Hessian (Stata's default), with the
+    ``d sigma / d ln sigma = sigma`` Jacobian on the scale row/column.
+
+    Option mapping: Stata's ``ll(#)`` / ``ul(#)`` become ``lower`` / ``upper``;
+    ``vce(oim)`` is an alias of the default ``nonrobust``; ``eform`` maps
+    ``, eform`` (``exp(b)`` on the regression equation only); weight options
+    ``[fw]`` / ``[iw]`` / ``[aw]`` / ``[pw]`` map to the formula constructor's
+    ``freq_weights`` / ``weight_type`` / ``pweight``.
 
     Parameters
     ----------
-    endog:
+    endog : array-like
         Observed outcome, length ``n``.
-    exog:
-        Design matrix ``n x k`` including a constant.
-    lower:
-        Lower censoring limit ``a``, or ``None`` for no left censoring.
-    upper:
-        Upper censoring limit ``b``, or ``None`` for no right censoring.
+    exog : array-like
+        Design matrix ``n x k`` (the caller must include a constant to match
+        Stata, which adds one in the formula interface).
+    lower : float or None, default=0.0
+        Lower censoring limit ``a`` (``ll(#)``); ``None`` for no left censoring.
+        At least one of ``lower``/``upper`` must be set.
+    upper : float or None, optional
+        Upper censoring limit ``b`` (``ul(#)``); ``None`` for no right censoring.
+    param_names : list of str or None, optional
+        Names for the ``k`` design columns. Defaults to ``x0``, ``x1``, ...;
+        use ``from_formula`` to obtain Stata-style names.
+
+    Returns
+    -------
+    StataResults
+        Obtained from :meth:`fit`; carries ``params``, ``bse``, ``e(sigma)``,
+        ``e(df_m)``/``e(df_r)``, and the censored log-likelihood.
+
+    Raises
+    ------
+    ConsistencyError
+        If both censoring limits are ``None``, if ``lower >= upper``, or if
+        ``param_names`` does not match ``exog``'s column count.
+
+    See Also
+    --------
+    from_formula : Construct from a patsy formula with Stata weights/offset.
+
+    Notes
+    -----
+    Mirrors Stata's ``tobit`` (``[R] tobit``; ``tobit.ado``, StataNow 19.5).
+    ``e(df_m) = e(rank) - 1 - hascons`` and ``e(df_r) = e(N) - e(df_m)``, so
+    the scale consumes no degree of freedom. Against StataNow 19.5 on three
+    censoring variants (``ll``, ``ul``, ``ll+ul``), parameters and standard
+    errors agree to ~3e-8 and ``se(/sigma)`` to ~5e-8; the residual is Stata's
+    own stopping tolerance (one Newton step from Stata's estimates reaches
+    ours to 1e-9).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        res = Tobit.from_formula("y ~ x1 + x2", data, lower=0).fit()
+        res.params, res.e["sigma"]  # Stata: tobit y x1 x2, ll(0)
     """
 
     _stata_command = "tobit"
@@ -208,11 +262,72 @@ class Tobit:
         weight_type: str | None = None,
         offset: Any = None,
     ) -> "Tobit":
-        """Build the model from a formula (Stata ``tobit y x, ll(#) ul(#)``).
+        """Build a Tobit model from a formula (Stata ``tobit y x, ll(#) ul(#)``).
 
-        ``tobit.sthlp:93-94`` allows all four weight types. The three that arrive through
-        ``freq_weights=``/``weight_type=`` differ in what `e(N)` reports and in how the VCE is
-        built; see `_fit_weighted` for the measured split.
+        Stata's ``ll(#)``/``ul(#)`` become ``lower``/``upper``; ``[fw=w]``,
+        ``[iw=w]``, ``[aw=w]`` map to ``freq_weights`` plus ``weight_type``,
+        and ``[pw=w]`` to ``pweight``. All four weight types are accepted
+        (``tobit.sthlp:93-94``); they differ in what ``e(N)`` reports and how
+        the VCE is built. An ``offset()`` is a known shift in the linear index
+        (its coefficient is fixed at 1).
+
+        Parameters
+        ----------
+        formula : str
+            patsy formula such as ``"y ~ x1 + x2"``; the left-hand side must
+            be a single column name.
+        data : pandas.DataFrame
+            Estimation data.
+        lower : float or None, default=0.0
+            Lower censoring limit ``a`` (Stata ``ll(#)``).
+        upper : float or None, optional
+            Upper censoring limit ``b`` (Stata ``ul(#)``).
+        subset : any, optional
+            Row selector applied to ``data`` (Stata ``if``/``in``).
+        pweight : str or None, optional
+            Name of a positive sampling-weight column (Stata ``[pw=w]``).
+            A pweight fit is always robust in Stata.
+        freq_weights : str or None, optional
+            Name of a weight column passed as ``fweight``, ``iweight`` or
+            ``aweight`` according to ``weight_type``.
+        weight_type : {'fweight', 'iweight', 'aweight'} or None, optional
+            Kind of ``freq_weights``. ``'aweight'`` is a precision weight
+            (``sigma_i = sigma / sqrt(w_i)``). Enum source:
+            ``westata.data.weights.WEIGHT_TYPES``; this command accepts
+            ``fweight``, ``iweight``, ``aweight`` (and ``pweight`` via
+            ``pweight=``).
+        offset : str or array-like, optional
+            Column name or values giving a fixed shift in the linear index
+            (Stata ``offset()``).
+
+        Returns
+        -------
+        Tobit
+            Model ready for :meth:`fit`.
+
+        Raises
+        ------
+        ConsistencyError
+            If both ``pweight`` and ``freq_weights`` are supplied, if a named
+            column is absent, if weights are invalid, or if ``offset`` length
+            mismatches the estimation sample.
+
+        See Also
+        --------
+        fit : Estimate the model.
+
+        Notes
+        -----
+        Weight semantics were measured against StataNow 19.5: a constant
+        ``aweight`` reduces to the unweighted fit, while a varying ``aweight``
+        changes ``b`` and ``ll`` (``[aw=1]`` reproduces the unweighted result
+        exactly). Censoring follows ``tobit.ado``.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = Tobit.from_formula("y ~ x", data, lower=0)  # Stata: tobit y x, ll(0)
         """
 
         if not isinstance(data, pd.DataFrame):
@@ -924,7 +1039,85 @@ class Tobit:
         constraints: Any = None,
         eform: bool = False,
     ) -> StataResults:
-        """Maximise the censored likelihood and return a Stata-style result."""
+        """Maximise the censored likelihood and return a Stata-style result.
+
+        Stata's ``vce(oim)`` is accepted as an alias of the default
+        ``nonrobust``; ``vce(robust)`` uses the ML sandwich scaled by
+        ``n/(n-1)`` (not HC0/HC1), and ``vce(cluster g)`` the clustered
+        sandwich. ``eform=True`` reproduces ``tobit ..., eform``: ``exp(b)``
+        on the regression equation only, with the ``/sigma`` row left raw.
+
+        Parameters
+        ----------
+        cov_type : {'nonrobust', 'robust', 'HC0', 'HC1', 'cluster'} or None, optional
+            Stata ``vce()``; ``None`` means ``nonrobust`` and ``'oim'`` is an
+            accepted alias of it. ``'robust'`` is the ML sandwich scaled by
+            ``n/(n-1)`` (not the least-squares HC1), ``'HC0'``/``'HC1'`` are
+            statsmodels-compatible spellings of the same sandwich, and
+            ``'cluster'`` needs ``cov_kwds={'groups': ...}``. A pweighted fit
+            is always robust. Enum source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this command accepts
+            the subset ``nonrobust``, ``robust``, ``HC0``, ``HC1``, ``cluster``.
+        cov_kwds : mapping or None, optional
+            Extra VCE keywords; for ``cov_type='cluster'`` supply ``groups``
+            (Stata's ``vce(cluster g)``).
+        ssc : any, optional
+            Small-sample correction override; accepted for interface parity.
+        maxiter : int, default=1000
+            Maximum optimiser iterations.
+        tol : float, default=1e-10
+            Gradient tolerance of the Newton-refined optimiser.
+        strict : bool, default=False
+            Raise on non-convergence instead of warning.
+        start_params : numpy.ndarray or None, optional
+            Starting values ``[beta..., ln(sigma)]`` (length ``k + 1``);
+            ``None`` starts from OLS on the latent scale.
+        constraints : any, optional
+            Linear constraints; unsupported with a weight.
+        eform : bool, default=False
+            Report ``exp(b)`` for the regression equation only (Stata
+            ``, eform``); the scale row stays raw.
+        level : float or None, optional
+            Confidence level, a fraction in ``(0, 1)`` or a percentage in
+            ``(1, 100)`` (Stata ``level(#)``, range 10-99.99).
+
+        Returns
+        -------
+        StataResults
+            Coefficients (including ``/sigma``), ``bse``, ``tvalues``,
+            ``pvalues``, ``cov_params``, ``e(sigma)``, ``e(df_m)``/``e(df_r)``,
+            and the log-likelihood.
+
+        Raises
+        ------
+        ValueError
+            If ``cov_type`` is outside the accepted set or ``start_params``
+            has the wrong length.
+        ConsistencyError
+            If the model is not identified (``n <= k``), a pweight is combined
+            with a non-robust VCE, or constraints are used with a weight.
+        ConvergenceError
+            On non-convergence when ``strict=True``.
+
+        See Also
+        --------
+        from_formula : Construct the model with censoring limits and weights.
+
+        Notes
+        -----
+        Mirrors Stata's ``tobit`` (``[R] tobit``; ``tobit.ado``, StataNow 19.5).
+        Standard errors use the analytic observed-information Hessian; against
+        StataNow 19.5 parameters and standard errors agree to ~3e-8 and
+        ``se(/sigma)`` to ~5e-8, the residual being Stata's own stopping
+        tolerance (``technique(nr)`` reaches the same fixed point).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            res = Tobit.from_formula("y ~ x", data, lower=0).fit(cov_type="robust")
+            res.params, res.e["sigma"]  # Stata: tobit y x, ll(0) vce(robust)
+        """
 
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
         # STATA'S SPELLING FOR THE DEFAULT: `tobit y x, vce(oim)` and the bare `tobit y x` return identical b

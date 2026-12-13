@@ -144,7 +144,45 @@ def _cluster_meat(
 
 @dataclass(frozen=True)
 class DynamicPanelInstruments:
-    """The instrument matrix for one balanced panel unit."""
+    """The GMM instrument matrix for one balanced panel unit (Stata ``xtabond``).
+
+    Returned by the internal instrument builder used by :class:`PanelAbond`;
+    it holds the ``Z_di`` block described in ``[XT] xtdpd``. This is a data
+    container with no standalone Stata command, but its columns are exactly the
+    differenced-equation instruments Stata reports under ``e(instruments)``.
+
+    Attributes
+    ----------
+    matrix : numpy.ndarray
+        The ``(T - p - 1) x sum_{m=p}^{T-2} m`` instrument matrix ``Z_di``.
+    rows : list of int
+        Row (period) indices the matrix was built for.
+    lags_used : tuple of int
+        The lag depths included in the instrument set.
+    n_columns : int
+        Number of instrument columns, ``matrix.shape[1]`` (read-only property).
+
+    See Also
+    --------
+    build_instruments : Build the ``Z_di`` block matrix.
+    PanelAbond : Arellano-Bond dynamic panel GMM.
+
+    Notes
+    -----
+    The construction follows ``[XT] xtdpd`` Methods and formulas; the column
+    count is a function of the panel length and lag count only, and Stata's
+    "Number of instruments" is one larger (it also declares ``_cons`` in the
+    level equation). This container itself is not independently measured
+    against Stata; see :class:`PanelAbond` for the numerical-consistency
+    evidence of the estimator that consumes it.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        z = build_instruments(y_series, lags=1)   # Stata: xtabond y, lags(1)
+        z.shape
+    """
 
     matrix: np.ndarray
     rows: list[int]
@@ -158,21 +196,59 @@ class DynamicPanelInstruments:
 def build_instruments(
     levels: np.ndarray, lags: int, maxldep: int | None = None
 ) -> np.ndarray:
-    """The ``Z_di`` block matrix from ``[XT] xtdpd``.
+    """Build the ``Z_di`` GMM instrument block for Stata ``xtabond``/``xtdpd``.
+
+    The layout is the lower-triangular block matrix from ``[XT] xtdpd`` Methods
+    and formulas: the row for period ``t`` holds ``y_{i,1}`` through
+    ``y_{i,t-1}`` and zeros elsewhere. Valid lags start at ``p + 1``.
 
     Parameters
     ----------
-    levels:
+    levels : numpy.ndarray
         The unit's observed ``y`` series in time order.
-    lags:
-        Number of lags in the model, ``p``.
+    lags : int
+        Number of lags in the model, ``p``; must be at least 1.
+    maxldep : int or None, optional
+        Stata's ``maxldep()`` moment-depth restriction; not implemented, and
+        any non-``None`` value raises :class:`~westata.errors.UnsupportedError`
+        rather than being silently applied.
 
     Returns
     -------
-    An ``(T - p - 1) x sum_{m=p}^{T-2} m`` array. Row ``r`` corresponds to period
-    ``t = p + 1 + r`` of the differenced equation and holds
-    ``y_{i,1} .. y_{i,t-1}`` in consecutive columns, with zeros to the right of the
-    block and to the left of it.
+    numpy.ndarray
+        An ``(T - p - 1) x sum_{m=p}^{T-2} m`` array. Row ``r`` corresponds to
+        period ``t = p + 1 + r`` of the differenced equation and holds
+        ``y_{i,1} .. y_{i,t-1}`` in consecutive columns, with zeros to the right
+        of the block and to the left of it.
+
+    Raises
+    ------
+    ValueError
+        If ``lags < 1``.
+    ConsistencyError
+        If the series is too short for the requested lag structure.
+    UnsupportedError
+        If ``maxldep`` is not ``None`` (the restriction is not implemented).
+
+    See Also
+    --------
+    DynamicPanelInstruments : Container describing the built matrix.
+    PanelAbond : Arellano-Bond GMM estimator that consumes ``Z_di``.
+
+    Notes
+    -----
+    Mirrors the ``Z_di`` construction of ``[XT] xtdpd`` (the routine Stata
+    ``xtabond`` dispatches to). Stata's reported "Number of instruments" is one
+    larger than this matrix's column count because it also declares ``_cons``
+    in the level equation; the estimator that consumes this block is measured
+    against captured StataNow 19.5 output (see :class:`PanelAbond`).
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        z = build_instruments(np.asarray(y_series), lags=1)  # Stata: xtabond y, lags(1)
+        z.shape
     """
 
     levels = np.asarray(levels, dtype=float).reshape(-1)
@@ -231,7 +307,62 @@ def build_instruments(
 
 
 class PanelAbond:
-    """Arellano-Bond / Blundell-Bond dynamic panel GMM (Stata ``xtabond`` family)."""
+    """Arellano-Bond / Blundell-Bond dynamic panel GMM (Stata ``xtabond`` family).
+
+    One-step GMM on the first-differenced equation, following ``[XT] xtdpd``
+    Methods and formulas. The ``model_name``/banner is ``xtabond`` (subclasses
+    expose ``xtdpd``/``xtdpdsys``); coefficients match captured StataNow 19.5
+    output to 2e-15 on seeded panels when ``maxldep`` is not used. Stata's
+    Sargan, Hansen, AR(1) and AR(2) statistics are deliberately not reported.
+
+    Parameters
+    ----------
+    endog : array-like
+        Dependent variable in observation order.
+    exog : array-like
+        Exogenous regressors; the first column is expected to be a constant.
+    groups : array-like
+        Panel (entity) identifier, one entry per observation.
+    periods : array-like
+        Time identifier, one entry per observation.
+    lags : int, default=1
+        Number of lagged dependent variables (Stata ``lags()``).
+    param_names : sequence of str or None, optional
+        Names for the lag coefficients; derived from ``lags`` when ``None``.
+    exog_names : sequence of str or None, optional
+        Names for the exogenous columns (excluding the constant); derived from
+        the design width when ``None``.
+    system : bool, default=False
+        Mark the result as a Blundell-Bond system fit (``xtdpdsys``).
+    model_data : pandas.DataFrame or None, optional
+        Retained estimation frame, used by downstream result formatting.
+
+    Attributes
+    ----------
+    _stata_command : str
+        ``"xtabond"`` (overridden by ``PanelDpd``/``PanelDpdSys``).
+
+    See Also
+    --------
+    PanelDpd : ``xtdpd`` spelling of the same estimator.
+    PanelDpdSys : ``xtdpdsys`` system GMM (level moments not yet added).
+    build_instruments : Build the differenced-equation instruments.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtabond`` (which dispatches to ``xtdpd`` on Stata 10+).
+    One-step ``vce(gmm)``/``vce(robust)`` standard errors match captured
+    StataNow 19.5 output; the two-step Windmeijer-corrected robust VCE is a
+    documented open gap (see the fit method Notes). ``maxldep()`` is refused.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelAbond.from_formula("y ~ x1", data, entity="id", time="t", lags=1)
+        result = model.fit()  # Stata: xtabond y x1, lags(1)
+        result.params, result.e["instruments"]
+    """
 
     _stata_command = "xtabond"
 
@@ -248,7 +379,7 @@ class PanelAbond:
         system: bool = False,
         model_data: pd.DataFrame | None = None,
     ) -> None:
-        """Matrix-interface constructor.
+        """Matrix-interface constructor (Stata ``xtabond``).
 
         ``param_names`` and ``exog_names`` used to default to ``("L1.y",)`` and
         ``("x1",)`` -- literal column names from the dataset this estimator was first
@@ -257,6 +388,39 @@ class PanelAbond:
         a series that is not ``y``, and an ``x1`` row that does not exist in the data.
         Both now default to ``None`` and are derived from ``lags`` / the design width,
         which is the only thing this method can honestly infer.
+
+        Parameters
+        ----------
+        endog : array-like
+            Dependent variable in observation order.
+        exog : array-like
+            Exogenous regressors; the first column is treated as the constant.
+        groups : array-like
+            Panel identifier, one entry per observation.
+        periods : array-like
+            Time identifier, one entry per observation.
+        lags : int, default=1
+            Number of lagged dependent variables (Stata ``lags()``).
+        param_names : sequence of str or None, optional
+            Lag coefficient names; derived from ``lags`` when ``None``.
+        exog_names : sequence of str or None, optional
+            Exogenous column names excluding the constant; derived from design
+            width when ``None``.
+        system : bool, default=False
+            Mark the fit as Blundell-Bond system GMM.
+        model_data : pandas.DataFrame or None, optional
+            Retained estimation frame.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtabond`` matrix input; the estimator fitted by
+        :meth:`fit` is measured against captured StataNow 19.5 output.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelAbond(y, X, groups, periods, lags=1)  # Stata: xtabond y x1, lags(1)
         """
 
         self._y = np.asarray(endog, dtype=float).reshape(-1)
@@ -303,6 +467,51 @@ class PanelAbond:
         system: bool = False,
         subset: Any = None,
     ) -> "PanelAbond":
+        """Build an Arellano-Bond model from a formula (Stata ``xtabond``).
+
+        Only balanced panels are supported; an unbalanced panel raises
+        :class:`~westata.errors.UnsupportedError` rather than silently
+        dropping units.
+
+        Parameters
+        ----------
+        formula : str
+            Two-sided patsy formula, e.g. ``"y ~ x1"``.
+        data : pandas.DataFrame
+            Long panel frame carrying the ``entity``/``time`` columns.
+        entity : str
+            Panel identifier column (Stata's ``xtset`` panel variable).
+        time : str
+            Time identifier column (Stata's ``xtset`` time variable).
+        lags : int, default=1
+            Number of lagged dependent variables (Stata ``lags()``).
+        system : bool, default=False
+            Mark the fit as Blundell-Bond system GMM (``xtdpdsys``).
+        subset : array-like or None, optional
+            Row mask or labels selecting the estimation sample (Stata ``if``/``in``).
+
+        Returns
+        -------
+        PanelAbond
+            An unfitted model; call :meth:`fit` to estimate.
+
+        Raises
+        ------
+        UnsupportedError
+            If the panel is unbalanced.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtabond``; the estimator that consumes this model is
+        measured against captured StataNow 19.5 output (see :class:`PanelAbond`).
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            model = PanelAbond.from_formula("y ~ x1", data, entity="id", time="t")
+            # Stata: xtabond y x1, lags(1)
+        """
         if not isinstance(data, pd.DataFrame):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
@@ -353,18 +562,86 @@ class PanelAbond:
         noconstant: bool = False,
         maxldep: int | None = None,
     ) -> StataResults:
-        """GMM, with Stata's ``vce(gmm)`` or ``vce(robust)`` covariance.
+        """Estimate Stata ``xtabond`` GMM with ``vce(gmm)`` or ``vce(robust)``.
 
-        ``twostep`` runs the textbook second step: the weight matrix is rebuilt from the first-step residuals and the
-        moment condition re-solved. MEASURED on StataNow 19.5, the COEFFICIENT agrees with Stata digit for digit at
-        two sample sizes (N=40 -> .3797870, N=80 -> .6522643), which is what shows the second step itself is right --
-        a wrong weight matrix would have moved the estimate too.
+        Stata option mapping: ``vce(gmm)`` (the default) and ``vce(robust)`` map
+        to ``cov_type="gmm"``/``"robust"``; ``twostep`` runs Stata's two-step
+        GMM; ``noconstant`` maps to Stata's ``noconstant``; ``maxldep()`` is
+        refused rather than applied.
 
-        THE STANDARD ERROR CARRIES A KNOWN GAP. Measured against Stata it is .0306071 against .034269 at N=40 and
-        .0667110 against .0694355 at N=80, so (Stata/ours)^2 moves from 1.2536 to 1.0834 -- a sample-size dependent
-        correction, not a constant factor. Windmeijer's finite-sample correction for two-step GMM has not been
-        applied; see options.md. Applying a fitted constant here would make the number look closer while remaining
-        wrong, so the gap is left visible.
+        Parameters
+        ----------
+        cov_type : {'gmm', 'nonrobust', 'robust', 'cluster'} or None, optional
+            Stata ``vce()``. Global source:
+            ``westata.vce.dispatch.SUPPORTED_COV_TYPES``; this estimator accepts
+            ``None``/``gmm``/``nonrobust`` (Stata's ``vce(gmm)``, the default)
+            and ``robust``/``cluster``/``clustered`` (``vce(robust)``). Other
+            values are rejected: Stata offers only ``gmm`` and ``robust`` here.
+        cov_kwds : mapping or None, optional
+            Unused; accepted for signature compatibility with the other panel
+            estimators.
+        ssc : Any or None, optional
+            Unused; accepted for signature compatibility.
+        maxiter : int, default=100
+            Unused; accepted for signature compatibility (closed-form GMM).
+        strict : bool, default=False
+            Unused; accepted for signature compatibility.
+        twostep : bool, default=False
+            Stata's ``twostep``: rebuild the weight matrix from first-step
+            residuals and re-solve the moment condition (a different estimator).
+        noconstant : bool, default=False
+            Stata's ``noconstant``; shrinks the one-step standard error by a
+            measured factor and leaves the two-step estimator unchanged.
+        maxldep : int or None, optional
+            Stata's ``maxldep()``; not implemented, any non-``None`` value raises
+            :class:`~westata.errors.UnsupportedError`.
+        level : float or None, optional
+            Stata ``level()`` confidence level for intervals; a fraction in
+            ``(0, 1)`` or a percentage in ``(10, 99.99)``.
+
+        Returns
+        -------
+        StataResults
+            Coefficients (``params``), standard errors (``bse``), p-values
+            (``pvalues``), covariance (``cov``), and ``e()`` scalars (``e``:
+            ``N``, ``N_g``, ``instruments``/``zrank``,
+            ``instruments_difference``, ``sig2``, Wald chi-square, ``vce``),
+            plus the differenced ``design_matrix``.
+
+        Raises
+        ------
+        ValueError
+            Unknown ``cov_type`` or ``lags`` below 1.
+        ConsistencyError
+            No panel has enough periods, or the design/names disagree.
+        UnsupportedError
+            ``maxldep`` was requested.
+
+        Notes
+        -----
+        Mirrors Stata's ``xtabond`` (which dispatches to ``xtdpd`` on Stata 10+).
+        ``twostep`` runs the textbook second step: the weight matrix is rebuilt from
+        the first-step residuals and the moment condition re-solved. MEASURED on
+        StataNow 19.5, the COEFFICIENT agrees with Stata digit for digit at two
+        sample sizes (N=40 -> .3797870, N=80 -> .6522643), which is what shows the
+        second step itself is right -- a wrong weight matrix would have moved the
+        estimate too.
+
+        THE STANDARD ERROR CARRIES A KNOWN GAP. Measured against Stata it is
+        .0306071 against .034269 at N=40 and .0667110 against .0694355 at N=80,
+        so (Stata/ours)^2 moves from 1.2536 to 1.0834 -- a sample-size dependent
+        correction, not a constant factor. Windmeijer's finite-sample correction
+        for two-step GMM has not been applied; see options.md. Applying a fitted
+        constant here would make the number look closer while remaining wrong,
+        so the gap is left visible.
+
+        Examples
+        --------
+        Pseudocode (not executed)::
+
+            result = model.fit(twostep=True, cov_type="robust")
+            # Stata: xtabond y x1, lags(1) twostep vce(robust)
+            result.params, result.e["instruments"]
         """
 
         del cov_kwds, ssc, maxiter, strict
@@ -714,7 +991,19 @@ class PanelAbond:
 
 
 class PanelDpd(PanelAbond):
-    """``xtdpd``: same one-step estimator, exposed under Stata's other spelling."""
+    """``xtdpd``: same one-step GMM estimator, Stata's other spelling.
+
+    Inherits :class:`PanelAbond` unchanged; only the ``model_name``/banner
+    differs. See the parent for parameters, attributes and measured agreement
+    with captured StataNow 19.5 output.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelDpd.from_formula("y ~ x1", data, entity="id", time="t")
+        model.fit()  # Stata: xtdpd y x1, lags(1)
+    """
 
     _stata_command = "xtdpd"
 
@@ -725,7 +1014,22 @@ class PanelDpdSys(PanelAbond):
     The level equation adds instruments that the difference estimator does not
     use. Only the difference part is currently estimated; ``system=True`` marks the
     result so a reader can see that the level moments are missing rather than
-    silently getting a difference estimator labelled as system.
+    silently getting a difference estimator labelled as system. See
+    :class:`PanelAbond` for the shared parameters and the numerical-consistency
+    evidence for the difference part.
+
+    Notes
+    -----
+    Mirrors Stata's ``xtdpdsys`` banner, but the level moments are NOT estimated:
+    the result is the difference GMM estimator with ``e(method)="system"`` set as
+    a marker. No claim of agreement with Stata's full system-GMM output is made.
+
+    Examples
+    --------
+    Pseudocode (not executed)::
+
+        model = PanelDpdSys.from_formula("y ~ x1", data, entity="id", time="t", system=True)
+        model.fit()  # Stata: xtdpdsys y x1, lags(1)
     """
 
     _stata_command = "xtdpdsys"

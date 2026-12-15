@@ -1216,8 +1216,9 @@ class RobustRegress:
         Returns
         -------
         StataResults
-            Robust coefficients, ``bse``, ``e(rmse)`` and the number of
-            observations dropped by the biweight screen.
+            Residuals and fitted values cover the estimation sample.
+            ``robust_weights`` follows the rows entering the Cook screen,
+            with NaN for excluded rows and zero for zero biweights.
 
         Raises
         ------
@@ -1281,11 +1282,6 @@ class RobustRegress:
         state = self._iterate(X, y, tolerance=tolerance, maxiter=maxiter,
                              strict=strict)
         beta = state["beta"]
-        # `genwt()` EXPOSES THE FINAL BIWEIGHTS. `rreg.ado` writes them to a variable so the caller
-        # can see which observations the robust fit discounted -- MEASURED on StataNow 19.5 (200
-        # rows): they run from 0 to .99999961, i.e. some rows are discarded outright. The weights
-        # are already in `state`; this only keeps them where `fit` can publish them.
-        _final_weights = np.asarray(state.get("weights"), dtype=float)
         residual = state["residual"]
         weights = state["weights"]
         scale = state["scale"]
@@ -1369,12 +1365,16 @@ class RobustRegress:
             "iterations": state["iterations"],
         }
 
+        fitted = X @ beta_final
+        sample = self._model_data
+        if sample is not None and not keep.all():
+            sample = sample.loc[keep].reset_index(drop=True)
         results = StataResults(
             params=beta_final,
             param_names=list(self._param_names),
             cov=covariance,
-            resid=self._y - self._X @ beta_final,
-            fittedvalues=self._X @ beta_final,
+            resid=y - fitted,
+            fittedvalues=fitted,
             nobs=n_used,
             df_resid=df_r,
             df_model=float(df_m),
@@ -1382,12 +1382,14 @@ class RobustRegress:
             model_name=self._stata_command,
             cov_type="nonrobust",
             e=e,
-            design_matrix=(self._X, list(self._param_names)),
-            model_data=self._model_data,
+            design_matrix=(X, list(self._param_names)),
+            model_data=sample,
         )
-        # THE FINAL BIWEIGHTS, AS `genwt()` RETURNS THEM. Kept on the result rather than counted as a
-        # parameter: they describe how each ROW was treated, not the fit's degrees of freedom.
-        object.__setattr__(results, "robust_weights", _final_weights)
+        # genwt() preserves the original positions. Cook exclusions are
+        # missing, distinct from retained rows with zero biweight.
+        final_weights = np.full(keep.shape, np.nan)
+        final_weights[keep] = weights
+        object.__setattr__(results, "robust_weights", final_weights)
         #: ``e(depvar)`` (``rreg.sthlp``).
         response = getattr(self, "_response_name", None)
         if response:
@@ -1539,20 +1541,6 @@ class RobustRegress:
 
         centered = np.abs(residual - np.median(residual))
         return float(np.median(centered) / _MAD_TO_SIGMA)
-
-    def _biweight_weights(self, residual: np.ndarray) -> np.ndarray:
-        """The final biweight case weights at ``residual``.
-
-        Used for the reported weighted sums of squares (``e(mss)``/``e(rss)``),
-        which Stata computes from the weights that produced the estimate.
-        """
-
-        scale = self._scale(residual)
-        if scale <= 0:
-            return np.ones_like(residual)
-        c_b = _BIWEIGHT_C * self._tune / 7.0
-        scaled = residual / scale
-        return np.where(np.abs(scaled) <= c_b, (1.0 - (scaled / c_b) ** 2) ** 2, 0.0)
 
     def _two_stage(
         self,

@@ -118,6 +118,7 @@ levin_lin_chu,
     ARIMA,
     Areg,
     RegressHighDimFixedEffects,
+    reghdfe,
     GARCH,
     IV2SLS,
     IVGMM,
@@ -323,9 +324,9 @@ try:  # pragma: no cover - the fallback is exercised only from an uninstalled tr
     try:
         __version__ = _distribution_version("westata")
     except PackageNotFoundError:
-        __version__ = "0.7.22"
+        __version__ = "0.7.23"
 except Exception:  # pragma: no cover - very old interpreters
-    __version__ = "0.7.22"
+    __version__ = "0.7.23"
 
 
 def ssc(**kwargs: object) -> SSC:
@@ -553,6 +554,7 @@ __all__ = [
     "IVGMM",
     "Areg",
     "RegressHighDimFixedEffects",
+    "reghdfe",
     "PanelRegressFE",
     "PanelRegressRE",
     "PanelRegressMLE",

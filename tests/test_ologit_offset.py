@@ -1,28 +1,4 @@
-"""``ologit ..., offset()``: the option no longer CRASHES, but it still does not move the estimates.
-
-TWO SEPARATE FACTS, and the second is a recorded gap rather than a feature.
-
-**Fixed here.** `_Ordered._make_sm_model` built its backend through
-
-    lambda y, x: OrderedModel(y, x, distr=self._distribution)
-
-while `_weighted` passes `offset=` (and `exposure=`) as keyword arguments to the factory. So `ologit`
-ACCEPTED the option -- it had been in the signature for a long time -- and then died with
-
-    TypeError: <lambda>() got an unexpected keyword argument 'offset'
-
-The factory now takes ``**kw`` and forwards it. Stata's own behaviour, MEASURED on StataNow 19.5
-(400 rows, 3 categories)::
-
-    ologit y x              b 0.94376917  -0.85709450   0.72415240
-    ologit y x, offset(off) b 0.93871125  -0.86125037   0.76101251
-
-**Still open.** Those two rows differ, and ours returns the FIRST of them for both calls. The reason is
-that the shift reaches only the starting backend fit: `_Ordered.fit` then runs exact Newton steps
-(`_newton_polish`) on analytic derivatives that never read `self._offset`, so the polished optimum is the
-no-offset one. tests below pin the fixed half and the open half separately, so a future fix cannot
-silently change what is already asserted.
-"""
+"""Ordered models use the offset in fitting, likelihood and predictions."""
 
 from __future__ import annotations
 
@@ -62,9 +38,6 @@ def test_the_plain_fit_matches_stata() -> None:
 
 
 def test_the_offset_is_recorded_on_the_model() -> None:
-    """The shift is stored even though the polished optimum ignores it -- that distinction is the
-    difference between "not wired" and "wired into one stage only"."""
-
     frame = _frame()
     model = ws.OrderedLogit.from_formula("y ~ x", frame, offset="off")
     assert getattr(model, "_offset", None) is not None
@@ -101,3 +74,30 @@ def test_the_offset_fit_matches_stata() -> None:
     np.testing.assert_allclose(
         np.asarray(result.params, dtype=float), STATA_WITH_OFFSET, rtol=1e-6
     )
+
+
+@pytest.mark.parametrize("cls, ll, chi2", [
+    (ws.OrderedLogit, -390.65792835800573, 65.3966620895988),
+    (ws.OrderedProbit, -389.49243021686664, 69.51319181106882),
+])
+def test_ordered_offset_likelihood_and_predictions(cls, ll, chi2):
+    from scipy.special import expit, ndtr
+
+    frame = _frame()
+    result = cls.from_formula("y ~ x", frame, offset="off").fit()
+    assert result.e["ll"] == pytest.approx(ll, abs=1e-10)
+    assert result.e["chi2type"] == "Wald"
+    assert result.e["chi2"] == pytest.approx(chi2, rel=1e-12)
+    assert "ll_0" not in result.e and "r2_p" not in result.e
+    b, c1, c2 = result.params.to_numpy()
+    eta = b * frame.x.to_numpy() + frame.off.to_numpy()
+    cdf = expit if cls is ws.OrderedLogit else ndtr
+    expected = 1 + cdf(eta - c1) + cdf(eta - c2)
+    np.testing.assert_allclose(result.fittedvalues, expected, atol=1e-12, rtol=0)
+
+    for nooffset, xb in [(False, eta), (True, b * frame.x.to_numpy())]:
+        np.testing.assert_allclose(result.predict(kind="xb", nooffset=nooffset), xb, atol=1e-12)
+        np.testing.assert_allclose(
+            result.predict(kind="pr", outcome=1, nooffset=nooffset),
+            cdf(c1 - xb), atol=1e-12, rtol=0,
+        )

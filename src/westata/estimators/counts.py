@@ -71,7 +71,7 @@ from typing import Any, Mapping, TypeVar
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import special, stats
 from scipy.stats import norm
 from scipy.special import gammaln
 
@@ -80,10 +80,12 @@ from statsmodels.base.model import (
     GenericLikelihoodModelResults,
 )
 
-from westata.errors import ConsistencyError, UnsupportedError
+from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.estimators.discrete import (
     _DiscreteBase,
     _chi2_pvalue,
+    _iteration_count,
+    _poisson_newton,
     _richardson_hessian,
     _wald_statistic,
 )
@@ -274,6 +276,15 @@ def _nb_terms(mu: np.ndarray, alpha: float) -> tuple[float, np.ndarray]:
 
 def _nb_logpmf(y: np.ndarray, mu: np.ndarray, alpha: float) -> np.ndarray:
     size, p = _nb_terms(mu, alpha)
+    if alpha < 1e-4 and np.max(y) < 10000 and np.all(y == np.floor(y)):
+        # Factor size**y out of the rising factorial before taking logs.
+        # Near the Poisson limit subtracting two large lgamma values loses digits.
+        a = 1.0 / size
+        correction = np.r_[0.0, np.log1p(a * np.arange(int(np.max(y)))).cumsum()]
+        return (
+            correction[y.astype(int)] + y * np.log(mu) - gammaln(y + 1)
+            - (size + y) * np.log1p(a * mu)
+        )
     return (
         gammaln(y + size)
         - gammaln(size)
@@ -281,16 +292,6 @@ def _nb_logpmf(y: np.ndarray, mu: np.ndarray, alpha: float) -> np.ndarray:
         + size * np.log(p)
         + y * np.log(np.maximum(1.0 - p, 1e-300))
     )
-
-
-def _nb_cdf(k: float, mu: np.ndarray, alpha: float) -> np.ndarray:
-    size, p = _nb_terms(mu, alpha)
-    return stats.nbinom.cdf(k, size, p)
-
-
-def _nb_logsf(k: float, mu: np.ndarray, alpha: float) -> np.ndarray:
-    size, p = _nb_terms(mu, alpha)
-    return stats.nbinom.logsf(k, size, p)
 
 
 def _nb1_terms(mu: np.ndarray, delta: float) -> tuple[np.ndarray, np.ndarray]:
@@ -321,17 +322,12 @@ def _nb1_logpmf(y: np.ndarray, mu: np.ndarray, delta: float) -> np.ndarray:
     )
 
 
-def _nb1_cdf(k: float, mu: np.ndarray, delta: float) -> np.ndarray:
-    size, p = _nb1_terms(mu, delta)
-    return stats.nbinom.cdf(k, size, p)
-
-
-def _nb1_logsf(k: float, mu: np.ndarray, delta: float) -> np.ndarray:
-    size, p = _nb1_terms(mu, delta)
-    return stats.nbinom.logsf(k, size, p)
-
-
 # ---------------------------------------------------------- statsmodels backend
+
+
+def _inflation_cdf(index: np.ndarray, link: str) -> np.ndarray:
+    """Both links are symmetric, so CDF(-index) gives the count share."""
+    return special.ndtr(index) if link == "probit" else special.expit(index)
 
 
 class _CountResults(GenericLikelihoodModelResults):
@@ -569,23 +565,40 @@ class _CountLikelihood(GenericLikelihoodModel):
         """``log(F(upper) - F(lower - 1))``, the truncation normaliser."""
 
         assert self.lower is not None
-        below = self.lower - 1.0
-        if self.upper is None:
-            if alpha is None:
-                return stats.poisson.logsf(below, mu)
-            if getattr(self, "_dispersion", "mean") == "constant":
-                return _nb1_logsf(below, mu, alpha)
-            return _nb_logsf(below, mu, alpha)
+        if self.lower == 1 and self.upper is None:
+            return np.log(self._positive_mass(mu, alpha))
+        return self._log_interval(mu, alpha, shift=0)
+
+    def _positive_mass(self, mu, alpha):
         if alpha is None:
-            upper_cdf = stats.poisson.cdf(self.upper, mu)
-            lower_cdf = stats.poisson.cdf(below, mu)
-        elif getattr(self, "_dispersion", "mean") == "constant":
-            upper_cdf = _nb1_cdf(self.upper, mu, alpha)
-            lower_cdf = _nb1_cdf(below, mu, alpha)
+            log_zero = -mu
+        elif self._dispersion == "constant":
+            log_zero = -mu * (np.log1p(alpha) / alpha)
         else:
-            upper_cdf = _nb_cdf(self.upper, mu, alpha)
-            lower_cdf = _nb_cdf(below, mu, alpha)
-        return np.log(np.maximum(upper_cdf - lower_cdf, 1e-300))
+            log_zero = -np.log1p(alpha * mu) / alpha
+        return -np.expm1(log_zero)
+
+    def _log_interval(self, mu, alpha, *, shift):
+        # y f_r(y) = mu f_{r+1}(y-1) for NB with unchanged success probability.
+        assert self.lower is not None
+        below = self.lower - 1 - shift
+        if alpha is None:
+            dist, args = stats.poisson, (mu,)
+        else:
+            terms = _nb1_terms if self._dispersion == "constant" else _nb_terms
+            size, prob = terms(mu, alpha)
+            dist, args = stats.nbinom, (size + shift, prob)
+        if self.upper is None:
+            return dist.logsf(below, *args)
+        upper = self.upper - shift
+        # Subtract in the smaller tail to preserve narrow intervals.
+        left = dist.cdf(below, *args)
+        mass = np.where(
+            left > 0.5,
+            dist.sf(below, *args) - dist.sf(upper, *args),
+            dist.cdf(upper, *args) - left,
+        )
+        return np.log(np.maximum(mass, 1e-300))
 
     def loglikeobs(self, params: np.ndarray) -> np.ndarray:
         values = self._unweighted_loglikeobs(params)
@@ -618,6 +631,167 @@ class _CountLikelihood(GenericLikelihoodModel):
         log_zero = np.logaddexp(log_pi, log_one_minus + self._zero_log_mass(mu, alpha))
         y = np.asarray(self.endog, dtype=float)
         return np.where(y == 0.0, log_zero, log_one_minus + log_f)
+
+    def _has_analytic_score(self, params: np.ndarray) -> bool:
+        # Near the Poisson boundary the NB2 digamma difference loses precision.
+        return (
+            ((self._inflate_exog is not None and self.lower is None)
+             or (self.lower == 1 and self.upper is None))
+            and (self.family == "poisson" or (
+                self._dispersion == "mean" and params[-1] > np.log(1e-5)
+            ))
+        )
+
+    def score_obs(self, params: np.ndarray) -> np.ndarray:
+        """Per-row derivatives for zero-truncated and zero-inflated counts."""
+        if not self._has_analytic_score(params):
+            return super().score_obs(params)
+        mu, gamma, alpha = self._split(params)
+        y = np.asarray(self.endog, dtype=float)
+        if self.lower == 1:
+            positive = self._positive_mass(mu, alpha)
+            slope = y - mu / positive
+            if alpha is None:
+                scores = self.exog * slope[:, None]
+            else:
+                size, prob = _nb_terms(mu, alpha)
+                slope *= prob
+                dispersion = slope + size * (
+                    special.digamma(size) - special.digamma(size + y)
+                    + np.log1p(alpha * mu) / positive
+                )
+                scores = np.column_stack((self.exog * slope[:, None], dispersion))
+            return scores if self._weights is None else scores * self._weights[:, None]
+
+        count, structural, count_score, structural_score = self._mixture_parts(mu, gamma, alpha)
+        inflation = structural * structural_score + count * count_score
+        slope = y - mu
+        if alpha is not None:
+            size, prob = _nb_terms(mu, alpha)
+            slope = slope * prob
+            dispersion = slope + size * (
+                special.digamma(size) - special.digamma(size + y) + np.log1p(alpha * mu)
+            )
+        blocks = [self.exog * (count * slope)[:, None], self._inflate_exog * inflation[:, None]]
+        if alpha is not None:
+            blocks.append(count * dispersion)
+        scores = np.column_stack(blocks)
+        if self._weights is not None:
+            scores *= self._weights[:, None]
+        return scores
+
+    def _mixture_parts(self, mu, gamma, alpha):
+        """Posterior component probabilities and inflation-index scores."""
+        y = self.endog
+        gamma = np.clip(gamma, -_ETA_CLIP, _ETA_CLIP)
+        if self._inflate_link == "probit":
+            log_pi = special.log_ndtr(gamma)
+            log_count = special.log_ndtr(-gamma)
+            log_pdf = -0.5 * (gamma**2 + np.log(2 * np.pi))
+            structural_score = np.exp(log_pdf - log_pi)
+            count_score = -np.exp(log_pdf - log_count)
+            log_odds = log_pi - log_count
+        else:
+            structural_score = special.expit(-gamma)
+            count_score = -special.expit(gamma)
+            log_odds = gamma
+
+        # Positive counts always come from the count equation. For zeros,
+        # compute both posterior tails directly to avoid cancellation.
+        zero = y == 0
+        odds = log_odds - self._zero_log_mass(mu, alpha)
+        count = np.where(zero, special.expit(-odds), 1.0)
+        structural = np.where(zero, special.expit(odds), 0.0)
+        return count, structural, count_score, structural_score
+
+    def score(self, params: np.ndarray) -> np.ndarray:
+        if not self._has_analytic_score(params):
+            return super().score(params)
+        return self.score_obs(params).sum(axis=0)
+
+    def hessian(self, params: np.ndarray) -> np.ndarray:
+        """Observed curvature for truncated and inflated likelihoods."""
+        if self.lower == 1 and self.upper is None and self.family == "poisson":
+            mu, _, _ = self._split(params)
+            mean = mu / self._positive_mass(mu, None)
+            variance = mean * (1 + mu - mean)
+            if self._weights is not None:
+                variance *= self._weights
+            return -(self.exog.T * variance) @ self.exog
+        if not self._has_analytic_score(params):
+            return super().hessian(params)
+        if self.lower == 1:
+            return self._positive_nb_hessian(params)
+        return self._mixture_hessian(params)
+
+    def _mixture_hessian(self, params):
+        """Posterior mean of component Hessians plus covariance of component scores."""
+        mu, gamma, alpha = self._split(params)
+        count, structural, cs, ss = self._mixture_parts(mu, gamma, alpha)
+        x, z, y = self.exog, self._inflate_exog, self.endog
+        k = x.shape[1]
+        end = k + z.shape[1]
+        weights = 1.0 if self._weights is None else self._weights
+        wc = weights * count
+        if self._inflate_link == "probit":
+            index = np.clip(gamma, -_ETA_CLIP, _ETA_CLIP)
+            inflation = -wc * cs * (index + cs) - weights * structural * ss * (index + ss)
+        else:
+            inflation = weights * cs * ss
+        h = np.zeros((len(params), len(params)))
+        h[k:end, k:end] = (z.T * inflation) @ z
+        slope = y - mu
+        curvature = -mu
+        if alpha is not None:
+            r, p = _nb_terms(mu, alpha)
+            slope = slope * p
+            curvature = -mu * (1 + alpha * y) * p**2
+            mixed = -alpha * mu * p * slope
+            dispersion = r * (
+                special.digamma(r) - special.digamma(r + y) + np.log1p(alpha * mu)
+            )
+            h[:k, -1] = h[-1, :k] = x.T @ (wc * mixed)
+            h[-1, -1] = wc @ (
+                mixed + mu * p - dispersion
+                + r**2 * (special.polygamma(1, r + y) - special.polygamma(1, r))
+            )
+        h[:k, :k] = (x.T * (wc * curvature)) @ x
+        # Only zeros have uncertain component membership.
+        zero = y == 0
+        difference = [x[zero] * slope[zero, None], z[zero] * (cs - ss)[zero, None]]
+        if alpha is not None:
+            difference.append((slope + dispersion)[zero])
+        delta = np.column_stack(difference)
+        return h + (delta.T * (wc * structural)[zero]) @ delta
+
+    def _positive_nb_hessian(self, params):
+        """NB2 curvature conditional on a positive count, in log-alpha units."""
+        mu, _, alpha = self._split(params)
+        y = self.endog
+        r, p = _nb_terms(mu, alpha)
+        log_d = np.log1p(alpha * mu)
+        positive = self._positive_mass(mu, alpha)
+        zero = np.exp(-r * log_d)
+        odds = zero / positive
+        # Differentiating -log(1-f0) adds odds * H0 plus
+        # odds / (1-f0) times the outer product of the zero score.
+        eta0 = -mu * p
+        phi0 = eta0 + r * log_d
+        outer = odds / positive
+        eta_eta = -mu * p**2 * (1 + alpha * y + odds) + outer * eta0**2
+        mixed = -alpha * mu * p**2 * (y - mu / positive)
+        eta_phi = mixed + outer * eta0 * phi0
+        phi_phi = (
+            mixed - phi0 / positive + outer * phi0**2
+            + r * (special.digamma(y + r) - special.digamma(r))
+            + r**2 * (special.polygamma(1, y + r) - special.polygamma(1, r))
+        )
+        w = 1.0 if self._weights is None else self._weights
+        h = np.empty((len(params), len(params)))
+        h[:-1, :-1] = (self.exog.T * (w * eta_eta)) @ self.exog
+        h[-1, :-1] = h[:-1, -1] = self.exog.T @ (w * eta_phi)
+        h[-1, -1] = np.sum(w * phi_phi)
+        return h
 
     def _zero_log_mass(self, mu: np.ndarray, alpha: float | None) -> np.ndarray:
         """``log f(0; mu)`` -the mass the mixture replaces at ``y = 0``."""
@@ -653,8 +827,7 @@ class _CountLikelihood(GenericLikelihoodModel):
         m = self._inflate_exog.shape[1]
         k = self.exog.shape[1]
         gamma = self._inflate_exog @ params[k : k + m]
-        pi = 1.0 / (1.0 + np.exp(-np.clip(gamma, -_ETA_CLIP, _ETA_CLIP)))
-        return (1.0 - pi) * mu
+        return _inflation_cdf(-gamma, self._inflate_link) * mu
 
     def _truncated_mean(self, mu: np.ndarray, params: np.ndarray) -> np.ndarray:
         """``E[Y | lower <= Y <= upper]`` using ``E[Y; sel] = mu (F(u-1)-F(l-2))``."""
@@ -664,25 +837,11 @@ class _CountLikelihood(GenericLikelihoodModel):
         if self.family == "nb":
             alpha = float(np.exp(np.clip(params[-1], -_ETA_CLIP, _ETA_CLIP)))
 
-        denominator = np.exp(self._log_truncation(mu, alpha))
-        below_two = self.lower - 2.0
-        if self.upper is None:
-            numerator = mu * (
-                stats.poisson.sf(below_two, mu)
-                if alpha is None
-                else _nb_logsf(below_two, mu, alpha)
-            )
-        else:
-            if alpha is None:
-                numerator = mu * (
-                    stats.poisson.cdf(self.upper - 1.0, mu)
-                    - stats.poisson.cdf(below_two, mu)
-                )
-            else:
-                numerator = mu * (
-                    _nb_cdf(self.upper - 1.0, mu, alpha) - _nb_cdf(below_two, mu, alpha)
-                )
-        return numerator / np.maximum(denominator, 1e-300)
+        if self.lower == 1 and self.upper is None:
+            return mu / self._positive_mass(mu, alpha)
+        return mu * np.exp(
+            self._log_interval(mu, alpha, shift=1) - self._log_truncation(mu, alpha)
+        )
 
     # ------------------------------------------------------- constant-only ll
     def null_loglike(self) -> float:
@@ -749,6 +908,8 @@ class _CountLikelihood(GenericLikelihoodModel):
                 np.ones((n, 1)),
                 family=self.family,
                 inflate_exog=self._inflate_exog,
+                inflate_link=self._inflate_link,
+                dispersion=self._dispersion,
                 lower=self.lower,
                 upper=self.upper,
                 weights=self._weights,
@@ -761,7 +922,8 @@ class _CountLikelihood(GenericLikelihoodModel):
             )
             try:
                 fitted = null.fit(
-                    method="bfgs", maxiter=2000, disp=0, start_params=null.start_params
+                    method="bfgs", maxiter=2000, disp=0, start_params=null.start_params,
+                    gtol=1e-9,
                 )
                 value = float(fitted.llf)
             except Exception:  # noqa: BLE001 - a failed null fit only costs e(ll_0)
@@ -891,17 +1053,9 @@ class _CountBase(_DiscreteBase):
 
     # -- derivatives -------------------------------------------------------
     def _information(self, model: Any, params: np.ndarray) -> np.ndarray:
-        """Observed information from a Richardson-extrapolated Hessian.
-
-        The generic likelihood has no analytic Hessian.  ``approx_hess`` alone
-        leaves ``e(V)`` 2e-4 (zip) / 4e-7 (ztp) from Stata; one Richardson
-        extrapolation brings those to ~1e-7 / ~2e-8, which is the best this
-        numerical route can do -- stated as such in ``FIXES.md`` rather than
-        passed off as an A-tier match.
-        """
-
-        # ``_information`` is the *observed information*, i.e. minus the
-        # Hessian; the Richardson helper returns the Hessian itself.
+        """Use the score Jacobian for mixtures and Richardson differences otherwise."""
+        if model._has_analytic_score(params):
+            return -model.hessian(params)
         return -_richardson_hessian(model.loglike, params)
 
     # -- helpers used by the tests and by postestimation -------------------
@@ -976,6 +1130,8 @@ class _CountBase(_DiscreteBase):
 
         scalars: dict[str, Any] = {
             "N": reported_n,
+            "ic": _iteration_count(result),
+            "converged": int(result.mle_retvals.get("converged", True)),
             "df_m": df_m,
             "rank": int(params.size),
             "ll": float(llf),
@@ -1088,6 +1244,30 @@ class _CountBase(_DiscreteBase):
 
         return max(float(tol), 1e-8)
 
+    @staticmethod
+    def _nb_newton(model, start, maxiter):
+        # A negative curvature direction can make the unrestricted Newton
+        # step descend. Regularize only that step, never the reported VCE.
+        from statsmodels.base.model import LikelihoodModelResults
+        from westata.estimators.discrete import _newton_iterations
+
+        def curvature(theta):
+            if not model._has_analytic_score(theta):
+                raise FloatingPointError("NB2 near the Poisson limit")
+            return model.hessian(theta)
+
+        solution = _newton_iterations(
+            start, maxiter, model.loglike, model.score, curvature, allow_nonconcave=True
+        )
+        if solution is None:
+            return None
+        params, iterations = solution
+        info = -model.hessian(params)
+        np.linalg.cholesky(info)
+        fit = LikelihoodModelResults(model, params, np.linalg.inv(info))
+        fit.mle_retvals = {"converged": True, "iterations": iterations}
+        return _CountResults(model, fit)
+
     def fit(
         self,
         cov_type: str | None = None,
@@ -1095,7 +1275,7 @@ class _CountBase(_DiscreteBase):
         ssc: Any = None,
         *,
         maxiter: int = 500,
-        tol: float = 1e-10,
+        tol: float | None = None,
         strict: bool = False,
         irr: bool = False,
         zip: bool = False,
@@ -1123,8 +1303,8 @@ class _CountBase(_DiscreteBase):
             Small-sample correction override; accepted for interface parity.
         maxiter : int, default=500
             Maximum optimiser iterations.
-        tol : float, default=1e-10
-            Convergence tolerance (adjusted for the Newton optimiser).
+        tol : float, optional
+            Explicit solver tolerance. Zero-truncated Poisson and NB2 default to Stata's ML stopping rule.
         strict : bool, default=False
             Raise on non-convergence instead of warning.
         irr : bool, default=False
@@ -1165,8 +1345,18 @@ class _CountBase(_DiscreteBase):
             res.params  # Stata: zip y x, inflate(z) irr
         """
 
-        if self._optimizer == "newton":
-            tol = self._optimizer_tolerance(tol)
+        inflation = getattr(self, "_inflate_exog", None)
+        if inflation is not None and np.all(self._y > 0):
+            # Without observed zeros an inflation intercept diverges to -infinity.
+            if np.any((np.ptp(inflation, axis=0) == 0) & (inflation[0] != 0)):
+                raise ConvergenceError(
+                    f"{self._stata_command}: no observed zeros, so the inflation "
+                    "intercept has no finite maximum likelihood estimate"
+                )
+        if tol is not None or self._stata_command not in ("ztp", "tnbreg", "zinb"):
+            tol = 1e-10 if tol is None else tol
+            if self._optimizer == "newton":
+                tol = self._optimizer_tolerance(tol)
         if self._weight_type == "pweight" and cov_type is None:
             # PWEIGHT IS ROBUST BY CONSTRUCTION. MEASURED: `ztp y x1 [pw=w]` stores
             # e(vce)="robust" and e(chi2type)="Wald", and `vce(robust)` gives the same
@@ -1311,10 +1501,10 @@ class _CountBase(_DiscreteBase):
         """
 
         shift = None
-        if self._offset is not None:
-            shift = np.asarray(self._offset, dtype=float).reshape(-1)
-        if self._exposure is not None:
-            logged = np.log(np.asarray(self._exposure, dtype=float).reshape(-1))
+        if self._offset_values is not None:
+            shift = np.asarray(self._offset_values, dtype=float).reshape(-1)
+        if self._exposure_values is not None:
+            logged = np.log(np.asarray(self._exposure_values, dtype=float).reshape(-1))
             shift = logged if shift is None else shift + logged
         if shift is None:
             return None
@@ -1629,12 +1819,10 @@ class _ZeroInflatedBase(_CountBase):
             # empty string for every inflated fit and a caller could not tell the two models apart
             # from e() alone.
             scalars["inflate"] = str(getattr(self, "_inflate_link", "logit"))
-            # A zero-inflated model has two linear predictors, so Stata's
-            # ``e(k_eq)`` is 2 rather than the default 1 that ``_DiscreteBase``
-            # records for the single-equation models -- and both equations carry
-            # a model, so ``k_eq_model`` is 2 as well.
-            scalars["k_eq"] = 2
-            scalars["k_eq_model"] = 2
+            # Stata counts inflation and (for ZINB) dispersion in k_eq.
+            # Only the count equation enters k_eq_model and the model test.
+            scalars["k_eq"] = 3 if self._family == "nb" else 2
+            scalars["k_eq_model"] = 1
         return scalars
 
     # -- predict -----------------------------------------------------------
@@ -1658,10 +1846,9 @@ class _ZeroInflatedBase(_CountBase):
         """
 
         k = self._X.shape[1]
-        linear = np.clip(exog @ params[:k], -_ETA_CLIP, _ETA_CLIP)
         if kind == "xb":
-            return linear
-        mu = np.exp(linear)
+            return super()._predict_kind(kind, exog, params, nooffset=nooffset)
+        mu = super()._predict_kind("n", exog, params, nooffset=nooffset)
         if self._inflate_exog is None:
             if kind == "pr":
                 raise UnsupportedError(
@@ -1671,10 +1858,10 @@ class _ZeroInflatedBase(_CountBase):
             return mu
         m = self._inflate_exog.shape[1]
         gamma = np.clip(self._inflate_exog @ params[k : k + m], -_ETA_CLIP, _ETA_CLIP)
-        pi = 1.0 / (1.0 + np.exp(-gamma))
+        link = getattr(self, "_inflate_link", "logit")
         if kind == "pr":
-            return pi
-        return (1.0 - pi) * mu
+            return _inflation_cdf(gamma, link)
+        return _inflation_cdf(-gamma, link) * mu
 
 
 class ZeroInflatedPoisson(_ZeroInflatedBase):
@@ -1780,6 +1967,40 @@ class ZeroInflatedNegativeBinomial(_ZeroInflatedBase):
     _family = "nb"
     _optimizer = "bfgs"
     _two_equation_p = True
+
+    def _fit_default_backend(self, model: _CountLikelihood, maxiter: int) -> Any:
+        if model._inflate_exog is not None and model.data.const_idx is not None and maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    fitted = self._zinb_fit(model, maxiter)
+                if fitted is not None:
+                    return fitted
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+        return super()._fit_default_backend(model, maxiter)
+
+    def _zinb_fit(self, model, maxiter):
+        # Only the count equation drops its slopes in the null model.
+        x, y, z = model.exog, model.endog, model._inflate_exog
+        null = _CountLikelihood(
+            y, np.ones((len(y), 1)), family="nb", inflate_exog=z,
+            inflate_link=model._inflate_link, offset=model._offset,
+            exposure=model._exposure, weights=model._weights,
+        )
+        start = np.zeros(z.shape[1] + 2)
+        shift = model._shifted_eta(np.zeros_like(y))
+        start[0] = np.log(np.average(y, weights=model._weights)) - np.mean(shift)
+        base = self._nb_newton(null, start, maxiter)
+        if base is None or not np.isfinite(base.llf):
+            return None
+        const = model.data.const_idx
+        start = np.r_[np.zeros(x.shape[1]), base.params[1:]]
+        start[const] = base.params[0] / x[0, const]
+        fitted = self._nb_newton(model, start, maxiter)
+        if fitted is None or not np.isfinite(fitted.llf) or fitted.llf < base.llf:
+            return None
+        model._null_loglike = base.llf
+        return fitted
 
 
 _TruncatedBaseT = TypeVar("_TruncatedBaseT", bound="_TruncatedBase")
@@ -2048,6 +2269,21 @@ class TruncatedPoisson(_TruncatedBase):
     _stata_command = "ztp"
     _optimizer = "newton"
 
+    def _fit_default_backend(self, model: _CountLikelihood, maxiter: int) -> Any:
+        if model.lower == 1 and model.upper is None and maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    shift = model._shifted_eta(np.zeros_like(model.endog))
+                    fitted = _poisson_newton(
+                        model, maxiter, shift=shift, weights=model._weights,
+                        results_class=_CountResults,
+                    )
+                if fitted is not None:
+                    return fitted
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+        return self._fit_backend(model, maxiter, self._optimizer_tolerance(1e-10))
+
 
 class TruncatedNegativeBinomial(_TruncatedBase):
     """Negative binomial truncated to ``[lower, upper]`` (Stata ``tnbreg``).
@@ -2101,3 +2337,60 @@ class TruncatedNegativeBinomial(_TruncatedBase):
     _base_command = "tnbreg"
     _stata_command = "tnbreg"
     _optimizer = "bfgs"
+
+    def _fit_default_backend(self, model: _CountLikelihood, maxiter: int) -> Any:
+        if self._lower == 1 and self._upper is None and self._dispersion == "mean" and maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    fitted = self._positive_nb_fit(model, maxiter)
+                if fitted is not None:
+                    return fitted
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+        return super()._fit_default_backend(model, maxiter)
+
+    def _positive_nb_fit(self, model, maxiter):
+        """Seed the full likelihood from truncated Poisson and intercept-only NB2."""
+        x, y, w = model.exog, model.endog, model._weights
+        options = dict(lower=1, weights=w, offset=model._offset, exposure=model._exposure)
+        shift = model._shifted_eta(np.zeros_like(y))
+        poisson = _CountLikelihood(y, x, family="poisson", **options)
+        initial = _poisson_newton(
+            poisson, maxiter, shift=shift, weights=w, results_class=_CountResults
+        )
+        if initial is None:
+            return None
+        start = np.r_[initial.params, 0.0]
+        const = model.data.const_idx
+        if const is not None:
+            null = _CountLikelihood(y, np.ones((len(y), 1)), family="nb", **options)
+            intercept = np.log(np.average(y, weights=w) / np.average(np.exp(shift), weights=w))
+            base = self._nb_newton(null, np.array([intercept, 0.0]), maxiter)
+            if base is None:
+                # The intercept/dispersion likelihood can be locally nonconcave.
+                # Recover its optimum without discarding the full-model start.
+                base = null.fit(
+                    method="bfgs", start_params=np.array([intercept, 0.0]),
+                    maxiter=maxiter, gtol=1e-9, disp=0,
+                )
+            if not null._has_analytic_score(base.params) or not np.isfinite(base.llf):
+                return None
+            start[const] += (base.params[0] - np.average(x @ initial.params, weights=w)) / x[0, const]
+            start[-1] = base.params[-1]
+            expanded = self._weight_type == "fweight" and w is not None and w.sum() != np.count_nonzero(w)
+            if expanded or model.loglike(start) <= base.llf:
+                start[:-1] = 0.0
+                start[const] = base.params[0] / x[0, const]
+
+        fitted = self._nb_newton(model, start, maxiter)
+        if fitted is None or not model._has_analytic_score(fitted.params) or fitted.llf <= initial.llf:
+            return None
+        if const is not None:
+            model._null_loglike = base.llf
+        return fitted
+
+    @property
+    def _bfgs_gtol(self) -> float:
+        if self._lower == 1 and self._upper is None and self._dispersion == "mean":
+            return 1e-9
+        return super()._bfgs_gtol

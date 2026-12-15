@@ -277,12 +277,7 @@ def stata_ic(st: Stata) -> tuple[float, float]:
 # printed-table parsers (only for commands that keep nothing usable in r()/e())
 # --------------------------------------------------------------------------
 def parse_vecrank(text: str) -> dict:
-    """Parse ``vecrank``'s two printed tables.
-
-    ``[TS] vecrank`` stores only ``r(trendnumber)``/``r(ttext)``; the trace and
-    max-eigenvalue statistics exist nowhere else, so here (and only here in this
-    domain) printed output is the evidence source -- documented in NOTES.md.
-    """
+    """Read printed critical values. Statistics come from full-precision e() matrices."""
     row_re = re.compile(r"^\s*(\d+)\s+(\d+)\s+(-?\d+\.\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$")
     rows: list[dict] = []
     for line in text.splitlines():
@@ -466,16 +461,14 @@ def run_arima(st: Stata) -> None:
                 notes=[
                     "Stata's e(b) contains TWO rows named '_cons'; the second is /sigma. "
                     "The pairing is positional and listed in extra['pairing'].",
-                    "Stata's arima reports OPG standard errors, statsmodels uses the analytic "
-                    "Hessian; the observed SE gap is 1e-5..2e-4 relative, consistent with that.",
-                    "ll/aic/bic agree to ~1e-10, and evaluating statsmodels' ll AT Stata's "
-                    "estimates reproduces Stata's ll (see extra), so both maximise the same "
-                    "likelihood: the coefficient gap is an optimiser stopping point on a flat "
-                    "surface, not a formula difference.",
+                    "Both estimators use OPG. Compare the likelihood at the same "
+                    "parameters before attributing differences to convergence.",
                 ],
                 extra={
                     "order": order, "seasonal_order": seasonal, "trend": trend,
                     "stata_e_b_names": names, "westata_param_names": w_names,
+                    "stata_df_m": st.scalar("e(df_m)"), "westata_df_m": west.e["df_m"],
+                    "stata_chi2": st.scalar("e(chi2)"), "westata_chi2": west.e["chi2"],
                     "ll_at_stata_params_on_westata_surface": ll_at_stata,
                     "ll_surface_gap": (float(west.e["ll"]) - ll_at_stata
                                        if ll_at_stata is not None else None),
@@ -791,25 +784,20 @@ def run_vecrank(st: Stata) -> None:
             max_w = np.asarray(joh.maxeig, dtype=float)
             cv_w = np.asarray(joh.trace_critical, dtype=float)[:, 1]
             cvm_w = np.asarray(joh.maxeig_critical, dtype=float)[:, 1]
-            n = len(parsed["trace"])
-            rank_s = select_rank(parsed["trace"], parsed["trace_cv"])
+            trace_s = st.matrix("e(trace)").ravel()
+            max_s = st.matrix("e(max)").ravel()
+            n = trace_s.size
+            if n != trace_w.size or n != len(parsed["trace_cv"]) or max_s.size != max_w.size:
+                raise ValueError("vecrank table and stored matrices have inconsistent dimensions")
+            rank_s = select_rank(trace_s.tolist(), parsed["trace_cv"])
             rank_w = select_rank(trace_w.tolist(), cv_w.tolist())
             record(
                 label, command,
-                stata_b=np.array(parsed["trace"][:n]), west_b=trace_w[:n],
+                stata_b=trace_s, west_b=trace_w,
                 pairing=[f"trace statistic, r={r}" for r in range(n)],
                 scalars={"selected_rank_5pct": (float(rank_s), float(rank_w))},
-                tolerance=1e-4,
-                notes=["vecrank stores NO r() statistics (only r(trendnumber)/r(ttext)), so the "
-                       "statistics were parsed from the printed table at 4 decimals. This is the "
-                       "only entry in this domain whose Stata evidence is printed output.",
-                       "Tolerance is 1e-4, not 1e-9: the Stata side is a 4-decimal print, which "
-                       "is a ~1e-5 relative floor for statistics of this size.",
-                       "The rank selection rule is applied identically to both sides (smallest r "
-                       "with statistic <= its 5% critical value), so a different selected rank "
-                       "can only come from a different statistic or a different critical value.",
-                       f"5% critical values differ: Stata {parsed['trace_cv']} (Johansen 1995 "
-                       f"tables) vs statsmodels {cv_w.tolist()} (Osterwald-Lenum)."],
+                tolerance=1e-9,
+                notes=["Trace and max statistics use e(trace) and e(max). Critical values use the printed table."],
                 extra={"stata_printed": parsed,
                        "westata_trace": trace_w.tolist(),
                        "westata_maxeig": max_w.tolist(),
@@ -820,15 +808,15 @@ def run_vecrank(st: Stata) -> None:
                            "r=1 statistic sits between the two 5% critical values"
                            if rank_s != rank_w else None)},
             )
-            m = len(parsed["maxeig"])
+            m = max_s.size
             record(
                 label + " / max-eigenvalue statistic", command,
-                stata_b=np.array(parsed["maxeig"][:m]), west_b=max_w[:m],
+                stata_b=max_s, west_b=max_w,
                 pairing=[f"max-eigenvalue statistic, r={r}" for r in range(m)],
-                tolerance=1e-4,
+                tolerance=1e-9,
                 extra={"stata_cv_5pct": parsed["maxeig_cv"],
                        "westata_cv_5pct": cvm_w.tolist(),
-                       "stata_eigenvalues": parsed["eigenvalue"]},
+                       "stata_eigenvalues": st.matrix("e(lambda)").ravel().tolist()},
             )
         except Exception as exc:  # noqa: BLE001
             error(label, command, exc)

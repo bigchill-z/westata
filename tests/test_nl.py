@@ -108,6 +108,21 @@ STATA_FR_LR = 23.60
 # --------------------------------------------------------------------- nl
 
 
+def test_nl_quadratic_with_small_coefficient():
+    """StataNow 19.5, nl (mpg = {b0} + {b1}*weight + {b2}*weight^2)."""
+    from pathlib import Path
+
+    auto = pd.read_stata(Path(__file__).parent / "data" / "auto.dta", convert_categoricals=False)
+    fit = Nl.from_formula(
+        "mpg = {b0} + {b1}*weight + {b2}*weight**2", auto,
+        start={"b0": 40.0, "b1": -0.01, "b2": 0.0},
+    ).fit()
+    np.testing.assert_allclose(
+        fit.params, [51.18308179775323, -0.01415806254794202, 1.324401092153184e-6],
+        rtol=1e-9, atol=0,
+    )
+
+
 def test_nl_recovers_stata_estimates():
     """``nl (y = {b0} * exp(-{b1} * x))``: Stata /b0 4.943526, /b1 .7912568."""
 
@@ -369,6 +384,24 @@ def test_nl_finds_stata_start_values_without_being_given_them():
     assert float(result.params["/b0"]) == pytest.approx(19581.4174, rel=1e-6)
     assert float(result.params["/b1"]) == pytest.approx(-0.0569546212, rel=1e-6)
     assert float(result.e["rss"]) == pytest.approx(453839393.06173056, rel=1e-8)
+
+
+@pytest.mark.parametrize("expression,start,params,se", [
+    ("exp({b1}*mpg)", None,
+     [19581.41740878825, -0.05695462120313776], [3931.16944056325, 0.01058990749612076]),
+    ("exp({b1}*mpg)", {"b0": 20000, "b1": -0.06},
+     [19581.4088506705, -0.05695459972464749], [3931.167700524103, 0.01058990694741388]),
+    ("mpg**{b1}", None,
+     [215638.9128544202, -1.19275260757413], [116244.4050499975, 0.186646874698756]),
+    ("mpg**{b1}", {"b0": 1000, "b1": 1},
+     [215638.973532118, -1.19275270479660], [116244.4382101931, 0.1866468761246729]),
+])
+def test_nl_stata_matched_initial_values(expression, start, params, se):
+    """StataNow 19.5 MP using the same initial() values on both sides."""
+    auto = pd.read_stata("tests/data/auto.dta", convert_categoricals=False)
+    fit = Nl.from_formula("price = {b0}*" + expression, auto, start=start).fit()
+    np.testing.assert_allclose(fit.params, params, rtol=1e-9, atol=0)
+    np.testing.assert_allclose(fit.bse, se, rtol=1e-9, atol=0)
 
 
 def test_nl_non_convergence_raises_by_default():
@@ -669,7 +702,7 @@ def test_frontier_observed_information_comes_from_the_analytic_gradient():
     frame = pd.DataFrame({"x1": x1, "x2": x2,
                           "y": 1.0 + 0.8 * x1 - 0.4 * x2 + v - u})
 
-    result = Frontier.from_formula("y ~ x1 + x2", frame).fit()
+    result = Frontier.from_formula("y ~ x1 + x2", frame).fit(technique="bfgs")
 
     assert float(result.params["x1"]) == pytest.approx(0.8575820695308978, rel=1e-6)
     assert float(result.params["x2"]) == pytest.approx(-0.3671226211619315, rel=1e-6)

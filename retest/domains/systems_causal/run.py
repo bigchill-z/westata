@@ -230,21 +230,6 @@ def add(comp: Comparison) -> Comparison:
     return comp
 
 
-def probe_unsupported(name: str, command: str, thunk) -> tuple[str, bool]:
-    """Call ``thunk`` and report whether westata refused it.
-
-    Returns ``(message, refused)``.  These rows document a Stata option that
-    westata has no counterpart for, so the *exception* is the evidence; the
-    caller attaches the Stata side and records the row.
-    """
-
-    try:
-        thunk()
-    except Exception as exc:  # noqa: BLE001 - the message is the evidence
-        return f"{type(exc).__name__}: {exc}", True
-    return "", False
-
-
 # ------------------------------------------------------------------- data sets
 def treatment_frame() -> pd.DataFrame:
     rng = np.random.default_rng(7)
@@ -498,9 +483,8 @@ def run_nl(st: Stata, auto: pd.DataFrame) -> None:
         tolerance=TOL,
         scalars=("df_m", "df_r", "rss"),
         rename={"b0": "/b0", "b1": "/b1"},
-        notes=["westata defaults every start value to 1, which does not converge "
-               "for this model; the starts Stata's grid search reaches are passed "
-               "explicitly so the two optimisers are compared on equal footing.",
+        notes=["Historical cross-start comparison. Stata starts at zero, "
+               "westata at (20000, -0.06). Matched starts are tested in tests/test_nl.py.",
                "Stata stores the parameter names without the '/' it prints "
                "(e(b) columns are 'b0','b1'); westata uses '/b0','/b1'. Mapped "
                "explicitly."],
@@ -564,12 +548,11 @@ def run_nl(st: Stata, auto: pd.DataFrame) -> None:
         domain=DOMAIN, tolerance=TOL,
         scalars=("df_m", "df_r", "rss"),
         rename={"b0": "/b0", "b1": "/b1"},
-        notes=["Both the estimates and the SEs land inside 1e-7; the residual gap "
-               "is the difference between Stata's Gauss-Newton iteration and "
-               "westata's Levenberg-Marquardt, not a formula difference."],
+        notes=["Historical cross-start comparison. Stata starts at zero, "
+               "westata at (1000, 1). Matched starts are tested in tests/test_nl.py."],
     ))
 
-    # Default starting values: Stata converges by grid search, westata does not.
+    # Default initial values on both sides.
     command = "nl (price = {b0}*exp({b1}*mpg))"
     st.estimate(command)
     cap_default = Capture(
@@ -586,16 +569,12 @@ def run_nl(st: Stata, auto: pd.DataFrame) -> None:
         "nl default start values (convergence gap)",
         command,
         {
-            "/b0": (float(cap_default.b[0]), float(res.params[0])),
-            "/b1": (float(cap_default.b[1]), float(res.params[1])),
+            "/b0": (float(cap_default.b[0]), float(res.params.iloc[0])),
+            "/b1": (float(cap_default.b[1]), float(res.params.iloc[1])),
             "rss": (float(cap_default.scalars.get("rss")), float(res.e["rss"])),
         },
         notes=[
-            "westata starts every parameter at 1.0 and Levenberg-Marquardt stalls "
-            f"there (RSS {res.e['rss']:.6g} vs Stata's "
-            f"{cap_default.scalars.get('rss'):.6g}); Stata runs its own grid search "
-            "before iterating. A warning is emitted but a misleading fit is still "
-            "returned unless strict=True.",
+            "Both fits use default starts. Compare coefficients and RSS.",
             "warnings raised: " + "; ".join(warned),
         ],
         extra={"westata_converged": int(res.e["converged"])},
@@ -756,11 +735,6 @@ def run_teffects(st: Stata, df: pd.DataFrame) -> None:
         ws.NearestNeighbourMatching.from_formula(
             "y", "t", df, covariates=["x1", "x2"], nneighbor=1).fit(),
         po_levels=(),
-        extra_note=[
-            "Point estimate matches to machine precision (Mahalanobis metric, "
-            "matching with replacement); the SE is westata's own approximation "
-            "and is labelled as such on the result (se_method).",
-        ],
     )
 
     cap = st.estimate("teffects nnmatch (y x1 x2) (t), nneighbor(3)")
@@ -770,10 +744,6 @@ def run_teffects(st: Stata, df: pd.DataFrame) -> None:
         ws.NearestNeighbourMatching.from_formula(
             "y", "t", df, covariates=["x1", "x2"], nneighbor=3).fit(),
         po_levels=(),
-        extra_note=[
-            "Same conclusion with 3 neighbours: the estimate is exact, the "
-            "Abadie-Imbens SE is approximate.",
-        ],
     )
 
     cap = st.estimate("teffects nnmatch (y x1 x2) (t), atet")
@@ -783,46 +753,17 @@ def run_teffects(st: Stata, df: pd.DataFrame) -> None:
         ws.NearestNeighbourMatching.from_formula(
             "y", "t", df, covariates=["x1", "x2"], nneighbor=1, estimand="atet").fit(),
         po_levels=(),
-        extra_note=[
-            "The ATET point estimate is exact as well; only the SE differs, and "
-            "it is not just rescaled -- westata reports the same standard error "
-            "for the ATE and the ATET, so the ATET SE is the ATE one.",
-        ],
     )
 
-    # biasadj(): Stata refines the match with a regression on the bias-adjust
-    # variables; westata has no such option.
     cap = st.estimate("teffects nnmatch (y x1 x2) (t), biasadj(x1 x2)")
-    plain = ws.NearestNeighbourMatching.from_formula(
-        "y", "t", df, covariates=["x1", "x2"], nneighbor=1).fit()
-    message, refused = probe_unsupported(
+    effect_compare(
         "teffects nnmatch biasadj(x1 x2)",
         cap.command,
-        lambda: ws.NearestNeighbourMatching.from_formula(
-            "y", "t", df, covariates=["x1", "x2"], nneighbor=1
+        ws.NearestNeighbourMatching.from_variables(
+            "y", "t", df, covariates=["x1", "x2"]
         ).fit(bias_adjust=["x1", "x2"]),
+        po_levels=(),
     )
-    if refused:
-        comp = REC.error(
-            "teffects nnmatch biasadj(x1 x2) (westata unsupported)",
-            TypeError(message),
-            command=cap.command,
-            notes=[
-                "westata's NearestNeighbourMatching.fit() takes no arguments, so "
-                "there is no bias-adjustment path at all.",
-            ],
-        )
-        comp.extra.update({
-            "stata_biasadj_estimate": float(cap.b[0]),
-            "stata_biasadj_se": float(np.sqrt(cap.V[0, 0])),
-            "westata_unadjusted_estimate": plain.estimate,
-            "westata_unadjusted_se": plain.std_err,
-            "estimate_shift": float(plain.estimate - cap.b[0]),
-        })
-    else:
-        REC.skip("teffects nnmatch biasadj(x1 x2) (westata unsupported)",
-                 "westata accepted the option; nothing to report",
-                 command=cap.command)
 
 
 # ------------------------------------------------------------------ 9..10 DID

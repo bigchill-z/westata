@@ -230,6 +230,7 @@ def weighted_binary(
     weights: np.ndarray,
     *,
     link: str,
+    newton_iterations: int = 500,
     weight_type: str = "pweight",
     cov_type: str = "robust",
     groups: np.ndarray | None = None,
@@ -255,6 +256,8 @@ def weighted_binary(
     link : {'logit', 'probit'}
         Stata command: ``logit`` or ``probit``.  Enum source: the accepted
         literals in this function's body (``link == 'logit'`` / ``'probit'``).
+    newton_iterations : int, optional
+        Maximum Newton iterations before falling back to the generic optimizer.
     weight_type : {'fweight', 'aweight', 'pweight', 'iweight'}, default='pweight'
         Stata weight prefix; sets the meat exponent.  Enum source:
         ``westata.data.weights.WEIGHT_TYPES``.
@@ -302,6 +305,14 @@ def weighted_binary(
     design = np.asarray(design, dtype=float)
     weights = np.asarray(weights, dtype=float).reshape(-1)
 
+    from statsmodels.discrete.discrete_model import Logit, Probit
+    from westata.estimators.discrete import _binary_newton
+
+    if link not in ("logit", "probit"):
+        raise ConsistencyError(f"pweight: unsupported binary link {link!r}")
+    model = (Logit if link == "logit" else Probit)(y, design)
+    fit = _binary_newton(model, newton_iterations, weights=weights)
+
     if link == "logit":
 
         def objective(beta: np.ndarray) -> float:
@@ -309,7 +320,7 @@ def weighted_binary(
             return -float((weights * (y * eta - np.logaddexp(0.0, eta))).sum())
 
         start = np.zeros(design.shape[1])
-        beta = _maximise(objective, start, _column_scale(design))
+        beta = fit.params if fit is not None else _maximise(objective, start, _column_scale(design))
         eta = design @ beta
         mu = 1.0 / (1.0 + np.exp(-eta))
         # Per-observation score: d/db of y*eta - log(1+exp(eta)) is (y - mu) * x.
@@ -333,7 +344,7 @@ def weighted_binary(
             return -float((weights * term).sum())
 
         start = np.zeros(design.shape[1])
-        beta = _maximise(objective, start, _column_scale(design))
+        beta = fit.params if fit is not None else _maximise(objective, start, _column_scale(design))
         eta = design @ beta
         mu = stats.norm.cdf(eta)
         density = stats.norm.pdf(eta)

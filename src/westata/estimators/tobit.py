@@ -40,28 +40,10 @@ so the estimated scale consumes no degree of freedom and, with a constant,
 neither does the intercept.  ``e(df_r)`` is therefore ``N - (slopes)``, not
 ``N - (slopes + intercept)``; the ratio is Stata's ``t`` denominator.
 
-Accuracy of the reported standard errors
-----------------------------------------
-Against StataNow 19.5, on three censoring variants (``ll``, ``ul``, ``ll+ul``):
-parameters and standard errors agree to ~3e-8, ``se(/sigma)`` to ~5e-8, and
-``predict, stdp`` to ~3e-8.  **That residual is Stata's stopping tolerance, not
-ours**, and it will not go away::
-
-    |score(theta_hat_stata)|_inf  ~ 1e-6 .. 1.5e-2   (analytic score, evaluated
-                                                      at Stata's OWN estimates)
-    |score(theta_hat_ours)|_inf   ~ 1e-13
-
-One Newton step from Stata's estimates lands back on ours to 1e-9, and the two
-log-likelihoods agree to 1e-13.  Stata's ``technique(nr)`` reaches that same
-point regardless of ``tolerance(1e-12)`` or ``tolerance(1e-14)``, while
-``technique(dfp)``/``(bhhh)`` move it by 5e-5 / 7e-5 -- so it is a fixed point of
-its own iteration, just not the exact maximiser.
-
-**Do not "fix" this by loosening or tightening anything.**  The scoring rule
-above is the whole diagnosis: if a future change makes the gap smaller than
-~1e-8 it has started chasing Stata's iteration noise; if it grows past 1e-6,
-the analytic Hessian or the score has been broken (both are checked against
-central differences in ``tests/test_tobit.py``).
+Default unweighted fits start at OLS on the clipped response and use
+Newton steps in variance coordinates. Explicit tolerances retain the
+log-standard-deviation solver and analytic Newton refinement. The two
+stopping points can differ slightly in predicted tail probabilities.
 """
 
 from __future__ import annotations
@@ -194,11 +176,7 @@ class Tobit:
     -----
     Mirrors Stata's ``tobit`` (``[R] tobit``; ``tobit.ado``, StataNow 19.5).
     ``e(df_m) = e(rank) - 1 - hascons`` and ``e(df_r) = e(N) - e(df_m)``, so
-    the scale consumes no degree of freedom. Against StataNow 19.5 on three
-    censoring variants (``ll``, ``ul``, ``ll+ul``), parameters and standard
-    errors agree to ~3e-8 and ``se(/sigma)`` to ~5e-8; the residual is Stata's
-    own stopping tolerance (one Newton step from Stata's estimates reaches
-    ours to 1e-9).
+    the scale consumes no degree of freedom.
 
     Examples
     --------
@@ -1033,7 +1011,7 @@ class Tobit:
         ssc: Any = None,
         *,
         maxiter: int = 1000,
-        tol: float = 1e-10,
+        tol: float | None = None,
         strict: bool = False,
         start_params: np.ndarray | None = None,
         constraints: Any = None,
@@ -1065,8 +1043,10 @@ class Tobit:
             Small-sample correction override; accepted for interface parity.
         maxiter : int, default=1000
             Maximum optimiser iterations.
-        tol : float, default=1e-10
-            Gradient tolerance of the Newton-refined optimiser.
+        tol : float or None, optional
+            By default unweighted, unrestricted fits use Stata's Newton
+            stopping rule. A numeric tolerance selects the BFGS fit with
+            analytic Newton refinement.
         strict : bool, default=False
             Raise on non-convergence instead of warning.
         start_params : numpy.ndarray or None, optional
@@ -1106,10 +1086,7 @@ class Tobit:
         Notes
         -----
         Mirrors Stata's ``tobit`` (``[R] tobit``; ``tobit.ado``, StataNow 19.5).
-        Standard errors use the analytic observed-information Hessian; against
-        StataNow 19.5 parameters and standard errors agree to ~3e-8 and
-        ``se(/sigma)`` to ~5e-8, the residual being Stata's own stopping
-        tolerance (``technique(nr)`` reaches the same fixed point).
+        Default standard errors use the analytic observed-information Hessian.
 
         Examples
         --------
@@ -1165,7 +1142,7 @@ class Tobit:
                     'stores e(vce)="robust" for `tobit ..., [pw=w]`.'
                 )
             return self._fit_weighted(
-                maxiter, tol, start_params, canonical=kind, cov_kwds=cov_kwds
+                maxiter, 1e-10 if tol is None else tol, start_params, canonical=kind, cov_kwds=cov_kwds
             )
 
         if start_params is None:
@@ -1191,48 +1168,55 @@ class Tobit:
         def gradient(theta: np.ndarray) -> np.ndarray:
             return -self._score(theta)
 
-        def hessian(theta: np.ndarray) -> np.ndarray:
-            return -self._information(theta, k)
-
-        result = optimize.minimize(
-            objective,
-            theta0,
-            jac=gradient,
-            method="BFGS",
-            options={"maxiter": maxiter, "gtol": tol},
-        )
-        # BFGS frequently stops on "precision loss" even at the optimum. Polish
-        # with Nelder-Mead, which is derivative-free and does not need a
-        # well-scaled gradient; Stata likewise refines its starting values.
-        if not result.success:
-            refined = optimize.minimize(
+        result = None
+        if tol is None and start_params is None and constraints is None and maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    result = self._variance_newton(maxiter)
+            except (np.linalg.LinAlgError, ArithmeticError):
+                pass
+        used_variance = result is not None
+        if result is None:
+            tol = 1e-10 if tol is None else tol
+            result = optimize.minimize(
                 objective,
-                np.asarray(result.x, dtype=float),
-                method="Nelder-Mead",
-                options={
-                    "maxiter": maxiter,
-                    "xatol": 1e-10,
-                    "fatol": 1e-10,
-                },
+                theta0,
+                jac=gradient,
+                method="BFGS",
+                options={"maxiter": maxiter, "gtol": tol},
             )
-            if refined.fun <= result.fun:
-                result = refined
+            # BFGS frequently stops on "precision loss" even at the optimum. Polish
+            # with Nelder-Mead, which is derivative-free and does not need a
+            # well-scaled gradient; Stata likewise refines its starting values.
+            if not result.success:
+                refined = optimize.minimize(
+                    objective,
+                    np.asarray(result.x, dtype=float),
+                    method="Nelder-Mead",
+                    options={
+                        "maxiter": maxiter,
+                        "xatol": 1e-10,
+                        "fatol": 1e-10,
+                    },
+                )
+                if refined.fun <= result.fun:
+                    result = refined
 
-        # Newton polish on the analytic score/Hessian.  Stata estimates by
-        # Newton-Raphson with analytic derivatives; a quasi-Newton stop leaves
-        # the parameters a few 1e-11 away, which is visible in ``stdp``.
-        polished = self._newton_polish(
-            np.asarray(result.x, dtype=float), objective, k, maxiter=maxiter
-        )
-        if polished is not None and polished[1] >= -float(result.fun):
-            theta_hat, value = polished
-            result = optimize.OptimizeResult(
-                x=theta_hat,
-                fun=-value,
-                success=True,
-                message="converged (analytic Newton polish)",
-                nit=0,
+            # Newton polish on the analytic score/Hessian.  Stata estimates by
+            # Newton-Raphson with analytic derivatives; a quasi-Newton stop leaves
+            # the parameters a few 1e-11 away, which is visible in ``stdp``.
+            polished = self._newton_polish(
+                np.asarray(result.x, dtype=float), objective, k, maxiter=maxiter
             )
+            if polished is not None and polished[1] >= -float(result.fun):
+                theta_hat, value = polished
+                result = optimize.OptimizeResult(
+                    x=theta_hat,
+                    fun=-value,
+                    success=True,
+                    message="converged (analytic Newton polish)",
+                    nit=0,
+                )
 
         converged = bool(result.success)
         if not converged:
@@ -1283,7 +1267,7 @@ class Tobit:
             # just below stays valid for every cov_type.
             cov = self._robust_covariance(theta, requested, dict(cov_kwds or {}))
         else:
-            cov = self._observed_information(theta, k)
+            cov = self._observed_information(theta, k, variance=used_variance)
         # Reported scale is ``sigma``; ``d sigma / d ln sigma = sigma``, so the
         # last row and column carry that Jacobian.  Without it the printed
         # ``se(/sigma)`` is the standard error of ``ln sigma`` -- smaller by
@@ -1431,10 +1415,57 @@ class Tobit:
         return results
 
     # -------------------------------------------------------------- internals
-    def _observed_information(self, theta: np.ndarray, k: int) -> np.ndarray:
+    def _variance_newton(self, maxiter):
+        """Stata tobit uses the censored response for OLS and iterates in variance."""
+        from .discrete import _newton_iterations
+
+        observed = np.clip(self._y, self._lower, self._upper)
+        offset = getattr(self, "_offset", None)
+        if offset is not None:
+            observed = observed - np.asarray(offset).reshape(-1)
+        beta = np.linalg.lstsq(self._X, observed, rcond=None)[0]
+        variance = np.mean((observed - self._X @ beta) ** 2)
+        if variance <= 0:
+            return None
+
+        def log_scale(t):
+            return np.r_[t[:-1], 0.5 * np.log(t[-1])]
+
+        def score(t):
+            g = self._score(log_scale(t))
+            g[-1] /= 2 * t[-1]
+            return g
+
+        def hessian(t):
+            theta = log_scale(t)
+            h = self._information(theta, len(beta))
+            h[-1, -1] -= 2 * self._score(theta)[-1]
+            h[-1, :] /= 2 * t[-1]
+            h[:, -1] /= 2 * t[-1]
+            return h
+
+        solution = _newton_iterations(
+            np.r_[beta, variance], maxiter,
+            lambda t: self._loglike(log_scale(t)) if t[-1] > 0 else -np.inf,
+            score, hessian, allow_nonconcave=True,
+        )
+        if solution is None:
+            return None
+        params, iterations = solution
+        np.linalg.cholesky(-hessian(params))
+        theta = log_scale(params)
+        return optimize.OptimizeResult(
+            x=theta, fun=-self._loglike(theta), success=True, nit=iterations,
+            message="converged in variance coordinates",
+        )
+
+    def _observed_information(self, theta: np.ndarray, k: int, *, variance=False) -> np.ndarray:
         """Covariance of ``[beta, ln sigma]``: inverse of ``-H`` at ``theta``."""
 
         hessian = self._information(theta, k)
+        if variance:
+            # Keep the scale change's second derivative at a nonzero score.
+            hessian[-1, -1] -= 2 * self._score(theta)[-1]
         hessian = (hessian + hessian.T) / 2.0
         try:
             cov = np.linalg.inv(-hessian)

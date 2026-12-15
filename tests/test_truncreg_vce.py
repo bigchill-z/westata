@@ -31,6 +31,118 @@ import pytest
 import westata as ws
 from westata.errors import UnsupportedError
 
+
+def _inference_data():
+    x1, x2, u = np.random.default_rng(2024).normal(size=(3, 500))
+    y = 1 + 0.8 * x1 - 0.5 * x2 + u
+    return pd.DataFrame(dict(y=y, x1=x1, x2=x2, lo=np.floor(y), hi=np.floor(y) + 1,
+                             g=np.arange(500) % 14, w=1 + np.arange(500) % 3, cut=0.1 * x1))
+
+
+@pytest.mark.parametrize("interval", [True, False])
+def test_duplicate_labels_preserve_sample_and_cluster_alignment(interval):
+    data = _inference_data()
+    data.loc[::19, "x1"] = np.nan
+    data["off"] = data.x2 * 0.05
+    model, formula, options = (
+        (ws.IntervalRegress, "lo hi ~ x1 + x2", {}) if interval else
+        (ws.TruncatedRegress, "y ~ x1 + x2", {"lower": "cut"})
+    )
+    duplicate = data.copy()
+    duplicate.index = [f"row{i % 250}" for i in range(len(data))]
+    keep = data.x1.notna()
+    if not interval:
+        keep &= data.y > data.cut
+    for weighted in (False, True):
+        def fit(frame):
+            estimator = model.from_formula(
+                formula, frame, offset="off", pweight="w" if weighted else None, **options
+            )
+            assert estimator._model_data.index.equals(frame.index[keep])
+            if weighted:
+                return estimator.fit()
+            return estimator.fit(cov_type="cluster", cov_kwds={"groups": frame.g})
+
+        reference = fit(data)
+        result = fit(duplicate)
+        assert result.nobs == keep.sum()
+        np.testing.assert_allclose(result.params, reference.params, rtol=1e-12)
+        np.testing.assert_allclose(result.cov_params(), reference.cov_params(), rtol=1e-12)
+
+
+def test_intreg_cluster_preserves_right_censored_observations():
+    """StataNow 19.5 intreg lo hi x, vce(cluster g)."""
+    x, u = np.random.default_rng(56).normal(size=(2, 300))
+    y = 0.6 * x + u
+    data = pd.DataFrame(dict(x=x, lo=np.floor(y), hi=np.floor(y) + 1, g=np.arange(300) % 17))
+    data.loc[y > 1, "hi"] = np.nan
+    data.loc[y < -1, "lo"] = np.nan
+    data.loc[0, ["lo", "hi"]] = np.nan
+    data.loc[1, "x"] = np.nan
+    fit = ws.IntervalRegress.from_formula("lo hi ~ x", data).fit(
+        cov_type="cluster", cov_kwds={"groups": data.g}
+    )
+    assert [fit.e[k] for k in ("N", "N_lc", "N_rc", "N_int")] == [298, 60, 63, 175]
+    assert fit.e["ll"] == pytest.approx(-398.24521518957545, abs=1e-9)
+    np.testing.assert_allclose(fit.params, [
+        -0.020922883050192215, 0.8335828034929592, 0.22477452421063443,
+    ], rtol=1e-8)
+    np.testing.assert_allclose(fit.bse, [
+        0.08084468312050232, 0.08199201971248694, 0.06158665204248217,
+    ], rtol=1e-8)
+
+
+@pytest.mark.parametrize("vce,truncated,interval", [
+    ("robust", 135.58147572717462, 422.0513368128349),
+    ("cluster", 201.15454287995166, 263.1009456309414),
+    ("opg", 109.7965847813011, 310.32969055261856),
+    ("pweight", 105.27338245316778, 346.63084571576655),
+])
+def test_limited_model_tests_match_stata(vce, truncated, interval):
+    """StataNow 19.5 truncreg y x1 x2, ll(0) and intreg lo hi x1 x2."""
+    from scipy.stats import chi2
+
+    data = _inference_data()
+    weight = "w" if vce == "pweight" else None
+    options = dict(cov_type=None if weight else vce)
+    if vce == "cluster":
+        options["cov_kwds"] = {"groups": data.g}
+    models = [
+        ws.TruncatedRegress.from_formula("y ~ x1 + x2", data, lower=0, pweight=weight),
+        ws.IntervalRegress.from_formula("lo hi ~ x1 + x2", data, pweight=weight),
+    ]
+    for model, target in zip(models, [truncated, interval]):
+        result = model.fit(**options)
+        e = result.e
+        assert result.df_model == e["df_m"] == 2
+        assert e["chi2type"] == ("LR" if model is models[1] and vce == "opg" else "Wald")
+        assert e["chi2"] == pytest.approx(target, rel=5e-7 if model is models[0] else 1e-9)
+        assert e["p"] == pytest.approx(chi2.sf(e["chi2"], 2), rel=1e-12, abs=0)
+        if vce == "cluster":
+            assert e["N_clust"] == 14
+    assert e["N_int"] == 500
+    assert e["ll_0"] == pytest.approx(-1781.499836493193 if weight else -898.1755744815347, abs=1e-9)
+
+
+def test_cluster_and_variable_limits_share_the_truncation_mask():
+    data = _inference_data()
+    model = ws.TruncatedRegress.from_formula("y ~ x1 + x2", data, lower="cut")
+    result = model.fit(cov_type="cluster", cov_kwds={"groups": data.g})
+    assert result.nobs == 368
+    assert result.e["chi2"] == pytest.approx(249.80239314320502, rel=1e-7)
+    kept = data.loc[data.y > data.cut, "g"]
+    filtered = model.fit(cov_type="cluster", cov_kwds={"clusters": kept})
+    np.testing.assert_allclose(result.cov_params(), filtered.cov_params(), rtol=1e-12)
+
+
+def test_truncated_lrmodel_vce_compatibility():
+    model = ws.TruncatedRegress.from_formula("y ~ x1 + x2", _inference_data(), lower=0)
+    e = model.fit(cov_type="opg", lrmodel=True).e
+    assert e["chi2type"] == "LR"
+    assert e["chi2"] == pytest.approx(142.35874829906072, abs=1e-8)
+    with pytest.raises(ws.ConsistencyError, match="lrmodel"):
+        model.fit(cov_type="robust", lrmodel=True)
+
 #: StataNow 19.5, in Stata's order (x1, x2, _cons, /sigma).
 STATA = {
     "oim": [0.11343, 0.08470699, 0.1617522, 0.07282593],

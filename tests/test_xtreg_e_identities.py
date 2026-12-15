@@ -172,3 +172,16 @@ def test_rc_is_a_return_code_not_a_statistic(balanced_fit) -> None:
     """
 
     assert float(balanced_fit[1].e["rc"]) == 0.0
+
+def test_re_nonpositive_component_reduces_to_pooled_ols():
+    '''StataNow 19.5 MP, xtreg y x1 x2, re with 25 groups of six.'''
+    x1, x2, error, _ = np.random.default_rng(99).normal(size=(150, 4)).T
+    frame = pd.DataFrame(dict(
+        id=np.repeat(np.arange(25), 6), t=np.tile(np.arange(6), 25),
+        x1=x1, x2=x2, y=1 + 0.8 * x1 - 0.5 * x2 + 0.5 * error,
+    ))
+    fit = ws.PanelRegressRE.from_formula("y ~ x1 + x2", frame, entity="id", time="t").fit()
+    assert fit.e["sigma_u"] == fit.e["rho"] == fit.e["theta"] == 0.0
+    assert fit.e["sigma_e"] == pytest.approx(0.5276894605088711, abs=1e-12)
+    assert fit.e["rmse"] == pytest.approx(0.5180319117889547, abs=1e-12)
+    assert fit.e["rmse"] == pytest.approx(np.sqrt(fit.resid @ fit.resid / 147), abs=1e-12)

@@ -26,13 +26,9 @@ WHY A SEPARATE FUNCTION rather than a flag: the plain version reads two scalars 
 one reads two pairs selected by the arm. Branching on position inside one function is how indexing errors get in,
 and the plain path is already validated against Stata.
 
-THE ROW-SCORE IS NOT REUSED. `_etregress_ml_row_scores` is transcribed for the single-arm model and returns the
-wrong WIDTH with four auxiliary parameters rather than a wrong value -- a loud failure, which is what let this be
-found in one run. A numerical Hessian of the objective is used on this path instead.
-
-THE INDEPENDENCE TEST CHANGES TOO: Stata reports `rho0 = rho1 = 0` on TWO degrees of freedom (chi2(2) = 1.84,
-p = .3987) rather than one. That is recorded here but not yet wired into `e(chi2_c)`, which still reports the
-single-arm version.
+The two-arm model uses nine-column scores for convergence, observed information,
+and robust or clustered covariance. Both treatment arms contribute to the
+shared regression parameters.
 """
 
 from __future__ import annotations
@@ -217,3 +213,68 @@ def test_the_two_arm_score_matches_a_numeric_difference_away_from_the_optimum() 
 
     analytic = _etregress_poutcomes_row_scores(theta, y, design, treatment_design, treated).sum(axis=0)
     assert float(np.max(np.abs(numeric - analytic))) < 1e-6
+
+
+@pytest.mark.parametrize("vce, expected", [
+    ("robust", [
+        0.2880405175367614, 0.04945538374861939, 0.30125445982632554,
+        0.07097899623334256, 0.08069033611806316, 0.3128297398018824,
+        0.06624808571557284, 0.17375567496656102, 0.04653477020633868,
+    ]),
+    ("cluster", [
+        0.25246141292245927, 0.050003429618493495, 0.272851970474179,
+        0.07635460062842414, 0.06631758750682806, 0.26994744835111406,
+        0.06545430198535201, 0.15367573548015406, 0.04377501562346552,
+    ]),
+])
+def test_poutcomes_sandwich_matches_stata(vce, expected):
+    # StataNow 19.5, etregress y x, treat(t = z) poutcomes vce(...).
+    options = {"cov_kwds": {"groups": np.arange(400) % 40}} if vce == "cluster" else {}
+    result = _fit(method="ml", poutcomes=True, cov_type=vce, **options)
+    assert result.e["converged"] == 1
+    np.testing.assert_allclose(result.bse, expected, rtol=1e-9, atol=0)
+
+
+def test_split_arm_scalars_match_stata():
+    result = _fit(method="ml", poutcomes=True)
+    expected = {
+        "rho0": 0.20480917613810523, "rho1": -0.19568920276090562,
+        "sigma0": 0.9765954586544077, "sigma1": 0.9514803878774503,
+        "lambda0": 0.20001571130722423, "lambda1": -0.1861944385463755,
+        "selambda0": 0.2453751032350825, "selambda1": 0.17822446884313553,
+        "chi2": 65.8065636909013, "df_m": 2,
+    }
+    for key, value in expected.items():
+        assert result.e[key] == pytest.approx(value, rel=1e-9)
+    assert not {"rho", "sigma", "lambda"}.intersection(result.e)
+
+
+@pytest.mark.parametrize("split, expected", [
+    (False, {
+        "xb": [1.463164205405759, 1.338157631323746, 1.4087658282402022],
+        "stdp": [0.1665808539988028, 0.09365279606689884, 0.09103645023903781],
+        "stdf": [0.9669156048097084, 0.9570514365052182, 0.9567989554643538],
+        "cte": [0.5984553831217427, 0.5984553831217423, 0.5984553831217425],
+        "yctrt": [2.0357670426755337, 1.3221654185779346, 1.376489336193465],
+        "ycntrt": [1.505572030124723, 0.7965985448963182, 0.8454425886282961],
+        "ptrt": [0.621265667974895, 0.7805935000091038, 0.5211816441582063],
+        "xbtrt": [0.3088065792905347, 0.7741992022524281, 0.05311947860002292],
+    }),
+    (True, {
+        "xb": [1.679805916672225, 1.404783887333688, 1.475193833276276],
+        "stdp": [0.24417004279783944, 0.10592563284310759, 0.10341519645577942],
+        "stdf": [1.0066566940443558, 0.9573584324633256, 0.9570839207579503],
+        "cte": [0.8338996982106153, 0.29996873173382443, 0.15079974524491035],
+        "yctrt": [2.0120684967399876, 1.3341842600318625, 1.3326788622208914],
+        "ycntrt": [1.4791268205643364, 0.6890241988628363, 0.8625847037417347],
+        "ptrt": [0.6207243839974188, 0.7802950023268805, 0.5205243292077849],
+        "xbtrt": [0.30738383342584863, 0.7731899122928645, 0.051469579711356184],
+    }),
+])
+def test_ml_predictions_match_stata(split, expected):
+    """First three rows of StataNow 19.5 predict double, including both treatment arms."""
+    result = _fit(method="ml", poutcomes=split)
+    for kind, values in expected.items():
+        prediction = np.asarray(result.predict(kind=kind))
+        assert prediction.shape == (400,)
+        np.testing.assert_allclose(prediction[:3], values, rtol=0, atol=2e-9)

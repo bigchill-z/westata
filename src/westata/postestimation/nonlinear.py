@@ -37,22 +37,8 @@ which is what ``[R] testnl`` prints.
 
 Inference distribution for ``nlcom``
 ------------------------------------
-``nlcom`` returns a :class:`~westata.postestimation.lincom.LincomResult` and
-follows the *model's* reference distribution, exactly as ``lincom`` does: ``t``
-with ``e(df_r)`` after ``regress``, the normal after a ``z`` model such as
-``logit``.  That keeps the documented equivalence
-``nlcom("_b[x1]") == lincom("x1")`` exact in every reported field, including
-the p-value and the interval.
-
-Known deviation from Stata: Stata prints ``nlcom`` with ``z``/``P>|z|`` and a
-normal interval even after ``regress``.  The captured StataNow 19.5 fixture in
-``tests/conformance/stata_fixtures/p5_postestimation_outputs.txt`` shows
-``7.298097  .3291511  22.17  [6.652973, 7.943221]``, and the upper bound is
-``estimate + 1.959964 * se`` (the ``t(196)`` bound would be ``7.947229``).
-westata deliberately keeps the model's distribution here, because the same
-capability feeding ``lincom`` must not silently disagree with it; a user who
-needs Stata's exact interval can compute it from ``std_err``.  This is recorded
-as an open question rather than hidden.
+Like Stata, ``nlcom`` uses normal inference even after ``regress``. Supplying
+``df`` selects a Student t distribution with those degrees of freedom.
 
 Expression language
 -------------------
@@ -428,7 +414,9 @@ def _differentiate_function(name: str, argument: _Dual) -> _Dual:
     elif name == "logit":
         derivative = 1.0 / (argument.value * (1.0 - argument.value))
     elif name == "invlogit":
-        derivative = value * (1.0 - value)
+        # The fitted probability can round to one while its slope is still nonzero.
+        tail = math.exp(-abs(argument.value))
+        derivative = tail / (1.0 + tail) ** 2
     else:  # pragma: no cover - the whitelist and this table are checked together
         raise ValueError(
             f"nlcom/testnl: no derivative rule for {name}(); add one beside it in "
@@ -786,24 +774,13 @@ def nlcom(
         Stata's ``eform`` option: report ``exp(g(b))`` and exponentiate the
         interval, exactly as :func:`run_lincom` does for ``lincom, eform``.
     df : float or None, optional
-        Stata's ``df(#)``: denominator degrees of freedom, switching inference
-        to a ``t`` distribution with that df.  ``None`` (the default) uses the
-        model's own distribution (``t`` with ``e(df_r)``, or normal for a ``z``
-        model).
+        Use Student t inference with these degrees of freedom. By default
+        Stata's ``nlcom`` uses a normal interval even after regression.
 
     Returns
     -------
     LincomResults
-        The same container ``lincom`` returns, so downstream code needs no
-        special case.  Inference follows the model's distribution (``t`` with
-        ``e(df_r)``, or the normal for a ``z`` model); see the module docstring
-        for the known deviation from Stata's printed ``z``.
-
-    Notes
-    -----
-    Corresponds to Stata's ``nlcom``.  Inference follows the model's own
-    distribution, which may differ from Stata's printed ``z`` interval; see
-    the module docstring for that documented deviation.
+        Estimate, delta-method standard error, test statistic and interval.
 
     Examples
     --------
@@ -839,13 +816,21 @@ def nlcom(
     estimate = function(params)
     gradient = function.derivative(params)
 
-    variance = float(gradient @ cov @ gradient)
+    # Squaring a very large or small gradient can lose a representable SE.
+    # Rescale by an exact power of two only when the direct variance loses range.
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        variance = float(gradient @ cov @ gradient)
+    shift = 0
+    if not math.isfinite(variance) or abs(variance) < np.finfo(float).tiny:
+        shift = math.frexp(float(np.max(np.abs(gradient), initial=0.0)))[1]
+        scaled = np.ldexp(gradient, -shift)
+        variance = float(scaled @ cov @ scaled)
     if variance < 0:
         raise ValueError(
             "nlcom: the delta-method variance is negative; the covariance matrix "
             "is not positive semidefinite"
         )
-    std_err = float(np.sqrt(variance))
+    std_err = math.ldexp(math.sqrt(variance), shift)
 
     alpha = 1.0 - level
     # Stata's nlcom always reports z / P>|z| and a normal-theory interval, even

@@ -11,12 +11,11 @@ descending sequence serves every k:
     k=3: rank0 = 29.68, rank1 = 15.41, rank2 = 3.76
 
 Both measured from live ``vecrank ..., lags(2) max trend(constant)`` runs over macro_swatson.
-Only three entries are measured here; a system with more variables is REFUSED rather than given
-an invented threshold.
 """
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -62,18 +61,17 @@ def test_three_variables_get_three_entries(frame) -> None:
     assert rows[2].rstrip().endswith("3.76")
 
 
-def test_the_measured_anchors_are_the_ones_recorded(frame) -> None:
-    from westata.postestimation.vecrank import _MAX_CRITICAL_TAIL, _TRACE_CRITICAL_TAIL
+@pytest.mark.parametrize("k", [3, 4, 11])
+def test_constant_thresholds_across_system_sizes(k):
+    values = np.random.default_rng(0).normal(size=(180, k))
+    rows = ws.vec_rank(values, lags=2).rows
+    assert [row.trace_critical for row in rows[-4:-1]] == [29.68, 15.41, 3.76]
+    assert [row.maximum_critical for row in rows[-4:-1]] == [20.97, 14.07, 3.76]
+    assert rows[0].trace_critical == {3: 29.68, 4: 47.21, 11: 277.71}[k]
+    assert rows[0].maximum_critical == {3: 20.97, 4: 27.07, 11: 68.83}[k]
 
-    assert _TRACE_CRITICAL_TAIL == (3.76, 15.41, 29.68)
-    assert _MAX_CRITICAL_TAIL == (3.76, 14.07, 20.97)
 
-
-def test_more_variables_than_measured_is_refused() -> None:
-    """Inventing a fourth critical value would be worse than refusing."""
-
-    from westata.errors import UnsupportedError
-
-    values = __import__("numpy").random.default_rng(0).normal(size=(120, 4))
-    with pytest.raises(UnsupportedError, match="critical values"):
+def test_more_variables_than_tabulated_is_refused() -> None:
+    values = np.random.default_rng(0).normal(size=(180, 12))
+    with pytest.raises(ws.UnsupportedError, match="critical values"):
         ws.vec_rank(values, lags=2)

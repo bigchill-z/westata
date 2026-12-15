@@ -2,6 +2,31 @@
 
 > 记录每次测试/排障中发现的、与具体任务无关的通用坑。
 
+## 2026-12-13 公式里带 `-` 的变量名与高维 FE 块的 singleton：两个"能跑但结果错"的坑
+
+把 Stata `reghdfe ... c.canal#(c.period2-period14) ... , absorb(c.prerebel#i.year)` 翻成
+westata/PyFixest 时，用户脚本报 `NameError: canal_p is not present in the dataset`、
+后又出现 `nobs` 莫名少于原始样本。两个根因都是**通用坑**，与这条命令无关：
+
+1. **生成的列名含 `-` 会被 formulaic 当减法解析。** 用 `f"canal_p{p}"` 且 p 为负时得到
+   `canal_p-50`，公式里被读成 `canal_p - 50`，于是去找一个根本不存在的 `canal_p` 变量。
+   实测：`y ~ canal_p-50` 报 `FactorEvaluationError: Unable to evaluate factor canal_p`；
+   `y ~ \`canal_p-50\``（反引号）或改名 `canal_pm50` 都正常。
+   **通用教训：程序生成的列名绝不能含 `-`（还有空格、`.`）；要么把负号换成 `m`（`p-50`→`pm50`），
+   要么用反引号引起来。`year` 从 Stata 读入是 float，拼列名前必须 `int(y)` 归一化，
+   否则 `prerebel_y1717.0` 里的 `.` 同样破坏解析。**
+
+2. **连续变量×虚拟变量列不能放进 `|` 高维 FE 块，会变成 singleton 被静默丢行甚至 panic。**
+   `prerebel_y{y} = prerebel * (year==y)` 每行几乎唯一，PyFixest factorize 后判定为
+   singleton fixed effect：一次真实数据上直接 `38912 singleton fixed effect(s) dropped`
+   （137216 行里静默丢了 38912 行，占 28%），合成数据上甚至触发 pyfixest Rust
+   `src/demean.rs:71:48 called Option::unwrap() on a None value` panic。
+   正确做法：这种 varying slope 应作为**回归元**用 fixest 原生 `i(year, prerebel)`（回归元块），
+   而不是预建成列塞进 absorb 块；只有真正低基数的类别变量/其交互（`prov^year`）才放 `|`。
+   **通用教训：高维 FE 块只放"低基数、每类足够多观测"的因子；任何看起来像连续量乘 dummy 的列
+   放进去都要怀疑 singleton。丢行数 vs 原样本、以及 `singleton ... dropped` 警告必须核对；
+   结果能算出来不等于样本没被偷偷裁掉。**
+
 ## 2026-12-13 参考图的"形状"对了、"口径"没对：直方图分母用了错的样本
 
 复现 `rddensity ..., plot` 的直方图时，柱高一直整体偏高约 7.3%。格数、柱宽、柱子位置全对，

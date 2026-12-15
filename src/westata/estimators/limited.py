@@ -123,9 +123,10 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats
-from scipy.special import log_ndtr
+from scipy.special import log_ndtr, ndtri
 from statsmodels.base.model import GenericLikelihoodModel
 
+from westata.estimators._normal_tail import inverse_mills, mills_curvature, mills_excess
 from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.estimators.discrete import _DiscreteBase, _cluster_groups
 from westata.estimators.least_squares import numerical_hessian
@@ -151,6 +152,12 @@ __all__ = ["EndogenousTreatmentRegress", "Heckman", "IntervalRegress", "Truncate
 # --------------------------------------------------------------- arithmetic
 
 
+def _narrow_intervals(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Keep fourth-order terms in the midpoint expansion below roundoff."""
+    with np.errstate(invalid="ignore", over="ignore"):
+        return (hi > lo) & ((hi - lo) * (1 + np.maximum(abs(lo), abs(hi))) < 1e-4)
+
+
 def _interval_log_mass(z_lower: np.ndarray, z_upper: np.ndarray) -> np.ndarray:
     """``log(Phi(z_upper) - Phi(z_lower))`` without catastrophic cancellation.
 
@@ -167,21 +174,21 @@ def _interval_log_mass(z_lower: np.ndarray, z_upper: np.ndarray) -> np.ndarray:
     tails.  Infinite bounds are the caller's responsibility.
     """
 
-    upper = log_ndtr(np.asarray(z_upper, dtype=float))
-    delta = log_ndtr(np.asarray(z_lower, dtype=float)) - upper
+    lo, hi = np.broadcast_arrays(np.asarray(z_lower, float), np.asarray(z_upper, float))
+    # Reflect right-tail intervals before even log_ndtr rounds both CDFs to zero in log space.
+    reflect = lo > 0
+    upper = log_ndtr(np.where(reflect, -lo, hi))
+    delta = log_ndtr(np.where(reflect, -hi, lo)) - upper
     with np.errstate(divide="ignore", invalid="ignore"):
-        return upper + np.log(-np.expm1(np.minimum(delta, 0.0)))
-
-
-def _mills_ratio(index: np.ndarray) -> np.ndarray:
-    """Inverse Mills ratio ``phi(w)/Phi(w)``, computed in the log domain.
-
-    ``phi(w)/Phi(w)`` overflows for large negative ``w``; taking the difference
-    of the logs keeps it finite for every attainable index.
-    """
-
-    index = np.asarray(index, dtype=float)
-    return np.exp(stats.norm.logpdf(index) - log_ndtr(index))
+        result = np.asarray(upper + np.log(-np.expm1(np.minimum(delta, 0.0))))
+    narrow = _narrow_intervals(lo, hi)
+    if narrow.any():
+        width = hi[narrow] - lo[narrow]
+        mid = lo[narrow] + width / 2
+        # Integral = width * (density + width**2 * density'' / 24 + ...).
+        correction = ((mid * width)**2 - width**2) / 24
+        result[narrow] = np.log(width) + stats.norm.logpdf(mid) + np.log1p(correction)
+    return result
 
 
 def _bounds_moment_ratio(
@@ -222,7 +229,7 @@ def _z_times_weight(z: np.ndarray, weight: np.ndarray) -> np.ndarray:
     return out
 
 
-def _closed_form_score(
+def _closed_form_score_rows(
     exog: np.ndarray,
     *,
     direct: np.ndarray,
@@ -265,20 +272,22 @@ def _closed_form_score(
     """
 
     design = np.asarray(exog, dtype=float)
-    score = np.empty(design.shape[1] + 1, dtype=float)
-    score[: design.shape[1]] = design.T @ (
-        (direct * residual - mass_sign * (weight_upper - weight_lower)) / sigma
+    score = np.empty((design.shape[0], design.shape[1] + 1), dtype=float)
+    mean = weight_lower - weight_upper
+    second_minus_one = (
+        _z_times_weight(z_lower, weight_lower) - _z_times_weight(z_upper, weight_upper)
     )
-    score[design.shape[1]] = float(
-        np.sum(
-            direct * (residual**2 - 1.0)
-            - mass_sign
-            * (
-                _z_times_weight(z_upper, weight_upper)
-                - _z_times_weight(z_lower, weight_lower)
-            )
-        )
-    )
+    narrow = _narrow_intervals(z_lower, z_upper)
+    if narrow.any():
+        # Differentiate the same midpoint expansion as _interval_log_mass.
+        # Subtracting two boundary ratios of order 1/width loses these moments.
+        width = z_upper[narrow] - z_lower[narrow]
+        mid = z_lower[narrow] + width / 2
+        mean[narrow] = mid * (1 - width**2 / 12)
+        second_minus_one[narrow] = mid**2 - 1 + (width**2 - 2 * (mid * width)**2) / 12
+
+    score[:, :-1] = design * ((direct * residual + mass_sign * mean) / sigma)[:, None]
+    score[:, -1] = direct * (residual**2 - 1.0) + mass_sign * second_minus_one
     return score
 
 
@@ -390,6 +399,12 @@ def _chi2_pvalue(statistic: float, df: int) -> float:
 # --------------------------------------------------------------- ML backend
 
 
+def _limited_column_scales(design: np.ndarray) -> np.ndarray:
+    """RMS regressor units keep a coefficient perturbation comparable across columns."""
+    rms = np.sqrt(np.mean(np.square(design), axis=0))
+    return np.where(rms > 0, rms, 1.0)
+
+
 class _SelfLikelihoodModel(GenericLikelihoodModel):
     """statsmodels ``GenericLikelihoodModel`` carrying a Stata likelihood.
 
@@ -482,7 +497,14 @@ class _SelfLikelihoodModel(GenericLikelihoodModel):
         point = np.asarray(params, dtype=float)
         if self._score is None:
             return numerical_hessian(self.loglike, point)
-        return numerical_hessian(self.loglike, point, gradient=self.score)
+        units = np.r_[_limited_column_scales(self.exog), 1.0]
+        # Differentiate with respect to unit-RMS regressors, then restore
+        # the original parameter units for the optimizer and covariance.
+        scaled = numerical_hessian(
+            lambda t: self.loglike(t / units), point * units,
+            gradient=lambda t: self.score(t / units) / units,
+        )
+        return scaled * units[:, None] * units
 
     def predict(self, params: Any, exog: Any = None, which: str = "mean") -> np.ndarray:
         design = self.exog if exog is None else np.asarray(exog, dtype=float)
@@ -505,6 +527,10 @@ class _SelfLikelihoodModel(GenericLikelihoodModel):
         method = str(kwargs.get("method", "newton")).lower()
         attempts: list[dict[str, Any]] = [dict(kwargs)]
         if method == "newton":
+            # A fixed diagonal ridge can overwhelm curvature for small-unit
+            # regressors. Singular Newton systems still use the fallback fits.
+            if self._score is not None:
+                attempts[0].setdefault("ridge_factor", 0.0)
             fallback = {key: value for key, value in kwargs.items() if key != "tol"}
             attempts.append({**fallback, "method": "bfgs"})
             attempts.append({**fallback, "method": "nm"})
@@ -635,7 +661,12 @@ class _MLLimitedBase(_DiscreteBase):
     def _score_with(
         self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
     ) -> np.ndarray:
-        """Closed-form gradient of the total log-likelihood.
+        return self._score_rows_with(exog, endog, theta).sum(axis=0)
+
+    def _score_rows_with(
+        self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
+    ) -> np.ndarray:
+        """Closed-form per-observation gradients.
 
         Subclasses that provide it get an accurate observed-information
         covariance; the default raises so a subclass cannot silently fall back to
@@ -668,6 +699,8 @@ class _MLLimitedBase(_DiscreteBase):
 
         def objective(parameters: np.ndarray) -> float:
             values = np.asarray(self._loglike_with(ones, self._y, parameters))
+            if getattr(self, "_pweight", None) is not None:
+                values = self._pweight * values
             total = float(np.sum(values)) if np.all(np.isfinite(values)) else -np.inf
             return -total if np.isfinite(total) else 1e12
 
@@ -957,9 +990,26 @@ class _MLLimitedBase(_DiscreteBase):
         observations = self._y.size
         predictors = self._X.shape[1]
 
+        cluster_count = None
+        if canonical == "cluster":
+            groups = np.asarray(_cluster_groups(dict(cov_kwds or {}))).reshape(-1)
+            mask = getattr(self, "_sample_mask", None)
+            if mask is not None and groups.size == mask.size:
+                groups = groups[mask]
+            cov_kwds = {"groups": groups}
+            cluster_count = np.unique(groups).size
+
+        analytic = self._has_closed_form_score
+        het = getattr(self, "_heteroskedastic", None)
+        units = _limited_column_scales(self._X) if analytic else np.ones(predictors)
+        design = self._X / units
+
+        def gradient(theta: np.ndarray) -> np.ndarray:
+            return -weights @ self._score_rows_with(design, self._y, theta)
+
         def row_loglike(theta: np.ndarray) -> np.ndarray:
             return np.asarray(
-                self._loglike_with(self._X, self._y, np.asarray(theta, dtype=float)),
+                self._loglike_with(design, self._y, np.asarray(theta, dtype=float)),
                 dtype=float,
             )
 
@@ -976,23 +1026,29 @@ class _MLLimitedBase(_DiscreteBase):
         # `_dispersion` attribute at all, so a bare `self._dispersion` raised AttributeError there.
         _dispersion = getattr(self, "_dispersion", None)
         extra = _dispersion.shape[1] if _dispersion is not None else 1
+        if het is not None:
+            extra = het.shape[1]
         start = np.zeros(predictors + extra)
-        slopes, *_ = np.linalg.lstsq(self._X, self._y, rcond=None)
+        slopes, *_ = np.linalg.lstsq(design, self._y, rcond=None)
         start[:predictors] = slopes
-        start[predictors] = np.log(max(float(np.std(self._y - self._X @ slopes)), 1e-8))
+        start[predictors] = np.log(max(float(np.std(self._y - design @ slopes)), 1e-8))
 
         result = optimize.minimize(
-            objective, start, method="BFGS",
+            objective, start, method="BFGS", jac=gradient if analytic else None,
             options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
         )
         theta = np.asarray(result.x, dtype=float)
 
         # Newton polish: the censored likelihood is badly scaled, so BFGS alone stops short.
         for _ in range(12):
-            gradient = _limited_gradient(objective, theta)
-            hessian = _limited_hessian(objective, theta)
+            if analytic:
+                grad = gradient(theta)
+                hessian = numerical_hessian(objective, theta, gradient=gradient)
+            else:
+                grad = _limited_gradient(objective, theta)
+                hessian = _limited_hessian(objective, theta)
             try:
-                step = np.linalg.solve(hessian, gradient)
+                step = np.linalg.solve(hessian, grad)
             except np.linalg.LinAlgError:
                 break
             candidate = theta - step
@@ -1003,36 +1059,43 @@ class _MLLimitedBase(_DiscreteBase):
                 break
 
         # Per-observation scores of the WEIGHTED likelihood.
-        scores = np.zeros((observations, predictors + 1))
-        for position in range(predictors + 1):
-            delta = 1e-6 * max(abs(theta[position]), 1e-6)
-            up, down = theta.copy(), theta.copy()
-            up[position] += delta
-            down[position] -= delta
-            scores[:, position] = (row_loglike(up) - row_loglike(down)) / (2.0 * delta)
-        weighted_scores = scores * weights[:, None]
+        size = theta.size
+        if analytic:
+            weighted_scores = self._score_rows_with(design, self._y, theta) * weights[:, None]
+            information = numerical_hessian(objective, theta, gradient=gradient)
+        else:
+            scores = np.zeros((observations, predictors + 1))
+            for position in range(predictors + 1):
+                delta = 1e-6 * max(abs(theta[position]), 1e-6)
+                up, down = theta.copy(), theta.copy()
+                up[position] += delta
+                down[position] -= delta
+                scores[:, position] = (row_loglike(up) - row_loglike(down)) / (2.0 * delta)
+            weighted_scores = scores * weights[:, None]
 
-        # BREAD from ROW-weighted information (section 13.28's fix).
-        size = predictors + 1
-        information = np.zeros((size, size))
-        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
-        for i in range(size):
-            for j in range(i, size):
-                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
-                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
-                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
-                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
-                second = (row_loglike(uu) - row_loglike(ud) - row_loglike(du) + row_loglike(dd)) / (
-                    4.0 * steps[i] * steps[j]
-                )
-                information[i, j] = information[j, i] = -float((weights * second).sum())
+            # BREAD from ROW-weighted information (section 13.28's fix).
+            size = predictors + 1
+            information = np.zeros((size, size))
+            steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
+            for i in range(size):
+                for j in range(i, size):
+                    uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
+                    ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
+                    du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
+                    dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
+                    second = (row_loglike(uu) - row_loglike(ud) - row_loglike(du) + row_loglike(dd)) / (
+                        4.0 * steps[i] * steps[j]
+                    )
+                    information[i, j] = information[j, i] = -float((weights * second).sum())
 
         inverse = np.linalg.inv(information)
         covariance = self._limited_vce(
             inverse, weighted_scores, weights, canonical, cov_kwds, weight_type, observations, theta
         )
 
-        beta = theta[:predictors]
+        conversion = np.r_[1 / units, np.ones(extra)]
+        covariance = covariance * conversion[:, None] * conversion
+        beta = theta[:predictors] / units
         log_sigma = float(theta[predictors])
         sigma = float(np.exp(log_sigma))
 
@@ -1043,14 +1106,12 @@ class _MLLimitedBase(_DiscreteBase):
         reports_log_scale = "lnsigma" in str(self._scale_name).lower()
         jacobian = 1.0 if reports_log_scale else sigma
 
-        full_covariance = np.zeros((size, size), dtype=float)
-        full_covariance[:predictors, :predictors] = covariance[:predictors, :predictors]
-        full_covariance[:predictors, predictors] = covariance[:predictors, predictors] * jacobian
-        full_covariance[predictors, :predictors] = covariance[predictors, :predictors] * jacobian
-        full_covariance[predictors, predictors] = covariance[predictors, predictors] * jacobian**2
+        full_covariance = covariance.copy()
+        full_covariance[predictors, :] *= jacobian
+        full_covariance[:, predictors] *= jacobian
 
         reported_scale = log_sigma if reports_log_scale else sigma
-        params = np.concatenate([beta, [reported_scale]])
+        params = np.concatenate([beta, [reported_scale], theta[predictors + 1:]])
         loglike = float((weights * row_loglike(theta)).sum())
 
         # e(vce) MUST FOLLOW THE REQUEST. A literal "robust" reported every weighted fit as a
@@ -1081,12 +1142,8 @@ class _MLLimitedBase(_DiscreteBase):
             "converged": 1,
             "method": self._stata_command,
         }
-        # e(vce)/e(vcetype) ARE PART OF THE CONTRACT and this family published neither on the
-        # unweighted path, so `result.e["vce"]` raised KeyError while e(b)/e(V) were correct.
-        e["vce"] = str(canonical or "nonrobust").strip().lower()
-        if e["vce"] in ("iid", "nonrobust"):
-            e["vce"] = "oim"
-        e["vcetype"] = "" if e["vce"] == "oim" else "Robust"
+        if cluster_count is not None:
+            e["N_clust"] = cluster_count
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
@@ -1100,7 +1157,27 @@ class _MLLimitedBase(_DiscreteBase):
         if _upper is not None and np.asarray(_upper).size == 1:
             e["ul_opt"] = float(np.asarray(_upper).reshape(-1)[0])
 
-        names = list(self._param_names) + [self._scale_name]
+        names = list(self._param_names) + self._extra_param_names(extra)
+        if self._stata_command in ("truncreg", "intreg"):
+            positions = _slope_positions(names[:predictors])
+            df = len(positions)
+            interval = self._stata_command == "intreg"
+            lr = het is None and vce_label == "opg" and (interval or self._lrmodel_requested)
+            if het is None and (interval or lr):
+                e["ll_0"] = self._null_loglike()
+            statistic = (2 * (loglike - e["ll_0"]) if lr and df
+                         else _wald_statistic(params, full_covariance, positions))
+            e.update(df_m=df, chi2=statistic, chi2type="LR" if lr else "Wald",
+                     p=_chi2_pvalue(statistic, df), k_eq=2, k_aux=1,
+                     rank=int(np.linalg.matrix_rank(full_covariance)))
+            if interval:
+                e.update(_interval_counts(self))
+            if het is not None:
+                e["k"] = size
+                e.pop("sigma")
+                e.pop("k_aux")
+            elif interval:
+                e["se_sigma"] = sigma * float(np.sqrt(max(full_covariance[-1, -1], 0.0)))
         return StataResults(
             params=params,
             param_names=names,
@@ -1109,7 +1186,7 @@ class _MLLimitedBase(_DiscreteBase):
             fittedvalues=self._X @ beta,
             nobs=observations,
             df_resid=float(observations - predictors - 1),
-            df_model=float(predictors),
+            df_model=float(e["df_m"]),
             dist="z",
             model_name=self._stata_command,
             cov_type=vce_label,
@@ -1169,6 +1246,8 @@ class _MLLimitedBase(_DiscreteBase):
         # MEASURED on StataNow 19.5, `truncreg y x, ll(0.5) lrmodel` reports the same e(ll) -261.69402
         # with a different e(chi2) -- 41.737886 against the Wald 32.118619. The flag is remembered on
         # the instance because `_model_test` builds the statistic later and takes no such parameter.
+        if self._stata_command == "intreg" and hasattr(self, "_sample_mask"):
+            self, cov_kwds = self._interval_sample(het, cov_type, cov_kwds)
         self._lrmodel_requested = bool(lrmodel)
         # ``intreg ... , het(varlist)`` IS A DIFFERENT MODEL, NOT A DISPLAY OPTION. MEASURED on StataNow 19.5:
         # the fit splits into TWO equations -- `model` (the mean) and `lnsigma` (the log scale, regressed on the
@@ -1192,18 +1271,17 @@ class _MLLimitedBase(_DiscreteBase):
                     f"{self._stata_command}: het() names column(s) not in the data: "
                     + ", ".join(_missing)
                 )
-            _rows = self._model_data.index
-            # THE DESIGN MUST COVER THE ESTIMATION SAMPLE, which is what `_lower` describes -- using
-            # the frame's index directly can be longer than the rows the likelihood sees, and the
-            # matmul then fails on a length mismatch rather than on anything statistical.
-            _n = int(np.asarray(self._lower).size)
-            _rows = self._model_data.index[-_n:] if len(self._model_data) >= _n else self._model_data.index
             self._heteroskedastic = np.column_stack(
-                [np.ones(_n)]
-                + [self._model_data.loc[_rows, name].to_numpy(float)[-_n:] for name in _het_names]
+                [np.ones(self._y.size), self._model_data[_het_names].to_numpy(float)]
             )
             self._heteroskedastic_names = list(_het_names)
         requested = "nonrobust" if cov_type is None else str(cov_type).strip()
+
+        if self._stata_command == "truncreg" and lrmodel and (
+            requested.lower() in ("robust", "hc0", "hc1", "cluster")
+            or getattr(self, "_pweight", None) is not None
+        ):
+            raise ConsistencyError("truncreg: lrmodel cannot be combined with robust or clustered VCE")
 
         if getattr(self, "_pweight", None) is not None:
             # A sampling-weight fit is ROBUST BY CONSTRUCTION (Stata stores e(vce)="robust"), so this
@@ -1243,7 +1321,9 @@ class _MLLimitedBase(_DiscreteBase):
             return self._limited_resampling(
                 requested.lower(), maxiter=maxiter, tol=tol, strict=strict
             )
-        if requested.lower() != "nonrobust":
+        if requested.lower() != "nonrobust" or (
+            self._heteroskedastic is not None and constraints is None and not eform
+        ):
             # ROBUST/CLUSTER/OPG RUN THROUGH THE UNIFIED WEIGHTED ROUTINE with unit weights. It is
             # the same bread and the same per-observation scores the weighted path already built, so
             # duplicating the sandwich here would be a second implementation to keep in step.
@@ -1460,7 +1540,16 @@ def _collapse_constant_limit(value: Any, data: Any) -> Any:
     return value
 
 
-def _resolve_limit_argument(value: Any, data: Any, index: Any, role: str) -> Any:
+def _limited_design(formula: str, data: pd.DataFrame):
+    """Use positional row IDs internally, retaining the caller's labels on output."""
+    positional = data.copy(deep=False)
+    positional.index = pd.RangeIndex(len(data))
+    design, names, kept = build_design(formula, positional)
+    positions = np.asarray(kept, dtype=int)
+    return design, names, positions
+
+
+def _resolve_limit_argument(value: Any, data: Any, role: str) -> Any:
     """Turn a ``ll()``/``ul()`` argument into a scalar or a per-observation vector.
 
     A NUMBER (or ``None``) passes through; a STRING names a column, and the values are taken on the
@@ -1475,7 +1564,41 @@ def _resolve_limit_argument(value: Any, data: Any, index: Any, role: str) -> Any
             f"truncreg: {role} names {value!r}, which is not in the data; columns are "
             f"{list(data.columns)}"
         )
-    return data.loc[index, value].to_numpy(dtype=float)
+    return data[value].to_numpy(dtype=float)
+
+
+_TAIL_NODES, _TAIL_WEIGHTS = np.polynomial.legendre.leggauss(32)
+
+
+def _truncated_tail_terms(y, lower, upper, distance, sigma, right):
+    """Conditional log density and scores measured from the nearer tail boundary."""
+    # Reflect the left tail. The density at excess d is proportional to
+    # exp(-x*d - d**2/2), with x the standardized distance to the boundary.
+    x = distance
+    d = np.where(right, y - lower, upper - y) / sigma
+    width = (upper - lower) / sigma
+    mean = mills_excess(x)
+    second = 1 + x * mean  # E[d * (2*x + d)]
+    log_integral = -np.log(x + mean)
+
+    # Beyond x*width = 48 the omitted exponential tail contributes less
+    # than roundoff even to the second moment. For closer finite bounds,
+    # integrate in local coordinates so both endpoints remain distinct.
+    finite = width < 48 / x
+    if finite.any():
+        w = width[finite, None]
+        nodes = w * ((_TAIL_NODES + 1) / 2)
+        shifted_square = nodes * (2 * x[finite, None] + nodes)
+        weights = _TAIL_WEIGHTS * np.exp(-0.5 * shifted_square)
+        total = weights.sum(axis=1)
+        log_integral[finite] = np.log(w[:, 0]) + np.log(total / 2)
+        mean[finite] = (weights * nodes).sum(axis=1) / total
+        second[finite] = (weights * shifted_square).sum(axis=1) / total
+
+    square = d * (2 * x + d)
+    log_density = -np.log(sigma) - 0.5 * square - log_integral
+    location = np.where(right, 1.0, -1.0) * (d - mean) / sigma
+    return log_density, location, square - second
 
 
 class TruncatedRegress(_MLLimitedBase):
@@ -1579,8 +1702,9 @@ class TruncatedRegress(_MLLimitedBase):
         super().__init__(
             response[kept], design[kept], param_names=param_names
         )
-        self._lower = lower
-        self._upper = upper
+        self._sample_mask = kept
+        self._lower = np.asarray(lower)[kept] if np.ndim(lower) else lower
+        self._upper = np.asarray(upper)[kept] if np.ndim(upper) else upper
         #: The CALLER'S raw limits. `from_formula` resolves a column name into an ARRAY, and that
         #: array has the ORIGINAL row count -- replaying it onto a reduced frame raises a broadcast
         #: error, which is what made every resampling refit fail silently.
@@ -1623,41 +1747,27 @@ class TruncatedRegress(_MLLimitedBase):
             raise TypeError("data must be a pandas DataFrame")
         if subset is not None:
             data = data.loc[subset]
-        # KEEP THE CALLER'S LABELS. The reset that used to sit here normalised the index for the positional indexing
-        # build_design returns, but it renumbered the rows and destroyed the link from a residual back to its source row --
-        # the loss Stata's e(sample) prevents. MEASURED on a labelled frame, truncreg recorded model_data.index as
-        # [0, 1, 2] with none of the caller's labels.
-        #
-        # `kept_index` ARE LABELS here (build_design returns the frame's own index for this estimator), which is why
-        # .loc below is correct and only the reset had to go. Round 183's linear.py case was the opposite -- there the
-        # positions came back from patsy -- and using .iloc here raised "invalid literal for int() with base 10: 'o0'".
-
         lhs = formula.split("~", 1)[0].strip()
         if lhs not in data.columns:
             raise ConsistencyError(
                 f"truncreg: the left-hand side must be a plain column name, got {lhs!r}"
             )
-        X, names, kept_index = build_design(formula, data)
-        y = data.loc[kept_index, lhs].to_numpy(dtype=float)
-        # ``_model_data`` must describe the estimation sample, which drops the
-        # observations outside the truncation limits in ``__init__``.
-        frame = data.loc[kept_index].copy()
-        # `ll(varname)` / `ul(varname)`: A STRING NAMES A COLUMN, so the limits become PER-OBSERVATION.
-        # MEASURED on StataNow 19.5 (400 rows, per-row lower limits): x 5.2383305, _cons -12.75907,
-        # /sigma 2.9008899, e(ll) -207.60081 and e(N) 400 -- against 1.3120837 / -1.4796169 /
-        # 1.5593569 / -248.85799 / 337 for the scalar case. Stata keeps EVERY row in the variable form
-        # because the limit varies per observation, so nothing is dropped.
+        X, names, positions = _limited_design(formula, data)
+        frame = data.iloc[positions]
+        y = frame[lhs].to_numpy(dtype=float)
         # THE CALLER'S RAW ARGUMENTS, captured BEFORE the resolver turns a column name into an
         # ARRAY. Replaying the resolved array onto a reduced frame fails: its length is the original
         # row count, so the refit raises a broadcast error and every replicate is discarded.
         _raw_limit_lower = lower
         _raw_limit_upper = upper
-        lower = _resolve_limit_argument(lower, data, kept_index, "lower")
-        upper = _resolve_limit_argument(upper, data, kept_index, "upper")
+        lower = _resolve_limit_argument(lower, frame, "lower")
+        upper = _resolve_limit_argument(upper, frame, "upper")
         model = cls(y, X, lower=lower, upper=upper, param_names=names)
         model._raw_limits_from_formula = (_raw_limit_lower, _raw_limit_upper)
         mask = _truncation_mask(y, lower, upper)
         model._model_data = frame.loc[np.asarray(mask, dtype=bool)].copy()
+        model._sample_mask = np.zeros(len(data), dtype=bool)
+        model._sample_mask[positions[mask]] = True
         # THE WEIGHTS MUST BE FILTERED BY THE SAME MASK. `__init__` drops the truncated-out rows, so an
         # unfiltered weight vector would keep the right LENGTH while pairing weights with the wrong
         # observations -- a silent misalignment no shape check can detect.
@@ -1673,7 +1783,7 @@ class TruncatedRegress(_MLLimitedBase):
                     f"truncreg: pweight names {pweight!r}, which is not in the data; columns are "
                     f"{list(data.columns)}"
                 )
-            selected = data.loc[kept_index, pweight].to_numpy(dtype=float)[mask]
+            selected = frame[pweight].to_numpy(dtype=float)[mask]
             if np.any(selected <= 0.0):
                 raise ConsistencyError("truncreg: pweight values must be strictly positive")
             model._pweight = selected
@@ -1699,7 +1809,7 @@ class TruncatedRegress(_MLLimitedBase):
                     f"truncreg: offset names {offset!r}, which is not in the data; columns are "
                     f"{list(data.columns)}"
                 )
-            model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)[mask]
+            model._offset = frame[offset].to_numpy(dtype=float)[mask]
         # THE ESTIMATION FRAME AND FORMULA, for the resampling VCEs: a jackknife refit re-runs
         # `from_formula` on a reduced frame. The LIMITS are taken from `_raw_limits`, which
         # `__init__` recorded before a column name was turned into an array.
@@ -1744,12 +1854,19 @@ class TruncatedRegress(_MLLimitedBase):
             log_mass = _interval_log_mass(z_lower, z_upper)
 
         with np.errstate(invalid="ignore"):
-            return (
+            result = (
                 -log_sigma
                 - 0.5 * np.log(2.0 * np.pi)
                 - 0.5 * residual**2
                 - log_mass
             )
+        distance = np.maximum(z_lower, -z_upper)
+        tail = distance >= 10
+        if tail.any():
+            result[tail] = _truncated_tail_terms(
+                endog[tail], lower[tail], upper[tail], distance[tail], sigma, z_lower[tail] > 0
+            )[0]
+        return result
 
     def _sigma(self, params: np.ndarray) -> float:
         # ``_rescale_extra_params`` has already exponentiated the reported scale.
@@ -1758,10 +1875,10 @@ class TruncatedRegress(_MLLimitedBase):
     # ------------------------------------------------------- closed-form score
     _has_closed_form_score = True
 
-    def _score_with(
+    def _score_rows_with(
         self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
     ) -> np.ndarray:
-        """Analytic gradient of the total log-likelihood for ``truncreg``.
+        """Per-observation analytic gradients for ``truncreg``.
 
         ``mass_sign = -1``: the density is DIVIDED by the probability of falling
         inside the truncation limits.  Mirrors :meth:`_loglike_with` branch for
@@ -1803,9 +1920,18 @@ class TruncatedRegress(_MLLimitedBase):
                 z_lower, z_upper, _interval_log_mass(z_lower, z_upper)
             )
 
-        return _closed_form_score(
+        distance = np.maximum(z_lower, -z_upper)
+        tail = distance >= 10
+        if tail.any():
+            _, location, scale = _truncated_tail_terms(
+                endog[tail], lower[tail], upper[tail], distance[tail], sigma, z_lower[tail] > 0
+            )
+            # Exclude these rows from the ordinary boundary-ratio calculation.
+            weight_lower[tail] = weight_upper[tail] = residual[tail] = 0.0
+            z_lower[tail], z_upper[tail] = -np.inf, np.inf
+        score = _closed_form_score_rows(
             exog,
-            direct=np.ones_like(xb),
+            direct=~tail,
             residual=residual,
             z_lower=z_lower,
             z_upper=z_upper,
@@ -1814,6 +1940,10 @@ class TruncatedRegress(_MLLimitedBase):
             mass_sign=-1.0,
             sigma=sigma,
         )
+        if tail.any():
+            score[tail, :k] = exog[tail] * location[:, None]
+            score[tail, k] = scale
+        return score
 
     def _rescale_extra_params(
         self, params: np.ndarray, cov: np.ndarray, names: list[str]
@@ -2282,14 +2412,22 @@ class IntervalRegress(_MLLimitedBase):
                     f"intreg: column {column!r} not found in the data"
                 )
 
-        # Build the design matrix from the right-hand side only, borrowing one of
-        # the bound columns as patsy's response so that listwise deletion still
-        # applies to the regressors.
-        X, names, kept_index = build_design(f"{upper_column} ~ {rhs.strip()}", data)
-        lower = data.loc[kept_index, lower_column].to_numpy(dtype=float)
-        upper = data.loc[kept_index, upper_column].to_numpy(dtype=float)
+        # Either endpoint can be missing under censoring. Give the formula
+        # builder a response that is missing only when both endpoints are.
+        response = "_interval_response"
+        while response in data.columns:
+            response += "_"
+        observed = data[upper_column].fillna(data[lower_column])
+        X, names, positions = _limited_design(
+            f"{response} ~ {rhs.strip()}", data.assign(**{response: observed})
+        )
+        frame = data.iloc[positions]
+        lower = frame[lower_column].to_numpy(dtype=float)
+        upper = frame[upper_column].to_numpy(dtype=float)
         model = cls(lower, upper, X, param_names=names)
-        model._model_data = data.loc[kept_index].copy()
+        model._sample_mask = np.zeros(len(data), dtype=bool)
+        model._sample_mask[positions] = True
+        model._model_data = frame.copy()
         model._pweight = None
         if pweight is not None:
             if not isinstance(pweight, str):
@@ -2302,7 +2440,7 @@ class IntervalRegress(_MLLimitedBase):
                     f"intreg: pweight names {pweight!r}, which is not in the data; columns are "
                     f"{list(data.columns)}"
                 )
-            selected = data.loc[kept_index, pweight].to_numpy(dtype=float)
+            selected = frame[pweight].to_numpy(dtype=float)
             if np.any(selected <= 0.0):
                 raise ConsistencyError("intreg: pweight values must be strictly positive")
             model._pweight = selected
@@ -2321,10 +2459,45 @@ class IntervalRegress(_MLLimitedBase):
                 raise ConsistencyError(
                     f"intreg: offset names {offset!r}, which is not in the data; columns are {list(data.columns)}"
                 )
-            model._offset = data.loc[kept_index, offset].to_numpy(dtype=float)
+            model._offset = frame[offset].to_numpy(dtype=float)
         return model
 
     # ------------------------------------------------------------ likelihood
+    def _interval_sample(self, het, cov_type, cov_kwds):
+        """Align fit-specific variables without changing the sample of later fits."""
+        from copy import copy
+
+        names = [het] if isinstance(het, str) else list(() if het is None else het)
+        keep = np.ones(self._y.size, dtype=bool)
+        for name in names:
+            if name not in self._model_data:
+                raise ValueError(f"intreg: het() names column not in the data: {name}")
+            keep &= self._model_data[name].notna().to_numpy()
+        for values in (self._offset, self._pweight):
+            if values is not None:
+                keep &= np.isfinite(values)
+        if str(cov_type).strip().lower() == "cluster":
+            groups = np.asarray(_cluster_groups(dict(cov_kwds or {}))).reshape(-1)
+            if groups.size == self._sample_mask.size:
+                groups = groups[self._sample_mask]
+            if groups.size == keep.size:
+                keep &= pd.notna(groups)
+                cov_kwds = {"groups": groups[keep]}
+            elif groups.size != keep.sum():
+                raise ConsistencyError("intreg: cluster groups do not match the estimation sample")
+        if not keep.any():
+            raise ConsistencyError("intreg: no observations remain after excluding missing values")
+        model = copy(self)
+        if not keep.all():
+            model._sample_mask = self._sample_mask.copy()
+            model._sample_mask[self._sample_mask] = keep
+            model._model_data = self._model_data.iloc[keep]
+            for attr in ("_X", "_y", "_lower", "_upper", "_offset", "_pweight"):
+                values = getattr(self, attr)
+                if values is not None:
+                    setattr(model, attr, values[keep])
+        return model, cov_kwds
+
     def _offset_values(self, rows: int):
         """The known offset added to the linear predictor, or 0.0 when none was supplied."""
 
@@ -2416,16 +2589,17 @@ class IntervalRegress(_MLLimitedBase):
             # an observation from poisoning the sum, and `matches the formula's
             # limit of log(1) = 0.
             if exact.any():
-                values[exact] = stats.norm.logpdf(z_lower[exact]) - log_sigma
+                exact_scale = log_sigma if _design is None else log_sigma[exact]
+                values[exact] = stats.norm.logpdf(z_lower[exact]) - exact_scale
         return values
 
     # ------------------------------------------------------- closed-form score
     _has_closed_form_score = True
 
-    def _score_with(
+    def _score_rows_with(
         self, exog: np.ndarray, endog: np.ndarray, theta: np.ndarray
     ) -> np.ndarray:
-        """Analytic gradient of the total log-likelihood for ``intreg``.
+        """Per-observation analytic gradients for ``intreg``.
 
         ``mass_sign = +1``: the contribution IS the interval mass.  An
         exactly-observed row (``lower == upper``) instead contributes the density
@@ -2437,7 +2611,8 @@ class IntervalRegress(_MLLimitedBase):
 
         theta = np.asarray(theta, dtype=float)
         k = exog.shape[1]
-        sigma = float(np.exp(float(theta[k])))
+        het = getattr(self, "_heteroskedastic", None)
+        sigma = np.exp(theta[k] if het is None else het @ theta[k:])
         _exog = np.asarray(exog, dtype=float)
         xb = _exog @ theta[:k] + self._offset_values(_exog.shape[0])
 
@@ -2478,7 +2653,7 @@ class IntervalRegress(_MLLimitedBase):
                     log_ndtr(-z_lower[only_lower]),
                 )[1]
 
-        return _closed_form_score(
+        rows = _closed_form_score_rows(
             exog,
             direct=direct,
             residual=residual,
@@ -2489,6 +2664,9 @@ class IntervalRegress(_MLLimitedBase):
             mass_sign=1.0,
             sigma=sigma,
         )
+        if het is None:
+            return rows
+        return np.column_stack([rows[:, :k], rows[:, k:] * het])
 
     def _model_test(
         self, params: np.ndarray, cov: np.ndarray, names: Sequence[str], llf: float
@@ -2514,6 +2692,14 @@ class IntervalRegress(_MLLimitedBase):
 
 
 # ------------------------------------------------------- two-step plumbing
+
+
+def _retain_selection_design(result, design, selected=None):
+    """Keep expanded factor columns and original row order for prediction."""
+    result.selection_design = np.array(design, dtype=float, copy=True)
+    if selected is not None:
+        result.selection_mask = np.array(selected, dtype=bool, copy=True)
+    return result
 
 
 def _split_equation(formula: str, keyword: str, command: str) -> tuple[str, str]:
@@ -2553,11 +2739,27 @@ def _split_equation(formula: str, keyword: str, command: str) -> tuple[str, str]
             f"{formula!r}"
         )
     inner = tail[:-1]
-    if ")" in inner:
-        raise ConsistencyError(
-            f"{command}: unsupported nested parentheses inside {keyword}(...) "
-            f"in {formula!r}"
-        )
+    # Allow factor calls and grouped interactions while keeping the equation
+    # block final. Tokenization ignores parentheses inside quoted base levels.
+    import io
+    import tokenize
+
+    depth = 0
+    separators = 0
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(inner).readline):
+            if token.string == "~":
+                separators += 1
+            elif token.string == "(":
+                depth += 1
+            elif token.string == ")":
+                depth -= 1
+                if depth < 0:
+                    break
+    except (tokenize.TokenError, IndentationError) as exc:
+        raise ConsistencyError(f"{command}: malformed {keyword}(...) in {formula!r}") from exc
+    if depth or separators != 1:
+        raise ConsistencyError(f"{command}: malformed {keyword}(...) in {formula!r}")
     if not head.endswith("+"):
         raise ConsistencyError(
             f"{command}: expected '+' before {keyword}(...), as in "
@@ -2631,20 +2833,17 @@ def _heckman_two_step_covariance(
 
     selected_count = int(selected.sum())
     if selected_count == 0 or A.shape[0] != selected_count:
-        raise ValueError("hedkman: the outcome design must be given on the selected rows only")
+        raise ValueError("heckman: the outcome design must be given on the selected rows only")
 
-    delthat = (mills * (mills + index))[selected]
-    cross_inverse = np.linalg.inv(A.T @ A)
-
-    # F: weighted cross-product of the outcome regressors with the selection regressors.
-    F = (A * delthat[:, None]).T @ Z
-
-    Q = rho**2 * F @ probit_covariance @ F.T
-
-    rho2del = 1.0 - rho**2 * delthat
-    VBm = (A * rho2del[:, None]).T @ A
-
-    return sigma**2 * cross_inverse @ (VBm + Q) @ cross_inverse
+    delthat = mills_curvature(index, mills)[selected]
+    # Absorb both outer inverses into (A'A)^-1 A' via QR. Forming A'A
+    # squares the condition number when a predictor has a large offset.
+    q, r = np.linalg.qr(A, mode="reduced")
+    influence = np.linalg.solve(r, q.T)
+    adjusted = (influence * delthat) @ Z
+    correction = rho**2 * adjusted @ probit_covariance @ adjusted.T
+    conditional = (influence * (1.0 - rho**2 * delthat)) @ influence.T
+    return sigma**2 * (conditional + correction)
 
 
 def _etregress_poutcomes_row_scores(
@@ -2659,8 +2858,6 @@ def _etregress_poutcomes_row_scores(
     rather than ~0: max absolute difference 8.27e-08. Checking at the optimum would prove nothing, since every
     score vanishes there -- error.md #37.
     """
-
-    from scipy import special
 
     k = X.shape[1]
     m = Z.shape[1]
@@ -2683,8 +2880,7 @@ def _etregress_poutcomes_row_scores(
     eta = u / d
     sign = 2.0 * arm - 1.0
 
-    log_ratio = -0.5 * eta**2 - 0.5 * np.log(2.0 * np.pi) - special.log_ndtr(sign * eta)
-    lam = sign * np.exp(log_ratio)
+    lam = sign * inverse_mills(sign * eta)
 
     scores = np.empty((residual.size, k + m + 4), dtype=float)
     scores[:, :k] = X * (residual / sigma**2 - lam * rho / (sigma * d))[:, None]
@@ -2902,8 +3098,6 @@ def _etregress_ml_row_scores(
       vanishes, so a sign error is invisible there (error.md #37).
     """
 
-    from scipy import special
-
     k = X.shape[1]
     m = Z.shape[1]
     b = np.asarray(theta[:k], dtype=float)
@@ -2921,8 +3115,7 @@ def _etregress_ml_row_scores(
     eta = u / d
     sign = 2.0 * np.asarray(treated, dtype=float) - 1.0
 
-    log_ratio = -0.5 * eta**2 - 0.5 * np.log(2.0 * np.pi) - special.log_ndtr(sign * eta)
-    lam = sign * np.exp(log_ratio)
+    lam = sign * inverse_mills(sign * eta)
 
     scores = np.empty((residual.size, k + m + 2), dtype=float)
     scores[:, :k] = X * (residual / sigma**2 - lam * rho / (sigma * d))[:, None]
@@ -3175,8 +3368,6 @@ def _heckman_ml_row_scores(
     of two first differences.
     """
 
-    from scipy import special
-
     k = X.shape[1]
     m = Z.shape[1]
     b = np.asarray(theta[:k], dtype=float)
@@ -3198,10 +3389,8 @@ def _heckman_ml_row_scores(
         selection_index = selection_index + np.asarray(selection_offset, dtype=float).reshape(-1)
     eta = (selection_index + residual * rho / sigma) / np.sqrt(one_minus)
 
-    density_eta = np.exp(-0.5 * eta * eta) / np.sqrt(2.0 * np.pi)
-    M = density_eta / np.maximum(special.ndtr(eta), 1e-300)
-    density_sel = np.exp(-0.5 * selection_index**2) / np.sqrt(2.0 * np.pi)
-    Mp = density_sel / np.maximum(special.ndtr(-selection_index), 1e-300)
+    M = inverse_mills(eta)
+    Mp = inverse_mills(-selection_index)
 
     rr = 1.0 / np.sqrt(one_minus)
     dlr = 4.0 * np.exp(2.0 * tau) / (np.exp(2.0 * tau) + 1.0) ** 2
@@ -3251,9 +3440,38 @@ def _heckman_ml_gradient(
     ).sum(axis=0)
 
 
+def _center_probit_design(Z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return a centered design and the map from its coefficients to original units."""
+    transform = np.eye(Z.shape[1])
+    constants = np.flatnonzero(np.all(Z == 1.0, axis=0))
+    if not constants.size:
+        return Z, transform
+    intercept = constants[0]
+    means = Z.mean(axis=0)
+    means[intercept] = 0.0
+    transform[intercept] -= means
+    return Z - means, transform
+
+
 def _probit_fit(
-    selection: np.ndarray, Z: np.ndarray, *, maxiter: int = 200
+    selection: np.ndarray,
+    Z: np.ndarray,
+    *,
+    maxiter: int = 200,
+    offset: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
+    gamma, covariance, _ = _probit_newton(selection, Z, maxiter=maxiter, offset=offset)
+    return gamma, covariance
+
+
+def _probit_newton(
+    selection: np.ndarray,
+    Z: np.ndarray,
+    *,
+    maxiter: int = 200,
+    offset: np.ndarray | None = None,
+    legacy_transform: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray, float]:
     """Probit by Newton-Raphson with step halving.
 
     A self-contained loop rather than ``statsmodels.Probit``: the first stage
@@ -3266,16 +3484,33 @@ def _probit_fit(
 
     k = Z.shape[1]
     gamma = np.zeros(k)
-    cdf = np.clip(stats.norm.cdf(Z @ gamma), 1e-300, 1.0 - 1e-16)
-    loglike = float(np.sum(selection * np.log(cdf) + (1 - selection) * np.log(1 - cdf)))
+    if legacy_transform is not None:
+        constants = np.flatnonzero(np.all(Z == 1.0, axis=0))
+        share = float(np.mean(selection))
+        if constants.size and 0 < share < 1:
+            gamma[constants[0]] = ndtri(share)
+            if offset is not None:
+                gamma[constants[0]] -= float(np.mean(offset))
+    signed_design = np.where(np.asarray(selection).reshape(-1, 1) > 0.5, Z, -Z)
+    shift = 0.0 if offset is None else np.where(selection > 0.5, offset, -offset)
+    loglike = float(log_ndtr(signed_design @ gamma + shift).sum())
+
+    def derivatives(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # Each log Phi(t) contributes M(t) to the score and -M'(t) to
+        # observed information. No perturbation in regressor units is needed.
+        t = signed_design @ values + shift
+        ratio = inverse_mills(t)
+        weights = mills_curvature(t, ratio)
+        return signed_design.T @ ratio, (signed_design.T * weights) @ signed_design
+
+    def covariance_at(info: np.ndarray) -> np.ndarray:
+        try:
+            return np.linalg.inv(info)
+        except np.linalg.LinAlgError:
+            return np.linalg.pinv(info)
 
     for _ in range(maxiter):
-        index = Z @ gamma
-        cdf = np.clip(stats.norm.cdf(index), 1e-300, 1.0 - 1e-16)
-        pdf = stats.norm.pdf(index)
-        score = Z.T @ ((selection - cdf) * pdf / (cdf * (1.0 - cdf)))
-        weights = pdf**2 / (cdf * (1.0 - cdf))
-        information = (Z.T * weights) @ Z
+        score, information = derivatives(gamma)
         try:
             step = np.linalg.solve(information, score)
         except np.linalg.LinAlgError:
@@ -3286,16 +3521,14 @@ def _probit_fit(
         scale = 1.0
         while scale > 1e-10:
             candidate = gamma + scale * step
-            cand_cdf = np.clip(
-                stats.norm.cdf(Z @ candidate), 1e-300, 1.0 - 1e-16
-            )
-            cand_loglike = float(
-                np.sum(
-                    selection * np.log(cand_cdf)
-                    + (1 - selection) * np.log(1 - cand_cdf)
-                )
-            )
+            cand_loglike = float(log_ndtr(signed_design @ candidate + shift).sum())
             if cand_loglike >= loglike - 1e-14:
+                # Heckman's version 6 probit checks relative steps in original
+                # coefficient units and posts information from before the last update.
+                if legacy_transform is not None and scale == 1.0:
+                    change = np.abs(legacy_transform @ step)
+                    if np.all(change <= 1e-4 * np.abs(legacy_transform @ gamma)):
+                        return candidate, covariance_at(information), loglike
                 gamma = candidate
                 loglike = cand_loglike
                 break
@@ -3303,47 +3536,11 @@ def _probit_fit(
         else:  # pragma: no cover - no improving step means we are at the optimum
             break
 
-        if np.max(np.abs(scale * step)) < 1e-12:
+        if np.max(np.abs(signed_design @ (scale * step))) < 1e-12:
             break
 
-    index = Z @ gamma
-    cdf = np.clip(stats.norm.cdf(index), 1e-300, 1.0 - 1e-16)
-    pdf = stats.norm.pdf(index)
-    # OBSERVED information, not the expected one.
-    #
-    # The expected information for a probit is Z' diag(pdf^2/(Phi(1-Phi))) Z, which is what this
-    # function used. Stata's `probit` reports the OBSERVED information, and the two agree only
-    # asymptotically. On a 600-observation sample:
-    #
-    #     expected information  se [0.06449711, 0.07793239, 0.06549953]   max rel 7.37e-03
-    #     observed information  se [0.06424488, 0.07851124, 0.06579817]   max rel 1.77e-11
-    #     Stata                 se [0.06424488, 0.07851124, 0.06579817]
-    #
-    # The observed form is differenced from the closed-form score below. An analytic second derivative
-    # was attempted and was wrong by 6.3% -- worse than the approximation it replaced -- so it is not
-    # used. A central difference of a verified first derivative is accurate to roughly eps/h and this
-    # matrix is only k x k with k the number of selection regressors, so the cost is negligible next to
-    # the probit iteration that precedes it.
-    def score(values: np.ndarray) -> np.ndarray:
-        eta = Z @ values
-        eta_cdf = np.clip(stats.norm.cdf(eta), 1e-300, 1.0 - 1e-16)
-        eta_pdf = stats.norm.pdf(eta)
-        return Z.T @ ((selection - eta_cdf) * eta_pdf / (eta_cdf * (1.0 - eta_cdf)))
-
-    step = 1e-6
-    hessian = np.zeros((k, k))
-    for column in range(k):
-        plus = gamma.copy()
-        minus = gamma.copy()
-        plus[column] += step
-        minus[column] -= step
-        hessian[:, column] = (score(plus) - score(minus)) / (2.0 * step)
-    hessian = (hessian + hessian.T) / 2.0
-    try:
-        covariance = np.linalg.inv(-hessian)
-    except np.linalg.LinAlgError:
-        covariance = np.linalg.pinv(-hessian)
-    return gamma, covariance
+    _, information = derivatives(gamma)
+    return gamma, covariance_at(information), loglike
 
 
 def _check_selection_indicator(
@@ -3494,7 +3691,7 @@ def _heckman_ml_cov_type(cov_type: str | None, method: str) -> str:
 
 
 def _heckman_cluster_groups(
-    cov_kwds: Mapping[str, Any] | None, observations: int
+    cov_kwds: Mapping[str, Any] | None, observations: int, sample: np.ndarray | None = None
 ) -> np.ndarray:
     """Pull and validate the cluster id for a heckman ``cov_type='cluster'`` fit.
 
@@ -3506,6 +3703,8 @@ def _heckman_cluster_groups(
     from westata.estimators.discrete import _cluster_groups
 
     groups = _cluster_groups(cov_kwds)
+    if sample is not None and groups.size == sample.size:
+        groups = groups[sample]
     if groups.size != observations:
         raise ConsistencyError(
             f"heckman: cov_kwds['groups'] has {groups.size} entries but the model has "
@@ -3650,7 +3849,7 @@ def _apply_limited_eform(result: "Any") -> None:
 
 
 def _heckman_offset_vector(
-    source: "str | None", data: "pd.DataFrame", label: str
+    source: "str | None", data: "pd.DataFrame", label: str, *, allow_missing: bool = False
 ) -> "np.ndarray | None":
     """One of ``heckman``'s two offset columns, as an array, or ``None``."""
 
@@ -3666,8 +3865,8 @@ def _heckman_offset_vector(
             f"heckman: {label} names {source!r}, which is not in the data; columns are "
             f"{list(data.columns)}"
         )
-    values = data[source].to_numpy(dtype=float)
-    if not np.all(np.isfinite(values)):
+    values = data[source].to_numpy(dtype=float, na_value=np.nan)
+    if np.isinf(values).any() or (not allow_missing and np.isnan(values).any()):
         raise ConsistencyError(f"heckman: {label} contains missing or non-finite values")
     return values
 
@@ -3745,6 +3944,10 @@ class Heckman:
         self._selected = np.asarray(selected, dtype=bool)
         self._outcome_names = list(outcome_names)
         self._selection_names = list(selection_names)
+        self._reg_offset = self._selection_offset = None
+        self._offset_names = (None, None)
+        self._outcome_available = np.ones(self._y.size, dtype=bool)
+        self._estimation_mask = None
         self._model_data = model_data
 
         if self._X.shape[0] != self._y.size or self._Z.shape[0] != self._y.size:
@@ -3789,19 +3992,31 @@ class Heckman:
                     f"heckman: column {column!r} not found in the data"
                 )
 
-        # The selection equation must see every row, so only its own columns may
-        # be required: a missing outcome is the marker of non-selection.
+        # Selection covariates are required on all rows. Only selected rows
+        # contribute an outcome density and need a complete outcome equation.
+        outcome_rhs = outcome_formula.split("~", 1)[1]
         selection_rhs = selection_formula.split("~", 1)[1]
-        data = _drop_missing(
-            data,
-            [f"{selection_lhs} ~ {selection_rhs}", f"1 ~ {outcome_formula.split('~', 1)[1]}"],
-            command="heckman",
-        )
-
-        outcome_design = _model_matrix(outcome_formula.split("~", 1)[1], data, "heckman")
+        selection_columns = [selection_lhs, *_design_columns(selection_rhs)]
+        selection_columns.extend(name for name in (pweight, selection_offset)
+                                 if isinstance(name, str))
+        outcome_columns = [name for name in _design_columns(outcome_rhs) if name in data]
+        required = [outcome_lhs, *outcome_columns]
+        if isinstance(offset, str) and offset in data:
+            required.append(offset)
+        complete = data[[name for name in selection_columns if name in data]].notna().all(axis=1)
+        keep = complete & (data[selection_lhs].eq(0) | data[required].notna().all(axis=1))
+        if not keep.any():
+            raise ConsistencyError("heckman: no complete observations for estimation")
+        data = data.loc[keep]
+        available = data[outcome_columns].notna().all(axis=1).to_numpy()
+        design, outcome_names = _model_matrix(outcome_rhs, data.loc[available], "heckman")
+        # Zero padding is internal only. Missing outcome predictors must not
+        # contaminate matrix products for the selection score.
+        outcome_design = np.zeros((len(data), design.shape[1]))
+        outcome_design[available] = design
         selection_design = _model_matrix(selection_rhs, data, "heckman")
 
-        outcome = data[outcome_lhs].to_numpy(dtype=float)
+        outcome = data[outcome_lhs].to_numpy(dtype=float, na_value=np.nan)
         selected = _check_selection_indicator(
             data[selection_lhs].to_numpy(dtype=float), "heckman", "select"
         )
@@ -3812,14 +4027,16 @@ class Heckman:
 
         model = cls(
             outcome,
-            outcome_design[0],
+            outcome_design,
             data[selection_lhs].to_numpy(dtype=float),
             selection_design[0],
-            outcome_names=outcome_design[1],
+            outcome_names=outcome_names,
             selection_names=selection_design[1],
             selected=selected,
             model_data=data,
         )
+        model._outcome_available = available
+        model._estimation_mask = keep.to_numpy(dtype=bool, na_value=False)
         model._pweight = None
         if pweight is not None:
             if not isinstance(pweight, str):
@@ -3838,13 +4055,32 @@ class Heckman:
             model._pweight = values
         # THE TWO OFFSETS, stored separately: `heckman.sthlp:209,226` puts `offset()` on the
         # regression equation and `select(s = z, offset())` on the selection one.
-        model._reg_offset = _heckman_offset_vector(offset, data, "offset")
+        model._offset_names = (offset, selection_offset)
+        model._reg_offset = _heckman_offset_vector(offset, data, "offset", allow_missing=True)
+        if model._reg_offset is not None:
+            model._reg_offset = np.nan_to_num(model._reg_offset, nan=0.0)
         model._selection_offset = _heckman_offset_vector(
             selection_offset, data, "select() offset"
         )
         return model
 
     # ------------------------------------------------------------------- fit
+    def _attach_offsets(self, result: StataResults) -> StataResults:
+        """Retain each equation's known shift for postestimation."""
+        if not self._outcome_available.all():
+            prediction_design = self._X.copy()
+            prediction_design[~self._outcome_available] = np.nan
+            result.design_matrix = (prediction_design, list(self._outcome_names))
+        if self._reg_offset is not None:
+            result.offset_values = self._model_data[self._offset_names[0]].to_numpy(
+                dtype=float, na_value=np.nan, copy=True
+            )
+            result.e["offset1"] = self._offset_names[0]
+        if self._selection_offset is not None:
+            result.selection_offset_values = self._selection_offset.copy()
+            result.e["offset2"] = self._offset_names[1]
+        return _retain_selection_design(result, self._Z)
+
     def _fit_pweight_ml(self, maxiter: int, tol: float) -> StataResults:
         """Weighted joint ML for the selection model, with Stata's robust VCE.
 
@@ -3885,7 +4121,7 @@ class Heckman:
         observed = np.isfinite(y)
         gamma, _probit_cov = _probit_fit(selection, Z, maxiter=maxiter)
         index = Z @ gamma
-        mills = _mills_ratio(index)
+        mills = inverse_mills(index)
         augmented = np.column_stack([X, mills])
         beta_two_step, _residual = _augmented_regression(y[observed], augmented[observed])
         start_b = np.asarray(beta_two_step[:k], dtype=float)
@@ -3893,73 +4129,39 @@ class Heckman:
         n_observed = int(observed.sum())
         residual_start = y[observed] - X[observed] @ start_b
         rss = float(residual_start @ residual_start)
-        deltabar = float(np.mean((mills * (mills + index))[observed]))
+        deltabar = float(np.mean(mills_curvature(index, mills)[observed]))
         sigma2 = rss / n_observed + float(beta_two_step[-1]) ** 2 * deltabar
         sigma0 = float(np.sqrt(sigma2)) if sigma2 > 0 else 1.0
         rho0 = float(np.clip(float(beta_two_step[-1]) / sigma0, -0.99, 0.99))
         start = np.concatenate(
             [start_b, gamma, [float(np.arctanh(rho0)), float(np.log(sigma0))]]
         )
-        result = optimize.minimize(
-            objective, start, method="BFGS",
-            options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
+        def score_rows(point):
+            return _heckman_ml_row_scores(
+                point, y, X, Z, self._reg_offset, self._selection_offset
+            ) * weights[:, None]
+
+        theta, covariance = _fit_weighted_selection(
+            objective, score_rows, start, observations, maxiter, tol
         )
-        theta = np.asarray(result.x, dtype=float)
 
-        for _ in range(12):
-            gradient = _limited_gradient(objective, theta)
-            hessian = _limited_hessian(objective, theta)
-            try:
-                step = np.linalg.solve(hessian, gradient)
-            except np.linalg.LinAlgError:
-                break
-            candidate = theta - step
-            if not np.all(np.isfinite(candidate)) or objective(candidate) > objective(theta):
-                break
-            theta = candidate
-            if float(np.max(np.abs(step))) < 1e-12:
-                break
-
-        scores = np.asarray(_heckman_ml_row_scores(theta, y, X, Z, self._reg_offset, self._selection_offset), dtype=float)
-        weighted_scores = scores * weights[:, None]
-
-        information = np.zeros((size, size))
-        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
-        for i in range(size):
-            for j in range(i, size):
-                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
-                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
-                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
-                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
-                second = (
-                    _heckman_ml_row_loglike(uu, y, X, Z, self._reg_offset, self._selection_offset)
-                    - _heckman_ml_row_loglike(ud, y, X, Z, self._reg_offset, self._selection_offset)
-                    - _heckman_ml_row_loglike(du, y, X, Z, self._reg_offset, self._selection_offset)
-                    + _heckman_ml_row_loglike(dd, y, X, Z, self._reg_offset, self._selection_offset)
-                ) / (4.0 * steps[i] * steps[j])
-                information[i, j] = information[j, i] = -float((weights * second).sum())
-
-        inverse = np.linalg.inv(information)
-        meat = weighted_scores.T @ weighted_scores
-        factor = observations / (observations - 1.0) if observations > 1 else 1.0
-        covariance = inverse @ meat @ inverse * factor
-
-        # NO DELTA TRANSFORM. Stata reports `athrho` and `lnsigma` -- the very quantities the likelihood
-        # is parameterised in -- so their Jacobian is the IDENTITY. Measured proof: tanh(2.9072464) =
-        # 0.994049 and exp(-0.00746955) = 0.992558, exactly the values my (wrong) transform printed.
-        rho = float(np.tanh(theta[k + m]))
-        sigma = float(np.exp(theta[k + m + 1]))
         params = np.array(theta, dtype=float)
 
         loglike = float((weights * _heckman_ml_row_loglike(theta, y, X, Z, self._reg_offset, self._selection_offset)).sum())
+        positions = _slope_positions(self._outcome_names)
+        wald = _wald_statistic(theta, covariance, positions)
         e: dict[str, Any] = {
             "N": observations,
             "wtype": "pweight",
             "vce": "robust",
             "vcetype": "Robust",
             "ll": loglike,
-            "rho": rho,
-            "sigma": sigma,
+            "N_selected": n_observed,
+            "select_varlist": " ".join(self._selection_names),
+            "chi2type": "Wald",
+            "chi2": wald,
+            "df_m": len(positions),
+            "p": _chi2_pvalue(wald, len(positions)),
             "k": int(size),
             "k_eq": 2,
             "k_dv": 2,
@@ -3967,6 +4169,8 @@ class Heckman:
             "method": "ml",
             "n_select": int(np.isfinite(y).sum()),
         }
+        e.update(_selection_auxiliary(theta, covariance, k + m, False))
+        e.update(_selection_wald_independence(theta, covariance, [k + m]))
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
@@ -3978,19 +4182,24 @@ class Heckman:
             + [f"select:{name}" for name in self._selection_names]
             + ["/athrho", "/lnsigma"]
         )
+        fitted = X @ theta[:k]
+        if self._reg_offset is not None:
+            fitted += self._reg_offset
         return StataResults(
             params=params,
             param_names=names,
             cov=covariance,
-            resid=np.nan_to_num(y - X @ theta[:k]),
-            fittedvalues=X @ theta[:k],
+            resid=np.nan_to_num(y - fitted),
+            fittedvalues=fitted,
             nobs=observations,
             df_resid=float(observations - size),
-            df_model=float(size - 2),
+            df_model=float(len(positions)),
             dist="z",
             model_name="heckman",
             cov_type="robust",
             e=e,
+            design_matrix=(X, list(self._outcome_names)),
+            model_data=self._model_data,
         )
 
     def _fit_ml(
@@ -4001,6 +4210,7 @@ class Heckman:
         maxiter: int,
         strict: bool,
         constraints: Any = None,
+        first: bool = False,
     ) -> StataResults:
         """Joint ML over ``beta``, ``gamma``, ``athrho`` and ``lnsigma`` (Stata's default for ``heckman``).
 
@@ -4018,7 +4228,7 @@ class Heckman:
 
         canonical = _heckman_ml_cov_type(cov_type, "ml")
         groups = (
-            _heckman_cluster_groups(cov_kwds, np.asarray(self._y).reshape(-1).size)
+            _heckman_cluster_groups(cov_kwds, self._y.size, self._estimation_mask)
             if canonical == "cluster"
             else None
         )
@@ -4037,9 +4247,16 @@ class Heckman:
         k = X.shape[1]
         m = Z.shape[1]
 
-        gamma, _probit_cov = _probit_fit(selection, Z, maxiter=maxiter)
-        index = Z @ gamma
-        mills = _mills_ratio(index)
+        centered, transform = _center_probit_design(Z)
+        initial, probit_cov, ll_prob = _probit_newton(
+            selection, centered, maxiter=maxiter, offset=self._selection_offset,
+            legacy_transform=transform,
+        )
+        gamma = transform @ initial
+        index = centered @ initial
+        if self._selection_offset is not None:
+            index += self._selection_offset
+        mills = inverse_mills(index)
         augmented = np.column_stack([X, mills])
         beta_two_step, _residual = _augmented_regression(y[selected], augmented[selected])
         start_b = np.asarray(beta_two_step[:k], dtype=float)
@@ -4047,7 +4264,7 @@ class Heckman:
         n_selected = int(selected.sum())
         resid = y[selected] - X[selected] @ start_b
         rss = float(resid @ resid)
-        deltabar = float(np.mean((mills * (mills + index))[selected]))
+        deltabar = float(np.mean(mills_curvature(index, mills)[selected]))
         sigma2 = rss / n_selected + float(beta_two_step[-1]) ** 2 * deltabar
         sigma0 = float(np.sqrt(sigma2)) if sigma2 > 0 else 1.0
         rho0 = float(np.clip(float(beta_two_step[-1]) / sigma0, -0.99, 0.99))
@@ -4083,11 +4300,13 @@ class Heckman:
             },
         )
         theta = np.asarray(result.x, dtype=float)
-        converged = bool(result.success) or float(
-            np.max(
-            np.abs(_heckman_ml_gradient(theta, y, X, Z, self._reg_offset, self._selection_offset))
+        def score_rows(point):
+            return _heckman_ml_row_scores(point, y, X, Z, self._reg_offset, self._selection_offset)
+
+        theta, scores, information, gradient = _refine_selection_ml(
+            theta, np.eye(theta.size), negative, score_rows
         )
-        ) < 1e-6
+        converged = bool(result.success) or np.max(np.abs(gradient)) < 1e-6
         if not converged:
             message = (
                 f"heckman (method='ml'): the optimiser did not converge "
@@ -4107,38 +4326,6 @@ class Heckman:
         sigma = float(np.exp(lnsigma))
 
         size = theta.size
-        # THE OBSERVED INFORMATION IS A DIFFERENCE OF CLOSED-FORM SCORES, not a difference of
-        # differences. The old code differenced a gradient whose lnsigma component was ITSELF a
-        # central difference of the likelihood, i.e. A was built from a second difference of a sum of
-        # n terms -- the defect error.md #38 records for truncreg/intreg, where it cost 0.5%-0.7% on
-        # every coefficient SE by a different ratio.
-        #
-        # MEASURED effect here, rebuilding e(V) at Stata's own estimates and comparing with Stata's
-        # printed e(V) element by element (max relative difference):
-        #
-        #   step   nested lnsigma     closed-form lnsigma
-        #   1e-4   5.5e-06            5.0e-06
-        #   1e-6   5.9e-04            0.0  (exact to Stata's 17 printed digits)
-        #
-        # The nested version cannot be rescued by shrinking the step: at 1e-6 it is 5.9e-04 and it
-        # gets WORSE, because the inner difference has already lost the digits the outer one needs.
-        # The measured 4.9e-06 floor at coarse steps is where the two happen to cancel.
-        #
-        # 1e-6 is the step that makes the closed form exact here, and it is also stable: at 1e-4 and
-        # 1e-5 the same formula gives 5.0e-06 and 1.0e-05, so the residual is pure roundoff rather
-        # than a step artefact -- which is the check error.md #38 asks for.
-        step = 1e-6 * np.maximum(np.abs(theta), 1.0)
-        jacobian = np.zeros((size, size))
-        for column in range(size):
-            plus = theta.copy()
-            minus = theta.copy()
-            plus[column] += step[column]
-            minus[column] -= step[column]
-            jacobian[:, column] = (
-                _heckman_ml_gradient(plus, y, X, Z, self._reg_offset, self._selection_offset)
-        - _heckman_ml_gradient(minus, y, X, Z, self._reg_offset, self._selection_offset)
-            ) / (2.0 * step[column])
-        information = -(jacobian + jacobian.T) / 2.0
         try:
             bread = np.linalg.inv(information)
         except np.linalg.LinAlgError:
@@ -4147,7 +4334,6 @@ class Heckman:
         # THE MEAT, and the observed information A = -Hessian, are both on the SAME parameter scale
         # as ``theta`` -- [y slopes..., select slopes..., athrho, lnsigma] -- so no delta transform is
         # needed for V: Stata reports e(V) on exactly this scale too.
-        scores = _heckman_ml_row_scores(theta, y, X, Z, self._reg_offset, self._selection_offset)
         # ``n`` for the robust factor is the number of rows in the SCORE MATRIX, i.e. e(N) over both
         # equations -- not n_selected. Asserted rather than assumed so a future change that narrowed
         # the score to the selected subsample would fail loudly here instead of shifting every
@@ -4182,25 +4368,13 @@ class Heckman:
                 )
                 return -float(value) if np.isfinite(value) else 1e12
             def _information(vector):
-                # Difference the CLOSED-FORM score, which is the accurate route the unrestricted
-                # covariance above already takes (differencing the likelihood twice costs digits
-                # to cancellation -- error.md #38).
-                point = np.asarray(vector, dtype=float)
-                step_local = 1e-6 * np.maximum(np.abs(point), 1.0)
-                jac = np.zeros((point.size, point.size))
-                for column in range(point.size):
-                    plus = point.copy()
-                    minus = point.copy()
-                    plus[column] += step_local[column]
-                    minus[column] -= step_local[column]
-                    jac[:, column] = (
-                        _heckman_ml_gradient(plus, y, X, Z, self._reg_offset, self._selection_offset)
-                        - _heckman_ml_gradient(minus, y, X, Z, self._reg_offset, self._selection_offset)
-                    ) / (2.0 * step_local[column])
-                return -(jac + jac.T) / 2.0
+                return _selection_information(np.asarray(vector, dtype=float), score_rows)
 
             theta, restricted_covariance = restricted_fit(
                 _objective, theta, matrix, rhs, _information
+            )
+            scores = _heckman_ml_row_scores(
+                theta, y, X, Z, self._reg_offset, self._selection_offset
             )
             bread = restricted_covariance
             covariance = restricted_covariance
@@ -4340,6 +4514,32 @@ class Heckman:
             "vce": _heckman_vce_label(canonical),
             "vcetype": _heckman_vcetype_label(canonical),
         }
+        slopes = _slope_positions(self._outcome_names)
+        df_model = len(slopes)
+        if constraints is not None:
+            from westata.estimators._constraints import null_space
+            basis = null_space(matrix)
+            slopes = [j for j in slopes if np.linalg.norm(basis[j]) > 1e-12]
+            df_model = int(np.linalg.matrix_rank(basis[slopes])) if slopes else 0
+        wald = _wald_statistic(theta, covariance, slopes)
+        e.update(chi2type="Wald", chi2=wald, df_m=df_model,
+                 p=_chi2_pvalue(wald, df_model), selambda=e["se_lambda"])
+        if canonical != "nonrobust" or constraints is not None:
+            e.update(_selection_wald_independence(theta, covariance, [k + m]))
+        else:
+            # At rho=0 the likelihood factors into selected OLS and full-sample probit.
+            outcome = y[selected].copy()
+            if self._reg_offset is not None:
+                outcome -= self._reg_offset[selected]
+            design = X[selected]
+            errors = outcome - design @ np.linalg.lstsq(design, outcome, rcond=None)[0]
+            ll_reg = -0.5 * n_selected * (1 + np.log(2 * np.pi * (errors @ errors) / n_selected))
+            statistic = float(2 * (llf - ll_reg - ll_prob))
+            e.update(chi2_ct="LR", chi2_c=statistic, df_c=1, p_c=_chi2_pvalue(statistic, 1))
+        if first:
+            e.update(_selection_first_report(
+                centered, selection, ll_prob, initial, probit_cov, self._selection_offset
+            ))
         if n_clusters is not None:
             # "(Std. err. adjusted for 8 clusters in g)" -- measured e(N_clust) = 8 on the reference
             # sample. The count is the FULL-SAMPLE cluster count, which is also the ``G`` in the
@@ -4352,6 +4552,8 @@ class Heckman:
                 e["_cluster_names"] = [cluster_name]
 
         fitted = X @ b
+        if self._reg_offset is not None:
+            fitted += self._reg_offset
         return StataResults(
             params=theta.copy(),
             param_names=names,
@@ -4360,7 +4562,7 @@ class Heckman:
             fittedvalues=np.where(np.isfinite(y), fitted, 0.0),
             nobs=int(y.size),
             df_resid=float(y.size - size),
-            df_model=float(k - 1),
+            df_model=float(df_model),
             dist="z",
             model_name="Heckman selection model",
             cov_type=_heckman_cov_type_label(canonical),
@@ -4425,6 +4627,16 @@ class Heckman:
             method = "twostep"
         normalized = str(method).strip().lower()
 
+        if lrmodel and normalized in ("ml", "mle", "maximumlikelihood") and (
+            constraints is not None or getattr(self, "_pweight", None) is not None
+            or _heckman_ml_cov_type(cov_type, "ml") != "nonrobust"
+            or len(_slope_positions(self._outcome_names)) in (0, len(self._outcome_names))
+        ):
+            raise ConsistencyError(
+                "heckman: lrmodel requires unconstrained ML with an outcome intercept, "
+                "at least one slope, no pweights and conventional covariance"
+            )
+
         if getattr(self, "_pweight", None) is not None:
             # Stata REFUSES pweight under twostep with r(198): "weights, offset(), vce(robust),
             # score(), and vce(cluster clustvar) not allowed with the two-step option". Reproducing
@@ -4445,7 +4657,7 @@ class Heckman:
                 raise ConsistencyError(
                     "heckman: constraints() is not supported together with pweight"
                 )
-            return self._fit_pweight_ml(maxiter, 1e-10)
+            return self._attach_offsets(self._fit_pweight_ml(maxiter, 1e-10))
 
         if normalized in ("ml", "mle", "maximumlikelihood"):
             _ml_result = self._fit_ml(
@@ -4453,42 +4665,29 @@ class Heckman:
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
-                constraints=constraints,
+                constraints=constraints, first=first,
             )
-            # `lrmodel` REPLACES THE WALD TEST OF rho = 0 WITH A LIKELIHOOD-RATIO ONE. MEASURED on
-            # StataNow 19.5: `heckman y x2, select(sel = z) first lrmodel` ends with
-            #
-            #     LR test of indep. eqns. (rho = 0): chi2(1) = 2.63   Prob > chi2 = 0.1046
-            #
-            # The constrained model is the same joint likelihood with rho held at 0 -- the
-            # independent-equations model -- so LR = 2*(ll - ll_rho0) on one degree of freedom.
-            #
-            # IT IS ATTACHED HERE, NOT IN THE SHARED TAIL, because the ML method RETURNS from this
-            # point and never reaches that tail. Wiring it there left the option accepted and inert,
-            # which is the failure mode this project has recorded before.
             if lrmodel:
-                _null_result = self.fit(
-                    cov_type=cov_type,
-                    cov_kwds=cov_kwds,
-                    maxiter=maxiter,
-                    strict=strict,
-                    constraints=list(constraints or []) + ["/athrho = 0"],
-                    method="ml",
+                slopes = _slope_positions(self._outcome_names)
+                null = self._fit_ml(
+                    cov_type=None, cov_kwds=None, maxiter=maxiter, strict=strict,
+                    constraints=[({j: 1.0}, 0.0) for j in slopes],
                 )
-                from scipy import stats as _stats
-
-                _full_ll = float((getattr(_ml_result, "e", {}) or {}).get("ll", float("nan")))
-                _null_ll = float((getattr(_null_result, "e", {}) or {}).get("ll", float("nan")))
-                _chi2 = 2.0 * (_full_ll - _null_ll)
-                _ml_result.e["lr_chi2"] = _chi2
-                _ml_result.e["lr_df"] = 1.0
-                _ml_result.e["lr_p"] = float(_stats.chi2.sf(_chi2, 1.0))
-            if first:
-                _ml_result = _heckman_attach_first_step(self, _ml_result)
-            return _ml_result
+                e = _ml_result.e
+                statistic = 2 * (e["ll"] - null.e["ll"])
+                # Keep the existing lr_* aliases for the independence test.
+                e.update(chi2type="LR", chi2=statistic, ll_0=null.e["ll"],
+                         p=_chi2_pvalue(statistic, len(slopes)),
+                         lr_chi2=e["chi2_c"], lr_df=e["df_c"], lr_p=e["p_c"])
+            return self._attach_offsets(_ml_result)
         if normalized not in ("twostep", "two-step", "2step"):
             raise UnsupportedError(
                 f"heckman: method={method!r} is not implemented; use 'twostep' or 'ml'"
+            )
+        if self._reg_offset is not None or self._selection_offset is not None:
+            raise ConsistencyError(
+                "heckman: offset() in either equation requires method='ml'. "
+                "Stata does not allow offsets with twostep."
             )
         if constraints is not None:
             raise ValueError(
@@ -4513,9 +4712,14 @@ class Heckman:
         # validation: the only value it can return here is "nonrobust".
         _heckman_ml_cov_type(cov_type, "twostep")
 
-        gamma, probit_covariance = _probit_fit(self._s, self._Z, maxiter=maxiter)
-        index = self._Z @ gamma
-        mills = _mills_ratio(index)
+        # Keep both stages in centered coordinates until reporting the probit
+        # block. Transforming earlier loses precision in the VCE correction.
+        Z, transform = _center_probit_design(self._Z)
+        gamma, probit_covariance, ll_prob = _probit_newton(
+            self._s, Z, maxiter=maxiter, legacy_transform=transform
+        )
+        index = Z @ gamma
+        mills = inverse_mills(index)
 
         selected = self._selected
         augmented = np.column_stack([self._X, mills])
@@ -4536,7 +4740,7 @@ class Heckman:
         lam_coef = float(beta[-1])
         m = n_selected
         rss = float(residual @ residual)
-        delta_bar = float(np.mean((mills * (mills + index))[selected]))
+        delta_bar = float(np.mean(mills_curvature(index, mills)[selected]))
         sigma2 = rss / m + lam_coef**2 * delta_bar
         sigma = float(np.sqrt(sigma2)) if sigma2 > 0 else float("nan")
 
@@ -4578,7 +4782,7 @@ class Heckman:
             A=augmented[selected],
             residual=residual,
             selected=selected,
-            Z=self._Z[selected],
+            Z=Z[selected],
             index=index,
             mills=mills,
             rho=float(_rho_for_covariance),
@@ -4598,7 +4802,9 @@ class Heckman:
         #
         # The joint sandwich put select:z1 3.95% away and select:z2 1.41% away, in opposite
         # directions, because it treats gamma as jointly estimated with the outcome equation.
-        covariance[k_beta:, k_beta:] = probit_covariance
+        first_report = _selection_first_report(Z, self._s, ll_prob) if first else {}
+        gamma = transform @ gamma
+        covariance[k_beta:, k_beta:] = transform @ probit_covariance @ transform.T
 
         # Equation-prefixed names keep the two equations' ``_cons`` distinct,
         # mirroring Stata's "y |" / "selected |" blocks and the package-wide
@@ -4745,9 +4951,8 @@ class Heckman:
             design_matrix=(self._X[selected], list(self._outcome_names)),
             model_data=self._model_data,
         )
-        if first:
-            _tail_result = _heckman_attach_first_step(self, _tail_result)
-        return _tail_result
+        _tail_result.e.update(first_report)
+        return _retain_selection_design(_tail_result, self._Z, selected)
 
 
 def _treatment_hazard(
@@ -4996,48 +5201,12 @@ class EndogenousTreatmentRegress:
             start[:k] = slopes
             start[k + m + 1] = np.log(max(float(np.std(y - X @ slopes)), 1e-6))
 
-        result = optimize.minimize(
-            objective, start, method="BFGS",
-            options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
+        def score_rows(point):
+            return _etregress_ml_row_scores(point, y, X, Z, treated) * weights[:, None]
+
+        theta, covariance = _fit_weighted_selection(
+            objective, score_rows, start, observations, maxiter, tol
         )
-        theta = np.asarray(result.x, dtype=float)
-
-        for _ in range(15):
-            gradient = _limited_gradient(objective, theta)
-            hessian = _limited_hessian(objective, theta)
-            try:
-                step = np.linalg.solve(hessian, gradient)
-            except np.linalg.LinAlgError:
-                break
-            candidate = theta - step
-            if not np.all(np.isfinite(candidate)) or objective(candidate) > objective(theta):
-                break
-            theta = candidate
-            if float(np.max(np.abs(step))) < 1e-12:
-                break
-
-        scores = np.asarray(
-            _etregress_ml_row_scores(theta, y, X, Z, treated), dtype=float
-        )
-        weighted_scores = scores * weights[:, None]
-
-        information = np.zeros((size, size))
-        steps = 1e-5 * np.maximum(np.abs(theta), 1.0)
-        for i in range(size):
-            for j in range(i, size):
-                uu = theta.copy(); uu[i] += steps[i]; uu[j] += steps[j]
-                ud = theta.copy(); ud[i] += steps[i]; ud[j] -= steps[j]
-                du = theta.copy(); du[i] -= steps[i]; du[j] += steps[j]
-                dd = theta.copy(); dd[i] -= steps[i]; dd[j] -= steps[j]
-                second = (
-                    row_loglike(uu) - row_loglike(ud) - row_loglike(du) + row_loglike(dd)
-                ) / (4.0 * steps[i] * steps[j])
-                information[i, j] = information[j, i] = -float((weights * second).sum())
-
-        inverse = np.linalg.inv(information)
-        meat = weighted_scores.T @ weighted_scores
-        factor = observations / (observations - 1.0) if observations > 1 else 1.0
-        covariance = inverse @ meat @ inverse * factor
 
         loglike = float((weights * row_loglike(theta)).sum())
         e: dict[str, Any] = {
@@ -5046,8 +5215,6 @@ class EndogenousTreatmentRegress:
             "vce": "robust",
             "vcetype": "Robust",
             "ll": loglike,
-            "rho": float(np.tanh(theta[k + m])),
-            "sigma": float(np.exp(theta[k + m + 1])),
             "k": int(size),
             "k_eq": 2,
             "k_dv": 2,
@@ -5055,6 +5222,13 @@ class EndogenousTreatmentRegress:
             "method": "ml",
             "n_treated": int(treated.sum()),
         }
+        positions = _slope_positions(self._outcome_names)
+        wald = _wald_statistic(theta, covariance, positions)
+        e.update(chi2type="Wald", chi2=wald, df_m=len(positions),
+                 p=_chi2_pvalue(wald, len(positions)),
+                 treat_varlist=" ".join(self._treatment_names))
+        e.update(_selection_auxiliary(theta, covariance, k + m, False))
+        e.update(_selection_wald_independence(theta, covariance, [k + m]))
         response = getattr(self, "_response_name", None)
         if response:
             e["depvar"] = str(response)
@@ -5074,11 +5248,13 @@ class EndogenousTreatmentRegress:
             fittedvalues=X @ theta[:k],
             nobs=observations,
             df_resid=float(observations - size),
-            df_model=float(size - 2),
+            df_model=float(len(positions)),
             dist="z",
             model_name="etregress",
             cov_type="robust",
             e=e,
+            design_matrix=(X, list(self._outcome_names)),
+            model_data=self._model_data,
         )
 
     def _fit_ml(
@@ -5089,6 +5265,7 @@ class EndogenousTreatmentRegress:
         maxiter: int,
         strict: bool,
         constraints: Any = None,
+        first: bool = False,
         poutcomes: bool = False,
     ) -> StataResults:
         """Joint ML over ``beta``, ``gamma``, ``athrho`` and ``lnsigma`` (Stata's default for ``etregress``).
@@ -5123,7 +5300,7 @@ class EndogenousTreatmentRegress:
         m = Z.shape[1]
 
         gamma, _probit_covariance = _probit_fit(treated, Z, maxiter=maxiter)
-        control = self._control_function(gamma, treated)
+        control = self._control_function(Z @ gamma, treated)
         augmented = np.column_stack([X, control])
         beta_cf, _resid = _augmented_regression(y, augmented)
         start_b = np.asarray(beta_cf[:k], dtype=float)
@@ -5132,7 +5309,7 @@ class EndogenousTreatmentRegress:
         residual = y - X @ start_b
         rss = float(residual @ residual)
         index = Z @ gamma
-        mtao = float(np.mean(control * (control + index)))
+        mtao = float(np.mean(mills_curvature(index, control)))
         sigma2 = rss / n + float(beta_cf[-1]) ** 2 * mtao
         sigma0 = float(np.sqrt(sigma2)) if sigma2 > 0 else 1.0
         rho0 = float(np.clip(float(beta_cf[-1]) / sigma0, -0.99, 0.99))
@@ -5245,21 +5422,13 @@ class EndogenousTreatmentRegress:
                     nit=int(getattr(outcome, "nit", 0)),
                     message=f"constraints: {outcome.message}",
                 )
-        if _constraint_matrix is not None:
-            # THE FULL GRADIENT IS NOT ZERO AT A CONSTRAINED OPTIMUM: it is a stationary point of
-            # the REDUCED objective, so the full-gradient test warned even when the fit was exact
-            # (measured: the constrained fit matched Stata to 1.5e-14 and still carried a
-            # `did not converge` RuntimeWarning). Judge convergence on the PROJECTED gradient.
-            from westata.estimators._constraints import null_space as _null_space
+        row_scores = _etregress_poutcomes_row_scores if poutcomes else _etregress_ml_row_scores
+        basis = np.eye(theta.size) if _constraint_matrix is None else _basis
 
-            _projected_gradient = _null_space(_constraint_matrix).T @ _etregress_ml_gradient(
-                theta, y, X, Z, treated
-            )
-            converged = float(np.max(np.abs(_projected_gradient))) < 1e-4
-        else:
-            converged = float(
-                np.max(np.abs(_etregress_ml_gradient(theta, y, X, Z, treated)))
-            ) < 1e-4
+        theta, scores, information, projected = _refine_selection_ml(
+            theta, basis, negative, lambda t: row_scores(t, y, X, Z, treated)
+        )
+        converged = np.max(np.abs(projected), initial=0.0) < 1e-4
         if not converged:
             message = (
                 f"etregress (method='ml'): the optimiser did not converge "
@@ -5272,64 +5441,7 @@ class EndogenousTreatmentRegress:
             warnings.warn(message, RuntimeWarning, stacklevel=3)
 
         b = theta[:k]
-        g = theta[k : k + m]
-        tau = float(theta[k + m])
-        lnsigma = float(theta[k + m + 1])
-        rho = float(np.tanh(tau))
-        sigma = float(np.exp(lnsigma))
-
         size = theta.size
-        scores = _etregress_ml_row_scores(theta, y, X, Z, treated)
-
-        # Observed information A = -Hessian, obtained by differentiating the CLOSED-FORM score. This
-        # replaced a second difference of the numeric gradient, and the change is not cosmetic:
-        #
-        #   se(x)          was 0.05305613  vs Stata 0.05305698   (-1.6e-05)
-        #   se(1.t)        was 0.20745312  vs Stata 0.20765756   (-9.8e-04)
-        #   se(_cons)      was 0.13887089  vs Stata 0.13901005   (-1.0e-03)
-        #   se(/athrho)    was 0.13286846  vs Stata 0.13300510   (-1.0e-03)
-        #
-        # Each by a DIFFERENT ratio, so no scaling factor could have repaired it -- that is the
-        # signature of numerical noise, not of a different model. The numeric gradient is itself a
-        # central difference of the likelihood, so the old code was a second difference of a sum of n
-        # terms and lost the difference of two nearly equal halves (error.md #38, and
-        # tests/test_limited_hessian_accuracy.py for the same defect in truncreg/intreg).
-        #
-        # After the change every ML standard error above reproduces Stata to <= 2.5e-08.
-        if poutcomes:
-            # THE TWO-ARM SCORE IS WHAT MAKES THIS COVARIANCE USABLE. The previous round differenced the
-            # OBJECTIVE at 1e-5 and got standard errors around 1e8 with several NaN; differencing the
-            # SCORE instead is first order in the truncation error and needs no cancellation of large
-            # terms, which is the same reason the single-arm path does it this way.
-            information = np.empty((size, size), dtype=float)
-            increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
-            for column in range(size):
-                shift = np.zeros(size)
-                shift[column] = increments[column]
-                information[:, column] = (
-                    _etregress_poutcomes_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
-                    - _etregress_poutcomes_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
-                ) / (2.0 * increments[column])
-            information = -0.5 * (information + information.T)
-        else:
-            information = np.empty((size, size), dtype=float)
-            increments = 1e-5 * np.maximum(np.abs(theta), 1.0)
-            for column in range(size):
-                shift = np.zeros(size)
-                shift[column] = increments[column]
-                # CENTRAL, not one-sided. A one-sided difference of the score carries O(h) truncation
-                # error and it was visible: the ML standard errors sat 5.6e-06 away from Stata's and
-                # halving h halved the gap exactly (5.6e-06 -> 1.7e-06 -> 5.6e-07 for h = 1e-5, 3e-6,
-                # 1e-6), which is the signature of a first-order remainder rather than of roundoff.
-                # Centrally differencing the same score removes it: 2.5e-08.
-                information[:, column] = (
-                    _etregress_ml_row_scores(theta + shift, y, X, Z, treated).sum(axis=0)
-                    - _etregress_ml_row_scores(theta - shift, y, X, Z, treated).sum(axis=0)
-                ) / (2.0 * increments[column])
-            # A = -Hessian: the difference above IS the Hessian, so the sign is flipped here. Getting
-            # this wrong is not visible in a standard error's magnitude -- only in its sign and in the
-            # sandwich -- because a negative-definite "information" inverts to a negative covariance.
-            information = -0.5 * (information + information.T)
         if _constraint_matrix is not None:
             # A CONSTRAINED DIRECTION IS NOT ESTIMATED: project the information onto the constraint's
             # null space so its variance and its whole row/column come out EXACTLY zero, which is the
@@ -5405,25 +5517,18 @@ class EndogenousTreatmentRegress:
             )
         )
 
-        d_rho_d_tau = 1.0 - rho * rho
-        grad_lambda = np.zeros(size)
-        grad_lambda[k + m] = d_rho_d_tau * sigma
-        grad_lambda[k + m + 1] = rho * sigma
-
+        positions = _slope_positions(self._outcome_names)
+        if _constraint_matrix is not None:
+            positions = [j for j in positions if np.linalg.norm(basis[j]) > 1e-12]
+        df_model = int(np.linalg.matrix_rank(basis[positions])) if positions else 0
+        wald = _wald_statistic(theta, covariance, positions)
         e: dict[str, Any] = {
             "N": int(n),
             "N_treated": int(treated.sum()),
-            # ``e(chi2)``/``e(chi2type)``/``e(p)``: the header's "Wald chi2(k)" row. Stata
-            # reports a joint Wald test of the TREATMENT-equation regressors -- m = 2 here,
-            # matching "Wald chi2(2)". Without these macros the row was absent from the ML
-            # header altogether, which left the two-column block one row short.
             "chi2type": "Wald",
-            "chi2": _wald_statistic(theta, covariance, list(range(k, k + m))),
-            "p": float(
-                stats.chi2.sf(
-                    _wald_statistic(theta, covariance, list(range(k, k + m))), m
-                )
-            ),
+            "chi2": wald,
+            "df_m": df_model,
+            "p": _chi2_pvalue(wald, df_model),
             # ``e(title)``: measured -- "Linear regression with endogenous treatment".
             "title": "Linear regression with endogenous treatment",
             # The header's second line names the estimator: "Estimator: Maximum likelihood"
@@ -5437,16 +5542,6 @@ class EndogenousTreatmentRegress:
             # XBTrt default".
             "marginsok": "XB CTE YCTrt YCNTrt PTrt XBTrt default",
             "ll": llf,
-            "athrho": tau,
-            "lnsigma": lnsigma,
-            "rho": rho,
-            "sigma": sigma,
-            "lambda": rho * sigma,
-            "se_rho": float(abs(d_rho_d_tau) * np.sqrt(max(covariance[k + m, k + m], 0.0))),
-            "se_sigma": float(
-                abs(sigma) * np.sqrt(max(covariance[k + m + 1, k + m + 1], 0.0))
-            ),
-            "se_lambda": float(np.sqrt(max(float(grad_lambda @ covariance @ grad_lambda), 0.0))),
             "converged": int(converged),
             "method": "ml",
             # Information criteria -- see the heckman ML assembly site.
@@ -5470,6 +5565,23 @@ class EndogenousTreatmentRegress:
             "vce": _etregress_vce_label(canonical),
             "vcetype": _etregress_vcetype_label(canonical),
         }
+        if first:
+            e.update(_heckman_first_step_statistics(Z, treated, gamma))
+        correlations = [k + m, k + m + 2] if poutcomes else [k + m]
+        if canonical != "nonrobust" or _constraint_matrix is not None:
+            e.update(_selection_wald_independence(theta, covariance, correlations))
+        else:
+            # Stata uses pooled OLS even under poutcomes. Fixing both correlations
+            # to zero in the split model still estimates two residual variances.
+            ols = np.linalg.lstsq(X, y, rcond=None)[0]
+            errors = y - X @ ols
+            ll_reg = -0.5 * n * (1 + np.log(2 * np.pi * (errors @ errors) / n))
+            ll_prob = log_ndtr((2 * treated - 1) * (Z @ gamma)).sum()
+            statistic = float(2 * (llf - ll_reg - ll_prob))
+            degrees = len(correlations)
+            e.update(chi2_ct="LR", chi2_c=statistic, df_c=degrees,
+                     p_c=_chi2_pvalue(statistic, degrees))
+        e.update(_selection_auxiliary(theta, covariance, k + m, poutcomes))
         if canonical == "cluster":
             # "(Std. err. adjusted for 40 clusters in grp)" -- the renderer reads e(N_clust) for the
             # count and e(_cluster_names) for the "in <var>" part; see the same block in
@@ -5489,9 +5601,9 @@ class EndogenousTreatmentRegress:
             fittedvalues=X @ b,
             nobs=int(n),
             df_resid=float(n - size),
-            df_model=float(k - 1),
+            df_model=float(df_model),
             dist="z",
-            model_name="Endogenous treatment-regression model",
+            model_name="etregress",
             cov_type=_etregress_cov_type_label(canonical),
             e=e,
             design_matrix=(X, list(self._outcome_names)),
@@ -5513,7 +5625,11 @@ class EndogenousTreatmentRegress:
         lrmodel: bool = False,
         poutcomes: bool = False,
     ) -> StataResults:
-        """Estimate by the control-function (two-step) procedure.
+        """Estimate by the control-function procedure or joint maximum likelihood.
+
+        With method="ml", poutcomes=True estimates separate rho, sigma, and
+        lambda for arms 0 and 1. The corresponding e() keys have those suffixes.
+        lrmodel=True replaces the Wald test of outcome slopes with an LR test.
 
         ``cov_type`` is first and ``method`` is keyword-only, for the same reason as
         :meth:`Heckman.fit`: the old order made ``fit("robust")`` assign to ``method``
@@ -5550,6 +5666,17 @@ class EndogenousTreatmentRegress:
 
         normalized = str(method).strip().lower()
 
+        if lrmodel and (
+            normalized != "ml" or constraints is not None
+            or getattr(self, "_pweight", None) is not None
+            or _etregress_cov_type(cov_type) != "nonrobust"
+            or len(_slope_positions(self._outcome_names)) == len(self._outcome_names)
+        ):
+            raise ConsistencyError(
+                "etregress: lrmodel requires unconstrained ML with an outcome intercept, "
+                "no pweights and conventional covariance"
+            )
+
         if getattr(self, "_pweight", None) is not None:
             # ML ONLY. The package default is `control`, a two-step procedure with no weighted form --
             # the situation heckman's twostep is in, which Stata refuses outright. Requiring method="ml"
@@ -5566,7 +5693,7 @@ class EndogenousTreatmentRegress:
                     "etregress: a pweight fit is always robust; got "
                     f'cov_type={cov_type!r}. Stata stores e(vce)="robust" for a pweight ML fit.'
                 )
-            return self._fit_pweight_ml(maxiter)
+            return _retain_selection_design(self._fit_pweight_ml(maxiter), self._Z)
 
         if normalized in ("mle", "maximumlikelihood"):
             # NOT accepted, because Stata does not accept it: a live StataNow 19.5 rejects
@@ -5580,33 +5707,23 @@ class EndogenousTreatmentRegress:
                 "maximum likelihood already, so write no method option (or method='ml' here)."
             )
         if normalized == "ml":
-            # The independence test WITHHOLDS itself under `poutcomes` (see its docstring); the flag
-            # has to reach it, so it is stored on the instance.
-            object.__setattr__(self, "_poutcomes", bool(poutcomes))
             _ml_result = self._fit_ml(
                 cov_type=cov_type,
                 cov_kwds=cov_kwds,
                 maxiter=maxiter,
                 strict=strict,
                 constraints=constraints,
-                poutcomes=poutcomes,
+                poutcomes=poutcomes, first=first,
             )
             if hazard:
                 _ml_result.e["hazard"] = _treatment_hazard(
                     self._Z, np.asarray(self._treated, dtype=float)
                 )
             if lrmodel:
-                _ml_result.e["lr_model"] = _etregress_model_lr(self, _ml_result, cov_type, cov_kwds,
-                                                              maxiter, strict)
-            if first:
                 _ml_result.e.update(
-                    _heckman_first_step_statistics(
-                        self._Z, np.asarray(self._treated, dtype=float),
-                        _etregress_treatment_coefficients(_ml_result),
-                    )
+                    _etregress_model_lr(self, _ml_result, maxiter, strict, poutcomes)
                 )
-            _ml_result.e.update(_etregress_independence(self, cov_type, cov_kwds, maxiter, strict))
-            return _ml_result
+            return _retain_selection_design(_ml_result, self._Z)
         if constraints is not None:
             # Stata's constraints() belongs to the ML estimator here; the control-function route is a
             # two-step procedure with no joint likelihood to restrict.
@@ -5639,8 +5756,10 @@ class EndogenousTreatmentRegress:
                 "(drop method='twostep') for vce(robust) or vce(cluster)."
             )
 
-        gamma, probit_covariance = _probit_fit(self._t, self._Z, maxiter=maxiter)
-        control = self._control_function(gamma, self._t)
+        Z, transform = _center_probit_design(self._Z)
+        gamma, probit_covariance, ll_prob = _probit_newton(self._t, Z, maxiter=maxiter)
+        index = Z @ gamma
+        control = self._control_function(index, self._t)
 
         augmented = np.column_stack([self._X, control])
         beta, residual = _augmented_regression(self._y, augmented)
@@ -5660,8 +5779,7 @@ class EndogenousTreatmentRegress:
         control_coef = float(beta[-1])
         m = n
         rss = float(residual @ residual)
-        index = self._Z @ gamma
-        mtao = float(np.mean(control * (control + index)))
+        mtao = float(np.mean(mills_curvature(index, control)))
         sigma2 = rss / m + mtao * control_coef**2
         sigma = float(np.sqrt(sigma2)) if sigma2 > 0 else float("nan")
 
@@ -5681,14 +5799,15 @@ class EndogenousTreatmentRegress:
             A=augmented,
             residual=residual,
             selected=everything,
-            Z=self._Z,
+            Z=Z,
             index=index,
             mills=control,
             rho=float(rho),
             sigma=float(sigma),
             probit_covariance=probit_covariance,
         )
-        covariance[k_beta:, k_beta:] = probit_covariance
+        gamma = transform @ gamma
+        covariance[k_beta:, k_beta:] = transform @ probit_covariance @ transform.T
 
         # Equation-prefixed names, as for ``heckman``: Stata labels these blocks
         # "y" and by the treatment variable, and the prefix keeps the two
@@ -5734,6 +5853,10 @@ class EndogenousTreatmentRegress:
             "r2_p": r2_p,
             "sigma": sigma,
             "rho": rho,
+            # etregress posts the hazard coefficient even when rho is truncated.
+            "lambda": control_coef,
+            "selambda": float(np.sqrt(covariance[k_beta - 1, k_beta - 1])),
+            "ll_p": ll_prob,
             "estimator": "control",
             "vce": "twostep",
             "se_corrected": 1,
@@ -5771,40 +5894,26 @@ class EndogenousTreatmentRegress:
         # `first` REPORTS THE FIRST-STEP PROBIT and `lrmodel` SWAPS THE MODEL TEST FROM WALD TO LR.
         # MEASURED on StataNow 19.5: plain etregress prints Wald chi2(2) = 71.61 with 29 lines;
         # `lrmodel` prints 'LR chi2(2) = 65.14' and 37; `first` adds the probit block and reaches 41.
-        if lrmodel:
-            _cf_result.e["lr_model"] = _etregress_model_lr(self, _cf_result, cov_type, cov_kwds,
-                                                         maxiter, strict)
         if first:
-            _cf_result.e.update(
-                _heckman_first_step_statistics(
-                    self._Z, np.asarray(self._treated, dtype=float),
-                    _etregress_treatment_coefficients(_cf_result),
-                )
-            )
-        _cf_result.e.update(_etregress_independence(self, cov_type, cov_kwds, maxiter, strict))
-        return _cf_result
+            _cf_result.e.update(_selection_first_report(Z, self._t, ll_prob))
+        # Preserve the two-step extension without recursively dispatching fit().
+        ml = self._fit_ml(cov_type=None, cov_kwds=None, maxiter=maxiter, strict=strict)
+        for key in ("chi2_ct", "chi2_c", "df_c", "p_c"):
+            _cf_result.e[key] = ml.e[key]
+        return _retain_selection_design(_cf_result, self._Z)
 
     # -------------------------------------------------------------- internals
-    def _control_function(self, gamma: np.ndarray, treatment: np.ndarray) -> np.ndarray:
+    @staticmethod
+    def _control_function(index: np.ndarray, treatment: np.ndarray) -> np.ndarray:
         """Generalised residual ``phi(w) [t/Phi(w) - (1-t)/(1-Phi(w))]``.
 
         This is ``E[u | t, z]`` for a standard normal ``u`` in the probit, so
-        including it in the outcome equation absorbs the endogeneity.  Both
-        mill-ratio pieces are evaluated through the log CDF so neither tail
-        overflows: ``phi/Phi = exp(log phi - log Phi)``.
+        including it in the outcome equation absorbs the endogeneity.  The
+        two treatment groups use opposite signs of the inverse Mills ratio.
         """
 
-        index = self._Z @ gamma
-        log_pdf = stats.norm.logpdf(index)
-        log_cdf = log_ndtr(index)
-        log_sf = log_ndtr(-index)
-        with np.errstate(over="ignore", invalid="ignore"):
-            ratio = np.where(
-                treatment > 0.5,
-                np.exp(log_pdf - log_cdf),
-                -np.exp(log_pdf - log_sf),
-            )
-        return np.nan_to_num(ratio, nan=0.0, posinf=0.0, neginf=0.0)
+        sign = np.where(treatment > 0.5, 1.0, -1.0)
+        return sign * inverse_mills(sign * index)
 
 
 def _model_matrix(rhs: str, data: pd.DataFrame, command: str) -> tuple[np.ndarray, list[str]]:
@@ -5874,120 +5983,144 @@ def _heckman_first_step_statistics(selection_exog, selected, coefficients):
     }
 
 
-def _heckman_attach_first_step(model, result):
-    """Put the first-step probit statistics on ``result.e``, as ``heckman, first`` reports them.
+def _selection_first_report(design, selected, ll, beta=None, covariance=None, offset=None):
+    """Report the saved first-stage likelihood independently of the outcome fit."""
+    slopes = np.flatnonzero(~np.all(design == 1.0, axis=0))
+    null = chi2 = r2 = float("nan")
+    if slopes.size < design.shape[1]:
+        if offset is None:
+            share = float(np.mean(selected))
+            null = len(selected) * (share * np.log(share) + (1 - share) * np.log1p(-share))
+            chi2 = 2 * (ll - null)
+            r2 = 1 - ll / null
+        elif slopes.size:
+            chi2 = _wald_statistic(beta, covariance, slopes.tolist())
+    return dict(first_ll=ll, first_ll_0=null, first_chi2=chi2, first_r2_p=r2)
 
-    MEASURED on StataNow 19.5: ``first`` inserts a whole probit block BEFORE the main table (31 output lines
-    without it, 48 with), for BOTH methods, so it is reporting rather than a no-op -- the previous round
-    accepted the option and exposed nothing.
 
-    The selection COEFFICIENTS are not duplicated: they already live in the main parameter vector under
-    ``select:<name>``, and Stata prints the same numbers in both places.
-    """
-    if getattr(model, "_Z", None) is None:
-        return result
-    names = [str(item) for item in result.param_names]
-    params = np.asarray(result.params, dtype=float)
-    selection_names = list(getattr(model, "_selection_names", []) or [])
-    coefficients = np.asarray(
-        [params[names.index("select:Intercept")]]
-        + [params[names.index("select:" + str(column))] for column in selection_names[1:]],
-        dtype=float,
+def _refine_selection_ml(theta, basis, negative, row_scores):
+    """Refine a simplex solution in free coordinates using observed information."""
+    def observed_information(point: np.ndarray) -> np.ndarray:
+        return _selection_information(point, row_scores)
+
+    scores = row_scores(theta)
+    information = observed_information(theta)
+    projected = basis.T @ scores.sum(axis=0)
+    # Refine a nearly stationary simplex solution where the likelihood
+    # has rounded flat. Stay in the free subspace and require a smaller score.
+    if 1e-10 < np.max(np.abs(projected), initial=0.0) < 1e-3:
+        try:
+            step = np.linalg.solve(basis.T @ information @ basis, projected)
+        except np.linalg.LinAlgError:
+            step = None
+        if step is not None and np.linalg.norm(step) < 1e-3:
+            trial = theta + basis @ step
+            trial_scores = row_scores(trial)
+            trial_projected = basis.T @ trial_scores.sum(axis=0)
+            slack = 8 * np.finfo(float).eps * max(1.0, abs(negative(theta)))
+            if (np.linalg.norm(trial_projected) < np.linalg.norm(projected)
+                    and negative(trial) <= negative(theta) + slack):
+                theta, scores, projected = trial, trial_scores, trial_projected
+                information = observed_information(theta)
+    return theta, scores, information, projected
+
+
+def _fit_weighted_selection(objective, score_rows, start, observations, maxiter, tol):
+    """Fit weighted selection likelihoods and form the robust sandwich from row scores."""
+    result = optimize.minimize(
+        objective, start, method="BFGS", jac=lambda point: -score_rows(point).sum(axis=0),
+        options={"gtol": max(tol, 1e-12), "maxiter": max(maxiter, 2000)},
     )
-    for key, value in _heckman_first_step_statistics(
-        model._Z, np.asarray(model._selected, dtype=float), coefficients
-    ).items():
-        result.e[key] = value
-    return result
+    theta = np.asarray(result.x, dtype=float)
+    weighted_scores = score_rows(theta)
+    information = _selection_information(theta, score_rows)
+    for _ in range(15):
+        gradient = weighted_scores.sum(axis=0)
+        if np.max(np.abs(gradient)) < tol:
+            break
+        try:
+            step = np.linalg.solve(information, gradient)
+        except np.linalg.LinAlgError:
+            break
+        candidate = theta + step
+        if not np.all(np.isfinite(candidate)):
+            break
+        slack = 8 * np.finfo(float).eps * max(1.0, abs(objective(theta)))
+        if objective(candidate) > objective(theta) + slack:
+            break
+        trial_scores = score_rows(candidate)
+        if np.linalg.norm(trial_scores.sum(axis=0)) >= np.linalg.norm(gradient):
+            break
+        theta, weighted_scores = candidate, trial_scores
+        information = _selection_information(theta, score_rows)
+
+    inverse = np.linalg.inv(information)
+    meat = weighted_scores.T @ weighted_scores
+    factor = observations / (observations - 1.0) if observations > 1 else 1.0
+    covariance = inverse @ meat @ inverse * factor
+
+    return theta, covariance
 
 
-def _etregress_treatment_coefficients(result):
-    """The treatment equation's coefficients, in the order `_Z`'s columns are laid out."""
-    names = [str(item) for item in result.param_names]
-    params = np.asarray(result.params, dtype=float)
-    # THE NAMES ALREADY CARRY THE EQUATION PREFIX, so they are used as-is; adding "treat:" again produced
-    # "treat:treat:z" and a KeyError.
-    prefix = "treat:"
-    ordered = [name for name in names if str(name).startswith(prefix)]
-    constant = [name for name in ordered if str(name).endswith(("Intercept", "_cons"))]
-    slopes = [name for name in ordered if name not in constant]
-    # Intercept first, then the slopes in design order -- the layout `_Z` uses.
-    return np.asarray([params[names.index(name)] for name in constant + slopes], dtype=float)
+def _selection_information(point, score_rows):
+    """Differentiate observation scores before summing to avoid cancellation."""
+    increments = 1e-5 * np.maximum(np.abs(point), 1.0)
+    hessian = np.empty((point.size, point.size))
+    for column, shift in enumerate(np.diag(increments)):
+        difference = score_rows(point + shift) - score_rows(point - shift)
+        # Cancel the leading quadratic step error near the correlation boundary.
+        half = score_rows(point + shift / 2) - score_rows(point - shift / 2)
+        hessian[:, column] = (8 * half - difference).sum(axis=0) / (6 * increments[column])
+    return -0.5 * (hessian + hessian.T)
 
 
-def _etregress_independence(model, cov_type, cov_kwds, maxiter, strict):
-    """The rho = 0 test Stata reports for `etregress`, with or without `lrmodel`.
+def _selection_auxiliary(theta, covariance, offset, poutcomes):
+    """Transform each correlation and scale pair with its own covariance block."""
+    e = {}
+    for arm, suffix in enumerate(("0", "1") if poutcomes else ("",)):
+        start = offset + 2 * arm
+        tau, log_scale = theta[start:start + 2]
+        rho = float(np.tanh(tau))
+        sigma = float(np.exp(log_scale))
+        block = covariance[start:start + 2, start:start + 2]
+        gradient = np.array([sigma * (1 - rho**2), sigma * rho])
+        se_lambda = float(np.sqrt(max(gradient @ block @ gradient, 0.0)))
+        e.update({
+            "athrho" + suffix: float(tau),
+            "lnsigma" + suffix: float(log_scale),
+            "rho" + suffix: rho,
+            "sigma" + suffix: sigma,
+            "lambda" + suffix: rho * sigma,
+            "se_rho" + suffix: float((1 - rho**2) * np.sqrt(max(block[0, 0], 0.0))),
+            "se_sigma" + suffix: float(sigma * np.sqrt(max(block[1, 1], 0.0))),
+            "se_lambda" + suffix: se_lambda,
+            "selambda" + suffix: se_lambda,
+        })
+    return e
 
-    MEASURED on StataNow 19.5: e(chi2_c) .08577986, e(p_c) .76961236. IT IS REPORTED EITHER WAY -- the option
-    swaps the MODEL test from Wald to LR and leaves this one alone. Reading the name, one would expect
-    otherwise, which is why the behaviour was measured before being implemented.
-    """
-    from scipy import stats as _stats
 
-    # THE REFITS MUST NOT RE-ENTER THIS HOOK, or the recursion never ends: `fit` calls this helper to attach its
-    # keys, and the helper calls `fit` to obtain the constrained likelihood. The guard flag is set on the model
-    # for the duration, which is why it is an instance attribute rather than a parameter.
-    if getattr(model, "_etregress_independence_busy", False):
-        return {}
-    object.__setattr__(model, "_etregress_independence_busy", True)
+def _selection_wald_independence(theta, covariance, positions):
+    """Joint test of zero transformed correlations using the fitted VCE."""
+    statistic = _wald_statistic(theta, covariance, positions)
+    degrees = len(positions)
+    return dict(chi2_ct="Wald", chi2_c=statistic, df_c=degrees,
+                p_c=_chi2_pvalue(statistic, degrees))
 
-    # THE NUMBER OF RESTRICTIONS COMES FROM THE MODEL, not from a constant: every parameter named
-    # `athrho*` is pinned to zero and the degrees of freedom are how many there were -- one for the
-    # single-arm model, two under `poutcomes`, where Stata reports `rho0 = rho1 = 0` on chi2(2).
-    #
-    # MEASURED on StataNow 19.5: single-arm e(chi2_c) .08577986 on df 1; `poutcomes` 1.8390566 on df 2.
-    # Hard-coding `/athrho = 0` with df 1 reported the single-arm statistic against a two-arm model --
-    # a quietly wrong number rather than a crash, which is why this now derives both from the names.
-    try:
-        unrestricted = model.fit(
-            cov_type=cov_type, cov_kwds=cov_kwds, method="ml", maxiter=maxiter,
-            strict=strict, poutcomes=getattr(model, "_poutcomes", False),
-        )
-        names = [str(item) for item in unrestricted.param_names]
-        restrictions = [name for name in names if name.startswith("/athrho")]
-        if not restrictions:
-            return {}
-        constrained = model.fit(
-            cov_type=cov_type,
-            cov_kwds=cov_kwds,
-            method="ml",
-            maxiter=maxiter,
-            strict=strict,
-            poutcomes=getattr(model, "_poutcomes", False),
-            constraints=[name + " = 0" for name in restrictions],
-        )
-    finally:
-        object.__setattr__(model, "_etregress_independence_busy", False)
-    ll_full = float((getattr(unrestricted, "e", {}) or {}).get("ll", float("nan")))
-    ll_null = float((getattr(constrained, "e", {}) or {}).get("ll", float("nan")))
-    statistic = 2.0 * (ll_full - ll_null)
-    degrees = float(len(restrictions))
+
+def _etregress_model_lr(model, result, maxiter, strict, poutcomes):
+    """Retain the full treatment equation while restricting every outcome slope."""
+    slopes = _slope_positions(model._outcome_names)
+    restrictions = [({position: 1.0}, 0.0) for position in slopes]
+    null = model._fit_ml(
+        cov_type="oim", cov_kwds=None, maxiter=maxiter, strict=strict,
+        constraints=restrictions, poutcomes=poutcomes,
+    )
+    ll_null = float(null.e["ll"])
+    statistic = 2 * (float(result.e["ll"]) - ll_null)
+    degrees = len(slopes)
+    probability = float(stats.chi2.sf(statistic, degrees))
     return {
-        "chi2_c": statistic,
-        "df_c": degrees,
-        "p_c": float(_stats.chi2.sf(statistic, degrees)),
+        "chi2type": "LR", "chi2": statistic, "df_m": degrees, "p": probability,
+        "ll_0": ll_null,
+        "lr_model": {"lr_chi2": statistic, "lr_df": degrees, "lr_p": probability},
     }
-
-
-def _etregress_model_lr(model, result, cov_type, cov_kwds, maxiter, strict):
-    """The MODEL test as a likelihood ratio rather than a Wald statistic -- what `lrmodel` selects.
-
-    MEASURED on StataNow 19.5: e(chi2) is 71.608791 (Wald) by default and 65.144773 (LR) under `lrmodel`, on the
-    same e(ll) -762.52533 with df_m 2. The LR differences the full fit against the constant-only one, whose
-    iteration converges to -795.09772.
-    """
-    from scipy import stats as _stats
-
-    # NOT REPRODUCED, and deliberately left that way rather than filled with a close-but-wrong statistic.
-    #
-    # MEASURED on StataNow 19.5: e(chi2) is 71.608791 (Wald) by default and 65.144773 (LR) under `lrmodel`, on
-    # the same e(ll) -762.52533 with df_m 2 -- so the LR differences that fit against a constant-only model whose
-    # iteration converges to ll_0 = -795.09772.
-    #
-    # Three candidate nestings were tried and NONE reproduces it:
-    #     y ~ 1 + treat(t ~ 1)    ll_0 -832.89469
-    #     y ~ x + treat(t ~ 1)    ll_0 -803.67481
-    #     y ~ 1 + treat(t ~ z)    ll_0 -791.77093
-    # so Stata's null is not "drop either equation's regressors". Since the option only changes WHICH model test
-    # is reported -- e(ll) and every coefficient are unaffected -- leaving it out is better than a wrong number.
-    return {"lr_chi2": float("nan"), "lr_df": float("nan"), "lr_p": float("nan")}

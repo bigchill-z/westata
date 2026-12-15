@@ -107,7 +107,7 @@ def test_consonly_is_one_for_a_constant_only_model(auto) -> None:
     assert single.e["consonly"] == 1
 
 
-def test_zero_inflated_counts_two_model_equations(auto) -> None:
+def _count_frame() -> pd.DataFrame:
     rng = np.random.default_rng(13)
     n = 800
     x1 = rng.normal(size=n)
@@ -116,12 +116,37 @@ def test_zero_inflated_counts_two_model_equations(auto) -> None:
     zero = (rng.uniform(size=n) < 1 / (1 + np.exp(-(0.3 * x2)))).astype(float)
     frame = pd.DataFrame({"y": np.where(zero > 0, 0.0, y), "x1": x1, "x2": x2})
 
-    result = ws.ZeroInflatedPoisson.from_formula(
-        "y ~ x1 + x2", frame, inflate="x1 + x2"
-    ).fit()
+    frame["ord"] = np.clip(y, 0, 2)
+    mu = np.exp(0.4 + 0.5 * x1)
+    frame["yn"] = rng.negative_binomial(2, 2 / (2 + mu)) * (zero == 0)
+    return frame
 
-    assert result.e["k_eq"] == 2
-    assert result.e["k_eq_model"] == 2
+
+def test_equation_counts_separate_auxiliary_equations() -> None:
+    """StataNow 19.5 MP, seed 13. All four model tests have two slopes."""
+    frame = _count_frame()
+    for model, equations in [
+        (ws.ZeroInflatedPoisson.from_formula("y ~ x1 + x2", frame, inflate="x1 + x2"), 2),
+        (ws.ZeroInflatedNegativeBinomial.from_formula("yn ~ x1 + x2", frame, inflate="x1 + x2"), 3),
+        (ws.OrderedLogit.from_formula("ord ~ x1 + x2", frame), 3),
+        (ws.OrderedProbit.from_formula("ord ~ x1 + x2", frame), 3),
+    ]:
+        result = model.fit()
+        assert result.e["k_eq"] == equations
+        assert result.e["k_eq_model"] == 1
+        assert result.e["df_m"] == 2
+
+
+def test_zip_probit_null_keeps_inflation_link() -> None:
+    """StataNow 19.5 MP, zip y x1 x2, inflate(x1 x2) probit."""
+    result = ws.ZeroInflatedPoisson.from_formula(
+        "y ~ x1 + x2", _count_frame(), inflate="x1 + x2", inflate_link="probit"
+    ).fit()
+    np.testing.assert_allclose(
+        [result.e["ll_0"], result.e["chi2"], result.e["p"]],
+        [-1049.524541243275, 134.49367008956688, 2.6460191727187333e-27],
+        rtol=1e-9, atol=0,
+    )
 
 
 # ------------------------------------------------------------------- areg

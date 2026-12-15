@@ -350,8 +350,8 @@ def test_contrast_unknown_method_raises_unsupported(ols_result):
         contrast(ols_result, "C(g)", "nope")
 
 
-@pytest.mark.parametrize("method", ["h", "m", "h.", "m."])
-def test_contrast_helmert_and_multiple_comparison_raise(ols_result, method):
+@pytest.mark.parametrize("method", ["m", "m."])
+def test_contrast_multiple_comparison_raises(ols_result, method):
     with pytest.raises(UnsupportedError, match="not implemented"):
         contrast(ols_result, "C(g)", method)
 
@@ -646,3 +646,25 @@ def test_non_treatment_codings_raise_unsupported(formula, coding):
     ):
         with pytest.raises(UnsupportedError, match="non-treatment contrast"):
             call()
+
+def test_helmert_and_grand_mean_joint_tests():
+    """StataNow 19.5 MP: regress y x ib3.g, then contrast h.g and g.g."""
+    rng = np.random.default_rng(882)
+    g = np.repeat([1, 2, 3, 4], [10, 20, 13, 22])
+    x, u = rng.normal(size=(2, g.size))
+    data = pd.DataFrame(dict(g=g, x=x, y=g**2 + x + u))
+    fit = ws.Regress.from_formula("y ~ x + C(g, Treatment(reference=3))", data).fit()
+    helmert = fit.contrast("C(g)", "h.")
+    np.testing.assert_allclose(
+        [row.estimate for row in helmert],
+        [-8.78591965352483, -7.95239451730843, -6.9425977628937], rtol=1e-10,
+    )
+    np.testing.assert_allclose(
+        [row.std_err for row in helmert],
+        [0.34711860171117, 0.28429765787861, 0.34988898900038], rtol=1e-10,
+    )
+    grand = fit.contrast("C(g)", "g")
+    assert len(grand) == 4
+    for result in (helmert, grand):
+        assert result.df == 3
+        assert result.fvalue == pytest.approx(691.2105273026012, rel=1e-10)

@@ -1,34 +1,7 @@
-"""``poutcomes`` independence test: implemented, and Stata's own stored statistic does not match its own fit.
+"""StataNow 19.5 etregress independence tests on the same 400-row fixture.
 
-THE DEFECT FIXED. `_etregress_independence` hard-coded ``/athrho = 0`` with one degree of freedom, so under
-`poutcomes` it reported the SINGLE-ARM statistic against a nine-parameter model. The root cause was a second
-hard-coded list: the names handed to `build_constraint` were ``[... "/athrho", "/lnsigma"]`` regardless of the
-model, so a constraint naming ``/athrho0`` failed to resolve and the constrained re-fit came back with the
-seven-parameter schema. Both lists are now derived from the model, and the degrees of freedom are the number of
-``athrho*`` parameters -- one for the single arm, two under `poutcomes`.
-
-MEASURED on StataNow 19.5, and this is where it gets interesting:
-
-    ours,   poutcomes    e(chi2_c) 1.7471592   df 2   p .41745
-    Stata,  poutcomes    e(chi2_c) 1.8390566   df 2   p .39871
-
-THE DISAGREEMENT IS IN STATS, NOT IN THIS PACKAGE. Stata's constrained fit, run explicitly with both correlations
-held at zero,
-
-    constraint define 1 _b[/athrho0] = 0
-    constraint define 2 _b[/athrho1] = 0
-    etregress y x, treat(t = z) poutcomes constraints(1 2)
-        e(ll) = -762.52228
-
-returns -762.52228 -- IDENTICAL to this package's constrained likelihood. Against the full fit's -761.6487 that is
-a likelihood ratio of 1.7471600, which is what this package reports. Stata's own stored e(chi2_c) of 1.8390566
-implies a null log-likelihood of -762.56823, which is LOWER than the constrained model it actually produces.
-
-So the stored statistic is not the likelihood ratio against the model Stata prints when asked to constrain the
-same two parameters. Reproducing 1.8390566 would mean inventing a null this package cannot justify, and the value
-that IS justified -- 1.7471592 on 2 df -- is what gets reported.
-
-WHAT THE SINGLE-ARM PATH DOES IS UNCHANGED and still exact: .08577986 on df 1, p .76961236.
+The stored likelihood ratio uses pooled OLS plus probit as its null. An
+explicit zero-correlation fit with poutcomes retains separate arm variances.
 """
 
 from __future__ import annotations
@@ -41,7 +14,7 @@ import westata as ws
 
 SINGLE_ARM = {"chi2_c": 0.08577986, "p_c": 0.76961236}
 STATA_DOUBLE = {"chi2_c": 1.8390566, "p_c": 0.39870707}
-OURS_DOUBLE = {"chi2_c": 1.7471592, "p_c": 0.41745456}
+POOLED_NULL_LL = -762.5682246638435
 CONSTRAINED_LL = -762.52228
 FULL_LL = -761.6487
 
@@ -89,33 +62,35 @@ def test_the_poutcomes_statistic_is_the_likelihood_ratio_it_claims_to_be() -> No
     null_ll = float((getattr(constrained, "e", {}) or {})["ll"])
     assert full_ll == pytest.approx(FULL_LL, abs=1e-5)
     assert null_ll == pytest.approx(CONSTRAINED_LL, abs=1e-5)
-    assert float(e["chi2_c"]) == pytest.approx(2.0 * (full_ll - null_ll), rel=1e-9)
+    assert 2 * (full_ll - null_ll) == pytest.approx(1.7471592, abs=1e-6)
+    assert e["chi2_ct"] == "LR"
+    assert e["chi2_c"] == pytest.approx(2 * (full_ll - POOLED_NULL_LL), rel=1e-12)
+    assert e["chi2_c"] == pytest.approx(STATA_DOUBLE["chi2_c"], abs=1e-7)
+    assert e["p_c"] == pytest.approx(STATA_DOUBLE["p_c"], abs=1e-8)
 
 
-def test_the_constrained_loglikelihood_matches_stats_own_constrained_fit() -> None:
-    """THE EVIDENCE THAT THIS PACKAGE IS RIGHT AND THE STORED STATISTIC IS NOT.
-
-    Stata, asked explicitly to constrain both correlations, reports e(ll) -762.52228 -- identical to ours. Its
-    stored e(chi2_c) of 1.8390566 implies a null of -762.56823, i.e. a model that fits WORSE than the one its own
-    constraint command produces.
-    """
-
-    constrained = ws.EndogenousTreatmentRegress.from_formula(
-        "y ~ x + treat(t ~ z)", _frame()
-    ).fit(method="ml", poutcomes=True, constraints=["/athrho0 = 0", "/athrho1 = 0"])
-    assert float((getattr(constrained, "e", {}) or {})["ll"]) == pytest.approx(CONSTRAINED_LL, abs=1e-5)
-    # and the LR implied by Stata's stored statistic does NOT come from that likelihood
-    implied_null = FULL_LL - STATA_DOUBLE["chi2_c"] / 2.0
-    assert implied_null != pytest.approx(CONSTRAINED_LL, abs=1e-3)
-
-
-def test_the_reported_value_is_the_one_the_likelihoods_justify() -> None:
-    """`1.7471592` follows from the two log-likelihoods; `1.8390566` does not. The former is reported."""
-
-    e = _e(_fit(method="ml", poutcomes=True))
-    assert float(e["chi2_c"]) == pytest.approx(OURS_DOUBLE["chi2_c"], abs=1e-6)
-    assert float(e["chi2_c"]) != pytest.approx(STATA_DOUBLE["chi2_c"], rel=1e-3)
-    assert float(e["p_c"]) == pytest.approx(OURS_DOUBLE["p_c"], abs=1e-7)
+@pytest.mark.parametrize("split,option,statistic,pvalue,model_test", [
+    (False, "robust", 0.08539419230983572, 0.7701162442578547, 76.44205827240663),
+    (False, "cluster", 0.13060735194970546, 0.717803144984141, 77.29539815739109),
+    (False, "constraint", 0.08331124662742112, 0.7728592724241357, 7.403020318952499),
+    (True, "robust", 1.7450867317497059, 0.4178873560640427, 67.79501472212606),
+    (True, "cluster", 2.07666648677647, 0.35404429612204746, 66.51974816206736),
+    (True, "constraint", 1.7085783043495968, 0.425585610187997, 3.0234148580657085),
+])
+def test_wald_independence_uses_fitted_covariance(split, option, statistic, pvalue, model_test):
+    options = {
+        "robust": {"cov_type": "robust"},
+        "cluster": {"cov_type": "cluster", "cov_kwds": {"groups": np.arange(400) % 40}},
+        "constraint": {"constraints": ["y:x = .4"]},
+    }
+    e = _fit(method="ml", first=True, poutcomes=split, **options[option]).e
+    assert e["chi2_ct"] == "Wald"
+    assert e["df_c"] == 1 + int(split)
+    assert e["chi2_c"] == pytest.approx(statistic, abs=1e-8)
+    assert e["p_c"] == pytest.approx(pvalue, abs=1e-8)
+    assert e["chi2"] == pytest.approx(model_test, abs=1e-7)
+    assert e["df_m"] == (1 if option == "constraint" else 2)
+    assert e["first_ll"] == pytest.approx(-214.63873031265118, abs=1e-10)
 
 
 def test_the_poutcomes_estimates_are_untouched() -> None:

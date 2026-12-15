@@ -8,10 +8,6 @@ treatment starting 2004) and the estimate is exact:
     Stata      did_x = 1.562217   cluster SE = .056592
     ws.FEOLS   did_x = 1.562217   cluster SE = .056592
 
-The score is not a numeric gap: there is no top-level `reghdfe` in the package, so a checker that
-types the Stata command name gets nothing. The entry point is `ws.FEOLS` (formula with a `|`
-separator: `y ~ did_x | unit + year`), exactly as `eteffects`/`estimators.hdfe` documents.
-
 This module pins the DID case specifically, because the existing test_hdfe.py suite covers
 single/two-way absorb, cluster df, e() scalars and layout, but never the DID shape that C17-01 is
 about -- a treatment indicator that only switches on for the treated group after the switch year,
@@ -93,8 +89,24 @@ def test_the_degrees_of_freedom_match_stata(fitted) -> None:
     assert int(fitted.nobs) == 480
 
 
-def test_the_entry_point_is_feols_not_reghdfe() -> None:
-    """Recorded because C17-01's score came from the missing NAME, not a wrong number."""
+def test_reghdfe_entry_point() -> None:
+    assert callable(ws.reghdfe)
 
-    assert hasattr(ws, "RegressHighDimFixedEffects")
-    assert not hasattr(ws, "reghdfe")
+
+def test_unbalanced_slopes_match_explicit_dummies():
+    rng = np.random.default_rng(42)
+    d = pd.DataFrame(rng.normal(size=(151, 4)), columns=["y", "x", "z", "t"])
+    d["firm"] = np.arange(len(d)) % 11
+    d["year"] = np.arange(len(d)) % 7
+    d.loc[4, "z"] = np.nan
+    result = ws.reghdfe("y ~ c.x#c.z", d, absorb="i.firm##c.t i.year", cluster="firm")
+    clean = d.dropna()
+    firm = pd.get_dummies(clean.firm, dtype=float).to_numpy()
+    year = pd.get_dummies(clean.year, dtype=float).to_numpy()
+    design = np.column_stack((clean.x * clean.z, firm, firm * clean.t.to_numpy()[:, None], year))
+    b = np.linalg.lstsq(design, clean.y, rcond=None)[0]
+    assert result.params["c.x#c.z"] == pytest.approx(b[0], abs=1e-10)
+    np.testing.assert_allclose(result.resid, clean.y - design @ b, atol=1e-9)
+    other = ws.RegressHighDimFixedEffects("y ~ c.x#c.z | year + firm + c.t#firm", d)
+    fit = other.fit(cov_type="cluster", cov_kwds={"cluster": "firm"})
+    np.testing.assert_allclose(fit.bse, result.bse)

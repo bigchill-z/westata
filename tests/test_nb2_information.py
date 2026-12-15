@@ -1,19 +1,4 @@
-"""Tests for the NB2 analytic information and the precision-limit finding.
-
-Two things are pinned here.
-
-1. THE ANALYTIC INFORMATION IS CORRECT. It is verified against the numerical path, which is what the
-   library used before. Getting this wrong once already made the fit 0.4 relative worse, so it is
-   worth a test rather than a comment.
-
-2. THE RESIDUAL AGAINST STATS IS A STOPPING POINT, NOT AN ERROR. The evidence is that our information
-   matrix, evaluated at Stata's coefficients, matches Stata's covariance to 1e-12 for the slopes. That
-   property is asserted directly, because it is the reason nbreg is not "off by 1.8e-8" in any sense
-   that a better implementation could fix.
-
-The tests need no Stata session: the reference values are in the assertions, captured from the sweep's
-own data and coefficients.
-"""
+"""NB2 curvature and default Stata stopping points."""
 
 from __future__ import annotations
 
@@ -35,7 +20,7 @@ def _frame():
     x1 = rng.normal(size=600)
     x2 = rng.normal(size=600)
     rng.integers(0, 3, size=600)
-    rng.integers(0, 10, size=600)
+    groups = rng.integers(0, 10, size=600)
     rng.binomial(1, 1 / (1 + np.exp(-(0.4 + 0.7 * x1 - 0.5 * x2))), size=600)
     mu_true = np.exp(0.3 + 0.5 * x1 - 0.3 * x2)
     rng.poisson(mu_true)
@@ -43,7 +28,7 @@ def _frame():
     y = rng.negative_binomial(
         size_param, size_param / (size_param + mu_true), size=600
     )
-    return pd.DataFrame({"y_nb": y.astype(float), "x1": x1, "x2": x2})
+    return pd.DataFrame({"y_nb": y.astype(float), "x1": x1, "x2": x2, "g": groups})
 
 
 @pytest.fixture(scope="module")
@@ -97,14 +82,7 @@ def test_standard_errors_are_unchanged_by_the_replacement(fitted):
 
 
 def test_information_at_statss_coefficients_reproduces_statss_covariance(fitted):
-    """The residual gap is Stata's stopping point, not our arithmetic.
-
-    At Stata's published coefficients our information matrix gives those coefficients' standard errors
-    to 1e-12 for the slopes. At our own coefficients the gap is 1.8e-8, because Stata's score there is
-    5e-7 rather than zero -- it stopped short.
-
-    Asserting this pins the interpretation: a future reader should not try to "fix" the 1.8e-8.
-    """
+    """Check the backend Hessian separately at Stata's published coefficients."""
 
     _frame_, _result, captured = fitted
     model = captured["model"]
@@ -146,3 +124,65 @@ def test_the_analytic_information_handles_a_transformed_backend(fitted):
     assert np.all(np.isfinite(np.asarray(result.bse, dtype=float)))
     # A wrong scale would show up as a standard error far from Stata's; this is a coarse guard.
     assert float(result.bse["x1"]) == pytest.approx(0.049659113268, rel=1e-6)
+
+
+@pytest.mark.parametrize("option", ["offset", "exposure"])
+def test_nb2_shifted_fit_matches_stata(option):
+    frame = _frame()
+    shift = 0.24 * frame.x2
+    frame["off"] = shift if option == "offset" else np.exp(shift)
+    fit = NegativeBinomial.from_formula("y_nb ~ x1 + x2", frame, **{option: "off"}).fit()
+    np.testing.assert_allclose(
+        fit.params, [0.2330591719013146, 0.608360872929401, -0.4703806790624743,
+                     -0.7059137919012124], rtol=1e-11,
+    )
+    np.testing.assert_allclose(
+        fit.bse, [0.0485690650123884, 0.0496591246807547, 0.0473022536074017,
+                  0.1558330010441211], rtol=1e-10,
+    )
+    assert fit.e["ll_0"] == pytest.approx(-1036.9857676483, abs=1e-9)
+    assert fit.e["ic"] == 4
+
+
+def test_nb2_frequency_weighted_start_and_step_halving():
+    frame = _frame()
+    frame["fw"] = 1 + np.arange(len(frame)) % 3
+    result = NegativeBinomial.from_formula("y_nb ~ x1 + x2", frame, freq_weights="fw").fit()
+    np.testing.assert_allclose(
+        result.params, [0.2152744676750297, 0.6120154879320581, -0.2005095218213394,
+                        -0.6858362117194658], rtol=1e-11,
+    )
+    assert result.e["ic"] == 5
+
+
+def test_nb1_curvature_and_stata_coefficients():
+    from statsmodels.tools.numdiff import approx_fprime
+    from westata.estimators.discrete import NegativeBinomialNB1, _nb1_score, _nb1_information
+
+    frame = _frame()
+    x = np.column_stack((np.ones(len(frame)), frame.x1, frame.x2))
+    y = frame.y_nb.to_numpy()
+    theta = np.array([0.25, 0.5, -0.3, -0.2])
+    jac = approx_fprime(theta, lambda t: _nb1_score(t, y, x), centered=True)
+    np.testing.assert_allclose(_nb1_information(theta, y, x), -jac, atol=1e-7, rtol=1e-8)
+    result = NegativeBinomialNB1.from_formula("y_nb ~ x1 + x2", frame).fit()
+    np.testing.assert_allclose(
+        result.params, [0.2619664533767144, 0.5524559405156866, -0.213502873215719,
+                        -0.2037068209940018], rtol=1e-10,
+    )
+    assert result.e["ic"] == 5
+
+
+def test_nb1_frequency_weights_expand_cluster_labels():
+    from westata.estimators.discrete import NegativeBinomialNB1
+
+    frame = _frame()
+    frame["fw"] = 1 + np.arange(len(frame)) % 3
+    result = NegativeBinomialNB1.from_formula(
+        "y_nb ~ x1 + x2", frame, freq_weights="fw"
+    ).fit(cov_type="cluster", cov_kwds={"groups": frame.g})
+    np.testing.assert_allclose(
+        result.bse, [0.0485606837272225, 0.0506411776549813, 0.0481001354901,
+                     0.1933921243746252], rtol=1e-10,
+    )
+    assert result.e["N_clust"] == 10

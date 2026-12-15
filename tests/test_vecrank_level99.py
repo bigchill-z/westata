@@ -29,10 +29,6 @@ import numpy as np
 import pytest
 
 import westata as ws
-from westata.postestimation.vecrank import (
-    _TRACE_CRITICAL_TAILS,
-    _TRACE_CRITICAL_TAILS_99,
-)
 
 
 def _data(seed: int = 4401, n: int = 300):
@@ -100,21 +96,23 @@ def test_the_statistic_itself_does_not_change() -> None:
         assert float(left.trace) == pytest.approx(float(right.trace))
 
 
-def test_every_trend_specification_has_a_one_percent_table() -> None:
-    """THE STRUCTURAL CHECK: `level99` selects a table by name, so a missing key would raise KeyError instead of
-    quietly using 5% values."""
-
-    assert set(_TRACE_CRITICAL_TAILS_99) == set(_TRACE_CRITICAL_TAILS)
-
-
-def test_each_one_percent_entry_exceeds_its_five_percent_counterpart() -> None:
-    """Applied to the raw tables as well as to the computed column, so a transposed or mis-ordered tuple is caught."""
-
-    for specification, loose in _TRACE_CRITICAL_TAILS.items():
-        strict = _TRACE_CRITICAL_TAILS_99[specification]
-        assert len(strict) == len(loose)
-        for left, right in zip(loose, strict):
-            assert right > left
+@pytest.mark.parametrize("trend,expected", [
+    ("none", [22.99, 15.69, 6.51]),
+    ("rconstant", [26.81, 20.20, 12.97]),
+    ("constant", [25.52, 18.63, 6.65]),
+    ("rtrend", [30.34, 23.65, 16.26]),
+    ("trend", [28.83, 21.47, 6.40]),
+])
+def test_level99_applies_to_both_tables_and_frame(trend, expected):
+    loose = ws.vec_rank(_data(), lags=1, trend=trend, show_max=True)
+    strict = ws.vec_rank(_data(), lags=1, trend=trend, show_max=True, level99=True)
+    assert str(strict).count("1%") == 2
+    assert "5%" not in str(strict)
+    frame = strict.to_frame()
+    assert "max_5pct" not in frame and "trace_5pct" not in frame
+    np.testing.assert_array_equal(frame["max_1pct"].iloc[:-1], expected)
+    for key in ("trace", "max"):
+        assert (frame[key + "_1pct"].iloc[:-1] > loose.to_frame()[key + "_5pct"].iloc[:-1]).all()
 
 
 def test_a_trend_specification_uses_its_own_one_percent_values() -> None:

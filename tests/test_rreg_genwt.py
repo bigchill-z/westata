@@ -106,3 +106,28 @@ def test_wlsiter_is_a_no_op_in_stata_and_stays_open() -> None:
     frame = _frame()
     with pytest.raises(TypeError):
         ws.QuantileRegress.from_formula("y ~ x1 + x2", frame).fit(wlsiter=5)
+
+
+def test_cook_exclusion_preserves_genwt_position_and_estimation_sample():
+    # StataNow 19.5, rreg y x1 x2, genwt(wt)
+    rng = np.random.default_rng(31)
+    x1, x2, z = rng.normal(size=(3, 400))
+    y = 1 + 0.8 * x1 - 0.4 * x2 + z * (1 + 0.4 * np.abs(x1))
+    df = pd.DataFrame(dict(x1=x1, x2=x2, y=y))
+    df.loc[123, ["x1", "y"]] = [100, 500]
+    result = ws.RobustRegress.from_formula("y ~ x1 + x2", df).fit()
+    assert result.nobs == result.e["N"] == 399
+    assert result.rreg_detail["dropped"] == 1
+    np.testing.assert_allclose(
+        result.params, [0.9207627295316964, 0.9662538385686549, -0.4169223987825326], rtol=1e-12,
+    )
+    np.testing.assert_allclose(
+        np.sqrt(np.diag(result.cov)),
+        [0.0676815780818425, 0.0716828936884164, 0.0612218522939061], rtol=1e-12,
+    )
+    np.testing.assert_allclose(result.fittedvalues + result.resid, df.drop(123).y.to_numpy())
+    weights = result.robust_weights
+    assert len(weights) == len(df)
+    np.testing.assert_array_equal(np.flatnonzero(np.isnan(weights)), [123])
+    np.testing.assert_allclose(weights[[122, 124]], [0.9768834087985742, 0.9989014629457366])
+    assert np.nansum(weights) == pytest.approx(367.03193157123235, abs=1e-10)

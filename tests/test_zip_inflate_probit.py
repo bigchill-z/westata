@@ -150,3 +150,50 @@ def test_zinb_also_accepts_the_probit_link() -> None:
     ).fit()
     assert np.isfinite(float(result.llf))
     assert "inflate:x1" in _by_name(result)
+
+def _audit_frame():
+    rng = np.random.default_rng(20261024)
+    n = 600
+    x1, x2 = rng.normal(size=(2, n))
+    rng.integers(0, 3, size=n)
+    rng.integers(0, 10, size=n)
+    rng.binomial(1, 1 / (1 + np.exp(-(0.4 + 0.7*x1 - 0.5*x2))), size=n)
+    mu = np.exp(0.3 + 0.5*x1 - 0.3*x2)
+    rng.poisson(mu)
+    nb = rng.negative_binomial(2, 2 / (2 + mu), size=n)
+    zero = rng.random(n) < 1 / (1 + np.exp(-(1.2*x1 - 0.8*x2 - 0.3)))
+    return pd.DataFrame(dict(x1=x1, x2=x2, expo=np.exp(0.2*x2),
+                              yp=np.where(zero, 0, rng.poisson(mu)), yn=np.where(zero, 0, nb)))
+
+
+def test_default_zinb_nonconcave_null_model():
+    """StataNow 19.5 MP, zinb yn x1 x2, inflate(x1 x2)."""
+    fit = ws.ZeroInflatedNegativeBinomial.from_formula(
+        "yn ~ x1 + x2", _audit_frame(), inflate="x1 + x2"
+    ).fit()
+    np.testing.assert_allclose(
+        fit.params,
+        [-0.03254850917649842, 0.6084259925309983, -0.15638222173469196,
+         -1.0621060886696843, 1.6604030281104638, -1.1657966450875845,
+         -0.23232152608883802],
+        atol=1e-9, rtol=0,
+    )
+    assert fit.e["ll_0"] == pytest.approx(-586.2837196499788, abs=1e-9)
+
+
+@pytest.mark.parametrize("cls,column,expected", [
+    (ws.ZeroInflatedPoisson, "yp", [0.8134295522543898, 0.7220509654554677, 0.28564937518728084, 0.38868648256966676]),
+    (ws.ZeroInflatedNegativeBinomial, "yn", [0.7747834260129652, 0.6877462457825736, -0.04698352559895283, 0.1879458171421513]),
+])
+def test_probit_exposure_predictions(cls, column, expected):
+    """StataNow 19.5 MP, discrete audit sample, inflate(x1 x2) probit exposure(expo)."""
+    frame = _audit_frame()
+    fit = cls.from_formula(column + " ~ x1 + x2", frame, inflate="x1 + x2",
+                           inflate_link="probit", exposure="expo").fit()
+    count = np.asarray(fit.predict(kind="n"))
+    plain = np.asarray(fit.predict(kind="n", nooffset=True))
+    xb = np.asarray(fit.predict(kind="xb"))
+    pr = np.asarray(fit.predict(kind="pr"))
+    np.testing.assert_allclose([count[0], plain[0], xb[0], pr[0]], expected, atol=5e-7, rtol=0)
+    np.testing.assert_allclose(count, plain * frame.expo, rtol=1e-12)
+    np.testing.assert_allclose(count, fit.fittedvalues, rtol=1e-12)

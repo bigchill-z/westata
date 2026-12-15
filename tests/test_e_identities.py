@@ -210,17 +210,18 @@ def test_tobit_reports_k_aux(frame) -> None:
     assert e["rank"] == e["df_m"] + 1 + e["k_aux"]
 
 
-def test_k_aux_is_consistent_for_the_other_limited_models(frame) -> None:
-    """``nbreg`` has one auxiliary parameter, ``ologit`` as many as its cuts.
-
-    The same ``rank == df_m + 1 + k_aux`` relation must hold, which is what makes
-    ``k_aux`` an explanatory quantity rather than a loose label.
-    """
-
-    nbreg = ws.NegativeBinomial.from_formula("ycnt ~ x1", frame).fit()
+@pytest.mark.parametrize(("rhs", "slopes"), [("x1", 1), ("x1 + x2", 2)])
+def test_nbreg_poisson_limit_in_both_models(frame, rhs, slopes) -> None:
+    """StataNow 19.5 MP, nbreg ycnt x1 [x2]. Both ranks lose dispersion."""
+    nbreg = ws.NegativeBinomial.from_formula(f"ycnt ~ {rhs}", frame).fit()
     assert nbreg.e["k_aux"] == 1
-    assert nbreg.e["rank"] == nbreg.e["df_m"] + 1 + nbreg.e["k_aux"]
+    assert nbreg.e["rank0"] == 1
+    assert nbreg.e["rank"] == slopes + 1
+    assert nbreg.e["df_m"] == slopes
+    assert nbreg.bse["/lnalpha"] == 0
 
+
+def test_ordered_logit_k_aux_counts_cuts(frame) -> None:
     # Ordered logit needs an ordinal response; derive one from the count.
     ordered_frame = frame.assign(rep=np.clip(frame["ycnt"], 1, 3))
     ologit = ws.OrderedLogit.from_formula("rep ~ x1", ordered_frame).fit()

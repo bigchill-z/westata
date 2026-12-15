@@ -28,7 +28,7 @@ from westata.estimators.discrete import (
     Poisson,
     Probit,
 )
-from westata.estimators.hdfe import Areg, RegressHighDimFixedEffects
+from westata.estimators.hdfe import Areg, RegressHighDimFixedEffects, reghdfe
 from westata.estimators.iv import IV2SLS, IVGMM, IVLIML
 from westata.estimators.counts import (
     TruncatedNegativeBinomial,
@@ -263,7 +263,7 @@ __all__ = [
     "IVLIML",
     "IVGMM",
     "Areg",
-    "RegressHighDimFixedEffects",
+    "RegressHighDimFixedEffects", "reghdfe",
     "PanelRegressFE",
     "PanelRegressRE",
     "PanelRegressMLE",

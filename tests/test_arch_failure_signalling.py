@@ -16,9 +16,8 @@ A THIRD observation that is NOT a guard, recorded so it is not mistaken for one:
 raises "the OPG information matrix is singular" on some series. That is an existing, correct refusal rather
 than something these changes touch.
 
-WHAT IS NOT CLAIMED HERE: the estimator's point estimates still disagree with Stata on the 800-point fixture.
-These tests assert the failure-signalling only. A separate test file would have to establish numerical
-agreement, and it currently could not.
+The weakly identified fixture compares Stata's default stopping point with the
+separate log-omega solver, which reaches a higher local maximum.
 """
 
 from __future__ import annotations
@@ -61,14 +60,8 @@ def _simulated_garch(seed: int = 4242, n: int = 1200) -> pd.Series:
 def test_a_boundary_variance_parameter_warns() -> None:
     """THE GUARD IS A CONTRACT ABOUT BOUNDARY VALUES, SO IT IS TESTED ON ONE DIRECTLY.
 
-    THE FORMER FIXTURE NO LONGER PROVIDES ONE, and the evidence says so rather than the
-    assertion being relaxed to fit.  ``_fixture()`` used to park ``alpha[1]`` exactly on
-    zero under the ``arch`` package's own recursion.  Under Stata's recursion --
-    ``h_1 = omega + (alpha + beta) * e(archi)`` with ``e(archi) = mean(residual^2)``
-    recomputed at every parameter vector, ``omega`` estimated in logs -- the optimum on that
-    series is ``alpha[1] = -0.0218``, ``beta[1] = 0.6419``, i.e. NOT on a boundary, so no
-    warning is correct there.  A guard tested only through whatever a search happens to
-    return is a test of the search; this one calls the guard the way the estimator does.
+    The fitted fixture has a nonzero ARCH coefficient. Exercise the warning
+    independently of the local optimum reached by the solver.
     """
 
     _assert_boundary_guard([0.0], ("alpha[1]",))
@@ -113,25 +106,9 @@ def _assert_boundary_guard(values, expected_names) -> str:
     return found[0]
 
 
-def test_the_unidentifiable_fixture_is_reported_rather_than_forced_to_match() -> None:
-    """ON CONSTANT-VARIANCE DATA THE TWO ESTIMATORS STOP AT DIFFERENT ARBITRARY POINTS.
-
-    ``_fixture()`` is a series with no volatility dynamics: its variance is 0.176
-    throughout, so ``alpha`` and ``beta`` are not identified and the likelihood has a
-    broad, nearly flat region instead of a sharp optimum.  StataNow 19.5 reports
-    ``e(ll) = -439.6116430902`` with ``alpha = .01691707``, ``beta = -.52109403``,
-    ``omega = .26510387``; westata reports ``-438.6210289763`` with
-    ``alpha = -0.02179981``, ``beta = 0.64185056``, ``omega = 0.06679517``.  westata's
-    likelihood is 0.99 HIGHER at its point, and both points sit on the same surface --
-    this module's recursion reproduces Stata's ``e(ll)`` to 8.6e-10 when evaluated at
-    Stata's own estimates.
-
-    So this is not a precision defect to be closed: it is data on which the model cannot
-    be estimated, and the honest assertion is that BOTH the values and the disagreement are
-    recorded, not that they match.  What must hold is that neither side lands on a
-    non-GARCH point (``alpha + beta < 1``) and that the printed likelihood belongs to the
-    printed estimates.
-    """
+def test_weak_signal_default_and_alternative_local_optimum() -> None:
+    """StataNow 19.5 arch y, arch(1) garch(1), 800 observations, seed 3301."""
+    from westata.estimators.tseries import _stata_garch_optimize
 
     result = ws.GARCH(_fixture(), p=1, q=1, dist="normal").fit()
     mu = float(result.params["mu"])
@@ -154,10 +131,15 @@ def test_the_unidentifiable_fixture_is_reported_rather_than_forced_to_match() ->
     # A GARCH process needs a stationary conditional variance.
     assert np.all(variance > 0.0)
     assert alpha + beta < 1.0
-    # And the disagreement with Stata is recorded rather than claimed away.
-    assert ll == pytest.approx(-438.6210289763, rel=1e-10)
-    assert ll > -439.6116430902
-
+    assert ll == pytest.approx(-439.6116430902, rel=1e-10)
+    np.testing.assert_allclose(
+        [alpha, beta, omega], [0.01691707, -0.52109403, 0.26510387], atol=5e-9, rtol=0
+    )
+    _, alternate_ll = _stata_garch_optimize(
+        _fixture().to_numpy(dtype=float), ["omega", "alpha[1]", "beta[1]"]
+    )
+    assert alternate_ll == pytest.approx(-438.6210289763, rel=1e-10)
+    assert alternate_ll > ll
 
 
 def test_a_well_behaved_fit_does_not_warn_about_the_boundary() -> None:

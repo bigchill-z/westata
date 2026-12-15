@@ -1,25 +1,11 @@
-"""``tobit``'s ``pr(a,b)`` -- ``Pr(a < y < b)`` on the CENSORED outcome.
+"""Tobit interval predictions on the underlying normal outcome.
 
-``tobit_postestimation.sthlp:88-95`` lists the main statistics:
-
-    xb            linear prediction; the default
-    stdp          standard error of the linear prediction
-    stdf          standard error of the forecast
-    pr(a,b)       Pr(a < y < b)
-    e(a,b)        E(y | a < y < b)
-    ystar(a,b)    E(y*), y* = max{a, min(y,b)}
-
-``pr`` was the one missing, and its absence had a visible consequence: ``tobit.ado:
-145-148`` blesses ``Pr(passthru)`` for ``margins``, so ``margins(predict_kind="pr")``
-was refused after tobit even though the command's own macro said it was allowed. That
-mismatch is what surfaced the gap.
-
-``pr`` differs from ``ystar`` in what the arguments mean. ``ystar`` censors the LATENT
-variable between a and b; ``pr`` asks about the OBSERVED outcome, whose distribution has a
-point mass at each censoring limit.
+The prediction endpoints are independent of the limits used for fitting.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -98,31 +84,41 @@ def test_a_degenerate_interval_has_almost_no_mass(tobit_fit) -> None:
     assert np.allclose(probability, 0.0, atol=1e-12)
 
 
-def test_the_lower_censoring_point_holds_mass(tobit_fit) -> None:
-    """With ``lower=0``, every censored observation sits exactly AT zero.
+@pytest.mark.parametrize(
+    "limits,interval,expected",
+    [
+        ((17, None), (15, None), [0.969497654468211, 22.35308026903289, 22.12879407394387]),
+        ((17, None), (None, 17), [0.08938761076244953, 15.24940395156936, 16.8435184018206]),
+        ((None, 25), (25, None), [0.09584646680335278, 26.0412868237377, 25.099803662984147]),
+        ((17, 25), (None, 17), [0.024657098762681292, 15.996426082373963, 16.975254778797446]),
+        ((17, 25), (15, None), [0.9967109577176843, 22.25756750186598, 22.233697055485585]),
+        ((17, 25), (10, 30), [0.9982456790730878, 22.216075052543452, 22.229687594874555]),
+    ],
+)
+def test_stata_prediction_interval_independent_of_fit_limits(limits, interval, expected):
+    """StataNow 19.5 MP, sysuse auto, tobit mpg weight foreign.
 
-    An interval that covers zero therefore collects that point mass, which a pure
-    latent-normal probability would miss entirely.  Comparing against the latent-only
-    value is what proves the censoring was accounted for.
+    First row of predict double, with tolerance(1e-12) ltolerance(1e-14)
+    nrtolerance(1e-12) on the fit.
     """
+    frame = pd.read_stata(Path(__file__).parent / "data" / "auto.dta", convert_categoricals=False)
+    fit = ws.Tobit.from_formula(
+        "mpg ~ weight + foreign", frame, lower=limits[0], upper=limits[1]
+    ).fit(tol=1e-12)
+    actual = [
+        np.asarray(fit.predict(kind=k, lower=interval[0], upper=interval[1]))[0]
+        for k in ("pr", "e", "ystar")
+    ]
+    np.testing.assert_allclose(actual, expected, rtol=1e-9, atol=0)
 
-    from scipy import stats as scipy_stats
 
-    params = np.asarray(tobit_fit.params, dtype=float)
-    # The last slot is ``var(e.y)`` = sigma^2 (Stata's own e(b) column of that name), so
-    # the normal deviate has to use its square root. Taking the slot itself made every
-    # ``latent_only`` comparison 5.7% off and failed this test for the wrong reason.
-    sigma = float(np.sqrt(params[-1]))
-    design = np.asarray(tobit_fit.design_matrix[0], dtype=float)
-    linear = design @ params[:-1]
+def test_interval_probability_retains_right_tail(tobit_fit):
+    from scipy.special import ndtr
 
-    covering = np.asarray(
-        tobit_fit.predict(kind="pr", lower=-100.0, upper=0.5), dtype=float
-    )
-    latent_only = scipy_stats.norm.cdf((0.5 - linear) / sigma)
-
-    # The observed-outcome probability must exceed the latent-only one, by the mass at 0.
-    assert np.all(covering > latent_only - 1e-12)
+    xb = np.asarray(tobit_fit.predict(kind="xb"))[0]
+    sigma = np.sqrt(np.asarray(tobit_fit.params)[-1])
+    prob = tobit_fit.predict(kind="pr", lower=xb + 9 * sigma, upper=xb + 10 * sigma)
+    assert np.asarray(prob)[0] == pytest.approx(ndtr(-9) - ndtr(-10), rel=1e-12, abs=0)
 
 
 def test_pr_and_ystar_are_different_quantities(tobit_fit) -> None:
@@ -164,3 +160,16 @@ def test_the_registration_lists_all_six_statistics() -> None:
     offered = set(supported_types("tobit"))
 
     assert {"xb", "stdp", "stdf", "e", "ystar", "pr"} <= offered
+
+@pytest.mark.parametrize("lower,upper,probability", [
+    (17, None, 0.9106123892852513),
+    (None, 25, 0.9892949987773385),
+    (17, 25, 0.9753429283634483),
+])
+def test_tobit_default_stata_probability(lower, upper, probability):
+    '''StataNow 19.5, first row of predict double p, pr(17,.) after default fitting.'''
+    frame = pd.read_stata(Path(__file__).parent / "data" / "auto.dta", convert_categoricals=False)
+    result = ws.Tobit.from_formula(
+        "mpg ~ weight + foreign", frame, lower=lower, upper=upper
+    ).fit()
+    assert np.asarray(result.predict(kind="pr", lower=17))[0] == pytest.approx(probability, abs=1e-12)

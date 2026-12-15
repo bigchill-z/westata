@@ -64,12 +64,10 @@ what let small-scale collinearity through.  Both are covered by
 ``tests/test_nl.py::test_nl_rank_test_is_scale_free`` and
 ``::test_nl_scale_free_rank_test_still_catches_exact_collinearity``.
 
-Starting values are searched, not hard-coded: without ``start=`` the fit begins
-from the caller's values and sweeps a multiplicative ladder coordinate-wise,
-keeping any move that lowers the residual sum of squares.  This is the same job
-Stata's own grid search does, and it is why ``nl (price = {b0}*exp({b1}*mpg))``
-now reaches ``b0 = 19581.4`` where a flat start of 1.0 used to stall at
-``2.3e-10`` with a residual sum of squares 7.5 times too large.
+Unconstrained fits try Gauss-Newton from the supplied values, with zero
+for unspecified parameters. A coordinate search supplies a backup start
+for Levenberg-Marquardt if the iteration fails or ends above the best
+residual sum of squares seen in the search.
 
 **Centred versus uncentred sums of squares.**  Stata decides from the model
 specification whether the fit "contains a constant term": a parameter that
@@ -111,33 +109,11 @@ lnsig2v))``.  It is used because it is the parameterisation Stata's output
 reports, so the coefficient table can be compared line by line with the fixture.
 ``e()`` carries the derived ``sigma_u``, ``sigma_v``, ``sigma2`` and ``lambda``.
 
-Standard errors are the observed information: a numerical Hessian,
-inverted, which is Stata's default.  Against ``frontier_0`` this reproduces the
-coefficients, ``sigma_v``, ``sigma_u``, ``sigma2``, the ``/lnsig2v`` and
-``/lnsig2u`` standard errors, the ``Wald chi2(2)`` of the slopes and the
-``LR test of sigma_u = 0`` ``chibar2(01)`` to the digits Stata prints.
-
-**What the Hessian differentiates, and where the remaining gap comes from.**
-The Hessian differentiates the closed-form :func:`frontier_gradient`, not the
-log-likelihood itself: the half-normal likelihood is nearly flat along
-``sigma_u -> 0``, so second-differencing the objective loses about half its
-digits there and diverges outright at relative step ``1e-6``.  With the gradient
-route in place:
-
-* SEs evaluated at **Stata's ``e(b)``** agree with Stata's ``e(V)`` to
-  ``4.6e-6`` on the n=400 real-inefficiency sample (and ``1.7e-07`` on the
-  ``frontier_0`` fixture).  That is the Hessian's own accuracy.
-* SEs evaluated at **westata's ``params``** -- what a fitted result reports --
-  differ by ``2.5e-5`` on that n=400 sample.  The gap is the **stopping point**,
-  not the Hessian: westata's log-likelihood is ``2.1e-10`` higher and Stata's
-  gradient infinity-norm is ``1.4e-4`` against westata's ``3.2e-6``.
-
-So ``se`` is the observed information at a slightly *better* optimum than
-Stata's.  Closing the last ``2.5e-5`` would mean reproducing Stata's stopping
-rule for every ``frontier`` fit -- a larger change than a defect repair, with
-collateral risk to the other likelihood paths -- so it is documented rather than
-chased.  To compare against Stata digit for digit, evaluate the Hessian at a
-common parameter vector.
+For unweighted, unconstrained production frontiers with a constant and
+scalar variances, the default half-normal and exponential fits use residual
+moments and Newton iterations with Stata's observed information. The BFGS
+path differentiates the gradient for scalar variances and remains available
+for tighter optimisation on weakly identified samples.
 
 ``lambda`` (``sigma_u/sigma_v``) is a ratio, so the delta-method standard error
 of a *ratio* is not what Stata prints for it; westata reports the ratio and its
@@ -264,7 +240,7 @@ as converged when the gradient of the objective is below ``1e-4``.  That is
 deliberate: forwarding scipy's status verbatim would report failure on the exact
 optimum of the fixtures above.
 
-``frontier``'s observed information differentiates the *analytic* gradient
+The scalar BFGS fallback differentiates the *analytic* gradient
 (:func:`frontier_gradient`) rather than the log-likelihood itself: the
 half-normal likelihood is nearly flat along ``sigma_u -> 0``, so a second
 difference of the objective loses about half its digits there.  Measured on a
@@ -285,6 +261,7 @@ import pandas as pd
 from scipy import optimize, stats
 from scipy.linalg import solve_triangular
 
+from westata.estimators._normal_tail import inverse_mills, mills_curvature
 from westata.errors import ConsistencyError, ConvergenceError, UnsupportedError
 from westata.formula.factor import build_design
 from westata.results.base import StataResults
@@ -1036,12 +1013,66 @@ def _gradient_infinity_norm(objective: Callable[[np.ndarray], float],
     return float(np.max(np.abs(gradient))) if gradient.size else 0.0
 
 
+def _nl_gauss_newton(residuals, point, maxiter):
+    """Gauss-Newton search with step halving and expansion."""
+    size = point.size
+    epsilon = np.cbrt(np.finfo(float).eps)
+    small_change = False
+    for iteration in range(maxiter + 1):
+        residual = residuals(point)
+        rss = residual @ residual
+        if not np.isfinite(rss):
+            return None
+        jac = np.empty((residual.size, size))
+        for j, step in enumerate(epsilon * (np.abs(point) + epsilon)):
+            delta = np.zeros_like(point)
+            delta[j] = step
+            jac[:, j] = (residuals(point - delta) - residuals(point + delta)) / (2 * step)
+        if not np.isfinite(jac).all():
+            return None
+        # Multiplicative models can have zero slope derivatives until
+        # their amplitude has been estimated on the first iteration.
+        direction, _, rank, _ = np.linalg.lstsq(jac, residual, rcond=None)
+        projected = jac @ direction
+        if small_change and projected @ projected <= 1e-5:
+            return (point, jac) if rank == size else None
+        if not rank or iteration == maxiter:
+            return None
+
+        def value(candidate):
+            trial = residuals(candidate)
+            return trial @ trial
+
+        for halvings in range(20):
+            updated = point + direction
+            objective = value(updated)
+            if objective <= rss:
+                break
+            direction *= 0.5
+        else:
+            return None
+        if not halvings and objective < rss:
+            increment = direction / 8
+            for _ in range(8):
+                trial = value(updated + increment)
+                if not trial < objective:
+                    break
+                updated, objective = updated + increment, trial
+                increment *= 2
+        small_change = (
+            abs(rss - objective) <= 1e-7 * (1 + rss)
+            or np.max(np.abs(updated - point) / (1 + np.abs(point))) <= 1e-6
+        )
+        point = updated
+    return None
+
+
 def _jacobian(
     predict: Callable[[np.ndarray], np.ndarray], point: np.ndarray
 ) -> np.ndarray:
     """Central-difference Jacobian of ``predict`` at ``point``.
 
-    Uses :data:`_JACOBIAN_STEP`, not the optimiser's difference step: the
+    The optimiser and covariance calculation share :data:`_JACOBIAN_STEP`. The
     covariance inverts ``J'J``, so the step has to be chosen for the *inverse*
     problem (see the constant's own comment).
 
@@ -1202,8 +1233,8 @@ def frontier_conditional_mean_loglike(
     total = (
         -0.5 * math.log(2.0 * math.pi)
         - math.log(sigma_s)
-        - np.log(stats.norm.cdf(z1))
-        + np.log(stats.norm.cdf(z2))
+        - stats.norm.logcdf(z1)
+        + stats.norm.logcdf(z2)
         - 0.5 * z3 * z3
     )
     return float(np.sum(total))
@@ -1389,8 +1420,8 @@ def frontier_tnormal_loglike(
     total = (
         -0.5 * math.log(2.0 * math.pi)
         - math.log(sigma_s)
-        - np.log(stats.norm.cdf(z1))
-        + np.log(stats.norm.cdf(z2))
+        - stats.norm.logcdf(z1)
+        + stats.norm.logcdf(z2)
         - 0.5 * z3 * z3
     )
     return float(np.sum(total))
@@ -1421,6 +1452,12 @@ def frontier_exponential_loglike(
     silently drops the observation.
     """
 
+    return float(np.sum(_exponential_loglike_obs(theta, y, exog, cost=cost)))
+
+
+def _exponential_loglike_obs(
+    theta: np.ndarray, y: np.ndarray, exog: np.ndarray, *, cost: bool
+) -> np.ndarray:
     beta = np.asarray(theta, dtype=float)[: exog.shape[1]]
     lnsig2v = float(theta[exog.shape[1]])
     lnsig2u = float(theta[exog.shape[1] + 1])
@@ -1435,7 +1472,7 @@ def frontier_exponential_loglike(
         + stats.norm.logcdf(z)
         + sign * residual * math.exp(-0.5 * lnsig2u)
     )
-    return float(np.sum(total))
+    return total
 
 
 def frontier_exponential_gradient(
@@ -1451,6 +1488,21 @@ def frontier_exponential_gradient(
     twice been burned by a hand-derived second derivative that looked right and was not.
     """
 
+    g1, g2, g3 = _exponential_derivatives(theta, y, exog, cost=cost)
+    return np.r_[exog.T @ g1, g2.sum(), g3.sum()]
+
+
+def _exponential_scores(
+    theta: np.ndarray, y: np.ndarray, exog: np.ndarray, *, cost: bool
+) -> np.ndarray:
+    g1, g2, g3 = _exponential_derivatives(theta, y, exog, cost=cost)
+    return np.column_stack((exog * g1[:, None], g2, g3))
+
+
+def _exponential_derivatives(
+    theta: np.ndarray, y: np.ndarray, exog: np.ndarray, *, cost: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Row derivatives for the linear predictor and both log variances."""
     k = exog.shape[1]
     beta = np.asarray(theta, dtype=float)[:k]
     lnsig2v = float(theta[k])
@@ -1460,10 +1512,7 @@ def frontier_exponential_gradient(
     residual = np.asarray(y, dtype=float) - exog @ beta
     z = -sign * residual * math.exp(-0.5 * lnsig2v) - math.exp(0.5 * (lnsig2v - lnsig2u))
 
-    # zr = phi(z)/Phi(z), guarded so a far tail yields a finite gradient instead of NaN.
-    density = stats.norm.pdf(z)
-    cdf = np.maximum(stats.norm.cdf(z), 1e-300)
-    zr = density / cdf
+    zr = inverse_mills(z)
 
     half_v = math.exp(-0.5 * lnsig2v)
     half_u = math.exp(-0.5 * lnsig2u)
@@ -1477,11 +1526,83 @@ def frontier_exponential_gradient(
     g2 = 0.5 * ratio + zr * ztd2
     g3 = -0.5 - 0.5 * ratio + zr * ztd3 - 0.5 * sign * residual * half_u
 
-    out = np.empty(k + 2)
-    out[:k] = exog.T @ g1
-    out[k] = float(np.sum(g2))
-    out[k + 1] = float(np.sum(g3))
-    return out
+    return g1, g2, g3
+
+
+def _frontier_information(theta, y, x, exponential):
+    """Production frontier information in the two log-variance coordinates."""
+    e = y - x @ theta[:-2]
+    v, u = np.exp(theta[-2:])
+    if exponential:
+        inv_v, inv_u = 1 / np.sqrt(v), 1 / np.sqrt(u)
+        ratio = np.sqrt(v / u)
+        z = -e * inv_v - ratio
+        a = inv_v
+        b = (e * inv_v - ratio) / 2
+        c = np.full_like(e, ratio / 2)
+    else:
+        s = v + u
+        pv, pu = v / s, u / s
+        a = np.sqrt(u / (v * s))
+        z = -e * a
+        b = -z * (1 + pv) / 2
+        c = z * pv / 2
+    mills = inverse_mills(z)
+    curvature = mills_curvature(z, mills)
+    if exponential:
+        xx = curvature * a**2
+        xv = curvature * a * b + mills * a / 2
+        xu = curvature * a * c - inv_u / 2
+        vv = curvature * b**2 - mills * z / 4 - ratio**2 / 2
+        vu = curvature * b * c - mills * ratio / 4 + ratio**2 / 2
+        uu = curvature * c**2 + mills * ratio / 4 - ratio**2 / 2 - e * inv_u / 4
+    else:
+        xx = curvature * a**2 + 1 / s
+        xv = curvature * a * b + mills * a * (1 + pv) / 2 + e * pv / s
+        xu = curvature * a * c - mills * a * pv / 2 + e * pu / s
+        square = e**2 / s
+        vv = (curvature * b**2 - mills * z * ((1 + pv)**2 - 2 * pv * pu) / 4
+              + pv * (pu - square * (pu - pv)) / 2)
+        vu = (curvature * b * c + mills * z * (3 * pv**2 - pv) / 4
+              + pv * pu * (square - 0.5))
+        # fron_hn uses u / s here in place of the calculus
+        # expression involving lambda. This changes the Newton path.
+        z_uu = 0.75 * e * pu * pv + c / 2
+        uu = (curvature * c**2 - mills * z_uu
+              + pu * (pv - square * (pv - pu)) / 2)
+    cross = x.T @ np.column_stack((xv, xu))
+    scales = np.array([[vv.sum(), vu.sum()], [vu.sum(), uu.sum()]])
+    return np.block([[(x.T * xx) @ x, cross], [cross.T, scales]])
+
+
+def _frontier_newton(y, x, beta, residual, intercept, exponential, negative, gradient, maxiter):
+    """Moment start and default ML iteration for a production frontier."""
+    from westata.estimators.discrete import _newton_iterations
+
+    third = np.mean(residual**3)
+    if third >= 0:
+        return None  # weakly identified variance component
+    mean_factor = 1.0 if exponential else np.sqrt(2 / np.pi)
+    skew_factor = -2.0 if exponential else mean_factor * (1 - 4 / np.pi)
+    u = (third / skew_factor) ** (2 / 3)
+    v = np.mean(residual**2) - (1 if exponential else 1 - mean_factor**2) * u
+    start = np.r_[beta, np.log(v if v > 0 else 1e-4), np.log(u)]
+    start[intercept] += mean_factor * np.sqrt(u)
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            solution = _newton_iterations(
+                start, maxiter, lambda t: -negative(t), lambda t: -gradient(t),
+                lambda t: -_frontier_information(t, y, x, exponential),
+                allow_nonconcave=True,
+            )
+            if solution is None:
+                return None
+            theta, iterations = solution
+            info = _frontier_information(theta, y, x, exponential)
+            np.linalg.cholesky(info)
+            return optimize.OptimizeResult(x=theta, success=True, status=0, nit=iterations)
+    except (np.linalg.LinAlgError, ArithmeticError):
+        return None
 
 
 def frontier_exponential_information(
@@ -1510,21 +1631,6 @@ def frontier_exponential_information(
             - frontier_exponential_gradient(minus, y, exog, cost=cost)
         ) / (2.0 * step[column])
     return -(jacobian + jacobian.T) / 2.0
-
-
-def _inverse_mills(z: np.ndarray) -> np.ndarray:
-    """``phi(z)/Phi(z)``, clamped where the tail would underflow.
-
-    ``Phi(z)`` is a normal CDF, so ``phi/Phi`` is at most ``~1e154`` for
-    ``z = -37``; below that the ratio is not representable and the log-likelihood
-    is already ``-inf``.  Clamping keeps the *gradient* finite so the Hessian is
-    a matrix rather than a NaN cloud, without changing any evaluated likelihood.
-    """
-
-    denominator = stats.norm.cdf(z)
-    numerator = stats.norm.pdf(z)
-    safe = np.maximum(denominator, 1e-300)
-    return numerator / safe
 
 
 def frontier_gradient(
@@ -1574,7 +1680,7 @@ def frontier_gradient(
 
     residual = np.asarray(y, dtype=float) - exog @ beta
     z = -sign * residual * lam / sigma
-    mills = stats.norm.pdf(z) / stats.norm.cdf(z)
+    mills = inverse_mills(z)
 
     column1 = sign * lam / sigma
     column2 = -sign * residual * (
@@ -1647,7 +1753,7 @@ class Nl:
     """Nonlinear least squares (Stata ``nl``).
 
     Fits ``y = f(x, theta) + e`` by minimising the residual sum of squares with
-    Levenberg-Marquardt, using a predictor built from a whitelisted expression
+    Gauss-Newton or Levenberg-Marquardt, using a whitelisted expression
     (see :func:`compile_expression`). Small-sample covariance options follow
     Stata's ``vce()`` (``gnr``, ``robust``, ``hc2``, ``hc3``, ``cluster``).
 
@@ -1978,13 +2084,6 @@ class Nl:
     def _starting_values(self, objective: Callable[[np.ndarray], float]) -> np.ndarray:
         """Starting values: the caller's, refined by a coarse grid search.
 
-        Stata does not start ``nl`` at 1 either -- it runs a grid search over a
-        ladder of values (``[R] nl`` documents the "starting values" search) and
-        only then iterates.  Starting every parameter at 1 is what made
-        ``nl (price = {b0}*exp({b1}*mpg))`` stall at ``b0 = 2.3e-10, b1 = 0.75``
-        with ``rss = 3.42e9`` against Stata's ``4.54e8``: ``b0`` lives near
-        ``2e4`` on ``auto.dta`` and no Levenberg-Marquardt step from 1 reaches it.
-
         The search is coordinate-wise over :data:`_START_LADDER` (multiplicative,
         because ``nl`` parameters are as often scale parameters as slopes), and
         only replaces a coordinate when it lowers the residual sum of squares.
@@ -2057,8 +2156,8 @@ class Nl:
         ssc : any, optional
             Small-sample correction override; accepted for interface parity.
         maxiter : int, default=200
-            Stata's iteration limit, applied here as the residual-evaluation
-            budget of Levenberg-Marquardt.
+            Maximum Gauss-Newton iterations and residual-evaluation budget
+            for the Levenberg-Marquardt fallback.
         strict : bool, default=True
             Raise :class:`~westata.errors.ConvergenceError` when the optimiser
             does not converge.  **The default is now** ``True``: a non-converged
@@ -2182,11 +2281,24 @@ class Nl:
                     f"model has {k}"
                 )
 
-        if _constraint_matrix is None:
+        candidate = None
+        if _constraint_matrix is None and k and maxiter > 0:
+            try:
+                with np.errstate(all="ignore"):
+                    start = np.array([self._start.get(name, 0.0) for name in names], dtype=float)
+                    candidate = _nl_gauss_newton(residuals, start, int(maxiter))
+            except (ArithmeticError, ValueError, np.linalg.LinAlgError):
+                pass
+        final_jacobian = None
+        if candidate is not None and objective(candidate[0]) <= objective(initial):
+            theta, final_jacobian = candidate
+            result = optimize.OptimizeResult(x=theta, success=True, status=1)
+        elif _constraint_matrix is None:
             with np.errstate(all="ignore"):
                 result = optimize.least_squares(
                     residuals,
                     initial,
+                    jac=lambda point: _jacobian(residuals, point),
                     method="lm",
                     xtol=1e-15,
                     ftol=1e-15,
@@ -2221,6 +2333,7 @@ class Nl:
                     outcome = optimize.least_squares(
                         reduced,
                         np.zeros(basis.shape[1]),
+                        jac=lambda point: _jacobian(reduced, point),
                         method="lm",
                         xtol=1e-15,
                         ftol=1e-15,
@@ -2335,6 +2448,12 @@ class Nl:
         # The weighted Gauss-Newton bread is J'WJ, so the Jacobian carries the SAME sqrt(w) as the
         # residuals. Leaving it unweighted made every weighted variance come out on the wrong scale.
         jacobian = _jacobian(predict, theta) * _root_w[:, None]
+        if final_jacobian is not None:
+            # Relative steps near zero can amplify cancellation and make
+            # collinear columns appear independent. Verify rank with the
+            # scale-aware derivative before using the final Gauss-Newton steps.
+            _gauss_newton_bread(jacobian, names, prediction_scale=float(np.max(np.abs(fitted))))
+            jacobian = final_jacobian
 
         if _constraint_matrix is not None:
             # A CONSTRAINED DIRECTION HAS EXACTLY ZERO COVARIANCE, and Stata prints it that way.
@@ -2902,6 +3021,7 @@ class Frontier:
         ssc: Any = None,
         *,
         maxiter: int = 500,
+        technique: str | None = None,
         strict: bool = False,
         constraints: Any = None,
         cost: bool | None = None,
@@ -2928,6 +3048,9 @@ class Frontier:
             Small-sample correction override; accepted for interface parity.
         maxiter : int, default=500
             Maximum optimiser iterations.
+        technique : {None, "bfgs"}, optional
+            Use "bfgs" to bypass the default Newton iteration and use
+            the gradient-based solver with its tighter stopping rule.
         strict : bool, default=False
             Raise on non-convergence instead of warning.
         constraints : any, optional
@@ -3062,6 +3185,9 @@ class Frontier:
             )
         has_constant = any(name == "Intercept" for name in self._param_names)
 
+        scalar_exponential = exponential and _het_cm is None and _het_u is None and _het_v is None
+        score_rows = _exponential_scores if scalar_exponential else frontier_scores
+
         def loglike(theta: np.ndarray) -> float:
             if _het_cm is not None:
                 base = frontier_conditional_mean_loglike(theta, y, X, _het_cm, cost=cost)
@@ -3072,7 +3198,8 @@ class Frontier:
             elif tnormal:
                 base = frontier_tnormal_loglike(theta, y, X, cost=cost)
             elif exponential:
-                base = frontier_exponential_loglike(theta, y, X, cost=cost)
+                rows = _exponential_loglike_obs(theta, y, X, cost=cost)
+                return float(rows.sum() if _pweights is None else _pweights @ rows)
             else:
                 base = frontier_loglike(theta, y, X, cost=cost)
             if _pweights is not None:
@@ -3166,6 +3293,8 @@ class Frontier:
                     _out[_position] = (negative(_up) - negative(_down)) / (2.0 * _step)
                 return _out
             if exponential:
+                if _pweights is not None:
+                    return -(_pweights @ score_rows(theta, y, X, cost=cost))
                 return -frontier_exponential_gradient(theta, y, X, cost=cost)
             return -frontier_gradient(theta, y, X, cost=cost)
 
@@ -3200,7 +3329,23 @@ class Frontier:
                     f"{_constraint_matrix.shape[1]} parameter(s) but the model has {start.size}"
                 )
 
-        if _constraint_matrix is None:
+        if technique not in (None, "bfgs"):
+            raise ValueError("frontier: technique must be None or 'bfgs'")
+        newton = None
+        if (
+            technique is None
+            and _constraint_matrix is None and _pweights is None and not cost and not tnormal
+            and _het_u is None and _het_v is None and _het_cm is None and has_constant
+            and maxiter > 0
+        ):
+            newton = _frontier_newton(
+                y, X, beta0, residual0, self._param_names.index("Intercept"),
+                exponential, negative, gradient_of_negative, int(maxiter),
+            )
+        if newton is not None:
+            result = newton
+            theta = result.x
+        elif _constraint_matrix is None:
             result = optimize.minimize(
                 negative,
                 start,
@@ -3333,19 +3478,9 @@ class Frontier:
 
         beta = theta[:k]
         residual = y - X @ beta
-        # Observed information from the *analytic* gradient: the half-normal
-        # likelihood is nearly flat along sigma_u -> 0, and second-differencing
-        # the objective there costs about half the digits to cancellation.
-        # Measured on the 400-observation frontier DGP with real inefficiency
-        # (u ~ |N(0, 0.7^2)|, seed 99): the objective Hessian gives 4.0e-4 SE
-        # error at step 1e-5 and 1.3e-1 at 1e-6, while this route is flat at
-        # 4.6e-6 from step 1e-4 through 1e-6.  What remains of the reported SE's
-        # 2.5e-5 is `theta`'s stopping point, not the Hessian -- see the module
-        # docstring and retest/fix/systems/repro_T8_stopping_point.py.
-        gradient_for = (
-            frontier_exponential_gradient if exponential else frontier_gradient
-        )
-        if _pweights is not None:
+        if newton is not None:
+            hessian = _frontier_information(theta, y, X, exponential)
+        elif _pweights is not None and not scalar_exponential:
             # The bread must be the observed information of the WEIGHTED likelihood, because the
             # meat below uses weighted scores. Using the unweighted bread left every SE ~4x too
             # large (x1 .1690 against Stata's .0435) even though the point estimates were exact.
@@ -3364,7 +3499,7 @@ class Frontier:
                 hessian = _numerical_hessian(negative, theta)
             else:
                 hessian = _numerical_hessian(
-                    negative, theta, gradient=lambda point: -gradient_for(point, y, X, cost=cost)
+                    negative, theta, gradient=gradient_of_negative
                 )
         try:
             if _constraint_matrix is not None:
@@ -3421,7 +3556,7 @@ class Frontier:
             #   opg     0.02277277  0.07282865  0.25501287  0.50411259
             # `inv(S'S)` reproduces the opg column; a sandwich of the same scores would give the
             # robust one. `hc2`/`gnr` are NOT offered here -- Stata rejects them with r(198).
-            scores = frontier_scores(theta, y, X, cost=cost)
+            scores = score_rows(theta, y, X, cost=cost)
             if _pweights is not None:
                 scores = scores * _pweights[:, None]
             try:
@@ -3439,7 +3574,7 @@ class Frontier:
             #   cluster  G/(G-1) ALONE   (G/(G-1)*n/(n-1) is 0.12% off; CR1 is 0.5% off)
             # Verified: robust reproduces [.0298005 .0345728 .1063992 .27592 .3133088] and cluster
             # [.0404621 .0249634 .0780811 .2102185 .1891162] to every printed digit.
-            scores = frontier_scores(theta, y, X, cost=cost)
+            scores = score_rows(theta, y, X, cost=cost)
             if _pweights is not None:
                 # A sampling weight multiplies each observation's contribution to the meat.
                 scores = scores * _pweights[:, None]

@@ -149,7 +149,9 @@ def test_vecrank_vectors_have_one_entry_per_rank(var_frame) -> None:
     result = ws.VECM(var_frame, coint_rank=1, lags=1).johansen()
     e = result.e
 
-    for key in ("trace", "max", "ll", "lambda", "k_rank", "aic", "sbic", "hqic"):
+    for key in ("ll", "k_rank", "aic", "sbic", "hqic"):
+        assert np.asarray(e[key]).size == 3, key
+    for key in ("trace", "max", "lambda"):
         assert np.asarray(e[key]).size == 2, key
 
 
@@ -172,7 +174,62 @@ def test_vecrank_trace_is_rebuilt_from_the_same_eigenvalues(var_frame) -> None:
         assert np.allclose(rebuilt, trace, rtol=1e-10), k_ar_diff
         assert np.allclose(maxeig, per, rtol=1e-10), k_ar_diff
         # And the diagnostics used the same observations.
-        assert diagnostics["ll"].size == eigenvalues.size
+        np.testing.assert_allclose(2 * np.diff(diagnostics["ll"]), maxeig, atol=1e-10)
+
+
+@pytest.mark.parametrize("trend", ["none", "constant", "trend", "rconstant", "rtrend"])
+def test_johansen_change_of_units_preserves_rank_statistics(trend):
+    values = np.random.default_rng(672).normal(size=(180, 3)).cumsum(0)
+    factors = np.array([1e8, 1e-8, 3.0])
+    baseline = ws.vec_rank(values, lags=2, trend=trend)
+    scaled = ws.vec_rank(values * factors, lags=2, trend=trend)
+    shift = baseline.nobs * np.log(factors).sum()
+    assert scaled.rank == baseline.rank
+    for original, changed in zip(baseline.rows, scaled.rows):
+        assert changed.loglikelihood == pytest.approx(original.loglikelihood - shift, abs=1e-9)
+        if np.isfinite(original.trace):
+            assert changed.trace == pytest.approx(original.trace, abs=1e-10)
+            assert changed.maximum == pytest.approx(original.maximum, abs=1e-10)
+    e = ws.VECM(values * factors, lags=2, deterministic=trend).johansen().e
+    np.testing.assert_allclose(e["trace"], [r.trace for r in baseline.rows[:-1]], atol=1e-10, rtol=0)
+    np.testing.assert_allclose(e["ll"], [r.loglikelihood for r in scaled.rows], atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize("code,trace,ll,params,critical", [
+    ("ci", [39.235316163247035, 10.247937906848232],
+     [-533.4683624707861, -518.9746733425867, -513.8507043891626], [4, 8, 10], [19.96, 9.42]),
+    ("coli", [15.197676805084335, 2.8978435811427294],
+     [-519.1011885613268, -512.951271949356, -511.5023501587846], [6, 10, 12], [25.32, 12.25]),
+])
+def test_johansen_restricted_deterministic_terms(code, trace, ll, params, critical):
+    """StataNow 19.5 vecrank a b, lags(2) trend(rconstant|rtrend) max ic."""
+    values = np.random.default_rng(672).normal(size=(180, 3)).cumsum(0)[:, :2]
+    values += np.arange(180)[:, None] * [0.4, -0.2]
+    model = ws.VECM(values, lags=2, deterministic=code)
+    result = model.johansen()
+    assert result.eigenvectors.shape == (3, 2)
+    np.testing.assert_allclose(result.trace, trace, rtol=0, atol=1e-10)
+    np.testing.assert_allclose(result.e["ll"], ll, rtol=0, atol=1e-10)
+    np.testing.assert_array_equal(result.e["k_rank"], params)
+    np.testing.assert_array_equal(result.trace_critical[:, 1], critical)
+    unrestricted = ws.VECM(values, lags=2).johansen()
+    np.testing.assert_allclose(model.johansen(det_order=0).trace, unrestricted.trace)
+
+
+def test_johansen_vectors_solve_original_system_in_reported_order():
+    values = np.random.default_rng(672).normal(size=(180, 3)).cumsum(0) * [10, 0.1, 1]
+    result = ws.VECM(values, lags=1).johansen(det_order=-1)
+    levels = values[:-1]
+    changes = np.diff(values, axis=0)
+    projected = changes @ np.linalg.lstsq(changes, levels, rcond=None)[0]
+    vectors = result.eigenvectors
+    np.testing.assert_allclose(
+        levels.T @ projected @ vectors,
+        (levels.T @ levels @ vectors) * result.e["lambda"],
+        atol=1e-10, rtol=1e-10,
+    )
+    scores = levels @ vectors
+    np.testing.assert_allclose(scores.T @ scores / len(scores), np.eye(3), atol=1e-12)
 
 
 def test_vecrank_ll_increases_with_rank(var_frame) -> None:
@@ -183,11 +240,30 @@ def test_vecrank_ll_increases_with_rank(var_frame) -> None:
     assert np.all(np.diff(e["ll"]) > 0)
 
 
-def test_vecrank_k_rank_increases_by_neqs(var_frame) -> None:
+def test_vecrank_unrestricted_constant_parameter_count(var_frame) -> None:
     e = ws.VECM(var_frame, coint_rank=1, lags=1).johansen().e
+    np.testing.assert_array_equal(e["k_rank"], [2, 5, 6])
 
-    step = e["k_rank"][1] - e["k_rank"][0]
-    assert step == e["k_eq"]
+
+def test_vecrank_no_constant_keeps_drift_and_rank_zero() -> None:
+    """StataNow 19.5 vecrank a b, lags(1) trend(none) max ic."""
+    values = np.random.default_rng(672).normal(size=(180, 2)).cumsum(0)
+    values += np.arange(180)[:, None] * [0.4, -0.2]
+    e = ws.VECM(values, lags=1).johansen(det_order=-1).e
+    expected = {
+        "trace": [16.56954758458849, 3.5489436448405463],
+        "max": [13.020603939747946, 3.5489436448405463],
+        "ll": [-520.8592793384589, -514.348977368585, -512.5745055461647],
+        "k_rank": [0, 3, 4],
+        "aic": [5.819656752385016, 5.780435501324972, 5.771782184873349],
+        "sbic": [5.819656752385016, 5.833855375165879, 5.84300868332789],
+        "hqic": [5.819656752385016, 5.802096837816009, 5.800663966861399],
+    }
+    for key, reference in expected.items():
+        np.testing.assert_allclose(e[key], reference, rtol=0, atol=1e-10)
+    assert e["k_cesbic"] == 0
+    assert np.argmin(e["hqic"]) == 2
+    assert e["k_cehqic"] == 1
 
 
 def test_vecrank_n_is_the_johansen_sample(var_frame) -> None:
@@ -232,14 +308,26 @@ def test_vecrank_rank_choice_matches_the_selection_rule(var_frame) -> None:
         else:
             break
 
-    assert e["k_ce95"] == float(count)
+    assert result.select_rank() == count
+    if count == trace.size:
+        assert np.isnan(e["k_ce95"])
+    else:
+        assert e["k_ce95"] == float(count)
+
+
+def test_vecrank_when_all_null_ranks_are_rejected():
+    values = np.random.default_rng(672).normal(size=(180, 2))
+    result = ws.VECM(values, lags=1).johansen()
+    assert result.select_rank() == result.select_rank(level=0.01) == 2
+    assert np.isnan(result.e["k_ce95"]) and np.isnan(result.e["k_ce99"])
+    assert "* selected rank" not in str(ws.vec_rank(values, lags=1))
 
 
 def test_vecrank_bic_choice_minimises_sbic(var_frame) -> None:
     e = ws.VECM(var_frame, coint_rank=1, lags=1).johansen().e
 
-    assert e["k_cesbic"] == float(int(np.argmin(e["sbic"])))
-    assert e["k_cehqic"] == float(int(np.argmin(e["hqic"])))
+    assert e["k_cesbic"] == float(int(np.argmin(e["sbic"][:-1])))
+    assert e["k_cehqic"] == float(int(np.argmin(e["hqic"][:-1])))
 
 
 def test_vecrank_aic_is_per_observation(var_frame) -> None:

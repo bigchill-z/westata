@@ -23,8 +23,8 @@
     arithmetic does not have. Established with exact rational arithmetic on
     the integer-valued ``auto.dta``: westata matches the exact answer to
     1.15e-15, and rounding the exact replicates through float32 reproduces
-    Stata to 2.2e-16. The gap is storage, not formula — copying float32
-    would import the error rather than fix it.
+    Stata to 2.2e-16 for the default pseudovalue estimator. Use
+    fit(replicate_precision="stata") to reproduce this storage convention.
 
     Notes
     -----
@@ -41,7 +41,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 import itertools
 import math
 
@@ -560,6 +560,18 @@ class _ResampleBase:
         )
 
 
+def _stored_replicates(
+    values: np.ndarray, precision: Literal["double", "stata"]
+) -> np.ndarray:
+    """Round only stored draws. All subsequent arithmetic stays in double precision."""
+    if precision == "double":
+        return values
+    if precision == "stata":
+        with np.errstate(over="raise"):
+            return values.astype(np.float32).astype(np.float64)
+    raise ValueError("replicate_precision must be 'double' or 'stata'")
+
+
 class Jackknife(_ResampleBase):
     """
     Delete-one jackknife (Stata ``jackknife``).
@@ -708,15 +720,19 @@ class Jackknife(_ResampleBase):
             model._absorb_codes = np.asarray(pd.factorize(keys, sort=True)[0])
         return model
 
-    def fit(self, *, mse: bool = False) -> StataResults:
+    def fit(
+        self, *, mse: bool = False, replicate_precision: Literal["double", "stata"] = "double"
+    ) -> StataResults:
         """
     Estimate the jackknife variance and result.
 
     Parameters
     ----------
-            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
     mse : bool, default=False
-        Use Stata's ``mse`` form instead of the default pseudovalue form.
+        Use Stata's mse form instead of the default pseudovalue form.
+    replicate_precision : {"double", "stata"}, default="double"
+        Use "stata" to round each replicate to single precision before
+        computing covariance and intervals. The observed estimate stays double.
 
     Returns
     -------
@@ -742,9 +758,6 @@ class Jackknife(_ResampleBase):
         n = self._y.size
         rows = np.arange(n)
 
-        # Direct refitting: every leave-one-out estimate is a genuine refit, which is
-        # explainable and checkable. Stata appears to update analytically instead,
-        # which is why its variance differs in the sixth digit (see the module note).
         replicates = np.empty((n, len(self._names())))
         for index in range(n):
             mask = np.ones(n, dtype=bool)
@@ -753,8 +766,10 @@ class Jackknife(_ResampleBase):
 
         observed = self._estimate(rows)
 
+        replicates = _stored_replicates(replicates, replicate_precision)
         if mse:
-            centred = replicates - observed
+            # Stata also stores the MSE deviations at replicate precision.
+            centred = _stored_replicates(replicates - observed, replicate_precision)
             variance = (n - 1.0) / n * (centred.T @ centred)
             note = "mse form"
         else:
@@ -779,17 +794,10 @@ class Jackknife(_ResampleBase):
             dist="t",
             extra={
                 "note": note,
-                # SUPERSEDED ATTRIBUTION, kept honest rather than deleted: the old note blamed an
-                # analytic update. Measured with exact rational arithmetic, the whole residual is
-                # Stata's float32 storage of each replicate (~1e-6 relative), and the exact
-                # replicates round-tripped through float32 reproduce Stata to 2.2e-16. westata's
-                # double-precision value is the one that matches the exact answer.
+                "replicate_precision": replicate_precision,
                 "expected_gap": (
-                    "Stata stores each replicate at single precision, so its jackknife "
-                    "variance differs near the seventh digit (~1e-6 relative). westata keeps "
-                    "double precision and agrees with the exact rational answer to 1.15e-15; "
-                    "the difference is Stata's rounding, not a formula difference. Not 'fixed' "
-                    "by copying float32, which would import the error."
+                    "Stata rounds stored replicates to single precision."
+                    if replicate_precision == "double" else ""
                 ),
                 "refit": 1,
             },
@@ -1065,13 +1073,17 @@ class Bootstrap(_ResampleBase):
         model._seed = seed
         return model
 
-    def fit(self) -> StataResults:
+    def fit(
+        self, *, replicate_precision: Literal["double", "stata"] = "double"
+    ) -> StataResults:
         """
     Fit the bootstrap and return the normal-based result.
 
-        Parameters
-        ----------
-            level : float or None, optional — Confidence level for reporting intervals; a fraction in (0, 1) or a Stata-style percentage in (1, 100); validated by westata._level.normalize_level. Stata equivalent: level(#).
+    Parameters
+    ----------
+    replicate_precision : {"double", "stata"}, default="double"
+        Use "stata" to round each replicate to single precision before
+        computing covariance and intervals. The observed estimate stays double.
 
     Returns
     -------
@@ -1126,7 +1138,7 @@ class Bootstrap(_ResampleBase):
                     weights[members] = _bsampl_w(int(members.size), generator)
             replicates[index] = self._estimate_weighted(weights)
 
-        # Percentile-based covariance: the sample covariance of the replicates.
+        replicates = _stored_replicates(replicates, replicate_precision)
         covariance = np.atleast_2d(np.cov(replicates, rowvar=False, ddof=1))
         # Stata's bootstrap tests with the *normal* distribution and stores no
         # e(df_r): ``bootstrap, reps(100): regress mpg weight`` prints a
@@ -1147,11 +1159,8 @@ class Bootstrap(_ResampleBase):
             extra={
                 "reps": self._reps,
                 "seed": self._seed,
-                "note": (
-                    "Bootstrap variances depend on the random stream; Stata's "
-                    "generator differs from numpy's, so only the magnitude and the "
-                    "point estimate are comparable, not the individual replicates."
-                ),
+                "replicate_precision": replicate_precision,
+                "note": "Bootstrap using the MT19937-64 random stream.",
             },
         )
 

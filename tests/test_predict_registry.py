@@ -22,6 +22,7 @@ import pandas as pd
 import pytest
 
 import westata as ws
+from westata.errors import ConvergenceError
 from westata.postestimation.predict import SUPPORTED_TYPES, supported_types
 
 
@@ -201,11 +202,23 @@ def test_selection_and_inflation_models_run_their_types(
 
 @pytest.mark.parametrize("model_name", sorted(COUNT_MODELS))
 def test_count_models_run_their_types(truncated_frame, model_name) -> None:
-    result = COUNT_MODELS[model_name](truncated_frame)
+    data = truncated_frame
+    if model_name == "zinb":
+        rng = np.random.default_rng(29)
+        x1, x2 = rng.normal(size=(2, 500))
+        counts = rng.negative_binomial(2, 2 / (2 + np.exp(0.5 + 0.4 * x1)))
+        counts[rng.random(500) < 1 / (1 + np.exp(1 - x2))] = 0
+        data = pd.DataFrame(dict(x1=x1, x2=x2, yc=counts))
+    result = COUNT_MODELS[model_name](data)
 
     for kind in supported_types(model_name):
         values = np.asarray(result.predict(kind=kind), dtype=float).reshape(-1)
         assert np.all(np.isfinite(values)), (model_name, kind)
+
+
+def test_zinb_without_zeros_has_no_finite_inflation_intercept(truncated_frame):
+    with pytest.raises(ConvergenceError, match="no observed zeros"):
+        COUNT_MODELS["zinb"](truncated_frame)
 
 
 def test_truncated_count_mean_is_the_exponential_link(truncated_frame) -> None:

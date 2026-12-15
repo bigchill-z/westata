@@ -498,6 +498,16 @@ class RegressHighDimFixedEffects:
             cov_kwds, effective_cov_type, data
         )
 
+        absorb = self._formula.partition("|")[2]
+        if "#" in absorb or "i." in absorb or ("#c." in self._formula and absorb):
+            from westata.estimators._hdfe_interactions import fit_interactions
+
+            if spec is not None:
+                raise NotImplementedError("Weighted Stata-style absorption is unsupported")
+            return fit_interactions(
+                self._formula, data, effective_cov_type, cluster_columns, ssc, level
+            )
+
         self._fit_cluster_columns = cluster_columns
         # Keep the RAW cluster labels as well. ``_resolve_cluster_columns`` may synthesise
         # column names (``__westata_cluster_0__``) that exist only on the working copy, so
@@ -2653,3 +2663,22 @@ class Areg(RegressHighDimFixedEffects):
                 widened[index, -1] = value
                 widened[-1, index] = value
         return params, names, widened
+
+
+def reghdfe(formula, data, *, absorb=None, cluster=None, cov_type=None, **options):
+    """Fit y ~ x | firm + year or supply absorb="i.firm i.year firm#c.time".
+
+    Stata-style absorbed interactions require numeric RHS columns joined by +,
+    unweighted observations and at most one clustering dimension.
+    """
+    if absorb is not None:
+        if "|" in formula:
+            raise ValueError("Specify absorbed effects only once")
+        terms = absorb.split() if isinstance(absorb, str) else absorb
+        formula += " | " + " + ".join(t for t in terms if t != "+")
+    if cluster is not None:
+        if cov_type not in (None, "cluster"):
+            raise ValueError("cluster conflicts with cov_type")
+        cov_type = "cluster"
+        options["cov_kwds"] = {"cluster": cluster}
+    return RegressHighDimFixedEffects(formula, data).fit(cov_type=cov_type, **options)

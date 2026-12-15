@@ -380,7 +380,8 @@ def _adaptive_log_integral_batch(
     *,
     maxiter: int = 200,
     tol: float | None = None,
-) -> np.ndarray:
+    posterior: bool = False,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Adaptive Gauss-Hermite integration over many groups at once.
 
     ``conditional_loglik`` maps a ``(G, M)`` matrix of random-effect draws to the
@@ -489,6 +490,8 @@ def _adaptive_log_integral_batch(
     with np.errstate(divide="ignore", invalid="ignore"):
         values = peak[:, 0] + np.log(integral)
     values[~np.isfinite(integral) | (integral <= 0.0)] = -np.inf
+    if posterior:
+        return values, tau, np.exp(logw - values[:, None])
     return values
 
 
@@ -641,6 +644,53 @@ def _tobit_observation_loglike(
         at_upper = observed >= upper - _LIMIT_TOL * max(1.0, abs(upper))
         terms = np.where(at_upper, special.log_ndtr((latent_mean - upper) / sigma), terms)
     return terms
+
+
+def _tobit_derivatives(params, design, outcomes, eta, tau, probability, mask, group_weight, lower, upper):
+    """Integrate conditional scores and Hessians over the posterior nodes."""
+    su, se = params[-2:]
+    latent = eta + tau[:, None, :]
+    z = (outcomes - latent) / se
+    mean_score = z / se
+    mean_hess = np.full_like(z, -1 / se**2)
+    scale_score = (z**2 - 1) / se
+    scale_hess = (1 - 3 * z**2) / se**2
+    cross = -2 * z / se**2
+    for bound, sign in ((lower, 1), (upper, -1)):
+        if bound is None:
+            continue
+        censored = sign * (outcomes - bound) <= _LIMIT_TOL * max(1.0, abs(bound))
+        a = sign * (bound - latent) / se
+        mills = np.exp(-0.5 * (_LOG_2PI + a**2) - special.log_ndtr(a))
+        curvature = -mills * (mills + a) / se**2
+        mean_score = np.where(censored, -sign * mills / se, mean_score)
+        mean_hess = np.where(censored, curvature, mean_hess)
+        scale_score = np.where(censored, -a * mills / se, scale_score)
+        scale_hess = np.where(censored, curvature * a**2 + 2 * a * mills / se**2, scale_hess)
+        cross = np.where(censored, sign * (mills / se**2 + a * curvature), cross)
+
+    # Differentiate the random-effect density at fixed tau. The panel
+    # information includes the posterior covariance of the joint score.
+    ratio2 = (tau / su) ** 2
+    valid = mask[:, :, None]
+    joint = np.concatenate([
+        np.einsum("ijn,ijk->ink", valid * mean_score, design),
+        ((ratio2 - 1) / su)[:, :, None],
+        (valid * scale_score).sum(axis=1)[:, :, None],
+    ], axis=2)
+    score = (probability[:, :, None] * joint).sum(axis=1)
+    joint -= score[:, None, :]
+    weights = group_weight[:, None] * probability
+    hess = np.einsum("in,ink,inl->kl", weights, joint, joint)
+    obs_weight = valid * weights[:, None, :]
+    hess[:-2, :-2] += np.einsum(
+        "ij,ijk,ijl->kl", (obs_weight * mean_hess).sum(axis=2), design, design
+    )
+    hess[-2, -2] += (weights * (1 - 3 * ratio2) / su**2).sum()
+    hess[-1, :-2] += np.einsum("ijn,ijk->k", obs_weight * cross, design)
+    hess[:-1, -1] = hess[-1, :-1]
+    hess[-1, -1] += (obs_weight * scale_hess).sum()
+    return group_weight @ score, hess
 
 
 def _pooled_tobit_with_covariates(
@@ -3658,49 +3708,93 @@ class PanelTobit(_PanelBase):
         outcomes = y[rows][:, :, None]
         group_weight = self._weights_for_groups(self._slices)
 
-        def negative(theta: np.ndarray) -> float:
-            beta = theta[:k]
-            sigma_u = float(np.exp(np.clip(theta[k], -_ETA_CLIP, _ETA_CLIP)))
-            sigma_e = float(np.exp(np.clip(theta[k + 1], -_ETA_CLIP, _ETA_CLIP)))
-            # `offset()` shifts the latent index. Applied at every place this class forms a linear
-            # predictor, because a shift present in some and absent from others returns a fit that looks
-            # fine and is wrong.
-            _linear = X @ beta
-            _shift = getattr(self, "_panel_offset", None)
-            if _shift is not None:
-                _linear = _linear + np.asarray(_shift, dtype=float).reshape(-1)
-            eta = _linear[rows][:, :, None]
+        shift = getattr(self, "_panel_offset", None)
+        design = X[rows]
 
-            def conditional(tau: np.ndarray) -> np.ndarray:
-                latent = eta + np.asarray(tau)[:, None, :]
+        def evaluate(params, derivatives=False):
+            su, se = params[-2:]
+            linear = X @ params[:k]
+            if shift is not None:
+                linear = linear + np.asarray(shift, dtype=float).reshape(-1)
+            eta = linear[rows][:, :, None]
+
+            def conditional(tau):
                 terms = _tobit_observation_loglike(
-                    outcomes, latent, sigma_e, lower, upper
+                    outcomes, eta + tau[:, None, :], se, lower, upper
                 )
                 return (terms * mask[:, :, None]).sum(axis=1)
 
-            return -float(
-                np.sum(
-                    group_weight
-                    * _adaptive_log_integral_batch(
-                        conditional, sigma_u, nodes, weights, rows.shape[0]
-                    )
-                )
+            integral = _adaptive_log_integral_batch(
+                conditional, su, nodes, weights, rows.shape[0], posterior=derivatives
             )
+            if derivatives:
+                _, tau, probability = integral
+                return _tobit_derivatives(
+                    params, design, outcomes, eta, tau, probability, mask, group_weight, lower, upper
+                )
+            return float(group_weight @ integral)
 
-        start = np.zeros(k + 2)
-        start[:k] = _pooled_tobit_start(X, y, lower, upper)
-        residual = y - X @ start[:k]
-        start[k] = np.log(0.5)
-        start[k + 1] = np.log(max(float(np.std(residual)), 1e-2))
+        def negative(theta):
+            params = theta.copy()
+            params[k:] = np.exp(np.clip(theta[k:], -_ETA_CLIP, _ETA_CLIP))
+            return -evaluate(params)
 
-        theta, converged, iterations = self._optimize(
-            negative, start, maxiter=maxiter, strict=strict, label="random-effects"
-        )
-        # Kept for the same reason as PanelLogit's: it is the function the observed
-        # information is differentiated from, so a standard-error discrepancy can be
-        # measured instead of argued about.
+        def newton():
+            from .discrete import _newton_iterations
+            from .panel import _panel_weighted_re_ml_fit
+
+            beta, su, se, _ = _panel_weighted_re_ml_fit(
+                y, X, self._slices, group_weight, 0.5, max(float(np.std(y)), 1e-2)
+            )
+            if min(su, se) <= 1e-8:
+                return None
+            cached = None
+
+            def derivatives(params):
+                nonlocal cached
+                if cached is None or not np.array_equal(params, cached[0]):
+                    cached = (params.copy(), evaluate(params, derivatives=True))
+                return cached[1]
+
+            solution = _newton_iterations(
+                np.r_[beta, su, se], maxiter,
+                lambda t: evaluate(t) if np.all(t[k:] > 0) else -np.inf,
+                lambda t: derivatives(t)[0], lambda t: derivatives(t)[1],
+                allow_nonconcave=True,
+            )
+            if solution is None:
+                return None
+            params, iterations = solution
+            info = -derivatives(params)[1]
+            if not np.all(np.isfinite(info)):
+                return None
+            np.linalg.cholesky(info)
+            # The shared reporting path expects log standard deviations.
+            jacobian = np.r_[np.ones(k), 1 / params[k:]]
+            cov = np.linalg.inv(info) * np.outer(jacobian, jacobian)
+            return np.r_[params[:k], np.log(params[k:])], cov, iterations
+
+        fitted = None
+        if maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    fitted = newton()
+            except (np.linalg.LinAlgError, ArithmeticError):
+                pass
+        if fitted is None:
+            start = np.zeros(k + 2)
+            start[:k] = _pooled_tobit_start(X, y, lower, upper)
+            residual = y - X @ start[:k]
+            start[k] = np.log(0.5)
+            start[k + 1] = np.log(max(float(np.std(residual)), 1e-2))
+            theta, converged, iterations = self._optimize(
+                negative, start, maxiter=maxiter, strict=strict, label="random-effects"
+            )
+            covariance = _covariance(negative, theta, command="xttobit")
+        else:
+            theta, covariance, iterations = fitted
+            converged = True
         self._last_negative_objective = negative
-        covariance = _covariance(negative, theta, command="xttobit")
         llf = -float(negative(theta))
 
         sigma_u = float(np.exp(theta[k]))

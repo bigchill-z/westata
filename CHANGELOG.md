@@ -7,6 +7,45 @@ the caveat that `0.0.x` explicitly carries **no stability promise**.
 
 ---
 
+## [0.7.23] - 2026-12-15
+
+### Added
+
+- **A full Stata-compliance audit of robust VCE and `e()` identities.** New internal helpers:
+  `_normal_tail` (accurate normal selection terms), `_ts_ml` (bracketed ML derivatives, alternating
+  BHHH/BFGS), `_garch_ml` (Stata's default ARCH/GARCH ML search), and `_hdfe_interactions`
+  (alternating projections for absorbed interactions). `westata.cao_chen` replicates the balanced-panel
+  Cao-Chen case.
+
+- **New `replicate_precision="stata"` for jackknife/bootstrap** (12-14): Jackknife and Bootstrap default
+  to double precision; Stata requires its own precision, selected per replicate with no loss of ordinary
+  precision. Verified on StataNow 19 / auto.dta (`regress mpg weight`, mean mpg): Jackknife diff
+  `2.196e-16`, Jackknife mse `0`, Bootstrap `2.099e-16`; ordinary mode does not pass.
+
+### Fixed
+
+- **NB1/NB2, quantile, resample, limited-dependent (Heckman/etregress/intreg/tobit/truncreg), count,
+  nonlinear, HDFE, ARIMA/ARCH/GARCH, treatment-effects, panel and survey estimators:** many `e()`
+  identities and robust-VCE paths were made Stata-exact; the full comparison report is in
+  `docs/STATA_AUDIT_2026-12-13.md` + CSV (383 points across seven domains).
+- **NL robust VCE and nlcom/testnl consistency**; **intreg label alignment**; **Heckman/etregress robust VCE**;
+  **xtivreg robust VCE**; **mlogit cluster VCE**; **truncated-regression VCE at the narrow-interval limit**
+  (fourth-order midpoint expansion instead of catastrophic cancellation).
+- **`rddensity` histogram denominator** (12-13): the "shape correct, scale wrong" 7.3% height bias came
+  from using the wrong sample as the histogram denominator.
+
+### Documentation
+
+- `error.md`: generated column names must not contain `-`/`.` (formulaic reads them as subtraction);
+  continuous-by-dummy columns must not go into high-dimensional FE blocks (singleton rows silently dropped).
+
+### Note
+
+809 changed/new tests pass (1 skipped: requires `CAO_CHEN_DATA`); `check_naming` 0 findings;
+`check_api_conventions` 0 to fix. Temporary `retest/` diagnostic scripts are not shipped.
+
+---
+
 ## [0.7.22] - 2026-12-13
 
 ### Fixed

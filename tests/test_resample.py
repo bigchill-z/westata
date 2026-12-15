@@ -211,3 +211,41 @@ def test_permute_rejects_a_non_regressor():
 def test_permute_rejects_non_positive_reps():
     with pytest.raises(ValueError, match="reps"):
         Permute.from_formula("y ~ x1", _frame(), permute="x1", reps=0)
+
+
+@pytest.mark.parametrize("method, estimator, expected", [
+    ("jackknife", "regress", [
+        [4.088624282707136, -0.0011842750931068766],
+        [-0.0011842750931068766, 3.538876103925703e-07],
+    ]),
+    ("mse", "regress", [
+        [4.088625564956212, -0.0011842760719715725],
+        [-0.0011842760719715725, 3.538883452901203e-07],
+    ]),
+    ("jackknife", "mean", [[0.4523291097471694]]),
+    ("bootstrap", "regress", [
+        [4.474679693516673, -0.001281427975479832],
+        [-0.001281427975479832, 3.782486990371602e-07],
+    ]),
+    ("bootstrap", "mean", [[0.5819544776190029]]),
+])
+def test_stata_replicate_precision(method, estimator, expected):
+    """StataNow 19 auto.dta e(V), reordered with the intercept first."""
+    auto = pd.read_stata("tests/data/auto.dta", convert_categoricals=False)
+    if method == "bootstrap":
+        model = Bootstrap.from_formula(
+            "mpg ~ weight", auto, estimator=estimator, reps=100, seed=20241024
+        )
+        options = {}
+    else:
+        model = Jackknife.from_formula("mpg ~ weight", auto, estimator=estimator)
+        options = {"mse": method == "mse"}
+    default = model.fit(**options)
+    compatible = model.fit(replicate_precision="stata", **options)
+    np.testing.assert_array_equal(default.params, compatible.params)
+    np.testing.assert_allclose(compatible.cov_params(), expected, rtol=1e-12, atol=0)
+    assert default.e["replicate_precision"] == "double"
+    assert compatible.e["replicate_precision"] == "stata"
+    if method == "bootstrap":
+        draws = model._replicate_matrix
+        np.testing.assert_array_equal(draws, draws.astype(np.float32))

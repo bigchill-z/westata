@@ -171,6 +171,8 @@ SUPPORTED_TYPES: dict[str, tuple[str, ...]] = {
         "stdp",
         "stdf",
         "fitted",
+        "xbsel",
+        "stdpsel",
         "psel",
         "ycond",
         "yexpected",
@@ -756,7 +758,7 @@ def ordered_structure(result: Any) -> tuple[list[int], list[int], str] | None:
 
 
 def _ordered_pieces(
-    result: Any, exog: np.ndarray, *, outcome: int | None = None
+    result: Any, exog: np.ndarray, *, outcome: int | None = None, nooffset: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
     """Category probability and its derivatives for an ordered model.
 
@@ -777,7 +779,7 @@ def _ordered_pieces(
     params = np.asarray(result.params, dtype=float).reshape(-1)
     cuts = params[cut_positions]
     beta = params[slope_positions]
-    eta = np.asarray(exog, dtype=float) @ beta
+    eta = _linear_index(result, np.asarray(exog, dtype=float), beta, nooffset=nooffset)
 
     n_cuts = cuts.size
     category = 1 if outcome is None else int(outcome)
@@ -843,7 +845,7 @@ def _ordered_pieces(
 
 
 def ordered_probability(
-    result: Any, exog: np.ndarray, *, outcome: int | None = None
+    result: Any, exog: np.ndarray, *, outcome: int | None = None, nooffset: bool = False
 ) -> np.ndarray:
     """``P(y = outcome)`` for an ordered model; Stata ``predict, pr``.
 
@@ -882,7 +884,7 @@ def ordered_probability(
         p2 = ordered_probability(ologit_model, exog, outcome=2)  # Stata: predict p2, pr outcome(2)
     """
 
-    pieces = _ordered_pieces(result, exog, outcome=outcome)
+    pieces = _ordered_pieces(result, exog, outcome=outcome, nooffset=nooffset)
     if pieces is None:
         raise UnsupportedError(
             "predict: this result has no cut points, so it is not an ordered "
@@ -891,43 +893,23 @@ def ordered_probability(
     return pieces[0]
 
 
-def _heckman_selection_design(result: Any) -> np.ndarray | None:
-    """Rebuild the selection equation's design matrix from ``e(select_varlist)``.
-
-    ``heckman``'s ``design_matrix`` is the OUTCOME equation's.  The selection statistics
-    need the probit design instead, and nothing else on the result records it, so the
-    estimator writes the regressor names into ``e(select_varlist)`` and they are resolved
-    against ``model_data`` here.
-    """
-
-    varlist = str(result.e.get("select_varlist", "") or "").split()
+def _selection_design(result: Any, key: str) -> np.ndarray | None:
+    """Use fitted columns, including contrasts, with a fallback for older results."""
+    retained = getattr(result, "selection_design", None)
+    if retained is not None:
+        return retained
+    names = str(result.e.get(key, "") or "").split()
     frame = getattr(result, "model_data", None)
-    if not varlist or frame is None:
+    if not names or frame is None:
         return None
-    columns: list[np.ndarray] = []
-    for name in varlist:
-        if name in ("Intercept", "_cons", "const"):
-            # ``_selection_names`` includes the constant, which has no column in
-            # ``model_data`` -- it is the all-ones column of the probit design.
-            columns.append(
-                np.ones(
-                    len(frame),
-                    dtype=float,
-                )
-            )
-            continue
-        try:
-            columns.append(np.asarray(frame[name], dtype=float).reshape(-1))
-        except (KeyError, TypeError):
-            return None
-    design = np.column_stack(columns)
-    # The selection equation is fitted on the FULL sample, so the design has one row per
-    # observation in ``model_data`` -- NOT ``result.nobs``, which counts only the selected
-    # rows (256 of 400 in the reference fit).  Requiring equality with ``nobs`` rejected
-    # every valid reconstruction.
-    if design.shape[0] != len(frame):
+    try:
+        return np.column_stack([
+            np.ones(len(frame)) if name in ("Intercept", "_cons", "const")
+            else np.asarray(frame[name], dtype=float)
+            for name in names
+        ])
+    except (KeyError, TypeError, ValueError):
         return None
-    return design
 
 
 def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
@@ -943,7 +925,7 @@ def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     ``xbtrt``   the treatment equation's linear prediction, ``w gamma``
     ``yctrt``   ``E(y | treatment=1)``
     ``ycntrt``  ``E(y | treatment=0)``
-    ``cte``     the conditional treatment effect, i.e. ``yctrt - ycntrt``
+    ``cte``     the conditional treatment effect given observed treatment (ML)
 
     ``cte`` is therefore NOT an independent formula -- it is the difference of the two
     potential-outcome means, which is what makes it checkable: computing it separately
@@ -970,11 +952,8 @@ def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     lambda_position = next(
         (index for index, name in enumerate(names) if name.lower() == "lambda"), None
     )
-    if not treat_positions or not outcome_positions or lambda_position is None:
-        raise UnsupportedError(
-            "predict: this etregress result does not carry the usual "
-            "``y:``/``lambda``/``treat:`` parameter layout"
-        )
+    if not treat_positions or not outcome_positions:
+        raise UnsupportedError("predict: etregress requires both treatment and outcome equations")
 
     params = np.asarray(result.params, dtype=float)
     outcome_names = [names[index] for index in outcome_positions]
@@ -995,7 +974,7 @@ def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
             f"{outcome_names} and no treatment term"
         )
 
-    treatment_design = _etregress_treatment_design(result)
+    treatment_design = _selection_design(result, "treat_varlist")
     if treatment_design is None:
         raise UnsupportedError(
             f"predict, {kind} after etregress needs the TREATMENT equation's design "
@@ -1005,8 +984,6 @@ def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     gamma = params[treat_positions]
     linear_treatment = treatment_design @ gamma
     probability = _normal.norm.cdf(linear_treatment)
-    density = _normal.norm.pdf(linear_treatment)
-    lambda_coefficient = float(params[lambda_position])
 
     if kind == "ptrt":
         return probability
@@ -1022,131 +999,64 @@ def _predict_etregress(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     treatment_coefficient = float(beta[position_in_outcome])
     # ``base`` already contains ``b_t * t`` for the OBSERVED t; subtract it so each
     # potential outcome can set its own level.
-    observed_treatment = _etregress_observed_treatment(
-        result, design.shape[0], treatment_name
-    )
-    if observed_treatment is None:
-        raise UnsupportedError(
-            f"predict, {kind} after etregress needs the observed treatment indicator"
-        )
+    observed_treatment = design[:, position_in_outcome]
     without = base - treatment_coefficient * observed_treatment
     treated = without + treatment_coefficient
 
-    # Selection correction: the inverse Mills ratio enters with the lambda coefficient.
-    aligned_probability, aligned_density, aligned_hazard = _align_selection_terms(
-        result, treatment_design.shape[0], design.shape[0], probability, density
-    )
+    from westata.estimators._normal_tail import inverse_mills
 
-    yctrt = treated + lambda_coefficient * aligned_hazard
-    ycntrt = without - lambda_coefficient * (
-        aligned_density / np.maximum(1.0 - aligned_probability, 1e-300)
-    )
+    if lambda_position is not None:
+        lambda0 = lambda1 = float(params[lambda_position])
+    elif "/athrho0" in names:
+        lambda0, lambda1 = result.e["lambda0"], result.e["lambda1"]
+    else:
+        lambda0 = lambda1 = result.e["lambda"]
+
+    if linear_treatment.size != design.shape[0]:
+        raise UnsupportedError("predict: outcome and treatment designs must have matching rows")
+    positive = inverse_mills(linear_treatment)
+    negative = -inverse_mills(-linear_treatment)
+    yctrt = treated + lambda1 * positive
+    ycntrt = without + lambda0 * negative
     if kind == "yctrt":
         return yctrt
     if kind == "ycntrt":
         return ycntrt
     if kind == "cte":
-        return yctrt - ycntrt
+        if lambda_position is not None:
+            # Keep the two-step extension. Stata only offers cte after ML.
+            return yctrt - ycntrt
+        # Condition both potential outcomes on the same observed treatment.
+        hazard = np.where(observed_treatment == 1, positive, negative)
+        return treatment_coefficient + (lambda1 - lambda0) * hazard
     raise UnsupportedError(f"predict: {kind!r} is not an etregress treatment statistic")
-
-
-def _etregress_treatment_design(result: Any) -> np.ndarray | None:
-    """Rebuild the treatment equation's design from ``e(treat_varlist)``."""
-
-    varlist = str(result.e.get("treat_varlist", "") or "").split()
-    frame = getattr(result, "model_data", None)
-    if not varlist or frame is None:
-        return None
-    columns: list[np.ndarray] = []
-    for name in varlist:
-        if name in ("Intercept", "_cons", "const"):
-            columns.append(np.ones(len(frame), dtype=float))
-            continue
-        try:
-            columns.append(np.asarray(frame[name], dtype=float).reshape(-1))
-        except (KeyError, TypeError):
-            return None
-    design = np.column_stack(columns)
-    if design.shape[0] != len(frame):
-        return None
-    return design
-
-
-def _etregress_observed_treatment(
-    result: Any, count: int, column: str | None = None
-) -> np.ndarray | None:
-    """The observed 0/1 treatment indicator, on the outcome equation's rows."""
-
-    frame = getattr(result, "model_data", None)
-    if frame is None:
-        return None
-    candidates: list[str] = []
-    if column:
-        candidates.append(column.split(":", 1)[-1])
-    candidates.extend(["t", "treat", "treatment"])
-    for name in candidates:
-        if name in getattr(frame, "columns", []):
-            values = np.asarray(frame[name], dtype=float).reshape(-1)
-            if values.size == count:
-                return values
-    return None
-
-
-def _align_selection_terms(
-    result: Any,
-    total: int,
-    count: int,
-    probability: np.ndarray,
-    density: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Line up the probit quantities with the outcome equation's rows."""
-    hazard = np.where(probability > 1e-300, density / probability, np.nan)
-    if total == count:
-        return probability, density, hazard
-    keep = _heckman_selection_mask(result, total, count)
-    return probability[keep], density[keep], hazard[keep]
 
 
 def _heckman_selection_mask(
     result: Any, total: int, selected_count: int
 ) -> np.ndarray:
-    """Which rows of the full sample the outcome equation was fitted on.
+    """Align selected outcome rows with their full-sample probit predictions."""
+    retained = getattr(result, "selection_mask", None)
+    if retained is not None:
+        if retained.shape != (total,) or int(retained.sum()) != selected_count:
+            raise ConsistencyError("predict: selection mask does not match the outcome rows")
+        return retained
 
-    ``result.nobs`` counts the selected rows but does not say WHICH ones.  The selection
-    indicator is recovered from ``model_data``: the outcome column is missing exactly where
-    the observation was not selected, which is how the estimator itself defines selection
-    (the docstring says a missing ``y`` marks a non-selected row).
-    """
-
-    mask = np.zeros(total, dtype=bool)
+    # Older results may encode selection as a missing outcome. Never infer
+    # the mask from unrelated columns or assume selected rows are contiguous.
     frame = getattr(result, "model_data", None)
     if frame is not None:
-        for column in ("y", "depvar"):
-            if column in getattr(frame, "columns", []):
-                observed = np.asarray(frame[column], dtype=float).reshape(-1)
-                if observed.size == total:
-                    finite = np.isfinite(observed)
-                    if int(finite.sum()) == selected_count:
-                        return finite
-                break
-        # Last resort: the first non-missing numeric column with the right count.
-        for name in getattr(frame, "columns", []):
-            try:
-                values = np.asarray(frame[name], dtype=float).reshape(-1)
-            except (TypeError, ValueError):
-                continue
-            if values.size != total:
-                continue
-            finite = np.isfinite(values)
-            if int(finite.sum()) == selected_count:
-                return finite
-    # No reliable information: fall back to the leading rows and say so through the
-    # caller's result, rather than silently pretending the mapping is exact.
-    mask[:selected_count] = True
-    return mask
+        for column in (result.e.get("depvar"), "y", "depvar"):
+            if column in frame.columns:
+                finite = np.isfinite(np.asarray(frame[column], dtype=float))
+                if finite.shape == (total,) and int(finite.sum()) == selected_count:
+                    return finite
+    raise ConsistencyError("predict: cannot align outcome rows without the selection indicator")
 
 
-def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
+def _predict_heckman(
+    result: Any, exog: np.ndarray, kind: str, *, nooffset: bool = False
+) -> np.ndarray:
     """``heckman``'s selection-specific predictions.
 
     ``heckman.ado:491`` declares the set::
@@ -1155,6 +1065,8 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
 
     and ``heckman_postestimation.sthlp:201-221`` defines each:
 
+    ``xbsel``     selection index including any selection offset
+    ``stdpsel``   standard error of the selection index
     ``psel``      probability of selection, ``Phi(z gamma)``
     ``mills``     nonselection hazard ``phi(z gamma)/Phi(z gamma)`` -- Heckman's inverse
     ``nshazard``  Mills ratio; a SYNONYM of ``mills`` returning the same numbers
@@ -1208,13 +1120,13 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
     # THE OUTCOME DESIGN MUST CARRY THE CONSTANT, because `beta` includes it. Callers pass the plain
     # regressor frame, so a one-column design against a two-parameter beta raised a matmul error inside
     # ycond/yexpected. The constant is added here rather than demanded of the caller, matching how
-    # `_heckman_selection_design` supplies its own.
+    # `_selection_design` supplies its own.
     design = np.asarray(exog, dtype=float)
     if design.ndim == 1:
         design = design.reshape(-1, 1)
     if design.shape[1] == len(outcome_positions) - 1:
         design = np.column_stack([np.ones(design.shape[0]), design])
-    selection_design = _heckman_selection_design(result)
+    selection_design = _selection_design(result, "select_varlist")
     if selection_design is None:
         raise UnsupportedError(
             f"predict, {kind} after heckman needs the SELECTION equation's design "
@@ -1231,11 +1143,21 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
             np.tanh(params[athrho_position]) * np.exp(params[lnsigma_position])
         )
 
+    from westata.estimators._normal_tail import inverse_mills
+
     linear_selection = selection_design @ gamma
+    shift = getattr(result, "selection_offset_values", None)
+    if shift is not None and not nooffset:
+        linear_selection += shift
+    if kind == "xbsel":
+        return linear_selection
+    if kind == "stdpsel":
+        cov = np.asarray(result.cov_params())[np.ix_(selection_positions, selection_positions)]
+        variance = np.einsum("ij,jk,ik->i", selection_design, cov, selection_design)
+        return np.sqrt(np.maximum(variance, 0.0))
     probability = _normal.norm.cdf(linear_selection)
     density = _normal.norm.pdf(linear_selection)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        hazard = np.where(probability > 1e-300, density / probability, np.nan)
+    hazard = inverse_mills(linear_selection)
 
     if kind == "psel":
         return probability
@@ -1254,12 +1176,13 @@ def _predict_heckman(result: Any, exog: np.ndarray, kind: str) -> np.ndarray:
         probability = probability[keep]
         density = density[keep]
         hazard = hazard[keep]
+    xb = _linear_index(result, design, beta, nooffset=nooffset)
     if kind == "ycond":
-        return design @ beta + lambda_coefficient * hazard
+        return xb + lambda_coefficient * hazard
     if kind == "yexpected":
         # E(y*) with an unobserved case counting as 0:
         #     Phi(z gamma) * (xb + lambda * mills) == Phi * xb + lambda * phi
-        return probability * (design @ beta) + lambda_coefficient * density
+        return probability * xb + lambda_coefficient * density
     raise UnsupportedError(f"predict: {kind!r} is not a heckman selection statistic")
 
 
@@ -1291,169 +1214,6 @@ def _scale_sigma(result: Any) -> float:
         # ``var(e.y)`` = sigma^2, matching Stata's own e(b) column of that name.
         return float(np.sqrt(max(stored, 0.0)))
     return stored
-
-
-def _predict_tobit_e(
-    result: Any, exog: np.ndarray, lower: float | None, upper: float | None
-) -> np.ndarray:
-    """E(y | a < y < b) -- the *conditional* mean, Stata's ``e(a,b)``.
-
-    ``[R] tobit postestimation`` defines ``e(a,b)`` as ``E(y_j | a < y_j < b)``:
-    the mean of the observed outcome *conditional on it falling inside the
-    interval*.  For an observation whose linear index already lies inside
-    (a, b), that conditional mean is the truncated-normal mean
-
-        xb + sigma * (phi(z_a) - phi(z_b)) / (Phi(z_b) - Phi(z_a)).
-
-    Note this is NOT the same as Stata's ``ystar(a,b)``, which is the
-    unconditional expectation of the censored variable.
-    """
-
-    from scipy import stats as _stats
-
-    params = np.asarray(result.params, dtype=float)
-    beta = params[:-1]
-    sigma = _scale_sigma(result)
-    xb = exog @ beta
-    z_lower = (lower - xb) / sigma if lower is not None else None
-    z_upper = (upper - xb) / sigma if upper is not None else None
-
-    # Mass of the interval. Computed with the survival function so that the
-    # upper tail keeps its precision (< 1 - 1e-16 would cancel to zero).
-    if z_lower is None and z_upper is None:
-        probability = np.ones_like(xb)
-    elif z_lower is None:
-        probability = _stats.norm.cdf(z_upper)
-    elif z_upper is None:
-        probability = _stats.norm.sf(z_lower)
-    else:
-        probability = _stats.norm.cdf(z_upper) - _stats.norm.cdf(z_lower)
-
-    lower_pdf = 0.0 if z_lower is None else _stats.norm.pdf(z_lower)
-    upper_pdf = 0.0 if z_upper is None else _stats.norm.pdf(z_upper)
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        value = xb + sigma * (lower_pdf - upper_pdf) / probability
-    fallback = lower if lower is not None else (upper if upper is not None else 0.0)
-    return np.where(probability > 1e-300, value, fallback)
-
-
-def _predict_tobit_pr(
-    result: Any, exog: np.ndarray, lower: float | None, upper: float | None
-) -> np.ndarray:
-    """``Pr(a < y < b)`` -- the probability the CENSORED outcome falls in the interval.
-
-    ``tobit_postestimation.sthlp:92``: ``pr(a,b)`` is ``Pr(a < y < b)``, where ``y`` is
-    the observed (censored) outcome -- not the latent ``y*``.  The distinction is what
-    makes the two arguments mean something: a censoring point that falls inside ``(a, b)``
-    puts the whole point mass of that boundary INTO the interval, so the probability is
-    the latent mass on the part of ``(a, b)`` that is observable, plus any censoring point
-    the interval covers.
-
-    Concretely, with the model's own limit ``L`` (``e(llopt)``) and ``U`` (``e(ulopt)``):
-
-        Pr(a < y < b) = Pr(max(a, L) < y* < min(b, U))  +  [L in (a, b)]  +  [U in (a, b)]
-
-    where the latent part is a normal probability around ``xb``.  With no limits the
-    expression reduces to the plain normal interval, which is why an uncensored fit
-    returns ``Phi(z_b) - Phi(z_a)``.
-    """
-
-    from scipy import stats as _stats
-
-    params = np.asarray(result.params, dtype=float)
-    beta = params[:-1]
-    sigma = _scale_sigma(result)
-    xb = exog @ beta
-
-    e_macros = getattr(result, "e", {}) or {}
-    model_lower = e_macros.get("llopt")
-    model_upper = e_macros.get("ulopt")
-    limit_lower = float(model_lower) if model_lower is not None else None
-    limit_upper = float(model_upper) if model_upper is not None else None
-
-    # The observable part of the interval: below the model's censoring limit the outcome
-    # is pinned AT the limit, so only the limit itself can carry probability.
-    effective_lower = lower
-    if effective_lower is not None and limit_lower is not None:
-        effective_lower = max(effective_lower, limit_lower)
-    elif effective_lower is None and limit_lower is not None:
-        effective_lower = limit_lower
-    effective_upper = upper
-    if effective_upper is not None and limit_upper is not None:
-        effective_upper = min(effective_upper, limit_upper)
-    elif effective_upper is None and limit_upper is not None:
-        effective_upper = limit_upper
-
-    def _interval_mass(first: float | None, second: float | None) -> np.ndarray:
-        if first is None and second is None:
-            return np.ones_like(xb, dtype=float)
-        if first is None:
-            return _stats.norm.cdf((second - xb) / sigma)
-        if second is None:
-            return _stats.norm.sf((first - xb) / sigma)
-        if second <= first:
-            return np.zeros_like(xb, dtype=float)
-        return _stats.norm.cdf((second - xb) / sigma) - _stats.norm.cdf(
-            (first - xb) / sigma
-        )
-
-    probability = _interval_mass(effective_lower, effective_upper)
-
-    # A censoring limit that the requested interval covers holds the point mass of every
-    # observation pinned at it.
-    if limit_lower is not None:
-        covers_lower = (lower is None or limit_lower > lower) and (
-            upper is None or limit_lower < upper
-        )
-        if covers_lower:
-            probability = probability + _stats.norm.cdf((limit_lower - xb) / sigma)
-    if limit_upper is not None:
-        covers_upper = (lower is None or limit_upper > lower) and (
-            upper is None or limit_upper < upper
-        )
-        if covers_upper:
-            probability = probability + _stats.norm.sf((limit_upper - xb) / sigma)
-
-    return np.clip(probability, 0.0, 1.0)
-
-
-def _predict_tobit_ystar(
-    result: Any, exog: np.ndarray, lower: float | None, upper: float | None
-) -> np.ndarray:
-    """E(y*) where y* = max{a, min{y, b}} -- Stata's ``ystar(a,b)``.
-
-    The *unconditional* expectation of the censored variable, i.e. the familiar
-    Tobit mean:
-
-        E[y*] = a*Phi(z_a) + xb*(Phi(z_b) - Phi(z_a)) + b*(1 - Phi(z_b))
-                + sigma*(phi(z_a) - phi(z_b))
-
-    This is the quantity ``margins, predict(ystar(0,.))`` averages.  It matches
-    Stata's ``e(a,b)`` output only when a < y < b for every observation, which is
-    why the two are easy to confuse.
-    """
-
-    from scipy import stats as _stats
-
-    params = np.asarray(result.params, dtype=float)
-    beta = params[:-1]
-    sigma = _scale_sigma(result)
-    xb = exog @ beta
-    z_lower = (lower - xb) / sigma if lower is not None else None
-    z_upper = (upper - xb) / sigma if upper is not None else None
-
-    lower_cdf = 0.0 if z_lower is None else _stats.norm.cdf(z_lower)
-    upper_cdf = 1.0 if z_upper is None else _stats.norm.cdf(z_upper)
-    lower_pdf = 0.0 if z_lower is None else _stats.norm.pdf(z_lower)
-    upper_pdf = 0.0 if z_upper is None else _stats.norm.pdf(z_upper)
-
-    value = xb * (upper_cdf - lower_cdf) + sigma * (lower_pdf - upper_pdf)
-    if lower is not None:
-        value = value + lower * lower_cdf
-    if upper is not None:
-        value = value + upper * (1.0 - upper_cdf)
-    return value
 
 
 def _is_auxiliary_name(name: str) -> bool:
@@ -1798,7 +1558,12 @@ def _predict_standard_error(
     variance = np.maximum(variance, 0.0)
 
     if forecast:
-        variance = variance + _residual_variance(result)
+        if result.model_name == "etregress" and "sigma0" in result.e:
+            # The treatment indicator is appended to the outcome design.
+            scale = np.where(exog[:, -1] == 1, result.e["sigma1"], result.e["sigma0"])
+            variance = variance + scale**2
+        else:
+            variance = variance + _residual_variance(result)
 
     return np.sqrt(variance)
 
@@ -2154,12 +1919,12 @@ def predict(
         for tobit.
         Enum source: ``westata.postestimation.predict.SUPPORTED_TYPES``.
     lower : float or None, optional
-        Lower censoring limit for the tobit/intreg interval types ``e``,
-        ``ystar`` and ``pr`` (Stata's ``e(a,b)``/``ystar(a,b)``/``pr(a,b)``).
-        Defaults to ``result.e["llopt"]`` (older ``lower`` spelling honoured).
+        Lower endpoint of the Tobit/intreg prediction interval. With only
+        an upper endpoint, the interval extends to negative infinity.
     upper : float or None, optional
-        Upper censoring limit for those interval types; defaults to
-        ``result.e["ulopt"]``.
+        Upper endpoint. With only a lower endpoint, the interval extends
+        to positive infinity. With neither endpoint, ``pr`` returns one
+        and ``e`` and ``ystar`` use the fitted censoring limits.
     outcome : int or None, optional
         Ordered models only: which category's probability ``pr`` returns
         (Stata's ``predict, pr outcome(#k)``). ``None`` means Stata's default,
@@ -2294,13 +2059,15 @@ def predict(
     # They therefore have to answer before any generic path reads ``params`` as if every
     # entry multiplied a column of ``exog``.
     if model_name == "heckman" and normalized in (
+        "xbsel",
+        "stdpsel",
         "psel",
         "ycond",
         "yexpected",
         "mills",
         "nshazard",
     ):
-        return _predict_heckman(result, exog, normalized)
+        return _predict_heckman(result, exog, normalized, nooffset=nooffset)
 
     # ``etregress``'s treatment statistics come from the TREATMENT equation's probit plus
     # the outcome equation's treatment coefficient -- neither of which the generic paths
@@ -2317,6 +2084,17 @@ def predict(
     # Standard errors of the prediction come first: they consume the raw design
     # matrix and covariance, so they must not run through the ``xb`` branch.
     if normalized in ("stdp", "stdf"):
+        if model_name == "heckman":
+            valid = ~np.isnan(exog).any(axis=1)
+            shift = getattr(result, "offset_values", None)
+            if shift is not None and not nooffset and len(shift) == len(valid):
+                valid &= np.isfinite(shift)
+            if not valid.all():
+                values = np.full(len(exog), np.nan)
+                values[valid] = _predict_standard_error(
+                    result, exog[valid], forecast=normalized == "stdf"
+                )
+                return values
         return _predict_standard_error(result, exog, forecast=normalized == "stdf")
 
     if normalized == "stddp":
@@ -2443,7 +2221,7 @@ def predict(
         # equals P(y=1) to 0.0e+00, and ``margins, dydx(weight)`` reproduces
         # ``predict(pr outcome(1))``), so ``outcome`` follows that.
         if normalized == "pr" and ordered_structure(result) is not None:
-            return ordered_probability(result, exog, outcome=outcome)
+            return ordered_probability(result, exog, outcome=outcome, nooffset=nooffset)
 
         # ``n`` is a count mean whose link is the exponential for EVERY count
         # family (poisson, nbreg, ztp, tnbreg).  It uses only the DESIGN columns,
@@ -2573,30 +2351,37 @@ def _predict_tobit_family(
     lower: float | None,
     upper: float | None,
 ) -> np.ndarray:
-    """Dispatch ``tobit``'s three interval statistics: ``e``, ``ystar`` and ``pr``.
+    """Normal interval probability, conditional mean, or censored mean.
 
-    Split out of ``predict`` because the family has a sigma parameter that is not a design
-    column, so it must be answered BEFORE the generic "params != design columns" guard
-    refuses it -- the guard exists to catch exactly that shape, and tobit is the one model
-    that legitimately has it and knows how to handle it.
-
-    ``tobit.ado:131-132`` stores the limits as ``e(llopt)``/``e(ulopt)``; the older
-    ``lower``/``upper`` spelling is still honoured so results built before the rename
-    keep working.
+    Stata evaluates pr(a,b) on the underlying normal distribution. Only
+    ystar(a,b) adds the contributions from censoring at the requested bounds.
     """
+    from scipy.special import ndtr
 
-    stored_lower = result.e.get("llopt", result.e.get("lower"))
-    stored_upper = result.e.get("ulopt", result.e.get("upper"))
-    lower_limit = (
-        float(stored_lower) if lower is None and stored_lower is not None else lower
-    )
-    upper_limit = (
-        float(stored_upper) if upper is None and stored_upper is not None else upper
-    )
+    if normalized != "pr" and lower is None and upper is None:
+        lower = result.e.get("llopt", result.e.get("lower"))
+        upper = result.e.get("ulopt", result.e.get("upper"))
+
+    xb = exog @ np.asarray(result.params, dtype=float)[:-1]
+    sigma = _scale_sigma(result)
+    lo = -np.inf if lower is None else (float(lower) - xb) / sigma
+    hi = np.inf if upper is None else (float(upper) - xb) / sigma
+    # In the right tail both CDFs can round to one. Subtract survival
+    # probabilities there to retain the mass of narrow intervals.
+    mass = np.where(lo > 0, ndtr(-lo) - ndtr(-hi), ndtr(hi) - ndtr(lo))
+    mass = np.broadcast_to(np.maximum(mass, 0.0), xb.shape)
     if normalized == "pr":
-        # ``Pr(a < y < b)`` on the censored outcome; takes the same lower/upper arguments
-        # as ``e(a,b)``/``ystar(a,b)`` (``tobit_postestimation.sthlp:92``).
-        return _predict_tobit_pr(result, exog, lower, upper)
+        return mass.copy()
+
+    moment = sigma * (np.exp(-0.5 * lo**2) - np.exp(-0.5 * hi**2)) / np.sqrt(2 * np.pi)
     if normalized == "e":
-        return _predict_tobit_e(result, exog, lower_limit, upper_limit)
-    return _predict_tobit_ystar(result, exog, lower_limit, upper_limit)
+        fallback = lower if lower is not None else (upper if upper is not None else 0.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(mass > 1e-300, xb + moment / mass, fallback)
+
+    value = xb * mass + moment
+    if lower is not None:
+        value += float(lower) * ndtr(lo)
+    if upper is not None:
+        value += float(upper) * ndtr(-hi)
+    return value

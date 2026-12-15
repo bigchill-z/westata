@@ -191,3 +191,22 @@ def test_etregress_pweight_differs_from_unweighted(frame) -> None:
     plain = _by_name(ws.EndogenousTreatmentRegress.from_formula(FORMULA, frame).fit(method="ml"))
     weighted = _by_name(_fit(frame))
     assert plain["treat:z"][0] != pytest.approx(weighted["treat:z"][0], rel=1e-2)
+
+
+def test_weighted_information_and_wald_tests_match_stata(frame):
+    """Full precision StataNow 19.5 e(V) and e() on the weighted sample."""
+    fitted = _fit(frame)
+    expected = [
+        0.07156804937429176, 0.029424087663772507, 0.053442986513006566,
+        0.07681108709324283, 0.03982652593491319, 0.26377296344033885,
+        0.039377907263029636,
+    ]
+    np.testing.assert_allclose(fitted.bse, expected, rtol=3e-9, atol=0)
+    assert fitted.e["df_m"] == fitted.df_model == 2
+    assert fitted.e["chi2_ct"] == "Wald"
+    for key, value in {
+        "chi2": 14564.37270701099, "chi2_c": 71.53057325260569,
+        "lambda": -0.8255498533032086, "selambda": 0.040635406317966,
+    }.items():
+        assert fitted.e[key] == pytest.approx(value, rel=3e-9, abs=0)
+    assert fitted.e["p_c"] == pytest.approx(2.729951889975272e-17, rel=1e-7, abs=0)

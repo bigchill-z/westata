@@ -227,7 +227,7 @@ def record_scalar_check(name: str, command: str, stata_val: float, ref_val: floa
 class _NB1Reference(GenericLikelihoodModel):
     """NB1（Stata `nbreg, dispersion(constant)`）：Var = mu * (1 + delta)。
 
-    westata 没有这个设定。这里手写一份，用来说明"未实现"而不是"公式不可复现"。
+    独立数值对照，另行检验 westata 的 NB1 实现。
     size = mu/delta, p = size/(size+mu)。
     """
 
@@ -381,11 +381,7 @@ def main() -> None:
             tolerance=TOL, param_rel=rel_diff(np.asarray(res_probit.params),
                                               np.asarray(cap.b)[[2, 0, 1]]),
             se_rel=float("nan"), n_params=3,
-            notes=["probit's B-tier gap is a stopping-point artefact: one exact Newton step "
-                   "taken *from Stata's b* moves only 8.5e-10 and lands within 1e-11 of "
-                   "statsmodels' solution, and the two log-likelihoods agree to 1e-16 -- the "
-                   "likelihood surface is just extremely flat in (x1,x2) so a 1e-9 relative b "
-                   "difference costs nothing"],
+            notes=["Compare the default probit stopping point on the same design."],
             extra={"stata_b": np.asarray(cap.b).tolist(),
                    "westata_b": np.asarray(res_probit.params).tolist()}))
         cap = st.estimate("probit yb x1 x2, vce(robust)")
@@ -475,9 +471,7 @@ def main() -> None:
         res_nb = ws.NegativeBinomial.from_formula("y_nb ~ x1 + x2", df).fit()
         perm_nb = [2, 0, 1, 3]
         compare_by_position("nbreg (default = nb2)", cap, res_nb, perm=perm_nb,
-                            notes=["westata delegates to statsmodels NegativeBinomial + bfgs. "
-                                   "statsmodels' bfgs default gtol is 1e-5 and westata forwards "
-                                   "no tighter one, which is the entire remaining gap"],
+                            notes=["Default NB2 fit with Newton steps in log dispersion."],
                             extra={"seconds_to_fit": time.time() - started})
         compare_scalars("nbreg e() scalars", cap, res_nb)
         # /lnalpha & alpha：历史难点，单独一条
@@ -497,8 +491,6 @@ def main() -> None:
                 "Stata's scale (no units mismatch)",
                 f"alpha(westata)={alpha_ws:.10f} vs e(alpha)={cap.scalars['alpha']:.10f}, "
                 f"rel={abs(alpha_ws - cap.scalars['alpha']) / cap.scalars['alpha']:.3e}",
-                "the residual gap (C tier) is the bfgs stopping point, not the parameterisation "
-                "-- see the tight-tolerance refit line below",
             ],
             extra={"stata_lnalpha": s_lna, "westata_lnalpha": w_lna,
                    "stata_lnalpha_se": s_lna_se, "westata_lnalpha_se": w_lna_se,
@@ -515,14 +507,7 @@ def main() -> None:
             status="pass" if rel_diff(tight_b, s_b) <= 1e-6 else "fail", tolerance=1e-6,
             param_rel=rel_diff(tight_b, s_b), se_rel=float("nan"), n_params=4,
             notes=[
-                "same statsmodels NegativeBinomial likelihood, bfgs with gtol=1e-10 instead of "
-                "the default 1e-5: the coefficients move from C tier (1.8e-4) to B tier (1.5e-8), "
-                "and the log-likelihoods already agree to 1e-16",
-                "so nbreg's gap is the optimiser's stopping rule, not the likelihood, the "
-                "parameterisation or the delta-method transform. It does not reach A tier "
-                "because statsmodels' bfgs stops on the gradient norm and even gtol=1e-12 leaves "
-                "b about 1e-8 away; statsmodels' newton crashes on this likelihood (it needs a "
-                "positive-definite Hessian at every step, which the alpha parameter does not give)",
+                "Independent statsmodels BFGS fit at gtol=1e-10.",
                 f"max |b_tight - b_stata| = {np.max(np.abs(tight_b - s_b)):.3e}; "
                 f"|ll_tight - e(ll)| = {abs(tight.llf - cap.scalars['ll']):.3e}",
             ],
@@ -556,8 +541,7 @@ def main() -> None:
             se_rel=rel_diff(se1, s1_se), n_params=4,
             notes=[
                 "diagnostic reference (not westata): NB1 with Var = mu*(1+delta), size = mu/delta; "
-                "reproduces Stata's coefficients to machine precision, so the model is "
-                "well-posed and the gap is 'not implemented', not 'not implementable'",
+                "Independent BFGS comparison, separate from the westata fit.",
                 f"delta(reference)={np.exp(fit1.params[-1]):.10f} vs e(delta)="
                 f"{cap1.scalars.get('delta'):.10f}",
             ],
@@ -708,8 +692,7 @@ def main() -> None:
         cap = st.estimate("tnbreg y_nb x1 x2")
         res_tnb = ws.TruncatedNegativeBinomial.from_formula("y_nb ~ x1 + x2", sub_nb).fit()
         compare_by_position("tnbreg (truncated NB2)", cap, res_tnb, perm=perm_nb,
-                            notes=["same sample both sides (N asserted equal); bfgs gtol is the "
-                                   "same story as nbreg"])
+                            notes=["Compare default truncated NB2 fits on the same positive counts."])
         compare_scalars("tnbreg e() scalars", cap, res_tnb)
         compare_cov("tnbreg full e(V)", cap, res_tnb, perm=perm_nb)
 
@@ -797,8 +780,8 @@ def main() -> None:
 
         # ================================================== 11. predict 面
         cap = st.estimate("logit yb x1 x2")
-        st.run("quietly predict p_logit, pr")
-        st.run("quietly predict xb_logit, xb")
+        st.run("quietly predict double p_logit, pr")
+        st.run("quietly predict double xb_logit, xb")
         res = ws.Logit.from_formula("yb ~ x1 + x2", df).fit()
         record_vector("logit predict, pr", st.var("p_logit"),
                       np.asarray(res.predict(kind="pr")), cap.command,
@@ -809,15 +792,15 @@ def main() -> None:
                       np.asarray(res.predict(kind="xb")), cap.command)
 
         cap = st.estimate("poisson y_c x1 x2")
-        st.run("quietly predict n_pois, n")
+        st.run("quietly predict double n_pois, n")
         res = ws.Poisson.from_formula("y_c ~ x1 + x2", df).fit()
         record_vector("poisson predict, n", st.var("n_pois"),
                       np.asarray(res.predict(kind="n")), cap.command)
 
         st.send(sub_nb)
         cap = st.estimate("ztp y_nb x1 x2")
-        st.run("quietly predict n_ztp, n")
-        st.run("quietly predict xb_ztp, xb")
+        st.run("quietly predict double n_ztp, n")
+        st.run("quietly predict double xb_ztp, xb")
         res_ztp = ws.TruncatedPoisson.from_formula("y_nb ~ x1 + x2", sub_nb).fit()
         # Stata 的 n 对 ztp 就是 exp(xb)，westata 的 fittedvalues 是截断均值
         record_vector("ztp predict, n (Stata semantics)", st.var("n_ztp"),
@@ -845,7 +828,7 @@ def main() -> None:
 
         st.send(df)
         cap = st.estimate("zip y_zi x1 x2, inflate(x1 x2)")
-        st.run("quietly predict n_zip, n")
+        st.run("quietly predict double n_zip, n")
         res_zip = ws.ZeroInflatedPoisson.from_formula(
             "y_zi ~ x1 + x2", df, inflate="x1 + x2").fit()
         try:
@@ -866,8 +849,8 @@ def main() -> None:
                              "predict dispatcher is wrong"])
 
         cap = st.estimate("ologit ycat x1 x2")
-        st.run("quietly predict pr_ologit, pr")
-        st.run("quietly predict pr1_ologit, pr outcome(1)")
+        st.run("quietly predict double pr_ologit, pr")
+        st.run("quietly predict double pr1_ologit, pr outcome(1)")
         res_ol = ws.OrderedLogit.from_formula("ycat ~ x1 + x2", df).fit()
         try:
             np.asarray(res_ol.predict(kind="pr"))
@@ -879,7 +862,7 @@ def main() -> None:
                              "Stata's `predict, pr` after ologit is P(y = observed category); the "
                              "per-category probabilities are `predict, pr outcome(k)`"])
         for k in (2, 3, 4):
-            st.run(f"quietly predict pr{k}_ologit, pr outcome({k})")
+            st.run(f"quietly predict double pr{k}_ologit, pr outcome({k})")
         cats = [st.var(f"pr{k}_ologit") for k in (1, 2, 3, 4)]
         expected = sum(k * cats[k - 1] for k in (1, 2, 3, 4))
         record_vector("ologit fittedvalues (expected category)", expected,
@@ -905,10 +888,7 @@ def main() -> None:
             status="skip", tolerance=TOL, param_rel=float("nan"), se_rel=float("nan"),
             notes=["Stata's own iteration counts, recorded for the attribution column; every "
                    "Stata fit here reports e(converged)=1",
-                   "westata's stop rule is statsmodels': newton with tol=1e-10 for "
-                   "logit/probit/poisson/zip/ztp, bfgs at its default gtol=1e-5 for "
-                   "nbreg/zinb/tnbreg/ologit/oprobit -- the 1e-5 is what produces the B-E tier "
-                   "gaps, and it is not exposed through westata's fit() signature"],
+                   "Iteration counts are diagnostic and not graded here."],
             extra={"stata_ic_logit": ic_logit, "stata_ic_nbreg": ic_nb,
                    "stata_ic_zinb": ic_zinb}))
 

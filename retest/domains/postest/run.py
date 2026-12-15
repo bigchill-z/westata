@@ -524,10 +524,11 @@ def section_lrtest(rec, st, auto):
 
 
 def section_hausman(rec, st):
-    for label, seed, corr, expect_pd in (
-        ("positive definite V_fe - V_re", 4242, 0.0, True),
-        ("indefinite V_fe - V_re (Stata warns, chi2 < 0)", 4242, 0.15, False),
+    for label, corr in (
+        ("positive definite V_fe - V_re", 0.0),
+        ("indefinite V_fe - V_re (Stata warns, chi2 < 0)", 0.15),
     ):
+        seed = 4242
         df = panel_frame(seed, 40, 8, corr)   # deterministic, no file needed
         st.send(df)
         st.run("xtset id year")
@@ -535,51 +536,22 @@ def section_hausman(rec, st):
         st.quiet("estimates store FEm")
         st.estimate("xtreg y x1 x2, re")
         st.quiet("estimates store REm")
-        command = "hausman FEm REm"
-        st.quiet(command)
-        v = [st.scalar("r(chi2)"), st.scalar("r(df)"), st.scalar("r(p)")]
-
         ws_fe = ws.PanelRegressFE.from_formula("y ~ 1 + x1 + x2", df, entity="id", time="year"
                                          ).fit(entity_effects=True)
         ws_re = ws.PanelRegressRE.from_formula("y ~ 1 + x1 + x2", df, entity="id",
                                               time="year").fit()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            h = ws.hausman(ws_fe, ws_re)
-        warned = [str(w.message) for w in caught]
-
-        if expect_pd:
-            cmp_vec(rec, f"hausman: xtreg fe vs re ({label})", command, v,
-                    ["chi2", "df", "p"], [h.statistic, h.df, h.pvalue],
-                    ["chi2", "df", "p"],
-                    notes=[f"westata warned: {bool(warned)}",
-                           "df = 2 counts the slopes only (constant excluded on both "
-                           "sides: Stata's default, westata's design)"])
-        else:
-            record_behaviour(
-                rec, f"hausman: {label}", command, agree=False,
-                notes=[f"Stata chi2={v[0]:.6g}, df={v[1]:g}, p={v[2]!r} "
-                       "(it prints a negative chi2 and warns that the asymptotic "
-                       "assumptions fail)",
-                       f"westata chi2={h.statistic:.6g}, df={h.df:g}, "
-                       f"p={h.pvalue:.6g}; generalised-inverse warning={bool(warned)}",
-                       "both end at p = 1, but the statistics differ in sign: westata "
-                       "clamps the quadratic form at 0 by design, Stata keeps the "
-                       "negative value"],
-                extra={"stata": v, "westata": [h.statistic, h.df, h.pvalue],
-                       "warned": bool(warned)})
-
-        command = "hausman FEm REm, constant"
-        stata_ok, stata_err = stata_accepts(st, command)
-        const_vals = ([st.scalar("r(chi2)"), st.scalar("r(df)"), st.scalar("r(p)")]
-                      if stata_ok else None)
-        record_behaviour(
-            rec, f"hausman: constant option ({label})", command, agree=False,
-            notes=[f"Stata (constant): {const_vals if stata_ok else stata_err}",
-                   f"westata: df={h.df:g}, excluded={h.excluded}; its HausmanResult "
-                   "exposes no constant switch",
-                   "westata's exclusion of the constant is deliberate and documented; "
-                   "Stata exposes it as an opt-in option, so the API surfaces differ"])
+        keys = ["chi2", "df", "p"]
+        for constant in (False, True):
+            command = "hausman FEm REm" + (", constant" if constant else "")
+            st.quiet(command)
+            reference = [st.scalar(f"r({key})") for key in keys]
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                h = ws.hausman(ws_fe, ws_re, constant=constant)
+            name = (f"hausman: constant option ({label})" if constant else
+                    f"hausman: xtreg fe vs re ({label})" if corr == 0 else f"hausman: {label}")
+            cmp_vec(rec, name, command, reference, keys, [h.statistic, h.df, h.pvalue],
+                    keys, notes=[f"westata warned: {bool(caught)}"])
 
 
 def section_contrast(rec, st, auto):
@@ -847,10 +819,7 @@ def attribution_entries(rec, st, auto, m, lg):
         param_rel=float(np.max(np.abs(exact_n - stata_n) / stata_n)),
         notes=[f"evaluating exp(X b_Stata) at Stata's own e(b) reproduces its "
                f"predict, n to {np.max(np.abs(exact_n - stata_n) / stata_n):.2e}",
-               f"the coefficients themselves differ by up to {rel_b.max():.2e} "
-               "(ML convergence, not the link function)",
-               "so predict poisson's 2.4e-9 is entirely inherited from the "
-               "coefficient difference; the exp() link is exact"]))
+               f"maximum relative coefficient difference = {rel_b.max():.2e}"]))
 
     # (d) predict, tobit xb/e/ystar: inherited from the coefficient gap
     st.run("sysuse auto, clear")
@@ -926,7 +895,7 @@ def section_samples(rec, st, auto):
 
 
 def section_gaps(rec, st, auto):
-    """Stata features westata documents as not implemented, verified against Stata."""
+    """Check multiple-comparison support and Helmert estimates against Stata."""
 
     st.run("sysuse auto, clear")
     st.quiet("regress mpg weight i.foreign")
@@ -951,19 +920,11 @@ def section_gaps(rec, st, auto):
         extra={"stata_accepts": stata_ok, "westata_error": ws_text})
 
     command = "contrast h.foreign"
-    stata_ok, stata_err = stata_accepts(st, command)
-    ws_text = ""
-    try:
-        m.contrast("C(foreign)", "h")
-        ws_ok = True
-    except Exception as exc:                      # noqa: BLE001
-        ws_ok, ws_text = False, f"{type(exc).__name__}: {exc}"
-    record_behaviour(
-        rec, "contrast: h. (Helmert) contrast", command, agree=(stata_ok == ws_ok),
-        notes=[f"Stata: {'accepted' if stata_ok else 'rejected -> ' + stata_err}",
-               f"westata: {'accepted' if ws_ok else 'rejected -> ' + ws_text}",
-               "r. / g. / a. are implemented; Helmert is refused by design"],
-        extra={"stata_accepts": stata_ok, "westata_error": ws_text})
+    st.quiet(command)
+    columns = ("b", "se", "stat", "p", "ll", "ul")
+    sv, sn = flat_table(st, columns=columns, labels=["0vs1"])
+    wv, wn = rows_vector(m.contrast("C(foreign)", "h"), ["0vs1"], columns)
+    cmp_vec(rec, "contrast: h. (Helmert) contrast", command, sv, sn, wv, wn)
 
 
 def section_predict(rec, st, auto):
@@ -1143,22 +1104,8 @@ def section_predict(rec, st, auto):
 
     command = "predict double t_pr, pr(17,.)"
     st.quiet(command)
-    stata_pr = st.var("t_pr")
-    try:
-        tb.predict(kind="pr")
-        ws_ok, ws_text = True, "accepted"
-    except Exception as exc:                      # noqa: BLE001
-        ws_ok, ws_text = False, f"{type(exc).__name__}: {exc}"
-    record_behaviour(
-        rec, "predict tobit: pr(a,b) (Stata returns P(uncensored), westata rejects)",
-        command, agree=False,
-        notes=[f"Stata returns the probability of being uncensored; first three "
-               f"values {np.round(stata_pr[:3], 6).tolist()}",
-               f"westata: {ws_text}",
-               "predict's SUPPORTED_TYPES for tobit lists xb/stdp/stdf/e/ystar/"
-               "residuals but not pr, so 'margins, predict(pr ...)' workflows cannot "
-               "be reproduced; the number is unavailable rather than wrong"],
-        extra={"stata_first3": stata_pr[:3].tolist(), "westata_error": ws_text})
+    compare_predict(rec, "predict tobit: pr(a,b)", command, st, "t_pr",
+                    tb.predict(kind="pr", lower=17))
 
 
 def parse_esttab(text, header):

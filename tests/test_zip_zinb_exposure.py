@@ -135,21 +135,16 @@ def test_zinb_accepts_the_exposure() -> None:
     by_name = dict(
         zip((str(n) for n in result.param_names), np.asarray(result.params, dtype=float))
     )
-    # ONLY THE COUNT EQUATION IS ASSERTED. On this fixture `zinb`'s dispersion sits at the boundary and
-    # statsmodels reports a convergence failure, which moves the INFLATION block far away
-    # (inflate:Intercept comes out at -0.799 against Stata's +0.471) while the count block stays within
-    # 1e-4. Asserting the inflation block here would be pinning a non-converged fit, not the exposure
-    # handling -- and the point of this test is the exposure.
-    named = {
-        "x1": STATA_ZINB_COUNT[0],
-        "x2": STATA_ZINB_COUNT[1],
-        "Intercept": STATA_ZINB_COUNT[2],
-    }
-    for name, expected in named.items():
-        assert float(by_name[name]) == pytest.approx(expected, rel=1e-4)
-    # The exposure must still reach the likelihood, which the count block above already shows; this
-    # confirms the inflation block at least stayed finite rather than diverging to nan.
-    assert np.isfinite(float(by_name["inflate:Intercept"]))
+    # StataNow 19.5 default ZINB stops at lnalpha=-14.28220391.
+    # The inflation coefficients in e(b) are x1 then _cons.
+    for name, pos in [("x1", 0), ("x2", 1), ("inflate:x1", 3), ("inflate:Intercept", 4)]:
+        assert by_name[name] == pytest.approx(STATA_ZINB_COUNT[pos], rel=1e-4)
+    assert result.llf >= -538.3326455742543 - 1e-9
+    assert by_name["/lnalpha"] < -14
+    # At zero dispersion the fitted model is ZIP. Check both equations
+    # against the independently fitted Stata ZIP on the same exposure.
+    order = ["x1", "x2", "Intercept", "inflate:Intercept", "inflate:x1"]
+    np.testing.assert_allclose([by_name[name] for name in order], STATA_ZIP_EXPOSURE, rtol=1e-6)
 
 
 def test_passing_both_offset_and_exposure_is_refused() -> None:

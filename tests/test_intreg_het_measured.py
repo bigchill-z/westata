@@ -52,6 +52,67 @@ def _fit(**kwargs):
     return ws.IntervalRegress.from_formula("lo hi ~ x", _frame()).fit(**kwargs)
 
 
+@pytest.mark.parametrize("weighted", [False, True])
+def test_het_missing_values_follow_fit_specific_sample(weighted):
+    """StataNow 19.5 intreg lo hi x, het(z) offset(off) with clusters or pweights."""
+    x, z, u = np.random.default_rng(99).normal(size=(3, 400))
+    y = 0.5 * x + u * np.exp(0.3 * z)
+    data = pd.DataFrame(dict(x=x, z=z, lo=np.floor(y), hi=np.floor(y) + 1,
+                             g=np.arange(400) % 20, off=0.1 * x))
+    data["w"] = 1 + data.g % 3
+    data.loc[y > 1, "hi"] = np.nan
+    data.loc[y < -1, "lo"] = np.nan
+    data.loc[:50, "lo"] = data.loc[:50, "hi"] = y[:51]
+    for start, step, column in [(0, 13, "z"), (1, 17, "x"), (2, 23, "off"),
+                                (3, 19, "w"), (4, 29, "g")]:
+        data.loc[start::step, column] = np.nan
+    model = ws.IntervalRegress.from_formula(
+        "lo hi ~ x", data, offset="off", pweight="w" if weighted else None
+    )
+    if weighted:
+        result = model.fit(het="z")
+        n, ll, chi2 = 313, -835.1965040369743, 29.121101170064094
+        se = [0.06481376538, 0.07278477940, 0.06126981867, 0.06145149983]
+    else:
+        result = model.fit(het="z", cov_type="cluster", cov_kwds={"groups": data.g})
+        n, ll, chi2 = 319, -432.8681384279493, 44.13895382249197
+        se = [0.04101521530, 0.07009975416, 0.06022069159, 0.05820178806]
+    assert result.nobs == n
+    assert result.e["ll"] == pytest.approx(ll, abs=1e-9)
+    assert result.e["chi2"] == pytest.approx(chi2, rel=1e-8)
+    np.testing.assert_allclose(result.bse, se, rtol=1e-8)
+    assert model.fit().nobs == (340 if weighted else 359)
+
+
+@pytest.mark.parametrize("vce,chi2,se", [
+    ("oim", 138.0882157989352, [0.05343010641, 0.05233472395, 0.04815880779, 0.05029482180]),
+    ("robust", 98.61943111987561, [0.05376477902, 0.06192799229, 0.05038768541, 0.05508852616]),
+    ("cluster", 95.57840350156792, [0.04418356332, 0.06290546266, 0.05144822678, 0.05767606341]),
+    ("opg", 191.3531030409847, [0.05390697416, 0.04445805843, 0.04757784465, 0.04730502539]),
+])
+def test_mixed_censoring_retains_scale_equation(vce, chi2, se):
+    """StataNow 19.5 intreg lo hi x, het(z) with 20 clusters."""
+    x, z, u = np.random.default_rng(99).normal(size=(3, 400))
+    y = 0.5 * x + u * np.exp(0.3 * z)
+    data = pd.DataFrame(dict(x=x, z=z, lo=np.floor(y), hi=np.floor(y) + 1))
+    data.loc[y > 1, "hi"] = np.nan
+    data.loc[y < -1, "lo"] = np.nan
+    data.loc[:50, "lo"] = data.loc[:50, "hi"] = y[:51]
+    groups = {"groups": np.arange(400) % 20} if vce == "cluster" else None
+    result = ws.IntervalRegress.from_formula("lo hi ~ x", data).fit(
+        het="z", cov_type=vce, cov_kwds=groups
+    )
+    np.testing.assert_allclose(result.params, [
+        -0.03207531961851527, 0.6149902731149257, 0.09790530725252876, 0.3741172714368152,
+    ], rtol=1e-8)
+    np.testing.assert_allclose(result.bse, se, rtol=1e-8)
+    assert result.e["chi2type"] == "Wald"
+    assert result.e["df_m"] == 1
+    assert result.e["chi2"] == pytest.approx(chi2, rel=1e-8)
+    assert result.e["ll"] == pytest.approx(-530.9096739151214, abs=1e-9)
+    assert "sigma" not in result.e
+
+
 def _by_name(fitted, attr: str, name: str) -> float:
     names = [str(entry) for entry in fitted.param_names]
     return float(np.asarray(getattr(fitted, attr), dtype=float)[names.index(name)])

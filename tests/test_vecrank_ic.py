@@ -78,11 +78,12 @@ def test_the_hqic_values_match_stata() -> None:
 
 
 def test_the_aic_values_match_stata() -> None:
-    """MEASURED: 6.307730 / 5.850409 / 5.659142."""
+    """Stata drops trailing zeros in the information criteria."""
 
     text = "\n".join(_block())
-    for value in ("6.307730", "5.850409", "5.659142"):
+    for value in ("6.30773", "5.850409", "5.659142"):
         assert value in text
+    assert "6.307730" not in text
 
 
 def test_the_star_is_on_the_row_stata_marks() -> None:
@@ -107,7 +108,7 @@ def test_aic_carries_no_star() -> None:
     """Stata marks SBIC and HQIC only; an AIC star would be an invention."""
 
     text = "\n".join(_block())
-    assert "6.307730*" not in text
+    assert "6.30773*" not in text
     assert "5.850409*" not in text
 
 
@@ -124,7 +125,9 @@ def test_the_trace_table_still_precedes_the_block() -> None:
 
 
 def test_ic_composes_with_notrace() -> None:
-    assert str(ws.vec_rank(_data(), lags=1, ic=True, notrace=True)) == ""
+    text = str(ws.vec_rank(_data(), lags=1, ic=True, notrace=True))
+    assert "Trace" not in text
+    assert "SBIC" in text and "5.933155*" in text
 
 
 def test_without_ic_no_block_is_printed() -> None:

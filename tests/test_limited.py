@@ -162,8 +162,8 @@ def test_heckman_sigma_uses_the_two_step_formula():
         HECKMAN_STATA["lambda"], rel=1e-8
     )
     # The formula, recomputed here from the fit's own pieces.
-    probe = ws.Probit.from_formula("t ~ z1 + z2", frame).fit()
-    gamma = np.asarray(probe.params, dtype=float)
+    # A separate Probit fit can stop on a different Newton iteration.
+    gamma = result.params.loc[["select:Intercept", "select:z1", "select:z2"]].to_numpy()
     index = np.column_stack([np.ones(len(frame)), frame["z1"], frame["z2"]]) @ gamma
     lam = np.exp(stats.norm.logpdf(index) - stats.norm.logcdf(index))
     selected = frame["t"].to_numpy(dtype=float) > 0.5

@@ -121,3 +121,49 @@ def test_a_selection_offset_naming_a_missing_column_is_refused() -> None:
         ws.Heckman.from_formula(
             "y ~ x + select(sel ~ z)", _frame(), selection_offset="nonexistent"
         )
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_both_offsets_in_predictions_and_residuals(weighted):
+    data = _frame()
+    data["w"] = np.arange(len(data)) % 4 + 1.0
+    model = ws.Heckman.from_formula(
+        "y ~ x + select(sel ~ z)", data, offset="offy", selection_offset="offs",
+        pweight="w" if weighted else None,
+    )
+    result = model.fit(method="ml", cov_type="robust" if weighted else "nonrobust")
+    assert result.e["offset1"] == "offy"
+    assert result.e["offset2"] == "offs"
+    for kind, column in [("xb", "offy"), ("xbsel", "offs")]:
+        delta = result.predict(kind=kind) - result.predict(kind=kind, nooffset=True)
+        np.testing.assert_allclose(delta, data[column], atol=1e-14, rtol=0)
+    selected = data.sel.to_numpy() == 1
+    xb = result.predict(kind="xb")
+    np.testing.assert_allclose(np.asarray(result.fittedvalues)[selected], xb[selected])
+    np.testing.assert_allclose(np.asarray(result.resid)[selected], (data.y - xb)[selected])
+    for nooffset in (False, True):
+        def pred(kind):
+            return result.predict(kind=kind, nooffset=nooffset)
+
+        np.testing.assert_allclose(pred("ycond"), pred("xb") + result.e["lambda"] * pred("mills"))
+        np.testing.assert_allclose(pred("yexpected"), pred("psel") * pred("ycond"), atol=1e-14)
+        np.testing.assert_array_equal(pred("mills"), pred("nshazard"))
+    if not weighted:
+        # StataNow 19.5, both offsets, tight convergence tolerances.
+        for kind, values in {
+            "xb": [0.23583449571937698, 1.0323010502021253],
+            "xbsel": [-1.9476247908022621, -0.06487312901071687],
+            "stdpsel": [0.15513917044192013, 0.08572282209984076],
+            "psel": [0.025729937594097117, 0.4741375077283863],
+            "mills": [2.326908079979369, 0.8396376107768554],
+            "ycond": [0.9004988078965411, 1.2721374063722513],
+            "yexpected": [0.02316977813073685, 0.6031680593453925],
+        }.items():
+            np.testing.assert_allclose(result.predict(kind=kind)[:2], values, atol=1e-10, rtol=0)
+
+
+@pytest.mark.parametrize("offsets", [{"offset": "offy"}, {"selection_offset": "offs"}])
+def test_twostep_cannot_silently_ignore_offsets(offsets):
+    model = ws.Heckman.from_formula("y ~ x + select(sel ~ z)", _frame(), **offsets)
+    with pytest.raises(ConsistencyError, match="offset.*method='ml'"):
+        model.fit(method="twostep")

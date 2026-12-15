@@ -6,7 +6,8 @@ each reported quantity is a linear combination of the coefficients:
 
     contrast r.  level_j - reference          (j runs over non-reference levels)
     contrast g.  level_j - unweighted mean over all levels (j runs over all)
-    contrast a.  level_{j+1} - level_j        (j runs over consecutive pairs)
+    contrast a.  level_j - level_{j+1}        (j runs over consecutive pairs)
+    contrast h.  level_j - mean of subsequent levels
     pwcompare    level_j - level_i            (every pair with j > i)
 
 Each row is evaluated with :func:`westata.postestimation.lincom.run_lincom`, so
@@ -22,10 +23,8 @@ treatment-coded factor has no column of its own: its coefficient is zero by
 construction, so it is added back with weight zero.  That makes a reference
 contrast reduce to the level's own coefficient, exactly as in Stata.
 
-Deliberately not implemented, raising :class:`UnsupportedError` instead of
-approximating: Helmert (``h.``) and multiple-comparison (``m.``) contrasts,
-every ``pwcompare, adjust()`` correction (Bonferroni, Šidák, Tukey, Scheffé,
-Dunnett, ...), contrasts of interaction terms, and factors coded with sum,
+Unsupported requests include multiple-comparison (``m.``) contrasts,
+contrasts of interaction terms, and factors coded with sum,
 Helmert or any other non-treatment contrast (whose coefficients are already
 contrasts of level means rather than level means).  A level set that cannot be
 enumerated completely is an error too, never a silently shortened table.
@@ -74,11 +73,10 @@ _REFERENCE_RE = re.compile(
 _CALL_RE = re.compile(r"^C\((?P<inner>.+)\)$", re.S)
 
 #: Stata's short names for the contrasts this module can compute.
-_METHODS: dict[str, str] = {"r": "reference", "g": "grand mean", "a": "adjacent"}
+_METHODS: dict[str, str] = {"r": "reference", "g": "grand mean", "a": "adjacent", "h": "Helmert"}
 
 #: Stata spellings that exist but are out of scope, with the reason.
 _KNOWN_UNSUPPORTED_METHODS: dict[str, str] = {
-    "h": "Helmert",
     "m": "multiple-comparison",
 }
 
@@ -422,11 +420,11 @@ def _normalize_method(method: Any) -> str:
         raise UnsupportedError(
             f"contrast: the {_KNOWN_UNSUPPORTED_METHODS[key]} contrast {method!r} "
             f"is not implemented; supported methods are "
-            f"{sorted(_METHODS)} (reference, grand mean, adjacent)"
+            f"{sorted(_METHODS)} (reference, grand mean, adjacent, Helmert)"
         )
     raise UnsupportedError(
         f"contrast: unknown method {method!r}; supported methods are "
-        f"{sorted(_METHODS)} (reference, grand mean, adjacent)"
+        f"{sorted(_METHODS)} (reference, grand mean, adjacent, Helmert)"
     )
 
 
@@ -737,15 +735,11 @@ def contrast(
         The factor's design-matrix prefix, e.g. ``"C(g)"`` or ``"g"``. Matched
         on the data variable, so ``"C(g)"`` also finds columns of a model fitted
         with ``C(g, base='a')``.
-    method : {'r', 'g', 'a'}, default='r'
-        Stata's contrast operator. ``"r"`` reference (each non-reference level
-        minus the reference), ``"g"`` grand mean (each level minus the
-        unweighted average of all levels), ``"a"`` adjacent
-        (``level[i+1] - level[i]``). Aliases with a trailing ``.`` (``"r."``)
-        are accepted. Enum source: ``westata.postestimation.contrast._METHODS``
-        (``r``=reference, ``g``=grand mean, ``a``=adjacent). The Helmert (``h``)
-        and multiple-comparison (``m``) operators are out of scope
-        (``_KNOWN_UNSUPPORTED_METHODS``); anything else raises.
+    method : {'r', 'g', 'a', 'h'}, default='r'
+        Reference (r), deviation from the unweighted grand mean (g),
+        adjacent levels (a, earlier minus later), or Helmert (h, each
+        level minus the unweighted mean of subsequent levels). A trailing
+        dot is optional.
     level : float, default=0.95
         Confidence level as a fraction (Stata ``level(95)`` -> ``0.95``),
         constrained to Stata's [10, 99.99] via ``normalize_level``.
@@ -763,7 +757,7 @@ def contrast(
     Raises
     ------
     UnsupportedError
-        The method is unsupported (Helmert, multiple-comparison or unknown), the
+        The method is unsupported (multiple-comparison or unknown), the
         factor is coded non-treatment, appears only in interactions, has an
         incomplete/unknown level set, or has duplicate columns.
     KeyError
@@ -785,7 +779,7 @@ def contrast(
     output: adjacent contrast signs match Stata (``a.g`` prints ``(0 vs 1)
     -.8134023`` where ``r.g`` prints ``(1 vs 0) .8134023``), and the default
     Wald block geometry is 48-character lines. Refuses, rather than
-    approximates, Helmert/multiple-comparison contrasts, interaction terms and
+    approximates, multiple-comparison contrasts, interaction terms and
     non-treatment coding.
 
     Examples
@@ -844,6 +838,16 @@ def contrast(
                     _difference(factor, n_params, low, high),
                 )
             )
+    elif method_key == "h":
+        for index, name in enumerate(levels[:-1]):
+            later = levels[index + 1:]
+            mean = np.mean([_unit_weights(factor, n_params, v) for v in later], axis=0)
+            target = later[0] if len(later) == 1 else f"mean({', '.join(later)})"
+            comparisons.append((
+                f"{name} vs {target}",
+                f"{_term_text(factor, name)} - {target}",
+                _unit_weights(factor, n_params, name) - mean,
+            ))
     else:  # "g": every level against the unweighted grand mean.
         count = float(len(levels))
         for name in levels:
@@ -867,6 +871,10 @@ def contrast(
     params = np.asarray(result.params, dtype=float).reshape(-1)
     cov = np.asarray(result.cov_params(), dtype=float)
     matrix = np.vstack([weights for _label, _text, weights in comparisons])
+    # Grand-mean contrasts sum to zero. Retain all displayed rows but
+    # test an independent set to avoid inverting a singular covariance.
+    if method_key == "g":
+        matrix = matrix[:-1]
     difference = matrix @ params
     if difference.size == 0:
         return rows

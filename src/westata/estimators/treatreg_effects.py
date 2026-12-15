@@ -2215,6 +2215,7 @@ class NearestNeighbourMatching:
         weights: Any = None,
         weight_type: str | None = None,
     ) -> None:
+        self._frame: pd.DataFrame | None = None
         self._y = _as_vector(y, "outcome", self._command)
         self._treated = _as_vector(treated, "treatment", self._command)
         if self._y.size != self._treated.size:
@@ -2348,19 +2349,23 @@ class NearestNeighbourMatching:
         m.fit()   # Stata: teffects nnmatch (y x) (t), nneighbor(3)
     
         """
+        if subset is not None:
+            data = data.loc[subset]
         y, treated, x = _prepare(
             outcome,
             treatment,
             data,
             covariates=covariates,
-            subset=subset,
+            subset=None,
             command=cls._command,
         )
-        return cls(
+        model = cls(
             y, treated, x, nneighbor=nneighbor, estimand=estimand, metric=metric,
             caliper=caliper, tie_tolerance=tie_tolerance,
             weights=weights, weight_type=weight_type,
         )
+        model._frame = data.copy(deep=False)
+        return model
 
     @classmethod
     def from_formula(  # noqa: D401 - deprecation shim, see from_variables
@@ -2560,7 +2565,43 @@ class NearestNeighbourMatching:
         return group.var(axis=1, ddof=1)
 
 
-    def fit(self, *, level: float = 0.95) -> TreatmentEffectResults:
+    def _bias_design(self, values: Any) -> np.ndarray | None:
+        if values is None:
+            return None
+        if isinstance(values, str):
+            values = [values]
+        values = np.asarray(values)
+        if not values.size:
+            raise ConsistencyError(f"{self._command}: bias_adjust cannot be empty")
+        if values.ndim == 1 and all(isinstance(v, str) for v in values):
+            if self._frame is None:
+                raise ConsistencyError(f"{self._command}: named bias_adjust requires from_variables")
+            missing = [v for v in values if v not in self._frame]
+            if missing:
+                raise ConsistencyError(f"{self._command}: unknown bias_adjust columns {missing}")
+            values = self._frame.loc[:, list(values)]
+        return _as_design(values, "bias_adjust", self._y.size, self._command)
+
+    @staticmethod
+    def _impute(y, targets, neighbours, adjustment):
+        """Fit the donor regression with fractional match reuse weights."""
+        reuse = np.zeros(y.size)
+        for row in neighbours:
+            np.add.at(reuse, row, 1.0 / row.size)
+        if adjustment is None:
+            return np.array([y[row].mean() for row in neighbours]), reuse
+
+        donors = reuse > 0
+        weights = np.sqrt(reuse[donors])
+        design = np.column_stack((np.ones(y.size), adjustment))
+        beta = np.linalg.lstsq(
+            design[donors] * weights[:, None], y[donors] * weights, rcond=None
+        )[0]
+        fitted = design @ beta
+        residual = y - fitted
+        return fitted[targets] + np.array([residual[row].mean() for row in neighbours]), reuse
+
+    def fit(self, *, level: float = 0.95, bias_adjust: Any = None) -> TreatmentEffectResults:
         """
     Estimate the effect. ``level`` governs the CONFIDENCE INTERVAL ONLY.
 
@@ -2569,6 +2610,10 @@ class NearestNeighbourMatching:
     level : float, default=0.95
         Confidence level as a fraction (Stata ``level(#)``); it changes only
         the interval, leaving ``b`` and ``se`` untouched (Stata's behaviour).
+
+    bias_adjust : sequence of str or array-like, optional
+        Column names or numeric design aligned with the estimation sample.
+        Stata's biasadj() corrects outcomes without changing the matches.
 
     Returns
     -------
@@ -2590,6 +2635,7 @@ class NearestNeighbourMatching:
     
         """
 
+        adjustment = self._bias_design(bias_adjust)
         y, treated = self._y, self._treated
         n = y.size
 
@@ -2607,7 +2653,9 @@ class NearestNeighbourMatching:
                 metric=self._metric, caliper=self._caliper,
                 tie_tolerance=self._tie_tolerance,
             )
-            fitted = expanded.fit(level=level)
+            fitted = expanded.fit(
+                level=level, bias_adjust=None if adjustment is None else adjustment[_index]
+            )
             # `e(N)` IS THE WEIGHT SUM (606 on a 300-row frame), so the expanded count is
             # what the reference reports and what must be returned.
             return replace(fitted, nobs=int(_index.size))
@@ -2627,9 +2675,8 @@ class NearestNeighbourMatching:
 
         # The matched sets are ragged once ties are kept, so the counterfactual is the mean over
         # each unit's own set and the reuse weights are 1/|set| per member.
-        imputed0 = np.array([y[row].mean() for row in neighbours0])  # counterfactual y0, treated
-        imputed1 = np.array([y[row].mean() for row in neighbours1])  # counterfactual y1, controls
-
+        imputed0, reuse0 = self._impute(y, treated_index, neighbours0, adjustment)
+        imputed1, reuse1 = self._impute(y, control_index, neighbours1, adjustment)
         effect_treated = y[treated_index] - imputed0
         effect_control = imputed1 - y[control_index]
 
@@ -2649,15 +2696,6 @@ class NearestNeighbourMatching:
             estimate = float((effect_treated.sum() + effect_control.sum()) / n)
             mean0 = float((y[control_index].sum() + imputed0.sum()) / n)
             mean1 = float((y[treated_index].sum() + imputed1.sum()) / n)
-
-        # How often each observation is reused as a match; fractional when a set has several
-        # members, because each carries weight 1/|set|.
-        reuse0 = np.zeros(n, dtype=float)   # a CONTROL reused by the treated
-        reuse1 = np.zeros(n, dtype=float)   # a TREATED unit reused by the controls
-        for row in neighbours0:
-            np.add.at(reuse0, row, 1.0 / row.size)
-        for row in neighbours1:
-            np.add.at(reuse1, row, 1.0 / row.size)
 
         sigma2 = np.empty(n, dtype=float)
         sigma2[treated_index] = self._same_arm_sigma(distances, treated_index, y)

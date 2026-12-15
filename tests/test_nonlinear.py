@@ -405,3 +405,20 @@ def test_power_and_unary_minus(ols):
     expected_se = float(np.sqrt(gradient @ cov @ gradient))
     assert outcome.estimate == pytest.approx(-(b**2), rel=1e-12)
     assert outcome.std_err == pytest.approx(expected_se, rel=1e-7)
+
+
+@pytest.mark.parametrize("offset", [-500, -40, 30, 40, 500])
+def test_invlogit_tail_standard_error(ols, offset):
+    linear = ols.lincom("x1")
+    result = ols.nlcom(f"invlogit(_b[x1] + ({offset}))")
+    # The logistic density is symmetric and remains positive at both tails.
+    expected = linear.std_err / (4 * np.cosh((linear.estimate + offset) / 2) ** 2)
+    assert result.std_err == pytest.approx(expected, rel=1e-13, abs=0)
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200])
+def test_nlcom_standard_error_scales_with_units(ols, scale):
+    linear = ols.lincom("x1")
+    result = ols.nlcom(f"{scale} * _b[x1]")
+    assert result.std_err == pytest.approx(scale * linear.std_err, rel=1e-13, abs=0)
+    assert result.statistic == pytest.approx(linear.statistic, rel=1e-13)

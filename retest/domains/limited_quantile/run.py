@@ -129,12 +129,9 @@ def pooled_bootstrap(st, command: str, order: list[int], westata_fit, reps: int,
                      seeds: tuple[int, ...]) -> tuple[Stub, Stub]:
     """Average the bootstrap *variance* over several seeds on both sides.
 
-    A single bootstrap draw has its own Monte-Carlo error, and the two
-    implementations cannot share a random stream (Stata's RNG is not
-    reproducible from numpy).  Pooling k independent runs of ``reps`` draws
-    shrinks that error to roughly 1/sqrt(2*k*reps) and leaves any real
-    difference between the resampling schemes visible.  ``order`` maps Stata's
-    e(b) positions onto westata's parameter order.
+    Both implementations use MT19937-64. Each command must also match
+    Stata's row order between draws. Pool the same seeds on each side,
+    mapping Stata's e(b) positions into westata's parameter order.
     """
 
     stata_var = None
@@ -375,34 +372,20 @@ with Stata() as st:
         heck_recon["sqrt_rss_over_m_plus_b2_delta"] - heck_recon["stata_e_sigma"]
     ) / heck_recon["stata_e_sigma"]
 
-    # TOLERANCE 1e-4 ON PURPOSE: the selection-equation SEs are STATAS OWN SECOND-HAND
-    # OUTPUT.  MEASURED: Stata's `heckman ..., twostep` selection SEs
-    # [.07119501, .06016009, .06005489] differ from Stata's OWN standalone `probit s z1 z2`
-    # [.07119635, .0601607, .06005557] by 1.9e-05 -- with IDENTICAL coefficients -- because
-    # the two-step stores the first stage fitted inside the joint estimation, whose
-    # information matrix is the same model computed a different way.  westata reproduces
-    # the standalone probit exactly (3e-16), so it sits on the probit side of that gap.
-    # The outcome block and lambda are at 1e-6..1e-9; only the selection block inherits
-    # Stata's own 2e-05 spread.
+    # Heckman uses version 6 probit and retains observed information from
+    # before the final Newton update. Compare directly to the two-step VCE.
     rec.add(compare(
         "heckman twostep", renamed(cap, ["y:x1", "y:Intercept", "select:z1",
                                          "select:z2", "select:Intercept", "lambda"]),
         res_h,
-        tolerance=1e-4,
+        tolerance=1e-9,
         scalars=("N", "N_selected", "rho", "sigma", "lambda"),
         notes=["Stata e(b) order from the printed table: y|x1, y|_cons, s|z1, s|z2, "
                "s|_cons, then /mills lambda",
                "Stata's two-step store: e(rho), e(sigma), e(lambda), e(selambda). "
                "e(sigma) reproduces sqrt(RSS/m + b_lambda^2*mean(lambda(lambda+w))) to "
-               f"rel {heck_recon['sigma_formula_rel']:.2e} -- it is NOT sqrt(RSS/(m-3)), "
-               "which is what westata uses for both sigma and rho",
-               "the coefficient on lambda agrees to 1e-9 (0.5301503851 vs 0.5301503857); "
-               "only the derived e(sigma)/e(rho) differ",
-               "selection-equation SEs: Stata keeps the plain probit VCE (ratio to "
-               "'probit' 0.99998), westata's joint sandwich bread mixes the outcome "
-               "block in and inflates select:z1 by 6.8%",
-               "outcome-block SEs differ by 2-3%: westata's sandwich is a different "
-               "(M-estimator) approximation from Stata's Heckman corrected VCE"],
+               f"rel {heck_recon['sigma_formula_rel']:.2e}",
+               "Selection SEs use version 6 probit. Outcome SEs use Heckman's corrected VCE."],
         extra={
             "stata": {"rho": cap.scalars.get("rho"), "sigma": cap.scalars.get("sigma"),
                       "lambda": cap.scalars.get("lambda"),
@@ -452,22 +435,8 @@ with Stata() as st:
         renamed(cap, ["y:x1", "y:s", "y:Intercept", "treat:z1", "treat:z2",
                       "treat:Intercept", "lambda"]),
         res_e,
-        scalars=("N", "rho", "sigma", "lambda"),
-        notes=["Stata e(b) order: y|x1, y|s, y|_cons, s|z1, s|z2, s|_cons, lambda",
-               "Stata's twostep store holds e(rho), e(sigma), e(lambda), e(selambda), "
-               "e(ll_p) -- e(sigma1)/e(sigma2) do not exist for etregress in 19.5 "
-               "(full get_ereturn dump in NOTES), so that pair is untestable",
-               "westata's e(rho) has the wrong SIGN on two independent DGPs "
-               "(+0.4283 Stata vs -0.4486 westata here); westata computes "
-               "rho = -b_ctrl/sigma while Stata's lambda = rho*sigma"],
-        extra={
-            "stata": {"rho": cap.scalars.get("rho"), "sigma": cap.scalars.get("sigma"),
-                      "lambda": cap.scalars.get("lambda"),
-                      "selambda": cap.scalars.get("selambda")},
-            "westata": {"rho": res_e.e.get("rho"), "sigma": res_e.e.get("sigma"),
-                        "b_ctrl": float(np.asarray(res_e.params)[-2]),
-                        "bse_lambda": float(np.asarray(res_e.bse)[-1])},
-        },
+        scalars=("N", "rho", "sigma", "lambda", "selambda", "ll_p"),
+        notes=["Stata stores the hazard coefficient and its corrected SE as lambda and selambda."],
     ))
 
     cap_ml_e = st.estimate("etregress y x1, treat(s = z1 z2)")
@@ -493,6 +462,22 @@ with Stata() as st:
                "在 Stata 系数处相对差 2.0e-16",
                "与 heckman 的似然不同：后者删失行只贡献 ln Phi(-z'g)"],
     ))
+
+    # Retain both default comparisons above. Tight convergence separately
+    # checks the likelihood optimum and observed information.
+    for label, command, reference, result in (
+        ("heckman", "heckman y_sel x1, select(s = z1 z2)", cap_ml_h, res_ml_h),
+        ("etregress", "etregress y x1, treat(s = z1 z2)", cap_ml_e, res_ml_e),
+    ):
+        tight = st.estimate(command + " tolerance(1e-12) ltolerance(1e-14) nrtolerance(1e-12)")
+        names = ["y:x1", "y:Intercept", "select:z1", "select:z2", "select:Intercept"] if label == "heckman" else [
+            "y:x1", "y:s", "y:Intercept", "treat:z1", "treat:z2", "treat:Intercept"
+        ]
+        rec.add(compare(
+            label + " ml tight", renamed(tight, names + ["/athrho", "/lnsigma"]), result,
+            tolerance=1e-9, scalars=("ll", "rho", "sigma", "lambda", "selambda"),
+            extra={"default_ll": reference.scalars.get("ll")},
+        ))
 
     # =============================================================== FRONTIER
     st.send(fr_df)
@@ -579,9 +564,7 @@ with Stata() as st:
         "sqreg q(.25 .5) pooled 4x500", cap_sq, stub_sq, scalars=("reps",),
         notes=["coefficients are deterministic qreg fits; only the bootstrap VCE can "
                "differ",
-               "both sides are averaged over 4 seeds x 500 reps (variance average) to "
-               "remove bootstrap Monte-Carlo error, since Stata's RNG stream cannot be "
-               "reproduced in numpy",
+               "Matched seeds, 4 x 500 reps. sqreg carries the weighted row order.",
                "Stata e(b) order is q.25|x1,x2,_cons then q.5|x1,x2,_cons"],
         extra={"westata_names": stub_sq.param_names},
     ))
@@ -596,9 +579,7 @@ with Stata() as st:
     rec.add(compare(
         "bsqreg median pooled 4x500", cap_bs, stub_bs, scalars=("reps",),
         notes=["same pooling as sqreg; Stata e(b) order x1, x2, _cons",
-               "Stata's bsqreg SE exceeds its own analytic qreg vce(robust) by ~26% on "
-               "this heteroskedastic DGP, and westata's bootstrap reproduces that, so "
-               "the two bootstraps agree within MC error (see NOTES)"],
+               "bsqreg restores the original row order before every draw."],
     ))
 
     # =================================================================== RREG
@@ -637,22 +618,16 @@ with Stata() as st:
         rec.add(compare(
             label, renamed(cap, stata_order), res,
             scalars=("N", "F", "r2", "rmse"),
-            notes=["Stata's rreg SE is NOT the pseudovalue (Street-Carroll-Ruppert) "
-                   "estimate: it equals e(rmse) * sqrt(diag((X'X)^-1)) on the "
-                   "unweighted design, reproduced to 1e-16 on all four datasets "
-                   "(extra['stata_se_law'])",
-                   "westata computes the S-C-R pseudovalue variance instead, which is "
-                   "why its SEs differ; the coefficients agree to ~2e-4",
-                   "westata reports weighted sums of squares (final biweights); Stata's "
-                   "e(rss)/e(mss)/e(rmse)/e(r2)/e(F) are different quantities, see NOTES",
+            notes=["Both fits use the adjusted response for the final unweighted "
+                   "regression. See extra['stata_se_law'] for the independent "
+                   "e(rmse) * sqrt(diag((X'X)^-1)) check.",
                    "per-coefficient b/se relative differences in extra['detail']"],
             extra={"detail": detail,
                    "stata_se_law": stata_se_law,
                    "stata_e": {k: cap.scalars.get(k) for k in
                                ("rss", "mss", "rmse", "r2", "r2_a", "F", "sum_w")},
                    "westata_e": {k: res.e.get(k) for k in
-                                 ("rss", "mss", "rmse", "r2", "r2_a", "F", "scale",
-                                  "dropped", "N")}},
+                                 ("rss", "mss", "rmse", "r2", "r2_a", "F", "N")}},
         ))
         return cap, res
 
@@ -660,9 +635,8 @@ with Stata() as st:
                           ["x1", "x2", "Intercept"], "rreg hetero DGP",
                           "y", ["x1", "x2"])
     w_stata = st.var("wt")
-    X = np.column_stack([np.ones(n_q), qx1, qx2])
-    w_ws = ws.RobustRegress.from_formula("y ~ x1 + x2", q_df)._biweight_weights(
-        qy - X @ np.asarray(res.params))
+    w_ws = np.asarray(res.robust_weights)
+    assert w_ws.shape == w_stata.shape
     weight_rel = float(np.max(np.abs(w_stata - w_ws)) / float(np.max(np.abs(w_stata))))
     weight_cmp = Comparison(
         domain="limited_quantile",
@@ -677,8 +651,7 @@ with Stata() as st:
             f"sum(w): Stata {w_stata.sum():.6f} vs westata {w_ws.sum():.6f}",
             f"max|dw| = {np.max(np.abs(w_stata - w_ws)):.3e}, corr = "
             f"{np.corrcoef(w_stata, w_ws)[0, 1]:.9f}",
-            "both sides are biweights with c = 4.685 on residual/MAD scale; the small "
-            "gap follows from the ~1e-4 coefficient difference feeding the weights",
+            "Compare genwt() with the weights used in the last weighted regression.",
         ],
         extra={"sum_w_stata": float(w_stata.sum()),
                "sum_w_westata": float(w_ws.sum()),

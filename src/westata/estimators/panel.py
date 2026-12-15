@@ -1811,12 +1811,10 @@ class PanelRegressFE:
                 " consistent estimator IS implemented and matches Stata exactly (.84438837"
                 " against .84438837 on the reference fixture)."
             )
+        # A nonpositive estimate is the pooled OLS boundary. None is
+        # reserved for a decomposition that could not be computed.
         if corrected <= 0.0:
-            # The between variance is smaller than the sampling error, which happens on small
-            # panels. Returning 0 would say "no panel effects" and collapse theta to 0 -- on the
-            # identity test's unbalanced fixture it silenced every theta at once. Falling back to
-            # the uncorrected spread keeps the estimate finite and consistent with sigma_e.
-            return None
+            return 0.0
         return float(np.sqrt(corrected))
 
     def _stata_clustered_scalar_df(self, nobs: int, rank: int, model_df: float) -> float:

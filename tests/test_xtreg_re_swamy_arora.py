@@ -14,9 +14,8 @@ Roughly a tenfold reduction. NOT yet exact: sigma_e is still 0.43% high (.127876
 .12733392), and that remainder is what keeps sigma_u and theta slightly off. That is recorded
 here rather than smoothed over -- the formula is right and the residual variance is not.
 
-Implementation note: sigma_u^2 = s_b^2 - sigma_e^2/T_bar can go NEGATIVE on small panels. Flooring
-it at zero silenced every theta at once on the unbalanced fixture (theta became 0 and the identity
-test failed with argmax returning 0). It now falls back to the uncorrected spread instead.
+Stata floors the corrected variance at zero. On the unbalanced fixture
+the minimum and maximum quasi-demeaning factors are consequently both zero.
 """
 
 from __future__ import annotations
@@ -97,8 +96,8 @@ def test_rmse_is_exact(fitted) -> None:
     assert float(fitted.e["rmse"]) == pytest.approx(0.12787616, abs=5e-9)
 
 
-def test_a_small_panel_does_not_collapse_to_zero() -> None:
-    """sigma_u^2 = s_b^2 - sigma_e^2/T_bar can go negative; it must not become 0."""
+def test_unbalanced_panel_at_zero_variance_boundary() -> None:
+    """StataNow 19.5 MP, xtset firm year followed by xtreg y x1, re."""
 
     sizes = (2, 3, 5, 8, 4)
     frame = pd.concat(
@@ -116,6 +115,7 @@ def test_a_small_panel_does_not_collapse_to_zero() -> None:
         ignore_index=True,
     )
     result = ws.PanelRegressRE.from_formula("y ~ x1", frame, entity="firm", time="year").fit()
-    assert float(result.e["sigma_u"]) > 0.0
-    # An unbalanced panel has no single theta, only the distribution (Tcon == 0).
-    assert float(result.e["thta_min"]) > 0.0
+    assert result.e["sigma_u"] == result.e["rho"] == 0.0
+    assert result.e["thta_min"] == result.e["thta_max"] == 0.0
+    assert result.e["sigma_e"] == pytest.approx(1.2833698000895852, abs=1e-12)
+    assert result.e["rmse"] == pytest.approx(1.1979132902722227, abs=1e-12)

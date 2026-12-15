@@ -53,47 +53,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from scipy import stats
 
 from westata.errors import ConsistencyError, UnsupportedError
 
 __all__ = ["VecRankResults", "VecRankRow", "vec_rank"]
-
-#: 95% critical values for the trace statistic, by (deterministic order, rank).
-#: ``vecrank.sthlp`` tabulates the same numbers; only the constant case is wired up, because
-#: that is the only one whose statistics this module reproduces.
-_TRACE_CRITICAL: dict[int, tuple[float, ...]] = {
-    0: (15.41, 3.76),
-}
-_MAX_CRITICAL: dict[int, tuple[float, ...]] = {
-    0: (14.07, 3.76),
-}
-
-#: The Osterwald-Lenum tables give ONE value per rank, and for the constant case the sequence is
-#: the same for every k -- what changes is where a system starts inside it. Measured from live
-#: ``vecrank ..., lags(2) max trend(constant)`` runs over macro_swatson:
-#:
-#:   k=2: rank0 = 15.41, rank1 = 3.76                  -> the last two entries
-#:   k=3: rank0 = 29.68, rank1 = 15.41, rank2 = 3.76   -> the last three
-#:
-#: So a k-variable system reads ``_TRACE_CRITICAL_TAIL[k - 1 - rank]``. Indexing the old
-#: two-entry dict by rank printed 15.41 on row 0 of a two-variable system (correct) and then ran
-#: off the end, which is why a three-variable system reported ``nan`` as its rank-0 value.
-#:
-#: ONLY the first three entries are measured here. Stata's own table continues upward for more
-#: variables, but inventing those numbers would be worse than reporting that they are unknown,
-#: so a system with more than three is REFUSED rather than given a made-up critical value.
-_TRACE_CRITICAL_TAIL: tuple[float, ...] = (3.76, 15.41, 29.68)
-_MAX_CRITICAL_TAIL: tuple[float, ...] = (3.76, 14.07, 20.97)
-
-#: The same tables for trend(trend). The trend case uses a DIFFERENT Osterwald-Lenum
-#: tabulation, so reusing the constant-case numbers silently changes which rank gets chosen.
-#: Measured from live runs on macro_swatson, two and three variables:
-#:
-#:   k=2: rank0 = 18.17, rank1 = 3.74
-#:   k=3: rank0 = 34.55, rank1 = 18.17, rank2 = 3.74
-_TRACE_CRITICAL_TAIL_TREND: tuple[float, ...] = (3.74, 18.17, 34.55)
-
 
 @dataclass(frozen=True)
 class VecRankRow:
@@ -214,15 +177,15 @@ class VecRankResults:
     #: Whether ``max`` was requested. Stata then prints the trace table FOLLOWED BY a second table
     #: of maximum-eigenvalue statistics, which is what ``vecrank ..., max`` always does.
     show_max: bool = False
-    #: `notrace` SUPPRESSES THE WHOLE TABLE. MEASURED: `vecrank y1 y2, lags(1) notrace` prints 0 characters and
-    #: `e(rank)` is empty afterwards -- Stata does not estimate when nothing is to be shown.
+    #: Suppress the trace block independently of maximum-eigenvalue and IC output.
     notrace: bool = False
     #: `ic` APPENDS an information-criteria block (SBIC/HQIC/AIC per rank, `*` on the selected rank).
     ic: bool = False
+    level99: bool = False
 
     @property
     def rank(self) -> int:
-        """The cointegration rank the trace test does not reject at 5%.
+        """The cointegration rank the trace test does not reject at the requested level.
 
         The test is sequential from rank 0 upward, so this is the FIRST rank whose trace
         statistic falls below its critical value. When every rank is rejected the series
@@ -241,6 +204,7 @@ class VecRankResults:
     def to_frame(self) -> Any:
         import pandas as pd
 
+        suffix = "1pct" if self.level99 else "5pct"
         return pd.DataFrame(
             [
                 {
@@ -249,9 +213,9 @@ class VecRankResults:
                     "LL": row.loglikelihood,
                     "eigenvalue": row.eigenvalue,
                     "trace": row.trace,
-                    "trace_5pct": row.trace_critical,
+                    f"trace_{suffix}": row.trace_critical,
                     "max": row.maximum,
-                    "max_5pct": row.maximum_critical,
+                    f"max_{suffix}": row.maximum_critical,
                 }
                 for row in self.rows
             ]
@@ -284,132 +248,53 @@ class VecRankResults:
           last row is built with its own format rather than reusing the general one.
         """
 
-        sample_start = self.lags + 1
-        sample_end = sample_start + self.nobs - 1
-        # Stata names the deterministic specification on this line. With all five labels measured,
-        # "Number" starts at column 42 for EVERY case -- a plain ljust(42). Round 137 inferred a
-        # centring formula and a special 41-column Linear case from two labels and one
-        # mistyped reference line; five labels settle it.
-        trend_label = _TREND_LABELS.get(self.deterministic, "Trend: Constant")
+        if self.notrace and not (self.show_max or self.ic):
+            return ""
+        threshold = "1%" if self.level99 else "5%"
+        width = 74 if self.ic else 62
+        rule = "-" * width
+        sample = f"Sample: {self.lags + 1} thru {self.lags + self.nobs}"
         lines = [
             "Johansen tests for cointegration",
-            f"{trend_label:<42}Number of obs  = {self.nobs}",
-            f"Sample: {sample_start} thru {sample_end}".ljust(42)
-            + f"Number of lags = {self.lags:>3}",
-            "-" * 62,
-            " " * 54 + "Critical",
-            "Maximum" + " " * 40 + "Trace" + " " * 5 + "value",
-            f"{'rank':>7}{'Params':>8}{'LL':>13}{'Eigenvalue':>12}"
-            f"{'statistic':>12}{'5%':>10}",
-            "-" * 62,
+            _TREND_LABELS[self.deterministic].ljust(width - 20) + f"Number of obs  = {self.nobs}",
+            sample.ljust(width - 20) + f"Number of lags = {self.lags:>3}",
+            rule,
         ]
-        for row in self.rows:
-            if not np.isfinite(row.eigenvalue):
-                eigenvalue = "."
-            else:
-                eigenvalue = f"{row.eigenvalue:.5f}"
-            # Layout measured from ALL SIX rows of both tables at once, not one at a time --
-            # adjusting a row and re-running is how three previous attempts each fixed one
-            # line and broke another.
-            #
-            #   rank      right-aligned to 7
-            #   params    right-aligned to 7 + (k + 5)   -- the field widens with the system
-            #   LL        LEFT-aligned from 19 - (params digits - 1)
-            #   eig/trace/crit  right-aligned to 40 / 52 / 62 minus that same shift
-            #
-            # The Params width is k + 5, not a constant: k=2 ends the field at 14 and k=3 at 15.
-            # Hard-coding 7 put every k=3 table one column out. The LL is RIGHT-ALIGNED to
-            # column 28 - shift; round 138 inferred "LEFT-aligned" from six rows whose likelihoods
-            # all happened to be nine characters wide, which hid the rule. With the five trend
-            # specifications the likelihoods are 8 or 9 characters (1217.468 vs 1224.4562) and
-            # both still END at 28, proving right alignment.
-            #
-            # Stata also STARTS the selected rank with "*" and prints "* selected rank" below the
-            # rule. On a three-variable system: "     17.7528*    29.68".
-            # The Params field is 7 columns plus one for each extra digit of the value. Stata
-            # right-aligns the value to column 14 for one digit and 15 for two; the following
-            # columns stay at their ABSOLUTE positions (28 / 40 / 52 / 62), so a wider Params
-            # value simply leaves one fewer space before the likelihood.
-            params_width = 7 + len(str(int(row.params))) - 1
-            # EIGHT SIGNIFICANT FIGURES, not four decimals. "%.4f" happened to be right while
-            # every likelihood was positive and four-digit (1132.9103) and wrong the moment a
-            # three-variable system produced a negative one: Stata prints -628.85566, not
-            # -628.8557. Trailing zeros are then dropped, which is why 4500.724 shows seven.
-            ll_text = _vecrank_significant(row.loglikelihood, 8)
-
-            line = f"{row.rank:>7}{row.params:>{params_width}}"
-            # EVERY column has a FIXED end position: LL 28, eigenvalue 40, trace 52, critical 62.
-            # This is the rule that all five trend specifications and both k=2 and k=3 agree on.
-            # Round 138 inferred that the later columns moved with the Params width; that was an
-            # artefact of a left-aligned LL. With right alignment the Params field may widen by
-            # one column but the fields after it do not move at all.
-            line += " " * max(28 - len(line) - len(ll_text), 0) + ll_text
-            # Every later field is at a FIXED end column, minus the same shift: 40 (eigenvalue),
-            # 52 (trace), 62 (critical). Round 138's "extra" rule for short rows was an artefact of
-            # a left-aligned LL; with right alignment all five specifications put the short row's
-            # eigenvalue at 40 - shift.
-            line += " " * max(40 - len(line) - len(eigenvalue), 0) + eigenvalue
-            if row.rank >= self.equations:
-                lines.append(line)
+        for maximum in (False, True):
+            if (maximum and not self.show_max) or (not maximum and self.notrace):
                 continue
-            trace_text = f"{row.trace:.4f}"
-            # The star rides ON the trace field: it does not consume a column, so the field is
-            # padded using the WIDTH WITHOUT the star and the star is appended afterwards.
-            # Padding with it included pushed the critical value one column right (63 instead of
-            # Stata's 62) on exactly the row that carried the marker.
-            selected = row.rank == self.rank
-            line += " " * max(52 - len(line) - len(trace_text), 0) + trace_text
-            if selected:
-                line += "*"
-            critical_text = f"{row.trace_critical:.2f}"
-            line += " " * max(62 - len(line) - len(critical_text), 0) + critical_text
-            lines.append(line)
-        lines.append("-" * 62)
-        if self.rank < self.equations:
-            lines.append("* selected rank")
-        if self.show_max:
-            # ``vecrank ..., max`` prints a SECOND table: the maximum-eigenvalue statistic, which
-            # is -N*ln(1 - lambda_i) rather than the trace's sum over the remaining eigenvalues.
-            # Same columns and row layout, with the trace swapped for the maximum and its own
-            # critical value. Values verified against Stata: 175.3107 / 14.07 at k=2.
-            lines.extend(
-                [
-                    "-" * 62,
-                    " " * 54 + "Critical",
-                    "Maximum" + " " * 24 + "------Eigenvalue-----" + " " * 5 + "value",
-                    # Columns measured against Stata: "Maximum" ends at 52 and "5%" at 62,
-                    # which a plain :>8 / :>7 pair does not produce.
-                    f"{'rank':>7}{'Params':>8}{'LL':>13}"
-                    + " " * 17
-                    + "Maximum"
-                    + " " * 8
-                    + "5%",
-                    "-" * 62,
-                ]
-            )
+            lines.append(" " * 54 + "Critical")
+            if maximum:
+                lines.append("Maximum" + " " * 24 + "------Eigenvalue-----     value")
+                lines.append("   rank  Params           LL                 Maximum        " + threshold)
+            else:
+                lines.append("Maximum" + " " * 40 + "Trace     value")
+                lines.append("   rank  Params           LL  Eigenvalue   statistic        " + threshold)
             for row in self.rows:
-                eigenvalue = (
-                    "." if not np.isfinite(row.eigenvalue) else f"{row.eigenvalue:.5f}"
-                )
-                params_width = 7 + len(str(int(row.params))) - 1
-                ll_text = _vecrank_significant(row.loglikelihood, 8)
-                line = f"{row.rank:>7}{row.params:>{params_width}}"
-                line += " " * max(28 - len(line) - len(ll_text), 0) + ll_text
-                line += " " * max(40 - len(line) - len(eigenvalue), 0) + eigenvalue
+                line = self._rank_prefix(row)
                 if row.rank < self.equations:
-                    statistic_text = f"{row.maximum:.4f}"
-                    line += " " * max(52 - len(line) - len(statistic_text), 0) + statistic_text
-                    critical_text = f"{row.maximum_critical:.2f}"
-                    line += " " * max(62 - len(line) - len(critical_text), 0) + critical_text
+                    statistic = row.maximum if maximum else row.trace
+                    critical = row.maximum_critical if maximum else row.trace_critical
+                    line += f"{statistic:12.4f}"
+                    if not maximum and row.rank == self.rank:
+                        line += "*"
+                    line += f"{critical:.2f}".rjust(62 - len(line))
                 lines.append(line)
-            lines.append("-" * 62)
-        # `notrace` PRINTS NOTHING AT ALL. MEASURED: `vecrank y1 y2, lags(1) notrace` yields 0 characters and leaves
-        # `e(rank)` empty, so the suppression covers the whole table rather than any row of it.
-        if self.notrace:
-            return ""
+            lines.append(rule)
         if self.ic:
             lines.extend(self._information_criteria_block())
+        elif not self.notrace and self.rank < self.equations:
+            lines.append("* selected rank")
         return "\n".join(lines)
+
+    @staticmethod
+    def _rank_prefix(row: VecRankRow, *, blank_missing: bool = False) -> str:
+        prefix = f"{row.rank:7d}      {int(row.params)}"
+        likelihood = _vecrank_significant(row.loglikelihood, 8)
+        eigenvalue = "" if blank_missing else "."
+        if np.isfinite(row.eigenvalue):
+            eigenvalue = f"{row.eigenvalue:.5f}"
+        return prefix + likelihood.rjust(28 - len(prefix)) + eigenvalue.rjust(12)
 
     def _information_criteria_block(self) -> "list[str]":
         """``ic``'s criteria block, with Stata's selection markers.
@@ -463,21 +348,16 @@ class VecRankResults:
         marked_sbic = _marked("sbic")
         marked_hqic = _marked("hqic")
         block = [
-            "-" * 74,
             "Maximum",
-            f"{'rank':>7}{'Params':>8}{'LL':>13}{'Eigenvalue':>12}"
-            + f"{'SBIC':>12}{'HQIC':>12}{'AIC':>12}",
+            "   rank  Params           LL  Eigenvalue        SBIC       HQIC        AIC",
         ]
         for row, values in zip(self.rows, criteria):
-            line = f"{row.rank:>7}{int(row.params):>8}{row.loglikelihood:>13.5f}"
-            if np.isfinite(row.eigenvalue):
-                line += f"{row.eigenvalue:>12.5f}"
-            else:
-                line += " " * 12
-            line += f"{values['sbic']:>12.6f}" + ("*" if row.rank == marked_sbic else " ")
-            line += f"{values['hqic']:>12.6f}" + ("*" if row.rank == marked_hqic else " ")
-            line += f"{values['aic']:>12.6f}"
-            block.append(line.rstrip())
+            line = self._rank_prefix(row, blank_missing=True)
+            for key, end, marked in (("sbic", 52, marked_sbic), ("hqic", 63, marked_hqic), ("aic", 74, None)):
+                line += _vecrank_significant(values[key], 7).rjust(end - len(line))
+                if row.rank == marked:
+                    line += "*"
+            block.append(line)
         block.append("-" * 74)
         block.append("* selected rank")
         return block
@@ -524,42 +404,6 @@ _DETERMINISTIC_CASES: dict[str, tuple[int, str | None]] = {
     "constant": (1, None),
     "rtrend": (1, "trend"),
     "trend": (2, None),
-}
-
-#: 5% trace critical values, per specification, in the same ascending "tail" order as the
-#: constant table. Measured from live runs at k=2 and k=3, which is enough for the three-variable
-#: guard; a larger system is refused rather than given invented thresholds.
-#: The 1% tables, for `vecrank ..., level99`. MEASURED from live `vecrank` runs on a 3-variable system with
-#: `lags(1)` (300 observations), reading the printed critical column for ranks 0/1/2. Stata prints them in
-#: DESCENDING rank order, so each tuple below is the reverse of the printed column, matching the 5% tables'
-#: ascending convention.
-_TRACE_CRITICAL_TAILS_99: dict[str, tuple[float, ...]] = {
-    "none": (6.51, 16.31, 29.75),
-    "rconstant": (12.97, 24.60, 41.07),
-    "constant": (6.65, 20.04, 35.65),
-    "rtrend": (16.26, 30.45, 48.45),
-    "trend": (6.40, 23.46, 40.49),
-}
-
-_TRACE_CRITICAL_TAILS: dict[str, tuple[float, ...]] = {
-    "none": (3.84, 12.53, 24.31),
-    "rconstant": (9.42, 19.96, 34.91),
-    "constant": (3.76, 15.41, 29.68),
-    "rtrend": (12.25, 25.32, 42.44),
-    "trend": (3.74, 18.17, 34.55),
-}
-
-#: The maximum-eigenvalue 5% critical tables use the SAME tail values but a different second
-#: entry for the restricted cases (9.24 vs 9.42, 12.52 vs 12.25). Measured from live
-#: `vecrank ..., max trend(<case>)` runs at k=2 and k=3. The k=3 entries here were measured,
-#: NOT extrapolated: an earlier draft of this line guessed 21.12/27.42/31.79 and was wrong on
-#: all three.
-_MAX_CRITICAL_TAILS: dict[str, tuple[float, ...]] = {
-    "none": (3.84, 11.44, 17.89),
-    "rconstant": (9.24, 15.67, 22.00),
-    "constant": (3.76, 14.07, 20.97),
-    "rtrend": (12.52, 18.96, 25.54),
-    "trend": (3.74, 16.87, 23.78),
 }
 
 #: Stata's "Trend:" label for each specification.
@@ -758,7 +602,7 @@ def vec_rank(
         Stata's ``level99``: use 1% instead of 5% critical values. Only the
         threshold changes, not the statistics.
     notrace : bool, default=False
-        Stata's ``notrace``: suppress the whole table.
+        Suppress the trace table. Explicitly requested maximum and IC tables remain visible.
     ic : bool, default=False
         Stata's ``ic``: append an SBIC/HQIC/AIC block per rank with Stata's
         selection markers.
@@ -829,8 +673,16 @@ def vec_rank(
             f"vecrank: unknown trend={trend!r}; use none, rconstant, constant, rtrend or trend"
         )
 
-    from statsmodels.tsa.vector_ar.vecm import coint_johansen
+    from westata.estimators.tseries import _scale_johansen_series, _vecrank_critical
 
+    column = 2 if level99 else 1
+    try:
+        critical_trace = _vecrank_critical(equations, deterministic)[:, column]
+        critical_max = _vecrank_critical(equations, deterministic, statistic="maxeig")[:, column]
+    except ValueError as exc:
+        raise UnsupportedError(str(exc)) from exc
+
+    values, scales = _scale_johansen_series(values)
     # Stata's lags(p) removes p observations, so k_ar_diff = p - 1 with the same sample.
     #
     # ``lags(1)`` is the degenerate end of that rule and statsmodels cannot express it:
@@ -860,29 +712,8 @@ def vec_rank(
     # rank restriction then lowers it by trace(r)/2, because LR = 2*dLL and the trace
     # statistic IS that LR. Verified on the reference case: 1224.4562, 1220.5657, 1132.9103.
     full_ll = _unrestricted_loglikelihood(values, lags, deterministic)
+    full_ll -= nobs * float(np.log(scales).sum())
 
-    # `level99` SWITCHES THE CRITICAL VALUE COLUMN FROM 5% TO 1%. MEASURED on StataNow 19.5: the statistic
-    # column is identical either way and only the threshold moves, so this selects a different TABLE rather than
-    # changing the test.
-    trace_table = (
-        _TRACE_CRITICAL_TAILS_99[deterministic] if level99 else _TRACE_CRITICAL_TAILS[deterministic]
-    )
-    max_table = _MAX_CRITICAL_TAILS[deterministic]
-    if equations > len(trace_table) or equations > len(max_table):
-        raise UnsupportedError(
-            f"vecrank: the 5% critical values are measured for up to "
-            f"{min(len(trace_table), len(max_table))} variables; got {equations}. The larger-V "
-            "tables exist in Stata but have not been transcribed here, and inventing them would "
-            "put a made-up threshold beside a real statistic. Reduce the system."
-        )
-    # A k-variable system tests rank r against the (k - r)-th entry from the start of the
-    # descending sequence, i.e. the last k entries of the tail read backwards.
-    # rank 0 takes the LARGEST of the k values in play, then they descend: k=2 gives
-    # rank0 = 15.41, rank1 = 3.76. The tail is stored ascending, so reverse the slice.
-    # Each specification has its OWN tabulation; reusing the constant numbers would put a real
-    # statistic beside the wrong threshold and silently change which rank gets selected.
-    critical_trace = tuple(reversed(trace_table[:equations]))
-    critical_max = tuple(reversed(max_table[:equations]))
     rows: list[VecRankRow] = []
     for rank in range(equations + 1):
         # Stata prints the eigenvalue on the row BELOW its trace statistic: rank 0's row
@@ -928,6 +759,7 @@ def vec_rank(
         show_max=bool(show_max),
         notrace=bool(notrace),
         ic=bool(ic),
+        level99=bool(level99),
     )
 
 
@@ -967,11 +799,13 @@ def _unrestricted_loglikelihood(
     coefficients, *_ = np.linalg.lstsq(design, response, rcond=None)
     residual = response - design @ coefficients
     sigma = (residual.T @ residual) / observations
-    determinant = float(np.linalg.det(sigma))
+    sign, logdet = np.linalg.slogdet(sigma)
+    if sign <= 0:
+        return float("nan")
     return float(
         -0.5
         * observations
-        * (equations * np.log(2.0 * np.pi) + np.log(determinant) + equations)
+        * (equations * np.log(2.0 * np.pi) + logdet + equations)
     )
 
 

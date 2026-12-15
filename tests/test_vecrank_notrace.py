@@ -1,23 +1,4 @@
-"""``vecrank ..., notrace``: suppress the whole table.
-
-Audit 7.11 recorded notrace / ic / level99 / levela as missing.
-
-MEASURED on StataNow 19.5:
-
-    vecrank y1 y2, lags(1)              13 printed lines, 642 characters
-    vecrank y1 y2, lags(1) notrace       1 printed line,   0 characters   <- nothing at all
-    and `e(rank)` is EMPTY afterwards.
-
-So notrace is not "hide the statistic column" -- Stata prints nothing and does not even estimate. That is why this is a
-renderer-level flag returning the empty string rather than a row filter.
-
-WHAT IS **NOT** IMPLEMENTED, and why no guess was made: ``ic`` appends a criteria block whose NUMBERS I reproduced
-exactly (SBIC 6.340829 / HQIC 6.321126 / AIC 6.307730 on rank 0, and 5.933155 / 5.883898 / 5.850409 on rank 1), but
-Stata's ``*`` lands on **rank 1 while the smallest SBIC is rank 2** (5.758438). ``e(rank)`` is empty after ``ic``, so the
-selection rule is not exposed and is evidently not "the minimum". A ``*`` on the wrong rank is a wrong answer that reads
-as a computed one, so the marker is omitted and the formula is recorded for a later round. ``levela`` only changes layout
-and is likewise unimplemented.
-"""
+"""Stata notrace suppresses only the trace table."""
 
 from __future__ import annotations
 
@@ -93,4 +74,7 @@ def test_notrace_composes_with_level99() -> None:
 
 
 def test_notrace_composes_with_max() -> None:
-    assert str(ws.vec_rank(_data(), lags=1, notrace=True, show_max=True)) == ""
+    text = str(ws.vec_rank(_data(), lags=1, notrace=True, show_max=True))
+    assert "Trace" not in text
+    assert "------Eigenvalue-----" in text
+    assert "* selected rank" not in text

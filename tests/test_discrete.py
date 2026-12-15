@@ -137,9 +137,17 @@ def test_logit_summary_reports_wald_chi2_under_robust_vce():
 # ------------------------------------------------------------------ probit
 
 
+def test_probit_default_matches_stata():
+    result = Probit.from_formula("y ~ x1 + x2", _binary()).fit()
+    np.testing.assert_allclose(
+        result.params, [-0.21875863762667305, 0.6458012377365777, -0.5850092652282213],
+        rtol=1e-12,
+    )
+
+
 def test_probit_matches_statsmodels():
     df = _binary()
-    res = Probit.from_formula("y ~ x1 + x2", df).fit()
+    res = Probit.from_formula("y ~ x1 + x2", df).fit(tol=1e-10)
 
     X = sm.add_constant(df[["x1", "x2"]], has_constant="add")
     ref = sm.Probit(df["y"], X).fit(method="newton", disp=0, maxiter=500)
@@ -158,9 +166,32 @@ def test_probit_sign_is_consistent_with_dgp():
 # ----------------------------------------------------------------- poisson
 
 
+def test_poisson_default_matches_stata():
+    # StataNow 19.5 stops after one ML iteration on this sample.
+    res = Poisson.from_formula("y ~ x1", _count()).fit()
+    np.testing.assert_allclose(res.params, [0.2173895738932009, 0.5825440694191254], rtol=1e-12)
+    np.testing.assert_allclose(res.bse, [0.04720937641110771, 0.04293977943955751], rtol=1e-12)
+
+
+@pytest.mark.parametrize("formula, options, expected", [
+    ("y ~ x", {"exposure": "t"}, [0.127357838525174, 0.8684372248061016]),
+    ("y ~ x", {"offset": "z"}, [-0.40990038223277336, 0.9825687737322015]),
+    ("y ~ x", {"freq_weights": "w"}, [0.16824818312720174, 0.8347347919673029]),
+    ("y ~ x - 1", {}, [0.9511309578786682]),
+])
+def test_poisson_stata_initialization(formula, options, expected):
+    """Default StataNow 19.5 fits including exposure, offset, fw and noconstant."""
+    rng = np.random.default_rng(39)
+    x, z = rng.normal(size=(2, 250))
+    y = rng.poisson(np.exp(0.2 + 0.8 * x + 0.3 * z))
+    data = pd.DataFrame(dict(y=y, x=x, z=z, w=1 + np.arange(250) % 3, t=np.exp(0.3 * z)))
+    result = Poisson.from_formula(formula, data, **options).fit()
+    np.testing.assert_allclose(result.params, expected, rtol=1e-12)
+
+
 def test_poisson_matches_statsmodels():
     df = _count()
-    res = Poisson.from_formula("y ~ x1", df).fit()
+    res = Poisson.from_formula("y ~ x1", df).fit(tol=1e-10)
 
     X = sm.add_constant(df[["x1"]], has_constant="add")
     ref = sm.Poisson(df["y"], X).fit(method="newton", disp=0, maxiter=500)

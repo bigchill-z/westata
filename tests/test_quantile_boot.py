@@ -236,3 +236,33 @@ def test_bsqreg_populates_e_and_renders():
         assert key in result.e, key
     assert result.e["q"] == 0.5
     assert "Coefficient" in result.summary(style="stata")
+
+
+def test_stata_seeded_bootstrap_covariances():
+    """StataNow 19.5 MP, set seed 101 before each command, reps(20)."""
+    rng = np.random.default_rng(31)
+    a, b, noise = rng.normal(size=(3, 400))
+    y = 1 + 0.8 * a - 0.4 * b + noise * (1 + 0.4 * np.abs(a))
+    frame = pd.DataFrame(dict(y=y, a=a, b=b))
+
+    # bsqreg y a b, quantile(.5) reps(20)
+    bs = BootstrappedQuantileRegress.from_formula(
+        "y ~ a + b", frame, quantile=0.5
+    ).fit(reps=20, seed=101)
+    np.testing.assert_allclose(
+        bs.bse, [0.10659191678012, 0.08939842839529, 0.09471258648540], rtol=1e-9
+    )
+    assert np.asarray(bs.cov_params())[0, -1] == pytest.approx(0.00448236600019205, rel=1e-9)
+
+    # sqreg y a b, quantile(.25 .5) reps(20)
+    sq = SimultaneousQuantileRegress.from_formula(
+        "y ~ a + b", frame, quantiles=(0.25, 0.5)
+    ).fit(reps=20, seed=101)
+    np.testing.assert_allclose(
+        sq.bse,
+        [0.06210849181625, 0.09001434192477, 0.08115168319146,
+         0.07143062927206, 0.12871279079086, 0.09246200855059],
+        rtol=1e-9,
+    )
+    # Cross-quantile covariance checks that both fits share every draw.
+    assert np.asarray(sq.cov_params())[0, -1] == pytest.approx(-0.0009740402767293895, rel=1e-9)

@@ -845,6 +845,7 @@ class _DiscreteBase:
     #: because its alpha parameter makes the Newton step diverge from a
     #: Poisson start.
     _optimizer = "newton"
+    _bfgs_gtol = 1e-7
     #: Number of auxiliary (non-regressor) parameters, reported as ``e(k_aux)``
     #: and excluded from ``e(df_m)``.
     _aux_count = 0
@@ -1318,6 +1319,9 @@ class _DiscreteBase:
 
         return params, cov
 
+    def _fit_default_backend(self, model: Any, maxiter: int) -> Any:
+        return self._fit_backend(model, maxiter, 1e-10)
+
     def _fit_backend(
         self, model: Any, maxiter: int, tol: float
     ) -> Any:
@@ -1336,17 +1340,9 @@ class _DiscreteBase:
             # keyword is ignored).
             fit_kwargs["tol"] = tol
         else:
-            # Quasi-Newton stops on the *gradient* norm, and statsmodels'
-            # default ``gtol=1e-5`` is loose enough to move the estimates in the
-            # 5th significant digit: ``nbreg`` came out 1.4e-04 away from Stata
-            # and its ``e(V)`` 1.7e-03, both C tier.  Measured sweep on this
-            # module's data: gtol 1e-5 -> e(V) 1.0e-03, 1e-6 -> 7.5e-05,
-            # 1e-7 -> 1.2e-05, 1e-8 -> 4.9e-07; 1e-9 or tighter gains nothing
-            # while flipping ``converged`` to False (the line search cannot
-            # resolve a gradient that small in double precision).  1e-8 is the
-            # tightest setting that both converges and reaches the B tier the
-            # BRIEF asks of optimiser-bound estimates.
-            fit_kwargs["gtol"] = 1e-7
+            # BFGS stops on the mean score. Numerical derivatives need a
+            # looser threshold than models with analytic derivatives.
+            fit_kwargs["gtol"] = self._bfgs_gtol
         try:
             return model.fit(**fit_kwargs)
         except np.linalg.LinAlgError:
@@ -1422,7 +1418,7 @@ class _DiscreteBase:
         ssc: Any = None,
         *,
         maxiter: int = 500,
-        tol: float = 1e-10,
+        tol: float | None = None,
         strict: bool = False,
         level: float | None = None,
         constraints: Any = None,
@@ -1453,8 +1449,9 @@ class _DiscreteBase:
             Small-sample correction override; accepted for interface parity.
         maxiter : int, default=500
             Maximum optimiser iterations.
-        tol : float, default=1e-10
-            Convergence tolerance.
+        tol : float, optional
+            Explicit Newton tolerance. By default binary and Poisson fits follow Stata's
+            ML stopping rules. Other Newton fits use 1e-10.
         strict : bool, default=False
             Raise :class:`ConvergenceError` instead of only warning when the
             optimiser fails to converge.
@@ -1520,7 +1517,7 @@ class _DiscreteBase:
             # for logit, probit and poisson to every printed digit in
             # `westata.estimators.weighted`. Refused for any other link so an unsupported family
             # cannot quietly return an unweighted answer.
-            return self._fit_with_pweight(requested, maxiter, maxiter, canonical, cov_kwds)
+            return self._fit_with_pweight(requested, maxiter, tol, canonical, cov_kwds)
 
         if (
             getattr(self, "_weight_type", None) == "iweight"
@@ -1540,7 +1537,7 @@ class _DiscreteBase:
             # already reproduces Stata's iweight exactly -- including a variance that does NOT move
             # between fweight and iweight. Sending them here would demand a weighted-likelihood link
             # they do not have and break a correct answer.
-            return self._fit_with_pweight(requested, maxiter, maxiter, canonical, cov_kwds)
+            return self._fit_with_pweight(requested, maxiter, tol, canonical, cov_kwds)
 
         if groups is not None:
             # The score is summed over the frequency-weight EXPANDED rows, so the cluster labels
@@ -1554,7 +1551,11 @@ class _DiscreteBase:
                 cov_kwds["groups"] = groups
 
         model = self._make_sm_model()
-        result = self._fit_backend(model, maxiter, tol)
+        if tol is None:
+            result = self._fit_default_backend(model, maxiter)
+            tol = 1e-10  # constrained refits use the generic solver
+        else:
+            result = self._fit_backend(model, maxiter, tol)
         self._check_convergence(result, strict)
 
         backend_params = np.asarray(result.params, dtype=float)
@@ -1626,22 +1627,8 @@ class _DiscreteBase:
         e = self._stata_scalars(
             result, params, cov, names, llf, nobs, canonical, groups
         )
-        # At the NB2 Poisson limit Stata drops the dispersion row from
-        # e(V). LR loses a degree of freedom, Wald still tests all slopes.
-        # Require the comparison likelihood as well as a small alpha.
-        if (
-            getattr(self, "_dispersion_is_alpha", False)
-            and not _resampling
-            and constraints is None
-            and e.get("alpha", np.inf) < 1e-5
-            and llf <= e.get("ll_c", -np.inf)
-        ):
-            dispersion = names.index("/lnalpha")
-            cov[dispersion, :] = cov[:, dispersion] = 0.0
-            e["rank"] = len(names) - 1
-            if e["chi2type"] == "LR" and e["df_m"] > 1:
-                e["df_m"] -= 1
-                e["p"] = _chi2_pvalue(e["chi2"], e["df_m"])
+        if getattr(self, "_dispersion_is_alpha", False) and not _resampling and constraints is None:
+            self._adjust_poisson_limit(result, e, cov, names, llf)
 
         # ``logit.sthlp:264``/``poisson.sthlp:244``: e(depvar) is part of the
         # documented surface, and ``lfit.ado:120`` prints it as "Variable: ...".
@@ -1778,7 +1765,7 @@ class _DiscreteBase:
         self,
         requested: str,
         maxiter: int,
-        tol: float,
+        tol: float | None,
         canonical: str = "robust",
         cov_kwds: Mapping[str, Any] | None = None,
     ) -> StataResults:
@@ -1852,6 +1839,7 @@ class _DiscreteBase:
                 design,
                 weights,
                 link=link,
+                newton_iterations=maxiter if tol is None else 0,
                 weight_type=weight_type,
                 cov_type=canonical,
                 groups=groups,
@@ -2345,10 +2333,7 @@ class _DiscreteBase:
         scalars["k_eq"] = 2 if command == "nbreg" else 1
         if command == "nbreg":
             scalars["rank0"] = 2
-        # ``k_eq_model`` counts the equations that actually carry a model
-        # (as opposed to an auxiliary equation).  For every single-equation ML
-        # model here that is 1; the zero-inflated models override it through
-        # ``_extra_scalars`` because their inflation equation is a model too.
+        # Only the main equation enters the model test, even for ZIP/ZINB.
         scalars["k_eq_model"] = 1
         # ``consonly``, ``k_autoCns`` and ``noconstant`` ARE real Stata macros on
         # this family -- they simply are not listed in the command's own help file.
@@ -2533,7 +2518,38 @@ class _DiscreteBase:
         return cds, cdf
 
 
-class Logit(_DiscreteBase):
+def _binary_newton(model: Any, maxiter: int, weights=None) -> Any:
+    """Start at the constant-only fit, or zero for a model without a constant."""
+    from scipy.special import logit, ndtri
+    from statsmodels.discrete.discrete_model import Logit as SMLogit, LogitResults, ProbitResults
+
+    share = np.average(model.endog, weights=weights)
+    if not 0 < share < 1 or maxiter <= 0 or getattr(model, "offset", None) is not None:
+        return None
+    link, results_class = (
+        (logit, LogitResults) if isinstance(model, SMLogit) else (ndtri, ProbitResults)
+    )
+    beta = np.zeros(model.exog.shape[1])
+    const = model.data.const_idx
+    if const is not None:
+        beta[const] = link(share) / model.exog[0, const]
+    try:
+        with np.errstate(over="raise", divide="raise", invalid="raise"):
+            fit = _ml_newton(model, beta, maxiter, results_class, weights=weights)
+            if fit is not None and not np.allclose(fit.predict(), model.endog):
+                return fit
+    except (np.linalg.LinAlgError, FloatingPointError):
+        pass
+    return None
+
+
+class _BinaryBase(_DiscreteBase):
+    def _fit_default_backend(self, model: Any, maxiter: int) -> Any:
+        fit = _binary_newton(model, maxiter)
+        return fit if fit is not None else super()._fit_default_backend(model, maxiter)
+
+
+class Logit(_BinaryBase):
     """Logistic regression (Stata ``logit``).
 
     NO INTERCEPT IS ADDED. The design matrix passed to ``Logit(y, X, ...)`` is taken as COMPLETE,
@@ -2614,7 +2630,7 @@ class Logit(_DiscreteBase):
         return self._weighted(sm.Logit)
 
 
-class Probit(_DiscreteBase):
+class Probit(_BinaryBase):
     """Probit regression (Stata ``probit``).
 
     NO INTERCEPT IS ADDED -- see :class:`Logit` for why the array interface treats the design
@@ -2723,23 +2739,164 @@ class Poisson(_DiscreteBase):
 
         return self._weighted(sm.Poisson)
 
+    def _fit_default_backend(self, model: Any, maxiter: int) -> Any:
+        # Retain the generic solver's diagnostics for unsafe Newton steps.
+        if maxiter > 0:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    fitted = _poisson_newton(model, maxiter)
+                if fitted is not None:
+                    return fitted
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+        return super()._fit_default_backend(model, maxiter)
+
+
+def _count_shift(model):
+    """statsmodels stores exposure on the log scale, separately from offset."""
+    return getattr(model, "offset", 0.0) + getattr(model, "exposure", 0.0)
+
+
+def _poisson_newton(
+    model: Any, maxiter: int, *, shift=None, weights=None, results_class=None
+) -> Any:
+    """Match poisson's Ipois initial estimates and default ML stopping rule."""
+    from statsmodels.discrete.discrete_model import PoissonResults
+
+    x, y = model.exog, model.endog
+    mean = np.average(y, weights=weights)
+    if mean <= 0:
+        return None
+    if shift is None:
+        shift = _count_shift(model)
+    root = np.sqrt(weights) if weights is not None else np.ones_like(y)
+    beta, _, rank, _ = np.linalg.lstsq(
+        x * root[:, None], (y / mean - shift) * root, rcond=None
+    )
+    if rank < x.shape[1]:
+        return None
+    candidates = [beta]
+    const = model.data.const_idx
+    mu = np.exp(x @ beta + shift)
+    if const is not None:
+        beta = beta.copy()
+        ratio = mean / np.average(mu, weights=weights)
+        beta[const] += np.log(ratio) / x[0, const]
+        mu *= ratio
+        candidates.append(beta)
+
+    # Both poisson and ztp start with one ordinary Poisson IRLS step.
+    # Only the choice among candidates uses the fitted model's likelihood.
+    weighted_x = x.T if weights is None else x.T * weights
+    candidates.append(beta + np.linalg.solve((weighted_x * mu) @ x, weighted_x @ (y - mu)))
+    beta = max(candidates, key=model.loglike)
+
+    return _ml_newton(model, beta, maxiter, results_class or PoissonResults)
+
+
+def _ml_newton(
+    model: Any, beta: np.ndarray, maxiter: int, results_class: Any, *, weights=None
+) -> Any:
+    """Fit from a model-specific start, returning None for unsafe Newton steps."""
+    from statsmodels.base.model import LikelihoodModelResults
+
+    if weights is None:
+        loglike, score, hessian = model.loglike, model.score, model.hessian
+    else:
+        # Binary iweights and pweights multiply individual contributions.
+        def loglike(b):
+            return weights @ model.loglikeobs(b)
+
+        def score(b):
+            return weights @ model.score_obs(b)
+
+        def hessian(b):
+            return (model.exog.T * (weights * model.hessian_factor(b))) @ model.exog
+
+    solution = _newton_iterations(beta, maxiter, loglike, score, hessian)
+    if solution is None:
+        return None
+    beta, iteration = solution
+    fit = LikelihoodModelResults(model, beta, np.linalg.inv(-hessian(beta)))
+    fit.mle_retvals = {"converged": True, "iterations": iteration}
+    return results_class(model, fit)
+
+
+def _newton_iterations(beta, maxiter, loglike, score, hessian, *, allow_nonconcave=False):
+    """Return Stata's ML stopping point, or None when a safe step is unavailable."""
+    def step(b, ll):
+        gradient = score(b)
+        info = -hessian(b)
+        if allow_nonconcave:
+            try:
+                np.linalg.cholesky(info)
+            except np.linalg.LinAlgError:
+                # Stata's tnbreg showstep trace: diagonal inflation of 1.1
+                # and a first-order gain of 1% of the absolute log likelihood.
+                adjusted = info + 1.1 * np.diag(np.abs(info.diagonal()))
+                # A negative diagonal can leave the first correction
+                # indefinite. Increase diagonal damping until it is usable.
+                for _ in range(20):
+                    try:
+                        np.linalg.cholesky(adjusted)
+                        break
+                    except np.linalg.LinAlgError:
+                        adjusted[np.diag_indices_from(adjusted)] *= 1.2
+                else:
+                    raise np.linalg.LinAlgError("Indefinite information")
+                direction = np.linalg.solve(adjusted, gradient)
+                gain = gradient @ direction
+                if gain <= 0:
+                    raise np.linalg.LinAlgError("No ascent direction")
+                return direction * (0.01 * abs(ll) / gain), np.inf, True
+        delta = np.linalg.solve(info, gradient)
+        return delta, gradient @ delta, False
+
+    ll = loglike(beta)
+    delta, _, modified = step(beta, ll)
+    for iteration in range(1, maxiter + 1):
+        updated = beta + delta
+        value = loglike(updated)
+        shortened = False
+        for _ in range(20):
+            if value >= ll - 1e-12 * (1 + abs(ll)):
+                break
+            shortened = True
+            delta *= 0.5
+            updated = beta + delta
+            value = loglike(updated)
+        else:
+            return None
+        # Stata's ML step expansion tries cumulative lengths 1.125,
+        # 1.375, 1.875, ... while the likelihood strictly improves.
+        if not shortened and value - ll > 1e-12 * (1 + abs(ll)):
+            increment = delta.copy() if modified else delta / 8
+            for _ in range(8):
+                trial = updated + increment
+                trial_ll = loglike(trial)
+                if trial_ll <= value:
+                    break
+                updated, value = trial, trial_ll
+                increment *= 2
+        small_change = (
+            abs(value - ll) <= 1e-7 * (1 + abs(ll))
+            or np.max(np.abs(updated - beta) / (1 + np.abs(beta))) <= 1e-6
+        )
+        beta, ll = updated, value
+        delta, decrement, modified = step(beta, ll)
+        if small_change and 0 <= decrement <= 1e-5:
+            return beta, iteration
+    return None
+
 
 def _nb1_loglike(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> float:
-    """NB1 log-likelihood, verbatim from nbreg.ado LLdelta.
-
-    ``theta = [b..., lndelta]``. With ``mu = exp(X b)`` and ``lnoned = log(1 + exp(lndelta))``:
-
-        ll_i = lgamma(y + mu) - lgamma(y + 1) - lgamma(mu) + lndelta y - (y + mu) lnoned
-
-    which is Stata's expression with ``exp(z)`` replaced by its equal, ``mu``.
-    """
+    """NB1 log likelihood with size exp(xb) / delta and probability 1 / (1 + delta)."""
 
     from scipy import special
 
     k = X.shape[1]
     lndelta = float(theta[k])
     # nbreg_al.ado: mu = exp(xb); m = exp(xb - lndelta) = mu/delta. It is `m` that enters the gamma terms.
-    mu = np.exp(X @ theta[:k])
     m = np.exp(X @ theta[:k] - lndelta)
     delta = np.exp(lndelta)
     ln_one_plus = np.log1p(delta)
@@ -2755,23 +2912,13 @@ def _nb1_loglike(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> float:
 
 
 def _nb1_score(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> np.ndarray:
-    """Analytic score of the NB1 likelihood.
-
-    d ll / d eta_i, with eta = X b and mu = exp(eta):
-        d/dmu [ lgamma(y+mu) - lgamma(mu) - (y+mu) lnoned ]
-      = digamma(y+mu) - digamma(mu) - lnoned
-      times dmu/deta = mu.
-
-    d ll / d lndelta:
-        y - (y + mu) * sigmoid(lndelta)
-    """
+    """Derivative of the NB1 log likelihood in slopes and log delta."""
 
     from scipy import special
 
     k = X.shape[1]
     lndelta = float(theta[k])
     eta = X @ theta[:k]
-    mu = np.exp(eta)
     m = np.exp(eta - lndelta)
     delta = np.exp(lndelta)
     ln_one_plus = np.log1p(delta)
@@ -2789,13 +2936,23 @@ def _nb1_score(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> np.ndarray:
 
 
 def _nb1_information(theta: np.ndarray, y: np.ndarray, X: np.ndarray) -> np.ndarray:
-    """Observed information of the NB1 likelihood: minus the Hessian of ``_nb1_loglike``.
+    """Negative Hessian in the slope and log-delta coordinates."""
+    from scipy import special
 
-    Taken by central differences of the verified analytic score. Hand-differentiating a second derivative has
-    already gone wrong twice in this file (probit and the NB2 cross term), and the score here is closed form
-    so the numerical Jacobian is accurate to about eps/h rather than eps/h^2.
-    """
+    delta = np.exp(theta[-1])
+    if delta > 1e-5:
+        m = np.exp(X @ theta[:-1] - theta[-1])
+        p = delta / (1 + delta)
+        g = m * (special.digamma(y + m) - special.digamma(m) - np.log1p(delta))
+        curvature = g + m**2 * (special.polygamma(1, y + m) - special.polygamma(1, m))
+        cross = -curvature - m * p
+        h = np.empty((theta.size, theta.size))
+        h[:-1, :-1] = (X.T * curvature) @ X
+        h[-1, :-1] = h[:-1, -1] = X.T @ cross
+        h[-1, -1] = (m * p - (y + m) * p * (1 - p) - cross).sum()
+        return -h
 
+    # The large-size trigamma subtraction loses precision near delta=0.
     size = theta.size
     step = 1e-6 * np.maximum(np.abs(theta), 1.0)
     jacobian = np.zeros((size, size))
@@ -2838,6 +2995,39 @@ def _nb1_per_observation_score(
     rows[:, :k] = X * g1[:, None]
     rows[:, k] = g2
     return rows
+
+
+def _nb1_default_fit(y, x, poisson, maxiter, expanded):
+    """Use the constant fit and Stata's LLdelta candidate comparison."""
+    def solve(design, initial):
+        return _newton_iterations(
+            initial, maxiter, lambda t: _nb1_loglike(t, y, design),
+            lambda t: _nb1_score(t, y, design),
+            lambda t: -_nb1_information(t, y, design),
+        )
+
+    start = np.r_[poisson, 0.0]
+    constants = np.flatnonzero((np.ptp(x, axis=0) == 0) & (x[0] != 0))
+    if constants.size:
+        idx = constants[0]
+        null = solve(np.ones((len(y), 1)), np.array([np.log(y.mean()), 0.0]))
+        if null is None:
+            return None
+        (intercept, log_delta), _ = null
+        start[idx] += (intercept - np.mean(x @ poisson)) / x[0, idx]
+        start[-1] = log_delta
+        base = np.zeros_like(start)
+        base[idx], base[-1] = intercept / x[0, idx], log_delta
+        # LLdelta evaluates size=exp(xb) when ranking starts. In the
+        # fitted model size=exp(xb-log_delta), so shift only this comparison.
+        candidate = start.copy()
+        candidate[idx] += log_delta / x[0, idx]
+        if expanded or _nb1_loglike(candidate, y, x) <= _nb1_loglike(base, y, x):
+            start = base
+    solution = solve(x, start)
+    if solution is None or solution[0][-1] <= np.log(1e-5):
+        return None
+    return solution
 
 
 def _nb1_newton_maximise(
@@ -2981,26 +3171,44 @@ def _nb1_robust_covariance(
     return _sandwich(bread, meat, factor)
 
 
+def _nb2_newton(model, start, maxiter):
+    """Optimize in ln(alpha), converting back to alpha for statsmodels."""
+    model._transparams = False
+    shift = _count_shift(model)
+
+    def unpack(theta):
+        params = theta.copy()
+        params[-1] = np.exp(theta[-1])
+        if params[-1] <= 1e-5:
+            raise FloatingPointError("NB2 near the Poisson limit")
+        return params
+
+    def score(theta):
+        params = unpack(theta)
+        gradient = model.score(params)
+        gradient[-1] *= params[-1]
+        return gradient
+
+    def hessian(theta):
+        params = unpack(theta)
+        h = -_nb2_analytic_information(params, model.endog, model.exog, shift)
+        h[-1, :] *= params[-1]
+        h[:, -1] *= params[-1]
+        return h
+
+    solution = _newton_iterations(
+        start, maxiter, lambda t: model.loglike(unpack(t)), score, hessian
+    )
+    if solution is None:
+        return None
+    theta, iterations = solution
+    return unpack(theta), iterations
+
+
 def _nb2_analytic_information(
-    backend_params: np.ndarray, endog: np.ndarray, exog: np.ndarray
+    backend_params: np.ndarray, endog: np.ndarray, exog: np.ndarray, offset=0.0
 ) -> np.ndarray:
-    """Analytic observed information for NB2, in the backend's internal scale.
-
-    ``backend_params`` is ``[b..., alpha]`` (statsmodels' scale). Returns the same quantity
-    ``_observed_information`` returns, so it can replace it without changing anything downstream.
-
-    Verified against the working path's own information matrix: max relative element difference
-    1.1e-08, which is that matrix's numerical accuracy -- the two are the same matrix.
-
-    Blocks of the Hessian in lnalpha scale:
-
-        (b, b)      X' diag( -mu (1 + a y) / D^2 ) X          exact
-        (b, phi)    X' ( -a mu (y - mu) / D^2 )               0.7%
-        (phi, phi)  from the verified score                   ~1e-8
-
-    and the internal scale is ``-J H J`` with ``J = diag(1, ..., 1, 1/alpha)``.
-    """
-
+    """Observed curvature in log dispersion, rescaled for the backend's alpha VCE."""
     from scipy import special
 
     k = exog.shape[1]
@@ -3010,7 +3218,7 @@ def _nb2_analytic_information(
         raise ValueError("alpha must be positive")
     lnalpha = float(np.log(alpha))
     a = alpha
-    mu = np.exp(exog @ beta)
+    mu = np.exp(exog @ beta + offset)
     responses = np.asarray(endog, dtype=float).reshape(-1)
     D = 1.0 + a * mu
 
@@ -3038,10 +3246,18 @@ def _nb2_analytic_information(
             )
         )
 
-    step = 1e-6
-    hessian[k, k] = (score_phi(lnalpha + step) - score_phi(lnalpha - step)) / (
-        2.0 * step
-    )
+    if a > 1e-5:
+        r = 1.0 / a
+        psi = special.digamma(responses + r) - special.digamma(r)
+        trigamma = special.polygamma(1, responses + r) - special.polygamma(1, r)
+        hessian[k, k] = np.sum(
+            -a * mu * (responses - mu) / D**2 + mu / D
+            + r * (psi - np.log1p(a * mu)) + r**2 * trigamma
+        )
+    else:
+        # Keep the boundary path separate from interior log-alpha curvature.
+        step = 1e-6
+        hessian[k, k] = (score_phi(lnalpha + step) - score_phi(lnalpha - step)) / (2 * step)
     hessian = (hessian + hessian.T) / 2.0
 
     jacobian = np.ones(size)
@@ -3130,7 +3346,7 @@ class NegativeBinomialNB1(_DiscreteBase):
         ssc: Any = None,
         *,
         maxiter: int = 200,
-        tol: float = 1e-12,
+        tol: float | None = None,
         strict: bool = False,
     ) -> StataResults:
         """Maximum likelihood by Newton on the analytic score and information.
@@ -3177,6 +3393,9 @@ class NegativeBinomialNB1(_DiscreteBase):
         if getattr(self, "_freq_weights", None) is not None:
             rows = self._order_rows()
             if rows is not None:
+                if groups is not None and groups.size == y.size:
+                    groups = groups[rows]
+                    cov_kwds["groups"] = groups
                 y = y[rows]
                 X = X[rows]
         k = X.shape[1]
@@ -3195,7 +3414,21 @@ class NegativeBinomialNB1(_DiscreteBase):
             [np.asarray(poisson.params, dtype=float)[:k], [np.log(1.0)]]
         )
 
-        theta, converged = _nb1_newton_maximise(theta, y, X, maxiter=maxiter, tol=tol)
+        solution = None
+        if tol is None and maxiter > 0:
+            expanded = self._freq_weights is not None and len(y) != np.count_nonzero(self._freq_weights)
+            try:
+                with np.errstate(over="raise", divide="raise", invalid="raise"):
+                    solution = _nb1_default_fit(y, X, theta[:-1], maxiter, expanded)
+            except (np.linalg.LinAlgError, FloatingPointError):
+                pass
+        if solution is None:
+            theta, converged = _nb1_newton_maximise(
+                theta, y, X, maxiter=maxiter, tol=1e-12 if tol is None else tol
+            )
+        else:
+            theta, iterations = solution
+            converged = True
 
         if not converged:
             message = "nbreg (dispersion(constant)): the optimiser did not converge"
@@ -3277,6 +3510,7 @@ class NegativeBinomialNB1(_DiscreteBase):
             # ``k_aux`` is the count of non-regressor parameters -- nbreg.ado stores it because
             # `ml` reports the auxiliary parameters separately from the coefficients.
             "k_aux": int(params.size - len(slopes) - (1 if hascons else 0)),
+            "ic": iterations if solution is not None else float("nan"),
             "converged": int(converged),
             "lndelta": lndelta,
             "delta": delta,
@@ -3374,13 +3608,39 @@ class NegativeBinomial(_DiscreteBase):
     #: convert it, while the zero-inflated models (which carry lnalpha directly) must not be touched.
     _dispersion_is_alpha = True
 
+    @staticmethod
+    def _adjust_poisson_limit(result, e, cov, names, llf):
+        """Estimate NB2 ranks at the Poisson boundary for unconstrained fits."""
+        if not any(name in ("Intercept", "_cons", "const") for name in names):
+            return
+        model = result.model
+        y = np.asarray(model.endog)
+        # At alpha=0 twice the dispersion score is sum((y-mu)^2-y).
+        # statsmodels stores log exposure and expands frequency weights.
+        offset = np.broadcast_to(np.asarray(_count_shift(model)), y.shape)
+        scale = np.exp(offset - offset.max())
+        mu0 = scale * (y.sum() / scale.sum())
+        if np.sum((y - mu0) ** 2 - y) <= 0:
+            e["rank0"] = 1
+
+        if not (e.get("alpha", np.inf) < 1e-5 and llf <= e.get("ll_c", -np.inf)):
+            return
+        if np.sum((y - result.predict()) ** 2 - y) > 0:
+            return
+        rank = len(names) - 1
+        # A small alpha alone is ambiguous. Keep the fitted covariance when
+        # dropping dispersion would leave no LR dimension for a slope.
+        if rank > 1 and rank <= e["rank0"]:
+            return
+        dispersion = names.index("/lnalpha")
+        cov[dispersion, :] = cov[:, dispersion] = 0.0
+        e["rank"] = rank
+        if e["chi2type"] == "LR" and rank > e["rank0"]:
+            e["df_m"] = rank - e["rank0"]
+            e["p"] = _chi2_pvalue(e["chi2"], e["df_m"])
 
     def _information(self, model: Any, params: np.ndarray) -> np.ndarray:
-        """Analytic observed information for NB2, falling back to the numeric one.
-
-        The replacement is verified to reproduce the working path's information matrix to 1.1e-08,
-        so it cannot change the reported scale; it only makes the ``(b, b)`` block exact.
-        """
+        """Evaluate NB2 curvature at the same shifted predictor used for estimation."""
 
         try:
             endog = np.asarray(model.endog, dtype=float).reshape(-1)
@@ -3389,7 +3649,9 @@ class NegativeBinomial(_DiscreteBase):
             if bool(getattr(model, "_transparams", False)):
                 # The backend is on a log scale; the analytic form expects alpha itself.
                 values[-1] = float(np.exp(values[-1]))
-            return _nb2_analytic_information(values, endog, exog)
+            return _nb2_analytic_information(
+                values, endog, exog, _count_shift(model)
+            )
         except Exception:  # noqa: BLE001
             return super()._information(model, params)
 
@@ -3404,6 +3666,64 @@ class NegativeBinomial(_DiscreteBase):
     _supports_freq_weights = True
     _optimizer = "bfgs"
     _aux_count = 1
+
+    def _fit_default_backend(self, model: Any, maxiter: int) -> Any:
+        try:
+            with np.errstate(over="raise", invalid="raise", divide="raise"):
+                fit = self._interior_fit(model, maxiter)
+            if fit is not None:
+                return fit
+        except (ValueError, FloatingPointError, np.linalg.LinAlgError, OverflowError):
+            pass
+        return super()._fit_default_backend(model, maxiter)
+
+    def _interior_fit(self, model: Any, maxiter: int) -> Any:
+        """Initialize from Poisson and the constant-only NB2 likelihood."""
+        from statsmodels.base.model import LikelihoodModelResults
+        from statsmodels.discrete.discrete_model import NegativeBinomialResults, Poisson
+
+        y, x = model.endog, model.exog
+        const = model.data.const_idx
+        if maxiter < 1 or y.mean() <= 0:
+            return None
+        poisson = _poisson_newton(self._weighted(Poisson), maxiter)
+        if poisson is None or np.sum((y - poisson.predict()) ** 2 - y) <= 0:
+            return None
+        start = np.r_[poisson.params, 0.0]
+        ll0 = None
+        shift = _count_shift(model)
+        if const is not None:
+            null = type(model)(y, np.ones((len(y), 1)), offset=np.broadcast_to(shift, y.shape))
+            intercept = np.log(y.mean() / np.mean(np.exp(shift)))
+            solution = _nb2_newton(null, np.array([intercept, 0.0]), maxiter)
+            if solution is None:
+                return None
+            base, _ = solution
+            ll0 = null.loglike(base)
+            start[const] += (base[0] - np.mean(x @ start[:-1])) / x[0, const]
+            start[-1] = np.log(base[-1])
+            model._transparams = False
+            # nbreg compares the frequency-expanded count with the number
+            # of positive-weight rows before accepting the Poisson start.
+            expanded = self._freq_weights is not None and len(y) != np.count_nonzero(self._freq_weights)
+            if expanded or model.loglike(np.r_[start[:-1], base[-1]]) <= ll0:
+                start[:-1] = 0.0
+                start[const] = base[0] / x[0, const]
+
+        solution = _nb2_newton(model, start, maxiter)
+        if solution is None:
+            return None
+        params, iterations = solution
+        if model.loglike(params) <= poisson.llf:
+            return None
+        info = self._information(model, params)
+        np.linalg.cholesky(info)
+        fit = LikelihoodModelResults(model, params, np.linalg.inv(info))
+        fit.mle_retvals = {"converged": True, "iterations": iterations}
+        result = NegativeBinomialResults(model, fit)
+        if ll0 is not None:
+            result.set_null_options(llnull=ll0)
+        return result
 
     def _fit_backend(self, model: Any, maxiter: int, tol: float) -> Any:
         """Multi-start fit: a single BFGS run lands in a POOR local optimum for NB2.
@@ -4117,6 +4437,27 @@ class _Ordered(_DiscreteBase):
             self._fit_offset(),
         )
 
+    def _ordered_newton(self, model, maxiter):
+        # Stata optimizes in cut points, whereas statsmodels works in log gaps.
+        codes, exog, _ = self._fit_arrays()
+        args = self._distribution, codes, exog
+        shift = self._fit_offset()
+
+        def loglike(params):
+            if np.any(np.diff(params[exog.shape[1]:]) <= 0):
+                return -np.inf
+            return _ordered_loglike(*args, params, shift).sum()
+
+        try:
+            with np.errstate(over="raise", divide="raise", invalid="raise"):
+                return _newton_iterations(
+                    self._stata_params(model.start_params), maxiter, loglike,
+                    lambda p: _ordered_score(*args, p, shift).sum(axis=0),
+                    lambda p: _ordered_hessian(*args, p, shift),
+                )
+        except (np.linalg.LinAlgError, FloatingPointError):
+            return None
+
     def _newton_polish(
         self, backend_params: np.ndarray, *, max_steps: int = 50, tol: float = 1e-13
     ) -> np.ndarray:
@@ -4343,6 +4684,8 @@ class _Ordered(_DiscreteBase):
                 # Stata separates the AUXILIARY parameters from the model degrees of freedom:
                 # e(df_m) = 1 (the single slope) beside e(k_aux) = 2 (the two cut points).
                 "k_aux": int(n_cuts),
+                "k_eq": 1 + int(n_cuts),
+                "k_eq_model": 1,
                 "k_cat": int(n_cuts) + 1,
                 "rank": int(np.asarray(params, dtype=float).size),
                 "title": _command_title(str(getattr(self, "_stata_command", "") or "")),
@@ -4372,7 +4715,7 @@ class _Ordered(_DiscreteBase):
         ssc: Any = None,
         *,
         maxiter: int = 500,
-        tol: float = 1e-10,
+        tol: float | None = None,
         strict: bool = False,
         or_: bool = False,
     ) -> StataResults:
@@ -4427,14 +4770,17 @@ class _Ordered(_DiscreteBase):
                 cov_kwds["groups"] = groups
 
         model = self._make_sm_model()
-        result = self._fit_backend(model, maxiter, tol)
-        self._check_convergence(result, strict)
-        # A few exact Newton steps with the analytic gradient/Hessian.  BFGS
-        # stops on the gradient norm, which on these flat likelihoods leaves the
-        # ``cut`` estimates ~1e-5 away from Stata's; Newton on the analytic
-        # derivatives converges quadratically to the point Stata reports, which
-        # is what the 1e-9 target needs.
-        backend_params = self._newton_polish(np.asarray(result.params, dtype=float))
+        solution = self._ordered_newton(model, maxiter) if tol is None else None
+        if solution is None:
+            result = self._fit_backend(model, maxiter, 1e-10 if tol is None else tol)
+            self._check_convergence(result, strict)
+            backend_params = self._newton_polish(np.asarray(result.params, dtype=float))
+            iterations = _iteration_count(result)
+            converged = bool(getattr(result, "mle_retvals", {}).get("converged", True))
+        else:
+            cuts, iterations = solution
+            backend_params = self._backend_from_stata(cuts)
+            converged = True
 
         # statsmodels orders the slope parameters first, then the cut points.
         # Its threshold parameterisation is NOT the cut points themselves, so
@@ -4457,7 +4803,8 @@ class _Ordered(_DiscreteBase):
         params = self._stata_params(backend_params) if extra else backend_params
         cov = self._backend_cov(model, backend_params, canonical, cov_kwds)
         codes, exog, _ = self._fit_arrays()
-        llf = float(_ordered_loglike(self._distribution, codes, exog, params).sum())
+        shift = self._fit_offset()
+        llf = float(_ordered_loglike(self._distribution, codes, exog, params, shift).sum())
         # ``nobs`` is the CONTAINER length, which must equal the residual/fitted-value length, so a
         # frequency-weighted fit keeps the expanded size here. The REPORTED e(N) differs for an
         # iweight (see ``reported_n`` below) but the container never does.
@@ -4471,12 +4818,12 @@ class _Ordered(_DiscreteBase):
         if weight_type == "iweight" and getattr(self, "_unexpanded_nobs", None):
             reported_n = int(self._unexpanded_nobs)
 
-        ll0 = getattr(result, "llnull", None)
+        ll0 = model.loglike(model.start_params) if shift is None else None
         ll_null = float(ll0) if ll0 is not None else float("nan")
         # ``OrderedModel.predict()`` returns a (n_obs, n_categories) matrix of
         # category probabilities; the results container needs one value per
         # observation, so report the expected category index.
-        predicted = np.asarray(result.predict(), dtype=float)
+        predicted = np.asarray(model.predict(backend_params), dtype=float)
         if predicted.ndim == 2 and predicted.shape[0] == nobs:
             categories = np.asarray(self._categories, dtype=float)
             predicted = predicted @ categories
@@ -4507,7 +4854,7 @@ class _Ordered(_DiscreteBase):
             else float("nan"),
             # ``e(ic)`` counts ITERATIONS (``logit.sthlp:257``), not parameters; see
             # ``_iteration_count`` for the fixture evidence that refuted the old formula.
-            "ic": _iteration_count(result),
+            "ic": iterations,
             # ``ologit.ado:270``: ``ereturn local title "Ordered logistic regression"``;
             # ``oprobit.ado:267``: ``"Ordered probit regression"``.  Both use the DIRECT
             # route, unlike poisson/nbreg which pass a ``title()`` option to ``ml``.
@@ -4536,7 +4883,7 @@ class _Ordered(_DiscreteBase):
             # ``k_cat`` is the number of outcome categories Stata prints.
             "k": int(params.size),
             "k_dv": 1,
-            "k_eq": 1,
+            "k_eq": 1 + int(extra),
             "k_cat": int(extra) + 1,
             # ``N_cd`` counts observations where the outcome is a "current
             # dependant" censoring pattern; for the ordered models Stata records
@@ -4553,12 +4900,15 @@ class _Ordered(_DiscreteBase):
             "rc": 0,
             # The real optimiser verdict, not an inference from the estimates:
             # ``_check_convergence`` above already reads it for its warning.
-            "converged": 1
-            if bool(getattr(result, "mle_retvals", {}).get("converged", True))
-            else 0,
+            "converged": int(converged),
         }
+        # With offset(), Stata omits the null fit and reports a Wald test.
+        if shift is not None:
+            e.pop("ll_0")
+            e.pop("r2_p")
+            e.update(_offset_macro(self))
         chi2type, statistic, df_m = _model_test(
-            params, cov, names, llf, ll_null, canonical != "nonrobust"
+            params, cov, names, llf, ll_null, shift is not None or canonical != "nonrobust"
         )
         e["chi2"] = statistic
         e["chi2type"] = chi2type
@@ -4603,6 +4953,9 @@ class _Ordered(_DiscreteBase):
         )
         if response:
             results.response_name = str(response)
+        if shift is not None:
+            # The retained prediction design has one row per original observation.
+            results.offset_values = np.asarray(self._offset, dtype=float).reshape(-1)
         # Post-estimation commands that average over the SAMPLE must expand frequency weights, the
         # same wiring `_DiscreteBase.fit` does -- `margins`/`estat` work on Stata's expanded
         # observation set, not the collapsed rows.

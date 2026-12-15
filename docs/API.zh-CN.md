@@ -1,6 +1,6 @@
 # westata —— 完整 API 参考
 
-_westata 版本: 0.7.22 · 生成脚本 `docs/render_api_reference.py`_
+_westata 版本: 0.7.23 · 生成脚本 `docs/render_api_reference.py`_
 
 `westata` 的全部公开名称，逐项给出对应的 Stata 指令、功能说明，以及一段可照抄运行、并附**真实返回值**的示例。
 
@@ -1121,9 +1121,9 @@ Median regression, bootstrap(50) SEs                Number of obs =         200
 ------------------------------------------------------------------------------
              | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .8769292   .1145663     7.65   0.000     .6509953    1.102863
-          x2 |  -.4154447    .135737    -3.06   0.003    -.6831289   -.1477606
-       _cons |   1.082302   .1080426    10.02   0.000     .8692332     1.29537
+          x1 |   .8769292   .1121582     7.82   0.000     .6557443    1.098114
+          x2 |  -.4154447   .1100326    -3.78   0.000    -.6324376   -.1984518
+       _cons |   1.082302    .121178     8.93   0.000     .8433292    1.321274
 ```
 
 **注意:** bootstrap 种子记录在 `e(seed)` 中，因此**即使未指定种子**也可复现：把 `seed=result.e['seed']` 传回 `fit()`，各次重抽样会完全重复。Stata 通过 `c(seed)` 与 `set seed` 提供同样的保证。另外，行序在重抽样之间会延续（与 Stata 的 `bsampl_w`/`qreg_c` 循环一致），因此每次重抽样并非从原始数据顺序开始。
@@ -1171,14 +1171,14 @@ Simultaneous quantile regression                    Number of obs =         200
                 | Coefficient  Std. err.      t    P>|t|     [95% conf. interval]
 ----------------+----------------------------------------------------------------
 q25             |
-          _cons |   .2844253   .1116347     2.55   0.012     .0642728    .5045777
-             x1 |   .8812208   .0923716     9.54   0.000     .6990567    1.063385
-             x2 |  -.5777819   .0853988    -6.77   0.000    -.7461952   -.4093686
+          _cons |   .2844253   .1424902     2.00   0.047     .0034234    .5654271
+             x1 |   .8812208   .0912798     9.65   0.000     .7012098    1.061232
+             x2 |  -.5777819   .0855812    -6.75   0.000    -.7465548   -.4090089
 ----------------+----------------------------------------------------------------
 q75             |
-          _cons |   1.687185   .0782618    21.56   0.000     1.532847    1.841524
-             x1 |   .8443399   .0861656     9.80   0.000     .6744144    1.014265
-             x2 |  -.4856428   .0828392    -5.86   0.000    -.6490082   -.3222775
+          _cons |   1.687185   .0816591    20.66   0.000     1.526147    1.848224
+             x1 |   .8443399   .0971126     8.69   0.000     .6528262    1.035854
+             x2 |  -.4856428   .0760268    -6.39   0.000    -.6355736    -.335712
 ```
 
 **注意:** `stddp` 需要至少两个分位数、且两个方程使用相同回归元的 `sqreg` 结果，否则会报错。默认 `reps=200` 使三分位数的拟合在 200 行数据上耗时约二十秒，因此上例传入了更小的 `reps`，并只取两个分位数。 种子记录在 `e(seed)` 中，把该值传回 `fit(seed=...)` 即可复现未指定种子的拟合。
@@ -1295,7 +1295,7 @@ Logit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = None
 **`Logit.fit`**
 
 ```python
-Logit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
+Logit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1347,7 +1347,7 @@ Probit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = Non
 **`Probit.fit`**
 
 ```python
-Probit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
+Probit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1399,7 +1399,7 @@ OrderedLogit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any'
 **`OrderedLogit.fit`**
 
 ```python
-OrderedLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+OrderedLogit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1452,7 +1452,7 @@ OrderedProbit.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any
 **`OrderedProbit.fit`**
 
 ```python
-OrderedProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+OrderedProbit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, or_: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1505,7 +1505,7 @@ Poisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: 'Any' = No
 **`Poisson.fit`**
 
 ```python
-Poisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
+Poisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1555,7 +1555,7 @@ NegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset: '
 **`NegativeBinomial.fit`**
 
 ```python
-NegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
+NegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, level: 'float | None' = None, constraints: 'Any' = None, eform: 'bool' = False, nolrtest: 'bool' = False) -> 'StataResults'
 ```
 
 **示例**
@@ -1577,8 +1577,8 @@ Log likelihood = -472.86915                             Pseudo R2     = 0.0340
 ------------------------------------------------------------------------------
          yod | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .5272862    .090853     5.80   0.000     .3492176    .7053548
-          x2 |   .0058862   .0894056     0.07   0.948    -.1693456    .1811179
+          x1 |   .5272863    .090853     5.80   0.000     .3492177    .7053549
+          x2 |   .0058863   .0894056     0.07   0.948    -.1693455     .181118
        _cons |   1.194401   .0912093    13.10   0.000     1.015634    1.373168
 -------------+----------------------------------------------------------------
     /lnalpha |   .2630268   .1342525                     -.0001032    .5261568
@@ -1611,7 +1611,7 @@ NegativeBinomialNB1.from_formula(formula: 'str', data: 'pd.DataFrame', *, subset
 **`NegativeBinomialNB1.fit`**
 
 ```python
-NegativeBinomialNB1.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, tol: 'float' = 1e-12, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+NegativeBinomialNB1.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Any' = None, ssc: 'Any' = None, *, maxiter: 'int' = 200, tol: 'float | None' = None, strict: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1662,7 +1662,7 @@ ZeroInflatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, inflat
 **`ZeroInflatedPoisson.fit`**
 
 ```python
-ZeroInflatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+ZeroInflatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1687,11 +1687,11 @@ Log likelihood = -299.2566                              Prob > chi2   = 0.0000
 ycnt         |
           x1 |   .3327988   .0562969     5.91   0.000     .2224588    .4431387
           x2 |   .0039316   .0591759     0.07   0.947     -.112051    .1199142
-       _cons |   .3681895   .0761911     4.83   0.000     .2188577    .5175212
+       _cons |   .3681895    .076191     4.83   0.000     .2188578    .5175212
 -------------+----------------------------------------------------------------
 inflate      |
-          x3 |  -.3229142   1.022661    -0.32   0.752    -2.327293    1.681464
-       _cons |  -3.374413   1.491321    -2.26   0.024    -6.297348   -.4514782
+          x3 |  -.3229142    1.02266    -0.32   0.752    -2.327292    1.681463
+       _cons |  -3.374413    1.49132    -2.26   0.024    -6.297347     -.45148
 ------------------------------------------------------------------------------
 ```
 
@@ -1718,7 +1718,7 @@ ZeroInflatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', 
 **`ZeroInflatedNegativeBinomial.fit`**
 
 ```python
-ZeroInflatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+ZeroInflatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1745,16 +1745,16 @@ Log likelihood = -235.1402                              Prob > chi2   = 0.0000
           yz | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
 yz           |
-          x1 |    .523662    .121246     4.32   0.000     .2860242    .7612998
-          x2 |    .306602   .1051965     2.91   0.004     .1004207    .5127834
-       _cons |   .5377467   .1747467     3.08   0.002     .1952495    .8802439
+          x1 |   .5236618   .1212459     4.32   0.000     .2860241    .7612994
+          x2 |   .3066021   .1051964     2.91   0.004     .1004208    .5127833
+       _cons |   .5377476   .1747463     3.08   0.002     .1952512     .880244
 -------------+----------------------------------------------------------------
 inflate      |
-          x3 |   .8042556   .2505497     3.21   0.001     .3131873    1.295324
-       _cons |    .290147   .2802637     1.04   0.301    -.2591598    .8394537
-    /lnalpha |  -.9197992   .5600437    -1.64   0.101    -2.017465    .1778664
+          x3 |   .8042542    .250549     3.21   0.001     .3131873    1.295321
+       _cons |   .2901487   .2802628     1.04   0.301    -.2591562    .8394536
+    /lnalpha |  -.9198024   .5600427    -1.64   0.101    -2.017466    .1778612
 -------------+----------------------------------------------------------------
-       alpha |   .3985991   .2232329                      .1329922    1.194666
+       alpha |   .3985978   .2232318                       .132992    1.194659
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 25.08               Prob >= chibar2 = 0.000
 ```
@@ -1782,7 +1782,7 @@ TruncatedPoisson.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'f
 **`TruncatedPoisson.fit`**
 
 ```python
-TruncatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+TruncatedPoisson.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1833,7 +1833,7 @@ TruncatedNegativeBinomial.from_formula(formula: 'str', data: 'pd.DataFrame', *, 
 **`TruncatedNegativeBinomial.fit`**
 
 ```python
-TruncatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float' = 1e-10, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+TruncatedNegativeBinomial.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, tol: 'float | None' = None, strict: 'bool' = False, irr: 'bool' = False, zip: 'bool' = False, nolrtest: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -1855,12 +1855,12 @@ Log likelihood = -360.61677                             Pseudo R2     = 0.0261
 ------------------------------------------------------------------------------
          yod | Coefficient  Std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
-          x1 |   .5768012   .1302026     4.43   0.000     .3216088    .8319936
-       _cons |   .8655364   .2784346     3.11   0.002     .3198146    1.411258
+          x1 |   .5768009   .1302024     4.43   0.000     .3216089     .831993
+       _cons |   .8655399   .2784322     3.11   0.002     .3198227    1.411257
 -------------+----------------------------------------------------------------
-    /lnalpha |   .9244537   .4734482                     -.0034877    1.852395
+    /lnalpha |   .9244485   .4734448                     -.0034863    1.852383
 -------------+----------------------------------------------------------------
-       alpha |   2.520491   1.193322                      .9965184     6.37507
+       alpha |   2.520478   1.193307                      .9965198    6.374995
 ------------------------------------------------------------------------------
 LR test of alpha=0: chibar2(01) = 19.31               Prob >= chibar2 = 0.000
 ```
@@ -1888,7 +1888,7 @@ Tobit.from_formula(formula: 'str', data: 'pd.DataFrame', *, lower: 'float | None
 **`Tobit.fit`**
 
 ```python
-Tobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tol: 'float' = 1e-10, strict: 'bool' = False, start_params: 'np.ndarray | None' = None, constraints: 'Any' = None, eform: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+Tobit.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 1000, tol: 'float | None' = None, strict: 'bool' = False, start_params: 'np.ndarray | None' = None, constraints: 'Any' = None, eform: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2173,7 +2173,7 @@ Frontier.from_formula(formula: 'str', data: 'pd.DataFrame', *, distribution: 'st
 **`Frontier.fit`**
 
 ```python
-Frontier.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False, constraints: 'Any' = None, cost: 'bool | None' = None, level: 'float | None' = None) -> 'StataResults'
+Frontier.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, technique: 'str | None' = None, strict: 'bool' = False, constraints: 'Any' = None, cost: 'bool | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2196,9 +2196,9 @@ Log likelihood = -291.49689                             Prob > chi2   = 0.0000
           x1 |   .8347526   .0727708    11.47   0.000     .6921246    .9773807
           x2 |  -.5112541   .0737976    -6.93   0.000    -.6558948   -.3666135
        _cons |   1.768313   .3472315     5.09   0.000     1.087752    2.448874
-    /lnsig2v |  -.2832233   .3824229    -0.74   0.459    -1.032758    .4663118
+    /lnsig2v |  -.2832232   .3824229    -0.74   0.459    -1.032758    .4663118
 -------------+----------------------------------------------------------------
-    /lnsig2u |  -.0917742   .8897732                     -1.835698    1.652149
+    /lnsig2u |  -.0917742   .8897731                     -1.835698    1.652149
 -------------+----------------------------------------------------------------
      sigma_u |   .9551498                                        0           .
 ------------------------------------------------------------------------------
@@ -2514,7 +2514,7 @@ ws.ARIMA(endog: 'Any', order: 'tuple[int, int, int]' = (1, 0, 0), seasonal_order
 **`ARIMA.fit`**
 
 ```python
-ARIMA.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, strict: 'bool' = False, constraints: 'Any' = None, diffuse: 'bool' = False, condition: 'bool' = False, p0: 'float | None' = None, state0: 'float | None' = None, level: 'float | None' = None) -> 'StataResults'
+ARIMA.fit(self, cov_type: 'str | None' = None, cov_kwds: 'Mapping[str, Any] | None' = None, ssc: 'Any' = None, *, maxiter: 'int' = 500, technique: 'str | None' = None, strict: 'bool' = False, constraints: 'Any' = None, diffuse: 'bool' = False, condition: 'bool' = False, p0: 'float | None' = None, state0: 'float | None' = None, level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -2529,7 +2529,7 @@ ws.ARIMA(pd.Series(np.cumsum(np.random.default_rng(1).normal(size=120))), order=
 ARIMA regression
 
 Sample: 2 thru 120                              Number of obs     =        119
-                                                Wald chi2(2)      =       1.15
+                                                Wald chi2(1)      =       0.63
 Log likelihood = -148.9368                      Prob > chi2       =          .
 
 ------------------------------------------------------------------------------
@@ -2538,10 +2538,10 @@ Log likelihood = -148.9368                      Prob > chi2       =          .
 -------------+----------------------------------------------------------------
 ARMA         |
           ar |
-         L1. |   -.063507   .0801578    -0.79   0.428    -.2206135    .0935994
+         L1. |   -.063494   .0801579    -0.79   0.428    -.2206007    .0936127
 -------------+----------------------------------------------------------------
-      /sigma |   .8458674   .0522434    16.19   0.000     .7434722    .9482627
-       _cons |  -.0558277   .0747187    -0.75   0.455    -.2022736    .0906183
+      /sigma |   .8458687   .0522437    16.19   0.000      .743473    .9482644
+       _cons |  -.0557782   .0747213    -0.75   0.455    -.2022291    .0906728
 ------------------------------------------------------------------------------
 ```
 
@@ -2585,13 +2585,13 @@ Log likelihood = 654.1268                       Prob > chi2       =          .
            y | Coefficient  std. err.      z    P>|z|     [95% conf. interval]
 -------------+----------------------------------------------------------------
 y            |
-       _cons |  -.0007738   .0006318    -1.22   0.221    -.0020121    .0004645
+       _cons |  -.0007738   .0006318    -1.22   0.221    -.0020121    .0004644
 -------------+----------------------------------------------------------------
 ARCH         |
         arch |
-         L1. |   .1120431    .093753     1.20   0.232    -.0717094    .2957956
+         L1. |   .1120477   .0937573     1.20   0.232    -.0717131    .2958085
        garch |
-         L1. |   .5347718   .3812275     1.40   0.161    -.2124204    1.281964
+         L1. |   .5346294   .3813036     1.40   0.161    -.2127119    1.281971
        _cons |   .0000306   .0000295     1.04   0.300    -.0000273    .0000885
 ------------------------------------------------------------------------------
 ```
@@ -3151,7 +3151,7 @@ NearestNeighbourMatching.from_formula(outcome: 'str', treatment: 'str', data: 'p
 **`NearestNeighbourMatching.fit`**
 
 ```python
-NearestNeighbourMatching.fit(self, *, level: 'float' = 0.95) -> 'TreatmentEffectResults'
+NearestNeighbourMatching.fit(self, *, level: 'float' = 0.95, bias_adjust: 'Any' = None) -> 'TreatmentEffectResults'
 ```
 
 **示例**
@@ -3500,7 +3500,7 @@ Bootstrap.from_formula(formula: 'str', data: 'pd.DataFrame', *, estimator: 'str'
 **`Bootstrap.fit`**
 
 ```python
-Bootstrap.fit(self, *, level: 'float | None' = None) -> 'StataResults'
+Bootstrap.fit(self, *, replicate_precision: "Literal['double', 'stata']" = 'double', level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -3541,7 +3541,7 @@ Jackknife.from_formula(formula: 'str', data: 'pd.DataFrame', *, estimator: 'str'
 **`Jackknife.fit`**
 
 ```python
-Jackknife.fit(self, *, mse: 'bool' = False, level: 'float | None' = None) -> 'StataResults'
+Jackknife.fit(self, *, mse: 'bool' = False, replicate_precision: "Literal['double', 'stata']" = 'double', level: 'float | None' = None) -> 'StataResults'
 ```
 
 **示例**
@@ -5498,7 +5498,7 @@ r = ws.Logit.from_formula('yb ~ x1 + x2', base).fit()
 **输出**
 
 ```text
-(True, 5.0, nan)
+(True, 3.0, nan)
 ```
 
 ### `iterations`
@@ -5517,7 +5517,7 @@ r.iterations
 **输出**
 
 ```text
-5.0
+3.0
 ```
 
 ### `grad_norm`
@@ -10241,7 +10241,7 @@ None
 **签名**
 
 ```python
-ws.VecRankResults(rows: 'tuple[VecRankRow, ...]', nobs: 'int', lags: 'int', equations: 'int', deterministic: 'str' = 'constant', show_max: 'bool' = False, notrace: 'bool' = False, ic: 'bool' = False) -> None
+ws.VecRankResults(rows: 'tuple[VecRankRow, ...]', nobs: 'int', lags: 'int', equations: 'int', deterministic: 'str' = 'constant', show_max: 'bool' = False, notrace: 'bool' = False, ic: 'bool' = False, level99: 'bool' = False) -> None
 ```
 
 **示例**

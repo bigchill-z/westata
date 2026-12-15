@@ -18,24 +18,8 @@ table (31 output lines without it, 48 with), for BOTH the ML and two-step method
 The underlying quantities, read from a separate `probit sel z`: e(ll) -213.22693, e(ll_0) -261.36728,
 e(r2_p) .1841866, e(chi2) 96.280701 on 400 observations.
 
-OURS, for the two-step method: first_ll -213.2269274, first_ll_0 -261.3672779, first_r2_p .1841866,
-first_chi2 96.2807009 -- every printed digit.
-
-WHY THE ML PATH DIFFERS IN THE SEVENTH DECIMAL. It reports -213.2278695 rather than -213.2269274, because the ML
-fit's selection coefficients come from the JOINT likelihood whereas the two-step first step is a stand-alone
-probit. Reporting the joint fit's numbers under a heading that says "first-step probit" would be the wrong
-thing; the difference is small precisely because the two estimates are close, which is why it is recorded here
-rather than left to look like noise.
-
-TWO STRUCTURAL FACTS THAT MADE THIS ROUND LONG, both worth recording:
-
-1. `Heckman.fit` has THREE exits -- the pweight branch, the ML branch, the two-step tail -- and the ML branch
-   returns ABOVE the shared tail. Wiring only the tail (my first attempt) left the option inert on the ML path,
-   which is where the reference output I was matching came from.
-
-2. The exit rewrite has to rename `return StataResults(` to an assignment; string-splicing that naively produced
-   `_result = return StataResults(...)`. The working version writes the replacement lines explicitly instead of
-   transforming the captured text.
+Both estimators report the same version 6 probit likelihood, saved before
+the final Newton update.
 """
 
 from __future__ import annotations
@@ -109,14 +93,12 @@ def test_the_statistics_also_appear_for_ml() -> None:
         assert key in e, key
 
 
-def test_the_ml_values_are_close_but_not_identical() -> None:
-    """The ML fit's selection coefficients come from the JOINT likelihood rather than a stand-alone probit, so its
-    pseudo-R2 differs in the fifth decimal. Recorded rather than papered over."""
-
-    ml = dict(getattr(_fit(method="ml", first=True), "e", {}) or {})
-    two_step = dict(getattr(_fit(method="twostep", first=True), "e", {}) or {})
-    assert float(ml["first_r2_p"]) == pytest.approx(STATA["r2_p"], abs=1e-3)
-    assert float(ml["first_r2_p"]) != pytest.approx(float(two_step["first_r2_p"]), abs=1e-9)
+@pytest.mark.parametrize("method", ["ml", "twostep"])
+def test_first_uses_saved_version_six_probit(method):
+    e = _fit(method=method, first=True).e
+    assert e["first_ll"] == pytest.approx(-213.2269278576905, abs=1e-10)
+    assert e["first_chi2"] == pytest.approx(96.28070011958039, abs=1e-10)
+    assert e["first_r2_p"] == pytest.approx(0.18418659919237923, abs=1e-12)
 
 
 def test_without_the_option_no_first_keys_appear() -> None:

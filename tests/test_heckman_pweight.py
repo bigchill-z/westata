@@ -170,3 +170,52 @@ def test_heckman_pweight_differs_from_unweighted(frame) -> None:
     plain = _by_name(ws.Heckman.from_formula(FORMULA, frame).fit(method="ml"))
     weighted = _by_name(_fit(frame))
     assert plain["select:x"][0] != pytest.approx(weighted["select:x"][0], rel=1e-2)
+
+
+def test_weighted_heckman_tight_stata_reference(frame):
+    """StataNow 19.5 with tolerance(1e-12) ltolerance(1e-14) nrtolerance(1e-12)."""
+    result = _fit(frame)
+    expected = [
+        0.09005109490058563, 0.015862934170168135, 0.12595391811591425,
+        0.119850983971351, 0.5661052187469823, 0.031143580139931827,
+    ]
+    np.testing.assert_allclose(result.bse, expected, rtol=1e-9, atol=0)
+    assert result.df_model == result.e["df_m"] == 1
+    assert result.e["N_selected"] == 586
+    assert result.e["chi2_ct"] == "Wald"
+    for key, value in {
+        "chi2": 8954.419211596183, "chi2_c": 26.37296489688281,
+        "p_c": 2.814524843042152e-07, "lambda": 0.9866517848854335,
+        "selambda": 0.03189042197035243,
+    }.items():
+        assert result.e[key] == pytest.approx(value, rel=1e-8, abs=0)
+
+
+def test_weighted_heckman_distinct_selection_predictors(frame):
+    # Same Stata convergence settings with an excluded selection regressor.
+    rng = np.random.default_rng(345)
+    x, z, u, v = rng.normal(size=(4, len(frame)))
+    selected = 0.3 + z + u > 0
+    data = frame.assign(
+        x=x, z=z, selected=selected.astype(float),
+        y_obs=np.where(selected, 0.5 + x + 0.4*u + v, np.nan),
+    )
+    result = ws.Heckman.from_formula(
+        "y_obs ~ x + select(selected ~ z)", data, pweight="w"
+    ).fit(method="ml", cov_type="robust")
+    np.testing.assert_allclose(result.bse, [
+        0.105877009400474, 0.059252862804311024, 0.06668675877533867,
+        0.0891521246831618, 0.18026745570641242, 0.05098681749643865,
+    ], rtol=1e-9, atol=0)
+    for kind, expected in {
+        "xb": [0.5837854893110792, -0.012886132286111851],
+        "psel": [0.49249093620267576, 0.7646748070317679],
+        "mills": [0.8099064968999249, 0.402178922954783],
+        "nshazard": [0.8099064968999249, 0.402178922954783],
+        "ycond": [1.0808109255510614, 0.23392403085402502],
+        "yexpected": [0.5322895845827227, 0.1788758131533949],
+        "stdp": [0.10493741879555744, 0.11208102348114664],
+    }.items():
+        values = np.asarray(result.predict(kind=kind))
+        assert values.shape == (len(data),)
+        np.testing.assert_allclose(values[:2], expected, rtol=0, atol=1e-10)

@@ -1,30 +1,8 @@
-"""``heckman, lrmodel``: the likelihood-ratio test of rho = 0, exact.
+"""Heckman model and independence tests on a 400-row StataNow 19.5 fixture.
 
-Audit 5.12 listed `lrmodel` (and `first`) as missing. `lrmodel` works now.
-
-`heckman.sthlp`, Reporting: "lrmodel -- perform the likelihood-ratio model test instead of the default Wald
-test".
-
-MEASURED on StataNow 19.5 (400 rows, a selection DGP with rho about -.30):
-
-    heckman y x2, select(sel = z) first lrmodel
-        LR test of indep. eqns. (rho = 0): chi2(1) = 2.63   Prob > chi2 = 0.1046
-
-Ours: chi2 2.6343, p 0.1046 -- the p-value to every printed digit.
-
-HOW IT IS BUILT. The constrained model is the SAME joint likelihood with rho held at zero, i.e. the
-independent-equations model, so LR = 2*(ll_unrestricted - ll_rho_0) on one degree of freedom. It needs ML:
-`twostep` is not a likelihood fit and has no `e(ll)` to difference -- which is also why Stata prints this line
-only for the ML method, and why passing `lrmodel=True` with `twostep` is refused rather than silently ignored.
-
-THE PLACEMENT WAS ITS OWN BUG. My first version attached the test in the shared tail of `fit`, where the
-two-step path builds its result. The ML path RETURNS from a point above that tail, so the option was accepted,
-ran an unconstrained fit, and reported no LR keys at all -- an inert option, which is the failure mode this
-project has recorded for a capability flag without an implementation behind it. It is now attached where the ML
-path returns.
-
-A SECOND BUG ON THE WAY: the constrained refit called `self.fit(...)` without `method="ml"`, so it fell back to
-the default two-step path and died on the `constraints()` refusal. The recursion has to name the method it means.
+The model LR test fixes outcome slopes at zero. The separate independence
+test fixes rho at zero and factors the likelihood into OLS and probit.
+The lr_* aliases continue to refer to the latter for compatibility.
 """
 
 from __future__ import annotations
@@ -123,3 +101,47 @@ def test_first_is_accepted_and_does_not_change_the_coefficients() -> None:
     plain = np.asarray(_fit(method="ml").params, dtype=float)
     with_first = np.asarray(_fit(method="ml", first=True).params, dtype=float)
     np.testing.assert_allclose(with_first, plain, rtol=1e-12)
+
+
+def test_lrmodel_distinguishes_outcome_slopes_from_independence():
+    e = _fit(method="ml", lrmodel=True).e
+    assert e["chi2type"] == e["chi2_ct"] == "LR"
+    assert e["ll_0"] == pytest.approx(-571.4999934358548, abs=1e-9)
+    assert e["chi2"] == pytest.approx(32.57893231160347, abs=1e-9)
+    # GetIval retains version 6 probit's likelihood before its last update.
+    regression = -343.3007265668715
+    legacy = -213.2269278576905
+    assert e["chi2_c"] == e["lr_chi2"] == pytest.approx(
+        2 * (e["ll"] - regression - legacy), abs=1e-9
+    )
+    assert e["chi2_c"] == pytest.approx(2.6342542890179175, abs=1e-9)
+
+
+@pytest.mark.parametrize("rhs,offset,ll,chi2,independence", [
+    ("z", "off", -219.57206713949643, 77.04928821451922, 2.5088092803987365),
+    ("0 + z", None, -232.9019449945548, np.nan, 2.9505715553195273),
+])
+def test_first_with_offset_or_no_constant(rhs, offset, ll, chi2, independence):
+    frame = _frame()
+    frame["off"] = 0.2 * frame.x2
+    e = ws.Heckman.from_formula(
+        f"y ~ x2 + select(sel ~ {rhs})", frame, selection_offset=offset
+    ).fit(method="ml", first=True).e
+    assert e["first_ll"] == pytest.approx(ll, abs=1e-10)
+    assert np.isnan(e["first_ll_0"]) and np.isnan(e["first_r2_p"])
+    np.testing.assert_allclose(e["first_chi2"], chi2, atol=1e-9, rtol=0, equal_nan=True)
+    assert e["chi2_c"] == pytest.approx(independence, abs=1e-9)
+
+
+@pytest.mark.parametrize("vce,model,independence,p", [
+    ("robust", 36.64618044272125, 3.371318990715336, 0.06634062221060516),
+    ("cluster", 32.33169375972448, 4.216536779088407, 0.04003178850210071),
+])
+def test_heckman_wald_tests_use_the_requested_covariance(vce, model, independence, p):
+    # Stata with tolerance(1e-12) ltolerance(1e-14) nrtolerance(1e-12).
+    options = {"cov_kwds": {"groups": np.arange(400) % 40}} if vce == "cluster" else {}
+    e = _fit(method="ml", cov_type=vce, **options).e
+    assert e["chi2type"] == e["chi2_ct"] == "Wald"
+    assert e["chi2"] == pytest.approx(model, rel=1e-9)
+    assert e["chi2_c"] == pytest.approx(independence, rel=1e-9)
+    assert e["p_c"] == pytest.approx(p, rel=1e-9)

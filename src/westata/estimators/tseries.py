@@ -318,6 +318,59 @@ def _arima_fixed_parameters(constraints: Any, model: Any) -> "dict[str, float]":
     return fixed
 
 
+def _arima_default_ml(model, trend, maxiter):
+    """Fit first-order ARMA terms on stationary data, with sigma as the scale."""
+    from statsmodels.tsa.arima.model import ARIMA as _SMARIMA
+
+    from ._ts_ml import long_ar_residuals, maximize
+
+    p, d, q = model.order
+    ar, difference, ma, period = model.seasonal_order
+    if (
+        ar or difference or any(k not in (0, 1) for k in (p, d, q, ma)) or not (p or q)
+        or trend not in ("n", "t" if d else "c") or maxiter <= 0
+    ):
+        return None
+    y = np.diff(model.endog.ravel(), n=d)
+    if len(y) <= len(model.param_names):
+        return None
+    has_mean = trend != "n"
+    mean = y.mean() if has_mean else 0.0
+    u = y - mean
+    if q:
+        errors = long_ar_residuals(u)
+        if errors is None:
+            return None
+        u = u[-len(errors):]
+        design = np.column_stack(([u[:-1]] if p else []) + [errors[:-1]])
+    else:
+        design = u[:-1, None]
+    coef = np.linalg.lstsq(design, u[1:], rcond=None)[0]
+    sigma = np.sqrt(np.mean((u[1:] - design @ coef) ** 2))
+    start = np.r_[[mean] if has_mean else [], np.clip(coef, -0.95, 0.95), np.zeros(ma), sigma]
+    # Differencing before filtering avoids diffuse-state rounding in the
+    # individual likelihood contributions used for numerical derivatives.
+    stationary = _SMARIMA(
+        y, order=(p, 0, q), seasonal_order=(0, 0, ma, period),
+        trend="c" if has_mean else "n",
+    )
+
+    def rows(params):
+        if params[-1] <= 0 or np.any(np.abs(params[int(has_mean):-1]) >= 1):
+            return None
+        return stationary.loglikeobs(np.r_[params[:-1], params[-1] ** 2])
+
+    solution = maximize(rows, start, maxiter)
+    if solution is None:
+        return None
+    params, ll, cov, iterations = solution
+    # The public parameter is sigma squared. Transform both covariance axes.
+    cov[-1, :] *= 2 * params[-1]
+    cov[:, -1] *= 2 * params[-1]
+    params[-1] **= 2
+    return params, ll, cov, iterations
+
+
 class ARIMA:
     """ARIMA / SARIMA model (Stata ``arima``).
 
@@ -778,6 +831,7 @@ class ARIMA:
         ssc: Any = None,
         *,
         maxiter: int = 500,
+        technique: str | None = None,
         strict: bool = False,
         constraints: Any = None,
         diffuse: bool = False,
@@ -807,6 +861,11 @@ class ARIMA:
             Accepted for signature uniformity; unused (ARIMA uses z statistics).
         maxiter : int, default=500
             Optimiser iteration ceiling.
+        technique : {None, "lbfgs"}, optional
+            For unconstrained exact ML, "lbfgs" selects the statsmodels
+            optimiser. The default uses BHHH/BFGS for first-order ARMA
+            terms without regressors and falls back to statsmodels when
+            a valid step or covariance is unavailable.
         strict : bool, default=False
             Whether to fail on convergence warnings.
         constraints : Any, optional
@@ -870,6 +929,8 @@ class ARIMA:
         #
         # statsmodels' ARIMA.fit accepts exactly these three names, so this is a mapping rather than an
         # estimator: no sandwich code is written here (cf. the `fix_params` route for constraints()).
+        if technique not in (None, "lbfgs"):
+            raise ValueError("arima: technique must be None or 'lbfgs'")
         _VCE_ALIASES = {
             "nonrobust": "opg",
             "opg": "opg",
@@ -967,7 +1028,18 @@ class ARIMA:
         fixed: dict[str, float] = {}
         if constraints is not None:
             fixed = _arima_fixed_parameters(constraints, model)
-        if fixed:
+        default_fit = None
+        if technique is None and not fixed and _exog is None:
+            try:
+                with np.errstate(over="raise", invalid="raise", divide="raise"):
+                    default_fit = _arima_default_ml(model, _trend, maxiter)
+            except (np.linalg.LinAlgError, ArithmeticError):
+                pass
+        if default_fit is not None:
+            # Filter the original levels for residuals and forecasts.
+            result = model.smooth(default_fit[0], cov_type=backend_cov_type)
+            result.mle_retvals = {"converged": True, "iterations": default_fit[3]}
+        elif fixed:
             with model.fix_params(fixed):
                 result = model.fit(
                     cov_type=backend_cov_type, method_kwargs={"maxiter": maxiter}
@@ -976,31 +1048,33 @@ class ARIMA:
             result = model.fit(
                 cov_type=backend_cov_type, method_kwargs={"maxiter": maxiter}
             )
-
-        # ``enforce_stationarity``/``enforce_invertibility`` must stay at their
-        # defaults: forcing them off changes the optimiser's parameterisation and
-        # shifted the AR(1) coefficient by 1.9e-3 relative, 40x worse than the
-        # residual optimiser difference.
-        #
-        # The remaining gap against Stata is a STOPPING-POINT difference, and this was
-        # re-measured directly rather than argued. On ``arima dinf, arima(1,0,0)``:
-        #
-        #   statsmodels optimum          llf 446.146841255   ar -.24153598
-        #   Stata e(ll)                  llf 446.146874230   ar -.24098776
-        #   statsmodels loglike AT Stata's parameters: 446.146874240  (1e-8 apart)
-        #
-        # The third line is the decisive one: evaluating statsmodels' OWN likelihood at
-        # Stata's parameters reproduces Stata's e(ll) to 1e-8, so both maximise the same
-        # function and the difference is where the optimiser stopped, not what it
-        # optimised. An earlier version of this comment claimed statsmodels stops
-        # "closer to the true maximum"; re-optimising from many starting points does find
-        # points with llf 446.1468766, HIGHER than Stata's, which confirms the surface is
-        # extremely flat near the optimum rather than that either package is wrong.
-        #
-        # Consequence for the printed table: the /sigma row's interval is now built on the
-        # correct rule (a symmetric 1.96 band on the sigma scale -- see the renderer), but
-        # the level of sigma still differs in its fifth significant figure because of this
-        # stopping point. That residual is reported, not papered over.
+            # Starting with complex-step scores can miss the better optimum
+            # near a unit root. Refine the existing fit within its iteration budget.
+            used = int(result.mle_retvals.get("iterations", 0))
+            if result.mle_retvals.get("converged") and used < maxiter:
+                try:
+                    refined = model.fit(
+                        start_params=np.asarray(result.params).copy(),
+                        cov_type=backend_cov_type,
+                        method_kwargs={
+                            "maxiter": maxiter - used,
+                            "optim_score": "approx",
+                            "optim_complex_step": True,
+                            "pgtol": 1e-9,
+                            "factr": 10,
+                        },
+                    )
+                except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+                    refined = None
+                if (
+                    refined is not None
+                    and refined.mle_retvals.get("converged")
+                    and np.isfinite(refined.llf)
+                    and refined.llf > result.llf
+                    and np.isfinite(refined.cov_params()).all()
+                ):
+                    result = refined
+                    result.mle_retvals["iterations"] += used
 
         converged = bool(getattr(result, "mle_retvals", {}).get("converged", True))
         if not converged:
@@ -1016,14 +1090,14 @@ class ARIMA:
 
         params = np.asarray(result.params, dtype=float)
         names = list(result.param_names)
-        # STATSMODELS CALLS THE TREND COEFFICIENT "x1" WHEN trend="t"; STATATA PRINTS IT AS "_cons".
-        # With d > 0 the default now maps to "t" (see the trend resolution above), so the row would
-        # otherwise be labelled x1 in one table and _cons in the other while holding the same number.
-        # ONLY WHEN NO const IS ALREADY PRESENT: with exog, statsmodels also names the regressor x1, and
-        # renaming that collided with the real const ("param_names must be unique", 5 tests).
-        if "const" not in names and "x1" in names:
-            names = ["const" if name == "x1" else name for name in names]
-        cov = np.asarray(result.cov_params(), dtype=float)
+        # A linear trend becomes a constant after first differencing.
+        # Without a trend, x1 belongs to the first exogenous regressor.
+        if _trend == "t" and (self._order[1] or self._seasonal_order[1]):
+            names[0] = "const"
+        cov = (
+            default_fit[2] if default_fit is not None and backend_cov_type == "opg"
+            else np.asarray(result.cov_params(), dtype=float)
+        )
         # ``result.nobs`` is the length of the series handed in (statsmodels keeps
         # a full-length residual vector).  Stata's ``e(N)`` for an integrated
         # model is the number of observations in the ESTIMATION sample, i.e.
@@ -1033,11 +1107,11 @@ class ARIMA:
         # on d=1 (299 vs 300), d=2 (298), and SARIMA(0,1,1,4) (296 of 300).
         nobs = int(result.nobs)
         nobs_estimated = int(round(float(getattr(result, "nobs_effective", nobs))))
-        # Stata's arima reports a Wald chi2 for the null that all ARMA
-        # coefficients are zero. Recompute it from the coefficient vector and
-        # its covariance, excluding the variance parameter.
+        # Stata jointly tests exogenous slopes and free ARMA coefficients.
+        # Neither the intercept (including drift) nor sigma enters this test.
         arma_positions = [
-            index for index, name in enumerate(names) if name != "sigma2"
+            i for i, name in enumerate(names)
+            if name not in {"const", "sigma2"} and model.param_names[i] not in fixed
         ]
         if arma_positions:
             sub_params = params[arma_positions]
@@ -1051,13 +1125,17 @@ class ARIMA:
         else:
             chi2, df_m, p_chi2 = float("nan"), 0, float("nan")
 
+        # The level filter includes diffuse initialisation for integrated
+        # models. Report the stationary likelihood used by the optimiser.
+        ll = float(default_fit[1] if default_fit is not None else result.llf)
+        ll_adjustment = 2 * (float(result.llf) - ll)
         e: dict[str, Any] = {
             "N": nobs_estimated,
             # ``e(title)``: measured from ``arima y, arima(1,0,0)`` -- "ARIMA regression".
             "title": "ARIMA regression",
-            "ll": float(result.llf),
-            "aic": float(result.aic),
-            "bic": float(result.bic),
+            "ll": ll,
+            "aic": float(result.aic) + ll_adjustment,
+            "bic": float(result.bic) + ll_adjustment,
             "sigma2": (
                 float(params[names.index("sigma2")]) if "sigma2" in names else float("nan")
             ),
@@ -1075,7 +1153,7 @@ class ARIMA:
             "chi2type": "Wald",
             "chi2": chi2,
             "p": p_chi2,
-            "rank": params.size,
+            "rank": params.size - len(fixed),
             "df_m": df_m,
             "converged": int(converged),
             "order": self._order,
@@ -3871,6 +3949,21 @@ def _vecrank_critical(
 def _johansen_statistics(
     data: np.ndarray, k_ar_diff: int, det_order: int, restricted: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    return _johansen_fit(data, k_ar_diff, det_order, restricted)[:4]
+
+
+def _scale_johansen_series(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Balance series before lag projection without changing deterministic terms."""
+    # Binary scaling preserves the significands when differencing nearby levels.
+    peaks = np.max(np.abs(values), axis=0, initial=0.0)
+    exponents = np.frexp(peaks)[1]
+    scales = np.ldexp(np.ones_like(peaks), np.where(peaks > 0, exponents - 1, 0))
+    return values / scales, scales
+
+
+def _johansen_fit(
+    data: np.ndarray, k_ar_diff: int, det_order: int, restricted: bool = False
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
     """Johansen eigenvalues, trace and max-eigenvalue statistics, computed directly.
 
     statsmodels' ``coint_johansen`` disagrees with Stata at ``k_ar_diff = 0``: it gives
@@ -3899,6 +3992,7 @@ def _johansen_statistics(
     values = np.asarray(data, dtype=float)
     if values.ndim == 1:
         values = values.reshape(-1, 1)
+    values, scales = _scale_johansen_series(values)
     total = values.shape[0]
     differences = np.diff(values, axis=0)
 
@@ -3918,48 +4012,20 @@ def _johansen_statistics(
             np.arange(1, target.shape[0] + 1, dtype=float).reshape(-1, 1)
         )
 
-    # THE DETERMINISTIC TERM GOES INTO THE LEVELS REGRESSION ONLY WHEN `restricted`. Johansen residuals both the
-    # differenced series and the lagged levels on a design matrix; putting the constant (or trend) "inside the
-    # cointegrating relation" means those columns belong to the LEVELS regression alone.
-    #
-    # MEASURED on StataNow 19.5 (300 observations, lags 2):
-    #   trend(constant)   trace 121.0005 / 4.6156      trend(rconstant)  trace 121.2766 / 4.8911
-    #   trend(trend)      trace 124.2376 / 4.1654      trend(rtrend)     trace 124.9682 / 4.8869
-    #
-    # THE UNRESTRICTED PAIR IS EXACT; THE RESTRICTED PAIR IS NOT, AND `restricted` DOES NOT DELIVER IT.
-    # This split gives 120.9959 / 4.6113 against Stata's 121.2766 / 4.8911 -- CLOSE BUT WRONG, which is the
-    # worst kind of near-miss. The four placements of the deterministic columns were enumerated:
-    #
-    #     levels  target      rconstant value (target 121.2766)   rtrend value (target 124.9682)
-    #     Y       N           120.9959                            124.2187
-    #     N       Y           114.2161                            114.4735
-    #     Y       Y           121.0005 (the unrestricted value)  124.2376
-    #     N       N           113.4773                            113.4773
-    #
-    # and none reproduces the target. So `trend(rconstant)`/`trend(rtrend)` are NOT a design-matrix variation
-    # of this procedure: they need Johansen's H(r) restricted estimation, where the cointegrating vector
-    # itself is constrained. `restricted` is kept as a correctly-shaped hook for that work and defaults to
-    # False, so nothing currently reported depends on it.
-    #
-    # 120.9959 is close enough to 121.2766 to be believed by anyone checking with a loose tolerance, which is
-    # exactly why the gap is written here rather than left for a caller to find.
-    shared = lagged if restricted else lagged + deterministics
-    extra = deterministics if restricted else []
+    # A restricted term is a column in the cointegrating relation. For
+    # rtrend the intercept still belongs in both short-run regressions.
+    if restricted:
+        if not deterministics:
+            raise ValueError("vecrank: no deterministic term to restrict")
+        levels = np.column_stack([levels, deterministics.pop()])
+        scales = np.append(scales, 1.0)
 
-    def build(columns: list[np.ndarray]) -> np.ndarray:
-        blocks = [block for block in (shared, columns) if block]
-        if not blocks:
-            return np.empty((target.shape[0], 0))
-        return np.column_stack([np.column_stack(block) for block in blocks])
-
-    def residual(matrix: np.ndarray, design: np.ndarray) -> np.ndarray:
-        if design.shape[1] == 0:
-            return matrix - matrix.mean(axis=0)
-        coefficients, *_ = np.linalg.lstsq(design, matrix, rcond=None)
-        return matrix - design @ coefficients
-
-    r0 = residual(target, build([]))
-    r1 = residual(levels, build(extra))
+    shared = lagged + deterministics
+    residuals = np.column_stack([target, levels])
+    if shared:
+        design = np.column_stack(shared)
+        residuals -= design @ np.linalg.lstsq(design, residuals, rcond=None)[0]
+    r0, r1 = np.split(residuals, [target.shape[1]], axis=1)
     observations = r0.shape[0]
 
     s00 = r0.T @ r0 / observations
@@ -3970,113 +4036,47 @@ def _johansen_statistics(
     inverse_cholesky = linalg.solve_triangular(cholesky, np.eye(s11.shape[0]), lower=True)
     middle = inverse_cholesky @ s01.T @ np.linalg.solve(s00, s01) @ inverse_cholesky.T
 
-    eigenvalues = np.sort(np.real(np.linalg.eigvalsh(middle)))[::-1]
+    roots, directions = np.linalg.eigh(middle)
+    # An augmented level block has one extra null direction.
+    order = np.arange(roots.size - 1, roots.size - 1 - target.shape[1], -1)
+    eigenvalues = roots[order]
     eigenvalues = np.clip(eigenvalues, 0.0, 1.0 - 1e-15)
 
-    per_eigenvalue = -observations * np.log(1.0 - eigenvalues)
+    per_eigenvalue = -observations * np.log1p(-eigenvalues)
     # Accumulate from the SMALLEST upward: trace(r) sums the eigenvalues beyond r.
     trace = np.array(
         [per_eigenvalue[index:].sum() for index in range(per_eigenvalue.size)]
     )
     maxeig = per_eigenvalue
 
-    _, vectors = np.linalg.eigh(middle)
-    return eigenvalues, trace, maxeig, vectors
+    # Undo whitening and unit conversion in the same order as the reported roots.
+    vectors = (inverse_cholesky.T @ directions[:, order]) / scales[:, None]
+    sign, logdet = np.linalg.slogdet(s00)
+    logdet = float(logdet + 2 * np.log(scales).sum()) if sign > 0 else float("nan")
+    return eigenvalues, trace, maxeig, vectors, logdet
 
 
 def _johansen_diagnostics(
     data: np.ndarray, k_ar_diff: int, det_order: int
 ) -> dict[str, np.ndarray]:
-    """The pieces ``vecrank`` stores as vectors: ``ll``, ``k_rank``, ``aic`` etc.
+    fit = _johansen_fit(data, k_ar_diff, det_order)
+    return _rank_diagnostics(fit, len(data) - k_ar_diff - 1, k_ar_diff, det_order)
 
-    ``vecrank.sthlp:200-210`` stores ``e(max)``, ``e(trace)``, ``e(ll)``,
-    ``e(lambda)``, ``e(k_rank)``, ``e(hqic)``, ``e(sbic)`` and ``e(aic)`` as
-    VECTORS, one entry per candidate cointegrating rank ``r = 0..neqs-1``.
 
-    The log likelihood at rank ``r`` is the Gaussian likelihood of the VECM with
-    ``r`` cointegrating relations::
-
-        ll(r) = -T/2 * (neqs*(1 + ln 2pi) + ln|S00| + sum_{i<=r} ln(1 - lambda_i))
-
-    which is ``-T/2`` times the log determinant of the implied residual
-    covariance.  ``k_rank`` counts the unconstrained parameters at each rank:
-    ``neqs*r`` cointegrating coefficients plus the deterministic terms and the
-    short-run parameters, which do not depend on ``r``.
-
-    The information criteria are then ``-2ll + penalty`` divided by ``T``, the
-    same per-observation convention ``var`` uses (see the ``VARResults.e``
-    comment on how statsmodels' ``.aic`` differs by a constant).
-    """
-
-    from scipy import linalg
-
-    eigenvalues, trace, maxeig, vectors = _johansen_statistics(
-        data, k_ar_diff, det_order
-    )
-    del vectors
-
-    values = np.asarray(data, dtype=float)
-    if values.ndim == 1:
-        values = values.reshape(-1, 1)
-    n_equations = values.shape[1]
-    total = values.shape[0]
-    differences = np.diff(values, axis=0)
-    start = k_ar_diff
-    target = differences[start:]
-    levels = values[start : total - 1]
-
-    regressors: list[np.ndarray] = [
-        differences[start - lag : differences.shape[0] - lag]
-        for lag in range(1, k_ar_diff + 1)
-    ]
-    if det_order >= 0:
-        regressors.append(np.ones((target.shape[0], 1)))
-    if det_order >= 1:
-        regressors.append(
-            np.arange(1, target.shape[0] + 1, dtype=float).reshape(-1, 1)
-        )
-    design = (
-        np.column_stack(regressors)
-        if regressors
-        else np.empty((target.shape[0], 0))
-    )
-
-    def residual(matrix: np.ndarray) -> np.ndarray:
-        if design.shape[1] == 0:
-            return matrix - matrix.mean(axis=0)
-        coefficients, *_ = np.linalg.lstsq(design, matrix, rcond=None)
-        return matrix - design @ coefficients
-
-    r0 = residual(target)
-    r1 = residual(levels)
-    observations = r0.shape[0]
-    s00 = r0.T @ r0 / observations
-    s01 = r0.T @ r1 / observations
-    s11 = r1.T @ r1 / observations
-    del s01, s11
-
-    sign, logdet_s00 = np.linalg.slogdet(s00)
-    if sign <= 0:  # pragma: no cover - S00 is a covariance, so positive
-        logdet_s00 = float("nan")
+def _rank_diagnostics(fit, observations, k_ar_diff, det_order, restricted=False):
+    """Stata stores likelihood and IC for ranks 0 through K, including full rank."""
+    eigenvalues, trace, maxeig, _, logdet_s00 = fit
+    n_equations = eigenvalues.size
 
     constant = n_equations * (1.0 + np.log(2.0 * np.pi))
-    cumulative = np.cumsum(np.log1p(-eigenvalues))
-    loglik = np.array(
-        [
-            -0.5 * observations * (constant + logdet_s00 + cumulative[index])
-            for index in range(eigenvalues.size)
-        ]
-    )
+    # Each additional relation raises ll by half its max-eigenvalue statistic.
+    ll_zero = -0.5 * observations * (constant + logdet_s00)
+    loglik = ll_zero + 0.5 * np.r_[0.0, np.cumsum(maxeig)]
 
-    # Unconstrained parameters at each rank: neqs*r cointegrating coefficients
-    # plus the short-run and deterministic block, which is rank-independent.
-    n_deterministic = 1 if det_order >= 0 else 0
-    if det_order >= 1:
-        n_deterministic += 1
-    short_run = k_ar_diff * n_equations * n_equations + n_equations * n_deterministic
-    k_rank = np.array(
-        [short_run + n_equations * (index + 1) for index in range(n_equations)]
-    )
+    # A rank-r K by K matrix has two K by r factors with r^2 normalizations.
+    short_run = n_equations * (k_ar_diff * n_equations + det_order + 1 - restricted)
+    ranks = np.arange(n_equations + 1)
+    k_rank = short_run + ranks * (2 * n_equations - ranks + restricted)
 
     penalties = {
         "aic": 2.0,
@@ -4286,7 +4286,7 @@ class VECM:
     def johansen(
         self,
         *,
-        det_order: int = 0,
+        det_order: int | None = None,
         lags: int | None = None,
         k_ar_diff: int | None = None,
     ) -> "JohansenResult":
@@ -4295,7 +4295,7 @@ class VECM:
         Parameters
         ----------
         det_order:
-            Deterministic terms, in statsmodels' coding: ``-1`` none, ``0`` a
+            Defaults to the model's deterministic specification. Explicit overrides use ``-1`` none, ``0`` a
             constant (Stata's default ``trend(constant)``), ``1`` a constant
             plus a linear trend.
         lags:
@@ -4329,12 +4329,8 @@ class VECM:
         statistic lands between them -- see
         ``retest/fix/tseries/repro_v4_vecrank.py``, which builds such a pair.
 
-        ``det_order`` maps to ``_vecgetcv``'s columns the same way statsmodels
-        maps its own tables: ``-1`` -> no trend, ``0`` -> constant, ``1`` ->
-        linear trend.  Stata's other two specifications (``trend(rconstant)``
-        and ``trend(rtrend)``, which restrict the deterministic term to the
-        cointegrating relation) are different estimations that this method does
-        not implement; their statistics are therefore NOT reproduced.
+        With ``rconstant`` or ``rtrend`` the final row of ``eigenvectors``
+        contains the coefficient on the restricted constant or linear trend.
 
         The three columns of ``trace_critical``/``maxeig_critical`` are
         ``[90%, 95%, 99%]`` like statsmodels' ``cvt``/``cvm``.  Stata's ado only
@@ -4358,18 +4354,30 @@ class VECM:
             # was ignored entirely.
             resolved = max(int(self._lags) - 1, 0)
 
-        eigenvalues, trace, maxeig, eigenvectors = _johansen_statistics(
-            self._data, resolved, int(det_order)
-        )
+        if det_order is None:
+            code = _vecm_deterministic_code(self._deterministic)
+            specifications = {
+                "n": ("none", -1), "co": ("constant", 0), "ci": ("rconstant", 0),
+                "colo": ("trend", 1), "coli": ("rtrend", 1),
+            }
+            if code not in specifications:
+                raise ValueError(
+                    f"vecrank: no Stata critical values for deterministic={code!r} "
+                    "without a constant. Specify det_order to override the model."
+                )
+            specification, det_order = specifications[code]
+        else:
+            specification = {-1: "none", 0: "constant", 1: "trend"}.get(det_order)
+            if specification is None:
+                raise ValueError(f"vecrank: det_order must be -1, 0 or 1, got {det_order!r}")
 
-        specification = {-1: "none", 0: "constant", 1: "trend"}.get(int(det_order))
-        if specification is None:
-            raise ValueError(
-                f"vecrank: det_order must be -1, 0 or 1 (Stata tabulates only "
-                f"those three families), got {det_order!r}"
-            )
+        restricted = specification in ("rconstant", "rtrend")
+        fit = _johansen_fit(self._data, resolved, det_order, restricted)
+        _, trace, maxeig, eigenvectors, _ = fit
         n_equations = self._data.shape[1]
-        diagnostics = _johansen_diagnostics(self._data, resolved, int(det_order))
+        diagnostics = _rank_diagnostics(
+            fit, len(self._data) - resolved - 1, resolved, det_order, restricted
+        )
         return JohansenResults(
             trace=trace,
             trace_critical=_vecrank_critical(n_equations, specification, statistic="trace"),
@@ -5944,13 +5952,15 @@ class JohansenResults:
                     count += 1
                 else:
                     break
-            payload[key] = float(count)
+            # No rank is marked in Stata if all K trace tests reject.
+            payload[key] = float(count) if count < trace.size else float("nan")
 
-        # Rank choices from the information criteria.
+        # Stata displays full rank but considers only ranks 0 through K-1
+        # when choosing the cointegration rank (__vecu.ado).
         for name, key in (("sbic", "k_cesbic"), ("hqic", "k_cehqic")):
             if payload.get(name) is None:
                 continue
-            values = payload[name]
+            values = payload[name][:trace.size]
             if values.size:
                 payload[key] = float(int(np.argmin(values)))
 
@@ -7326,9 +7336,24 @@ class GARCH:
         )
         exact_theta = None
         exact_ll = None
-        exact_se = None
+        default_fit = None
         if _exact_ok:
-            exact_theta, exact_ll, exact_se = _stata_garch_optimize(data, _exact_names)
+            if not constraints and _exact_names in (
+                ["omega", "alpha[1]"], ["omega", "alpha[1]", "beta[1]"]
+            ):
+                from westata.estimators._garch_ml import fit_first_order
+
+                try:
+                    with np.errstate(over="raise", invalid="raise", divide="raise"):
+                        default_fit = fit_first_order(
+                            data, len(_exact_names) == 3, _stata_garch_path, int(maxiter)
+                        )
+                except (np.linalg.LinAlgError, ArithmeticError):
+                    pass
+            if default_fit is None:
+                exact_theta, exact_ll = _stata_garch_optimize(data, _exact_names)
+            else:
+                exact_theta, exact_ll, _ = default_fit
         backcast: float | None = None
         result = None
         for _ in range(max(1, int(max_presample_iter)) if mode == "stata" else 1):
@@ -7406,7 +7431,7 @@ class GARCH:
             # (measured: -583.422339 self-built vs -583.416907 package AT THE SAME point). Only the
             # two optima can be compared, so the refit runs whenever beta is parked on the boundary
             # and the better optimum wins.
-            if len(_mean_pos) == 1 and float(params[_pos["beta[1]"]]) < 1e-8:
+            if default_fit is None and len(_mean_pos) == 1 and float(params[_pos["beta[1]"]]) < 1e-8:
                 _refit = _fit_garch_free_beta(
                     data, float(params[_mean_pos[0]]), maxiter
                 )
@@ -7462,14 +7487,30 @@ class GARCH:
         if backcast is None:
             # Keep the package's backcast visible in e(archi) instead of a NaN.
             backcast = getattr(model, "_backcast", None)
+        exact_h = None
+        exact_cov = None
+        if exact_theta is not None and not constraints:
+            # Use the final coefficients, including any free-beta refit.
+            theta = np.array([params[0], *(params[names.index(key)] for key in _exact_names)])
+            omega = theta[1]
+            theta[1] = np.log(omega)
+            exact_h, scores = _stata_garch_path(
+                theta, data - theta[0], self._p, covariance == "OPG"
+            )
+            if exact_h is None:
+                raise ConvergenceError("arch: the fitted conditional variance is invalid")
+            if scores is not None:
+                # Delta method on both axes preserves all cross-covariances.
+                scale = np.ones(theta.size)
+                scale[1] = omega
+                if default_fit is not None and np.allclose(theta, exact_theta, atol=1e-14, rtol=0):
+                    exact_cov = default_fit[2]
+                else:
+                    exact_cov = np.linalg.inv(scores.T @ scores) * np.outer(scale, scale)
         if covariance == "OPG":
-            if exact_se is not None:
-                # THE OPG MATRIX AT THE EXACT OPTIMUM, on Stata's own recursion.  The
-                # backend's information matrix mixes ITS variance path into the scores, which
-                # is the 22%-on-mu gap the shared report recorded.  The exact standard errors
-                # were computed inside `_stata_garch_optimize` and come in (mu, omega, arch...,
-                # garch...) order, which is already the backend's order.
-                cov = np.diag(np.asarray(exact_se, dtype=float) ** 2)
+            if exact_cov is not None:
+                order = [0] + [_exact_names.index(key) + 1 for key in names[1:]]
+                cov = exact_cov[np.ix_(order, order)]
             else:
                 cov = _opg_covariance(model, _package_params, backcast)
         else:
@@ -7479,7 +7520,7 @@ class GARCH:
         # Same reordering for the covariance, or the standard errors would stay attached to
         # the package's parameter order while the estimates moved to Stata's -- which is
         # exactly the kind of silent mismatch this fix exists to remove.
-        if _permutation is not None:
+        if _permutation is not None and exact_cov is None:
             cov = np.asarray(cov, dtype=float)[np.ix_(_permutation, _permutation)]
         # `e(N)` MUST REFLECT THE DROPPED OBSERVATIONS. MEASURED: `arch y, arch(1) garch(1) condobs(20)`
         # reports N 280 on a 300-observation series, because the first 20 returns are conditioned on and
@@ -7523,8 +7564,9 @@ class GARCH:
         # on a different baseline, which is what made a coefficient comparison look like a disagreement.
         _library_alpha = _pick("alpha")
         _library_gamma = _pick("gamma")
+        from itertools import zip_longest
         _stata_alpha = tuple(
-            a + g for a, g in zip(_library_alpha or (0.0,), _library_gamma or (0.0,))
+            a + g for a, g in zip_longest(_library_alpha, _library_gamma, fillvalue=0.0)
         )
         _stata_gamma = tuple(-g for g in _library_gamma)
 
@@ -7621,8 +7663,11 @@ class GARCH:
             params=params,
             param_names=names,
             cov=cov,
-            resid=np.asarray(result.resid, dtype=float)[_skip:],
-            fittedvalues=np.asarray(result.conditional_volatility, dtype=float)[_skip:],
+            resid=data - params[0] if exact_h is not None else np.asarray(result.resid, dtype=float)[_skip:],
+            fittedvalues=(
+                np.sqrt(exact_h) if exact_h is not None
+                else np.asarray(result.conditional_volatility, dtype=float)[_skip:]
+            ),
             nobs=nobs,
             df_resid=float(nobs),
             df_model=float(e["df_m"]),
@@ -7770,91 +7815,64 @@ def _stata_garch_loglik(
     result is ``(-inf, None)`` so the caller can rank it below every feasible point.
     """
 
-    mu = float(theta[0])
-    omega = float(np.exp(theta[1]))
-    # THETA LAYOUT IS FIXED BY THE CALLER: (mu, log_omega, then the ARCH terms in order,
-    # then the GARCH terms in order).  ``variance_names`` decides only HOW MANY of each.
-    n_arch = sum(1 for name in variance_names if name.startswith("alpha["))
-    n_gamma = sum(1 for name in variance_names if name.startswith("gamma["))
-    n_beta = sum(1 for name in variance_names if name.startswith("beta["))
-    arch_terms = [float(theta[2 + i]) for i in range(n_arch)]
-    gamma_terms = [float(theta[2 + n_arch + i]) for i in range(n_gamma)]
-    beta_terms = [float(theta[2 + n_arch + n_gamma + i]) for i in range(n_beta)]
-    shift = 2
-    n = data.size
-    resid = np.asarray(data, dtype=float) - mu
-    backcast = float(np.mean(resid * resid))
-    h = np.empty(n)
-    dh = np.zeros((n, shift + len(arch_terms) + len(beta_terms))) if want_score else None
-    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
-        h[0] = omega + (sum(arch_terms) + sum(gamma_terms) + sum(beta_terms)) * backcast
-        if not (h[0] > 0.0 and np.isfinite(h[0])):
-            return float("-inf"), None
-        if dh is not None:
-            dh[0, 0] = -2.0 * (sum(arch_terms) + sum(gamma_terms) + sum(beta_terms)) * float(
-                np.mean(resid)
-            )
-            dh[0, 1] = omega                   # d h / d log_omega
-            for i in range(len(arch_terms) + len(gamma_terms)):
-                dh[0, shift + i] = backcast
-            for j in range(len(beta_terms)):
-                dh[0, shift + len(arch_terms) + j] = backcast
-        for t in range(1, n):
-            value = omega
-            for i, a in enumerate(arch_terms):
-                if t - 1 - i >= 0:
-                    value += a * resid[t - 1 - i] ** 2
-            for j, b in enumerate(beta_terms):
-                if t - 1 - j >= 0:
-                    value += b * h[t - 1 - j]
-            if not (value > 0.0 and np.isfinite(value)):
-                return float("-inf"), None
-            h[t] = value
-            if dh is not None:
-                dh[t, 0] = -2.0 * arch_terms[0] * resid[t - 1] if arch_terms else 0.0
-                if arch_terms:
-                    dh[t, 0] += beta_terms[0] * dh[t - 1, 0] if beta_terms else 0.0
-                dh[t, 1] = omega
-                for j, b in enumerate(beta_terms):
-                    if t - 1 - j >= 0:
-                        dh[t, 1] += b * dh[t - 1 - j, 1]
-                for i in range(len(arch_terms)):
-                    term = resid[t - 1 - i] ** 2 if t - 1 - i >= 0 else 0.0
-                    for j, b in enumerate(beta_terms):
-                        if t - 1 - j >= 0:
-                            term += b * dh[t - 1 - j, shift + i]
-                    dh[t, shift + i] = term
-                for k in range(len(beta_terms)):
-                    term = h[t - 1 - k] if t - 1 - k >= 0 else 0.0
-                    for j, b in enumerate(beta_terms):
-                        if t - 1 - j >= 0:
-                            term += b * dh[t - 1 - j, shift + len(arch_terms) + k]
-                    dh[t, shift + len(arch_terms) + k] = term
-        ll = float(-0.5 * np.sum(np.log(2.0 * np.pi) + np.log(h) + resid * resid / h))
-    if dh is None:
-        return ll, None
-    w = 0.5 * (resid * resid / h - 1.0) / h
-    score = np.empty((n, dh.shape[1]))
-    score[:, 0] = resid / h + w * dh[:, 0]
-    score[:, 1:] = w[:, None] * dh[:, 1:]
-    return ll, score
+    resid = np.asarray(data, dtype=float) - theta[0]
+    n_arch = sum(name.startswith("alpha[") for name in variance_names)
+    h, score = _stata_garch_path(theta, resid, n_arch, want_score)
+    if h is None:
+        return float("-inf"), None
+    ll = -0.5 * np.sum(np.log(2.0 * np.pi) + np.log(h) + resid * resid / h)
+    return float(ll), score
+
+
+def _stata_garch_path(
+    theta: np.ndarray, resid: np.ndarray, n_arch: int, want_score: bool
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Normal GARCH variances and row scores in (mu, log omega, alpha, beta) order."""
+    from scipy.signal import lfilter
+
+    omega = np.exp(theta[1])
+    alpha = theta[2 : 2 + n_arch]
+    beta = theta[2 + n_arch :]
+    squared = resid * resid
+    initial = squared.mean()
+    # Each unavailable lag contributes the presample variance. The filter
+    # supplies only the in-sample beta terms, including their derivatives.
+    forcing = np.full(resid.size, omega)
+    for lag, a in enumerate(alpha, 1):
+        forcing[:lag] += a * initial
+        forcing[lag:] += a * squared[:-lag]
+    for lag, b in enumerate(beta, 1):
+        forcing[:lag] += b * initial
+    denominator = np.r_[1.0, -beta]
+    h = lfilter([1.0], denominator, forcing) if beta.size else forcing
+    if not np.all(np.isfinite(h) & (h > 0)):
+        return None, None
+    if not want_score:
+        return h, None
+
+    direct = np.zeros((resid.size, theta.size))
+    direct[:, 1] = omega
+    initial_mu = -2.0 * resid.mean()
+    for lag, a in enumerate(alpha, 1):
+        direct[:lag, 0] += a * initial_mu
+        direct[lag:, 0] -= 2.0 * a * resid[:-lag]
+        direct[:lag, 1 + lag] = initial
+        direct[lag:, 1 + lag] = squared[:-lag]
+    for lag, b in enumerate(beta, 1):
+        direct[:lag, 0] += b * initial_mu
+        direct[:lag, 1 + n_arch + lag] = initial
+        direct[lag:, 1 + n_arch + lag] = h[:-lag]
+    dh = lfilter([1.0], denominator, direct, axis=0) if beta.size else direct
+    score = (0.5 * (squared / h - 1.0) / h)[:, None] * dh
+    score[:, 0] += resid / h
+    return h, score
 
 
 def _stata_garch_optimize(
     data: "np.ndarray",
     variance_names: "Sequence[str]",
-) -> "tuple[np.ndarray, float, np.ndarray]":
-    """MLE of Stata's recursion: returns ``(theta, ll, opg_se_in_omega_scale)``.
-
-    BFGS from Stata's own neighbourhood, then a root step on the analytic score,
-    because this likelihood is flat enough that a quasi-Newton update reports
-    "precision loss" while still 1e-5 from the stationary point.  The root step is
-    accepted only when it does not make the likelihood worse by more than 1e-7
-    relative, which keeps a stray root-finder answer out.
-
-    ``omega`` is returned in its ``exp`` scaling; the caller applies the delta method
-    to translate the standard error back to omega's own scale.
-    """
+) -> tuple[np.ndarray, float]:
+    """Fit in log-omega coordinates with BFGS and an analytic score root step."""
 
     from scipy.optimize import minimize, root
 
@@ -7907,12 +7925,8 @@ def _stata_garch_optimize(
         value, _ = _stata_garch_loglik(candidate, data, variance_names)
         if np.isfinite(value) and value >= -outcome.fun - 1e-7 * max(1.0, abs(outcome.fun)):
             theta = candidate
-    ll, score = _stata_garch_loglik(theta, data, variance_names, want_score=True)
-    se_log = np.sqrt(np.diag(np.linalg.inv(score.T @ score)))
-    se = np.array(se_log, dtype=float)
-    # DELTA METHOD: se_theta[1] is the standard error of LOG omega; Stata reports omega's.
-    se[1] = se_log[1] * float(np.exp(theta[1]))
-    return theta, float(ll), se
+    ll, _ = _stata_garch_loglik(theta, data, variance_names)
+    return theta, ll
 
 
 def _opg_covariance(model: Any, params: np.ndarray, backcast: float | None) -> np.ndarray:

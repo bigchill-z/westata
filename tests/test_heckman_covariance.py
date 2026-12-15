@@ -88,6 +88,41 @@ def test_probit_fit_agrees_with_the_probit_class():
     )
 
 
+def test_twostep_standard_errors_are_invariant_to_outcome_predictor_shift():
+    frame, *_ = _selection_frame()
+    formula = "y ~ x1 + select(s ~ z1 + z2)"
+    baseline = ws.Heckman.from_formula(formula, frame).fit(method="twostep")
+    shifted = ws.Heckman.from_formula(
+        formula, frame.assign(x1=frame.x1 + 1e6)
+    ).fit(method="twostep")
+
+    terms = ["y:x1", "lambda"]
+    np.testing.assert_allclose(shifted.bse[terms], baseline.bse[terms], rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "model,equation",
+    [(ws.Heckman, "select"), (ws.EndogenousTreatmentRegress, "treat")],
+)
+def test_twostep_first_stage_shift_preserves_inference(model, equation):
+    frame, *_ = _selection_frame()
+    if equation == "treat":
+        frame["y"] = frame.y.fillna(frame.x1)
+    formula = f"y ~ x1 + {equation}(s ~ z1 + z2)"
+    baseline = model.from_formula(formula, frame).fit(method="twostep")
+    shift = 1e6
+    shifted = model.from_formula(
+        formula, frame.assign(z1=frame.z1 + shift)
+    ).fit(method="twostep")
+    intercept = f"{equation}:Intercept"
+    slope = f"{equation}:z1"
+    expected = baseline.params.copy()
+    expected[intercept] -= shift * expected[slope]
+    np.testing.assert_allclose(shifted.params, expected, rtol=1e-8, atol=1e-10)
+    terms = [name for name in baseline.param_names if name != intercept]
+    np.testing.assert_allclose(shifted.bse[terms], baseline.bse[terms], rtol=1e-8)
+
+
 def test_heckman_selection_block_equals_the_plain_probit():
     """Stata's two-step heckman does not modify the first stage's inference.
 

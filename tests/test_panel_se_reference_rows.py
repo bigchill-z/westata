@@ -281,21 +281,39 @@ def test_xtpoisson_re_alpha_carries_its_standard_error(poisson_re) -> None:
 
 # ------------------------------------------------------------- xttobit layout
 def test_xttobit_coefficients_and_standard_errors_match_stata(tobit) -> None:
-    """panel.md:325-330.
+    """StataNow 19.5 MP full-precision e(b) and sqrt(diag(e(V))), ll(0)."""
+    np.testing.assert_allclose(
+        tobit.params,
+        [0.908929507787, 0.822491257368, -0.444945182741, 0.953537931224, 0.509750764245],
+        rtol=1e-9, atol=0,
+    )
+    np.testing.assert_allclose(
+        tobit.bse,
+        [0.1805571048733598, 0.05367121321234561, 0.047023949613345384,
+         0.13759184341161362, 0.03427758895086216],
+        rtol=1e-9, atol=0,
+    )
+    assert float(tobit.e["ll"]) == pytest.approx(-160.49076645961233, abs=1e-10)
 
-    The ``_cons`` row keeps a 2.3e-5 residual, and it is NOT ours: evaluating the same
-    objective at Stata's printed point gives a SMALLER log-likelihood than at ours
-    (``-160.4907664594`` against ``-160.4907664596``), and its score there is
-    ``[6.6e-05, 1.7e-05, -3.5e-05, -1.1e-04, -6.7e-05]`` against ``<1e-6`` at our point.
-    We are closer to the maximum; Stata's optimiser stopped first. The slopes, which are
-    not on that flat direction, are at 1e-7.
-    """
 
-    assert float(tobit.params["x1"]) == pytest.approx(0.8224913, abs=1e-6)
-    assert float(tobit.params["x2"]) == pytest.approx(-0.4449452, abs=1e-6)
-    assert float(tobit.bse["x1"]) == pytest.approx(0.0536712, rel=1e-6)
-    assert float(tobit.bse["x2"]) == pytest.approx(0.0470239, rel=1e-6)
-    assert float(tobit.e["ll"]) == pytest.approx(-160.49077, abs=1e-5)
+def test_xttobit_two_sided_censoring(panel):
+    """StataNow 19.5 MP, xttobit ytest x1 x2, ll(0) ul(2)."""
+    frame = panel.assign(ytest=panel.y.clip(0, 2))
+    result = PanelTobit.from_formula(
+        "ytest ~ x1 + x2", frame, entity="id", lower=0, upper=2
+    ).fit()
+    np.testing.assert_allclose(
+        result.params,
+        [0.9267360122202727, 0.8642511769137248, -0.4535231244917705,
+         1.0096007261646243, 0.5076313234105916],
+        rtol=1e-9, atol=0,
+    )
+    np.testing.assert_allclose(
+        result.bse,
+        [0.19129578304359093, 0.07178840560937248, 0.05516349709967847,
+         0.1561638485143065, 0.04278656693588179],
+        rtol=1e-9, atol=0,
+    )
 
 
 def test_xttobit_sigma_intervals_are_on_the_LINEAR_scale(tobit) -> None:

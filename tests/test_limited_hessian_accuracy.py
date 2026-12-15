@@ -39,6 +39,37 @@ import pytest
 from westata.estimators.limited import IntervalRegress, TruncatedRegress
 from westata.estimators.least_squares import numerical_hessian
 
+
+@pytest.mark.parametrize("cov_type", ["oim", "robust", "opg"])
+@pytest.mark.parametrize("interval", [False, True])
+def test_limited_inference_is_invariant_to_predictor_units(interval, cov_type):
+    x1, x2, error = np.random.default_rng(2024).normal(size=(3, 500))
+    y = 1 + 0.8 * x1 - 0.5 * x2 + error
+    data = pd.DataFrame(dict(y=y, x1=x1, x2=x2, lo=np.floor(y), hi=np.floor(y) + 1))
+
+    def fit(factor):
+        frame = data.assign(x1=x1 * factor)
+        if interval:
+            model = IntervalRegress.from_formula("lo hi ~ x1 + x2", frame)
+        else:
+            model = TruncatedRegress.from_formula("y ~ x1 + x2", frame, lower=0., upper=2.)
+        return model.fit(cov_type=cov_type)
+
+    baseline = fit(1.)
+    if not interval and cov_type == "oim":
+        # Gaussian quadrature over [0, 2] using the first four moments of
+        # the conditional response to compute the information at the MLE.
+        np.testing.assert_allclose(baseline.bse, [
+            0.14090706252890312, 0.38615415016716187, 0.2560622507671789, 0.2726888690868757,
+        ], rtol=1e-8, atol=0)
+    for factor in (1e5, 1e-5):
+        result = fit(factor)
+        units = np.array([1., factor, 1., 1.])
+        np.testing.assert_allclose(result.params * units, baseline.params, rtol=1e-8, atol=1e-10)
+        np.testing.assert_allclose(result.bse * units, baseline.bse, rtol=1e-8, atol=0)
+        restored = np.asarray(result.cov_params()) * np.outer(units, units)
+        np.testing.assert_allclose(restored, baseline.cov_params(), rtol=1e-8, atol=1e-10)
+
 #: StataNow 19.5 output for ``truncreg price mpg weight, ll(0)`` on auto.csv
 #: (N = 74 after the 74 observations at price <= 0 are truncated).
 STATA_TRUNCREG = {
@@ -322,3 +353,36 @@ def test_hessian_reports_the_observed_information_not_its_negative(truncreg_fit)
     assert np.all(eigenvalues < 0), (
         f"expected a negative-definite Hessian, got eigenvalues {eigenvalues}"
     )
+
+
+@pytest.mark.parametrize("lo,hi", [(40., 40.1), (-40.1, -40.), (2., 2.+1e-12), (0., 1e-16)])
+@pytest.mark.parametrize("truncated", [False, True])
+def test_interval_extreme_mass_and_score(lo, hi, truncated):
+    """Integrate relative to the midpoint density to avoid tail underflow."""
+    from scipy.integrate import quad
+
+    width = hi - lo
+    mid = lo + width / 2
+    def moment(order):
+        def integrand(t):
+            d = width * t
+            return (mid + d)**order * np.exp(-d * (mid + d / 2))
+        return quad(integrand, -0.5, 0.5)[0]
+
+    mass = moment(0)
+    log_density = -0.5 * (np.log(2 * np.pi) + mid**2)
+    expected = log_density + np.log(width * mass)
+    score = np.array([moment(1) / mass, moment(2) / mass - 1])
+    design = np.ones((4, 1))
+    y = np.full(4, mid)
+    if truncated:
+        model = TruncatedRegress(y, design, lower=lo, upper=hi)
+        expected = log_density - expected
+        score = np.array([mid, mid**2 - 1]) - score
+    else:
+        model = IntervalRegress(np.full(4, lo), np.full(4, hi), design)
+    theta = np.zeros(2)
+    np.testing.assert_allclose(model._loglike_with(design, y, theta), expected,
+                               rtol=1e-13, atol=1e-12)
+    np.testing.assert_allclose(model._score_with(design, y, theta) / len(y), score,
+                               rtol=1e-11, atol=3e-10)
